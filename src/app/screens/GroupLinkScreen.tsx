@@ -6,6 +6,7 @@ import type { TeamStationClient } from '../../common/api'
 import type { ParentAction, ParentPreview } from '../../common/groupLinks'
 import { localityLabel } from '../../common/locality'
 import type { PublicGroup } from '../../common/publicGroups'
+import { slugOf } from '../../common/slug'
 import {
   Button,
   Card,
@@ -14,6 +15,7 @@ import {
   useScreenBottom
 } from '../components'
 import { CancelAction } from '../components/CancelAction'
+import { EasedSwap } from '../components/EasedSwap'
 import { GroupSearchCard } from '../components/GroupSearchCard'
 import { InPlaceFade } from '../components/InPlaceFade'
 import {
@@ -25,6 +27,7 @@ import { Reveal, useLeaving } from '../components/Reveal'
 import { useSceneShown } from '../components/sceneShown'
 import { useColumnSide } from '../components/Screen'
 import { SEARCH_FIELD_HEIGHT, SearchField } from '../components/SearchField'
+import { SteadyButton } from '../components/SteadyButton'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { SCREENFUL, useScreenful } from '../components/useScreenful'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
@@ -44,6 +47,8 @@ import {
 } from './SearchFieldDock'
 
 const NO_GROUPS: readonly PublicGroup[] = []
+/** The gap between a card's children. */
+const CARD_GAP_REM = 0.75
 const NO_LINES: readonly string[] = []
 /** The league's divisions shown at first, and those each See more adds. */
 const LEAGUE_PAGE = 20
@@ -198,6 +203,7 @@ export function GroupLinkScreen({
   const theme = useTheme()
   const styles = getStyles(theme)
   const gap = theme.rem(1)
+  const cardGap = theme.rem(CARD_GAP_REM)
   // As Search's: at the top in a browser, else floating at the bottom, over
   // the list, riding the keyboard (`docs/ui-rules.md`).
   const top = searchFieldOnTop()
@@ -237,6 +243,8 @@ export function GroupLinkScreen({
     if (!top) page.current?.scrollTo({ y: 0, animated: !still })
   }, [answered, top, still])
   const [candidates, setCandidates] = useState<PublicGroup[]>([])
+  /** The league's own division a slug found: its name does not match it. */
+  const [bySlug, setBySlug] = useState<string>()
   const [selected, setSelected] = useState<PublicGroup | undefined>()
   const [preview, setPreview] = useState<ParentPreview | undefined>()
   const [mayBoth, setMayBoth] = useState(false)
@@ -307,11 +315,13 @@ export function GroupLinkScreen({
   const shownLeagueDivisions = useMemo(
     () =>
       fromSeason
-        ? searchExistingDivisions(ranked, answered).flatMap(
-            row => byId.get(row.id) ?? []
-          )
+        ? bySlug != null
+          ? [byId.get(bySlug) ?? []].flat()
+          : searchExistingDivisions(ranked, answered).flatMap(
+              row => byId.get(row.id) ?? []
+            )
         : NO_GROUPS,
-    [fromSeason, ranked, byId, answered]
+    [fromSeason, ranked, byId, answered, bySlug]
   )
   /** How many of them are on show for the search answered. */
   const [leagueMore, setLeagueMore] = useState({ query: '', count: 0 })
@@ -404,6 +414,7 @@ export function GroupLinkScreen({
     if (fromSeason && batchStep == null && query.trim() === '') {
       // The league's divisions are the list; any other is searched for.
       setCandidates(held => (held.length === 0 ? held : []))
+      setBySlug(undefined)
       setAnswered(query)
       setError('')
       return
@@ -424,6 +435,9 @@ export function GroupLinkScreen({
                 !inLeague(group)
             )
           )
+          setBySlug(
+            slugOf(query) == null ? undefined : groups.find(inLeague)?.id
+          )
           setAnswered(query)
           setError('')
         }
@@ -431,6 +445,7 @@ export function GroupLinkScreen({
       (error: unknown) => {
         if (!active) return
         // The league's divisions are already read: they follow all the same.
+        setBySlug(undefined)
         setAnswered(query)
         setError(
           error instanceof Error
@@ -666,9 +681,11 @@ export function GroupLinkScreen({
   // Drawn again after the review card, the search's cards stand as they did.
   const searching = batchStep == null && selected == null
   const searchWas = useRef(searching)
+  const batchWas = useRef(batchStep != null)
   useEffect(() => {
     sectionWas.current = leagueListed
     searchWas.current = searching
+    batchWas.current = batchStep != null
   })
   const hint =
     answered !== ''
@@ -720,7 +737,7 @@ export function GroupLinkScreen({
             {batchStep != null ? (
               <View style={styles.card}>
                 <Text style={styles.name}>Add an explicit parent change</Text>
-                <Button
+                <SteadyButton
                   label={
                     operation === 'attach'
                       ? 'Attach parent selected'
@@ -731,7 +748,7 @@ export function GroupLinkScreen({
                     setOperation('attach')
                   }}
                 />
-                <Button
+                <SteadyButton
                   label={
                     operation === 'detach'
                       ? 'Remove parent selected'
@@ -742,84 +759,106 @@ export function GroupLinkScreen({
                     setOperation('detach')
                   }}
                 />
-                {batchStep === 'child' ? (
-                  <>
-                    <Text style={styles.hint}>Choose the child group.</Text>
-                    <Button
-                      label="Find a team"
-                      kind="secondary"
-                      onPress={() => {
-                        setChildKind('team')
-                        clearSearch()
+                {/* The parent's step takes the child's place, the field and the
+                    cards below moving with its height. */}
+                <EasedSwap id={batchStep}>
+                  <View style={styles.card}>
+                    {batchStep === 'child' ? (
+                      <>
+                        <Text style={styles.hint}>Choose the child group.</Text>
+                        <Button
+                          label="Find a team"
+                          kind="secondary"
+                          onPress={() => {
+                            setChildKind('team')
+                            clearSearch()
+                          }}
+                        />
+                        <Button
+                          label="Find a division"
+                          kind="secondary"
+                          onPress={() => {
+                            setChildKind('division')
+                            clearSearch()
+                          }}
+                        />
+                      </>
+                    ) : (
+                      <>
+                        <Text style={styles.hint}>
+                          Choose the parent for {batchChild?.name}.
+                        </Text>
+                        <Button
+                          label="Find a league parent"
+                          kind="secondary"
+                          onPress={() => {
+                            setParentKind('league')
+                            clearSearch()
+                          }}
+                        />
+                        {batchChild?.kind === 'team' && (
+                          <Button
+                            label="Find a division parent"
+                            kind="secondary"
+                            onPress={() => {
+                              setParentKind('division')
+                              clearSearch()
+                            }}
+                          />
+                        )}
+                      </>
+                    )}
+                  </View>
+                </EasedSwap>
+                {top && field}
+                {resultCards.entries.map(
+                  ({ key, item: group, shown, fresh, near }) => (
+                    <Reveal
+                      key={key}
+                      shown={shown}
+                      appear={fresh && near && batchWas.current}
+                      gapBefore={cardGap}
+                      layout={moved}
+                      onGone={() => {
+                        resultCards.gone(key)
                       }}
-                    />
-                    <Button
-                      label="Find a division"
-                      kind="secondary"
-                      onPress={() => {
-                        setChildKind('division')
-                        clearSearch()
-                      }}
-                    />
-                  </>
-                ) : (
-                  <>
-                    <Text style={styles.hint}>
-                      Choose the parent for {batchChild?.name}.
-                    </Text>
-                    <Button
-                      label="Find a league parent"
-                      kind="secondary"
-                      onPress={() => {
-                        setParentKind('league')
-                        clearSearch()
-                      }}
-                    />
-                    {batchChild?.kind === 'team' && (
-                      <Button
-                        label="Find a division parent"
-                        kind="secondary"
+                    >
+                      <GroupSearchCard
+                        group={group}
+                        accessibilityLabel={`Choose change ${group.name}`}
+                        disabled={!shown}
                         onPress={() => {
-                          setParentKind('division')
-                          clearSearch()
+                          setLabels(previous => ({
+                            ...previous,
+                            [`${group.kind}:${group.id}`]: group.name
+                          }))
+                          if (batchStep === 'child') {
+                            setBatchChild(group)
+                            setParentKind('league')
+                            setBatchStep('parent')
+                            clearSearch()
+                          } else if (batchChild != null) {
+                            setActions(previous => [
+                              ...previous,
+                              inSeason({
+                                operation,
+                                child: {
+                                  kind: batchChild.kind,
+                                  id: batchChild.id
+                                },
+                                parent: { kind: group.kind, id: group.id }
+                              })
+                            ])
+                            setPreview(undefined)
+                            setMayBoth(false)
+                            setBatchStep(undefined)
+                            clearSearch()
+                          }
                         }}
                       />
-                    )}
-                  </>
+                    </Reveal>
+                  )
                 )}
-                {top && field}
-                {candidates.map(group => (
-                  <GroupSearchCard
-                    key={group.id}
-                    group={group}
-                    accessibilityLabel={`Choose change ${group.name}`}
-                    onPress={() => {
-                      setLabels(previous => ({
-                        ...previous,
-                        [`${group.kind}:${group.id}`]: group.name
-                      }))
-                      if (batchStep === 'child') {
-                        setBatchChild(group)
-                        setParentKind('league')
-                        setBatchStep('parent')
-                        clearSearch()
-                      } else if (batchChild != null) {
-                        setActions(previous => [
-                          ...previous,
-                          inSeason({
-                            operation,
-                            child: { kind: batchChild.kind, id: batchChild.id },
-                            parent: { kind: group.kind, id: group.id }
-                          })
-                        ])
-                        setPreview(undefined)
-                        setMayBoth(false)
-                        setBatchStep(undefined)
-                        clearSearch()
-                      }
-                    }}
-                  />
-                ))}
                 <Button
                   label="Cancel additional change"
                   kind="secondary"
@@ -1027,12 +1066,15 @@ export function GroupLinkScreen({
                     />
                   </>
                 )}
-                <Text style={styles.hint}>
-                  {mayBoth
-                    ? 'You can approve every affected group. Save applies these connections immediately.'
-                    : 'Sending approves for the group you represent. Each other affected group has seven days to answer.'}
-                </Text>
-                <Button
+                {/* The preview says whether this reader decides for both sides. */}
+                <EasedSwap id={mayBoth ? 'save' : 'send'}>
+                  <Text style={styles.hint}>
+                    {mayBoth
+                      ? 'You can approve every affected group. Save applies these connections immediately.'
+                      : 'Sending approves for the group you represent. Each other affected group has seven days to answer.'}
+                  </Text>
+                </EasedSwap>
+                <SteadyButton
                   label={mayBoth ? 'Save' : 'Send invitation'}
                   busy={busy}
                   disabled={choice.relationship === 'parent' && preview == null}
@@ -1113,5 +1155,5 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.secondaryTextColor
   },
   error: { fontSize: theme.rem(0.875), color: theme.dangerColor },
-  card: { gap: theme.rem(0.75) }
+  card: { gap: theme.rem(CARD_GAP_REM) }
 }))

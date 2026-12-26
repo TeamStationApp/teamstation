@@ -18,6 +18,7 @@ import {
   type GroupDetail
 } from '../../common/publicGroups'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
+import { motionSettled } from '../../test/motionTesting'
 import { listProps, reachEnd } from '../../test/PagedListStandIn'
 import { pageOfGames } from '../../test/pageOf'
 import type { TabCorrection } from '../chat/AgeGate'
@@ -466,6 +467,7 @@ describe('the division screen', function () {
           : STANDINGS
     })
     await press(control('Include Exhibitions'))
+    await motionSettled()
     const table = statisticsScroll()
     table.scrollLeft = 73
     refreshing = true
@@ -643,6 +645,7 @@ describe('the division screen', function () {
       initialTab: 'schedule',
       initialWhen: 'all'
     })
+    await motionSettled()
     expect(
       document.querySelectorAll('[data-testid="schedule-display-row"]')
     ).has.lengthOf(5)
@@ -722,6 +725,7 @@ describe('the division screen', function () {
         initialTab: 'schedule',
         initialWhen: 'all'
       })
+      await motionSettled()
       expect(calls.loads).deep.equals([])
       expect(tabNames('Division sections')).deep.equals([
         'Schedule',
@@ -808,6 +812,7 @@ describe('the division screen', function () {
     })
     expect(text()).includes('Schedule offline')
     await press(control('Retry division'))
+    await motionSettled()
     expect(gameRows()).has.lengthOf(1)
     expect(gameRows()[0]).includes('Comets @ Alta Hawks')
     expect(
@@ -817,6 +822,7 @@ describe('the division screen', function () {
     expect(calls.tabs).deep.equals([])
     expect(calls.whens).deep.equals([])
     expect(calls.loads.filter(call => call.startsWith('games'))).has.lengthOf(2)
+    await motionSettled()
     expect(text()).not.includes('Schedule offline')
   })
   it('retries team loading and updates the participant count in the active Teams section', async function () {
@@ -834,6 +840,7 @@ describe('the division screen', function () {
       labelled('Division sections').querySelector('[aria-selected="true"]')!
         .textContent
     ).equals('Teams')
+    await motionSettled()
     expect(text()).not.includes('Teams offline')
   })
   it('retries standings with the selected exhibition filter intact', async function () {
@@ -854,6 +861,7 @@ describe('the division screen', function () {
         .textContent
     ).equals('Include Exhibitions')
     expect(text()).includes('Alta Hawks')
+    await motionSettled()
     expect(text()).not.includes('Standings offline')
   })
   it('retries failed statistics without leaving Stats or refetching the division schedule', async function () {
@@ -876,6 +884,7 @@ describe('the division screen', function () {
     ).equals('Stats')
     expect(text()).includes('AVG')
     expect(text()).includes('ERA')
+    await motionSettled()
     expect(text()).not.includes('Stats offline')
     expect(calls.loads.filter(call => call.startsWith('stats'))).has.lengthOf(2)
     expect(calls.loads.filter(call => call.startsWith('games'))).has.lengthOf(1)
@@ -1051,6 +1060,7 @@ describe('the division screen', function () {
     expect(text()).not.includes('Comets @ Alta Hawks')
     // The list the hero's counts came from, then the recorded games.
     expect(calls.loads.filter(call => call.startsWith('games'))).has.lengthOf(2)
+    await motionSettled()
     await press(control('Rivals @ Comets'))
     expect(calls.games[0]).deep.equals({
       gameId: 'gam_live',
@@ -1135,6 +1145,7 @@ describe('the division screen', function () {
       finish([PLAYED])
       await delay(10)
     })
+    await motionSettled()
     expect(text()).not.includes('Loading…')
     expect(text()).includes('1 game')
   })
@@ -1155,6 +1166,7 @@ describe('the division screen', function () {
       }
     })
     expect(windows).includes('division:sea_spring past+desc')
+    await motionSettled()
     expect(text()).not.includes('Loading…')
     expect(gameRows()).has.lengthOf(1)
     expect(gameRows()[0]).includes('Alta Hawks @ Bay Stars')
@@ -1204,6 +1216,7 @@ describe('the division screen', function () {
       }
     })
     expect(text()).includes('Division not found')
+    await motionSettled()
     expect(text()).not.includes('Loading…')
     // The section is still drawn, with nothing in it.
     expect(text()).includes('Nothing here yet.')
@@ -1323,6 +1336,7 @@ describe('the division screen', function () {
   it('filters the schedule to upcoming and all, and tells the shell', async function () {
     const calls = await mount()
     await press(control('Upcoming'))
+    await motionSettled()
     expect(calls.whens).deep.equals(['upcoming'])
     expect(text()).includes('1 game')
     const ahead = gameRows()
@@ -1332,11 +1346,13 @@ describe('the division screen', function () {
     expect(ahead[0]).not.includes('video')
 
     await press(control('All'))
+    await motionSettled()
     expect(calls.whens).deep.equals(['upcoming', 'all'])
     expect(text()).includes('3 games')
     expect(gameRows()).has.lengthOf(3)
 
     await press(control('Past'))
+    await motionSettled()
     expect(calls.whens).deep.equals(['upcoming', 'all', 'past'])
     expect(gameRows()).has.lengthOf(2)
   })
@@ -1351,6 +1367,7 @@ describe('the division screen', function () {
   it('says so when no game matches the filter', async function () {
     await mount({ games: async () => [PLAYED] })
     await press(control('Upcoming'))
+    await motionSettled()
     expect(text()).includes('0 games')
     expect(text()).includes('Nothing here yet.')
   })
@@ -1540,11 +1557,13 @@ describe('the division screen', function () {
           }
         }
       })
+      await motionSettled()
       const oldRow = document.querySelector(
         '[data-testid="schedule-display-row"]'
       )!
       expect(oldRow).not.equals(null)
       await calls.refresh!({ ...detail, canViewPrivate: true })
+      await motionSettled()
       expect(oldRow.isConnected).equals(false)
       expect(listProps().data.length).equals(12)
       await act(async () => {
@@ -1606,6 +1625,7 @@ describe('the division screen', function () {
       expect(text()).includes('Public schedule offline')
       await press(control('Retry division'))
       expect(attempts).equals(2)
+      await motionSettled()
       expect(text()).not.includes('Public schedule offline')
       expect(text()).not.includes('Nothing here yet.')
       expect(

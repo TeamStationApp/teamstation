@@ -325,6 +325,7 @@ describe('a division’s People tab, and a team’s roster, through the group pa
         }}
       />
     )
+    await motionSettled()
     expect(document.body.textContent).includes('Demo Hawks')
     await tapRow('Alfonso S')
     await tapRow('Tim R')
