@@ -2833,9 +2833,10 @@ describe('motion on a single notice', function () {
     const share = parseFloat(drawn('notice')!.style.height) / 300
     expect(share).within(0.00001, 0.99999)
     // Under Reduce Motion, as here, it fades in on a straight line while its
-    // height eases in and out.
+    // height eases in and out. jsdom gives the two a time each within a frame,
+    // where a browser gives them one, so they may be a moment apart.
     const opacity = Number(drawn('notice')!.style.opacity)
-    expect(easeInOutCubic(opacity)).closeTo(share, 0.001)
+    expect(easeInOutCubic(opacity)).closeTo(share, 0.02)
     await pageStill()
     expect(text()).includes(invitation.title)
     expect(drawn('invitation-loading')).equals(null)
