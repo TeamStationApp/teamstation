@@ -3,7 +3,9 @@ import { Text, View } from 'react-native'
 
 import type { GroupRef } from '../../common/groupCreation'
 import type { GroupDetail } from '../../common/publicGroups'
-import { ListCard, ListRow, SectionHeader } from '../components'
+import { ListRow, SectionHeader } from '../components'
+import { EasedSwap } from '../components/EasedSwap'
+import { MotionListCard } from '../components/MotionListCard'
 import { useTheme } from '../theme/ThemeContext'
 
 export interface ManagementCardProps {
@@ -43,6 +45,7 @@ export function ManagementCard({
     open: ((teamId: string) => void) | undefined
   ): React.ReactElement => (
     <ListRow
+      key={title}
       title={title}
       disabled={disabled}
       onPress={
@@ -58,61 +61,70 @@ export function ManagementCard({
   return (
     <View style={{ gap: theme.rem(0.75) }}>
       <SectionHeader title={`${noun} management`} />
-      {detail.custodian != null && (
+      <EasedSwap
+        id={detail.custodian?.name ?? ''}
+        open={detail.custodian != null}
+        gap={theme.rem(0.75)}
+      >
         <Text style={{ color: theme.secondaryTextColor }}>
-          Managed by {detail.custodian.name}
+          Managed by {detail.custodian?.name}
         </Text>
-      )}
-      <ListCard>
-        {detail.group.external ? (
-          <ListRow
-            title="Invite team administrator"
-            disabled={disabled}
-            onPress={
-              onPromote == null
-                ? undefined
-                : () => {
-                    onPromote(ref)
-                  }
-            }
-          />
-        ) : (
-          <>
-            {detail.canManage && (
-              <>
-                <ListRow
-                  title={`Add Person to ${noun}`}
-                  disabled={disabled}
-                  onPress={
-                    onAddPeople == null
-                      ? undefined
-                      : () => {
-                          onAddPeople(ref)
-                        }
-                  }
-                />
-                <ListRow
-                  title="Create Invite Link"
-                  disabled={disabled}
-                  onPress={
-                    onInvites == null
-                      ? undefined
-                      : () => {
-                          onInvites(ref)
-                        }
-                  }
-                />
-              </>
-            )}
-            {players && (
-              <>
-                {playerRow('Add Player', onAddPlayer)}
-                {playerRow('Create Player', onCreatePlayer)}
-              </>
-            )}
-          </>
-        )}
-      </ListCard>
+      </EasedSwap>
+      <EasedSwap id={detail.group.external ? 'placeholder' : 'full'}>
+        <MotionListCard quiet>
+          {detail.group.external ? (
+            <ListRow
+              key="promote"
+              title="Invite team administrator"
+              disabled={disabled}
+              onPress={
+                onPromote == null
+                  ? undefined
+                  : () => {
+                      onPromote(ref)
+                    }
+              }
+            />
+          ) : (
+            [
+              ...(detail.canManage
+                ? [
+                    <ListRow
+                      key="people"
+                      title={`Add Person to ${noun}`}
+                      disabled={disabled}
+                      onPress={
+                        onAddPeople == null
+                          ? undefined
+                          : () => {
+                              onAddPeople(ref)
+                            }
+                      }
+                    />,
+                    <ListRow
+                      key="invites"
+                      title="Create Invite Link"
+                      disabled={disabled}
+                      onPress={
+                        onInvites == null
+                          ? undefined
+                          : () => {
+                              onInvites(ref)
+                            }
+                      }
+                    />
+                  ]
+                : []),
+              ...(players
+                ? [
+                    playerRow('Add Player', onAddPlayer),
+                    playerRow('Create Player', onCreatePlayer)
+                  ]
+                : [])
+            ]
+          )}
+        </MotionListCard>
+      </EasedSwap>
     </View>
   )
 }

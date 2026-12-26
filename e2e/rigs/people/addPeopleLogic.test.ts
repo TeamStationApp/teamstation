@@ -9,6 +9,7 @@ import {
   missingPeople,
   resultRows,
   rowInside,
+  swipeRow,
   swipeUpFromRow,
   textFields,
   userIdsIn,
@@ -54,6 +55,17 @@ describe('addPeopleLogic', function () {
         { x: 10, y: 150, width: 200, height: 300 }
       )
     ).deep.equals({ startX: 110, startY: 300, endX: 110, endY: 162 })
+  })
+
+  it('swipes from a row far enough down to be a swipe and not a tap', function () {
+    const panel = { x: 33, y: 296, width: 327, height: 243 }
+    const at = (y: number): ViewNode => ({
+      bounds: { x: 33, y, width: 327, height: 73 }
+    })
+    const rows = [at(209), at(282), { text: 'no box' }, at(355), at(428)]
+    expect(swipeRow(rows, panel)?.y).equals(355)
+    expect(swipeRow([at(296), at(369)], panel)?.y).equals(369)
+    expect(swipeRow([at(200)], panel)).equals(undefined)
   })
 
   it('lists the panel’s rows in order and says which lie inside it', function () {

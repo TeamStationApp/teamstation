@@ -18,6 +18,7 @@ import {
 } from '../../common/eventInfo'
 import { eventLocalRange } from '../../common/eventTime'
 import { Button, Card, PersonEmblem } from '../components'
+import { EasedSwap } from '../components/EasedSwap'
 import { EventRsvpPill } from '../components/EventRsvpPill'
 import { Modal } from '../components/Modal'
 import { useNotificationAsk } from '../push/notificationAskContext'
@@ -145,6 +146,8 @@ export function EventRsvpModal({
     }
   }
   const info = infos[0]
+  const when =
+    info?.startAt == null ? '' : eventLocalRange(info.startAt, info.endAt)
   const title =
     eventName(game) ??
     (game.homeTeamId === teamId
@@ -162,78 +165,90 @@ export function EventRsvpModal({
         <View style={styles.sheet} testID="event-rsvp-modal">
           <ScrollView>
             <Text style={styles.title}>{title}</Text>
-            {info?.startAt != null && (
-              <Text style={styles.detail}>
-                {eventLocalRange(info.startAt, info.endAt)}
-              </Text>
-            )}
-            {info?.venue != null && (
-              <Text selectable style={styles.detail}>
-                {info.venue}
-              </Text>
-            )}
-            {info?.address != null && info.address !== info.venue && (
-              <Text selectable style={styles.detail}>
-                {info.address}
-              </Text>
-            )}
-            {info == null ? (
-              loadError === '' ? (
-                <ActivityIndicator accessibilityLabel="Loading RSVPs" />
+            <EasedSwap
+              id={
+                info != null
+                  ? 'filled'
+                  : loadError === ''
+                    ? 'loading'
+                    : 'failed'
+              }
+            >
+              {info == null ? (
+                loadError === '' ? (
+                  <ActivityIndicator accessibilityLabel="Loading RSVPs" />
+                ) : (
+                  <View>
+                    <Text accessibilityRole="alert" style={styles.error}>
+                      {loadError}
+                    </Text>
+                    <Button
+                      label="Retry RSVPs"
+                      onPress={() => {
+                        setRetry(value => value + 1)
+                      }}
+                    />
+                  </View>
+                )
               ) : (
                 <>
-                  <Text accessibilityRole="alert" style={styles.error}>
-                    {loadError}
-                  </Text>
-                  <Button
-                    label="Retry RSVPs"
-                    onPress={() => {
-                      setRetry(value => value + 1)
-                    }}
-                  />
-                </>
-              )
-            ) : (
-              <Card style={styles.people}>
-                {eventReplyRows(infos).map((row, index) => (
-                  <View
-                    key={row.userId}
-                    style={[styles.person, index > 0 && styles.divider]}
-                    testID={`quick-rsvp-row-${row.userId}`}
-                  >
-                    <View style={styles.line}>
-                      <PersonEmblem
-                        userId={row.userId}
-                        name={row.name}
-                        uri={row.avatarUrl}
-                        size={2}
-                      />
-                      <Text style={styles.name}>{row.name}</Text>
-                      <View style={styles.control}>
-                        <EventRsvpPill
-                          userId={row.userId}
-                          name={row.name}
-                          value={row.response}
-                          widthRem={16.5}
-                          oneLineLabels
-                          boldLabels
-                          disabled={busy[row.userId]}
-                          onChange={response => {
-                            change(row.userId, response).catch(() => undefined)
-                          }}
-                        />
+                  {when !== '' && <Text style={styles.detail}>{when}</Text>}
+                  {info.venue != null && (
+                    <Text selectable style={styles.detail}>
+                      {info.venue}
+                    </Text>
+                  )}
+                  {info.address != null && info.address !== info.venue && (
+                    <Text selectable style={styles.detail}>
+                      {info.address}
+                    </Text>
+                  )}
+                  <Card style={styles.people}>
+                    {eventReplyRows(infos).map((row, index) => (
+                      <View
+                        key={row.userId}
+                        style={[styles.person, index > 0 && styles.divider]}
+                        testID={`quick-rsvp-row-${row.userId}`}
+                      >
+                        <View style={styles.line}>
+                          <PersonEmblem
+                            userId={row.userId}
+                            name={row.name}
+                            uri={row.avatarUrl}
+                            size={2}
+                          />
+                          <Text style={styles.name}>{row.name}</Text>
+                          <View style={styles.control}>
+                            <EventRsvpPill
+                              userId={row.userId}
+                              name={row.name}
+                              value={row.response}
+                              widthRem={16.5}
+                              oneLineLabels
+                              boldLabels
+                              disabled={busy[row.userId]}
+                              onChange={response => {
+                                change(row.userId, response).catch(
+                                  () => undefined
+                                )
+                              }}
+                            />
+                          </View>
+                        </View>
+                        <EasedSwap
+                          id={errors[row.userId] ?? ''}
+                          open={(errors[row.userId] ?? '') !== ''}
+                        >
+                          <Text accessibilityRole="alert" style={styles.error}>
+                            {errors[row.userId]}
+                          </Text>
+                        </EasedSwap>
                       </View>
-                    </View>
-                    {errors[row.userId] != null &&
-                      errors[row.userId] !== '' && (
-                        <Text accessibilityRole="alert" style={styles.error}>
-                          {errors[row.userId]}
-                        </Text>
-                      )}
-                  </View>
-                ))}
-              </Card>
-            )}
+                    ))}
+                  </Card>
+                </>
+              )}
+            </EasedSwap>
           </ScrollView>
           <Button label="Done" kind="secondary" onPress={onClose} />
         </View>

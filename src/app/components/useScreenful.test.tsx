@@ -3,7 +3,7 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act, useEffect, useState } from 'react'
 
 import { mount, settle, unmount } from '../../test/gameFormDom'
-import { useScreenful } from './useScreenful'
+import { SCREENFUL, useScreenful } from './useScreenful'
 
 const rows = (from: number, to: number): string[] =>
   Array.from({ length: to - from }, (_, index) => `row ${from + index}`)
@@ -54,12 +54,22 @@ describe('a list that changes a screenful at a time', () => {
     await act(async () => {
       give(rows(0, 30))
     })
-    expect(drawn()).deep.equals(rows(0, 8))
-    expect(growing()).equals(8)
+    expect(drawn()).deep.equals(rows(0, SCREENFUL))
+    expect(growing()).equals(SCREENFUL)
     await settle(400)
     expect(drawn()).deep.equals(rows(0, 30))
     // The rest stand below, off the screen.
     expect(growing()).equals(0)
+  })
+
+  it('grows a screenful in the place of rows that leave', async () => {
+    await mount(<List first={rows(0, 4)} />)
+    await act(async () => {
+      give(rows(10, 40))
+    })
+    expect(drawn(false)).deep.equals(rows(0, 4))
+    expect(drawn()).deep.equals(rows(10, 10 + SCREENFUL))
+    expect(growing()).equals(SCREENFUL)
   })
 
   it('takes rows below the screen away at once, and those on it as they leave', async () => {
@@ -68,9 +78,9 @@ describe('a list that changes a screenful at a time', () => {
       give(['row 20'])
     })
     expect(drawn()).deep.equals(['row 20'])
-    expect(drawn(false)).deep.equals(rows(0, 8))
+    expect(drawn(false)).deep.equals(rows(0, SCREENFUL))
     await act(async () => {
-      for (const key of rows(0, 8)) gone(key)
+      for (const key of rows(0, SCREENFUL)) gone(key)
     })
     expect(drawn(false)).deep.equals([])
   })

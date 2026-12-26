@@ -344,6 +344,7 @@ describe('creation and organization interface behavior', () => {
         onOpenGame={(id, _title, options) => opened.push({ id, options })}
       />
     )
+    await settle()
     expect(document.body.textContent).includes('1–4')
     expect(document.body.textContent).includes(
       'Withdrawal — Demo Guest withdrew'
@@ -1396,6 +1397,7 @@ describe('creation and organization interface behavior', () => {
       />
     )
     await mount(render())
+    await settle()
     expect(document.body.textContent).includes(
       'No game has a video attached yet.'
     )
