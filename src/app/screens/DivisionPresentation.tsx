@@ -1222,7 +1222,7 @@ export function DivisionPresentation(
           choices={[
             {
               label: 'Team this division manages',
-              detail: `${division.name} becomes the team's parent; its administrators manage the team.`,
+              detail: `${division.name} becomes the team's parent: its administrators manage the team, and the team plays in ${division.name}.`,
               onPress: () => {
                 management.onAddTeam('parent')
               }
@@ -1248,7 +1248,7 @@ export function DivisionPresentation(
           choices={[
             {
               label: 'Team',
-              detail: `A team managed by ${division.name}.`,
+              detail: `A team managed by ${division.name} that plays in it.`,
               onPress: management.onCreateTeam
             },
             {

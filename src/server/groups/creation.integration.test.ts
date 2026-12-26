@@ -24,15 +24,15 @@ describe('minimal group creation HTTP service', function () {
   after(async () => {
     await f?.h.close()
   })
-  it('preserves parent-only context, explicit fixture administration and independent locality', async () => {
+  it('has a team made in a division managed by it and playing in it, with explicit fixture administration and independent locality', async () => {
     const { h, teamA, divisionA, leagueA } = f
     expect(
       await h.db
         .selectFrom('division_teams')
-        .selectAll()
+        .select(['division_id', 'active'])
         .where('team_id', '=', teamA)
         .execute()
-    ).length(0)
+    ).deep.equals([{ division_id: divisionA, active: true }])
     expect(
       await h.db
         .selectFrom('teams')

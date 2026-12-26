@@ -2,7 +2,9 @@ import type { Kysely } from 'kysely'
 
 import { asGameProposal } from '../../../common/gameApprovals'
 import { RECORDING_UPLOAD } from '../../../common/notifications'
+import { atomic } from '../../db/atomic'
 import type { Database } from '../../db/database'
+import { addManagement } from '../../groups/participation'
 import { proposeGame } from '../../schedule/gameApprovals'
 import { createTeam } from '../../teams/createTeam'
 import { ensureGumboId, insertUser } from '../../users/insertUser'
@@ -210,10 +212,9 @@ export async function runLongLists(
       )
       .onConflict(oc => oc.doNothing())
       .execute()
-    await db
-      .insertInto('division_team_parents')
-      .values({ division_id: divisions[0], team_id: id })
-      .execute()
+    await atomic(db, async trx => {
+      await addManagement(trx, [{ teamId: id, divisionId: divisions[0] }])
+    })
     return id
   }
   const hawks = await team('Demo Hawks', user, leagueA, [divisionA, playoffs])

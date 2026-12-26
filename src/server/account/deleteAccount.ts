@@ -2,7 +2,7 @@ import { type Kysely, sql } from 'kysely'
 
 import { conflict, HttpError, unauthorized } from '../../common/errors'
 import type { GroupRef } from '../../common/groupCreation'
-import { DELETED_NAME } from '../../common/names'
+import { DELETED_NAME, nameList } from '../../common/names'
 import { activeNodeIds } from '../admin/nodeAdministration'
 import { MERGE_LOCK, onePerson } from '../admin/people'
 import { signOutEverywhere } from '../auth/sessions'
@@ -261,7 +261,7 @@ export async function deleteAccount(
     unattended.sort()
     if (unattended.length > 0)
       throw conflict(
-        `Add another administrator to ${listOf(unattended)} before deleting your account`
+        `Add another administrator to ${nameList(unattended)} before deleting your account`
       )
     await signOutEverywhere(trx, userIds, at)
     await eraseAnalytics(trx, userIds)
@@ -273,11 +273,4 @@ export async function deleteAccount(
     )
     return userIds
   })
-}
-
-/** `A`, `A and B`, `A, B and C`. */
-function listOf(names: string[]): string {
-  return names.length < 2
-    ? names.join('')
-    : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 }
