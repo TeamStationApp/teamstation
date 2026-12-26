@@ -132,6 +132,7 @@
       top,
       bottom,
       scrollY: window.scrollY,
+      trial: window.trialRows?.(),
       root,
       rootDrift,
       strip,

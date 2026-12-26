@@ -995,6 +995,56 @@ async function topHiddenVisits(ctx: HarnessContext): Promise<void> {
   ])
 }
 
+/** Throwaway trial: the toolbar hides and shows once per variant, filmed. */
+async function easeTrial(ctx: HarnessContext): Promise<void> {
+  const control = controlOf(ctx)
+  const origin = ctx.stack.origin
+  await requireStagedProbe(origin)
+  const world = await ctx.fixture('coach-game')
+  const { platform, appId } = browserAppOf(ctx.surface)
+  const m = await ctx.attach('phone', { platform, appId })
+  const s = scorerOn(m, ctx.surface, origin, ctx.artifact)
+  const run = randomUUID()
+  const fresh = freshReading(probeControl(control), run)
+  const list = (process.env.EASE_LIST ?? 'asis,nogrow,hold,holdnogrow,holdlate').split(',')
+  const reps = Number(process.env.EASE_REPS ?? 3)
+  const log: unknown[] = []
+  const body = async (): Promise<void> => {
+    await clearSignInLimits(ctx)
+    await signInOnPhone(m, world.accounts.scorekeeper, origin, true)
+    await m.launchApp({ appId: SAFARI, stopApp: true })
+    await m.openLink({
+      link: `${origin}/viewportProbe/scoring.html?run=${run}&game=${world.ids.game}&ease=${list.join(',')}`,
+      browser: true
+    })
+    await s.shown('^Open scoring menu$', 60000)
+    await restingReading(fresh, r => !toolbarHidden(r))
+    for (let rep = 0; rep < reps; rep++)
+      await filmed(ctx, m, `ease-${rep}`, async () => {
+        const began = Date.now()
+        for (const variant of list) {
+          await pause(700)
+          await hideSafariToolbar(m)
+          await pause(1300)
+          const hidden = await fresh('scoring', toolbarHidden)
+          log.push({ rep, variant, at: Date.now() - began, root: hidden.root?.top })
+          await reopenSafariToolbar(m, true, 'top')
+          await pause(1300)
+          const back = await fresh('scoring', r => !toolbarHidden(r))
+          log.push({ rep, variant, back })
+        }
+      })
+  }
+  await withCleanups(async () => {
+    await eachLayout(ctx, m, body, ['top'])
+  }, [
+    () => {
+      writeFileSync(ctx.artifact('ease.json'), JSON.stringify(log, null, 2))
+    },
+    ...leavePage(m, origin)
+  ])
+}
+
 /** The phone and, for `bottom-strip`, the second scorer's browser. */
 const phone = (device: 'ios-phone' | 'android-phone'): SurfaceNeeds => ({
   devices: [{ role: SCORER_ROLE, needs: [device, 'gpu'], simulator: 'never' }],
@@ -1035,11 +1085,13 @@ export default defineHarness({
     'bottom-strip': bottomStrip,
     'above-toolbar': aboveToolbar,
     'top-hidden': topHidden,
-    'top-hidden-visits': topHiddenVisits
+    'top-hidden-visits': topHiddenVisits,
+    'ease-trial': easeTrial
   },
   // Only Safari on an iPhone has a Top toolbar that hides on this page.
   scenarioOn: {
     'top-hidden': ['web-safari-ios'],
-    'top-hidden-visits': ['web-safari-ios']
+    'top-hidden-visits': ['web-safari-ios'],
+    'ease-trial': ['web-safari-ios']
   }
 })

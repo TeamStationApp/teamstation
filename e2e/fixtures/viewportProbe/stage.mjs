@@ -16,6 +16,7 @@ await mkdir(target, { recursive: true })
 for (const asset of [
   'index.html',
   'surface.js',
+  'ease.js',
   'reference.html',
   'session.html',
   'session.js'
@@ -44,6 +45,6 @@ await writeFile(
   resolve(target, 'scoring.html'),
   index.replace(
     app,
-    '<script src="/viewportProbe/scene.js"></script>\n<script src="/viewportProbe/surface.js"></script>\n$&'
+    '<script src="/viewportProbe/scene.js"></script>\n<script src="/viewportProbe/ease.js"></script>\n<script src="/viewportProbe/surface.js"></script>\n$&'
   )
 )
