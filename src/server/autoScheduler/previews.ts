@@ -152,8 +152,23 @@ export async function lockGameClosures(
     .execute()
 }
 
-export function snapshotOf(row: PreviewRow): Snapshot {
-  return row.input as Snapshot
+/**
+ * What a preview was built from. One stored before exhibition games left the
+ * Auto-Scheduler kept its flagged teams apart; they join the participants
+ * here, where every reader finds them.
+ */
+export function snapshotOf(row: Pick<PreviewRow, 'input'>): Snapshot {
+  const snap = row.input as Snapshot
+  for (const division of snap.engine.divisions as Array<
+    Snapshot['engine']['divisions'][number] & { exhibitionTeams?: string[] }
+  >) {
+    if (division.exhibitionTeams == null) continue
+    division.participants = [
+      ...new Set([...division.participants, ...division.exhibitionTeams])
+    ]
+    delete division.exhibitionTeams
+  }
+  return snap
 }
 
 export function optionsOf(row: PreviewRow): ScheduleOption[] {
@@ -204,14 +219,7 @@ export async function previewView(
       gameMinutes: division.settings.gameMinutes,
       // Its first day, where the preview's Week 1 starts.
       startsOn: division.settings.startsOn,
-      // A snapshot stored before M1 kept its flagged teams apart.
-      participants: [
-        ...new Set([
-          ...division.participants,
-          ...((division as { exhibitionTeams?: string[] }).exhibitionTeams ??
-            [])
-        ])
-      ],
+      participants: division.participants,
       // The fields its games may go on, for the add-game picker.
       fieldIds: division.settings.fieldIds ?? []
     })),

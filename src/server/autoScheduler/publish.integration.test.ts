@@ -1752,6 +1752,68 @@ describe('publishing a schedule preview', function () {
     ).equals(16)
   })
 
+  it('reads the flagged teams an older preview kept apart: a booking of theirs stops its publication, and a game may be added for them', async () => {
+    const { db } = w.fx.f.h
+    const built = await build({ mode: 'full', existing: 'workAround' })
+    const { input } = await db
+      .selectFrom('schedule_previews')
+      .select('input')
+      .where('id', '=', built.body.id)
+      .executeTakeFirstOrThrow()
+    const { engine } = input as Snapshot
+    const [division] = engine.divisions
+    const counted = engine.fixed.flatMap(game => [
+      game.homeTeamId,
+      game.awayTeamId
+    ])
+    // A team only the division's list names, stored as it once was.
+    const flagged = division.participants.find(id => !counted.includes(id))!
+    Object.assign(division, {
+      participants: division.participants.filter(id => id !== flagged),
+      exhibitionTeams: [flagged]
+    })
+    await db
+      .updateTable('schedule_previews')
+      .set({ input: JSON.stringify(input) })
+      .where('id', '=', built.body.id)
+      .execute()
+    const game = built.body.options[0].games.find(each =>
+      [each.homeTeamId, each.awayTeamId].includes(flagged)
+    )!
+    await db
+      .insertInto('games')
+      .values({
+        id: 'gam_elsewhere',
+        home_team_id: w.fx.f.teamB,
+        away_team_id: flagged,
+        start_at: new Date(game.startAt),
+        end_at: new Date(game.endAt),
+        status: 'scheduled'
+      })
+      .execute()
+    const stale = await publish(built.body.id)
+    expect(stale.status).equals(409)
+    expect(
+      (
+        stale.body as unknown as {
+          details: { stale: Array<{ gameKey: string; problem: string }> }
+        }
+      ).details.stale
+    ).deep.include({
+      gameKey: game.key,
+      problem: 'A team already plays at this time.'
+    })
+    await db.deleteFrom('games').where('id', '=', 'gam_elsewhere').execute()
+    const edited = await w.call(
+      101,
+      'PUT',
+      `/schedule-previews/${built.body.id}`,
+      { option: 0, rejectedGameKeys: [game.key], addedGames: [game] }
+    )
+    expect(edited.status, JSON.stringify(edited.body)).equals(200)
+    expect((await publish(built.body.id)).status).equals(200)
+  })
+
   it('answers 409 when a field booking, a new game or a merged team changed things since the build', async () => {
     const built = await build({ mode: 'full', existing: 'workAround' })
     const first = built.body.options[0].games[0]
