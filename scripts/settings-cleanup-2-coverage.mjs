@@ -49,7 +49,7 @@ const uiPatterns = [
   'src/app/screens/EventRsvpModal.test.tsx',
   'src/app/components/RolesModal.test.tsx',
   'src/app/walkup/DjLineupRow.test.tsx',
-  'src/app/components/ManageGear.test.tsx',
+  'src/app/components/useMayManage.test.tsx',
   'src/app/components/nativeInitialsMeasurement.test.tsx',
   'src/app/components/settingsCleanup3Pieces.test.tsx',
   'src/app/screens/TeamPage.test.tsx',
