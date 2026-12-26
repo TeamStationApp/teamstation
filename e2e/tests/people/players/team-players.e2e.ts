@@ -9,6 +9,7 @@ import {
 } from '../../../core/spec'
 import { recordScreen } from '../../../core/video'
 import { expression } from '../../../core/webReads'
+import { setAnswers } from '../../../rigs/app/pageAnswers'
 import { scriptLiteral } from '../../../rigs/pageScript'
 
 /**
@@ -168,25 +169,6 @@ async function rowsSeen(session: WebSession): Promise<RowsSeen[]> {
   return await probe<RowsSeen[]>(session, 'window.managementRowsSeen')
 }
 
-/**
- * Keeps the page waiting for the body of every answer from here, until
- * `releaseAnswers()` is called in it. A Mason browser takes a `latency`
- * without slowing anything, and cannot delay a mocked answer.
- */
-async function holdAnswers(session: WebSession): Promise<void> {
-  await session.m.evalBrowserScript({
-    script: `
-      const released = new Promise(resolve => { window.releaseAnswers = resolve })
-      for (const name of ['text', 'json']) {
-        const real = Response.prototype[name]
-        Response.prototype[name] = function () {
-          return released.then(() => real.call(this))
-        }
-      }
-      return 'held'`
-  })
-}
-
 /** A second of the page as it is, for the film. */
 const rest = async (): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, 1000))
@@ -220,7 +202,7 @@ async function saveName(
   })
   await m.waitForAnimationToEnd()
   await watchRows(session)
-  await holdAnswers(session)
+  await setAnswers(session.web, [{ url: '.', how: 'hold' }])
   await recordScreen(m, ctx.runDir, 'team-management-save', async () => {
     await rest()
     await m.tapOn({ text: 'Save name', timeout: 15000 })
@@ -230,9 +212,7 @@ async function saveName(
       chevrons: 4,
       locked: 4
     })
-    await m.evalBrowserScript({
-      script: `window.releaseAnswers(); return 'released'`
-    })
+    await setAnswers(session.web, [])
     await m.assertVisible({ text: 'Name saved', timeout: 30000 })
     await rest()
   })
