@@ -2,16 +2,9 @@ import type { FixtureManifest } from '../../../core/fixtures'
 import { BlockedError } from '../../../core/result'
 import type { HarnessContext, WebSession } from '../../../core/spec'
 import type { Page } from '../../../core/web'
-import type { FieldDriver } from '../../fieldPointer'
-import { THREE_STATE } from '../../fieldScene.cjs'
+import { type FieldDriver, maestroDriver } from '../../fieldPointer'
+import { FIELD_SCENE_PROBE, THREE_STATE } from '../../fieldScene.cjs'
 import { scriptLiteral } from '../../pageScript'
-import {
-  fieldDriver,
-  openScoringBrowser,
-  pageFor,
-  requestList,
-  type WatchOptions
-} from '../scoringPage'
 import { enabled, pressControl } from '../webScorer'
 
 /**
@@ -72,20 +65,6 @@ export function unexpectedWrite(method: string, path: string): boolean {
     path.endsWith('/guest-players') ||
     path === '/api/v1/analytics/events'
   )
-}
-
-/**
- * A page expression: `css` is on the page and no animation or transition runs
- * on it or on anything it is in, so its box is where it settles. Two equal
- * reads would not do: a busy page can go that long without drawing a frame.
- */
-export function settledScript(css: string): string {
-  return `(() => {
-    const node = document.querySelector(${scriptLiteral(css)})
-    return node != null && !document.getAnimations().some(
-      animation => animation.playState === 'running' && animation.effect?.target?.contains(node)
-    )
-  })()`
 }
 
 /** The selector for a control whose label is exactly `label`. */
@@ -154,7 +133,7 @@ export function sceneScript(body: string): string {
 })()`
 }
 
-export interface FieldOptions extends WatchOptions {
+export interface FieldOptions {
   /** The window, and whether it is a phone's touch screen. */
   size: { width: number; height: number }
   touch?: boolean
@@ -197,8 +176,7 @@ export interface FieldDevice {
 
 /** What a scenario has open: the world, the browser, and how it is driven. */
 export class ScoringField {
-  /** Writes to the API that are no save; needs `observeNetwork`. */
-  readonly unexpected: string[]
+  readonly unexpected: string[] = []
   private refusing = false
   /**
    * Whether writes are counted: from the game's page on, so the sign-in
@@ -209,27 +187,26 @@ export class ScoringField {
   constructor(
     readonly ctx: HarnessContext,
     readonly world: FixtureManifest,
-    readonly session: WebSession,
-    asked: WatchOptions = {},
-    /** The page as it is read: the session's Mason page unless given. */
-    readonly page: Page = pageFor(session, asked)
+    readonly session: WebSession
   ) {
-    this.unexpected = requestList(asked, '`unexpected`')
-    if (asked.observeNetwork === true)
-      page.on('request', request => {
-        const url = new URL(request.url())
-        if (this.watching && unexpectedWrite(request.method(), url.pathname))
-          this.unexpected.push(`${request.method()} ${url.pathname}`)
-      })
+    session.page.on('request', request => {
+      const url = new URL(request.url())
+      if (this.watching && unexpectedWrite(request.method(), url.pathname))
+        this.unexpected.push(`${request.method()} ${url.pathname}`)
+    })
   }
 
   get m(): FieldDevice {
     return this.session.m as FieldDevice
   }
 
+  get page(): Page {
+    return this.session.page
+  }
+
   /** The field, driven through Mason. */
   get field(): FieldDriver {
-    return fieldDriver(this.session.m)
+    return maestroDriver(this.session.m)
   }
 
   /** The game's page address, with `suffix` after it. */
@@ -283,9 +260,8 @@ export class ScoringField {
     )) as Rect
   }
 
-  /** The centre of `label` once nothing moves it: a menu's rows grow into place. */
+  /** The centre of the control labelled `label`. */
   async centre(label: string): Promise<Point> {
-    await this.until(settledScript(labelled(label)))
     const r = await this.rect(labelled(label))
     return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
   }
@@ -383,7 +359,8 @@ export class ScoringField {
 
 /**
  * A fresh `scoring-field` world set up as `options` asks, the stack's web
- * build in a browser at `options.size`, the scorer signed in through the real password form, and the
+ * build in this machine's browser at `options.size` with the field's scene
+ * probe, the scorer signed in through the real password form, and the
  * game's scoring screen (or `options.path`) open.
  */
 export async function openField(
@@ -396,12 +373,13 @@ export async function openField(
   const world = await ctx.fixture(WORLD)
   for (const [text, values] of setupStatements(world, options))
     await control.sql(text, values)
-  const { session, page } = await openScoringBrowser(ctx, options.size, {
-    observeNetwork: options.observeNetwork,
+  const session = await ctx.browser(options.size, {
+    observeNetwork: true,
+    beforeLoad: FIELD_SCENE_PROBE,
     ...(options.touch === true ? { touch: options.size } : {})
   })
-  page.setDefaultTimeout(30000)
-  const field = new ScoringField(ctx, world, session, options, page)
+  session.page.setDefaultTimeout(30000)
+  const field = new ScoringField(ctx, world, session)
   await field.go('/')
   await control.rateLimits({
     clear: ['password', 'passwordParameters', 'emailCode']

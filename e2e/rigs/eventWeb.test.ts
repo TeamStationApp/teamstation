@@ -4,7 +4,7 @@ import { describe, it } from 'mocha'
 import { NEWER_CHAT_KINDS } from '../../src/common/chatKinds'
 import { HttpError } from '../../src/common/errors'
 import { GAME_SOCKET_PROTOCOL } from '../../src/common/gameSocket'
-import { SCORING_FEATURES } from '../../src/common/scoring/actions'
+import { SCORING_FEATURES } from '../../src/common/scoring/teamRecord'
 import {
   api,
   at,
@@ -355,9 +355,9 @@ describe('eventWeb', function () {
           })
         ]),
         'x',
-        200,
+        1,
         async () => {
-          await new Promise(resolve => setTimeout(resolve, 210))
+          await new Promise(resolve => setTimeout(resolve, 5))
         }
       )
     } catch (error) {

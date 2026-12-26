@@ -508,7 +508,6 @@ describe('the board overlay rig', function () {
         ingestFiles: async () => ({
           live: { segmentSeconds: segment },
           names: [],
-          sizes: {},
           master: ''
         })
       } as any,

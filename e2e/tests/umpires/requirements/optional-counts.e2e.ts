@@ -17,7 +17,6 @@ import {
 import {
   contains,
   element,
-  evaluate,
   tap,
   tapCss,
   textOf
@@ -93,19 +92,12 @@ export default defineHarness({
         '[aria-label="Apply umpire requirements to the below divisions"]'
       for (const size of [NARROW, SMALLEST]) {
         await web.resize(size)
-        const geometry = await evaluate(
-          web,
-          (css: string) => {
-            const n = document.querySelector(css)!
-            return {
-              width: n.getBoundingClientRect().width,
-              parent: n.parentElement!.getBoundingClientRect().width,
-              text: n.textContent,
-              overflow: document.documentElement.scrollWidth > innerWidth
-            }
-          },
-          action
-        )
+        const geometry = await web.page.$eval(action, n => ({
+          width: n.getBoundingClientRect().width,
+          parent: n.parentElement!.getBoundingClientRect().width,
+          text: n.textContent,
+          overflow: document.documentElement.scrollWidth > innerWidth
+        }))
         expect(geometry.width).at.most(geometry.parent)
         expect(geometry.overflow).equals(false)
         expect(geometry.text).equals(

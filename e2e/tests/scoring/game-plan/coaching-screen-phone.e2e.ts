@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-
 import { expect } from 'chai'
 
 import { NOTICE_TEXT_AREA } from '../../../../src/app/scoring/scoringControlStyle'
@@ -14,7 +12,6 @@ import {
   openCoachApp,
   type Rect
 } from '../../../rigs/coach/coachApp'
-import { cardLines, cardProblem } from '../../../rigs/scoring/fieldCards'
 import { safeStroke } from '../../../rigs/scoring/phoneScorer'
 import { tapPoint } from '../../../rigs/tapPoint'
 
@@ -37,8 +34,7 @@ import { tapPoint } from '../../../rigs/tapPoint'
  * the coaching screen, and ten into the notice strip kept above that inset
  * on the scorekeeper's Set Team Rosters sheet; and
  * Cancel restores a lineup a player was taken out of. S5: the Defense
- * field's nine cards on six rows, each with its position over its fielder's
- * whole name, read from the screenshot.
+ * field's nine cards on six rows, each name inside its card on two lines.
  * D4 and D3 drag on the Defense tab: a vacated box takes a dropped bench
  * player; a swipe or a quick drag from a card's name lifts nobody, the same
  * quick drag from its grip does, and a held name then dragged does.
@@ -380,15 +376,6 @@ const nameOf = (card: Rect): Point => ({
   y: card.y + card.height / 2
 })
 
-/** The Hosts' fielder at each position, as the lineup fixture places them. */
-async function homeFielders(): Promise<Map<string, string>> {
-  const { LINEUP_NAMES } =
-    await import('../../../../src/server/dev/lineupFixture')
-  const { POSITIONS: order } =
-    await import('../../../../src/common/scoring/state')
-  return new Map(order.map((at, index) => [at, LINEUP_NAMES.home[index]]))
-}
-
 async function homeNames(): Promise<Set<string>> {
   const { LINEUP_NAMES } =
     await import('../../../../src/server/dev/lineupFixture')
@@ -634,21 +621,6 @@ export default defineHarness({
         Math.abs(bottom - (coaching.height - BOTTOM_INSET - 8 + FOOTER_DROP)),
         `the coaching bar ends ${FOOTER_DROP} points into the bottom inset`
       ).at.most(1)
-      expect(
-        (await phone.all()).some(n => labelOf(n) === 'Cancel'),
-        'nothing to cancel yet'
-      ).equals(false)
-      await m.takeScreenshot({ path: ctx.artifact('coach-footer-phone.png') })
-      // Taking the leadoff batter out moves his card off the lineup;
-      // Cancel puts it back.
-      const order = await phone.lineup()
-      expect(order.length, 'the lineup lists its batters').greaterThan(1)
-      await m.tapOn({ text: order[0] })
-      await pause(1000)
-      expect(await phone.lineup(), 'the lineup changed').not.deep.equals(order)
-      // A tap while the lineup still settles is lost: let it come to rest.
-      await m.waitForAnimationToEnd()
-      await pause(1500)
       const nodes = await phone.all()
       const at = (text: string): Rect | undefined =>
         nodes.find(n => labelOf(n) === text && n.bounds != null)?.bounds
@@ -667,6 +639,17 @@ export default defineHarness({
         Math.abs(cancel!.y + cancel!.height / 2 - (save!.y + save!.height / 2)),
         'Cancel is on Save Rosters’ row'
       ).at.most(4)
+      await m.takeScreenshot({ path: ctx.artifact('coach-footer-phone.png') })
+      // Taking the leadoff batter out moves his card off the lineup;
+      // Cancel puts it back.
+      const order = await phone.lineup()
+      expect(order.length, 'the lineup lists its batters').greaterThan(1)
+      await m.tapOn({ text: order[0] })
+      await pause(1000)
+      expect(await phone.lineup(), 'the lineup changed').not.deep.equals(order)
+      // A tap while the lineup still settles is lost: let it come to rest.
+      await m.waitForAnimationToEnd()
+      await pause(1500)
       await m.tapOn({ text: 'Cancel' })
       // Cancel reads the game again; wait for its lineup.
       let restored = await phone.lineup()
@@ -750,33 +733,12 @@ export default defineHarness({
           Math.max(at('3B').y + at('3B').height, at('1B').y + at('1B').height),
         'P is below 3B and 1B'
       ).equals(true)
-      // The phone lists the text inside few of the cards, or none, so each
-      // card is read from the screenshot: its position, and under it its
-      // fielder's whole name on one line.
-      const picture = ctx.artifact('defense-field.png')
-      await phone.m.takeScreenshot({ path: picture })
-      const window = ((await phone.m.hierarchy()) as Node).bounds!
-      // A PNG's width is its header's bytes 16 to 19.
-      const scale = readFileSync(picture).readUInt32BE(16) / window.width
-      const fielders = await homeFielders()
-      const problems = POSITIONS.flatMap(position => {
-        const lines = cardLines(
-          picture,
-          at(position),
-          scale,
-          ctx.artifact(`defense-card-${position}.png`)
-        )
-        return cardProblem(lines, position, fielders.get(position)!) ?? []
-      })
-      expect(
-        problems,
-        'each card reads its position over its name'
-      ).deep.equals([])
-      // Any name the phone does list must lie wholly inside one card, on
-      // DefensiveField's 17-point line (11 × 1.25 = 13.75 points, × 1.2,
-      // rounded). A phone whose Text Size is set larger draws it larger too,
-      // so a line may be up to a quarter larger, and a point more, which a
-      // name wrapped onto two lines never is.
+      // XCUITest exposes only some cards' text, so every name it does show
+      // in the field must lie wholly inside one card, on DefensiveField's
+      // 17-point line (11 × 1.25 = 13.75 points, × 1.2, rounded). A phone
+      // whose Text Size is set larger draws it larger too, so a line may be
+      // up to a quarter larger, and a point more, which a name wrapped onto
+      // two lines never is.
       const line = Math.round(11 * 1.25 * 1.2)
       const fieldBottom = Math.max(
         ...[...cards.values()].map(card => card.y + card.height)
@@ -792,6 +754,9 @@ export default defineHarness({
           n.bounds.y < fieldBottom &&
           !POSITIONS.includes(labelOf(n)) &&
           !['Help', 'Clear'].includes(labelOf(n))
+      )
+      expect(shown.length, 'the hierarchy shows a fielder’s name').greaterThan(
+        0
       )
       for (const text of shown) {
         const holder = POSITIONS.filter(position =>

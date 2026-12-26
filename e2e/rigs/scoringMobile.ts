@@ -23,7 +23,6 @@ import { boxOf, flatten, type Node } from './app/keyboardDock'
 import { appLink, openInApp } from './app/pointAtStack'
 import { labelOf } from './coach/coachApp'
 import { APP_OF, openPhoneScorer } from './scoring/phoneScorer'
-import { backFromRosters } from './scoring/rosterFooter'
 import { apiPeer } from './scoringLayout'
 import { freshReading, type Reading, type ViewportBox } from './scoringViewport'
 import { signOutApp } from './streaming/soakSignIn'
@@ -242,8 +241,8 @@ function verify(layout: Layout, androidPixels: boolean): void {
 }
 
 /**
- * The viewport probe pages are in the web build of a stack brought up with
- * the `viewport-probe` service. On a stack whose build lacks them,
+ * The viewport probe pages are copied into the stack's web build by
+ * `e2e/fixtures/viewportProbe/stage.mjs`. On a stack whose build lacks them,
  * `/viewportProbe/*.html` is the app's own index.html (the single-page
  * fallback), and a phone opening it only lands on the app: the run is
  * blocked before a phone is asked to.
@@ -255,7 +254,7 @@ async function requireProbe(origin: string): Promise<void> {
   const text = res.ok ? await res.text() : ''
   if (!text.includes('/viewportProbe/surface.js'))
     throw new BlockedError(
-      "this stack's web build has no viewport probe pages, which a phone browser's layout is read through: bring the stack up with --services viewport-probe"
+      "this stack's web build has no viewport probe pages (e2e/fixtures/viewportProbe/stage.mjs), which a phone browser's layout is read through"
     )
 }
 
@@ -774,8 +773,7 @@ async function exercise(
             .failedReads
         ).greaterThan(0)
       }, 30000)
-      if (ctx.surface === 'web-chrome-android') await tap('Back')
-      else await backFromRosters(m)
+      await tap('Cancel')
       const disconnected = await wait(
         l => /Offline/i.test(l.noticeText ?? '') && noticeHasArrived(l)
       )

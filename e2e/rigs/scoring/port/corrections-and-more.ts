@@ -3,16 +3,12 @@ import type { HarnessContext, WebSession } from '../../../core/spec'
 import type { Page } from '../../../core/web'
 import {
   type FieldDriver,
+  installSceneProbe,
   placeOffered,
   setTrajectory
 } from '../../fieldPointer'
 import { scriptLiteral } from '../../pageScript'
 import { tapPoint } from '../../tapPoint'
-import {
-  openScoringBrowser,
-  requestList,
-  type WatchOptions
-} from '../scoringPage'
 import { type WebScorer, webScorer } from '../webScorer'
 
 /**
@@ -66,14 +62,11 @@ export interface Desk {
   field: FieldDriver
   /** The game's scoring path on the stack's web build. */
   scorePath: string
-  /**
-   * Writes to the API that are no save of the scorer's, as `METHOD /path`;
-   * needs `observeNetwork`.
-   */
+  /** Writes to the API that are no save of the scorer's, as `METHOD /path`. */
   unexpected: string[]
 }
 
-export interface GameOptions extends WatchOptions {
+export interface GameOptions {
   size?: { width: number; height: number }
   /** A phone's touch screen at `size`, where the page takes touches. */
   touch?: boolean
@@ -105,27 +98,21 @@ export async function openGame(
     ])
   }
   const size = options.size ?? SCORE_SIZE
-  const { observeNetwork, watchWrites } = options
-  const { session, page } = await openScoringBrowser(ctx, size, {
-    observeNetwork,
+  const session = await ctx.browser(size, {
+    observeNetwork: true,
     ...(options.touch === true ? { touch: size } : {})
   })
-  page.setDefaultTimeout(15000)
-  const scorer = webScorer(session, ctx.stack.origin, {
-    page,
-    observeNetwork,
-    watchWrites,
-    watched: { ctx, world }
-  })
-  const unexpected = requestList<string>(options, '`unexpected`')
+  await installSceneProbe(session.page)
+  session.page.setDefaultTimeout(15000)
+  const scorer = webScorer(session, ctx.stack.origin)
+  const unexpected: string[] = []
   // Only the scoring screen's own writes count: the sign-in's are its form's.
   let scoring = false
-  if (observeNetwork === true)
-    page.on('request', request => {
-      const path = new URL(request.url()).pathname
-      if (scoring && unexpectedWrite(request.method(), path))
-        unexpected.push(`${request.method()} ${path}`)
-    })
+  session.page.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (scoring && unexpectedWrite(request.method(), path))
+      unexpected.push(`${request.method()} ${path}`)
+  })
   await scorer.go('/')
   await ctx.signIn('scorer', session.m)
   const scorePath = `/games/${world.ids.game}/score`
@@ -137,7 +124,7 @@ export async function openGame(
     session,
     scorer,
     m: session.m,
-    page,
+    page: session.page,
     field: scorer.field(),
     scorePath,
     unexpected
@@ -157,7 +144,6 @@ export async function withGame(
 ): Promise<void> {
   const desk = await openGame(ctx, options)
   await work(desk)
-  await desk.scorer.finished()
   await desk.session.close()
 }
 

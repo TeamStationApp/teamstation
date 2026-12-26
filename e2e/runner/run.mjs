@@ -19,9 +19,7 @@
 //                roles no simulator can serve checked together against the
 //                mesh's listing, so a Mason feature it lacks
 //                (mason-gap:<feature>, capabilities.mjs masonGap) blocks
-//                before any stack or lease; each lease the caller holds
-//                (--lease, callerLeases.mjs) checked with its device, against
-//                the one listing; watched for a hub outage
+//                before any stack or lease; watched for a hub outage
 //                (hubOutage.mjs): a call safe to
 //                send again rides one out for up to five minutes; a step
 //                the outage stopped mid-way makes the run a harness-error
@@ -31,10 +29,7 @@
 //                spec declares (real-dictation, on the caller's speech and anthropic keys;
 //                google-maps, on the caller's googleMaps key; or both);
 //                its dump worlds restored and migrated
-//   7 devices    per role the device its caller holds a lease on (--lease),
-//                checked again and driven under that lease, which the run
-//                never renews or releases, else
-//                a free physical device on a Mason node, else a simulator where
+//   7 devices    per role a free physical device on a Mason node, else a simulator where
 //                the spec allows one, else a cloud phone where the machine
 //                allows them and the spec needs nothing a cloud phone lacks
 //                (cloud.mjs, --allow-cloud; first, with allowCloud "only"),
@@ -50,13 +45,9 @@
 //                launchApp tried once more after a re-attach; no clearState
 //                on a cloud phone, which is fresh); a cloud phone's
 //                platformInfo says cloud to the harness, which labels it so
-//   8 browser    a browser row's first browser, leased from the Mason
-//                mesh by the features its need names (meshBrowsers.mjs):
-//                Blocked runner:needs-mason-browser:<features> when no free
-//                browser carries them; the harness leases any further one
-//                from the same pool, and every lease goes at the end. The
-//                run's daemon home and pinned binary are still readied (the
-//                harness is handed both)
+//   8 browser    this machine's own, through its own local mason daemon,
+//                under the runner's daemon home with the pinned binary
+//                (readied for every run: the harness is handed both)
 //   9 run        the handover (handover.mjs: handover.json and the
 //                environment, the tools of tools.mjs by path), then
 //                harness.runScenario(spec, scenario, handoff, { maestro }),
@@ -64,14 +55,10 @@
 //                awaited or a throw from a timer, anywhere in the run, is
 //                the run's harness-error, at once, and never ends the
 //                process; its stack calls go through a fetch a sweep cuts
-//                off when it abandons the run at its ceiling (abandonable).
-//                When it, or a setup step, does not pass and a caller's
-//                lease has ended since the run took it, the run is Blocked
-//                naming that lease
+//                off when it abandons the run at its ceiling (abandonable)
 //  10 release    a cloud phone as soon as the scenario ends, its device
 //                minutes and the trial minutes left in run.log and
-//                result.json's runner.cloud; then leases (a device under its
-//                caller's lease is detached, its lease left), created devices, the browser daemon and its
+//                result.json's runner.cloud; then leases, created devices, the browser daemon and its
 //                profiles, the stack the run brought up (from the moment its
 //                ledger is written: one still coming up is stopped, and
 //                what its ledger names taken down): all in finally, or
@@ -122,6 +109,7 @@ import {
   variantRequest,
   variantRun
 } from './appVariants.mjs'
+import { openLocalBrowser } from './browsers.mjs'
 import {
   BUILD_SEAT,
   BUILD_WORKFLOW,
@@ -130,8 +118,8 @@ import {
   obtainBuild,
   obtainOnce
 } from './buildRuns.mjs'
-import { CallerLeases, leasesByRole, leaseValue } from './callerLeases.mjs'
 import {
+  BENCH_WEBCAM,
   capabilitiesOf,
   describeNeed,
   MASON_FEATURES,
@@ -146,11 +134,6 @@ import { createFallback } from './fallback.mjs'
 import {
   acceptGoldens,
   checkAccept,
-  goldenRows,
-  isMeshPin,
-  noMeshPinNote,
-  pinsForRow,
-  pinsUnder,
   prefetch,
   readSuite,
   scenarioPrefix,
@@ -182,19 +165,11 @@ import {
   hubsOf,
   isPhysical,
   leaseFirstFree,
-  webcamCropOf,
-  webcamGap
+  webcamCropOf
 } from './mesh.mjs'
-import {
-  browserGap,
-  browserPool,
-  featuresFor,
-  GOLDEN_CHROMIUM_BUILD,
-  goldenNeed,
-  takesGpuBrowser
-} from './meshBrowsers.mjs'
 import { requirePushed } from './pushed.mjs'
 import {
+  aiKeysOf,
   Blocked,
   declaredSecrets,
   HarnessFault,
@@ -392,11 +367,9 @@ export function handoffShapeProblems(handoff) {
   for (const [kind, id] of Object.entries(handoff.apps ?? {}))
     string(id, `apps.${kind}`)
   if (handoff.browser != null) {
-    string(handoff.browser.device, 'browser.device')
-    if (handoff.browser.placement !== 'mesh')
-      problems.push('browser.placement is not mesh')
-    if (!Array.isArray(handoff.browser.features))
-      problems.push('browser.features is not a list')
+    string(handoff.browser.daemon, 'browser.daemon')
+    if (!['droplet', 'mac'].includes(handoff.browser.placement))
+      problems.push('browser.placement is neither droplet nor mac')
   }
   if (!['isolated', 'none'].includes(handoff.stack?.kind))
     problems.push('stack.kind is neither isolated nor none')
@@ -505,6 +478,9 @@ export const cloudPlatformInfo = info =>
         isSimulator: false
       }
 
+/** The capability a `bench-webcam` role lacks while Mason lists no webcam crop for its device. */
+export const WEBCAM_GAP = 'mason-gap:webcam-crops'
+
 /** A device's webcam crop (mesh.mjs), which a `bench-webcam` role's device needs. */
 export { webcamCropOf }
 
@@ -581,8 +557,7 @@ export function once(fn) {
  * spec allows one and `simulatorSlots` is above 0. A device `excluded`
  * names (excludeDevices) is never listed, leased or waited for: a role whose
  * every matching physical device is excluded, with no simulator or cloud
- * phone to take, is blocked at once naming them. The devices the caller
- * holds for other roles (`reserved`) count for nothing here.
+ * phone to take, is blocked at once naming them.
  */
 async function procureRole(
   maestro,
@@ -600,8 +575,7 @@ async function procureRole(
     checkout,
     maxDevices = {},
     holding = {},
-    excluded,
-    reserved = new Set()
+    excluded
   }
 ) {
   const ttlSec = config.leaseSeconds
@@ -696,10 +670,8 @@ async function procureRole(
   }
   const physical = await take()
   if (physical != null) return physical
-  const all = await maestro.devices()
-  // The caller's devices serve their own roles alone: none makes up for what the rest of the mesh lacks. Their nodes are asked like any other.
-  const listed = all.filter(device => !reserved.has(device.id))
-  const hubs = async () => await hubsOf(maestro, all)
+  const listed = await maestro.devices()
+  const hubs = async () => await hubsOf(maestro, listed)
   if (maySimulate) {
     return await createFallback(maestro, {
       role: role.role,
@@ -760,10 +732,9 @@ const meshOf = (listed, config) =>
  * Why the run's device roles that no simulator can serve (the spec allows
  * none, or simulatorSlots is 0) could never be met because the mesh lacks a
  * Mason feature (masonGap), all roles at once, or undefined. The mesh is
- * listed only when such a role needs one, and not when the caller hands its
- * listing in (`listing`).
+ * listed only when such a role needs one.
  */
-export async function meshGap(maestro, roles, config, listing) {
+export async function meshGap(maestro, roles, config) {
   const noSlots = (config.simulatorSlots ?? 2) <= 0
   const physical = roles.filter(role => role.simulator !== 'allowed' || noSlots)
   if (
@@ -774,7 +745,7 @@ export async function meshGap(maestro, roles, config, listing) {
     )
   )
     return undefined
-  const listed = listing ?? (await maestro.devices())
+  const listed = await maestro.devices()
   const also = role =>
     role.simulator === 'allowed'
       ? ', and no simulator slots (simulatorSlots 0)'
@@ -870,29 +841,11 @@ async function runScoped(options, deps, containment) {
   let scenarioId = options.file
   let surface = options.surface
   let placement
-  // The row's first browser, by its mesh id and the features it was leased by: result.json's runner.browser.
-  let browserUsed
-  // Where the row's browser ran, for result.json's runner.
-  const ranOn = () => ({
-    ...(placement == null ? {} : { placement }),
-    ...(browserUsed == null ? {} : { browser: browserUsed })
-  })
   // The run's watch on its hub client, and the outage that stopped a step of it mid-way.
   let watch
   let hubOutage
   // Whether the scenario ended on a host's refusal of the installed mason's version.
   let refusedVersion = false
-  // The leases the caller holds, once the run has a client to read them with, and which of them ended under the run, in words.
-  let callerLeases
-  let leaseEnded
-  // Asked after a scenario or a setup step that did not pass, unless a hub outage, a stop or the sweep's ceiling already says why.
-  const endedLease = async () =>
-    watch?.escaped != null || stopped() || abandoned()
-      ? undefined
-      : await callerLeases?.ended()
-  // What stopped is the scenario, or the setup step the run was at.
-  const endedReason = reason =>
-    `${leaseEnded}${reason == null ? '' : `; ${phase === 'setup' ? `the setup step ${step.phase}` : 'the scenario'}: ${reason}`}`
   let phase = 'setup'
   // The setup step under way, and the device (with its role) it is on: what a setup harness-error names (runner.setupFailed).
   let step = { phase: 'prepare' }
@@ -927,7 +880,7 @@ async function runScoped(options, deps, containment) {
       ...(reason == null ? {} : { reason }),
       runner: {
         runDir,
-        ...ranOn(),
+        ...(placement == null ? {} : { placement }),
         ...(hubOutage == null ? {} : { hubOutage }),
         ...(setupFailed == null ? {} : { setupFailed })
       }
@@ -948,8 +901,6 @@ async function runScoped(options, deps, containment) {
   let target
   // The target the scenario is handed (MASON_URL, MASON_API_KEY): the device roles', else a pool stack's.
   let handedTarget
-  // The leases the caller holds (--lease), by device role, once the surface's needs are read.
-  let leasedByCaller = new Map()
   // A lone run's stop (cli.mjs), once its releases are done: a report the run wrote before the signal is left as it is,
   // and its exit code answered; else result.json, as it stands, is made Blocked `stopped by <signal>`, its outcomes kept.
   const stoppedBy = signal => {
@@ -981,7 +932,7 @@ async function runScoped(options, deps, containment) {
       runner: {
         ...(base.runner ?? {}),
         runDir,
-        ...ranOn(),
+        ...(placement == null ? {} : { placement }),
         ...(hubOutage == null ? {} : { hubOutage }),
         ...(setupFailed == null ? {} : { setupFailed }),
         ...outcomes,
@@ -999,10 +950,6 @@ async function runScoped(options, deps, containment) {
     get target() {
       return target
     },
-    // The ids of the leases the run's caller holds, which no stop releases.
-    get callerLeases() {
-      return new Set([...leasedByCaller.values()].map(({ lease }) => lease))
-    },
     // The scenario and surface once the spec has resolved them, for a drained run's result.json (cli.mjs exitOnDrain).
     get scenario() {
       return scenarioId
@@ -1016,7 +963,7 @@ async function runScoped(options, deps, containment) {
     if (stopped())
       throw new Blocked('stopped by a signal before this run began')
     say(
-      `$ npm run e2e -- run ${options.file}${options.scenario == null ? '' : ` --scenario ${options.scenario}`}${options.surface == null ? '' : ` --surface ${options.surface}`}${options.stack == null ? '' : ` --stack ${options.stack}`}${options.stackHandle == null ? '' : ' --stack-handle <file>'}${options.fault == null ? '' : ` --fault ${options.fault}`}${(options.leases ?? []).map(lease => ` --lease ${leaseValue(lease)}`).join('')}`
+      `$ npm run e2e -- run ${options.file}${options.scenario == null ? '' : ` --scenario ${options.scenario}`}${options.surface == null ? '' : ` --surface ${options.surface}`}${options.stack == null ? '' : ` --stack ${options.stack}`}${options.stackHandle == null ? '' : ' --stack-handle <file>'}${options.fault == null ? '' : ` --fault ${options.fault}`}`
     )
     if (options.stack != null && options.stackHandle != null)
       throw new Blocked('give --stack or --stack-handle, not both')
@@ -1060,16 +1007,6 @@ async function runScoped(options, deps, containment) {
     // The chosen scenario's needs: its own features on every device role. An older checkout's one-argument normalizedNeeds ignores the scenario.
     needs = harness.normalizedNeeds(spec, scenario)
     surfaceNeeds = needs.surfaces[surface]
-    // A spec's scenarioOn keeps a scenario to some of the spec's surfaces.
-    if (surfaceNeeds == null)
-      throw new HarnessFault(
-        `${scenarioId} runs on ${Object.keys(needs.surfaces).join(', ')}, not ${surface}; name one of those with --surface`
-      )
-    leasedByCaller = leasesByRole(
-      options.leases ?? [],
-      surfaceNeeds.devices.map(({ role }) => role),
-      surface
-    )
     // The Mason shortfalls the needs derive, before the testing secrets: a run Blocked fetching them still reports its stack's and tools' rows.
     preflight = preflightShortfalls(
       {
@@ -1085,12 +1022,9 @@ async function runScoped(options, deps, containment) {
     // A spec whose app kinds name a build variant (a Mason build made with a parameter) is Blocked before anything is asked of Mason or the caller: the runner cannot yet ask Mason for a build made with a parameter.
     const variant = variantGap(needs.apps)
     if (variant != null) throw new Blocked(variant)
-    // A browser row's browsers are the Mason mesh's (step 8).
-    const wantsBrowser =
-      surfaceNeeds.browser != null || surface === 'web-chromium'
-    // The Mason target, for a device role or a browser: its devices, its browsers and its builds. A surface with neither needs no target.
+    // The Mason target, for a device role: its devices and its builds. A surface with none needs no target.
     target =
-      surfaceNeeds.devices.length === 0 && !wantsBrowser
+      surfaceNeeds.devices.length === 0
         ? undefined
         : (deps.masonTarget ?? masonTarget)({ env })
     // A pool stack's machine is reached by `mason ssh` (its rigs): such a run is handed the target too, when one resolves.
@@ -1200,40 +1134,14 @@ async function runScoped(options, deps, containment) {
     const suite = readSuite(checkout)
     const prefix = scenarioPrefix(spec.id, scenario)
     const goldensDir = join(runDir, 'goldens-in')
-    // Only the pins this row can compare against: its own surface, and for a mesh browser the mesh class at the golden build, of the row's GPU class (-gpu exactly when its need has features, as the lease serves it), or the nearest older build's for a screen with none at that build. Another class's pin (a Mac's -mac, or the other GPU class's) is never fetched, so its missing object blocks no mesh row.
-    const comparable = pinsForRow(
-      pinsUnder(checkout, suite, prefix).map(pin => pin.goldenKey),
-      {
-        surface,
-        meshBuild: wantsBrowser ? GOLDEN_CHROMIUM_BUILD : undefined,
-        meshGpu: takesGpuBrowser(featuresFor(surfaceNeeds.browser))
-      }
-    )
-    const { missing: unimported } = await prefetch(space, {
+    await prefetch(space, {
       checkout,
       suite,
       stage,
       prefix,
       dir: goldensDir,
-      keep: goldenKey => comparable.has(goldenKey),
       say
     })
-    // A mesh browser's class is known before any lease (only this surface's -mesh pins of the row's GPU class were wanted, each one a screen is compared with), so a missing one blocks here, before any stack or browser. A device class is known only once the harness reads the device: its compare is Blocked by the marker.
-    const unimportedMesh = unimported.find(row => isMeshPin(row.goldenKey))
-    if (unimportedMesh != null) throw new Blocked(unimportedMesh.reason)
-    // A golden row's mesh browser runs the pinned Chromium build only: its need carries the build (meshBrowsers.mjs goldenNeed).
-    const goldenRow =
-      wantsBrowser &&
-      goldenRows(checkout, { accept: options.acceptGoldens ?? [] })(scenarioId)
-    const browserNeed = goldenRow
-      ? goldenNeed(surfaceNeeds.browser)
-      : surfaceNeeds.browser
-    // Pins of other classes only (a Mac's, say): no mesh browser matches them, so the row says why it ends unbaselined.
-    const noMeshPin =
-      wantsBrowser && !goldenRow
-        ? noMeshPinNote(checkout, suite, scenarioId)
-        : null
-    if (noMeshPin != null) say(noMeshPin)
 
     // 5 the Mason client, before any lease, connected to the target only when the surface has a device role.
     const { Mason, root, version } = (deps.loadMasonClient ?? loadMasonClient)()
@@ -1253,8 +1161,6 @@ async function runScoped(options, deps, containment) {
     }
     say(`Mason homes: ${local.homes.root} (MASON_DAEMON_HOME ${local.home})`)
     let maestro
-    // The devices this run never uses: the settings' excludeDevices with the command line's (or the sweep's) added.
-    const excluded = excludedSet(config.excludeDevices, options.excludeDevices)
     if (target == null)
       say(
         `Mason client ${MASON_CLIENT} ${version} from ${root}; the surface has no device role, so no Mason target is connected`
@@ -1273,59 +1179,16 @@ async function runScoped(options, deps, containment) {
         onRide
       })
       releases.push(async () => await connected.close())
-      if (leasedByCaller.size > 0)
-        callerLeases = new CallerLeases({
-          byRole: leasedByCaller,
-          excluded,
-          clock,
-          say,
-          stopped,
-          openingLimitMs: deps.openingLimitMs,
-          // A stop waits for it as for a teardown, naming it.
-          late: (work, what) => deps.held?.noteTeardown?.(work, what)
-        })
-      // The caller's devices are fenced under the watch, so an attach it sends again after an outage is refused too.
-      watch = new HubWatch(callerLeases?.fence(connected) ?? connected, {
-        say,
-        sleep,
-        clock,
-        onRide
-      })
+      watch = new HubWatch(connected, { say, sleep, clock, onRide })
       maestro = watch.client
       say(
         `Mason client ${MASON_CLIENT} ${version} from ${root}, connected to ${devicesUrl(target.origin)} (${target.source})`
       )
-      if (callerLeases != null) {
-        callerLeases.maestro = maestro
-        // Let go of just before the client: it closes with no claim or attach in flight, so it never releases a caller's lease.
-        releases.push(async () => await callerLeases.settled())
-      }
     }
 
-    // The caller's leases, before any stack. The mesh is listed once, before they are claimed (the client asks once per lease it counts), for this and the checks below.
-    let listing
-    if (callerLeases != null) {
-      listing = await maestro.devices()
-      await callerLeases.check(surfaceNeeds.devices, listing)
-    }
     // 5 (last): the roles no simulator can serve, checked together against the mesh, before any stack or lease.
-    const gap = await meshGap(
-      maestro,
-      surfaceNeeds.devices.filter(({ role }) => !leasedByCaller.has(role)),
-      config,
-      // The devices the caller holds serve their own roles alone.
-      listing?.filter(device => !callerLeases.devices.has(device.id))
-    )
+    const gap = await meshGap(maestro, surfaceNeeds.devices, config)
     if (gap != null) throw new Blocked(gap)
-    // A browser row's browser too: none free that carries its features blocks it here, before a stack is made for it.
-    if (wantsBrowser) {
-      const noBrowser = browserGap(
-        listing ?? (await maestro.devices()),
-        browserNeed,
-        { taken: new Set(options.avoid ?? []), excluded }
-      )
-      if (noBrowser != null) throw new Blocked(noBrowser)
-    }
 
     // 6 the stack
     const poolCtx = contextOf({
@@ -1670,50 +1533,42 @@ async function runScoped(options, deps, containment) {
       label: options.label ?? labelFromBranch(branch ?? ''),
       host: deps.hostname ?? hostname()
     })
-    // Devices other runs of a sweep hold, which this run leaves alone, and the caller's, which only their own roles get.
-    const taken = new Set([
-      ...(options.avoid ?? []),
-      ...(callerLeases?.devices ?? [])
-    ])
+    // Devices other runs of a sweep hold, which this run leaves alone.
+    const taken = new Set(options.avoid ?? [])
     const devices = {}
     // The sweep's maxDevices (else the settings'), and the physical devices of each class this run holds.
     const maxDevices = options.maxDevices ?? config.maxDevices ?? {}
+    // The devices this run never leases: the settings' excludeDevices with the command line's (or the sweep's) added.
+    const excluded = excludedSet(config.excludeDevices, options.excludeDevices)
     if (excluded.size > 0)
       say(`excluded devices (never leased): ${[...excluded].join(', ')}`)
     const holding = {}
     // The cloud phones among them, which the harness is told are cloud.
     const cloudIds = []
     for (const role of surfaceNeeds.devices) {
-      const byCaller = leasedByCaller.get(role.role)
-      const set = byCaller?.device ?? options.assigned?.[role.role]
+      const set = options.assigned?.[role.role]
       step = {
         phase: 'lease',
         role: role.role,
         ...(set == null || set === 'simulator' ? {} : { device: set })
       }
-      const leased =
-        byCaller == null
-          ? await procureRole(maestro, role, {
-              config,
-              run: runId,
-              taken,
-              holder,
-              say,
-              sleep,
-              clock,
-              assigned: options.assigned?.[role.role],
-              specFile: resolve(options.file),
-              checkout,
-              maxDevices,
-              holding,
-              excluded,
-              reserved: callerLeases?.devices
-            })
-          : await callerLeases.take(role.role)
+      const leased = await procureRole(maestro, role, {
+        config,
+        run: runId,
+        taken,
+        holder,
+        say,
+        sleep,
+        clock,
+        assigned: options.assigned?.[role.role],
+        specFile: resolve(options.file),
+        checkout,
+        maxDevices,
+        holding,
+        excluded
+      })
       const releaseRole = once(async () => {
         const answer = await leased.release()
-        // A device under its caller's lease is detached, not released, and says so itself.
-        if (byCaller != null) return
         say(`released ${leased.device.id}`)
         if (leased.cloud === true)
           cloudUsed.push({
@@ -1725,13 +1580,11 @@ async function runScoped(options, deps, containment) {
       releases.push(releaseRole)
       if (leased.cloud === true) cloudReleases.push(releaseRole)
       // The key's principal holds every lease this run is granted: a release by label (mesh.mjs releaseLeasesByHolder) matches it.
-      // A caller's lease is not the run's grant.
-      if (byCaller == null)
-        deps.held?.notePrincipal(leased.handle?.lease?.holder)
+      deps.held?.notePrincipal(leased.handle?.lease?.holder)
       // Stopped while the hub was granting it: it goes at once, in finally.
       if (stopped())
         throw new Blocked(
-          `stopped by a signal while ${leased.device.id} was being ${byCaller == null ? 'leased' : 'made ready'}`
+          `stopped by a signal while ${leased.device.id} was being leased`
         )
       taken.add(leased.device.id)
       const deviceClass =
@@ -1743,13 +1596,15 @@ async function runScoped(options, deps, containment) {
       const how =
         leased.cloud === true ? 'cloud' : real ? 'physical' : 'created'
       say(
-        `${role.role}: ${how} ${deviceClass} ${leased.device.id} ${byCaller == null ? 'leased' : `under the caller's lease ${byCaller.lease}, which ends ${leased.callerLease.expiresAt}`}${real ? '' : ' (no free physical device; the spec allows a simulator)'}`
+        `${role.role}: ${how} ${deviceClass} ${leased.device.id} leased${real ? '' : ' (no free physical device; the spec allows a simulator)'}`
       )
       // The bench webcam's crop of the device is a capability Mason lists; a device without one cannot be watched.
       // candidates offers a crop-less device only when no free one has a crop.
       const webcamCrop = webcamCropOf(leased.device)
-      const noCrop = webcamGap(role, leased.device)
-      if (noCrop != null) throw new Blocked(noCrop)
+      if ((role.needs ?? []).includes(BENCH_WEBCAM) && webcamCrop == null)
+        throw new Blocked(
+          `${WEBCAM_GAP}: Mason lists no webcam crop for ${leased.device.id}, which the ${role.role} role's bench-webcam needs`
+        )
       devices[role.role] = {
         id: leased.device.id,
         deviceClass,
@@ -1793,11 +1648,8 @@ async function runScoped(options, deps, containment) {
                 variant
               })
         step = { phase: 'installApp', ...on }
-        // Under a caller's lease that has ended since, nothing is sent: the device may be another holder's by then.
-        const reattach = async () => {
-          if (byCaller != null) await callerLeases.claimLive(role.role)
-          return await reattachLeased(maestro, attached, attach)
-        }
+        const reattach = async () =>
+          await reattachLeased(maestro, attached, attach)
         await installBuild(attached, build, {
           key: (buildKey ?? requireBuildKey(env)).key,
           appId,
@@ -1832,7 +1684,9 @@ async function runScoped(options, deps, containment) {
       }
     }
 
-    // 8 the row's first browser, from the mesh
+    // 8 this machine's browser
+    const wantsBrowser =
+      surfaceNeeds.browser != null || surface === 'web-chromium'
     step = { phase: wantsBrowser ? 'browser' : 'handoff' }
     // The harness labels a cloud phone by its platformInfo, which says cloud.
     const labelled =
@@ -1843,53 +1697,24 @@ async function runScoped(options, deps, containment) {
     let browser
     const daemonName = `e2e-run-${runId}`
     if (wantsBrowser) {
-      // The mesh's browsers, leased for this row; the first now, so a row no browser can serve stops here.
-      const pool = (deps.browserPool ?? browserPool)(maestro, browserNeed, {
-        ttlSec: config.leaseSeconds,
-        holder,
-        excluded,
-        taken,
-        // A browser another holder has frees up: waited for as long as a device role waits.
-        waitMinutes: config.deviceWaitMinutes,
-        // The browser a sweep claimed for this row, tried first.
-        ...(options.preferBrowser == null
-          ? {}
-          : { prefer: options.preferBrowser }),
-        // The browsers the sweep claimed for its other rows: no lease of the run takes one.
-        ...(options.claimedElsewhere == null
-          ? {}
-          : { claimedElsewhere: options.claimedElsewhere }),
-        clock,
-        sleep,
+      const opened = await (deps.openLocalBrowser ?? openLocalBrowser)({
+        Mason,
+        name: daemonName,
+        home: local.home,
+        ai: aiKeysOf(secrets),
+        flowDir: runDir,
+        profiles: join(runDir, 'browser-profiles'),
+        logDir: runDir,
+        ...(options.keepScreens === true
+          ? { screens: join(runDir, 'screens') }
+          : {}),
+        placement: deps.placement,
         say
       })
-      // A pool closed by a stop refuses to lease, and gives back a lease it was granted while closing.
-      releases.push(async () => await pool.close())
-      const first = await pool.open()
-      // The sweep moves the row's claim onto the browser it actually leased.
-      options.onBrowser?.(first.id)
-      if (stopped()) {
-        await pool.close()
-        throw new Blocked(
-          `stopped by a signal while ${first.id} was being leased`
-        )
-      }
-      // The key's principal holds the browser's lease too: a release by label matches it.
-      deps.held?.notePrincipal(first.holder)
-      browser = {
-        placement: 'mesh',
-        device: first.id,
-        features: pool.features,
-        version: first.version
-      }
-      placement = 'mesh'
-      browserUsed = { device: first.id, features: pool.features }
-      live = { maestro: labelled, browser: pool }
-      if (options.keepScreens === true) {
-        say(
-          '--keep-screens keeps nothing for a Mason mesh browser: Mason keeps no assertVisible screens for a remote caller'
-        )
-      }
+      releases.push(async () => await opened.close())
+      browser = opened.browser
+      placement = browser.placement
+      live = { maestro: labelled ?? opened.client, browser: opened.client }
     }
 
     // The harness's installer, for a scenario with installs: the role's second build over its first, its data kept (TeamStation's ctx.installApp).
@@ -2042,24 +1867,14 @@ async function runScoped(options, deps, containment) {
       refusedVersion = true
       result = { ...result, status: 'blocked' }
     }
-    // Nor did one whose caller's lease ended under it.
-    if (['failed', 'quarantined', 'harness-error'].includes(result.status)) {
-      leaseEnded = await endedLease()
-      if (leaseEnded != null)
-        result = {
-          ...result,
-          status: 'blocked',
-          reason: endedReason(result.reason)
-        }
-    }
     say(
       `${scenarioId}: ${result.status}${result.reason == null ? '' : `: ${result.reason}`}`
     )
-    // Where the browser ran, beside what the harness wrote: the mesh, and the row's first browser with its features.
+    // Where the browser ran, beside what the harness wrote: on a browser droplet or on the Mac.
     if (placement != null)
       result = {
         ...result,
-        runner: { ...(result.runner ?? {}), runDir, ...ranOn() }
+        runner: { ...(result.runner ?? {}), runDir, placement }
       }
 
     // 11 report
@@ -2102,24 +1917,22 @@ async function runScoped(options, deps, containment) {
       !late && (error instanceof Blocked || error?.name === 'Blocked')
     const fault =
       late || error instanceof HarnessFault || error?.name === 'HarnessFault'
+    const status = blocked ? 'blocked' : 'harness-error'
     const outage = !late && !blocked && watch?.escaped != null
     if (outage) hubOutage = watch.midStep(phase)
-    // Setup, or a scenario that threw: a caller's lease that ended is the reason. Once the scenario has settled, only one already found ended is.
-    if (!blocked && result == null) leaseEnded = await endedLease()
-    const lost = !late && !blocked && leaseEnded != null
-    const status = blocked || lost ? 'blocked' : 'harness-error'
     // A setup step's own harness-error, not the hub's: the step, and the device it was on when it was a device's.
     if (status === 'harness-error' && phase === 'setup' && !outage && !late)
       setupFailed = step
-    const message = error instanceof Error ? error.message : String(error)
     const reason = late
       ? ABANDONED_LATE
       : redact(
-          lost
-            ? endedReason(message)
-            : outage && phase === 'scenario'
-              ? watch.reason(message)
-              : message
+          outage && phase === 'scenario'
+            ? watch.reason(
+                error instanceof Error ? error.message : String(error)
+              )
+            : error instanceof Error
+              ? error.message
+              : String(error)
         )
     say(`${status}: ${reason}`)
     if (!blocked && !fault && error?.stack != null)
@@ -2148,16 +1961,15 @@ async function runScoped(options, deps, containment) {
   if (existsSync(resultFile)) {
     const written = readFileSync(resultFile, 'utf8')
     let text = written
-    // A hub outage's status and reason, a refused mason's or an ended caller's lease's, replace the harness's, which blamed the scenario.
+    // A hub outage's status and reason, or a refused mason's, replace the harness's, which blamed the scenario.
     const outage =
       refusedVersion ||
-      leaseEnded != null ||
       (watch?.escaped != null && result.status === 'harness-error')
         ? { status: result.status, reason: result.reason }
         : {}
     try {
       const parsed = JSON.parse(written)
-      text = `${JSON.stringify({ ...parsed, ...outage, runner: { ...(parsed.runner ?? {}), runDir, ...ranOn(), ...outcomes, ...(hubOutage == null ? {} : { hubOutage }) } }, null, 2)}\n`
+      text = `${JSON.stringify({ ...parsed, ...outage, runner: { ...(parsed.runner ?? {}), runDir, ...(placement == null ? {} : { placement }), ...outcomes, ...(hubOutage == null ? {} : { hubOutage }) } }, null, 2)}\n`
     } catch {
       // A result.json that is not JSON is kept as the harness wrote it.
     }

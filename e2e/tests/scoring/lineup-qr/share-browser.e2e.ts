@@ -4,15 +4,7 @@ import { readJson } from '../../../core/readback'
 import { defineHarness } from '../../../core/spec'
 import type { Page } from '../../../core/web'
 import { scriptLiteral } from '../../../rigs/pageScript'
-import {
-  filmed,
-  normalMotion,
-  rest,
-  sampleStep,
-  slowMotion
-} from '../../../rigs/scoring/motionSteps'
-import { micAtRest } from '../../../rigs/scoring/rosterFooter'
-import { openScorer, pause } from '../../../rigs/scoring/scorerSheets'
+import { pause } from '../../../rigs/scoring/scorerSheets'
 import {
   beginRoster,
   playsOf,
@@ -22,8 +14,7 @@ import {
 /**
  * Lineup QR share on the scorekeeper's Set Team Rosters screen in a
  * phone-sized window of the runner's browser: the share row as tall as a
- * player's, the footer's Back beside Save Rosters and its red Cancel once
- * something is edited, a save and a
+ * player's, the footer's red Cancel beside Save Rosters, a save and a
  * cancelled edit read back from the book, each team's QR code drawn from
  * what was saved, the web's word that it cannot scan, and the code and its
  * Cancel kept on screen in a short landscape window. Every press is a
@@ -230,11 +221,13 @@ export default defineHarness({
         await click(run, SHARE)
       }
 
+      // A phone's size, as the legacy run had it.
+      await s.web!.resize({ width: 390, height: 844 })
       await s.open(`games/${run.game}/score`)
       await openRosters(run)
 
       // B1: the share row leads the Roster tab; the footer is one row of
-      // Back, the microphone's place and Save Rosters, and saves as before.
+      // Cancel, the microphone's place and Save Rosters, and saves as before.
       await click(run, 'Roster')
       await box(page, SHARE)
       const heights = await page.$$eval(
@@ -246,7 +239,6 @@ export default defineHarness({
         heights.length === 2 && Math.abs(heights[0] - heights[1]) < 1,
         `The share row is as tall as a player row (${heights.join(', ')})`
       )
-      await micAtRest(page)
       const save = await box(page, 'Save Rosters')
       assert(
         !(await bodyText(page)).includes('Share Lineup'),
@@ -259,66 +251,43 @@ export default defineHarness({
           return { x: r.x, width: r.width }
         }
       )
-      // Nothing is edited yet: Back, hollow, stands where Cancel comes.
-      const footerSide = async (name: 'Back' | 'Cancel'): Promise<void> => {
-        const word = await page.$eval(
-          `[data-testid="Roster ${name.toLowerCase()}"]`,
-          node => {
-            const r = node.getBoundingClientRect()
-            const inBar =
-              node.closest('[data-testid="Roster footer bar"]') != null
-            // Back's word comes after its chevron.
-            const texts = node.querySelectorAll('[dir="auto"]')
-            const text = texts.length === 0 ? null : texts[texts.length - 1]
-            const css = getComputedStyle(node)
-            return {
-              x: r.x,
-              y: r.y,
-              width: r.width,
-              height: r.height,
-              inBar,
-              fill: css.backgroundColor,
-              border: css.borderTopWidth + ' ' + css.borderTopColor,
-              text: text == null ? '' : getComputedStyle(text).color
-            }
-          }
-        )
-        assert(word.inBar, `${name} is in the footer bar`)
-        assert(
-          Math.abs(word.width - save.width) < 1 &&
-            Math.abs(word.height - save.height) < 1,
-          `${name} is as large as Save Rosters (${word.width}×${word.height}, ${save.width}×${save.height})`
-        )
-        if (name === 'Cancel')
-          assert.equal(word.fill, 'rgb(168, 53, 53)', 'Cancel is filled red')
-        else {
-          assert.equal(word.fill, 'rgba(0, 0, 0, 0)', 'Back is hollow')
-          assert.equal(
-            word.border,
-            '1px rgb(255, 255, 255)',
-            'Back is outlined in white'
-          )
+      const word = await page.$eval('[data-testid="Roster cancel"]', node => {
+        const r = node.getBoundingClientRect()
+        const inBar = node.closest('[data-testid="Roster footer bar"]') != null
+        const text = node.querySelector('[dir="auto"]')
+        return {
+          x: r.x,
+          y: r.y,
+          width: r.width,
+          height: r.height,
+          inBar,
+          fill: getComputedStyle(node).backgroundColor,
+          // No `?.` here: the page has no sucrase helpers.
+          text: text == null ? '' : getComputedStyle(text).color
         }
-        assert.equal(word.text, 'rgb(255, 255, 255)', `${name}’s word is white`)
-        assert(
-          Math.abs(word.y + word.height / 2 - (save.y + save.height / 2)) < 4,
-          `${name} is on Save Rosters’ row`
-        )
-        assert(
-          word.x + word.width <= bar.x + bar.width / 2 &&
-            save.x + save.width / 2 > bar.x + bar.width / 2,
-          `${name} is left of the middle, Save right of it`
-        )
-      }
-      await footerSide('Back')
+      })
+      assert(word.inBar, 'Cancel is in the footer bar')
+      assert(
+        Math.abs(word.width - save.width) < 1 &&
+          Math.abs(word.height - save.height) < 1,
+        `Cancel is as large as Save Rosters (${word.width}×${word.height}, ${save.width}×${save.height})`
+      )
+      assert.equal(word.fill, 'rgb(168, 53, 53)', 'Cancel is filled red')
+      assert.equal(word.text, 'rgb(255, 255, 255)', 'Cancel’s word is white')
+      assert(
+        Math.abs(word.y + word.height / 2 - (save.y + save.height / 2)) < 4,
+        'Cancel is on Save Rosters’ row'
+      )
+      assert(
+        word.x + word.width <= bar.x + bar.width / 2 &&
+          save.x + save.width / 2 > bar.x + bar.width / 2,
+        'Cancel is left of the middle, Save right of it'
+      )
       await s.capture('share-row-web')
       await click(run, 'Lineup')
       const before = (await savedSetups()).length
       // Every roster player starts in the order; Zack Wheeler comes out.
       await click(run, 'Remove Zack Wheeler')
-      await page.waitForSelector('[data-testid="Roster cancel"]')
-      await s.m.waitForAnimationToEnd()
-      await footerSide('Cancel')
       await click(run, 'Save Rosters')
       const end = Date.now() + 30000
       while ((await savedSetups()).length === before && Date.now() < end)
@@ -335,9 +304,8 @@ export default defineHarness({
       await click(run, 'Lineup')
       await click(run, 'Remove Adam Duvall')
       await click(run, 'Cancel')
-      // He is back in the order, in the sheet Cancel leaves open.
-      await page.waitForSelector(label('Remove Adam Duvall'), {
-        visible: true,
+      await page.waitForSelector(label('Save Rosters'), {
+        hidden: true,
         timeout: 30000
       })
       assert.equal(
@@ -345,31 +313,13 @@ export default defineHarness({
         before + 1,
         'Cancel saved nothing'
       )
-      await page.waitForSelector('[data-testid="Roster back"]')
-      await click(run, 'Back')
-      await page.waitForSelector(label('Save Rosters'), {
-        hidden: true,
-        timeout: 30000
-      })
 
       // B2: Generate shows the away lineup's QR code.
-      const toCode = async (): Promise<void> => {
-        await click(run, 'Generate QR to share lineup')
-        await waitText(page, 'Share Lineup')
-      }
-      const toUnsupported = async (): Promise<void> => {
-        await click(run, 'Scan QR code to import lineup')
-        await waitText(
-          page,
-          'Unsupported on the web version of TeamStation. Please download the app.'
-        )
-      }
       await openRosters(run)
       await openShare()
       await waitText(page, 'Share/Import Lineup')
-      await slowMotion(page)
-      await sampleStep(ctx, page, 'the choices give way to the code', toCode)
-      await normalMotion(page)
+      await click(run, 'Generate QR to share lineup')
+      await waitText(page, 'Share Lineup')
       const heading = await page.$$eval('[role="heading"]', nodes =>
         nodes.map(node => node.textContent)
       )
@@ -380,15 +330,11 @@ export default defineHarness({
 
       // B3: the web says it cannot scan; Cancel leaves the editor as it was.
       await openShare()
-      await waitText(page, 'Share/Import Lineup')
-      await slowMotion(page)
-      await sampleStep(
-        ctx,
+      await click(run, 'Scan QR code to import lineup')
+      await waitText(
         page,
-        'the choices give way to unsupported',
-        toUnsupported
+        'Unsupported on the web version of TeamStation. Please download the app.'
       )
-      await normalMotion(page)
       await click(run, 'Cancel')
       await waitText(page, 'Unsupported on the web version', false)
       assert(!(await bodyText(page)).includes('Share/Import Lineup'))
@@ -399,19 +345,6 @@ export default defineHarness({
         'true',
         'Nothing changed'
       )
-
-      // Both again, on film.
-      await filmed(ctx, s.m, 'share-steps-motion.mp4', async () => {
-        for (const turn of [toCode, toUnsupported]) {
-          await openShare()
-          await waitText(page, 'Share/Import Lineup')
-          await rest()
-          await turn()
-          await rest()
-          await click(run, 'Cancel')
-          await page.waitForSelector(label('Cancel'), { hidden: true })
-        }
-      })
 
       // B4: the chooser follows the slider to the home team.
       await click(run, 'Home Team')
@@ -430,13 +363,8 @@ export default defineHarness({
         [844, 390],
         [900, 420]
       ]) {
-        // Each window opened at its size, on the lineup saved above.
-        await run.s.web!.close()
-        run.s = await openScorer(ctx, 'scorer', { width, height })
-        const page = run.s.web!.page
-        await run.s.open(`games/${run.game}/score`)
-        await openRosters(run)
-        await click(run, 'Home Team')
+        await s.web!.resize({ width, height })
+        await pause(400)
         await openShare()
         await click(run, 'Generate QR to share lineup')
         await page.waitForSelector('svg[data-testid="qrCode"]', {

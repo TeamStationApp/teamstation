@@ -88,7 +88,7 @@ export default defineHarness({
     'opens-above-undo-and-keeps-short-press': async ctx => {
       await withFieldPlays(
         ctx,
-        { size: { width: 402, height: 874 }, observeNetwork: true },
+        { size: { width: 402, height: 874 } },
         async f => {
           for (const pitch of [
             'Ball',

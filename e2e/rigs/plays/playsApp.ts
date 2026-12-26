@@ -295,60 +295,6 @@ export async function latestShown(app: PlaysApp): Promise<boolean> {
   })
 }
 
-/** How often `pageAtRest` reads the page. */
-const REST_POLL_MS = 100
-/** How long, and over how many reads, a page holds still to be at rest. */
-const REST_MS = 300
-const REST_READS = 4
-/** How long a page may keep moving before `pageAtRest` fails. */
-const REST_TIMEOUT_MS = 15000
-
-/** The clock `pageAtRest` runs on, for its tests. */
-export interface RestClock {
-  now: () => number
-  sleep: (ms: number) => Promise<void>
-}
-
-const realClock: RestClock = {
-  now: Date.now,
-  sleep: async ms => {
-    await new Promise(resolve => setTimeout(resolve, ms))
-  }
-}
-
-/**
- * Waits until the page has stopped scrolling and growing, and returns where
- * it stands: every field of `pagePosition` the same over `REST_MS`. Mason's
- * `waitForAnimationToEnd` waits for the whole document instead, which never
- * holds still while a game is live: the hero's Live button pulses.
- */
-export async function pageAtRest(
-  app: PlaysApp,
-  { now, sleep }: RestClock = realClock
-): Promise<PagePosition> {
-  const started = now()
-  const first = await pagePosition(app)
-  let last = first
-  let since = now()
-  let reads = 1
-  for (;;) {
-    await sleep(REST_POLL_MS)
-    const at = await pagePosition(app)
-    if (JSON.stringify(at) === JSON.stringify(last)) {
-      reads++
-      if (reads >= REST_READS && now() - since >= REST_MS) return at
-    } else {
-      last = at
-      since = now()
-      reads = 1
-    }
-    if (now() - started >= REST_TIMEOUT_MS)
-      expect.fail(
-        `the page was still moving after ${REST_TIMEOUT_MS} ms: first ${JSON.stringify(first)}, last ${JSON.stringify(at)}`
-      )
-  }
-}
-
 /** Scrolls the page by the mouse wheel, a few hundred points a turn. */
 export async function wheel(
   app: PlaysApp,
@@ -357,7 +303,7 @@ export async function wheel(
 ): Promise<void> {
   for (let turn = 0; turn < turns; turn++) await app.m.scroll({ direction })
   // The page's own scrolling settles before anything reads where it is.
-  await pageAtRest(app)
+  await app.m.waitForAnimationToEnd()
 }
 
 /**

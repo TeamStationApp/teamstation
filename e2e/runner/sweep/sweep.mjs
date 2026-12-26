@@ -91,7 +91,7 @@ import {
 } from '../buildRuns.mjs'
 import { applyFlags, loadConfig } from '../config.mjs'
 import { Containment } from '../contain.mjs'
-import { checkAccept, goldenRows, stageOf } from '../goldens.mjs'
+import { checkAccept, stageOf } from '../goldens.mjs'
 import { appsOf, runItem, slugOf } from '../harness.mjs'
 import { HeldReleases, RUN_RELEASE_GRACE_MS } from '../held.mjs'
 import { HUB_OUTAGE_MS, rideOutHubOutage } from '../hubOutage.mjs'
@@ -338,20 +338,6 @@ export function stacksNeeded({ stacks, names = [], plainItems, serviced }) {
     )
   }
   return { plain, count }
-}
-
-/**
- * The line a sweep with one plain stack says when an exclusive scenario
- * would hold it up, or undefined: an exclusive scenario holds the stack
- * alone, so the sweep's other plain scenarios wait while it runs.
- */
-export function oneStackNote({ plain, plainItems }) {
-  if (plain !== 1 || plainItems.length < 2) return undefined
-  const exclusive = plainItems.filter(item => item.exclusive)
-  if (exclusive.length === 0) return undefined
-  const named = exclusive.slice(0, 3).map(keyOf).join(', ')
-  const more = exclusive.length > 3 ? `, and ${exclusive.length - 3} more` : ''
-  return `one stack for ${plainItems.length} scenarios: ${exclusive.length} hold it alone while they run (${named}${more}), and the rest wait; --stacks 2 runs the rest beside them`
 }
 
 /** The command that names a stack's running services and counts its browser processes. */
@@ -616,9 +602,7 @@ export async function runSweep(options, deps = {}) {
     items = itemsOf((deps.readManifest ?? readManifest)(checkout), {
       category: options.category,
       only: options.only ?? [],
-      checkout,
-      // Golden rows lease the pinned Chromium build, as each row's run does.
-      golden: goldenRows(checkout, { accept: acceptGoldens })
+      checkout
     })
     const durations = readDurations(config.durations)
     const dropletCount = Math.max(0, options.browserDroplets ?? 0)
@@ -656,7 +640,7 @@ export async function runSweep(options, deps = {}) {
 
     // One stack more for each set of keyed services (real-dictation, google-maps, real-model, real-push: a secret of the caller's each;
     // stream-publisher and rtmp-bench: a stack of their own) that items declare, when the caller supplied its secrets. Any other service
-    // with no secret (stack-builds, log-collector, viewport-probe) makes no stack of its own:
+    // with no secret (stack-builds, log-collector) makes no stack of its own:
     // every stack of the sweep is brought up with each one an item declares (everyStack), so its scenarios spread over all of them.
     const setOf = item =>
       Object.keys(SERVICE_SECRETS)
@@ -688,8 +672,6 @@ export async function runSweep(options, deps = {}) {
       plainItems: plainItems.length,
       serviced
     })
-    const note = oneStackNote({ plain, plainItems })
-    if (note != null) say(note)
     // The dev Space the stacks' fixtures are in: --dev-space's, else Mason's DEV_SPACE, fetched now (Blocked naming it when Mason has none), before any build or variant run is asked for.
     const devSpace = await sweepDevSpace({
       given: options.devSpace,
@@ -1096,18 +1078,7 @@ export async function runSweep(options, deps = {}) {
     const maxDevices = options.maxDevices ?? config.maxDevices ?? {}
     const macPass = async () =>
       await runMacPass(toMac, {
-        start: async (
-          item,
-          {
-            stack,
-            assigned,
-            avoid,
-            quarantined = [],
-            browser,
-            onBrowser,
-            claimedElsewhere
-          }
-        ) => {
+        start: async (item, { stack, assigned, avoid, quarantined = [] }) => {
           // A stopped sweep starts no run: a lease taken now would outlive it.
           if (stopping)
             return {
@@ -1144,10 +1115,6 @@ export async function runSweep(options, deps = {}) {
             stackHandle: stack.file,
             masonScratch: dir,
             assigned,
-            // The mesh browser the pass claimed for a browser row, which the run tries first and reports back on.
-            preferBrowser: browser,
-            onBrowser,
-            claimedElsewhere,
             avoid,
             maxDevices,
             excludeDevices: [...new Set([...excludeDevices, ...quarantined])],
@@ -1312,16 +1279,8 @@ export async function sweepDevSpace({
   return devSpace
 }
 
-/**
- * K pool stacks, when the command line names none, and no browser droplets.
- * One plain stack: it runs up to three scenarios at once (StackSlots), which
- * is enough for most sweeps, and each set of keyed services still gets a
- * stack of its own (stacksNeeded); `--stacks` asks for more, and a sweep an
- * exclusive scenario would hold up says so (oneStackNote). The droplet pass is off, and any `--browser-droplets` above 0 is refused
- * (cli.mjs noBrowserDroplets), as a browser row leases its browser from the
- * Mason mesh (meshBrowsers.mjs). Module 16 removes the pass.
- */
-export const sweepDefaults = { stacks: 1, browserDroplets: 0 }
+/** K pool stacks and N browser droplets, when the command line names neither. */
+export const sweepDefaults = { stacks: 2, browserDroplets: 2 }
 
 /** How many cloud phones a sweep's Mac pass holds at once. */
 export const CLOUD_SLOTS = 2

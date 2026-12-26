@@ -7,8 +7,6 @@ import {
   type HarnessContext,
   type SurfaceNeeds
 } from '../../../core/spec'
-import { typeIntoField } from '../../../core/typeInto'
-import { PLAYER_ENTRY } from '../../../rigs/appFieldIds'
 import {
   type Bounds,
   centre,
@@ -25,7 +23,6 @@ import {
   sleep,
   until
 } from '../../../rigs/scoring/phoneScorer'
-import { backFromRosters } from '../../../rigs/scoring/rosterFooter'
 
 /**
  * The roster editor's defense and its player form on a phone, in the app
@@ -59,18 +56,17 @@ async function acceptance(ctx: HarnessContext): Promise<void> {
   const app: PhoneScorer = await openPhoneScorer(ctx, 'scorer')
   const { m, platform, browser } = app
   const prefix = browser ? 'safari' : platform
-  // On iOS the tree this spec reads gives a text field no value, in Safari
-  // and the app alike: what the keyboard typed is judged from the roster
-  // row the form saves and on the screen, not the field.
+  // iOS names a text field by its label alone ("First Name", no value), in
+  // Safari's tree and the app's alike: what the keyboard typed is judged
+  // from the roster row the form saves and on the screen, not the field.
   const valueless = platform === 'ios'
   const lines: string[] = []
   const log = (line: string): void => {
     lines.push(line)
   }
   const all = async (): Promise<Node[]> => await app.nodes()
-  /** The largest visible, enabled node labelled text, if any. */
-  const shown = async (text: string): Promise<Bounds | undefined> =>
-    (await all())
+  const bounds = async (text: string): Promise<Bounds> => {
+    const found = (await all())
       .filter(
         node =>
           label(node) === text &&
@@ -84,8 +80,6 @@ async function acceptance(ctx: HarnessContext): Promise<void> {
           (b.bounds?.width ?? 0) * (b.bounds?.height ?? 0) -
           (a.bounds?.width ?? 0) * (a.bounds?.height ?? 0)
       )[0]?.bounds
-  const bounds = async (text: string): Promise<Bounds> => {
-    const found = await shown(text)
     expect(found, `${text} is visible`).to.not.equal(undefined)
     return found!
   }
@@ -194,12 +188,11 @@ async function acceptance(ctx: HarnessContext): Promise<void> {
     await sleep(500)
   }
   /**
-   * Types `text` into the field the keyboard or the reset just focused,
-   * which no tap may move. On iOS WebDriverAgent drops keys when a
-   * controlled field redraws under a whole string ("Alex" saved as "Ax",
-   * "42" as "4" on an iPhone 15), and the tree this spec reads gives the
-   * field no value to read back and retype: one key at a time, as
-   * e2e/core/typeInto types a miss.
+   * Types `text` into the focused field. On iOS WebDriverAgent drops keys
+   * when a controlled field redraws under a whole string ("Alex" saved as
+   * "Ax", "42" as "4" on an iPhone 15), and the tree gives the field no
+   * value to read back and retype: one key at a time, as e2e/core/typeInto
+   * types a miss.
    */
   const type = async (text: string): Promise<void> => {
     if (platform !== 'ios') {
@@ -257,7 +250,7 @@ async function acceptance(ctx: HarnessContext): Promise<void> {
     await tap('Set Team Rosters')
     await tap('Defense')
     await m.assertVisible({ text: actionPattern('Clear P') })
-    await backFromRosters(m)
+    await tap('Cancel')
     await shot('reopened-cancelled')
     await tap('Undo Set team roster')
     log('PASS Save/reopen and Undo')
@@ -266,45 +259,48 @@ async function acceptance(ctx: HarnessContext): Promise<void> {
     await tap('Defense')
     for (const position of ['P', 'C', '1B', '2B', 'SS'])
       await tap(`Clear ${position}`)
-    // Swiped by the tree's own label: Maestro's text match misses the card
-    // on some Android phones, whose tree splits its text as "#14 Player"
-    // and "14" under a card labelled "Player 14" (Galaxy S23, Android 16).
-    const roster = await bounds('Roster players')
-    let visible = false
-    for (let attempt = 0; attempt < 16; attempt++) {
-      const player = (await all()).find(
-        node => label(node) === 'Player 14'
-      )?.bounds
-      visible =
-        player != null &&
-        player.y >= roster.y &&
-        player.y + player.height <= roster.y + roster.height
-      if (visible) break
-      // Move the card towards the list's middle, at most 60% of it a
-      // stroke. A slow stroke keeps iOS momentum from overshooting this
-      // short list: maestro-d has no hold before the release.
-      const middle = roster.y + roster.height / 2
-      const offset =
-        player == null ? roster.height : player.y + player.height / 2 - middle
-      const travel =
-        Math.sign(offset) * Math.min(Math.abs(offset), roster.height * 0.6)
-      const x = roster.x + roster.width / 2
-      await safeSwipe(
-        m,
-        { x, y: middle + travel / 2 },
-        { x, y: middle - travel / 2 },
-        { duration: 1100, screenHeight: screenHeightOf(await all()) }
-      )
-      await sleep(500)
-    }
-    expect(visible, 'Lower roster card scrolled into view').to.equal(true)
+    if (platform === 'ios') {
+      const roster = await bounds('Roster players')
+      let visible = false
+      for (let attempt = 0; attempt < 16; attempt++) {
+        const player = (await all()).find(
+          node => label(node) === 'Player 14'
+        )?.bounds
+        visible =
+          player != null &&
+          player.y >= roster.y &&
+          player.y + player.height <= roster.y + roster.height
+        if (visible) break
+        // Move the card towards the list's middle, at most 60% of it a
+        // stroke. A slow stroke keeps iOS momentum from overshooting this
+        // short list: maestro-d has no hold before the release.
+        const middle = roster.y + roster.height / 2
+        const offset =
+          player == null ? roster.height : player.y + player.height / 2 - middle
+        const travel =
+          Math.sign(offset) * Math.min(Math.abs(offset), roster.height * 0.6)
+        const x = roster.x + roster.width / 2
+        await safeSwipe(
+          m,
+          { x, y: middle + travel / 2 },
+          { x, y: middle - travel / 2 },
+          { duration: 1100, screenHeight: screenHeightOf(await all()) }
+        )
+        await sleep(500)
+      }
+      expect(visible, 'Lower roster card scrolled into view').to.equal(true)
+    } else
+      await m.scrollUntilVisible({
+        element: { text: '^Player 14$' },
+        from: { text: '^Roster players$' },
+        direction: 'DOWN',
+        timeout: 15000
+      })
     await drag('Player 14', 'Assign P')
     await m.assertVisible({ text: actionPattern('Clear P') })
     await noRosterCard('Player 14')
     log('PASS scroll lower roster and drag upward to field')
-    // Cancel puts the defense back in the sheet, which stays open.
     await tap('Cancel')
-    await backFromRosters(m)
     await tap('Open scoring menu')
     await tap('Set Team Rosters')
     await tap('Defense')
@@ -338,37 +334,15 @@ async function acceptance(ctx: HarnessContext): Promise<void> {
           await sleep(400)
         }
       } else {
-        // Swipe the roster up until the row is in the tree above the
-        // footer. scrollUntilVisible is not used: once Save and Create
-        // Another has added a player, the row ends the list partly under
-        // the footer, and iOS's scroll reports it not found there, 2 of 2
-        // runs on an iPhone 15 (iOS 27.3).
-        // The row counts only as bounds() reads it, visible and enabled:
-        // on Android a looser match stopped the swipes on a row bounds()
-        // then refused (Pixel 10, Android 17).
-        // Android moves the list about half a swipe's length: seven swipes
-        // of 320 px went five rows down a fifteen-player roster (Pixel 10,
-        // Android 17), so Android swipes farther and more often.
-        const tries = platform === 'android' ? 14 : 8
-        const lift = platform === 'android' ? 600 : 320
-        for (let attempt = 0; attempt < tries; attempt++) {
-          const footer = await bounds('Save Rosters')
-          const create = await shown('Create Player')
-          if (create != null && create.y < footer.y) break
-          if (attempt === tries - 1) await shot('create-player-unrevealed')
-          const x = footer.x - 120
-          await safeSwipe(
-            m,
-            { x, y: footer.y - 60 },
-            { x, y: footer.y - 60 - lift },
-            { duration: 600, screenHeight: screenHeightOf(await all()) }
-          )
-          await sleep(400)
-        }
-        // The row's top edge shows first, at the list's foot: its centre,
-        // where tap() presses, is then under the footer (on iOS the
-        // Dictation mic, whose Push to talk shows instead of the form).
-        // Nudge the list up until the whole row sits above it.
+        await m.scrollUntilVisible({
+          element: { text: '^Create Player$' },
+          direction: 'DOWN',
+          timeout: 15000
+        })
+        // The scroll stops once the row's top edge shows, at the list's
+        // foot: its centre, where tap() presses, is then under the footer
+        // (on iOS the Dictation mic, whose Push to talk shows instead of
+        // the form). Nudge the list up until the whole row sits above it.
         for (let attempt = 0; attempt < 4; attempt++) {
           const footer = await bounds('Save Rosters')
           const create = await bounds('Create Player')
@@ -483,16 +457,8 @@ async function acceptance(ctx: HarnessContext): Promise<void> {
         await keyboardShown(m),
         'Creating a player does not open the keyboard automatically'
       ).to.equal(false)
-    // The tapped field is typed by its id and read back where the raw tree
-    // values it; the fields after it are the ones Next, Enter and the reset
-    // focus, which is this spec's subject, so they are typed raw. In Safari
-    // the field is pressed where it lies and typed raw, the press this
-    // sheet was proven with (iPhone 15, iOS 27.3), until a web-safari-ios
-    // run proves typeIntoField here.
-    if (browser) {
-      await m.tapOn({ point: pointOf(centre(await bounds('First Name'))) })
-      await type('Alex')
-    } else await typeIntoField(m, PLAYER_ENTRY.firstName, 'Alex')
+    await m.tapOn({ point: pointOf(centre(await bounds('First Name'))) })
+    await type('Alex')
     if (platform === 'android') {
       await tapKey('Next')
       await showsKey('Next')

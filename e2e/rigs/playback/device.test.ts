@@ -9,7 +9,6 @@ import {
   barTotal,
   centre,
   chipFor,
-  chipRowClip,
   chipRowOf,
   chromePageBottom,
   clockSeconds,
@@ -17,7 +16,6 @@ import {
   findExact,
   findWebView,
   flatten,
-  type Found,
   type HierarchyNode,
   knobFraction,
   passwordField,
@@ -26,7 +24,6 @@ import {
   pngHeight,
   pngWidth,
   sampleScreens,
-  screenshotWidth,
   scrollToFit,
   statusBarBottomOf,
   takeLength,
@@ -158,21 +155,6 @@ describe('playback probe: device', function () {
     })
     assert.equal(pngWidth(png(1179)), 1179)
     assert.throws(() => pngWidth(new Uint8Array(10)), /not a PNG/)
-  })
-
-  it('reads a screenshot width from a PNG or a JPEG frame header', function () {
-    assert.equal(screenshotWidth(png(1080)), 1080)
-    // SOI, an APP0 segment, a DQT segment, then a baseline SOF0 of 2340x1080.
-    const jpeg = new Uint8Array([
-      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x4a, 0x46, 0xff, 0xdb, 0x00, 0x03,
-      0x00, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x09, 0x24, 0x04, 0x38, 0x03
-    ])
-    assert.equal(screenshotWidth(jpeg), 1080)
-    assert.throws(
-      () => screenshotWidth(new Uint8Array([0xff, 0xd8, 0xff, 0xd9])),
-      /not a PNG or a JPEG/
-    )
-    assert.throws(() => screenshotWidth(new Uint8Array(10)), /not a PNG/)
   })
 
   it('drags along a track between fractions, kept on the track, in percentages of the screen', function () {
@@ -348,118 +330,6 @@ describe('playback probe: device', function () {
     assert.equal(chipFor(after, 'All angles'), null)
   })
 
-  it('anchors the row on any angle chip, and sees which edge cuts it', function () {
-    // The glass tab strip scrolled to Primary on a 1080-wide phone: 1st is
-    // cut by the left edge, All angles fits on the right.
-    const labels = ['Primary', 'Home', '1st', '3rd', 'All angles']
-    const chip = (text: string, x: number, width: number): HierarchyNode => ({
-      type: 'View',
-      text,
-      bounds: { x, y: 1056, width, height: 106 }
-    })
-    const nodes = flatten({
-      children: [
-        chip('1st', 0, 40),
-        chip('Home', 130, 180),
-        chip('3rd', 330, 120),
-        chip('Primary', 460, 262),
-        chip('All angles', 740, 230),
-        // The floating navigation's Home: level with nothing, and square.
-        {
-          type: 'View',
-          text: 'Home',
-          bounds: { x: 240, y: 1990, width: 130, height: 130 }
-        }
-      ]
-    })
-    const row = chipRowOf(nodes, labels)
-    assert.deepEqual(row, { rowY: 1109, rowH: 106 })
-    assert.deepEqual(chipRowClip(nodes, row, labels, 1080), {
-      left: true,
-      right: false
-    })
-    // Primary scrolled off: another angle still marks the row.
-    assert.deepEqual(
-      chipRowOf(
-        nodes.filter(n => n.text !== 'Primary'),
-        labels
-      ),
-      row
-    )
-    assert.equal(chipRowOf(nodes.filter(n => n.text !== 'Primary')), null)
-    // Cut on the right instead.
-    const shifted = flatten({
-      children: [chip('Primary', 600, 262), chip('All angles', 880, 200)]
-    })
-    assert.deepEqual(chipRowClip(shifted, row, labels, 1080), {
-      left: false,
-      right: true
-    })
-  })
-
-  it('finds square and cut chips under the Camera angles strip', function () {
-    // An S23 after a tap on Home: the strip is inset from the screen's
-    // edges, 1st is a sliver its left edge cuts, 3rd is square.
-    const chip = (text: string, x: number, width: number): HierarchyNode => ({
-      type: 'View',
-      text,
-      bounds: { x, y: 1037, width, height: 144 },
-      children: [
-        { type: 'TextView', text, bounds: { x, y: 1079, width, height: 60 } }
-      ]
-    })
-    const page = (...chips: HierarchyNode[]): Found[] =>
-      flatten({
-        children: [
-          {
-            type: 'View',
-            text: 'Camera angles',
-            bounds: { x: 66, y: 1025, width: 948, height: 168 },
-            children: chips
-          },
-          // The floating navigation's Home, level with the strip but not in it.
-          {
-            type: 'View',
-            text: 'Home',
-            bounds: { x: 300, y: 1040, width: 130, height: 130 }
-          }
-        ]
-      })
-    const cut = page(
-      chip('1st', 66, 55),
-      chip('3rd', 121, 144),
-      chip('Primary', 273, 240),
-      chip('All angles', 712, 278)
-    )
-    const row = chipRowOf(cut, ['Primary'])
-    assert.deepEqual(row, { rowY: 1109, rowH: 168, left: 66, right: 1014 })
-    if (row == null) return
-    assert.deepEqual(chipFor(cut, '3rd', row)?.rect, {
-      x: 121,
-      y: 1037,
-      w: 144,
-      h: 144
-    })
-    assert.deepEqual(chipFor(cut, '1st', row)?.rect.w, 55)
-    assert.equal(chipFor(cut, 'Home', row), null)
-    assert.deepEqual(chipRowClip(cut, row, ['1st', 'All angles'], 1080), {
-      left: true,
-      right: false
-    })
-    // A sliver too thin to hit is not tapped: the row is swiped instead.
-    assert.equal(chipFor(page(chip('1st', 66, 12)), '1st', row), null)
-    // iOS keeps a scrolled-off chip's whole frame: off the strip it is not
-    // found, and one the edge cuts is tapped on the part that shows.
-    assert.equal(chipFor(page(chip('1st', -150, 144)), '1st', row), null)
-    assert.equal(chipFor(page(chip('1st', -100, 144)), '1st', row), null)
-    assert.deepEqual(chipFor(page(chip('1st', -40, 144)), '1st', row)?.rect, {
-      x: 66,
-      y: 1037,
-      w: 38,
-      h: 144
-    })
-  })
-
   it("measures the inline player's picture, not its corner button", function () {
     const root = gamePage()
     const button = findExact(flatten(root), 'Watch full screen')[0]
@@ -630,49 +500,8 @@ describe('playback probe: device', function () {
         shots.map(shot => shot.atMs),
         [1100, 1600]
       )
-      assert.deepEqual(
-        shots.map(shot => [shot.askedMs, shot.returnedMs, shot.capturedMs]),
-        [
-          [1000, 1200, undefined],
-          [1500, 1700, undefined]
-        ]
-      )
       assert.deepEqual(slept, [300, 300])
       assert.ok(existsSync(join(dir, 'shots', '000008.png')))
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it("takes a driver's own capture time for a screenshot that reports one", async function () {
-    const dir = mkdtempSync(join(tmpdir(), 'pbr-device-'))
-    try {
-      let clock = 1000
-      const shots = await sampleScreens(
-        {
-          screenshot: async () => {
-            const capturedAtMs = clock + 50
-            clock += 3000
-            return { png: png(1179), capturedAtMs }
-          }
-        },
-        join(dir, 'shots'),
-        1001,
-        500,
-        1,
-        () => clock,
-        async () => {}
-      )
-      assert.deepEqual(shots, [
-        {
-          atMs: 1050,
-          file: join(dir, 'shots', '000001.png'),
-          askedMs: 1000,
-          returnedMs: 4000,
-          capturedMs: 1050
-        }
-      ])
-      assert.equal(pngWidth(readFileSync(shots[0].file)), 1179)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

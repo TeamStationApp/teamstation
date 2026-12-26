@@ -72,7 +72,7 @@ export async function editing(
     noteCss(cell, true)
   )
   if (value == null) return
-  const held = await web.web.evaluate(
+  const held = await web.page.evaluate(
     (selector: string) => {
       const input = document.querySelector<HTMLInputElement>(selector)!
       return [input.value, input.selectionStart, input.selectionEnd]
@@ -104,7 +104,7 @@ export async function noteText(web: Web, cell: Cell): Promise<string> {
     (selector: string) => document.querySelector(selector) !== null,
     noteCss(cell)
   )
-  return await web.web.evaluate(
+  return await web.page.evaluate(
     (selector: string) =>
       String(document.querySelector<HTMLInputElement>(selector)!.textContent),
     noteCss(cell)
@@ -113,7 +113,7 @@ export async function noteText(web: Web, cell: Cell): Promise<string> {
 
 /** The text an open editor holds. */
 export async function editorValue(web: Web, cell: Cell): Promise<string> {
-  return await web.web.evaluate(
+  return await web.page.evaluate(
     (selector: string) =>
       document.querySelector<HTMLInputElement>(selector)!.value,
     noteCss(cell, true)

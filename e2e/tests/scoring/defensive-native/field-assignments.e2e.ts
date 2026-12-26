@@ -1,8 +1,7 @@
 import { writeFileSync } from 'node:fs'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import { typeIntoField } from '../../../core/typeInto'
-import { PLAYER_ENTRY } from '../../../rigs/appFieldIds'
+import { typeInto } from '../../../core/typeInto'
 import {
   centre,
   labelOf,
@@ -108,14 +107,14 @@ async function fieldAssignments(ctx: HarnessContext): Promise<void> {
   await tap('Cancel')
   await m.assertVisible({ text: '^Assign pitcher$' })
   await tap('Create Player')
-  for (const [field, value] of [
-    [PLAYER_ENTRY.firstName, 'Clayton'],
-    [PLAYER_ENTRY.lastName, 'Kershaw'],
-    [PLAYER_ENTRY.jersey, '22']
-  ] as const) {
+  for (const [label, value] of [
+    ['First Name', 'Clayton'],
+    ['Last Name', 'Kershaw'],
+    ['Jersey Number', '22']
+  ]) {
     // WebDriverAgent swaps keys under a whole string (`Claytno Kewrsha`):
-    // the value is read back by id and retyped when wrong.
-    await typeIntoField(m, field, value)
+    // the value is read back and retyped a character at a time when wrong.
+    await typeInto(m, label, value)
   }
   await m.hideKeyboard()
   await tap('Create Player')

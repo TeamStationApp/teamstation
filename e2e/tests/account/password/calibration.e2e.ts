@@ -7,7 +7,6 @@ import {
   type HarnessContext,
   type StackControl
 } from '../../../core/spec'
-import { nodePasswordKdf } from '../../../rigs/passwordKdfStub'
 
 /**
  * The password form on Account in a desktop browser on the stack (the old
@@ -158,9 +157,14 @@ export default defineHarness({
       expect(records).lengthOf(3)
 
       const { TeamStationClient } = await import('../../../../src/common/api')
+      const { passwordBytes } =
+        await import('../../../../src/common/passwordProtocol')
+      const { nativeArgon } =
+        await import('../../../../src/server/auth/passwords')
       const login = new TeamStationClient({
         baseUrl: `${origin}/api/v1`,
-        passwordKdf: nodePasswordKdf
+        passwordKdf: async (password: string, parameters: any) =>
+          await nativeArgon(passwordBytes(password), parameters)
       })
       const session = await retryWhileBusy(
         'signing in with the reset password',

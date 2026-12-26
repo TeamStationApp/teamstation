@@ -1,10 +1,4 @@
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync
-} from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 /**
@@ -53,60 +47,16 @@ export function deviceClassOf(info: {
  * Chromium's class is its window and its major version, as an OS's would be.
  * A browser the runner placed on the Mac renders with a GPU, so its class
  * carries `-mac` and its goldens stay apart from the droplets' at the same
- * major; a browser leased from the Mason mesh carries `-mesh`, its goldens
- * apart from both; a droplet's class, or one with no placement, has no
- * marker.
+ * major; a droplet's class, or one with no placement, has no marker.
  */
 export function browserClassOf(
   version: string,
   size: { width: number; height: number },
-  placement?: 'mac' | 'droplet' | 'mesh'
+  placement?: 'mac' | 'droplet'
 ): string {
   const major = /\/(\d+)\./.exec(version)?.[1] ?? 'unknown'
-  const marker =
-    placement === 'mac' ? '-mac' : placement === 'mesh' ? '-mesh' : ''
+  const marker = placement === 'mac' ? '-mac' : ''
   return `chromium-${size.width}x${size.height}-${major}${marker}`
-}
-
-/**
- * A golden key of a Chromium class, as `browserClassOf` and a Mason browser's
- * `-mesh-gpu` write it: what comes before the major, the major, the marker.
- */
-const CHROMIUM_KEY = /^(.*@chromium-\d+x\d+-)(\d+)(|-mac|-mesh|-mesh-gpu)$/
-
-/** A golden recorded on an older Chrome than the one a screen was taken on. */
-export interface OlderGolden {
-  key: string
-  major: number
-}
-
-/**
- * The golden in `goldensDir` of the nearest older Chrome major for the same
- * scenario, checkpoint, surface, window size and marker as `key`, or
- * undefined: when there is none, and for any class that is not Chromium's
- * with a major it could read.
- */
-export function olderChromiumGolden(
-  goldensDir: string,
-  key: string
-): OlderGolden | undefined {
-  const wanted = CHROMIUM_KEY.exec(key)
-  if (wanted == null) return undefined
-  const folder = dirname(key)
-  const dir = join(goldensDir, folder)
-  if (!existsSync(dir)) return undefined
-  let nearest: OlderGolden | undefined
-  for (const name of readdirSync(dir)) {
-    if (!name.endsWith('.png')) continue
-    const candidate = `${folder}/${name.slice(0, -'.png'.length)}`
-    const found = CHROMIUM_KEY.exec(candidate)
-    if (found?.[1] !== wanted[1] || found[3] !== wanted[3]) continue
-    const major = Number(found[2])
-    if (major >= Number(wanted[2])) continue
-    if (nearest == null || major > nearest.major)
-      nearest = { key: candidate, major }
-  }
-  return nearest
 }
 
 export function manifestPath(root: string): string {

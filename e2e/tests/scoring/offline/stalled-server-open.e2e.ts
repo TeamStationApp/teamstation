@@ -41,11 +41,7 @@ export default defineHarness({
     'board-from-stored-copy': async ctx => {
       await withScoring(
         ctx,
-        {
-          path: game => `/games/${game}`,
-          hiddenOpponent: true,
-          observeNetwork: true
-        },
+        { path: game => `/games/${game}`, hiddenOpponent: true },
         async s => {
           await s.startScoring()
           await s.shown('canvas')

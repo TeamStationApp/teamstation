@@ -16,7 +16,6 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { gunzipSync, gzipSync } from 'node:zlib'
 
 import {
@@ -62,9 +61,6 @@ import {
   filesOf,
   GOOGLE_MAPS,
   guardLedger,
-  IDLE_GAP_MS,
-  IDLE_MBPS,
-  IDLE_MS,
   imageOutside,
   initScriptOf,
   isLive,
@@ -84,7 +80,6 @@ import {
   postgresSection,
   PUBLISHER_PATHS,
   PUBLISHER_PORT,
-  quietSinceOf,
   readerOf,
   REAL_DICTATION,
   REAL_MODEL,
@@ -119,17 +114,12 @@ import {
   suppliedServices,
   TAG,
   testingSpaceOf,
-  TRAFFIC_COMMAND,
-  trafficOf,
   ufwRules,
   UNITS,
   up,
   USAGE,
   validBucket,
   validIp,
-  VIEWPORT_PROBE,
-  VIEWPORT_PROBE_PREPARE,
-  VIEWPORT_PROBE_START,
   webEnvOf,
   writePrivate,
   XAI_DICTATION
@@ -425,32 +415,6 @@ describe('an e2e stack', () => {
         order.join(', ')
       )
     }
-  })
-
-  it("takes the publisher's public address from Mason's record when it gives one, without reading it on the machine", async () => {
-    const { exec } = fakeExec()
-    mason.state.publicAddressOf = () => '203.0.113.50'
-    const read = []
-    const remoteFor = id => {
-      const host = fakeRemoteFor(exec)(id)
-      return {
-        ...host,
-        ssh: async (command, input) => {
-          if (command === PUBLIC_ADDRESS_COMMAND) read.push(id)
-          return await host.ssh(command, input)
-        }
-      }
-    }
-    await up(contextOf(deps({ exec, remoteFor, say: () => {} })), {
-      devSpace: DEV_SPACE,
-      ref: 'develop',
-      ...PUB
-    })
-    const { machine, publisher } = ledgerOf(ID).resources
-    assert.equal(publisher.ip, '203.0.113.50')
-    assert.ok(!read.includes(publisher.id), read.join(', '))
-    // The stack's machine, made with a pair and no publicIp, has no address in its record: it is read on the machine.
-    assert.ok(read.includes(machine.id), read.join(', '))
   })
 
   it("asks the relay with the key and URL the pool's machines are made with", async t => {
@@ -2808,185 +2772,6 @@ describe('an e2e stack', () => {
     assert.deepEqual(left(), [])
   })
 
-  // A process saves its stack `up` as its last act, then ends: a reap that
-  // read the ledger just before finds the process gone and the stack in use.
-  for (const [when, answers] of [
-    ['as the ledgers are gone through', [false]],
-    ['as the live ones are listed', [true, false]]
-  ])
-    it(`leaves a stack another run finishes bringing up ${when}`, async () => {
-      const { exec } = fakeExec()
-      await up(contextOf(deps({ exec, say: () => {} })), {
-        devSpace: DEV_SPACE,
-        ref: 'develop'
-      })
-      const { ledger: file } = filesOf(dirs(), ID)
-      const finished = { ...ledgerOf(ID), pid: 4711 }
-      writePrivate(file, { ...finished, state: 'creating' })
-      const before = left()
-      const said = []
-      const gone = await reap(
-        contextOf(
-          deps({
-            exec,
-            alive: pid => {
-              assert.equal(pid, 4711)
-              const alive = answers.shift()
-              if (alive === false) writePrivate(file, finished)
-              return alive
-            },
-            say: line => said.push(line)
-          })
-        )
-      )
-      assert.deepEqual(gone, [])
-      assert.deepEqual(said, [])
-      assert.equal(ledgerOf(ID).state, 'up')
-      assert.deepEqual(left(), before)
-      assert.deepEqual(answers, [])
-    })
-
-  describe('an idle stack', () => {
-    const HOUR = 60 * 60 * 1000
-    const at = ms => new Date(NOW.getTime() + ms)
-    /** `exec`, with the stack's machine answering TRAFFIC_COMMAND from `traffic`, each ask counted. */
-    const withTraffic = (exec, traffic) => {
-      const asked = []
-      return {
-        asked,
-        exec: async (file, args, options) => {
-          if (file !== 'ssh' || args[1] !== TRAFFIC_COMMAND)
-            return await exec(file, args, options)
-          asked.push(args[0])
-          return traffic()
-        }
-      }
-    }
-    const counters = (bytes, boot = 'boot-1') => ({
-      code: 0,
-      stdout: `${boot}\n${bytes}\n`,
-      stderr: ''
-    })
-    const brought = async exec =>
-      await up(contextOf(deps({ exec, say: () => {} })), {
-        devSpace: DEV_SPACE,
-        ref: 'develop'
-      })
-    // The reaper's own process, never the one that brought the stack up.
-    const reapAt = async (ms, exec, said = [], extra = {}) =>
-      await reap(
-        contextOf(
-          deps({
-            exec,
-            now: at(ms),
-            pid: 5151,
-            say: line => said.push(line),
-            ...extra
-          })
-        )
-      )
-
-    it('is taken down once its machine has carried no traffic for IDLE_MS, sampled each reap', async () => {
-      let bytes = 1_000_000
-      const { exec, asked } = withTraffic(fakeExec().exec, () =>
-        counters(bytes)
-      )
-      await brought(exec)
-      const said = []
-      // Younger than IDLE_MS: its machine is not asked.
-      assert.deepEqual(await reapAt(HOUR, exec, said), [])
-      assert.deepEqual(asked, [])
-      // The first sample starts the quiet; a few kB a sample keeps it.
-      assert.deepEqual(await reapAt(2 * HOUR, exec, said), [])
-      bytes += 100_000
-      assert.deepEqual(await reapAt(2 * HOUR + 40 * 60_000, exec, said), [])
-      bytes += 100_000
-      assert.deepEqual(await reapAt(3 * HOUR + 20 * 60_000, exec, said), [])
-      assert.equal(ledgerOf(ID).state, 'up')
-      bytes += 100_000
-      assert.deepEqual(await reapAt(4 * HOUR, exec, said), [ID])
-      assert.equal(asked.length, 4)
-      assert.ok(
-        said.includes(
-          `${ID} is up but has carried no traffic for 2 h; taking it down`
-        )
-      )
-      assert.equal(ledgerOf(ID).state, 'removed')
-      assert.deepEqual(left(), [])
-      assert.deepEqual(
-        JSON.parse(readFileSync(filesOf(dirs(), ID).traffic, 'utf8')),
-        {
-          boot: 'boot-1',
-          bytes: 1_300_000,
-          at: at(4 * HOUR).getTime(),
-          quietSince: at(2 * HOUR).getTime()
-        }
-      )
-    })
-
-    it('counts its quiet again from a sample that carried traffic, or from a reboot', async () => {
-      let bytes = 1_000_000
-      let boot = 'boot-1'
-      const { exec } = withTraffic(fakeExec().exec, () => counters(bytes, boot))
-      await brought(exec)
-      assert.deepEqual(await reapAt(2 * HOUR, exec), [])
-      // About 0.17 Mbps over 40 minutes: in use.
-      bytes += 50_000_000
-      assert.deepEqual(await reapAt(2 * HOUR + 40 * 60_000, exec), [])
-      assert.deepEqual(await reapAt(3 * HOUR + 20 * 60_000, exec), [])
-      // A reboot's counters start over, so they say nothing of the time before it.
-      boot = 'boot-2'
-      bytes = 10
-      assert.deepEqual(await reapAt(4 * HOUR, exec), [])
-      assert.deepEqual(await reapAt(4 * HOUR + 40 * 60_000, exec), [])
-      assert.deepEqual(await reapAt(5 * HOUR + 20 * 60_000, exec), [])
-      assert.deepEqual(await reapAt(6 * HOUR, exec), [ID])
-    })
-
-    it('stays, unasked, while a run of this machine holds it, and stays when its machine does not answer', async () => {
-      let answer = counters(1_000_000)
-      const { exec, asked } = withTraffic(fakeExec().exec, () => answer)
-      await brought(exec)
-      for (const ms of [2 * HOUR, 3 * HOUR, 4 * HOUR, 5 * HOUR])
-        assert.deepEqual(await reapAt(ms, exec, [], { alive: () => true }), [])
-      assert.deepEqual(asked, [])
-      // Another machine's stack is never asked either.
-      assert.deepEqual(
-        await reapAt(5 * HOUR, exec, [], { hostname: 'elsewhere' }),
-        []
-      )
-      assert.deepEqual(asked, [])
-      answer = { code: 255, stdout: '', stderr: 'mason ssh: no route\n' }
-      const said = []
-      assert.deepEqual(await reapAt(5 * HOUR, exec, said), [])
-      assert.ok(
-        said.includes(
-          `could not read ${ID}'s traffic, so it stays: ssh exit 255: mason ssh: no route`
-        )
-      )
-      answer = counters('')
-      assert.deepEqual(await reapAt(5 * HOUR, exec, said), [])
-      assert.ok(said.at(-1).startsWith(`could not read ${ID}'s traffic`))
-      assert.equal(ledgerOf(ID).state, 'up')
-    })
-
-    it("is not asked about by up's own reap", async () => {
-      const { exec, asked } = withTraffic(fakeExec().exec, () =>
-        counters(1_000_000)
-      )
-      await brought(exec)
-      await up(
-        contextOf(deps({ exec, now: at(5 * HOUR), pid: 5151, say: () => {} })),
-        {
-          devSpace: DEV_SPACE,
-          ref: 'develop'
-        }
-      )
-      assert.deepEqual(asked, [])
-      assert.equal(ledgerOf(ID).state, 'up')
-    })
-  })
-
   it('lists the pool from Mason, then ledgers, nameless stack machines and Spaces', async () => {
     const { exec } = fakeExec()
     await up(contextOf(deps({ exec, say: () => {} })), {
@@ -3367,7 +3152,7 @@ describe('an e2e stack', () => {
     }).catch(caught => caught)
     assert.equal(
       unknown.message,
-      'a stack is brought up with real-dictation, google-maps, real-model, real-push, stack-builds, log-collector, viewport-probe, stream-publisher, rtmp-bench, not mail-capture'
+      'a stack is brought up with real-dictation, google-maps, real-model, real-push, stack-builds, log-collector, stream-publisher, rtmp-bench, not mail-capture'
     )
     assert.deepEqual(calls, [])
     assert.deepEqual(posted(), [])
@@ -4418,7 +4203,6 @@ describe('the services a stack supplies', () => {
       [REAL_PUSH]: ['apns'],
       [STACK_BUILDS]: [],
       [LOG_COLLECTOR]: [],
-      [VIEWPORT_PROBE]: [],
       [STREAM_PUBLISHER]: [],
       [RTMP_BENCH]: []
     })
@@ -4661,18 +4445,13 @@ ${text}`
         STACK_BUILDS,
         REAL_MODEL,
         LOG_COLLECTOR,
-        VIEWPORT_PROBE,
         GOOGLE_MAPS,
         REAL_DICTATION,
         'mail-capture'
       ]),
       [REAL_MODEL, GOOGLE_MAPS, REAL_DICTATION]
     )
-    assert.deepEqual(
-      keyedServices([STACK_BUILDS, LOG_COLLECTOR, VIEWPORT_PROBE]),
-      []
-    )
-    assert.deepEqual(serviceSecrets([VIEWPORT_PROBE], {}), {})
+    assert.deepEqual(keyedServices([STACK_BUILDS, LOG_COLLECTOR]), [])
     // The streaming services need no secret, and still make a sweep's stack of their own.
     assert.deepEqual(
       keyedServices([STACK_BUILDS, STREAM_PUBLISHER, RTMP_BENCH]),
@@ -4710,7 +4489,7 @@ ${text}`
     }
     assert.doesNotMatch(
       plain,
-      /viewportProbe|step "viewport-probe|step "the viewport probe|step "stack-builds|step "log-collector|<<'BUILDER'|npm run build\.logs|TS_SENTRY_DSN=|\/srv\/e2e\/web|step "the stack builder|step "the log collector/
+      /step "stack-builds|step "log-collector|<<'BUILDER'|npm run build\.logs|TS_SENTRY_DSN=|\/srv\/e2e\/web|step "the stack builder|step "the log collector/
     )
     const both = render([STACK_BUILDS, LOG_COLLECTOR, REAL_MODEL])
     assert.doesNotThrow(() => execFileSync('bash', ['-n'], { input: both }))
@@ -4781,82 +4560,6 @@ ${text}`
       assert.throws(
         () => runShell(`healthy() { return 1; }\n${starts}`, dir),
         /Command failed/
-      )
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('stages the viewport probe pages in the web build just made, before the checkout goes to the service user, and starts no unit for them', () => {
-    const script = render([VIEWPORT_PROBE])
-    assert.doesNotThrow(() => execFileSync('bash', ['-n'], { input: script }))
-    const order = [
-      ' npm run build.web\n',
-      'node e2e/fixtures/viewportProbe/stage.mjs dist\n',
-      'chown -R teamstation:teamstation /srv/e2e/app\n',
-      'step "migrate"',
-      AFTER_RESTARTER,
-      '  step "the viewport probe pages"',
-      SERVICES_LINE,
-      '\nfi\n\nstep "caddy"'
-    ].map(text => {
-      assert.equal(script.split(text).length, 2, text)
-      return script.indexOf(text)
-    })
-    assert.deepEqual(
-      order,
-      [...order].sort((a, b) => a - b)
-    )
-    // Its own two steps and where the services line stands are all it adds.
-    const plain = render([])
-    const line = plain.slice(
-      plain.indexOf('  # The services the stack supplies'),
-      plain.indexOf('  step "the restart-api route"')
-    )
-    assert.equal(
-      script
-        .replace(VIEWPORT_PROBE_PREPARE, '')
-        .replace(VIEWPORT_PROBE_START, '')
-        .replace(line, ''),
-      plain.replace(line, '')
-    )
-  })
-
-  it("reports viewport-probe only when the scoring page is the probe's, and ends the deploy when it is missing or the app's own index", () => {
-    const script = render([VIEWPORT_PROBE])
-    const start = script.slice(
-      script.indexOf(AFTER_RESTARTER) + AFTER_RESTARTER.length,
-      script.indexOf('\nfi\n\nstep "caddy"')
-    )
-    assert.ok(start.startsWith('  step "the viewport probe pages"'))
-    const dir = mkdtempSync(join(tmpdir(), 'stack-probe-'))
-    const page = join(dir, 'dist', 'viewportProbe', 'scoring.html')
-    const refused = error => {
-      assert.match(
-        error.stderr,
-        /^viewport-probe: dist\/viewportProbe\/scoring\.html is not the probe's page$/m
-      )
-      assert.doesNotMatch(error.stdout, /services: /)
-      return true
-    }
-    try {
-      assert.throws(() => runShell(start, dir), refused)
-      const index =
-        '<!DOCTYPE html><html><body><script defer src="/app-0abc.js"></script></body></html>'
-      mkdirSync(join(dir, 'dist', 'viewportProbe'), { recursive: true })
-      writeFileSync(page, index)
-      assert.throws(() => runShell(start, dir), refused)
-      // The page the ref's own stage.mjs makes of that index.
-      writeFileSync(join(dir, 'dist', 'index.html'), index)
-      execFileSync(process.execPath, [
-        fileURLToPath(
-          new URL('../../fixtures/viewportProbe/stage.mjs', import.meta.url)
-        ),
-        join(dir, 'dist')
-      ])
-      assert.equal(
-        runShell(start, dir),
-        '== the viewport probe pages\nservices: ["mail-capture","viewport-probe"]\n'
       )
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -5098,9 +4801,6 @@ ${text}`
     assert.deepEqual(stackServices({}, {}, false, ' log-collector'), [
       LOG_COLLECTOR
     ])
-    assert.deepEqual(stackServices({}, {}, false, ' viewport-probe'), [
-      VIEWPORT_PROBE
-    ])
     for (const running of [undefined, '', ' mail-capture', 'stack-builds-old'])
       assert.deepEqual(stackServices({}, {}, false, running), [])
     // On the machine, from E2E_RUNNING.
@@ -5301,7 +5001,6 @@ ${text}`
       REAL_PUSH,
       STACK_BUILDS,
       LOG_COLLECTOR,
-      VIEWPORT_PROBE,
       STREAM_PUBLISHER,
       RTMP_BENCH
     ])
@@ -5557,54 +5256,5 @@ describe('stopping a stack still coming up (one path for a lone run and a sweep)
     later.answer('failed', {})
     assert.equal(await stopping, 'stopped')
     assert.deepEqual(downs.slice(2), ['s3', 's3'])
-  })
-})
-
-describe("a stack machine's traffic", () => {
-  it('reads the boot id and byte count TRAFFIC_COMMAND prints, and nothing else', () => {
-    assert.deepEqual(trafficOf('5d9a0d7a-0fff\n1118341743\n'), {
-      boot: '5d9a0d7a-0fff',
-      bytes: 1118341743
-    })
-    assert.equal(trafficOf('5d9a0d7a-0fff\n'), undefined)
-    assert.equal(trafficOf('5d9a0d7a-0fff\ncat: no such file\n'), undefined)
-    assert.equal(trafficOf(''), undefined)
-  })
-
-  it('keeps the quiet while the rate stays at or under IDLE_MBPS, and starts it again otherwise', () => {
-    const at = 1_000_000_000
-    const later = at + 15 * 60_000
-    const last = { boot: 'b', bytes: 5000, at, quietSince: at - 60_000 }
-    // Exactly IDLE_MBPS over 15 minutes is still quiet; a byte more is not.
-    const edge = (IDLE_MBPS * 1e6 * 15 * 60) / 8
-    assert.equal(
-      quietSinceOf(last, { boot: 'b', bytes: 5000 + edge }, later),
-      last.quietSince
-    )
-    assert.equal(
-      quietSinceOf(last, { boot: 'b', bytes: 5000 + edge + 1 }, later),
-      later
-    )
-    assert.equal(quietSinceOf(undefined, { boot: 'b', bytes: 1 }, later), later)
-    assert.equal(
-      quietSinceOf(last, { boot: 'other', bytes: 6000 }, later),
-      later
-    )
-    assert.equal(quietSinceOf(last, { boot: 'b', bytes: 10 }, later), later)
-    // A sample no later than the last one says nothing.
-    assert.equal(quietSinceOf(last, { boot: 'b', bytes: 6000 }, at), at)
-    assert.equal(
-      quietSinceOf(last, { boot: 'b', bytes: 6000 }, at + IDLE_GAP_MS + 1),
-      at + IDLE_GAP_MS + 1
-    )
-    assert.equal(
-      quietSinceOf(
-        { ...last, quietSince: 'x' },
-        { boot: 'b', bytes: 6000 },
-        later
-      ),
-      later
-    )
-    assert.ok(IDLE_GAP_MS < IDLE_MS)
   })
 })

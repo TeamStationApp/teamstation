@@ -218,7 +218,7 @@ async function pressSeason(page: CreationPage, name: string): Promise<void> {
   const role = await until(
     `the season "${name}"`,
     async () =>
-      await page.web.web.evaluate(
+      await page.web.page.evaluate(
         (label: string) =>
           ['radio', 'tab'].find(
             at =>
@@ -236,7 +236,7 @@ async function pressSeason(page: CreationPage, name: string): Promise<void> {
 async function seasonRows(
   page: CreationPage
 ): Promise<{ names: Array<string | null>; checked: Array<string | null> }> {
-  return await page.web.web.evaluate(() => {
+  return await page.web.page.evaluate(() => {
     const all = [
       ...document.querySelectorAll('[role="radiogroup"] [role="radio"]')
     ]
@@ -264,7 +264,7 @@ async function timeFrameSeasons(ctx: HarnessContext): Promise<void> {
     })
     const { moves, done } = motionPass(ctx, page.web, reduced)
     const monthHeight = async (): Promise<number> =>
-      await page.web.web.evaluate(() => {
+      await page.web.page.evaluate(() => {
         const grid = document.querySelector('[data-testid="calendar-month"]')
         return grid === null ? 0 : grid.getBoundingClientRect().height
       })
@@ -324,7 +324,7 @@ async function timeFrameSeasons(ctx: HarnessContext): Promise<void> {
       })
       expect((await seasonRows(page)).checked).deep.equals([])
       // Brought into reach first, so that the press scrolls nothing.
-      await page.web.web.evaluate(() => {
+      await page.web.page.evaluate(() => {
         const button = [
           ...document.querySelectorAll<HTMLElement>('[role="button"]')
         ].find(node => node.textContent === 'Use this range')

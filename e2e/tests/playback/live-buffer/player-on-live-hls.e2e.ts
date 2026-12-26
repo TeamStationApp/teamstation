@@ -149,7 +149,7 @@ async function cushionRewindAndPause(ctx: HarnessContext): Promise<void> {
       const video = document.querySelector('video');
       window.seekTo = seconds => seekTo(video, seconds);
       window.attachPlayer = () => attachHls(video, 'master.m3u8', undefined,
-        {isLive: () => true, wantsToPlay: () => !video.paused, codecs: 'avc1'});
+        {isLive: () => true, wantsToPlay: () => !video.paused});
       window.detachPlayer = window.attachPlayer();
       video.play().catch(() => {});`
   )
@@ -203,7 +203,7 @@ async function oneStallReport(ctx: HarnessContext): Promise<void> {
       const video = document.querySelector('video');
       window.detachPlayer = attachHls(video, 'master.m3u8', undefined,
         {isLive: () => true, wantsToPlay: () => !video.paused,
-         startAtLiveEdge: false, codecs: 'avc1'});
+         startAtLiveEdge: false});
       video.play().catch(() => {});`
   )
   const m = await openPage(ctx, url)

@@ -3,7 +3,13 @@ import { JSDOM } from 'jsdom'
 import { describe, it } from 'mocha'
 
 import type { Page } from '../../core/web'
-import { keyOf, keyScript, maestroPage, playClip } from './maestroPage'
+import {
+  keyOf,
+  keyScript,
+  maestroPage,
+  playClip,
+  setOffline
+} from './maestroPage'
 
 function device(): { calls: string[]; m: any } {
   const calls: string[] = []
@@ -16,7 +22,9 @@ function device(): { calls: string[]; m: any } {
       evalBrowserScript: async ({ script }: { script: string }) =>
         calls.push(
           `eval ${/'pointer(\w+)'|"(key\w+)"/.exec(script)?.slice(1).find(Boolean)} ${/elementFromPoint\(([^)]*)\)/.exec(script)?.[1] ?? ''}`.trim()
-        )
+        ),
+      setNetworkConditions: async ({ offline }: { offline: boolean }) =>
+        calls.push(`offline ${offline}`)
     }
   }
 }
@@ -47,17 +55,21 @@ describe('maestroPage', () => {
     expect((acted as any).title).equals('kept')
   })
 
-  it('taps and opens through maestro-d', async () => {
+  it('taps, opens and goes offline through maestro-d', async () => {
     const { page, seen } = reading()
     const { m, calls } = device()
     const acted = maestroPage(page, m)
     await acted.click('#a')
     await acted.locator('#b').click()
     expect(await acted.goto('https://pages.example.test/x')).equals(null)
+    await setOffline(acted, true)
+    await setOffline(acted, false)
     expect(calls).deep.equals([
       'tap #a',
       'tap #b',
-      'open https://pages.example.test/x'
+      'open https://pages.example.test/x',
+      'offline true',
+      'offline false'
     ])
     expect(seen).deep.equals(['wait #b'])
   })

@@ -4,7 +4,6 @@ import { expect } from 'chai'
 
 import type { FixtureAccount, FixtureManifest } from '../../core/fixtures'
 import type { JevControl, JevView } from '../../core/jevStub'
-import { NETWORK_LOG_GAP, pageFor } from '../../core/masonGap'
 import { BlockedError, HarnessError } from '../../core/result'
 import {
   defineHarness,
@@ -14,17 +13,14 @@ import {
   type StackControl,
   type WebSession
 } from '../../core/spec'
-import type { Web } from '../../core/webReads'
-import { nodePasswordKdf } from '../passwordKdfStub'
+import { scriptLiteral } from '../pageScript'
 
 /**
  * What the search scenarios share: a phone-sized browser on the stack's
  * web app, signed in through the real form, the Search tab's field, its
  * result rows as the page shows them, the Jev stand-in, and the after
  * screenshots the plan's proving artifacts name. maestro-d does every tap
- * and keystroke; the page is only read, through the session's `web`. The
- * search socket's frames are read through CDP, which is Blocked on mason#77
- * on a mesh browser.
+ * and keystroke; the page is only read.
  */
 
 /** The size the proving screenshots are taken at. */
@@ -70,6 +66,17 @@ export interface SearchRow {
   /** The Follow pill's accessible name, if the row has one. */
   follow: string | null
 }
+
+/** The page script that reads the result rows, top to bottom. */
+export const ROWS_SCRIPT = `[...document.querySelectorAll('[data-testid="search-result-row"]')].map(row => {
+  const open = row.querySelector('[aria-label^="Open "]')
+  const follow = row.querySelector('[aria-label^="Follow "], [aria-label^="Unfollow "]')
+  return {
+    label: open == null ? '' : open.getAttribute('aria-label'),
+    text: row.innerText,
+    follow: follow == null ? null : follow.getAttribute('aria-label')
+  }
+})`
 
 /** The rows of this world, whose organizations' names end in its nonce. */
 export function ownRows(rows: SearchRow[], tag: string): SearchRow[] {
@@ -204,9 +211,12 @@ export async function apiClient(
   account: FixtureAccount
 ): Promise<any> {
   const { TeamStationClient } = await import('../../../src/common/api')
+  const { passwordBytes } = await import('../../../src/common/passwordProtocol')
+  const { nativeArgon } = await import('../../../src/server/auth/passwords')
   const client = new TeamStationClient({
     baseUrl: apiBase(ctx),
-    passwordKdf: nodePasswordKdf
+    passwordKdf: async (password: string, parameters: any) =>
+      await nativeArgon(passwordBytes(password), parameters)
   })
   await client.signInWithPassword(account.email, account.password)
   return client
@@ -253,28 +263,24 @@ export interface FieldPlacement {
  * first answer (`firstCss`) are drawn, for `expectFieldOnTop`.
  */
 export async function fieldPlacement(
-  web: Web,
+  web: WebSession,
   fieldCss: string,
   firstCss: string
 ): Promise<FieldPlacement> {
-  return await web.web.evaluate(
-    (fieldSelector: string, firstSelector: string) => {
-      const box = (css: string): DOMRect | null => {
-        const node = document.querySelector(css)
-        return node === null ? null : node.getBoundingClientRect()
-      }
-      const field = box(fieldSelector)
-      const first = box(firstSelector)
-      return {
-        fieldTop: field === null ? null : field.top,
-        fieldBottom: field === null ? null : field.bottom,
-        firstTop: first === null ? null : first.top,
-        windowHeight: window.innerHeight
-      }
-    },
-    fieldCss,
-    firstCss
-  )
+  return (await web.page.evaluate(`(() => {
+    const box = css => {
+      const node = document.querySelector(css)
+      return node == null ? null : node.getBoundingClientRect()
+    }
+    const field = box(${scriptLiteral(fieldCss)})
+    const first = box(${scriptLiteral(firstCss)})
+    return {
+      fieldTop: field == null ? null : field.top,
+      fieldBottom: field == null ? null : field.bottom,
+      firstTop: first == null ? null : first.top,
+      windowHeight: window.innerHeight
+    }
+  })()`)) as FieldPlacement
 }
 
 /**
@@ -305,46 +311,26 @@ export async function clearSearch(web: WebSession): Promise<void> {
 }
 
 /** What the Search field holds. */
-export async function fieldText(web: Web): Promise<string> {
-  return await web.web.evaluate(
-    (css: string) => document.querySelector<HTMLInputElement>(css)!.value,
-    byLabel(SEARCH_FIELD)
-  )
+export async function fieldText(web: WebSession): Promise<string> {
+  return (await web.page.evaluate(
+    `document.querySelector(${scriptLiteral(byLabel(SEARCH_FIELD))}).value`
+  )) as string
 }
 
-/** The result rows as the page shows them, top to bottom. */
-export async function readRows(web: Web): Promise<SearchRow[]> {
-  return await web.web.evaluate(() =>
-    [
-      ...document.querySelectorAll<HTMLElement>(
-        '[data-testid="search-result-row"]'
-      )
-    ].map(row => {
-      const open = row.querySelector('[aria-label^="Open "]')
-      const follow = row.querySelector(
-        '[aria-label^="Follow "], [aria-label^="Unfollow "]'
-      )
-      return {
-        label: open === null ? '' : open.getAttribute('aria-label')!,
-        text: row.innerText,
-        follow: follow === null ? null : follow.getAttribute('aria-label')
-      }
-    })
-  )
+export async function readRows(web: WebSession): Promise<SearchRow[]> {
+  return (await web.page.evaluate(ROWS_SCRIPT)) as SearchRow[]
 }
 
 /** The alerts the page shows, which a search that went well has none of. */
-export async function alerts(web: Web): Promise<string[]> {
-  return await web.web.evaluate(() =>
-    [...document.querySelectorAll<HTMLElement>('[role="alert"]')].map(
-      node => node.innerText
-    )
-  )
+export async function alerts(web: WebSession): Promise<string[]> {
+  return (await web.page.evaluate(
+    `[...document.querySelectorAll('[role="alert"]')].map(node => node.innerText)`
+  )) as string[]
 }
 
 /** The page's path, for a row that opened a page. */
-export async function pathname(web: Web): Promise<string> {
-  return await web.web.evaluate(() => location.pathname)
+export async function pathname(web: WebSession): Promise<string> {
+  return (await web.page.evaluate('location.pathname')) as string
 }
 
 /** Saves the screen as one of the plan's proving screenshots, in the run directory. */
@@ -524,13 +510,12 @@ export function searchFrameLog(): {
 /**
  * The search socket's frames as the browser sends and receives them, from
  * Chrome's own network record: reading, not acting. Start it before the
- * page opens its search socket. A mesh browser has no such record, so the
- * row is Blocked on mason#77 here.
+ * page opens its search socket.
  */
 export async function watchSearchFrames(
   web: WebSession
 ): Promise<SearchFrames> {
-  const cdp = await pageFor(web, NETWORK_LOG_GAP).createCDPSession()
+  const cdp = await web.page.createCDPSession()
   await cdp.send('Network.enable')
   const log = searchFrameLog()
   cdp.on('Network.webSocketFrameSent', event => {

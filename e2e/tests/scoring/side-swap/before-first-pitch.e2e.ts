@@ -5,9 +5,7 @@ import { expect } from 'chai'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { clearSignInLimits } from '../../../rigs/coach/coachApp'
 import {
-  AUDIO_TAP,
   Browser,
-  type BrowserNeeds,
   HEIGHT,
   type LineupWorld,
   pause,
@@ -33,23 +31,16 @@ import {
 
 const REFUSED = 'Home and away can be swapped only before the first pitch'
 
-/** What the sound scenario asks for: it records what the page plays. */
-const NEEDS_AUDIO: BrowserNeeds = { beforeLoad: AUDIO_TAP }
-
 interface Run {
   ctx: HarnessContext
   stack: ScoringStack
   browser: Browser
 }
 
-async function begin(ctx: HarnessContext, needs: BrowserNeeds): Promise<Run> {
+async function begin(ctx: HarnessContext): Promise<Run> {
   await clearSignInLimits(ctx)
   const stack = await scoringStack(ctx)
-  const browser = await Browser.open(
-    ctx,
-    { width: WIDTH, height: HEIGHT },
-    needs
-  )
+  const browser = await Browser.open(ctx, { width: WIDTH, height: HEIGHT })
   return { ctx, stack, browser }
 }
 
@@ -122,18 +113,14 @@ async function preparedGame(
 /** Runs a scenario's steps, then logs the page's errors and closes its window. */
 async function scenario(
   ctx: HarnessContext,
-  steps: (run: Run) => Promise<void>,
-  needs: BrowserNeeds = {}
+  steps: (run: Run) => Promise<void>
 ): Promise<void> {
-  const run = await begin(ctx, needs)
+  const run = await begin(ctx)
   try {
     await steps(run)
   } finally {
-    const errors = await run.browser
-      .errors()
-      .catch((error: unknown) => [String(error)])
-    if (errors.length > 0)
-      run.stack.note('browser-errors.log', errors.join('\n'))
+    if (run.browser.errors.length > 0)
+      run.stack.note('browser-errors.log', run.browser.errors.join('\n'))
     await run.browser.close()
   }
 }
@@ -517,123 +504,119 @@ export default defineHarness({
     },
 
     'speaker-mutes-and-stays-muted': async ctx => {
-      await scenario(
-        ctx,
-        async run => {
-          const { stack, browser } = run
-          const file = 'scoring-sound-cues.log'
-          const world = await preparedGame(run, file)
-          await as(run, browser, world, 'scorekeeper')
-          await browser.scoreGame(world.gameId)
-          await browser.waitText(`Batter ${world.players.away[0].name}`, 60000)
-          // A window may keep the scorekeeper's preferences: start from sounds on.
-          await browser.waitText('game sounds')
-          if (await browser.has('Unmute game sounds')) {
-            await browser.tap('Unmute game sounds')
-            await browser.waitText('Mute game sounds')
-          }
-          await browser.capture('scoring-sound-after.png')
+      await scenario(ctx, async run => {
+        const { stack, browser } = run
+        const file = 'scoring-sound-cues.log'
+        const world = await preparedGame(run, file)
+        await as(run, browser, world, 'scorekeeper')
+        await browser.scoreGame(world.gameId)
+        await browser.waitText(`Batter ${world.players.away[0].name}`, 60000)
+        // A window may keep the scorekeeper's preferences: start from sounds on.
+        await browser.waitText('game sounds')
+        if (await browser.has('Unmute game sounds')) {
+          await browser.tap('Unmute game sounds')
+          await browser.waitText('Mute game sounds')
+        }
+        await browser.capture('scoring-sound-after.png')
 
-          // The first pitch opens the page's audio; the recording takes two
-          // pitches with the speaker on, then two after the tap.
+        // The first pitch opens the page's audio; the recording takes two
+        // pitches with the speaker on, then two after the tap.
+        await browser.tap('Called Strike')
+        await pause(2500)
+        expect(
+          await browser.page.evaluate('window.__gameAudio.start()')
+        ).equals(true)
+        const started = Date.now()
+        for (let pitch = 0; pitch < 2; pitch++) {
           await browser.tap('Called Strike')
           await pause(2500)
-          expect(
-            await browser.page.evaluate('window.__gameAudio.start()')
-          ).equals(true)
-          const started = Date.now()
-          for (let pitch = 0; pitch < 2; pitch++) {
-            await browser.tap('Called Strike')
-            await pause(2500)
-          }
-          const muted = (Date.now() - started) / 1000
-          await browser.tap('Mute game sounds')
-          await browser.waitText('Unmute game sounds')
-          await browser.capture('scoring-sound-muted.png')
-          for (let pitch = 0; pitch < 2; pitch++) {
-            await browser.tap('Called Strike')
-            await pause(2500)
-          }
-          const recorded = String(
-            await browser.page.evaluate('window.__gameAudio.stop()')
-          )
-          const length = (Date.now() - started) / 1000
-          writeFileSync(
-            ctx.artifact('scoring-sound-cues.webm'),
-            Buffer.from(recorded, 'base64')
-          )
+        }
+        const muted = (Date.now() - started) / 1000
+        await browser.tap('Mute game sounds')
+        await browser.waitText('Unmute game sounds')
+        await browser.capture('scoring-sound-muted.png')
+        for (let pitch = 0; pitch < 2; pitch++) {
+          await browser.tap('Called Strike')
+          await pause(2500)
+        }
+        const recorded = String(
+          await browser.page.evaluate('window.__gameAudio.stop()')
+        )
+        const length = (Date.now() - started) / 1000
+        writeFileSync(
+          ctx.artifact('scoring-sound-cues.webm'),
+          Buffer.from(recorded, 'base64')
+        )
+        stack.note(
+          file,
+          `$ # the page's recording, scoring-sound-cues.webm\n(the speaker tapped at ${muted.toFixed(1)} s of ${length.toFixed(1)} s)\n`
+        )
+        // The loudest sample of a stretch, in dB, as volumedetect's max_volume.
+        const loudness = async (
+          from: number,
+          span: number,
+          which: string
+        ): Promise<number> => {
+          const peak = (await browser.page.evaluate(
+            `window.__gameAudio.peak(${from}, ${span})`
+          )) as number | null
           stack.note(
             file,
-            `$ # the page's recording, scoring-sound-cues.webm\n(the speaker tapped at ${muted.toFixed(1)} s of ${length.toFixed(1)} s)\n`
+            `$ # peak of ${from.toFixed(2)} s for ${span.toFixed(2)} s   (${which})\nmax_volume: ${peak == null ? '-inf' : peak.toFixed(1)} dB\n`
           )
-          // The loudest sample of a stretch, in dB, as volumedetect's max_volume.
-          const loudness = async (
-            from: number,
-            span: number,
-            which: string
-          ): Promise<number> => {
-            const peak = (await browser.page.evaluate(
-              `window.__gameAudio.peak(${from}, ${span})`
-            )) as number | null
-            stack.note(
-              file,
-              `$ # peak of ${from.toFixed(2)} s for ${span.toFixed(2)} s   (${which})\nmax_volume: ${peak == null ? '-inf' : peak.toFixed(1)} dB\n`
-            )
-            return peak ?? -Infinity
-          }
-          const on = await loudness(0, muted, 'speaker on: two pitches')
-          const off = await loudness(
-            muted + 0.5,
-            length - muted - 0.5,
-            'speaker off: two pitches'
-          )
-          expect(on, 'the cues with the speaker on').above(-40)
-          expect(off, 'nothing after the tap').below(-60)
+          return peak ?? -Infinity
+        }
+        const on = await loudness(0, muted, 'speaker on: two pitches')
+        const off = await loudness(
+          muted + 0.5,
+          length - muted - 0.5,
+          'speaker off: two pitches'
+        )
+        expect(on, 'the cues with the speaker on').above(-40)
+        expect(off, 'nothing after the tap').below(-60)
 
-          // Opened again, it is still muted, and Settings agrees.
-          await browser.scoreGame(world.gameId)
-          await browser.waitText('Unmute game sounds')
-          await browser.tap('Open scoring menu')
-          await browser.tap('Settings')
-          await browser.waitText('Scoring sound')
-          expect(await browser.switchOn('Toggle scoring sound')).equals(false)
-          stack.note(
-            file,
-            'opened again: the speaker reads Unmute game sounds, and Settings has Scoring sound off\n'
-          )
-          // Settings' switch is the same setting: turned on there, the speaker
-          // follows.
-          await browser.tap('Toggle scoring sound')
-          await browser.waitText('Mute game sounds')
-          expect(await browser.switchOn('Toggle scoring sound')).equals(true)
-          stack.note(
-            file,
-            "Settings' Scoring sound switched back on: the speaker reads Mute game sounds\n"
-          )
+        // Opened again, it is still muted, and Settings agrees.
+        await browser.scoreGame(world.gameId)
+        await browser.waitText('Unmute game sounds')
+        await browser.tap('Open scoring menu')
+        await browser.tap('Settings')
+        await browser.waitText('Scoring sound')
+        expect(await browser.switchOn('Toggle scoring sound')).equals(false)
+        stack.note(
+          file,
+          'opened again: the speaker reads Unmute game sounds, and Settings has Scoring sound off\n'
+        )
+        // Settings' switch is the same setting: turned on there, the speaker
+        // follows.
+        await browser.tap('Toggle scoring sound')
+        await browser.waitText('Mute game sounds')
+        expect(await browser.switchOn('Toggle scoring sound')).equals(true)
+        stack.note(
+          file,
+          "Settings' Scoring sound switched back on: the speaker reads Mute game sounds\n"
+        )
 
-          // At a phone's size: the speaker clear of the scoreboard and ☰, and
-          // the instruction toast between them.
-          const small = await preparedGame(run, null)
-          await phone(run, async narrow => {
-            await as(run, narrow, small, 'scorekeeper')
-            await narrow.scoreGame(small.gameId)
-            await narrow.waitText(`Batter ${small.players.away[0].name}`, 60000)
-            await narrow.waitText('game sounds')
-            const speaker = (await narrow.has('Mute game sounds'))
-              ? 'Mute game sounds'
-              : 'Unmute game sounds'
-            await narrow.capture('scoring-sound-phone-after.png')
-            // A single: the screen asks where the ball went.
-            await narrow.tap('Swing in Play')
-            await narrow.tap('Single')
-            await pause(800)
-            expect(await narrow.uncovered(speaker)).equals(true)
-            expect(await narrow.uncovered('Open scoring menu')).equals(true)
-            await narrow.capture('scoring-sound-phone-instruction.png')
-          })
-        },
-        NEEDS_AUDIO
-      )
+        // At a phone's size: the speaker clear of the scoreboard and ☰, and
+        // the instruction toast between them.
+        const small = await preparedGame(run, null)
+        await phone(run, async narrow => {
+          await as(run, narrow, small, 'scorekeeper')
+          await narrow.scoreGame(small.gameId)
+          await narrow.waitText(`Batter ${small.players.away[0].name}`, 60000)
+          await narrow.waitText('game sounds')
+          const speaker = (await narrow.has('Mute game sounds'))
+            ? 'Mute game sounds'
+            : 'Unmute game sounds'
+          await narrow.capture('scoring-sound-phone-after.png')
+          // A single: the screen asks where the ball went.
+          await narrow.tap('Swing in Play')
+          await narrow.tap('Single')
+          await pause(800)
+          expect(await narrow.uncovered(speaker)).equals(true)
+          expect(await narrow.uncovered('Open scoring menu')).equals(true)
+          await narrow.capture('scoring-sound-phone-instruction.png')
+        })
+      })
     }
   }
 })

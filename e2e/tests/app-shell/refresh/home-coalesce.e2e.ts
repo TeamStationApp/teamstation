@@ -6,11 +6,11 @@ import {
   GAME_SOCKET_PROTOCOL,
   PROTOCOL_HEADER
 } from '../../../../src/common/gameSocket'
-import { SCORING_FEATURES } from '../../../../src/common/scoring/actions'
-import { SCORING_FEATURE_HEADER } from '../../../../src/common/scoring/teamRecord'
+import {
+  SCORING_FEATURE_HEADER,
+  SCORING_FEATURES
+} from '../../../../src/common/scoring/teamRecord'
 import type { FixtureManifest } from '../../../core/fixtures'
-import { NETWORK_LOG_GAP, pageFor } from '../../../core/masonGap'
-import { isWaitTimeout } from '../../../core/masonPage'
 import { readJson } from '../../../core/readback'
 import {
   defineHarness,
@@ -154,7 +154,7 @@ async function watch(
 ): Promise<Watched> {
   const watched: Watched = { reads: [], frames: [] }
   const apiPath = '/api/v1'
-  const cdp = await pageFor(session, NETWORK_LOG_GAP).createCDPSession()
+  const cdp = await session.page.createCDPSession()
   await cdp.send('Network.enable')
   cdp.on('Network.requestWillBeSent', event => {
     const url = new URL(event.request.url)
@@ -345,8 +345,8 @@ export default defineHarness({
         }
 
         const score = String(away)
-        const shown = await session.web
-          .waitFor(
+        const shown = await session.page
+          .waitForFunction(
             (want: string) =>
               [...document.querySelectorAll('*')].some(
                 node =>
@@ -356,12 +356,7 @@ export default defineHarness({
             score
           )
           .then(() => true)
-          .catch((error: unknown) => {
-            // A read that broke is the test breaking, not a score unseen.
-            if (!isWaitTimeout(error) || error.lastError !== undefined)
-              throw error
-            return false
-          })
+          .catch(() => false)
         say(`# Home shows the final score ${away}-${home}: ${shown}`)
         expect(shown, 'Home shows the final score').equals(true)
         await ctx.checkpoint(

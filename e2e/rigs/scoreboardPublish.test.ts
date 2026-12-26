@@ -5,17 +5,14 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import { WebSocketServer } from 'ws'
 
-import { WORKER_HEADER } from '../../src/server/scoreboard/scoreboardHub'
-import { openOnOtherWorker, openOnWorker } from './scoreboardPublish'
+import {
+  openOnOtherWorker,
+  openOnWorker,
+  STACK_WORKER_HEADER
+} from './scoreboardPublish'
 
-/**
- * A socket server in this process whose upgrades name the "workers" given, in
- * turn, under `header` (the server's WORKER_HEADER unless a test says otherwise).
- */
-async function stackLike(
-  workers: Array<string | undefined>,
-  header = WORKER_HEADER
-): Promise<{
+/** A socket server in this process whose upgrades name the "workers" given, in turn. */
+async function stackLike(workers: Array<string | undefined>): Promise<{
   url: string
   server: Server
 }> {
@@ -24,7 +21,7 @@ async function stackLike(
   let next = 0
   wss.on('headers', headers => {
     const worker = workers[next++ % workers.length]
-    if (worker != null) headers.push(`${header}: ${worker}`)
+    if (worker != null) headers.push(`${STACK_WORKER_HEADER}: ${worker}`)
   })
   wss.on('connection', socket => {
     socket.send(JSON.stringify({ hello: true }))
@@ -61,19 +58,6 @@ describe('scoreboard sockets on a stack’s workers', function () {
     for (let i = 0; i < 50 && opened.messages.length === 0; i++)
       await new Promise(resolve => setTimeout(resolve, 10))
     expect(opened.messages).deep.equals([{ hello: true }])
-  })
-
-  it('reads the worker from the server’s WORKER_HEADER, and from no other header', async function () {
-    const named = await stackLike(['303'])
-    servers.push(named.server)
-    const opened = await openOnWorker(named.url)
-    sockets.push(opened)
-    expect(opened.worker).equals('303')
-    const other = await stackLike(['404'], 'x-some-other-worker')
-    servers.push(other.server)
-    const unnamed = await openOnWorker(other.url)
-    sockets.push(unnamed)
-    expect(unnamed.worker).equals(undefined)
   })
 
   it('opens until a socket lands on another worker, closing the rest', async function () {

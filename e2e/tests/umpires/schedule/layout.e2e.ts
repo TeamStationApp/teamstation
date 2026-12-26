@@ -8,7 +8,6 @@ import {
 } from '../../../core/spec'
 import type { HTTPRequest, HTTPResponse } from '../../../core/web'
 import { scriptLiteral } from '../../../rigs/pageScript'
-import { maskNodeWide, NODE_WIDE } from '../../../rigs/platform/nodeActivity'
 import { stackSql } from '../../../rigs/umpires/seed'
 import {
   LOS_ANGELES,
@@ -30,7 +29,6 @@ import {
   bodyText,
   contains,
   element,
-  evaluate,
   inOrderOf,
   present,
   script,
@@ -65,11 +63,7 @@ async function laid(ctx: HarnessContext): Promise<Laid> {
   return { world, layout, path: `/umpires/${world.ids.league}` }
 }
 
-/**
- * A browser in Los Angeles on the real clock, as the legacy module's was. A
- * scenario that watches the page's requests or responses passes
- * `observeNetwork`, which only puppeteer serves (mason#77).
- */
+/** A browser in Los Angeles on the real clock, as the legacy module's was. */
 async function browser(
   ctx: HarnessContext,
   { world }: Laid,
@@ -79,14 +73,14 @@ async function browser(
     timeZone?: string
     reducedMotion?: boolean
     beforeLoad?: string
-    observeNetwork?: boolean
   } = {}
 ): Promise<WebSession> {
   const { size = WIDE, timeZone = LOS_ANGELES, ...rest } = options
   return await signedIn(ctx, world, role, size, {
     ...rest,
     timeZone,
-    clock: false
+    clock: false,
+    observeNetwork: true
   })
 }
 
@@ -136,12 +130,9 @@ async function toTop(web: WebSession): Promise<void> {
       (node || document.scrollingElement).scrollTop = 0`
     )
     await new Promise(resolve => setTimeout(resolve, 300))
-    const top = await evaluate(
-      web,
-      () =>
-        document
-          .querySelector('[data-testid="umpire-filter-row"]')!
-          .getBoundingClientRect().top
+    const top = await web.page.$eval(
+      '[data-testid="umpire-filter-row"]',
+      el => el.getBoundingClientRect().top
     )
     if (top >= 0) return
   }
@@ -154,100 +145,7 @@ const SAVE_FILTER = '[data-testid="umpire-save-filter"]'
  * A golden of the table leaves out the ticker, which moves while it
  * overflows, and the id-tinted emblems.
  */
-const TICKER = { css: '[data-testid="ticker-text"]' }
-const TICKER_MASKED = umpireGolden(TICKER)
-
-/** The id of the box `maskCutColumn` lays over the table's cut column. */
-const CUT_COLUMN = 'e2e-umpire-cut-column'
-
-/**
- * Narrow, the table is wider than the window and its scrollers cut the
- * column at their right edge part way. Mesh browsers end those scrollers up
- * to a classic scrollbar's width apart (one draws an overlay bar, another
- * keeps a bar's gutter), so the cut falls on different pixels of that
- * column's glyphs and rules from browser to browser. A transparent box is
- * laid over the cut column only, a column that runs past the scrollers'
- * visible edge, from its left edge across the bar's gutter to the window's
- * right, and from the header down to the body's visible bottom: measured on
- * the page, so it follows the columns as the table scrolls. A column drawn
- * whole, however near that edge it ends, stays compared. The box draws
- * nothing and moves nothing; where no column is cut it is not laid.
- */
-async function maskCutColumn(web: WebSession): Promise<() => Promise<void>> {
-  await script(
-    web,
-    `{ const header = document.querySelector('[data-testid="umpire-table-header-scroll"]')
-    const body = document.querySelector('[data-testid="umpire-table-body-scroll"]')
-    const row = document.querySelector('[data-testid="umpire-table-header"]')
-    if (header !== null && body !== null && row !== null) {
-      const visibleRight = node => {
-        const r = node.getBoundingClientRect()
-        return r.left + node.clientLeft + node.clientWidth
-      }
-      const edge = Math.min(visibleRight(header), visibleRight(body), window.innerWidth)
-      const scrollerLeft = Math.max(header.getBoundingClientRect().left, 0)
-      let left = null
-      for (const cell of row.children) {
-        const r = cell.getBoundingClientRect()
-        if (r.left < edge && r.right > edge + 0.5)
-          left = Math.max(scrollerLeft, left === null ? r.left : Math.min(left, r.left))
-      }
-      const top = Math.max(header.getBoundingClientRect().top, 0)
-      const bottom = Math.min(body.getBoundingClientRect().bottom, window.innerHeight)
-      if (left !== null && bottom > top) {
-        const cover = document.createElement('div')
-        cover.id = '${CUT_COLUMN}'
-        cover.style.cssText = 'position:fixed;pointer-events:none;background:transparent;z-index:2147483647;' +
-          'left:' + left + 'px;top:' + top + 'px;width:' + (window.innerWidth - left) + 'px;height:' + (bottom - top) + 'px'
-        document.body.appendChild(cover)
-      }
-    } }
-    return true`
-  )
-  return async () => {
-    await script(
-      web,
-      `{ const cover = document.getElementById('${CUT_COLUMN}')
-      if (cover !== null) cover.remove() }
-      return true`
-    )
-  }
-}
-
-/**
- * A golden of a screen that scrolls. A mesh browser's overlay scrollbar is
- * drawn while the page scrolls and fades after, so whether its thumb is in
- * the frame depends on timing: a box laid over the scrollbar's strip
- * (`maskNodeWide`) is masked while the frame is taken, then taken away.
- * `cut`, for the narrow table, masks its cut column too (`maskCutColumn`).
- */
-async function scrolledCheckpoint(
-  ctx: HarnessContext,
-  web: WebSession,
-  id: string,
-  text: string,
-  { ticker = true, cut = false }: { ticker?: boolean; cut?: boolean } = {}
-): Promise<void> {
-  const unmask = await maskNodeWide(web, 'scrollbar')
-  const uncut = cut ? await maskCutColumn(web) : null
-  try {
-    await ctx.checkpoint(
-      id,
-      {
-        expect: [{ text }],
-        golden: umpireGolden(
-          ...(ticker ? [TICKER] : []),
-          { css: `#${NODE_WIDE}`, every: true },
-          ...(cut ? [{ css: `#${CUT_COLUMN}`, every: true }] : [])
-        )
-      },
-      web.m
-    )
-  } finally {
-    if (uncut !== null) await uncut()
-    await unmask()
-  }
-}
+const TICKER_MASKED = umpireGolden({ css: '[data-testid="ticker-text"]' })
 
 /**
  * Narrow, the bottom bar compacts once a scroll has travelled 48 points
@@ -277,11 +175,9 @@ async function compactNav(web: WebSession): Promise<void> {
 }
 
 const filterLabel = async (web: WebSession): Promise<string> =>
-  await evaluate(
-    web,
-    () =>
-      document.querySelector<HTMLElement>('[aria-label="Schedule filters"]')!
-        .innerText
+  await web.page.$eval(
+    '[aria-label="Schedule filters"]',
+    n => (n as HTMLElement).innerText
   )
 
 /** The schedule's rows, as the API sorts them for the page's person. */
@@ -311,7 +207,7 @@ async function sorted(
 async function shownRows(
   web: WebSession
 ): Promise<Array<{ id: string; division: string }>> {
-  return await evaluate(web, () =>
+  return await web.page.evaluate(() =>
     Array.from(
       document.querySelectorAll<HTMLElement>('[data-testid^="umpire-game-"]')
     )
@@ -331,17 +227,16 @@ async function rowButtons(web: WebSession): Promise<string[]> {
   // A new sort reads the schedule again, with no row on the page meanwhile.
   await element(web, '[data-testid="umpire-filter-row"]')
   return (
-    await evaluate(web, () =>
-      Array.from(
-        document.querySelector('[data-testid="umpire-filter-row"]')!
-          .firstElementChild!.children
-      ).map(node => node.getAttribute('data-testid'))
+    await web.page.$eval('[data-testid="umpire-filter-row"]', el =>
+      Array.from(el.firstElementChild!.children).map(node =>
+        node.getAttribute('data-testid')
+      )
     )
   ).map(id => id ?? '')
 }
 
 async function sortLabels(web: WebSession): Promise<string[]> {
-  return await evaluate(web, () =>
+  return await web.page.evaluate(() =>
     ['umpire-sort-1', 'umpire-sort-2', 'umpire-sort-add']
       .map(id => document.querySelector(`[data-testid="${id}"]`))
       .filter(node => node !== null)
@@ -349,8 +244,8 @@ async function sortLabels(web: WebSession): Promise<string[]> {
   )
 }
 
-const sortInAddress = async (web: WebSession): Promise<string | null> =>
-  (await address(web)).searchParams.get('sort')
+const sortInAddress = (web: WebSession): string | null =>
+  address(web).searchParams.get('sort')
 
 async function waitForSort(
   web: WebSession,
@@ -370,16 +265,14 @@ async function menuRows(
 ): Promise<Array<{ label: string; selected: string | null; icon: boolean }>> {
   await element(web, '[data-testid="header-menu-panel"]')
   await web.m.waitForAnimationToEnd()
-  return await evaluate(web, () =>
-    Array.from(
-      document.querySelectorAll(
-        '[data-testid="header-menu-panel"] :is([role="button"], [role="radio"])'
-      )
-    ).map(el => ({
-      label: String(el.getAttribute('aria-label')),
-      selected: el.getAttribute('aria-checked'),
-      icon: el.querySelector('[data-testid="sort-icon"]') !== null
-    }))
+  return await web.page.$$eval(
+    '[data-testid="header-menu-panel"] :is([role="button"], [role="radio"])',
+    rows =>
+      rows.map(el => ({
+        label: String(el.getAttribute('aria-label')),
+        selected: el.getAttribute('aria-checked'),
+        icon: el.querySelector('[data-testid="sort-icon"]') !== null
+      }))
   )
 }
 
@@ -403,7 +296,7 @@ async function sameLine(web: WebSession): Promise<{
   clientWidth: number
   buttons: Array<{ id: string | null }>
 }> {
-  const boxes = await evaluate(web, () => {
+  const boxes = await web.page.evaluate(() => {
     const box = (n: Element): DOMRect =>
       n.getBoundingClientRect().toJSON() as DOMRect
     const filterRow = document.querySelector(
@@ -545,31 +438,27 @@ export default defineHarness({
         { expect: [{ text: '.*Umpire.*' }], golden: TICKER_MASKED },
         web.m
       )
-      const geometry = await evaluate(
-        web,
-        (css: string) => {
-          const cells = Array.from(
-            document.querySelector(css)!.children
-          ) as HTMLElement[]
-          const dateWidths = Array.from(
-            document.querySelectorAll('[data-testid="umpire-date-measure"]')
-          ).map(n => n.getBoundingClientRect().width)
-          return {
-            widths: cells.map(n => n.getBoundingClientRect().width),
-            dates: Math.max(...dateWidths),
-            pill: document
-              .querySelector('[data-testid="umpire-signup-measure"]')!
-              .getBoundingClientRect().width,
-            conflict: document
-              .querySelector('[data-testid="umpire-conflict-measure"]')!
-              .getBoundingClientRect().width,
-            borders: cells.map(n => getComputedStyle(n).borderRightWidth),
-            bodyHeight: document.documentElement.scrollHeight,
-            viewport: innerHeight
-          }
-        },
-        row(it.world.ids.game)
-      )
+      const geometry = await web.page.evaluate((css: string) => {
+        const cells = Array.from(
+          document.querySelector(css)!.children
+        ) as HTMLElement[]
+        const dateWidths = Array.from(
+          document.querySelectorAll('[data-testid="umpire-date-measure"]')
+        ).map(n => n.getBoundingClientRect().width)
+        return {
+          widths: cells.map(n => n.getBoundingClientRect().width),
+          dates: Math.max(...dateWidths),
+          pill: document
+            .querySelector('[data-testid="umpire-signup-measure"]')!
+            .getBoundingClientRect().width,
+          conflict: document
+            .querySelector('[data-testid="umpire-conflict-measure"]')!
+            .getBoundingClientRect().width,
+          borders: cells.map(n => getComputedStyle(n).borderRightWidth),
+          bodyHeight: document.documentElement.scrollHeight,
+          viewport: innerHeight
+        }
+      }, row(it.world.ids.game))
       expect(geometry.bodyHeight).equals(geometry.viewport)
       // Date, Division, Home and Away team, Venue, Field and Notes.
       expect(
@@ -611,8 +500,7 @@ export default defineHarness({
         {
           expect: [{ text: '.*Umpire.*' }],
           readBack: async () => {
-            const transform = await evaluate(
-              web,
+            const transform = await web.page.evaluate(
               () =>
                 getComputedStyle(
                   document.querySelector('[data-testid="ticker-text"]')!
@@ -621,8 +509,7 @@ export default defineHarness({
             )
             expect(
               transform === 'none' ||
-                (await evaluate(
-                  web,
+                (await web.page.evaluate(
                   (t: string) => new DOMMatrixReadOnly(t).m41,
                   transform
                 )) === 0
@@ -642,25 +529,23 @@ export default defineHarness({
       await openSchedule(ctx, web, it)
       await element(web, row(it.world.ids.game))
       await scrollDown(web, false)
-      await scrolledCheckpoint(ctx, web, 'schedule-scrolled', '.*Umpire.*')
-      const sticky = await evaluate(
-        web,
-        () =>
-          document
-            .querySelector('[data-testid="sticky-division-sections"]')!
-            .getBoundingClientRect().top
+      await ctx.checkpoint(
+        'schedule-scrolled',
+        { expect: [{ text: '.*Umpire.*' }], golden: TICKER_MASKED },
+        web.m
       )
-      const header = await evaluate(
-        web,
-        () =>
-          document
-            .querySelector('[data-testid="umpire-table-header-scroll"]')!
-            .getBoundingClientRect().top
+      const sticky = await web.page.$eval(
+        '[data-testid="sticky-division-sections"]',
+        n => n.getBoundingClientRect().top
+      )
+      const header = await web.page.$eval(
+        '[data-testid="umpire-table-header-scroll"]',
+        n => n.getBoundingClientRect().top
       )
       expect(sticky).at.least(40).and.below(100)
       expect(header).greaterThan(sticky)
       expect(
-        await evaluate(web, () =>
+        await web.page.evaluate(() =>
           Array.from(document.querySelectorAll('[dir="auto"]'))
             .filter(n => n.textContent === 'Umpire')
             .some(
@@ -685,13 +570,15 @@ export default defineHarness({
       await element(web, row(ids.game))
       await scrollDown(web, true)
       await compactNav(web)
-      await scrolledCheckpoint(ctx, web, 'schedule-narrow', '.*Umpire.*', {
-        cut: true
-      })
+      await ctx.checkpoint(
+        'schedule-narrow',
+        { expect: [{ text: '.*Umpire.*' }], golden: TICKER_MASKED },
+        web.m
+      )
       expect(
-        await evaluate(web, () => document.documentElement.scrollHeight)
+        await web.page.evaluate(() => document.documentElement.scrollHeight)
       ).equals(844)
-      expect((await address(web)).searchParams.has('pill')).equals(false)
+      expect(address(web).searchParams.has('pill')).equals(false)
       await align(web, 'body', 350)
       await tap(web, 'Schedule', 'tab')
       await until(
@@ -707,12 +594,10 @@ export default defineHarness({
       await tap(web, 'Schedule', 'tab')
       await element(web, '[data-testid="umpire-table-body-scroll"]')
       await align(web, 'body', 350)
-      await scrolledCheckpoint(
-        ctx,
-        web,
+      await ctx.checkpoint(
         'schedule-horizontal-tab',
-        '.*Umpire.*',
-        { cut: true }
+        { expect: [{ text: '.*Umpire.*' }], golden: TICKER_MASKED },
+        web.m
       )
       await align(web, 'body', 400)
       await tap(web, 'Schedule filters')
@@ -720,12 +605,10 @@ export default defineHarness({
       await tap(web, 'Apply filters')
       await element(web, row(it.layout.prior))
       await align(web, 'body', 400)
-      await scrolledCheckpoint(
-        ctx,
-        web,
+      await ctx.checkpoint(
         'schedule-horizontal-filter',
-        '.*Umpire.*',
-        { cut: true }
+        { expect: [{ text: '.*Umpire.*' }], golden: TICKER_MASKED },
+        web.m
       )
       await align(web, 'body', 650)
       const note = `umpire-note-${ids.game}-${it.layout.color}`
@@ -755,12 +638,10 @@ export default defineHarness({
         `[data-testid="${note}"]`
       )
       await align(web, 'body', 0)
-      await scrolledCheckpoint(
-        ctx,
-        web,
+      await ctx.checkpoint(
         'schedule-horizontal-note-save',
-        'Blue',
-        { cut: true }
+        { expect: [{ text: 'Blue' }], golden: TICKER_MASKED },
+        web.m
       )
     },
 
@@ -773,9 +654,11 @@ export default defineHarness({
       await openSchedule(ctx, web, it)
       await element(web, row(it.world.ids.game))
       await tap(web, 'Schedule filters')
-      await scrolledCheckpoint(ctx, web, 'filters', 'Apply filters', {
-        ticker: false
-      })
+      await ctx.checkpoint(
+        'filters',
+        { expect: [{ text: 'Apply filters' }], golden: umpireGolden() },
+        web.m
+      )
       expect(await present(web, '[aria-label="Prior divisions"]')).equals(true)
       await tap(web, 'Prior divisions', 'switch')
       await tap(web, 'Apply filters')
@@ -783,16 +666,13 @@ export default defineHarness({
       await tap(web, 'Schedule filters')
       await tap(web, 'Clear filters')
       expect(
-        await evaluate(
-          web,
-          () =>
-            document.querySelector<HTMLInputElement>(
-              '[aria-label="Prior divisions"]'
-            )!.checked
+        await web.page.$eval(
+          '[aria-label="Prior divisions"]',
+          n => (n as HTMLInputElement).checked
         )
       ).equals(false)
       await tap(web, 'Cancel')
-      expect(await web.web.url()).contains('priorDivisions=true')
+      expect(web.page.url()).contains('priorDivisions=true')
       await tap(web, 'Schedule filters')
       await tap(web, 'Clear filters')
       await tap(web, 'Apply filters')
@@ -899,14 +779,11 @@ export default defineHarness({
     'saved-filter': async ctx => {
       const it = await laid(ctx)
       const { ids } = it.world
-      // Step 3 watches the Chicago page's traffic, so each browser asks for
-      // it, and a mesh browser refuses it before any lease.
-      const web = await browser(ctx, it, 'uma', { observeNetwork: true })
+      const web = await browser(ctx, it, 'uma')
       const chicago = await browser(ctx, it, 'uma', {
-        timeZone: 'America/Chicago',
-        observeNetwork: true
+        timeZone: 'America/Chicago'
       })
-      const admin = await browser(ctx, it, 'ada', { observeNetwork: true })
+      const admin = await browser(ctx, it, 'ada')
       await renameUma(stackSql(ctx), it.world)
       const savedFilter = async (): Promise<unknown> =>
         (await api(web, 'GET', `/leagues/${ids.league}/me/umpire-availability`))
@@ -914,23 +791,17 @@ export default defineHarness({
       // 1. A filter applied with none saved: Save filter beside the filter.
       await openSchedule(ctx, web, it, '?days=0,1,2,3,4&from=17:00&to=23:59')
       await element(web, SAVE_FILTER)
-      const placed = await evaluate(
-        web,
-        (css: string) => {
-          const box = (n: Element): DOMRect =>
-            n.getBoundingClientRect().toJSON() as DOMRect
-          return {
-            save: box(document.querySelector(css)!),
-            filter: box(
-              document.querySelector('[aria-label="Schedule filters"]')!
-            ),
-            row: box(
-              document.querySelector('[data-testid="umpire-filter-row"]')!
-            )
-          }
-        },
-        SAVE_FILTER
-      )
+      const placed = await web.page.evaluate((css: string) => {
+        const box = (n: Element): DOMRect =>
+          n.getBoundingClientRect().toJSON() as DOMRect
+        return {
+          save: box(document.querySelector(css)!),
+          filter: box(
+            document.querySelector('[aria-label="Schedule filters"]')!
+          ),
+          row: box(document.querySelector('[data-testid="umpire-filter-row"]')!)
+        }
+      }, SAVE_FILTER)
       expect(placed.save.left).greaterThan(placed.filter.right)
       expect(placed.save.top).closeTo(placed.filter.top, 1)
       expect(placed.save.height).closeTo(placed.filter.height, 1)
@@ -954,7 +825,7 @@ export default defineHarness({
           new URL(location.href).searchParams.get('timezone') === zone,
         LOS_ANGELES
       )
-      const params = (await address(web)).searchParams
+      const params = address(web).searchParams
       expect(params.get('days')).equals('0,1,2,3,4')
       expect(params.get('from')).equals('17:00')
       expect(params.get('to')).equals('23:59')
@@ -1018,7 +889,7 @@ export default defineHarness({
         )
         return n !== null && !n.innerText.includes('·')
       })
-      expect((await address(web)).searchParams.has('days')).equals(false)
+      expect(address(web).searchParams.has('days')).equals(false)
       expect(await present(web, SAVE_FILTER)).equals(false)
       await tap(web, 'Schedule filters')
       await tap(web, 'Saturday')
@@ -1136,28 +1007,24 @@ export default defineHarness({
       await renameUma(stackSql(ctx), it.world)
       await openSchedule(ctx, web, it, '?view=league')
       await element(web, row(ids.game))
-      const columns = await evaluate(
-        web,
-        (css: string) => {
-          const header = document.querySelector(
-            '[data-testid="umpire-table-header"]'
-          )!
-          const game = document.querySelector(css)!
-          const place = (n: Element): { left: number; width: number } => {
-            const { left, width } = n.getBoundingClientRect()
-            return { left, width }
-          }
-          return {
-            headings: Array.from(header.children)
-              .slice(0, 7)
-              .map(n => (n as HTMLElement).innerText),
-            heads: Array.from(header.children).slice(0, 7).map(place),
-            cells: Array.from(game.children).slice(0, 7).map(place),
-            division: (game.children[1] as HTMLElement).innerText
-          }
-        },
-        row(ids.game)
-      )
+      const columns = await web.page.evaluate((css: string) => {
+        const header = document.querySelector(
+          '[data-testid="umpire-table-header"]'
+        )!
+        const game = document.querySelector(css)!
+        const place = (n: Element): { left: number; width: number } => {
+          const { left, width } = n.getBoundingClientRect()
+          return { left, width }
+        }
+        return {
+          headings: Array.from(header.children)
+            .slice(0, 7)
+            .map(n => (n as HTMLElement).innerText),
+          heads: Array.from(header.children).slice(0, 7).map(place),
+          cells: Array.from(game.children).slice(0, 7).map(place),
+          division: (game.children[1] as HTMLElement).innerText
+        }
+      }, row(ids.game))
       expect(columns.headings).deep.equals([
         'Date',
         'Division',
@@ -1182,12 +1049,9 @@ export default defineHarness({
       ])
       expect(await sortLabels(web)).deep.equals([DATE_ASC, DIVISION_ASC_2])
       expect(
-        await evaluate(web, () =>
-          document
-            .querySelector<HTMLElement>(
-              '[data-testid="umpire-sort-1"] [data-testid="sort-icon"]'
-            )!
-            .innerText.replace(/\s/g, '')
+        await web.page.$eval(
+          '[data-testid="umpire-sort-1"] [data-testid="sort-icon"]',
+          n => (n as HTMLElement).innerText.replace(/\s/g, '')
         )
       ).equals('19')
       await sameLine(web)
@@ -1322,7 +1186,7 @@ export default defineHarness({
       await openSchedule(ctx, web, it)
       await element(web, '[data-testid^="umpire-game-"]')
       await element(web, '[data-testid="umpire-sort-2"]')
-      expect(await sortInAddress(web)).equals(null)
+      expect(sortInAddress(web)).equals(null)
       expect(await sortLabels(web)).deep.equals(DEFAULT_LABELS)
       expect(await present(web, '[data-testid="umpire-save-sort"]')).equals(
         false
@@ -1359,7 +1223,7 @@ export default defineHarness({
       await tapCss(web, '[aria-label="Back"]')
       await until(web, () => location.pathname.startsWith('/umpires/'))
       await element(web, '[data-testid="umpire-sort-2"]')
-      expect(await sortInAddress(web)).equals('-date,divisionPriority')
+      expect(sortInAddress(web)).equals('-date,divisionPriority')
       expect(await sortLabels(web)).deep.equals(visit)
       // Afresh from Home's Umpire Schedule row: the league default.
       await openPath(ctx, web, '/')
@@ -1371,7 +1235,7 @@ export default defineHarness({
         {
           expect: [{ text: '.*Umpire.*' }],
           readBack: async () => {
-            expect(await sortInAddress(web)).equals(null)
+            expect(sortInAddress(web)).equals(null)
             expect(await sortLabels(web)).deep.equals(DEFAULT_LABELS)
           }
         },
@@ -1384,11 +1248,9 @@ export default defineHarness({
     'sort-links': async ctx => {
       const it = await laid(ctx)
       const { ids } = it.world
-      // The scenario watches the page's requests, so each of its browsers
-      // asks for it, and a mesh browser refuses it before any lease.
-      const admin = await browser(ctx, it, 'ada', { observeNetwork: true })
+      const admin = await browser(ctx, it, 'ada')
       await leagueSort(admin, ids.league, LEAGUE_DEFAULT)
-      const web = await browser(ctx, it, 'uma', { observeNetwork: true })
+      const web = await browser(ctx, it, 'uma')
       await renameUma(stackSql(ctx), it.world)
       const asked: string[] = []
       web.page.on('request', (request: HTTPRequest) => {
@@ -1415,7 +1277,7 @@ export default defineHarness({
           JSON.stringify(labels)
         )
         expect(asked.length, `${sort}: ${asked.join(' ')}`).greaterThan(0)
-        expect(await sortInAddress(web)).equals(sort)
+        expect(sortInAddress(web)).equals(sort)
         return new URL(asked[0], ctx.stack.origin).searchParams
       }
       const cleaned = await openLink('bogus,division,-division,certification', [
@@ -1495,7 +1357,7 @@ export default defineHarness({
     'sort-paging': async ctx => {
       const it = await laid(ctx)
       const { ids } = it.world
-      const web = await browser(ctx, it, 'ada', { observeNetwork: true })
+      const web = await browser(ctx, it, 'ada')
       await renameUma(stackSql(ctx), it.world)
       // Every game, read through the page before the schedule is watched:
       // this read is the page's own fetch, which the watch would count as a

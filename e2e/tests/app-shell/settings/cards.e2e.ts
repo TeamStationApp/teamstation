@@ -1,6 +1,5 @@
 import { expect } from 'chai'
 
-import { isWaitTimeout } from '../../../core/masonPage'
 import { eventually } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import {
@@ -9,20 +8,13 @@ import {
   type StackControl,
   type WebSession
 } from '../../../core/spec'
-import { exists, waitForCss, type Web } from '../../../core/webReads'
 import {
   type HeroWindow,
   originOf,
-  shownText,
   waitForText,
   windowAs
 } from '../../../rigs/app-shell/gameHero'
 import { scriptLiteral } from '../../../rigs/pageScript'
-import {
-  installRequestWatch,
-  openLines,
-  requestsNow
-} from '../../../rigs/requestWatch'
 
 /** A phone-sized browser window. */
 const WINDOW: HeroWindow = {
@@ -41,7 +33,7 @@ function controlOf(ctx: HarnessContext, what: string): StackControl {
 /** The administrator's window, signed in, and a way to open a page in it. */
 async function adminWindow(
   ctx: HarnessContext,
-  emulation: { timeZone?: string } = {}
+  emulation: { observeNetwork?: boolean } = {}
 ): Promise<{
   session: WebSession
   ids: Record<string, string>
@@ -54,7 +46,7 @@ async function adminWindow(
     ids: world.ids,
     open: async (path, expected) => {
       await session.m.openLink({ link: `${originOf(ctx)}${path}` })
-      await contains(session, expected)
+      await contains(session.page, expected)
     }
   }
 }
@@ -65,45 +57,50 @@ async function topScene(
   selector: string
 ): Promise<string> {
   const top = `[data-scene-role="top"] ${selector}`
-  await waitForCss(session, `${top}, ${selector}`, { timeout: 10000 })
-  return (await exists(session, top)) ? top : selector
+  await session.page.waitForSelector(`${top}, ${selector}`, { timeout: 10000 })
+  return (await session.page.$(top)) != null ? top : selector
 }
 
 /**
  * Waits up to the legacy check's 30 s for `text` on the page; on a miss the
  * error carries what the page did show, as the legacy `contains` logged it.
  */
-async function contains(web: Web, text: string): Promise<void> {
+async function contains(page: WebSession['page'], text: string): Promise<void> {
   try {
-    await waitForText(web, text, 30000)
+    await waitForText(page, text, 30000)
   } catch (error) {
-    // Only text that never came on a page that answers is a failed check.
-    if (!isWaitTimeout(error) || error.lastError !== undefined) throw error
-    const shown = await shownText(web).catch(() => '(unreadable)')
-    expect.fail(
-      `The page never showed ${JSON.stringify(text)}: ${String(error)}\n--- page text ---\n${shown.slice(0, 4000)}`
+    const shown = await page
+      .evaluate('document.body.innerText')
+      .catch(() => '(unreadable)')
+    throw new Error(
+      `The page never showed ${JSON.stringify(text)}: ${String(error)}\n--- page text ---\n${String(shown).slice(0, 4000)}`
     )
   }
 }
 
 /**
- * Follows the open page's writes from now until its next load, and gives a
- * wait for none to be on its way for a moment. The coach's saves are queued
+ * Follows the page's writes (every request but a read), and gives a wait
+ * for none to be on its way for a moment. The coach's saves are queued
  * behind the screen, which asks before the page unloads while one is out,
  * so the coach is opened again only once they have all been answered.
+ * The window must observe its network.
  */
-async function followWrites(session: WebSession): Promise<() => Promise<void>> {
-  await session.web.evaluate(installRequestWatch)
+function followWrites(page: WebSession['page']): () => Promise<void> {
+  const out = new Set<unknown>()
+  let changed = Date.now()
+  page.on('request', request => {
+    if (['GET', 'HEAD', 'OPTIONS'].includes(request.method())) return
+    out.add(request)
+    changed = Date.now()
+  })
+  const answered = (request: unknown): void => {
+    if (out.delete(request)) changed = Date.now()
+  }
+  page.on('requestfinished', answered)
+  page.on('requestfailed', answered)
   return async () => {
-    let writes = -1
-    let changed = Date.now()
     await eventually(async () => {
-      const now = await requestsNow(session.web)
-      const out = openLines(now, true)
-      if (out.length > 0 || now.writes !== writes) changed = Date.now()
-      writes = now.writes
-      expect(now.unseen, 'requests the watch missed').deep.equals([])
-      expect(out, 'writes still on their way').deep.equals([])
+      expect(out.size, 'writes still on their way').equals(0)
       expect(Date.now() - changed, 'ms since the last write').at.least(1000)
     }, 30000)
   }
@@ -119,29 +116,17 @@ async function fill(
   const top = `[data-scene-role="top"] ${bare}`
   // A covered screen keeps its fields with pointer-events off; the top
   // scene's is the one a tap reaches.
-  await waitForCss(session, `${top}, ${bare}`, { timeout: 10000 })
-  const selector = (await exists(session, top)) ? top : bare
+  await session.page.waitForSelector(`${top}, ${bare}`, { timeout: 10000 })
+  const selector = (await session.page.$(top)) != null ? top : bare
   await session.m.tapOn({ css: selector, timeout: 10000 })
   await session.m.inputText({ text: value, css: selector })
   await eventually(async () => {
     expect(
-      await session.web.evaluate(
-        (css: string) => document.querySelector<HTMLInputElement>(css)!.value,
-        selector
+      await session.page.$eval(
+        selector,
+        node => (node as HTMLInputElement).value
       )
     ).equals(value)
-  })
-}
-
-/** The Wolves' Add Game button's box in the window. */
-async function addGameBox(
-  web: Web
-): Promise<{ top: number; bottom: number; width: number }> {
-  return await web.web.evaluate(() => {
-    const box = document
-      .querySelector('[data-testid="add-game-button"]')!
-      .getBoundingClientRect()
-    return { top: box.top, bottom: box.bottom, width: box.width }
   })
 }
 
@@ -152,7 +137,10 @@ async function addGameInView(session: WebSession): Promise<void> {
     direction: 'DOWN'
   })
   for (let attempt = 0; attempt < 8; attempt++) {
-    const { top } = await addGameBox(session)
+    const top = await session.page.$eval(
+      '[data-testid="add-game-button"]',
+      node => node.getBoundingClientRect().top
+    )
     if (top > 100 && top < 700) return
     await session.m.scroll({ direction: 'DOWN' })
   }
@@ -250,31 +238,37 @@ export default defineHarness({
           await ctx.checkpoint(name, {
             readBack: async () => {
               if (name === 'team-add-game')
-                expect((await addGameBox(session)).bottom).lessThan(760)
+                expect(
+                  await session.page.$eval(
+                    '[data-testid="add-game-button"]',
+                    node => node.getBoundingClientRect().bottom
+                  )
+                ).lessThan(760)
               if (name !== 'relationship-cards') return
               // Each divider is 80% of its action row's height.
-              const ratios = await session.web.evaluate(() =>
-                Array.from(
-                  document.querySelectorAll(
-                    '[data-testid="relationship-action-divider"]'
-                  )
-                ).map(node => {
-                  const row = node.closest(
-                    '[data-testid="relationship-action-row"]'
-                  )!
-                  return (
-                    node.getBoundingClientRect().height /
-                    row.getBoundingClientRect().height
-                  )
-                })
+              const ratios = await session.page.$$eval(
+                '[data-testid="relationship-action-divider"]',
+                nodes =>
+                  nodes.map(node => {
+                    const row = node.closest(
+                      '[data-testid="relationship-action-row"]'
+                    )!
+                    return (
+                      node.getBoundingClientRect().height /
+                      row.getBoundingClientRect().height
+                    )
+                  })
               )
               expect(ratios.length).greaterThan(0)
               for (const ratio of ratios) expect(ratio).closeTo(0.8, 0.02)
             }
           })
         }
-        const { width } = await addGameBox(session)
-        expect(width, 'Add Game is a button, not a card').lessThan(250)
+        const add = await session.page.$eval(
+          '[data-testid="add-game-button"]',
+          node => node.getBoundingClientRect().width
+        )
+        expect(add, 'Add Game is a button, not a card').lessThan(250)
       } finally {
         await session.close()
       }
@@ -305,7 +299,7 @@ export default defineHarness({
         await open(`/teams/${ids.wolves}?tab=schedule`, 'Add Game')
         await addGameInView(session)
         await session.m.tapOn({ css: '[data-testid="add-game-button"]' })
-        await waitForText(session, 'TIME ZONE')
+        await waitForText(session.page, 'TIME ZONE')
         // On a phone-sized window the field can sit under the floating tab
         // bar (or the form can still be sliding in): bring it to the middle
         // and let it settle before the tap, as the game form's own check does.
@@ -321,7 +315,7 @@ export default defineHarness({
         await session.m.waitForAnimationToEnd()
         await session.m.tapOn({ css: zone })
         await fill(session, 'Find time zone', 'Springfield')
-        await waitForText(session, 'Illinois, United States')
+        await waitForText(session.page, 'Illinois, United States')
         await ctx.checkpoint('timezone-city', {
           expect: [{ text: 'Use city Springfield, Illinois, United States' }]
         })
@@ -329,7 +323,7 @@ export default defineHarness({
           text: 'Use city Springfield, Illinois, United States',
           role: 'button'
         })
-        await waitForText(session, 'America/Chicago')
+        await waitForText(session.page, 'America/Chicago')
         await ctx.checkpoint('timezone-chosen', {
           expect: [{ text: 'America/Chicago' }]
         })
@@ -340,11 +334,11 @@ export default defineHarness({
     },
     'coach-roster': async ctx => {
       const control = controlOf(ctx, 'read the roster back')
-      // It reads no date.
       const { session, ids, open } = await adminWindow(ctx, {
-        timeZone: undefined
+        observeNetwork: true
       })
-      const { m } = session
+      const { m, page } = session
+      const settled = followWrites(page)
       const coach = `/games/${ids.scheduledGame}/coach/${ids.wolves}`
       const members = async (): Promise<number> =>
         Number(
@@ -358,14 +352,13 @@ export default defineHarness({
       try {
         // The coach opens on the box score; Create Player is the Roster tab's.
         await open(coach, 'Roster')
-        const settled = await followWrites(session)
         await m.tapOn({ text: 'Roster', role: 'tab' })
-        await contains(session, 'Create Player')
+        await contains(page, 'Create Player')
         const before = await members()
         await m.tapOn({ text: 'Create Player', role: 'button' })
-        await contains(session, 'Create Placeholder Player')
+        await contains(page, 'Create Placeholder Player')
         await m.tapOn({ text: 'Create Placeholder Player', role: 'button' })
-        await contains(session, 'Select number of players to create.')
+        await contains(page, 'Select number of players to create.')
         await m.tapOn({ text: 'Create', role: 'button' })
         await ctx.checkpoint('no-placeholders', {
           readBack: async () => {
@@ -386,26 +379,20 @@ export default defineHarness({
             await m.tapOn({
               css: '[data-testid="Edit roster players"] [aria-label="Create Player"]'
             })
-            const opened = await waitForCss(
-              session,
-              '[aria-label="First Name"]',
-              { timeout: 5000 }
-            ).then(
-              () => true,
-              (error: unknown) => {
-                if (!isWaitTimeout(error) || error.lastError !== undefined)
-                  throw error
-                return false
-              }
-            )
+            const opened = await page
+              .waitForSelector('[aria-label="First Name"]', { timeout: 5000 })
+              .then(
+                () => true,
+                () => false
+              )
             if (opened) break
             if (tries === 1) throw new Error('Create Player opened no sheet')
           }
           await fill(session, 'First Name', first)
           await fill(session, 'Last Name', last)
           await m.tapOn({ css: '[role="dialog"] [aria-label="Create Player"]' })
-          await session.web.waitFor(
-            () => document.querySelector('[aria-label="First Name"]') === null
+          await page.waitForFunction(
+            'document.querySelector(\'[aria-label="First Name"]\') === null'
           )
           await eventually(async () => {
             const rows = await rosterRows(control, ids.wolves, first, last)
@@ -415,25 +402,20 @@ export default defineHarness({
             )
           })
           await m.tapOn({ text: 'Save Rosters', role: 'button' })
-          await session.web.waitFor(
-            () => {
-              const button = document.querySelector(
-                '[aria-label="Save Rosters"]'
-              )
-              return (
-                button !== null &&
-                button.getAttribute('aria-disabled') === 'true'
-              )
-            },
+          await page.waitForFunction(
+            `(() => {
+              const button = document.querySelector('[aria-label="Save Rosters"]');
+              return button !== null && button.getAttribute('aria-disabled') === 'true';
+            })()`,
             { timeout: 30000 }
           )
-          await contains(session, first)
+          await contains(page, first)
         }
         await settled()
         await open(coach, 'Roster')
         await m.tapOn({ text: 'Roster', role: 'tab' })
-        await contains(session, 'Mookie')
-        await contains(session, 'Mike')
+        await contains(page, 'Mookie')
+        await contains(page, 'Mike')
         await open(`/teams/${ids.wolves}?tab=team`, 'Mookie')
         await ctx.checkpoint('roster-persistence', {
           expect: [{ text: 'Mookie.*' }],

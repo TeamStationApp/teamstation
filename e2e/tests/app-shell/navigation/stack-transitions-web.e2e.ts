@@ -1,13 +1,13 @@
 /* eslint-disable @typescript-eslint/prefer-nullish-coalescing -- Page functions are serialized without compiler helpers. */
 import { expect } from 'chai'
 
+import { resizeViewport } from '../../../core/browserCdp'
 import type { FixtureManifest } from '../../../core/fixtures'
 import {
   defineHarness,
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import { waitForCss } from '../../../core/webReads'
 import { navTabCss } from '../../../rigs/app/navTab'
 import {
   falling,
@@ -24,6 +24,7 @@ import {
   navigationWindow,
   note,
   originOf,
+  type Page,
   pathOf,
   PHONE,
   settle,
@@ -54,6 +55,7 @@ interface Stack {
   ctx: HarnessContext
   world: FixtureManifest
   session: WebSession
+  page: Page
   /** Opens Home afresh and waits for the world's team on it. */
   home: () => Promise<void>
 }
@@ -67,34 +69,37 @@ async function withStack(
   const session = await navigationWindow(ctx, world.ids.readerRole, {
     gate: true
   })
+  const { page } = session
   const home = async (): Promise<void> => {
     await session.m.openLink({ link: `${originOf(ctx)}/` })
-    await settle(session, 'Your Home')
-    await settle(session, world.ids.teamAName)
-    const scenes = await session.web.evaluate(
-      (css: string) => document.querySelectorAll(css).length,
-      SCENES
+    await settle(page, 'Your Home')
+    await settle(page, world.ids.teamAName)
+    note(
+      ctx,
+      LOG,
+      `page: scenes=${await page.$$eval(SCENES, nodes => nodes.length)} reduced=${await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)}`
     )
-    const reduced = await session.web.evaluate(
-      () => matchMedia('(prefers-reduced-motion: reduce)').matches
-    )
-    note(ctx, LOG, `page: scenes=${scenes} reduced=${reduced}`)
   }
   try {
-    await body({ ctx, world, session, home })
+    await body({ ctx, world, session, page, home })
   } finally {
     await session.close()
   }
 }
 
 /** Home, the world's team, its Team pill, with the player on show. */
-async function toTeamRoster({ world, session, home }: Stack): Promise<void> {
+async function toTeamRoster({
+  world,
+  session,
+  page,
+  home
+}: Stack): Promise<void> {
   const { ids } = world
   await home()
   await tapCss(session, `[role="button"][aria-label^="${ids.teamAName}"]`)
-  await settle(session, ids.teamAName)
+  await settle(page, ids.teamAName)
   await tapCss(session, '[aria-label="Team sections"] [aria-label="Team"]')
-  await settle(session, ids.playerName)
+  await settle(page, ids.playerName)
 }
 
 /** W1: the push from the team to its player, measured. */
@@ -102,7 +107,7 @@ async function pushPlayer(stack: Stack): Promise<ReturnType<typeof measure>> {
   await toTeamRoster(stack)
   return await measure(
     stack.ctx,
-    stack.session,
+    stack.page,
     'W1 push team → player',
     SCENES,
     async () => {
@@ -153,24 +158,21 @@ export default defineHarness({
   scenarios: {
     'push-pop': async ctx => {
       await withStack(ctx, async stack => {
-        const { world, session } = stack
+        const { world, session, page } = stack
         const { ids } = world
         // W1: the player slides in from the right; the team slides by a
         // parallax and stays mounted, covered, beneath.
         const push = await pushPlayer(stack)
-        await settle(session, ids.playerName)
+        await settle(page, ids.playerName)
         expect(pushProblems(push), 'W1').deep.equals([])
-        const left = await session.web.evaluate(
-          () =>
-            document.querySelectorAll(
-              '[data-scene]:not([data-scene-role="covered"])'
-            ).length
+        const left = await page.$$eval(
+          '[data-scene]:not([data-scene-role="covered"])',
+          nodes => nodes.length
         )
         expect(left, 'W1 only the player scene remains on show').equals(1)
-        const covered = await session.web.evaluate(() =>
-          [...document.querySelectorAll('[data-scene-role="covered"]')].map(
-            node => String(node.getAttribute('data-scene'))
-          )
+        const covered = await page.$$eval(
+          '[data-scene-role="covered"]',
+          nodes => nodes.map(node => String(node.getAttribute('data-scene')))
         )
         expect(
           covered.length === 1 && covered[0].includes(':team:'),
@@ -184,7 +186,7 @@ export default defineHarness({
         // Team pill.
         const back = await measure(
           ctx,
-          session,
+          page,
           'W2 header Back',
           SCENES,
           async () => {
@@ -197,17 +199,17 @@ export default defineHarness({
           leaving.length > 2 && rising(leaving),
           'W2 outgoing rises'
         ).equals(true)
-        await settle(session, ids.teamAName)
-        const path = await pathOf(session)
+        await settle(page, ids.teamAName)
+        const path = await pathOf(page)
         note(ctx, LOG, `W2 address ${path}`)
         expect(path).matches(/^\/teams\/[^?]+\?tab=team$/)
 
         // W1 wide: the navigation sidebar stays on top of the push.
-        await session.resize({ width: 1280, height: 800 })
+        await resizeViewport(page, { width: 1280, height: 800 })
         await toTeamRoster(stack)
         await measure(
           ctx,
-          session,
+          page,
           'W1 push at 1280×800',
           SCENES,
           async () => {
@@ -216,7 +218,7 @@ export default defineHarness({
           {
             log: LOG,
             check: async held =>
-              await held.web.evaluate(() => {
+              await held.evaluate(() => {
                 const nav = document.querySelector(
                   '[role="tablist"]:not([aria-label])'
                 )
@@ -230,20 +232,20 @@ export default defineHarness({
               })
           }
         )
-        await session.resize(PHONE)
+        await resizeViewport(page, { ...PHONE, mobile: true })
       })
     },
     'history-walk': async ctx => {
       await withStack(ctx, async stack => {
-        const { world, session, home } = stack
+        const { world, session, page, home } = stack
         const { ids } = world
         // W3: schedule → game → team, then Back twice and Forward.
         await home()
         await tapCss(session, navTabCss('schedule'))
-        await settle(session, 'Upcoming')
+        await settle(page, 'Upcoming')
         await measure(
           ctx,
-          session,
+          page,
           'W3 schedule → game',
           SCENES,
           async () => {
@@ -251,10 +253,10 @@ export default defineHarness({
           },
           { log: LOG }
         )
-        await settle(session, ids.teamAName)
+        await settle(page, ids.teamAName)
         await measure(
           ctx,
-          session,
+          page,
           'W3 game → team',
           SCENES,
           async () => {
@@ -265,11 +267,11 @@ export default defineHarness({
           },
           { log: LOG }
         )
-        await settle(session, ids.teamAName)
+        await settle(page, ids.teamAName)
         for (const step of ['team → game', 'game → schedule']) {
           const back = await measure(
             ctx,
-            session,
+            page,
             `W3 browser Back ${step}`,
             SCENES,
             history(stack, BACK),
@@ -279,7 +281,7 @@ export default defineHarness({
         }
         const forward = await measure(
           ctx,
-          session,
+          page,
           'W3 browser Forward',
           SCENES,
           history(stack, FORWARD),
@@ -292,11 +294,11 @@ export default defineHarness({
         // Two stacks of one frame each: the player replaced the team.
         await pushPlayer(stack)
         await session.m.evalBrowserScript(BACK)
-        await settle(session, ids.teamAName)
+        await settle(page, ids.teamAName)
         await new Promise(resolve => setTimeout(resolve, 700))
         const again = await measure(
           ctx,
-          session,
+          page,
           'W3 Forward team → player',
           SCENES,
           history(stack, FORWARD),
@@ -306,7 +308,7 @@ export default defineHarness({
           falling(of(again, 'incoming').map(s => s.x)),
           'forward again'
         ).equals(true)
-        await settle(session, ids.playerName)
+        await settle(page, ids.playerName)
         await ctx.checkpoint('history-forward', {
           expect: [{ text: ids.playerName }]
         })
@@ -314,12 +316,12 @@ export default defineHarness({
     },
     'pill-pages': async ctx => {
       await withStack(ctx, async stack => {
-        const { world, session, home } = stack
+        const { world, session, page, home } = stack
         const { ids } = world
         // W5: a team's pills slide their pages in from the side they sit on.
         await home()
         await tapCss(session, `[role="button"][aria-label^="${ids.teamAName}"]`)
-        await settle(session, ids.teamAName)
+        await settle(page, ids.teamAName)
         const pill = async (
           name: string,
           direction: 'right' | 'left',
@@ -327,7 +329,7 @@ export default defineHarness({
         ): Promise<void> => {
           const moved = await measure(
             ctx,
-            session,
+            page,
             `W5 pill ${name} (${direction})`,
             PAGES,
             async () => {
@@ -355,23 +357,21 @@ export default defineHarness({
         await session.m.openLink({
           link: `${originOf(ctx)}/divisions/${ids.divisionA}`
         })
-        await settle(session, ids.divisionAName)
-        const strip = await session.web.evaluate(() =>
-          [
-            ...document.querySelectorAll(
-              '[aria-label="Division sections"] [role="tab"]'
-            )
-          ].map(node => {
-            const label = node.getAttribute('aria-label')
-            return label === null ? '' : label
-          })
+        await settle(page, ids.divisionAName)
+        const strip = await page.$$eval(
+          '[aria-label="Division sections"] [role="tab"]',
+          nodes =>
+            nodes.map(node => {
+              const label = node.getAttribute('aria-label')
+              return label === null ? '' : label
+            })
         )
         note(ctx, LOG, `W6 division pills ${strip.join(', ')}`)
         for (const name of [strip.at(-1), strip[0]])
           if (name != null)
             await measure(
               ctx,
-              session,
+              page,
               `W6 division ${name}`,
               PAGES,
               async () => {
@@ -383,10 +383,10 @@ export default defineHarness({
               { log: LOG }
             )
         await tapCss(session, navTabCss('schedule'))
-        await settle(session, 'Upcoming')
+        await settle(page, 'Upcoming')
         await measure(
           ctx,
-          session,
+          page,
           'W6 schedule Past',
           PAGES,
           async () => {
@@ -399,10 +399,10 @@ export default defineHarness({
     },
     'game-pills-pin': async ctx => {
       await withStack(ctx, async stack => {
-        const { world, session } = stack
+        const { world, session, page } = stack
         const { ids } = world
         await session.m.openLink({ link: `${originOf(ctx)}/games/${ids.game}` })
-        await settle(session, ids.visitorsName)
+        await settle(page, ids.visitorsName)
         // W7: Videos is a layout of its own, with the same hero and pills:
         // crossing it slides only what is under the pills, as Info and Box
         // score do, and leaves both layouts, and the pills, exactly where
@@ -410,19 +410,17 @@ export default defineHarness({
         // on Videos.
         const pills = '[data-scene-role="top"] [aria-label="Game sections"]'
         const stripAt = async (): Promise<string> =>
-          await session.web.evaluate((css: string) => {
-            const box = document.querySelector(css)!.getBoundingClientRect()
+          await page.$eval(pills, node => {
+            const box = node.getBoundingClientRect()
             return `${Math.round(box.x)},${Math.round(box.y)} ${Math.round(box.width)}x${Math.round(box.height)}`
-          }, pills)
+          })
         // Its pills come with the game's own load, which can land after the
         // text that settled the page.
-        await waitForCss(session, `${pills} [aria-selected="true"]`, {
+        await page.waitForSelector(`${pills} [aria-selected="true"]`, {
           timeout: 15000
         })
-        let shown = await session.web.evaluate(
-          (css: string) =>
-            document.querySelector(css)!.getAttribute('aria-label'),
-          `${pills} [aria-selected="true"]`
+        let shown = await page.$eval(`${pills} [aria-selected="true"]`, node =>
+          node.getAttribute('aria-label')
         )
         expect(shown, 'W7: the game opens on a chosen pill').not.equals(null)
         const first = await stripAt()
@@ -430,7 +428,7 @@ export default defineHarness({
           const label = `W7 game ${name}`
           const samples = await measure(
             ctx,
-            session,
+            page,
             label,
             `${PAGES}, [data-page-content]`,
             async () => {
@@ -452,7 +450,7 @@ export default defineHarness({
           await tapCss(session, `${pills} [aria-label="${name}"]`)
           await new Promise(resolve => setTimeout(resolve, 900))
           const scroll = async (top: number): Promise<void> => {
-            await session.web.evaluate(
+            await page.evaluate(
               (to: number, selector: string) => {
                 let node = document.querySelector(selector)
                 while (
@@ -472,12 +470,8 @@ export default defineHarness({
             await new Promise(resolve => setTimeout(resolve, 400))
           }
           await scroll(600)
-          const y = await session.web.evaluate(
-            (css: string) =>
-              Math.round(
-                document.querySelector(css)!.getBoundingClientRect().y
-              ),
-            pills
+          const y = await page.$eval(pills, node =>
+            Math.round(node.getBoundingClientRect().y)
           )
           await scroll(0)
           return y
@@ -497,14 +491,14 @@ export default defineHarness({
     },
     'back-keeps-scroll': async ctx => {
       await withStack(ctx, async stack => {
-        const { world, session, home } = stack
+        const { world, session, page, home } = stack
         const { ids } = world
         // W8: Back shows the covered screen where it stood, scrolled as it
         // was, since a hidden scene keeps its layout. A short window, so
         // the world's Home scrolls.
-        await session.resize({ width: PHONE.width, height: 480 })
+        await stack.session.resize({ width: PHONE.width, height: 480 })
         await home()
-        const scrolled = await session.web.evaluate((team: string) => {
+        const scrolled = await page.evaluate((team: string) => {
           const top = document.querySelector('[data-scene-role="top"]')
           if (top === null) return -1
           const scroller = [...top.querySelectorAll<HTMLElement>('*')].find(
@@ -540,12 +534,10 @@ export default defineHarness({
           session,
           `[data-scene-role="top"] [role="button"][aria-label^="${ids.teamAName}"]`
         )
-        await settle(session, ids.teamAName)
+        await settle(page, ids.teamAName)
         await session.m.evalBrowserScript(BACK)
-        await settle(session, 'Your Home')
-        const back = await session.web.evaluate(
-          () => document.querySelector('[data-w8]')!.scrollTop
-        )
+        await settle(page, 'Your Home')
+        const back = await page.$eval('[data-w8]', node => node.scrollTop)
         note(ctx, LOG, `W8 Home scrolled to ${scrolled}, after Back ${back}`)
         expect(back, 'W8: Back keeps Home where it was scrolled').equals(
           scrolled

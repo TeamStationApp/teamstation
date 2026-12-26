@@ -12,7 +12,6 @@ export const MODULES = [
   'account',
   'app-shell',
   'assistant',
-  'league',
   'messaging',
   'people',
   'platform',

@@ -9,7 +9,6 @@ import type { ScoringAction } from '../../src/common/scoring/actions'
 import type { GameState } from '../../src/common/scoring/state'
 import type { FixtureManifest } from '../core/fixtures'
 import type { E2eContext } from '../core/spec'
-import { fakeMason } from './scoring/fakeMason'
 import {
   AUDIO_TAP,
   Browser,
@@ -159,7 +158,6 @@ function fakeSession(
       handlers[event] = handler
     },
     setDefaultTimeout: () => undefined,
-    evaluateOnNewDocument: async () => undefined,
     evaluate: async (script: unknown) => {
       calls.push(['evaluate', script])
       return evaluations.shift()
@@ -409,72 +407,36 @@ describe('scoringBrowser', function () {
   })
 
   describe('Browser', function () {
-    it('opens a window that asks for nothing, on a Mason browser', async function () {
-      const { ctx } = fakeContext()
-      const fake = fakeMason('<p>Batter Mike Trout</p>')
-      const asked: unknown[] = []
-      const browser = await Browser.open(
-        {
-          ...ctx,
-          browser: async (size: unknown, given: unknown) => {
-            asked.push([size, given])
-            return fake.session
-          }
-        },
-        { width: 10, height: 10 }
-      )
-      expect(asked).deep.equals([[{ width: 10, height: 10 }, {}]])
-      await browser.waitText('Batter Mike Trout', 1000)
-      expect(await browser.has('Gone')).equals(false)
-      await browser.close()
-      expect(fake.steps.at(-1)?.[0]).equals('close')
-    })
-
-    it('gives a row that asks the page that can do it', async function () {
+    it('opens a window with the audio tap, and keeps page errors', async function () {
       const { ctx } = fakeContext()
       const fake = fakeSession()
-      const asked: unknown[] = []
+      let emulation: any
       const browser = await Browser.open(
         {
           ...ctx,
           browser: async (_size: unknown, given: unknown) => {
-            asked.push(given)
+            emulation = given
             return fake.session
           }
         },
         { width: 10, height: 10 },
-        { beforeLoad: AUDIO_TAP }
+        'probe()'
       )
-      expect(asked).deep.equals([{ beforeLoad: AUDIO_TAP }])
+      expect(emulation.beforeLoad).includes('probe()')
+      expect(emulation.observeNetwork).equals(true)
+      fake.handlers.pageerror(new Error('boom'))
+      fake.handlers.pageerror('plain')
+      expect(browser.errors[0]).includes('boom')
+      expect(browser.errors[1]).equals('plain')
       expect(browser.page).equals(fake.session.page)
-    })
-
-    it("answers the page's uncaught errors, and never takes a lost log for none", async function () {
-      const { ctx } = fakeContext()
-      const logs: unknown[] = [
-        '[]',
-        JSON.stringify([
-          { level: 'error', message: 'logged' },
-          { level: 'exception', message: 'boom' }
-        ]),
-        undefined,
-        JSON.stringify(Array(10000).fill({ level: 'log', message: 'x' }))
-      ]
-      const { session } = fakeSession()
-      session.m = { getConsoleLogs: async () => ({ data: logs.shift() }) }
-      const browser = new Browser(ctx, session, session.page)
-      expect(await browser.errors()).deep.equals([])
-      expect(await browser.errors()).deep.equals(['boom'])
-      for (const why of ['no console log', 'is full']) {
-        const error = await browser.errors().catch((e: unknown) => e)
-        expect(String(error)).includes(why)
-      }
+      await browser.close()
+      expect(fake.calls.at(-1)?.[0]).equals('close')
     })
 
     it('goes to a path, signs in by cookie and captures', async function () {
       const { ctx, dir } = fakeContext()
       const fake = fakeSession()
-      const browser = new Browser(ctx, fake.session, fake.session.page)
+      const browser = new Browser(ctx, fake.session)
       await browser.go('/games/g')
       await browser.as('a b')
       await browser.capture('shot.png')
@@ -510,22 +472,11 @@ describe('scoringBrowser', function () {
           { x: 5.2, y: 40.3, inside: true }
         ]
       )
-      const browser = new Browser(ctx, fake.session, fake.session.page)
+      const browser = new Browser(ctx, fake.session)
       await browser.tap('Save')
       const names = fake.calls.map(call => call[0])
       expect(names.filter(name => name === 'evalBrowserScript')).length(1)
       expect(fake.calls.at(-1)).deep.equals(['tapOnPoint', { point: '5,40' }])
-    })
-
-    it('waits for a sheet that has yet to rise into the window', async function () {
-      this.timeout(10000)
-      const { ctx } = fakeContext()
-      const below = { x: 5, y: 1762, inside: false }
-      const risen = { x: 5, y: 700, inside: true }
-      const fake = fakeSession([], [below, below, below, risen, risen])
-      const browser = new Browser(ctx, fake.session, fake.session.page)
-      await browser.tap('Confirm Swap')
-      expect(fake.calls.at(-1)).deep.equals(['tapOnPoint', { point: '5,700' }])
     })
 
     it('reads the page', async function () {
@@ -541,7 +492,7 @@ describe('scoringBrowser', function () {
         { value: true },
         { value: true }
       ])
-      const browser = new Browser(ctx, fake.session, fake.session.page)
+      const browser = new Browser(ctx, fake.session)
       expect(await browser.text()).equals('page text')
       expect(await browser.menuOrder()).deep.equals(['Settings', 'End Game'])
       expect(await browser.labelText('Swap')).equals('Swap\nresets')
@@ -564,7 +515,7 @@ describe('scoringBrowser', function () {
         [{ value: true }, { none: true }],
         Array.from({ length: 12 }, () => still)
       )
-      const browser = new Browser(ctx, fake.session, fake.session.page)
+      const browser = new Browser(ctx, fake.session)
       await browser.swapInSettings('g')
       expect(fake.calls[0]).deep.equals([
         'openLink',

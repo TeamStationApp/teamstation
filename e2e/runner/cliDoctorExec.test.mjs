@@ -15,9 +15,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import {
-  DOCTOR_HTML,
-  DOCTOR_LEASE_SECONDS,
-  DOCTOR_TIMERS,
+  DOCTOR_PAGE,
   doctorSelection,
   main,
   manifestNeeds,
@@ -27,8 +25,6 @@ import {
 import { loadConfig } from './config.mjs'
 import { TEAMSTATION_ROOT } from './load.mjs'
 import { NO_MASON, NO_TARGET } from './mason.mjs'
-import { renewEvery } from './mesh.mjs'
-import { BROWSER_GAP } from './meshBrowsers.mjs'
 import { Blocked, HarnessFault } from './secrets.mjs'
 import { handedSite, setSite } from './site.mjs'
 import { fakeInstalledMason, fakeSecrets } from './test/fakes.mjs'
@@ -552,15 +548,7 @@ describe('npm run e2e -- doctor (U25)', () => {
     return ts
   }
 
-  /** The doctor's script that writes DOCTOR_HTML into the blank tab and reads its title back. */
-  const DRAW = `document.open(); document.write(${JSON.stringify(DOCTOR_HTML)}); document.close(); return document.title`
-
-  /**
-   * Every check answering well, faked; `extra` replaces any of it. `calls`
-   * records the mesh browser check in order: the connect, the pool's need
-   * and options, the lease, the attach, the script, the detach, the
-   * release and the client's close. A local browser fails the test.
-   */
+  /** Every check answering well, faked; `extra` replaces any of it. */
   const deps = extra => {
     const state = join(dir, 'state')
     const bin = '/opt/mason/2.8.0/bin/mason'
@@ -568,17 +556,8 @@ describe('npm run e2e -- doctor (U25)', () => {
       { id: 1, name: 'TESTING_SPACE', value: 'a:b' },
       { id: 2, name: 'DEV_SPACE', value: 'dev-bucket-value/sfo3' }
     ])
-    const calls = []
-    const page = {
-      evalBrowserScript: async ({ script }) => {
-        calls.push({ script })
-        return { data: 'teamstation-e2e doctor' }
-      },
-      screenshot: async () => Buffer.from('PNG-bytes'),
-      detach: async () => calls.push('detached')
-    }
-    // The deps answered: the fake client reads its meshDevices when asked, so a test's change reaches it.
-    const made = {
+    const opened = []
+    return {
       env: { HOME: dir },
       config: {
         ...loadConfig({ env: { HOME: dir } }),
@@ -587,10 +566,8 @@ describe('npm run e2e -- doctor (U25)', () => {
       },
       print: line => said.push(line),
       newRunId: () => 'd1',
-      hostname: 'runner-mac.example.test',
       platform: 'darwin',
-      calls,
-      page,
+      opened,
       masonTarget: () => ({
         origin: 'https://mason.test',
         key: 'mason-key-doctor-88',
@@ -612,101 +589,32 @@ describe('npm run e2e -- doctor (U25)', () => {
         'ok      ffprobe -version',
         'ok      tesseract a reading of 42'
       ],
-      readyLocalDaemon: async ({ scratch }) => ({
-        home: join(scratch, 'mason', 'daemon'),
-        bin,
-        release: () => calls.push('homes released')
+      readyLocalDaemon: async () => ({
+        home: join(state, 'mason', 'daemon'),
+        bin
       }),
-      // The doctor never opens a browser on its own machine.
-      openLocalBrowser: async () => {
-        calls.push('local browser')
-        assert.fail('the doctor opened a local browser')
-      },
-      // The mesh's listing: one free generic browser.
-      meshDevices: [
-        {
-          id: 'browser-generic-1@node-m',
-          platform: 'web',
-          kind: 'browser',
-          model: 'Chrome/158.0.7000.1',
-          features: []
-        }
-      ],
-      connectTarget: async ({ target, home, ride }) => {
-        calls.push({ connect: { origin: target.origin, home, ride } })
+      openLocalBrowser: async ({ name, profiles, logDir }) => {
+        opened.push({ name, profiles, logDir })
         return {
-          devices: async () => made.meshDevices,
-          attach: async options => {
-            calls.push({ attach: options })
-            return page
-          },
-          close: async () => calls.push('client closed')
-        }
-      },
-      browserPool: (connected, need, options) => {
-        calls.push({
-          pool: {
-            need,
-            ttlSec: options.ttlSec,
-            waitMinutes: options.waitMinutes,
-            holder: options.holder,
-            excluded: [...options.excluded],
-            timers: options.timers
-          }
-        })
-        return {
-          open: async () => {
-            calls.push('leased')
-            return {
-              id: 'browser-generic-1@node-m',
-              version: 'Chrome/158.0.7000.1'
+          browser: { daemon: name, placement: 'mac' },
+          client: {
+            attach: async options => {
+              opened.push(options)
+              return {
+                openLink: async ({ link }) => opened.push({ link }),
+                screenshot: async () => Buffer.from('PNG-bytes'),
+                detach: async () => opened.push('detached')
+              }
             }
           },
-          close: async () => calls.push('released')
+          close: async () => opened.push('closed')
         }
       },
       ...extra
     }
-    return made
   }
 
-  /** The mesh browser check's calls, from the connect to the client's close, when it draws the page. */
-  const drewCalls = (runDir, excluded = []) => [
-    {
-      connect: {
-        origin: 'https://mason.test',
-        home: join(runDir, 'mason', 'daemon'),
-        ride: false
-      }
-    },
-    {
-      pool: {
-        need: { needs: [] },
-        ttlSec: 300,
-        waitMinutes: 0,
-        holder: 'e2e-run d1 doctor @runner-mac',
-        excluded,
-        timers: DOCTOR_TIMERS
-      }
-    },
-    'leased',
-    {
-      attach: {
-        device: 'browser-generic-1@node-m',
-        platform: 'web',
-        url: 'about:blank',
-        appId: 'about:blank',
-        extra: { windowSize: '1280x800' }
-      }
-    },
-    { script: DRAW },
-    'detached',
-    'released',
-    'client closed',
-    'homes released'
-  ]
-
-  it('D6 says each line: the target and its status, the committed settings (a stray local.json read by none), the client, the binary and its drivers/, the daemon home, the tools, the mesh browser, the secrets and the shortfalls; exit 0', async () => {
+  it('says each line: the target and its status, the committed settings (a stray local.json read by none), the client, the binary and its drivers/, the daemon home, the tools, the local browser, the secrets and the shortfalls; exit 0', async () => {
     const d = deps()
     // A stray local.json in the state directory, which no setting comes from.
     mkdirSync(d.config.stateDir, { recursive: true })
@@ -726,7 +634,7 @@ describe('npm run e2e -- doctor (U25)', () => {
       'target: https://mason.test (MASON_API_KEY)',
       'build key: not set (MASON_BUILD_API_KEY): a device role that installs an app is Blocked',
       'status: GET https://mason.test/api/v2/test-devices/status answered 200',
-      'setting browserSlots = 4 (committed)',
+      'setting browserSlots = 2 (committed)',
       `setting stateDir = ${d.config.stateDir} (from HOME)`,
       `no settings file is read: ${join(d.config.stateDir, 'local.json')} is ignored`,
       'client: @edge.app/mason 2.8.1 at /runner/mason',
@@ -736,7 +644,7 @@ describe('npm run e2e -- doctor (U25)', () => {
       'leftovers: none',
       'tool ok      ffmpeg drawtext',
       'tool ok      tesseract a reading of 42',
-      `mesh browser: drew the doctor's page on browser-generic-1@node-m (Chrome/158.0.7000.1); screenshot ${join(runDir, 'doctor-browser.png')} (9 bytes)`,
+      `local browser: opened the doctor's page on e2e-doctor-${process.pid} (chromium); screenshot ${join(runDir, 'doctor-browser.png')} (9 bytes)`,
       'secret present testingSpace (TESTING_SPACE)',
       'secret missing anthropic (ANTHROPIC)',
       'secret present devSpace (DEV_SPACE)',
@@ -749,8 +657,23 @@ describe('npm run e2e -- doctor (U25)', () => {
       readFileSync(join(runDir, 'doctor-browser.png'), 'utf8'),
       'PNG-bytes'
     )
-    assert.deepEqual(d.calls, drewCalls(runDir))
-    assert.ok(!said.some(line => line.startsWith('local browser')))
+    assert.deepEqual(d.opened.slice(1), [
+      {
+        device: 'doctor',
+        platform: 'web',
+        url: 'about:blank',
+        appId: 'about:blank',
+        extra: { browser: 'chromium', headed: false, windowSize: '1280x800' }
+      },
+      { link: DOCTOR_PAGE },
+      'detached',
+      'closed'
+    ])
+    // A page with text the browser drew, so the screenshot shows it opened.
+    assert.match(
+      decodeURIComponent(DOCTOR_PAGE),
+      /^data:text\/html,.*<h1>teamstation-e2e doctor<\/h1>/
+    )
     // The streaming category's two scenarios: a streaming spec's rsync over OpenSSH (its HLS mirror); a pool stack adds nothing (mason ssh/scp, a Mason machine).
     const section = said.indexOf('Mason shortfalls:')
     assert.match(
@@ -769,340 +692,6 @@ describe('npm run e2e -- doctor (U25)', () => {
     // No key printed, and no secret's value.
     assert.ok(!said.join('\n').includes('mason-key-doctor-88'))
     assert.ok(!said.join('\n').includes('dev-bucket-value'))
-  })
-
-  it('D1 leases one generic mesh browser the settings do not exclude, draws its page there, screenshots it, and releases it, in that order; never a local browser', async () => {
-    const d = deps()
-    d.config.excludeDevices = ['browser-held-9@node-x']
-    const code = await main(['doctor'], { ...d, checkout: checkoutWith() })
-    assert.equal(code, 0, said.join('\n'))
-    const runDir = join(d.config.stateDir, 'runs', 'doctor-d1')
-    assert.ok(
-      said.includes(
-        `mesh browser: drew the doctor's page on browser-generic-1@node-m (Chrome/158.0.7000.1); screenshot ${join(runDir, 'doctor-browser.png')} (9 bytes)`
-      ),
-      said.join('\n')
-    )
-    assert.deepEqual(d.calls, drewCalls(runDir, ['browser-held-9@node-x']))
-    assert.ok(!d.calls.includes('local browser'))
-    assert.equal(
-      readFileSync(join(runDir, 'doctor-browser.png'), 'utf8'),
-      'PNG-bytes'
-    )
-    assert.equal(DOCTOR_LEASE_SECONDS, 300)
-    // The doctor's lease is never renewed: it ends DOCTOR_LEASE_SECONDS after it was taken, whatever the doctor is doing.
-    assert.equal(
-      DOCTOR_TIMERS.setInterval(() => assert.fail('renewed'), 1),
-      undefined
-    )
-    renewEvery(
-      { renew: async () => assert.fail('renewed') },
-      DOCTOR_LEASE_SECONDS,
-      DOCTOR_TIMERS
-    ).stop()
-    // A page with text the browser drew, written into about:blank: a mesh browser opens no data: URL.
-    assert.match(
-      DOCTOR_HTML,
-      /^<!doctype html><title>teamstation-e2e doctor<\/title>/
-    )
-    assert.ok(DOCTOR_HTML.includes('A Mason mesh browser drew this page.'))
-    assert.equal(said.at(-1), 'doctor: ready')
-  })
-
-  it('D2 says it skipped the mesh browser when none is free and one is held, attaches nothing, closes the client, and exits 0', async () => {
-    const reason = `${BROWSER_GAP}:generic: no free Mason browser carries generic (the mesh lists browser-generic-1@node-m (held))`
-    const d = deps()
-    d.meshDevices[0].lease = { id: 'theirs' }
-    const pool = d.browserPool
-    d.browserPool = (...args) => ({
-      ...pool(...args),
-      open: async () => {
-        throw new Blocked(reason)
-      }
-    })
-    const code = await main(['doctor'], { ...d, checkout: checkoutWith() })
-    assert.equal(code, 0, said.join('\n'))
-    assert.ok(
-      said.includes(`mesh browser: skipped: no free Mason browser (${reason})`),
-      said.join('\n')
-    )
-    assert.ok(!said.some(line => line.startsWith('blocked:')))
-    assert.deepEqual(
-      d.calls.map(call =>
-        typeof call === 'string' ? call : Object.keys(call)[0]
-      ),
-      ['connect', 'pool', 'client closed', 'homes released']
-    )
-    assert.equal(said.at(-1), 'doctor: ready')
-  })
-
-  it('D2 blocks when the mesh lists no generic browser it may lease (none, only GPU ones, only excluded ones, or only ones not ready or not available), leasing nothing', async () => {
-    const gpu = {
-      id: 'browser-gpu-1@node-g',
-      platform: 'web',
-      kind: 'browser',
-      model: 'Chrome/158.0.7000.1',
-      features: ['gpu']
-    }
-    const cases = [
-      {
-        what: 'no browser',
-        change: d => {
-          d.meshDevices = []
-        },
-        reason: `${BROWSER_GAP}:generic: no free Mason browser carries generic (the mesh lists no browser)`
-      },
-      {
-        what: 'only a GPU browser',
-        change: d => {
-          d.meshDevices = [gpu]
-        },
-        reason: `${BROWSER_GAP}:generic: no free Mason browser carries generic (the mesh lists browser-gpu-1@node-g [gpu])`
-      },
-      {
-        what: 'only an excluded browser',
-        change: d => {
-          d.config.excludeDevices = ['browser-generic-1@node-m']
-        },
-        reason: `${BROWSER_GAP}:generic: no free Mason browser carries generic (the mesh lists browser-generic-1@node-m; excluded: browser-generic-1@node-m)`
-      },
-      {
-        what: 'only a browser listed not ready',
-        change: d => {
-          d.meshDevices[0].ready = false
-        },
-        reason: `${BROWSER_GAP}:generic: every Mason browser that carries generic is listed not ready or not available (browser-generic-1@node-m (not ready))`
-      },
-      {
-        what: 'only a browser listed not available',
-        change: d => {
-          d.meshDevices[0].available = false
-        },
-        reason: `${BROWSER_GAP}:generic: every Mason browser that carries generic is listed not ready or not available (browser-generic-1@node-m (not available))`
-      },
-      {
-        what: "only a browser listed not ready under another holder's lease",
-        change: d => {
-          d.meshDevices[0].lease = { id: 'theirs' }
-          d.meshDevices[0].ready = false
-        },
-        reason: `${BROWSER_GAP}:generic: every Mason browser that carries generic is listed not ready or not available (browser-generic-1@node-m (not ready))`
-      }
-    ]
-    for (const { what, change, reason } of cases) {
-      said.length = 0
-      const d = deps()
-      change(d)
-      assert.equal(
-        await main(['doctor'], { ...d, checkout: checkoutWith() }),
-        2,
-        what
-      )
-      assert.ok(
-        said.includes(`blocked: mesh browser: ${reason}`),
-        `${what}\n${said.join('\n')}`
-      )
-      assert.ok(!said.some(line => line.includes('skipped')), what)
-      assert.deepEqual(
-        d.calls.map(call =>
-          typeof call === 'string' ? call : Object.keys(call)[0]
-        ),
-        ['connect', 'client closed', 'homes released'],
-        what
-      )
-    }
-  })
-
-  it('D2 blocks on any other refusal of the pool or the connect, and still closes what it opened', async () => {
-    const d = deps()
-    const pool = d.browserPool
-    d.browserPool = (...args) => ({
-      ...pool(...args),
-      open: async () => {
-        throw new Blocked('mason-gap:leases: the mesh refused the lease')
-      }
-    })
-    assert.equal(await main(['doctor'], { ...d, checkout: checkoutWith() }), 2)
-    assert.ok(
-      said.includes(
-        'blocked: mesh browser: mason-gap:leases: the mesh refused the lease'
-      ),
-      said.join('\n')
-    )
-    assert.ok(!said.some(line => line.includes('skipped')))
-    assert.deepEqual(d.calls.slice(-2), ['client closed', 'homes released'])
-    said.length = 0
-    const unconnected = deps({
-      connectTarget: async () => {
-        throw new Blocked('mason-gap:js-client: the Mason client cannot reach')
-      }
-    })
-    assert.equal(
-      await main(['doctor'], { ...unconnected, checkout: checkoutWith() }),
-      2
-    )
-    assert.ok(
-      said.includes(
-        'blocked: mesh browser: mason-gap:js-client: the Mason client cannot reach'
-      ),
-      said.join('\n')
-    )
-    assert.deepEqual(unconnected.calls, ['homes released'])
-  })
-
-  it('D3 blocks when the attach throws, the title reads back wrong or the screenshot throws, and releases the lease every time', async () => {
-    const cases = [
-      {
-        what: 'the attach throws',
-        change: d => {
-          const connect = d.connectTarget
-          d.connectTarget = async options => ({
-            ...(await connect(options)),
-            attach: async () => {
-              throw new Error('attach refused: the browser is gone')
-            }
-          })
-        },
-        line: 'blocked: mesh browser: attach refused: the browser is gone',
-        detached: false
-      },
-      {
-        what: 'the title reads back wrong',
-        change: d => {
-          d.page.evalBrowserScript = async () => ({ data: 'about:blank' })
-        },
-        line: `blocked: mesh browser: the doctor's page did not draw on browser-generic-1@node-m: its title reads "about:blank"`,
-        detached: true
-      },
-      {
-        what: 'the script answers nothing',
-        change: d => {
-          d.page.evalBrowserScript = async () => undefined
-        },
-        line: `blocked: mesh browser: the doctor's page did not draw on browser-generic-1@node-m: its title reads null`,
-        detached: true
-      },
-      {
-        what: 'the screenshot throws, and the detach is refused',
-        change: d => {
-          d.page.screenshot = async () => {
-            throw new Error('screenshot timed out')
-          }
-          d.page.detach = async () => {
-            d.calls.push('detached')
-            throw new Error('detach refused')
-          }
-        },
-        line: 'blocked: mesh browser: screenshot timed out',
-        detached: true
-      }
-    ]
-    for (const { what, change, line, detached } of cases) {
-      said.length = 0
-      const d = deps()
-      change(d)
-      assert.equal(
-        await main(['doctor'], { ...d, checkout: checkoutWith() }),
-        2,
-        what
-      )
-      assert.ok(said.includes(line), `${what}\n${said.join('\n')}`)
-      assert.ok(!said.some(l => l.startsWith('mesh browser: drew')))
-      assert.equal(d.calls.includes('detached'), detached, what)
-      assert.deepEqual(
-        d.calls.slice(-3),
-        ['released', 'client closed', 'homes released'],
-        what
-      )
-      assert.equal(said.at(-1), 'doctor: 1 check(s) blocked')
-    }
-  })
-
-  it("D3 keeps the check's own error when the release or the client's close fails after it, naming that failure under it, and always lets go of the homes", async () => {
-    const d = deps()
-    const connect = d.connectTarget
-    d.connectTarget = async options => ({
-      ...(await connect(options)),
-      attach: async () => {
-        throw new Error('attach refused: the browser is gone')
-      },
-      close: async () => {
-        d.calls.push('client closed')
-        throw new Error('close refused')
-      }
-    })
-    const pool = d.browserPool
-    d.browserPool = (...args) => ({
-      ...pool(...args),
-      close: async () => {
-        d.calls.push('released')
-        throw new Error(
-          'browser release failed: browser-generic-1@node-m: refused'
-        )
-      }
-    })
-    assert.equal(await main(['doctor'], { ...d, checkout: checkoutWith() }), 2)
-    const at = said.indexOf(
-      'blocked: mesh browser: attach refused: the browser is gone'
-    )
-    assert.ok(at >= 0, said.join('\n'))
-    assert.deepEqual(said.slice(at + 1, at + 3), [
-      '  and then: browser release failed: browser-generic-1@node-m: refused',
-      '  and then: close refused'
-    ])
-    assert.deepEqual(d.calls.slice(-3), [
-      'released',
-      'client closed',
-      'homes released'
-    ])
-    // A failed close with no error before it is the check's error, and the homes are still let go.
-    said.length = 0
-    const closed = deps()
-    const plain = closed.connectTarget
-    closed.connectTarget = async options => ({
-      ...(await plain(options)),
-      close: async () => {
-        closed.calls.push('client closed')
-        throw new Error('close refused')
-      }
-    })
-    assert.equal(
-      await main(['doctor'], { ...closed, checkout: checkoutWith() }),
-      2
-    )
-    assert.ok(
-      said.includes('blocked: mesh browser: close refused'),
-      said.join('\n')
-    )
-    assert.deepEqual(closed.calls.slice(-2), [
-      'client closed',
-      'homes released'
-    ])
-  })
-
-  it('D4 runs no mesh browser check without a daemon home, and the blocked line before it stands', async () => {
-    const d = deps()
-    // The runs directory in this HOME's ~/.mason, which no run's Mason home may be.
-    d.config.runsDir = join(dir, '.mason', 'runs')
-    assert.equal(await main(['doctor'], { ...d, checkout: checkoutWith() }), 2)
-    assert.ok(
-      said.some(line => line.startsWith('blocked: daemon home: ')),
-      said.join('\n')
-    )
-    assert.ok(!said.some(line => line.startsWith('mesh browser')))
-    assert.deepEqual(d.calls, [])
-  })
-
-  it('D5 never reads TS_E2E_H264_CHROME: with it set, the output never names it or its browser, and the check is unchanged', async () => {
-    const d = deps({ env: { HOME: dir, TS_E2E_H264_CHROME: '/cft/Chrome' } })
-    assert.equal(await main(['doctor'], { ...d, checkout: checkoutWith() }), 0)
-    const text = said.join('\n')
-    assert.ok(!text.includes('TS_E2E_H264_CHROME'), text)
-    assert.ok(!text.includes('/cft/Chrome'), text)
-    assert.deepEqual(
-      d.calls,
-      drewCalls(join(d.config.stateDir, 'runs', 'doctor-d1'))
-    )
   })
 
   it('runs on without the site when no Mason target can hand it over, saying so', async () => {
@@ -1266,6 +855,7 @@ describe('npm run e2e -- doctor (U25)', () => {
       env: {
         HOME: dir,
         MASON_CLI_BIN: '/given/bin/mason',
+        TS_E2E_H264_CHROME: '/cft/Chrome',
         MASON_BUILD_API_KEY: 'build-key-doctor-71'
       },
       installedMason: async () => ({
@@ -1285,6 +875,16 @@ describe('npm run e2e -- doctor (U25)', () => {
     assert.ok(!said.join('\n').includes('build-key-doctor-71'))
     assert.ok(
       said.includes('binary: mason 2.8.0 at /given/bin/mason (MASON_CLI_BIN)')
+    )
+    // TS_E2E_H264_CHROME's browser, as an H.264 attach asks for it.
+    assert.equal(d.opened[1].extra.browser, '/cft/Chrome')
+    assert.ok(
+      said.some(
+        line =>
+          line.startsWith(
+            "local browser: opened the doctor's page on e2e-doctor-"
+          ) && line.includes('(/cft/Chrome)')
+      )
     )
     const section = said.indexOf('Mason shortfalls:')
     assert.deepEqual(
@@ -1307,9 +907,7 @@ describe('npm run e2e -- doctor (U25)', () => {
       ),
       said.join('\n')
     )
-    // D4: a target whose status blocked is never connected, so no mesh browser is leased there.
-    assert.ok(!said.some(line => line.startsWith('mesh browser')))
-    assert.deepEqual(unreachable.calls, [])
+    assert.ok(said.some(line => line.startsWith('local browser: opened')))
     // With no checkout named, the shortfalls are the runner's own checkout's.
     assert.ok(
       said.some(
@@ -1371,15 +969,23 @@ describe('npm run e2e -- doctor (U25)', () => {
     assert.ok(said.includes(`blocked: target: ${NO_TARGET}`))
     assert.ok(
       !said.some(
-        line =>
-          line.startsWith('status:') ||
-          line.startsWith('secret ') ||
-          line.startsWith('mesh browser')
+        line => line.startsWith('status:') || line.startsWith('secret ')
       )
     )
-    assert.deepEqual(none.calls, [])
     said.length = 0
-    // D4: a client that is not installed.
+    // A browser that does not open, and a client that is not installed.
+    const noBrowser = deps({
+      openLocalBrowser: async () => {
+        throw new Error('Chrome for Testing is not installed')
+      }
+    })
+    assert.equal(await main(['doctor'], noBrowser), 2)
+    assert.ok(
+      said.includes(
+        "blocked: local browser (the daemon's chromium): Chrome for Testing is not installed"
+      )
+    )
+    said.length = 0
     const noClient = deps({
       loadMasonClient: () => {
         throw new Blocked(
@@ -1388,15 +994,13 @@ describe('npm run e2e -- doctor (U25)', () => {
       }
     })
     assert.equal(await main(['doctor'], noClient), 2)
-    assert.ok(!said.some(line => line.startsWith('mesh browser')))
-    assert.deepEqual(noClient.calls, [])
+    assert.ok(!said.some(line => line.startsWith('local browser')))
     said.length = 0
     // No mason on the machine: the runner's own lookup, on a PATH without one.
     const noMason = deps({ installedMason: undefined, env: { HOME: dir } })
     assert.equal(await main(['doctor'], noMason), 2)
     assert.ok(said.includes(`blocked: binary: ${NO_MASON}`), said.join('\n'))
-    assert.ok(!said.some(line => line.startsWith('mesh browser')))
-    assert.deepEqual(noMason.calls, [])
+    assert.ok(!said.some(line => line.startsWith('local browser')))
     said.length = 0
     // A host that no longer accepts the installed mason's version, which the status request names.
     const asked = []

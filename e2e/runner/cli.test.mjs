@@ -1447,8 +1447,7 @@ exports.runScenario = async (spec, scenario, handoff) => {
         asked[1].only,
         asked[1].secretsFile
       ],
-      // One plain stack unless --stacks or --names asks for more, and no browser droplets unless asked: a browser row leases a Mason browser.
-      [1, 0, [], '-']
+      [2, 2, [], '-']
     )
     // --names alone: the sweep's stacks, plain and with services, take its names.
     await main(['sweep', '--names', 'pool-06', 'pool-07'], {
@@ -1468,18 +1467,7 @@ exports.runScenario = async (spec, scenario, handoff) => {
       await main(['sweep', '--browser-droplets', 'two'], { runSweep, print }),
       2
     )
-    // A browser droplet's runner holds no Mason key: any droplets are refused before the sweep starts.
-    asked.length = 0
-    assert.equal(
-      await main(['sweep', '--browser-droplets', '2'], { runSweep, print }),
-      2
-    )
-    assert.equal(
-      said.at(-1),
-      "blocked: --browser-droplets: a browser row leases its browser from the Mason mesh, and a browser droplet's runner holds no Mason key; run the sweep without it"
-    )
-    assert.deepEqual(asked, [])
-    // --browser-slots: this sweep's browser rows at once; absent, the settings decide.
+    // --browser-slots: this sweep's Mac browser scenarios at once; absent, the settings decide.
     asked.length = 0
     await main(['sweep', '--browser-slots', '1'], {
       runSweep,
@@ -1618,68 +1606,6 @@ exports.runScenario = async (spec, scenario, handoff) => {
       'blocked: --exclude-devices takes <id>@<node>,…, not B'
     )
     assert.equal(asked.length, 2)
-  })
-
-  it('hands each --lease to the run by its role, refuses a malformed one with exit 2, and none is a flag of the sweep', async () => {
-    const ts = fakeCheckout()
-    const run = async leases =>
-      await main(
-        [
-          'run',
-          join(ts, 'e2e', 'tests', 'a', 'b', 'c.e2e.ts'),
-          '--surface',
-          'ios-app',
-          '--run-dir',
-          join(dir, 'run'),
-          ...leases.flatMap(lease => ['--lease', lease])
-        ],
-        {
-          print,
-          run: {
-            checkout: ts,
-            env: { HOME: dir },
-            secrets: {},
-            config: {
-              runsDir: dir,
-              stateDir: join(dir, 'state'),
-              ledger: join(dir, 'l')
-            }
-          }
-        }
-      )
-    // The checkout's surface has no device role: the run is handed the leases, and refuses the first.
-    assert.equal(
-      await run(['a=L42:FAKEPHONE01@node-b', 'b=L43:FAKE13PRO01@node-k']),
-      2
-    )
-    assert.ok(
-      said.some(line =>
-        line.endsWith(
-          ' --lease a=L42:FAKEPHONE01@node-b --lease b=L43:FAKE13PRO01@node-k'
-        )
-      ),
-      said.join('\n')
-    )
-    assert.ok(
-      said.includes(
-        'blocked: --lease a=L42:FAKEPHONE01@node-b: ios-app has no device role'
-      ),
-      said.join('\n')
-    )
-    said.length = 0
-    assert.equal(await run(['L42:FAKEPHONE01']), 2)
-    assert.deepEqual(said.slice(-1), [
-      'blocked: --lease takes [<role>=]<lease id>:<device id>@<node>, not L42:FAKEPHONE01'
-    ])
-    assert.ok(!said.some(line => line.startsWith('import ')))
-    assert.equal(
-      await main(
-        ['sweep', '--lease', 'L42:FAKEPHONE01@node-b', '--secrets', '-'],
-        { print, runSweep: async () => assert.fail('no sweep') }
-      ),
-      2
-    )
-    assert.match(said.at(-1), /^blocked: sweep takes .*not --lease$/)
   })
 
   it('runs judge-eval with its flags, and refuses a budget that is not above 0', async () => {

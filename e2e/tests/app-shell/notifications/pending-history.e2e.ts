@@ -3,7 +3,6 @@ import { writeFileSync } from 'node:fs'
 import { expect } from 'chai'
 
 import type { Notification } from '../../../../src/common/notifications'
-import { NETWORK_LOG_GAP, pageFor } from '../../../core/masonGap'
 import { eventually, readJson } from '../../../core/readback'
 import { defineE2e } from '../../../core/spec'
 import { clearSignInLimits, PHONE_WINDOW } from '../../../rigs/coach/coachApp'
@@ -62,7 +61,7 @@ export default defineE2e({
             []
           const failures: string[] = []
           const active = new Set<string>()
-          const cdp = await pageFor(session, NETWORK_LOG_GAP).createCDPSession()
+          const cdp = await session.page.createCDPSession()
           await cdp.send('Network.enable')
           cdp.on('Network.requestWillBeSent', event => {
             const url = new URL(event.request.url)
@@ -186,7 +185,7 @@ export default defineE2e({
               // The browser driver's scrollUntilVisible stops at ten scrolls;
               // a page of full invitation cards takes more than that.
               for (let step = 0; step < 40; step++) {
-                const visible = await session.web.evaluate((id: string) => {
+                const visible = await session.page.evaluate((id: string) => {
                   const row = document.querySelector(
                     `[data-testid="notification-row-${id}"]`
                   )
@@ -275,7 +274,7 @@ export default defineE2e({
             { path: string; at: number; status: number }
           >()
           const failures: string[] = []
-          const cdp = await pageFor(session, NETWORK_LOG_GAP).createCDPSession()
+          const cdp = await session.page.createCDPSession()
           await cdp.send('Network.enable')
           cdp.on('Network.requestWillBeSent', event => {
             const url = new URL(event.request.url)
@@ -399,8 +398,8 @@ export default defineE2e({
                 const secondId = second.items[0].requestId
                 for (let step = 0; step < 40; step++) {
                   if (
-                    await session.web.evaluate(
-                      (id: string) =>
+                    await session.page.evaluate(
+                      id =>
                         document.querySelector(
                           `[data-testid="notification-row-${id}"]`
                         ) != null,

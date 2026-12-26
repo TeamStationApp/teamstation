@@ -3,14 +3,12 @@ import { writeFileSync } from 'node:fs'
 import { expect } from 'chai'
 
 import type { VenueDetail, VenueSummary } from '../../../../src/common/venues'
-import { checkMotion } from '../../../core/motion'
 import { BlockedError } from '../../../core/result'
 import {
   defineHarness,
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import type { HTTPRequest } from '../../../core/web'
 import {
   api,
   apiCall,
@@ -33,9 +31,7 @@ import {
 import {
   chooseRange,
   DESKTOP,
-  eachFrame,
   gone,
-  OPACITY,
   PHONE,
   PHOTO_INPUT,
   scrollTo,
@@ -226,54 +222,6 @@ async function givePhoto(
   await web.m.uploadFile({ css: PHOTO_INPUT, path: photo, timeout: STEP_MS })
   await shown(web.page, 'Photo saved.')
   await gone(web.page, 'Photo saved.')
-}
-
-/** What a photo's tile draws in one frame: its pill, and photos that have loaded. */
-interface TileFrame {
-  t: number
-  pill: number
-  photo: number
-  /** How much of the tile all that is drawn there covers together. */
-  tile: number
-}
-const TILE_FRAME = `() => {
-  const opacity = ${OPACITY}
-  const pills = [...document.querySelectorAll('[aria-label^="Add "][aria-label$=" photo"]')].map(opacity)
-  const photos = [...document.querySelectorAll('[data-testid="place-photo"]')].filter(node => {
-    const picture = node.querySelector('img')
-    return picture !== null && picture.complete && picture.naturalWidth > 0
-  }).map(opacity)
-  return {
-    t: performance.now(),
-    pill: Math.max(0, ...pills),
-    photo: Math.max(0, ...photos),
-    tile: 1 - [...pills, ...photos].reduce((clear, faint) => clear * (1 - faint), 1)
-  }
-}`
-/** How long a new photo is held back, as on a slow link. */
-const SLOW_MS = 1500
-
-/** Holds each picture the page asks for back while `act` runs. */
-async function slowPictures(
-  web: WebSession,
-  act: () => Promise<void>
-): Promise<void> {
-  const intercept = (request: HTTPRequest): void => {
-    if (request.isInterceptResolutionHandled()) return
-    const wait = request.resourceType() === 'image' ? SLOW_MS : 0
-    setTimeout(() => {
-      // A request the page gave up is nobody's to answer.
-      request.continue().catch(() => undefined)
-    }, wait)
-  }
-  await web.page.setRequestInterception(true)
-  web.page.on('request', intercept)
-  try {
-    await act()
-  } finally {
-    web.page.off('request', intercept)
-    await web.page.setRequestInterception(false)
-  }
 }
 
 export default defineHarness({
@@ -645,9 +593,7 @@ export default defineHarness({
       await keep(ctx, other.web, 'field-steps-other-league-after')
     },
     'photo-in-place': async ctx => {
-      const { web, ids, names, visit } = await openStageWeb(ctx, 'fields', {
-        emulation: { observeNetwork: true }
-      })
+      const { web, ids, names, visit } = await openStageWeb(ctx, 'fields')
       const paths = stagePaths(ids)
       const venuePath = '/venues/' + must(ids.venue, 'venue')
       const photoOf = async (field?: string): Promise<string | undefined> => {
@@ -665,47 +611,6 @@ export default defineHarness({
         await visit(path)
         await labelled(web, `Add ${place} photo`)
         await toTop(web)
-        // The venue's tile crosses from what it held to the new photo.
-        const crossing = async (
-          name: string,
-          act: () => Promise<void>
-        ): Promise<void> => {
-          if (field !== undefined) {
-            await act()
-            return
-          }
-          let frames: TileFrame[] = []
-          const report = await checkMotion(
-            web.page,
-            `venue-photo-${name}`,
-            async () => {
-              await slowPictures(web, async () => {
-                frames = await eachFrame(web.page, TILE_FRAME, act)
-              })
-            },
-            {
-              dir: ctx.artifact('motion'),
-              stripAlways: true
-            }
-          )
-          expect(
-            report.flags.map(flag => flag.detail),
-            `the ${name} photo`
-          ).deep.equals([])
-          expect(report.changed, `the ${name} photo seen`).equals(true)
-          writeFileSync(
-            ctx.artifact(`venue-photo-${name}-frames.json`),
-            JSON.stringify(frames)
-          )
-          // Never blank, however long the photo takes: what was there stands
-          // until the photo has loaded, and the two cross.
-          const held = frames.map(({ tile }) => tile)
-          expect(Math.min(...held), `the ${name} photo's tile`).greaterThan(0.5)
-          const partway = frames.filter(
-            ({ photo }) => photo > 0.02 && photo < 0.95
-          )
-          expect(partway.length, `the ${name} photo fades in`).greaterThan(2)
-        }
         await ctx.checkpoint(
           `${file}-add-pill`,
           {
@@ -718,15 +623,13 @@ export default defineHarness({
           web.m
         )
         await keep(ctx, web, `${file}-after`)
-        await crossing('first', async () => {
-          await givePhoto(
-            ctx,
-            web,
-            `Add ${place} photo`,
-            `${file}-1.png`,
-            [0x3f, 0x7f, 0x2f]
-          )
-        })
+        await givePhoto(
+          ctx,
+          web,
+          `Add ${place} photo`,
+          `${file}-1.png`,
+          [0x3f, 0x7f, 0x2f]
+        )
         await labelled(web, `Change ${place} photo`)
         await toTop(web)
         const first = await photoOf(field)
@@ -754,15 +657,13 @@ export default defineHarness({
           web.m
         )
         await keep(ctx, web, `${file}-pencil`)
-        await crossing('next', async () => {
-          await givePhoto(
-            ctx,
-            web,
-            `Change ${place} photo`,
-            `${file}-2.png`,
-            [0x2f, 0x4f, 0x9f]
-          )
-        })
+        await givePhoto(
+          ctx,
+          web,
+          `Change ${place} photo`,
+          `${file}-2.png`,
+          [0x2f, 0x4f, 0x9f]
+        )
         await ctx.checkpoint(`${file}-changed`, {
           readBack: async () => {
             const changed = await photoOf(field)

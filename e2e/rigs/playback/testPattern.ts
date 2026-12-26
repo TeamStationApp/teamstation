@@ -12,11 +12,8 @@ import type { Rect } from './motion'
 export const LAYOUT = {
   /** The angle's name, large. */
   label: { x: 0.04, y: 0.06, size: 0.1 },
-  /**
-   * Seven digits of frame number, white on black, centred in the box.
-   * `counterDigits.ts` takes the digits' size on its cut from `size`.
-   */
-  counter: { x: 0.3, y: 0.56, w: 0.4, h: 0.15, size: 0.12 },
+  /** Seven digits of frame number, white on black. */
+  counter: { x: 0.3, y: 0.56, w: 0.4, h: 0.15 },
   /** Media time and wall clock, for people and the webcam. */
   clock: { x: 0.04, y: 0.8, size: 0.05 }
 } as const
@@ -81,16 +78,6 @@ export const DURATION_SEC = 5630.3
 /** A keyframe every 2 s at 60 fps, as the uploads have. */
 export const GOP_FRAMES = 2 * PATTERN_FPS
 
-/** The pixel formats the pattern is encoded in: the uploads', and what the ingest refuses of H.264. */
-export const PATTERN_PIXELS = [
-  'yuv420p',
-  'yuv420p10le',
-  'yuv422p',
-  'yuv422p10le',
-  'yuv444p'
-] as const
-export type PatternPixels = (typeof PATTERN_PIXELS)[number]
-
 export interface EncodeOptions {
   label: string
   /** When the recording began: the wall clock burned into it counts from here. */
@@ -98,24 +85,18 @@ export interface EncodeOptions {
   durationSec: number
   /** A file, or an `rtmp://` URL to send the pattern to live. */
   out: string
-  /**
-   * The font drawn with; none takes FFmpeg's fontconfig default, as a droplet
-   * has. `readCounter` knows Menlo's digits: a font unlike it is left unread.
-   */
+  /** The font drawn with; none takes FFmpeg's fontconfig default, as a droplet has. */
   fontfile?: string
   /**
    * `hevc_videotoolbox` on a Mac, as the uploads were made; `libx265`
-   * where there is no VideoToolbox, such as a stack's droplet; `libx264`
-   * for H.264, which a stack's droplet encodes in far less time.
+   * where there is no VideoToolbox, such as a stack's droplet.
    */
-  encoder?: 'hevc_videotoolbox' | 'libx265' | 'libx264'
+  encoder?: 'hevc_videotoolbox' | 'libx265'
   /** `<width>x<height>`: 1920x1080, the uploads', unless a live send asks for less. */
   size?: string
   /** Pictures a second: `PATTERN_FPS` unless asked; the keyframes stay 2 s apart. */
   fps?: number
-  /** The encoder's pixel format: `yuv420p` unless asked. */
-  pixels?: PatternPixels
-  /** The software encoder's and the filters' threads, to hold an encode to a share of a machine. */
+  /** libx265's thread pool and the filters' threads, to hold an encode to a share of a machine. */
   threads?: number
 }
 
@@ -149,26 +130,14 @@ export function patternArgs(options: EncodeOptions): string[] {
   const filter = [
     'noise=alls=12:allf=t',
     `drawbox=x=iw*${counter.x}:y=ih*${counter.y}:w=iw*${counter.w}:h=ih*${counter.h}:color=black:t=fill`,
-    `drawtext=${font}:text='%{eif\\:n\\:d\\:7}':fontsize=h*${counter.size}:` +
+    `drawtext=${font}:text='%{eif\\:n\\:d\\:7}':fontsize=h*${(counter.h * 0.8).toFixed(3)}:` +
       `x=w*${counter.x}+(w*${counter.w}-tw)/2:y=h*${counter.y}+(h*${counter.h}-th)/2`,
     `drawtext=${font}:text='${drawText(options.label)}':fontsize=h*${label.size}:` +
       `x=w*${label.x}:y=h*${label.y}:box=1:boxcolor=black@0.6`,
     `drawtext=${font}:text='%{pts\\:hms}   %{pts\\:gmtime\\:${epochSec}\\:%H\\\\\\:%M\\\\\\:%S} Z':` +
       `fontsize=h*${clock.size}:x=w*${clock.x}:y=h*${clock.y}:box=1:boxcolor=black@0.6`,
-    `format=${options.pixels ?? 'yuv420p'}`
+    'format=yuv420p'
   ].join(',')
-  const encoder = options.encoder ?? 'hevc_videotoolbox'
-  const encoding = {
-    hevc_videotoolbox: [
-      ...['-profile:v', 'main'],
-      ...(live ? ['-realtime', '1'] : [])
-    ],
-    libx265: ['-preset', 'ultrafast', '-x265-params', x265],
-    libx264: [
-      ...['-preset', 'ultrafast', '-tune', 'zerolatency', '-bf', '0'],
-      ...(threads == null ? [] : ['-threads', String(threads)])
-    ]
-  }[encoder]
   return [
     '-nostdin',
     '-loglevel',
@@ -188,9 +157,11 @@ export function patternArgs(options: EncodeOptions): string[] {
     '-vf',
     filter,
     '-c:v',
-    encoder,
-    ...encoding,
-    ...(live || encoder === 'libx264' ? [] : ['-tag:v', 'hvc1']),
+    options.encoder ?? 'hevc_videotoolbox',
+    ...((options.encoder ?? 'hevc_videotoolbox') === 'libx265'
+      ? ['-preset', 'ultrafast', '-x265-params', x265]
+      : ['-profile:v', 'main', ...(live ? ['-realtime', '1'] : [])]),
+    ...(live ? [] : ['-tag:v', 'hvc1']),
     '-b:v',
     '5M',
     '-maxrate',

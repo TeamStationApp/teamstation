@@ -548,12 +548,7 @@ export function statusFromCheckpoints(records: CheckpointRecord[]): {
   if (missing.length > 0) {
     return {
       status: 'unbaselined',
-      reason: [
-        `No golden for ${missing.map(row => row.id).join(', ')}`,
-        ...missing
-          .filter(row => row.visual?.olderGolden != null)
-          .map(row => `Checkpoint "${row.id}": ${row.visual?.detail ?? ''}`)
-      ].join('; ')
+      reason: `No golden for ${missing.map(row => row.id).join(', ')}`
     }
   }
   return { status: 'passed' }

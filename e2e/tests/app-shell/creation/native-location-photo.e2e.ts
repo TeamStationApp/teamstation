@@ -6,7 +6,6 @@ import { expect } from 'chai'
 import { lstrings } from '../../../../src/app/locales/strings'
 import { ROOT } from '../../../core/manifest'
 import { masonCommand } from '../../../core/masonGap'
-import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
@@ -19,12 +18,6 @@ import {
   publicLocalityProblems,
   STAND_IN_CITY
 } from '../../../rigs/app-shell/creationLogic'
-import {
-  flatten,
-  isButton,
-  middleOf,
-  named
-} from '../../../rigs/people/restoredDeviceLogic'
 
 /**
  * The creation module's OS-only vectors on a phone, written out from its N1
@@ -90,28 +83,16 @@ async function typeIn(
   await typeIntoField(phone.m, { id: label, name }, text)
 }
 
-/** Presses the page's button, not the page title, which reads the same. */
-async function pressButton(phone: Phone, label: string): Promise<void> {
-  let point = ''
-  await eventually(async () => {
-    const button = flatten(await phone.m.hierarchy()).find(
-      node => isButton(node) && named(node, label) && node.bounds != null
-    )
-    expect(button, `the ${label} button`).not.equals(undefined)
-    point = middleOf(button!.bounds!)
-  }, 15000)
-  await phone.m.tapOn({ point })
-}
-
 /**
  * Picks the stand-in's city on the location page the row opened, and saves
- * it. The row reads `now`: a group made under another starts with its city.
+ * it. `row` is what the row reads before: a team made in a division starts
+ * with the division's city.
  */
 async function chooseCity(
   phone: Phone,
-  now = 'Location not set'
+  row = 'Location not set.*'
 ): Promise<void> {
-  await phone.m.tapOn({ text: `${now}.*`, timeout: 15000 })
+  await phone.m.tapOn({ text: row, timeout: 15000 })
   await typeIn(phone, 'City', STAND_IN_CITY.slice(0, 3).toLowerCase())
   await phone.m.tapOn({
     text: `^Choose ${STAND_IN_CITY}.*`,
@@ -344,7 +325,7 @@ export default defineHarness({
       await typeIn(phone, 'Team name', team)
       await phone.m.hideKeyboard().catch(() => undefined)
       await phone.m.tapOn({ text: '^Continue$', timeout: 30000 })
-      await chooseCity(phone, 'Demo City, Demo Region')
+      await chooseCity(phone, 'Demo City.*')
       await phone.m.tapOn({ text: '^Continue$', timeout: 15000 })
       const system = picker(phone)
       await phone.m.tapOn({ text: '^Add Photo$', timeout: 15000 })
@@ -363,7 +344,7 @@ export default defineHarness({
       await ctx.checkpoint('photo-chosen', {
         expect: [{ text: 'Your selected photo' }]
       })
-      await pressButton(phone, 'Create Team')
+      await phone.m.tapOn({ text: '^Create Team$', timeout: 15000 })
       await phone.m.assertVisible({ text: 'Team sections', timeout: 30000 })
       await relaunch(phone)
       await phone.m.scrollUntilVisible({

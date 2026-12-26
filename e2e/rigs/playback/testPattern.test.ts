@@ -20,8 +20,7 @@ describe('playback probe: test pattern', function () {
     assert.match(text, /-c:v hevc_videotoolbox -profile:v main -tag:v hvc1/)
     assert.match(text, /-g 120 /)
     assert.match(text, /drawbox=x=iw\*0\.3:y=ih\*0\.56:w=iw\*0\.4:h=ih\*0\.15/)
-    // The size `counterDigits.ts` expects the digits at.
-    assert.match(text, /%\{eif\\:n\\:d\\:7\}':fontsize=h\*0\.12:/)
+    assert.match(text, /%\{eif\\:n\\:d\\:7\}/)
     assert.match(text, /gmtime\\:1793034930\.926\\:/)
     assert.match(text, /text='1st\\: o'clock'/)
     assert.equal(args[args.length - 1], 'out.mp4')
@@ -61,33 +60,6 @@ describe('playback probe: test pattern', function () {
     assert.match(stack, /-c:v libx265 -preset ultrafast/)
     assert.match(stack, /-tag:v hvc1/)
     assert.doesNotMatch(stack, /-profile:v/)
-  })
-
-  it('encodes H.264 with libx264, with no B-frames and no HEVC tag', function () {
-    const live = patternArgs({
-      label: 'Home',
-      startMs: 0,
-      durationSec: 60,
-      out: 'rtmp://ingest.example.test/live/key',
-      encoder: 'libx264',
-      size: '1280x720',
-      fps: 30,
-      threads: 3
-    }).join(' ')
-    assert.match(
-      live,
-      /-c:v libx264 -preset ultrafast -tune zerolatency -bf 0 -threads 3 -b:v 5M/
-    )
-    assert.doesNotMatch(live, /x265|hvc1|-profile:v/)
-    const file = patternArgs({
-      label: 'Home',
-      startMs: 0,
-      durationSec: 60,
-      out: 'out.mp4',
-      encoder: 'libx264'
-    }).join(' ')
-    assert.match(file, /-bf 0 -b:v 5M/)
-    assert.doesNotMatch(file, /hvc1/)
   })
 
   it('sends a smaller, slower picture on a share of the machine, with the default font', function () {

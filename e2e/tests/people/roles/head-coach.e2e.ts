@@ -4,10 +4,10 @@ import { expect } from 'chai'
 
 import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
 import type { FixtureAccount, FixtureManifest } from '../../../core/fixtures'
+import { checkMotion } from '../../../core/motion'
 import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import type { HTTPResponse } from '../../../core/web'
-import { exists, waitForCss } from '../../../core/webReads'
 import { stackSql } from '../../../rigs/coach/coachApp'
 import {
   apiAs,
@@ -57,18 +57,15 @@ interface Division {
 }
 
 /**
- * Seeds the world and signs its league admin in on a window of `size`.
- * `observeNetwork` is for the scenario that reads the publication's answer,
- * which an unobserved page never sees.
+ * Seeds the world and signs its league admin in on a window of `size`. The
+ * page observes the network: the scheduler's checks wait for its saves
+ * (`waitForNetworkIdle`) and read the publication's answer
+ * (`waitForResponse`), which an unobserved page never sees.
  */
-async function division(
-  ctx: HarnessContext,
-  size = SIZE,
-  observeNetwork = false
-): Promise<Division> {
+async function division(ctx: HarnessContext, size = SIZE): Promise<Division> {
   const world = await ctx.fixture(WORLD)
-  const web = await openWeb(ctx, size, 'admin', { observeNetwork })
-  await contains(web, 'Your Home')
+  const web = await openWeb(ctx, size, 'admin', { observeNetwork: true })
+  await contains(web.page, 'Your Home')
   const tokens = new Map<string, string>()
   return {
     world,
@@ -122,6 +119,8 @@ async function shot(
   web: WebPage,
   name: string,
   word: string,
+  /** maestro-d's pattern for `word`, where `word` holds a regex character. */
+  pattern = word,
   /**
    * Which way to scroll: `UP` for a message at the top of a page the
    * person has scrolled to its foot (maestro-d's web driver scrolls down
@@ -129,12 +128,12 @@ async function shot(
    */
   direction: 'UP' | 'DOWN' = 'DOWN'
 ): Promise<void> {
-  await contains(web, word)
+  await contains(web.page, word)
   // A long page can need more than one call's ten steps to reach the top.
   for (let attempt = 1; ; attempt++) {
     try {
       await web.m.scrollUntilVisible({
-        element: { text: word },
+        element: { text: pattern },
         direction,
         centerElement: true,
         timeout: 15000
@@ -144,8 +143,8 @@ async function shot(
       if (direction === 'DOWN' || attempt === 3) throw error
     }
   }
-  await settled(web)
-  await ctx.checkpoint(name, { expect: [{ text: word }] }, web.m)
+  await settled(web.page)
+  await ctx.checkpoint(name, { expect: [{ text: pattern }] }, web.m)
 }
 
 function profile(s: Division, user: string): string {
@@ -156,25 +155,34 @@ function profile(s: Division, user: string): string {
 async function assignReplace(ctx: HarnessContext): Promise<void> {
   const s = await division(ctx)
   const { web } = s
+  const { page } = web
   await web.visit(profile(s, s.first))
   await press(web, TOGGLE)
-  await waitForCss(web, TOGGLE + '[aria-checked="true"]')
+  await page.waitForSelector(TOGGLE + '[aria-checked="true"]')
   await shot(ctx, web, 'profile-after', LABEL)
   await web.visit(profile(s, s.second))
   await press(web, TOGGLE)
-  await shot(ctx, web, 'replacement', 'Replace Manager/Head Coach?')
+  await shot(
+    ctx,
+    web,
+    'replacement',
+    'Replace Manager/Head Coach?',
+    // maestro-d reads a pattern as a regex only where a metacharacter is
+    // escaped: an unescaped `.` is matched as a plain full stop.
+    'Replace Manager/Head Coach\\?'
+  )
   await press(web, '[aria-label="Cancel confirmation"]')
-  await waitForCss(web, TOGGLE + '[aria-checked="false"]')
+  await page.waitForSelector(TOGGLE + '[aria-checked="false"]')
   await press(web, TOGGLE)
   await press(web, '[aria-label="Confirm replacement"]')
-  await waitForCss(web, TOGGLE + '[aria-checked="true"]')
+  await page.waitForSelector(TOGGLE + '[aria-checked="true"]')
   await web.visit(profile(s, s.first))
-  await waitForCss(web, TOGGLE + '[aria-checked="false"]')
+  await page.waitForSelector(TOGGLE + '[aria-checked="false"]')
   // Replaced, he stays a coach.
-  await waitForCss(web, COACH_SWITCH + '[aria-checked="true"]')
+  await page.waitForSelector(COACH_SWITCH + '[aria-checked="true"]')
   await press(web, TOGGLE)
   await press(web, '[aria-label="Confirm replacement"]')
-  await waitForCss(web, TOGGLE + '[aria-checked="true"]')
+  await page.waitForSelector(TOGGLE + '[aria-checked="true"]')
 
   // The route itself: another league's admin cannot see the team, the
   // admin must name the incumbent to replace him, then may, and may clear it.
@@ -208,7 +216,7 @@ async function pagesShowRole(ctx: HarnessContext): Promise<void> {
   // Signed out, the team's public page names him too.
   const visitor = await openWeb(ctx, SIZE)
   await visitor.visit(`/teams/${s.ids.teamA}?tab=team`)
-  await contains(visitor, LABEL)
+  await contains(visitor.page, LABEL)
   await ctx.checkpoint('people-after', { expect: [{ text: LABEL }] }, visitor.m)
 }
 
@@ -220,7 +228,7 @@ async function attendance(ctx: HarnessContext): Promise<void> {
   await web.visit(`/games/${s.ids.g1}?tab=info`)
   const teamChoice = `[data-testid="event-attendance-teams"] [aria-label="${s.ids.teamAName}"]`
   // The team choice is there when both teams' replies are listed.
-  await web.web.waitFor(
+  await web.page.waitForFunction(
     (css: string, label: string) =>
       document.querySelector(css) !== null ||
       document.body.innerText.includes(label),
@@ -228,7 +236,7 @@ async function attendance(ctx: HarnessContext): Promise<void> {
     teamChoice,
     LABEL
   )
-  if (await exists(web, teamChoice)) await press(web, teamChoice)
+  if ((await web.page.$(teamChoice)) != null) await press(web, teamChoice)
   await shot(ctx, web, 'attendance-after', LABEL)
 }
 
@@ -237,11 +245,10 @@ function schedulerPath(s: Division): string {
 }
 
 async function constraintChecked(web: WebPage): Promise<boolean> {
-  return await web.web.evaluate((css: string) => {
-    const box = document.querySelector<HTMLElement>(css)
-    if (box === null) throw new Error(`No switch at ${css}`)
-    return box.getAttribute('aria-checked') === 'true'
-  }, CONSTRAINT)
+  return await web.page.$eval(
+    CONSTRAINT,
+    el => el.getAttribute('aria-checked') === 'true'
+  )
 }
 
 /** The constraint's save is stored, and its row takes a press again. */
@@ -254,10 +261,7 @@ async function constraintSaved(s: Division, on: boolean): Promise<void> {
     )
     expect(setup.json().avoidHeadCoachConflicts).equals(on)
     expect(
-      await s.web.web.evaluate((css: string) => {
-        const row = document.querySelector(css)
-        return row === null ? null : row.getAttribute('aria-disabled')
-      }, CONSTRAINT)
+      await s.web.page.$eval(CONSTRAINT, el => el.getAttribute('aria-disabled'))
     ).not.equals('true')
   }, 20000)
   expect(await constraintChecked(s.web)).equals(on)
@@ -271,11 +275,11 @@ async function constraintToggle(ctx: HarnessContext): Promise<void> {
   const s = await division(ctx)
   const { web } = s
   await web.visit(schedulerPath(s))
-  await waitForCss(web, CONSTRAINT)
+  await web.page.waitForSelector(CONSTRAINT)
   expect(await constraintChecked(web)).equals(true)
   await shot(ctx, web, 'scheduler-after', CONSTRAINT_LABEL)
   await web.session.resize({ width: 375, height: 812 })
-  const readable = await web.web.evaluate((text: string) => {
+  const readable = await web.page.evaluate((text: string) => {
     const label = [...document.querySelectorAll<HTMLElement>('div,span')].find(
       el =>
         el.firstChild !== null &&
@@ -285,10 +289,19 @@ async function constraintToggle(ctx: HarnessContext): Promise<void> {
     return label != null && label.scrollWidth <= label.clientWidth
   }, CONSTRAINT_LABEL)
   expect(readable, 'The full constraint label fits at phone width').equals(true)
-  // The words are the switch as much as the switch is. Nothing here waits for
-  // an idle network, which at phone width this page never reaches in time: the
-  // stored setup says it saved.
-  await web.m.tapOn({ text: CONSTRAINT_LABEL, timeout: 15000 })
+  // The words are the switch as much as the switch is: a tap on them moves
+  // its thumb across. Nothing here waits for an idle network, which at phone
+  // width this page never reaches in time: the stored setup says it saved.
+  const tapped = await checkMotion(
+    web.page,
+    'constraint-tap',
+    async () => {
+      await web.m.tapOn({ text: CONSTRAINT_LABEL, timeout: 15000 })
+    },
+    { dir: ctx.artifact('motion'), stripAlways: true }
+  )
+  expect(tapped.flags.map(flag => flag.detail)).deep.equals([])
+  expect(tapped.changed, 'the switch was seen to move').equals(true)
   await constraintSaved(s, false)
   await web.m.evalBrowserScript({
     script: `document.querySelector(${JSON.stringify(CONSTRAINT)}).focus()`
@@ -297,8 +310,8 @@ async function constraintToggle(ctx: HarnessContext): Promise<void> {
   await constraintSaved(s, true)
   await press(web, CONSTRAINT)
   await constraintSaved(s, false)
-  await web.m.openLink({ link: await web.web.url() })
-  await waitForCss(web, CONSTRAINT)
+  await web.m.openLink({ link: web.page.url() })
+  await web.page.waitForSelector(CONSTRAINT)
   await ctx.checkpoint('constraint-off', {
     expect: [{ text: CONSTRAINT_LABEL }],
     readBack: async () => {
@@ -321,10 +334,10 @@ async function generate(s: Division): Promise<SchedulePreview> {
   const { web } = s
   await pressButton(web, 'Build schedule')
   await pressButton(web, 'Work around them')
-  await waitForCss(web, '[data-testid="preview-game"]', {
+  await web.page.waitForSelector('[data-testid="preview-game"]', {
     timeout: 180000
   })
-  const id = new URL(await web.web.url()).pathname.split('/').at(-1)!
+  const id = new URL(web.page.url()).pathname.split('/').at(-1)!
   const reply = await s.api(
     s.world.accounts.admin,
     'GET',
@@ -340,15 +353,16 @@ async function generate(s: Division): Promise<SchedulePreview> {
  * books him for afterwards is refused at publication, with nothing written.
  */
 async function avoidOutsideGames(ctx: HarnessContext): Promise<void> {
-  const s = await division(ctx, { width: 1100, height: 1100 }, true)
+  const s = await division(ctx, { width: 1100, height: 1100 })
   await designate(s)
   const { web } = s
   const { ids } = s
   // Off, as the constraint check leaves it.
   await web.visit(schedulerPath(s))
-  await waitForCss(web, CONSTRAINT)
+  await web.page.waitForSelector(CONSTRAINT)
   await press(web, CONSTRAINT)
-  await constraintSaved(s, false)
+  await web.page.waitForNetworkIdle()
+  expect(await constraintChecked(web)).equals(false)
 
   const managed = (game: PreviewGame): boolean =>
     [game.homeTeamId, game.awayTeamId].includes(ids.teamA)
@@ -390,9 +404,10 @@ async function avoidOutsideGames(ctx: HarnessContext): Promise<void> {
     'without the constraint, Demo Hawks still play then'
   ).equals(true)
   await web.visit(schedulerPath(s))
-  await waitForCss(web, CONSTRAINT)
+  await web.page.waitForSelector(CONSTRAINT)
   await press(web, CONSTRAINT)
-  await constraintSaved(s, true)
+  await web.page.waitForNetworkIdle()
+  expect(await constraintChecked(web)).equals(true)
   const protectedPreview = await generate(s)
   for (const option of protectedPreview.options)
     for (const game of option.games.filter(managed))
@@ -405,7 +420,7 @@ async function avoidOutsideGames(ctx: HarnessContext): Promise<void> {
   // books the head coach.
   await press(web, '[aria-label^="Reject "]')
   await pressButton(web, 'Reject')
-  await contains(web, 'Game rejected.')
+  await contains(web.page, 'Game rejected.')
   const edited = (
     await s.api(
       s.world.accounts.admin,
@@ -419,7 +434,7 @@ async function avoidOutsideGames(ctx: HarnessContext): Promise<void> {
   await outsideGame(stale)
   const publications = `/schedule-previews/${protectedPreview.id}/publications`
   const [refusal] = await Promise.all([
-    web.session.page.waitForResponse((reply: HTTPResponse) =>
+    web.page.waitForResponse((reply: HTTPResponse) =>
       reply.url().endsWith(publications)
     ),
     pressButton(web, 'Publish this option')
@@ -428,7 +443,7 @@ async function avoidOutsideGames(ctx: HarnessContext): Promise<void> {
   expect(await refusal.text()).includes(LABEL)
   // The refusal is the page's alert, at the top of the preview; the
   // Publish button that drew it is at its foot.
-  await shot(ctx, web, 'scheduler-stale-publication', STALE, 'UP')
+  await shot(ctx, web, 'scheduler-stale-publication', STALE, STALE, 'UP')
   await ctx.checkpoint('nothing-published', {
     expect: [{ text: STALE }],
     readBack: async () => {

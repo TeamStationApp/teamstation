@@ -23,7 +23,13 @@ import { basename, dirname, join } from 'node:path'
 
 import { BENCH_WEBCAM } from './capabilities.mjs'
 import { spaceClient } from './goldens.mjs'
-import { Blocked, HarnessFault, remember, spaceKeyOf } from './secrets.mjs'
+import {
+  AI_KEYS,
+  Blocked,
+  HarnessFault,
+  remember,
+  spaceKeyOf
+} from './secrets.mjs'
 import { hasSite, setSite, SITE_SECRETS, stackAddressesOf } from './site.mjs'
 import { broughtUpWith, SERVICE_SECRETS } from './stacks/pool.mjs'
 
@@ -72,14 +78,15 @@ const unique = names => [...new Set(names)]
  * pulls in the testing Space too), its stack services' (real-dictation:
  * speech and anthropic; google-maps: googleMaps), `webcam` for a
  * bench-webcam role, and `gogKeyring` for the mail fixture. `optional` is
- * empty: a browser row's browser is a Mason mesh browser, whose AI checks
- * run on the hub's own keys, so no AI key is fetched for it.
+ * the local browser's AI keys, fetched when Mason lists them, never
+ * blocking when it does not.
  */
 export function neededSecrets({
   secrets = [],
   services = [],
   fixtures = [],
-  roles = []
+  roles = [],
+  browser
 } = {}) {
   const names = ['testingSpace', ...secrets]
   for (const service of broughtUpWith(services))
@@ -90,7 +97,8 @@ export function neededSecrets({
   const required = unique(names)
   return {
     names: required,
-    optional: []
+    optional:
+      browser == null ? [] : AI_KEYS.filter(name => !required.includes(name))
   }
 }
 

@@ -6,7 +6,6 @@ import {
   BROWSER_CHAT_SPEC,
   chatWorld,
   confirmChatAge,
-  type Devices,
   go,
   joinByInvitation,
   mailedInvitation,
@@ -29,7 +28,7 @@ async function guardiansAndFamily(ctx: HarnessContext): Promise<void> {
   const world = await chatWorld(ctx)
   const { people, ids } = world
   const pat = people.P
-  const steps = async (devices: Devices): Promise<void> => {
+  await withDevices(ctx, world, 'guardians', async devices => {
     const coach = await devices.device('Hc')
     await go(devices, coach, `/players/${pat.userId}?onTeam=${ids.hawks}`)
     await press(coach, 'Player settings')
@@ -153,8 +152,7 @@ async function guardiansAndFamily(ctx: HarnessContext): Promise<void> {
       { expect: [{ text: 'Ava Aunt' }] },
       coach.m
     )
-  }
-  await withDevices(ctx, world, 'guardians', steps, { hovers: false })
+  })
 }
 
 export default defineHarness({

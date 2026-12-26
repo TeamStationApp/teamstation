@@ -2,13 +2,11 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import {
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
-  writeFileSync,
-  writeSync
+  writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -21,7 +19,6 @@ import { describe, it } from 'mocha'
 import { BlockedError } from './result'
 import { toolPath } from './tools'
 import {
-  decodeComplaints,
   decodeFirstFrame,
   eachGrayFrame,
   encode,
@@ -29,7 +26,6 @@ import {
   framesText,
   isVideoCheckError,
   lastFramesText,
-  makeRunTool,
   MEDIA_COUNTERS_SCRIPT,
   type MediaCounters,
   mediaCountersScript,
@@ -44,7 +40,6 @@ import {
   SCREEN_STREAM_GAP,
   SCREEN_STREAM_STOP_MS,
   scriptString,
-  type SpawnToFiles,
   splitFrames,
   streamScreen,
   untilPicture,
@@ -414,38 +409,6 @@ describe('the video layer: FFmpeg’s log', function () {
   })
 })
 
-describe('the video layer: decodeComplaints', function () {
-  it('answers what FFmpeg said, an exit with nothing said, and nothing for a clean decode', async function () {
-    const clean = fakeSpawn(new Uint8Array(0))
-    expect(await decodeComplaints('https://x.test/a.m3u8', clean.run)).equals(
-      ''
-    )
-    expect(clean.calls[0].join(' ')).equals(
-      '-nostdin -hide_banner -v error -i https://x.test/a.m3u8 -f null -'
-    )
-    const said = 'Invalid NAL unit size'
-    expect(
-      await decodeComplaints('a', fakeSpawn(new Uint8Array(0), 0, said).run)
-    ).equals(said)
-    expect(
-      await decodeComplaints('a', fakeSpawn(new Uint8Array(0), 1).run)
-    ).equals('exit 1')
-  })
-
-  it('rejects when FFmpeg cannot be started', async function () {
-    const missing = (() => {
-      const child = new EventEmitter() as EventEmitter & {
-        stderr: PassThrough
-      }
-      child.stderr = new PassThrough()
-      setImmediate(() => child.emit('error', new Error('spawn ENOENT')))
-      return child
-    }) as any
-    const failed = await decodeComplaints('a', missing).catch(String)
-    expect(failed).contains('could not start: spawn ENOENT')
-  })
-})
-
 describe('the video layer: runFfmpeg', function () {
   it('runs the run’s FFmpeg with the arguments, and names its log when it fails', async function () {
     const handed = process.env.TS_E2E_FFMPEG
@@ -590,61 +553,29 @@ describe('the video layer: pictures compared and read', function () {
     ).throws('no input')
   })
 
-  it('cuts a box out for its digits or its white text, and names a failed cut', async function () {
-    const { cutBox } = await import('./video')
-    const box = { x: 10, y: 20, w: 30, h: 40 }
-    const ok = fakeRun(() => ({}))
-    cutBox('a.png', box, 's.png', 'digits', ok.run)
-    cutBox('a.png', box, 's.png', 'white', ok.run)
-    expect(ok.calls.map(call => call.file)).deep.equals([
-      toolPath('ffmpeg'),
-      toolPath('ffmpeg')
-    ])
-    const [digits, white] = ok.calls.map(call => call.args.join(' '))
-    expect(digits).contains('crop=30:40:10:20')
-    expect(digits).contains('negate')
-    expect(white).contains('crop=30:40:10:20')
-    expect(white).contains('gt(val,235)')
-    expect(white).not.contains('negate')
-    const cut = fakeRun(() => ({ status: 1, stderr: 'bad crop' }))
-    expect(() => {
-      cutBox('a.png', box, 's.png', 'digits', cut.run)
-    }).throws('bad crop')
-  })
-
-  it('reads white text out of a box, and names a failed tool', async function () {
+  it('reads digits or white text out of a box, and names a failed tool', async function () {
     const { ocrBox } = await import('./video')
     const box = { x: 10, y: 20, w: 30, h: 40 }
     const ok = fakeRun(file => ({
-      stdout: file === toolPath('tesseract') ? ' Home\n' : ''
+      stdout: file === toolPath('tesseract') ? ' 0012345\n' : ''
     }))
-    expect(ocrBox('a.png', box, 's.png', ok.run)).equals('Home')
-    expect(ok.calls).has.length(2)
-    expect(ok.calls[0].args.join(' ')).contains('gt(val,235)')
-    expect(ok.calls[1].file).equals(toolPath('tesseract'))
-    expect(ok.calls[1].args).deep.equals(['s.png', 'stdout', '--psm', '7'])
+    expect(ocrBox('a.png', box, 's.png', 'digits', ok.run)).equals('0012345')
+    expect(ok.calls[0].args.join(' ')).contains('crop=30:40:10:20')
+    expect(ok.calls[0].args.join(' ')).contains('negate')
+    expect(ok.calls[1].args).includes('tessedit_char_whitelist=0123456789')
+    ocrBox('a.png', box, 's.png', 'white', ok.run)
+    expect(ok.calls[2].args.join(' ')).contains('gt(val,235)')
+    expect(ok.calls[3].args).not.includes('-c')
     const cut = fakeRun(() => ({ status: 1, stderr: 'bad crop' }))
-    expect(() => ocrBox('a.png', box, 's.png', cut.run)).throws('bad crop')
+    expect(() => ocrBox('a.png', box, 's.png', 'digits', cut.run)).throws(
+      'bad crop'
+    )
     const unread = fakeRun(file =>
       file === toolPath('tesseract') ? { status: 1, stderr: 'no tessdata' } : {}
     )
-    expect(() => ocrBox('a.png', box, 's.png', unread.run)).throws(
+    expect(() => ocrBox('a.png', box, 's.png', 'white', unread.run)).throws(
       'no tessdata'
     )
-  })
-
-  it('reads the digits of a cut and nothing else, and names a failed tool', async function () {
-    const { ocrDigits } = await import('./video')
-    const ok = fakeRun(() => ({ stdout: '0003112\n' }))
-    expect(ocrDigits('s.png', ok.run)).equals('0003112')
-    expect(ok.calls).has.length(1)
-    expect(ok.calls[0].file).equals(toolPath('tesseract'))
-    expect(ok.calls[0].args).deep.equals([
-      ...['s.png', 'stdout', '--psm', '7'],
-      ...['-c', 'tessedit_char_whitelist=0123456789']
-    ])
-    const bad = fakeRun(() => ({ status: 1, stderr: 'no tessdata' }))
-    expect(() => ocrDigits('s.png', bad.run)).throws('no tessdata')
   })
 
   it('cuts a recording into timed numbered pictures', async function () {
@@ -1464,189 +1395,5 @@ describe('scriptString', function () {
   it('carries no raw character that could end the script around it', function () {
     const literal = scriptString('</script>\u2028\u2029<b>')
     expect(literal).not.match(/[<>\u2028\u2029]/)
-  })
-})
-
-describe('the video layer: a tool’s output, held to a cap (L112)', function () {
-  /** A stand-in spawn that writes `out` and `err` to the descriptors it is handed. */
-  function writing(
-    out: string,
-    err = '',
-    status = 0
-  ): { spawn: SpawnToFiles; seen: Array<Record<string, unknown>> } {
-    const seen: Array<Record<string, unknown>> = []
-    return {
-      seen,
-      spawn: (file, args, options) => {
-        seen.push({ file, args, ...options })
-        writeSync(options.stdio[1], out)
-        writeSync(options.stdio[2], err)
-        return { status }
-      }
-    }
-  }
-
-  it('hands the tool two files, no buffer, and reads back an output under the cap whole, leaving no file', function () {
-    const dir = scratch()
-    try {
-      const { spawn, seen } = writing('0.5\n1.0\n', 'a warning', 3)
-      const run = makeRunTool({ spawn, cap: 16, dir: () => dir })
-      expect(
-        run('/opt/bin/ffprobe', ['-v', 'error'], { maxBuffer: 1 })
-      ).deep.equals({
-        status: 3,
-        stdout: '0.5\n1.0\n',
-        stderr: 'a warning'
-      })
-      expect(Object.keys(seen[0]).sort()).deep.equals(['args', 'file', 'stdio'])
-      const stdio = seen[0].stdio as unknown[]
-      expect(stdio[0]).equals('ignore')
-      expect(stdio[1]).a('number')
-      expect(stdio[2]).a('number')
-      expect(readdirSync(dir)).deep.equals([])
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('keeps an output one byte over the cap whole on disk, and answers its head, a marker and its tail', function () {
-    const dir = scratch()
-    try {
-      const out = 'abcdefghi'
-      const err = '123456789'
-      const run = makeRunTool({
-        spawn: writing(out, err).spawn,
-        cap: 8,
-        dir: () => dir
-      })
-      const ran = run('/opt/bin/ffprobe', [])
-      expect(ran.stdoutFile).a('string')
-      const file = ran.stdoutFile!
-      expect(file.startsWith(join(dir, 'ffprobe-'))).equals(true)
-      expect(file.endsWith('.stdout')).equals(true)
-      expect(readFileSync(file, 'utf8')).equals(out)
-      expect(ran.stdout).equals(`abcd\n[… 1 bytes in ${file} …]\nfghi`)
-      expect(ran.stderr).equals(
-        `1234\n[… 1 bytes in ${file.replace(/stdout$/, 'stderr')} …]\n6789`
-      )
-      expect(ran.stderrFile).equals(file.replace(/stdout$/, 'stderr'))
-      expect(readFileSync(ran.stderrFile!, 'utf8')).equals(err)
-      expect(readdirSync(dir).sort()).deep.equals(
-        [file, file.replace(/stdout$/, 'stderr')]
-          .map(each => each.slice(dir.length + 1))
-          .sort()
-      )
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('numbers each call’s files, and leaves none when the tool cannot start', function () {
-    const dir = scratch()
-    try {
-      const names: string[] = []
-      const run = makeRunTool({
-        spawn: (_file, _args, options) => {
-          names.push(String(options.stdio[1]))
-          writeSync(options.stdio[1], 'x'.repeat(10))
-          return { status: 0 }
-        },
-        cap: 4,
-        dir: () => dir
-      })
-      const first = run('ffmpeg', []).stdoutFile!
-      const second = run('ffmpeg', []).stdoutFile!
-      const n = (path: string): number =>
-        Number(/-(\d+)\.stdout$/.exec(path)![1])
-      expect(n(second)).greaterThan(n(first))
-      const broken = makeRunTool({
-        spawn: () => ({
-          status: null,
-          error: new Error('spawn ffprobe ENOENT')
-        }),
-        dir: () => dir
-      })
-      expect(() => broken('ffprobe', [])).throws('ENOENT')
-      expect(
-        readdirSync(dir).filter(name => !name.startsWith('ffmpeg-'))
-      ).deep.equals([])
-      // The stderr file cannot be opened: the stdout one is closed and gone.
-      const next = n(run('ffmpeg', []).stdoutFile!) + 1
-      mkdirSync(join(dir, `ffmpeg-${next}.stderr`))
-      expect(() => run('ffmpeg', [])).throws()
-      expect(existsSync(join(dir, `ffmpeg-${next}.stdout`))).equals(false)
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('reads the packets’ times from the file of an output over the cap, in order', async function () {
-    const { frameTimes } = await import('./video')
-    const dir = scratch()
-    try {
-      const listing = Array.from(
-        { length: 2000 },
-        (_, n) => `${((1999 - n) / 60).toFixed(6)}\n`
-      ).join('')
-      const run = makeRunTool({
-        spawn: writing(listing).spawn,
-        cap: 1024,
-        dir: () => dir
-      })
-      const times = frameTimes('long.mp4', run)
-      expect(times).length(2000)
-      expect(times[0]).equals(0)
-      expect(times[1999]).equals(Number((1999 / 60).toFixed(6)))
-      expect(times.every((time, n) => n === 0 || time >= times[n - 1])).equals(
-        true
-      )
-      const failing = makeRunTool({
-        spawn: writing('', 'moov atom not found', 1).spawn,
-        dir: () => dir
-      })
-      expect(() => frameTimes('bad.mp4', failing)).throws('moov atom not found')
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('reads every loudness line and luma value of an output over the cap from its file', async function () {
-    const { lumaDiffs, momentaryLoudness } = await import('./video')
-    const dir = scratch()
-    try {
-      const seconds = 600
-      const loudness =
-        Array.from(
-          { length: seconds },
-          (_, n) =>
-            `[Parsed_ebur128_0] t: ${n}.1      TARGET:-23 LUFS    M: -${20 + (n % 10)}.0 S:-30.0\n`
-        ).join('') + '[Parsed_ebur128_0] Summary:\n    I:         -30.1 LUFS\n'
-      const measured = momentaryLoudness(
-        'long.mp4',
-        makeRunTool({
-          spawn: writing('', loudness).spawn,
-          cap: 1024,
-          dir: () => dir
-        })
-      )
-      expect(measured.seconds.size).equals(seconds)
-      expect(measured.seconds.get(seconds - 1)).equals('-29.0')
-      expect(measured.summary).matches(/^Summary:[\s\S]*-30\.1 LUFS$/)
-      const values = Array.from({ length: 500 }, (_, n) => n / 4)
-      const diffs = lumaDiffs(
-        { video: 'long.mp4' },
-        { x: 0, y: 0, w: 2, h: 2 },
-        makeRunTool({
-          spawn: writing(
-            values.map(v => `frame:1\nlavfi.signalstats.YAVG=${v}\n`).join('')
-          ).spawn,
-          cap: 1024,
-          dir: () => dir
-        })
-      )
-      expect(diffs).deep.equals(values)
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
   })
 })

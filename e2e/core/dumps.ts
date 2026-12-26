@@ -8,11 +8,6 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 
-import {
-  HARNESS_MAILBOX,
-  splitMailbox
-} from '../../src/server/dev/fixtures/address'
-import { BASELINE_ROLES } from '../../src/server/dev/fixtures/baselineRoles'
 import type { FixtureManifest } from './fixtures'
 import { HarnessError } from './result'
 import type { DumpAccount } from './spec'
@@ -269,177 +264,6 @@ export function dumpProblems(
   return problems
 }
 
-/** Each account with its names, its admin flag and its addresses, one a line. */
-export const ACCOUNTS_SQL = `select concat_ws(chr(31), u.id, u.first_name, u.last_name, u.is_admin::text, coalesce(string_agg(e.email, chr(30) order by e.email), '')) from users u left join user_emails e on e.user_id = u.id group by u.id order by u.id`
-
-/**
- * The ids of a stack's accounts when every one is an account `stack up`'s
- * baseline seed made, else null. Each must be the one baseline makes for a
- * role: that role's person and admin flag, and its one address,
- * `e2e+baseline-<role>-<nonce>@example.test`, with one nonce for them all and
- * no role twice. Anything else, however like them, is not proved and stays.
- */
-export function baselineAccounts(listed: string): string[] | null {
-  const lines = listed.split('\n').filter(line => line !== '')
-  if (lines.length === 0) return null
-  const roles = new Set<string>()
-  const nonces = new Set<string>()
-  const ids: string[] = []
-  for (const line of lines) {
-    const fields = line.split('\u001f')
-    if (fields.length !== 5) return null
-    const [id, first, last, admin, emails] = fields
-    if (!/^[A-Za-z0-9_-]+$/.test(id)) return null
-    const role = Object.entries(BASELINE_ROLES).find(
-      ([, { person, isAdmin }]) =>
-        person.first === first &&
-        person.last === last &&
-        String(isAdmin) === admin
-    )?.[0]
-    if (role == null || roles.has(role)) return null
-    const address = emails.split('\u001e')
-    if (address.length !== 1) return null
-    const nonce = baselineNonce(role, address[0])
-    if (nonce == null) return null
-    roles.add(role)
-    nonces.add(nonce)
-    ids.push(id)
-  }
-  return nonces.size === 1 ? ids : null
-}
-
-/**
- * Each single-column foreign key onto `users` or `gumbo_ids`, as the table,
- * the column and the table it names, one a line.
- */
-export const REFERENCES_SQL = `select concat_ws(chr(31), c.conrelid::regclass::text, quote_ident(a.attname), c.confrelid::regclass::text) from pg_constraint c join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1] where c.contype = 'f' and cardinality(c.conkey) = 1 and c.confrelid in ('users'::regclass, 'gumbo_ids'::regclass) order by 1`
-
-/**
- * Columns that name an account with no foreign key to say so, in
- * REFERENCES_SQL's form. A reminder outlives the registration it was sent to.
- */
-export const UNKEYED_REFERENCES = [
-  'push_reminders_sent\u001fuser_id\u001fusers'
-]
-
-/**
- * Columns that name an account by its address, not its id: a sign-in or
- * reset code asked for it, an invitation sent to it. The account's deletion
- * consumes its codes the same way.
- */
-export const ADDRESS_REFERENCES = [
-  'email_codes\u001femail',
-  'invites\u001ffor_email'
-]
-
-/** Tables that name accounts with no key a lock on `users` holds back. */
-const UNKEYED_TABLES = [
-  ...new Set(
-    [...UNKEYED_REFERENCES, ...ADDRESS_REFERENCES].map(
-      line => line.split('\u001f')[0]
-    )
-  )
-]
-
-/**
- * The addresses of the accounts ACCOUNTS_SQL listed, once baselineAccounts
- * has proved each holds exactly one of baseline's (so each is safe to quote).
- */
-export function baselineAddresses(listed: string): string[] {
-  return listed
-    .split('\n')
-    .filter(line => line !== '')
-    .map(line => line.split('\u001f')[4])
-}
-
-/** Settings only a test writes (a lowered rate-limit scale, say), by key. */
-export const TEST_SETTINGS_SQL = `select key from system_settings where key like 'test.%' order by 1`
-
-/**
- * A query naming each table, other than the two runBaseline fills for every
- * account (`user_emails`, and `gumbo_ids` through its trigger), that holds a
- * row for one of the accounts `ids`, through `users` or their gumbo ids; null
- * when nothing references them. `references` is REFERENCES_SQL's answer;
- * UNKEYED_REFERENCES are asked too, and ADDRESS_REFERENCES for `addresses`.
- */
-export function heldSql(
-  references: string,
-  ids: string[],
-  addresses: string[] = []
-): string | null {
-  const list = ids.map(id => `'${id}'`).join(', ')
-  const byAddress = addresses.map(address => `'${address}'`).join(', ')
-  const parts = [...references.split('\n'), ...UNKEYED_REFERENCES]
-    .filter(line => line !== '')
-    .map(line => line.split('\u001f'))
-    .filter(([table]) => table !== 'user_emails' && table !== 'gumbo_ids')
-    .map(([table, column, target]) => {
-      const named = `${table}.${column}`.replace(/'/g, "''")
-      const which =
-        target === 'gumbo_ids'
-          ? `${column} in (select gumbo_id from gumbo_ids where user_id::text in (${list}))`
-          : `${column}::text in (${list})`
-      return `select '${named}' as held from ${table} where ${which}`
-    })
-  if (addresses.length > 0) {
-    for (const [table, column] of ADDRESS_REFERENCES.map(line =>
-      line.split('\u001f')
-    )) {
-      parts.push(
-        `select '${table}.${column}' as held from ${table} where lower(${column}) in (${byAddress})`
-      )
-    }
-  }
-  if (parts.length === 0) return null
-  return `select distinct held from (${parts.join(' union all ')}) h order by 1`
-}
-
-/** What a failed psql or pg_dump said, without the command that ran it. */
-export function pgFailure(error: unknown): string {
-  const stderr = (error as { stderr?: unknown } | null)?.stderr
-  const said = (
-    typeof stderr === 'string'
-      ? stderr
-      : Buffer.isBuffer(stderr)
-        ? stderr.toString('utf8')
-        : ''
-  ).trim()
-  if (said !== '') return said
-  const message = error instanceof Error ? error.message : String(error)
-  return message.replace(/\/\/[^\s/@]*@/g, '//')
-}
-
-/**
- * Deletes the accounts `ids` (as `baselineAccounts` proved them, so each is
- * safe to quote) and their addresses in one transaction: all go, or none does.
- * The accounts and their gumbo ids are locked first, and the tables that name
- * accounts with no key are held from writes, so no row can come to name them
- * while `held` (heldSql's query) is asked again inside it: one that did is
- * refused.
- */
-export function deleteAccountsSql(ids: string[], held: string | null): string {
-  const list = ids.map(id => `'${id}'`).join(', ')
-  const guard =
-    held == null
-      ? ''
-      : ` do $guard$ declare named text; begin select string_agg(held, ', ') into named from (${held}) g; if named is not null then raise exception 'baseline''s accounts hold rows in %', named; end if; end $guard$;`
-  const locks = `select id from users where id in (${list}) for update; select gumbo_id from gumbo_ids where user_id::text in (${list}) for update; lock table ${UNKEYED_TABLES.join(', ')} in share mode;`
-  return `begin; ${locks}${guard} delete from user_emails where user_id in (${list}); delete from users where id in (${list}); commit`
-}
-
-/**
- * The nonce of `role`'s baseline address, `e2e+baseline-<role>-<nonce>@example.test`
- * on the harness's mailbox as runBaseline writes it, or null for any other.
- */
-function baselineNonce(role: string, address: string): string | null {
-  const { local, domain } = splitMailbox(HARNESS_MAILBOX)
-  const prefix = `${local}+baseline-${role}-`.toLowerCase()
-  const suffix = `@${domain}`.toLowerCase()
-  if (!address.startsWith(prefix) || !address.endsWith(suffix)) return null
-  const nonce = address.slice(prefix.length, address.length - suffix.length)
-  return /^[0-9a-f]{8}$/.test(nonce) ? nonce : null
-}
-
 export interface MakeDumpOptions {
   root: string
   world: string
@@ -456,15 +280,11 @@ export interface MakeDumpOptions {
 }
 
 /**
- * `e2e dump <world>`: seeds the world's scripted source on a pool stack,
- * dumps that database there, and writes the dump and its accounts file into
- * the working tree to commit. Nothing touches this machine's own Postgres.
- * The accounts `stack up`'s baseline seed made are taken off first, when they
- * are all the stack holds, nothing else names them and no test setting is
- * set; any other stack is refused. That proves the accounts and what names
- * them, not every write a test can make, so dump from a stack nothing else
- * has run on. Baseline's node settings (`NODE_SETTINGS`) stay, so a restored
- * stack has them as every deployed node does.
+ * `e2e dump <world>`: seeds the world's scripted source on a fresh pool
+ * stack, dumps that database there, and writes the dump and its accounts
+ * file into the working tree to commit. Nothing touches this machine's own
+ * Postgres; a stack that already holds an account is refused, so nothing
+ * but the world's invented data is dumped.
  */
 export async function makeDump(
   options: MakeDumpOptions
@@ -475,16 +295,7 @@ export async function makeDump(
       `no dump world "${options.world}": one of ${Object.keys(DUMP_WORLDS).join(', ')}`
     )
   }
-  const run = options.pg ?? runPgTool
-  const pg: PgTool = (tool, args) => {
-    try {
-      return run(tool, args)
-    } catch (error) {
-      // A failed command's message repeats its arguments, the database URL
-      // with its password among them: say what the tool said, and no more.
-      throw new HarnessError(`${tool} failed: ${pgFailure(error)}`)
-    }
-  }
+  const pg = options.pg ?? runPgTool
   const psql = (sql: string): string =>
     pg('psql', [
       '--no-psqlrc',
@@ -496,48 +307,9 @@ export async function makeDump(
     ]).trim()
   const users = Number(psql('select count(*) from users'))
   if (users !== 0) {
-    // `stack up` seeds baseline's accounts on every stack. They go, and only
-    // when every account the stack holds proves to be one of them.
-    const listed = psql(ACCOUNTS_SQL)
-    const baseline = baselineAccounts(listed)
-    if (baseline == null) {
-      throw new HarnessError(
-        `the stack's database already holds ${users} accounts, not only baseline's: dump on a fresh stack`
-      )
-    }
-    // Rows anywhere else that name them (a scenario signed in as baseline's
-    // admin, say) would go with them or keep them: either way that stack's
-    // data is not the dump world's alone.
-    const tests = psql(TEST_SETTINGS_SQL)
-    if (tests !== '') {
-      throw new HarnessError(
-        `the stack holds test settings (${tests.split('\n').join(', ')}): dump on a fresh stack`
-      )
-    }
-    const held = heldSql(
-      psql(REFERENCES_SQL),
-      baseline,
-      baselineAddresses(listed)
+    throw new HarnessError(
+      `the stack's database already holds ${users} accounts: dump on a fresh stack`
     )
-    const holding = held == null ? '' : psql(held)
-    if (holding !== '') {
-      throw new HarnessError(
-        `baseline's accounts already hold rows in ${holding.split('\n').join(', ')}: dump on a fresh stack`
-      )
-    }
-    try {
-      psql(deleteAccountsSql(baseline, held))
-    } catch (error) {
-      throw new HarnessError(
-        `baseline's ${baseline.length} accounts could not be taken off the stack: ${error instanceof Error ? error.message : String(error)}`
-      )
-    }
-    const left = Number(psql('select count(*) from users'))
-    if (left !== 0) {
-      throw new HarnessError(
-        `the stack's database still holds ${left} accounts after baseline's went: dump on a fresh stack`
-      )
-    }
   }
   const manifest = await options.seed(definition.source, DUMP_MAILBOX)
   const applied = psql('select name from schema_migrations')

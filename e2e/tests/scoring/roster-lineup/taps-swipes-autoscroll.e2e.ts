@@ -69,10 +69,7 @@ export default defineHarness({
   scenarios: {
     'phone-touch': async ctx => {
       const size = { width: 390, height: 740 }
-      const r = await openRosters(ctx, size, {
-        touch: size,
-        observeNetwork: true
-      })
+      const r = await openRosters(ctx, size, { touch: size })
       await r.rosters('Lineup')
       await r.tap('Remove Player 2')
       await r.tap('Remove Player 3')
@@ -176,18 +173,7 @@ export default defineHarness({
         [jordan]
       )
       await r.shot('roster-slider-drag')
-      // Cancel puts him back on top in the sheet it leaves open.
       await r.tap('Cancel')
-      await r.until(
-        'Jordan K. first again',
-        (id: string) =>
-          document
-            .querySelector('[data-roster-target="lineup-0"]')!
-            .getAttribute('data-roster-player') === id,
-        [jordan]
-      )
-      await r.tap('Back')
-      await r.gone('[aria-label="Save Rosters"]')
       await r.rosters('Lineup')
       await r.check('cancel-restores-order', async () => {
         expect(

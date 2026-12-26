@@ -3,7 +3,6 @@ import { writeFileSync } from 'node:fs'
 import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import { expression } from '../../../core/webReads'
 import {
   answerNext,
   judged,
@@ -101,7 +100,7 @@ async function createFlow(ctx: HarnessContext): Promise<void> {
         await page.press('Previous step')
       })
       expect(
-        await page.web.web.evaluate(
+        await page.web.page.evaluate(
           () => document.querySelectorAll('[role="alert"]').length
         ),
         'the refused save’s line went'
@@ -358,7 +357,7 @@ async function seasonSettings(ctx: HarnessContext): Promise<void> {
 /** Brings what `css` names to the middle of its screen, clear of its bars. */
 async function centre(page: CreationPage, css: string): Promise<void> {
   await page.present(css)
-  await page.web.web.evaluate((wanted: string) => {
+  await page.web.page.evaluate((wanted: string) => {
     const node = document.querySelector(wanted)
     if (node !== null) node.scrollIntoView({ block: 'center' })
   }, css)
@@ -431,7 +430,7 @@ async function schedulerConstraint(ctx: HarnessContext): Promise<void> {
     const { web } = page
     const { moves, done } = motionPass(ctx, web, reduced)
     const checked = async (): Promise<string | null> =>
-      await web.web.evaluate((named: string) => {
+      await web.page.evaluate((named: string) => {
         const row = document.querySelector(`[aria-label="${named}"]`)
         return row === null ? null : row.getAttribute('aria-checked')
       }, label)
@@ -451,16 +450,14 @@ async function schedulerConstraint(ctx: HarnessContext): Promise<void> {
       await page.present(`[aria-label="${label}"][aria-disabled="true"]`)
       expect(await checked(), 'the switch goes at once').not.equals(was)
       // A second press while that save is out sends nothing.
-      await web.web.evaluate((named: string) => {
+      await web.page.evaluate((named: string) => {
         const row = document.querySelector<HTMLElement>(
           `[aria-label="${named}"]`
         )
         if (row !== null) row.click()
       }, label)
-      expect(await expression(web, 'window.__held.length')).equals(1)
-      await web.web.evaluate(() => {
-        window.scrollTo(0, 0)
-      })
+      expect(await web.page.evaluate('window.__held.length')).equals(1)
+      await web.page.evaluate('window.scrollTo(0, 0)')
       await moves('scheduler-error', async () => {
         await release(web)
       })
@@ -496,7 +493,7 @@ async function nodeAdmin(ctx: HarnessContext): Promise<void> {
       await answerNext(web, { method: 'PUT', path: '/node/mail$', status: 500 })
       // The switch stands far above the line its refusal brings.
       const mail = async (): Promise<void> => {
-        await web.web.evaluate(() => {
+        await web.page.evaluate(() => {
           const row = document.querySelector<HTMLElement>(
             '[aria-label="Account emails"]'
           )
@@ -743,7 +740,7 @@ async function requestCard(ctx: HarnessContext): Promise<void> {
     const card = (id: string): string =>
       `[data-testid="notification-row-${id}"]`
     const reject = async (id: string): Promise<void> => {
-      const label = await web.web.evaluate(
+      const label = await web.page.evaluate(
         (at: string) => document.querySelector(at)!.getAttribute('aria-label')!,
         `${card(id)} [data-testid="notification-reject"]`
       )

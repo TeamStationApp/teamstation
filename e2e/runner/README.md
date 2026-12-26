@@ -24,7 +24,6 @@ npm run e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
   [--run-dir <dir>] [--artifacts <dir>] [--keep-screens] \
   [--stack-handle <file>] [--run-id <id>] [--exclude-devices <id>@<node>,…] \
   [--allow-cloud] [--dev-space <bucket>/<region>] \
-  [--lease [<role>=]<lease id>:<device id>@<node>]… \
   --app <kind>=<app id>… [--secrets -]
 ```
 
@@ -36,21 +35,7 @@ npm run e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
    the scenario needs that the caller did not hand over from Mason by name
    (see "Secrets"), checks the app ids and declared secrets, then fetches
    the scenario's pinned goldens from the testing Space, before it asks
-   for anything: only the pins of the row's own surface, and for a mesh
-   browser row only the mesh class at `GOLDEN_CHROMIUM_BUILD` of the row's
-   GPU class (`goldens.mjs` pinFitsRow): `-mesh-gpu` for a need with
-   features, which always gets a GPU browser, plain `-mesh` for a generic
-   one, which never does (`meshBrowsers.mjs` takesGpuBrowser). A screen
-   with no pin at that build takes the nearest older build's of the same
-   class instead (`goldens.mjs` pinsForRow), which the harness compares it
-   with. A pin of
-   the other GPU class is neither fetched nor blocking. A kept pin no
-   stage holds is written as `goldens-in/<goldenKey>.missing` (the
-   scenario's markers from an earlier run into the same directory are
-   removed first). A missing pin of the row's mesh class blocks the run
-   here, before anything is procured, since a mesh browser's class is
-   known now; a device class is known only once the harness reads the
-   device, so only a compare against that key is Blocked by it.
+   for anything.
 4. It procures: the stack `--stack` names, the one whose handle
    `--stack-handle` gives (a sweep's, which the sweep owns; such a run needs
    no DigitalOcean key, and the Mason target only for a device role or a
@@ -62,9 +47,7 @@ npm run e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
    else it waits `deviceWaitMinutes` and blocks (a device another holder
    leases between the listing and the run's lease, `DEVICE_IN_USE`, is
    passed over for the next free match, else the role
-   goes on as though none had been free), or, for a role `--lease` names,
-   the device its caller already holds (see "A lease the caller holds");
-   the Mason build of the
+   goes on as though none had been free); the Mason build of the
    caller's app id made at the commit the stack runs (with no stack, the
    checkout's), looked up on `--build-ref`, else the checkout's branch, else
    that commit, and never on develop, with the build key (see "The build
@@ -82,36 +65,21 @@ npm run e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
    that holds a newer build, which Android refuses as a downgrade, after
    an uninstall of that app id), then `clearState`, the develop build's
    server link (`teamstation-develop://server?origin=…`), `killApp` and
-   `launchApp`, so the app's fresh launch talks to the stack; and a
-   browser row's browsers, leased from the Mason mesh through the same
-   target (`meshBrowsers.mjs`): the free `platform web` browser carrying
-   every feature the need names (`gpu`; `videoDecode` for video or a
-   codec; `hevc`), the fewest other features first, never a GPU browser
-   for a generic row (its pixels differ; Mason's decoding browsers all
-   carry `gpu`, so a video row gets one), never an excluded
-   one. The mesh is asked before the stack is made, and the first browser
-   is leased before the scenario starts, so a row the mesh cannot serve is
-   Blocked `runner:needs-mason-browser:<features>`, naming the mesh's
-   browsers; the harness leases each further `ctx.browser()`
-   from the same pool. A golden row (a pin of the mesh class, `…-mesh` or
-   `…-mesh-gpu` of any build, under its scenario, or a run or sweep that
-   accepts goldens, `goldens.mjs` goldenRows) takes only a browser of
-   `GOLDEN_CHROMIUM_BUILD`, the one Chromium build its `-mesh` pins were
-   taken on, read from the browser's `model`: it waits for one as for a
-   held browser, never takes another build, and is Blocked
-   `runner:needs-mason-browser:<features>@chromium-<build>` when none
-   frees in time. A pin of another class (a Mac's `-mac`, say) no mesh
-   browser matches, so it makes no golden row: such a row leases any
-   build, its captures are unbaselined, and the run says it has no
-   `-mesh` pin. Every lease the run takes is renewed while it is held
-   and released when its session closes or the run ends (a caller's
-   lease is neither renewed nor released); the handoff's
-   `browser` is `{ placement: 'mesh', device, features, version }`, and
-   `result.json`'s `runner.browser` names the first. No browser row starts
-   a browser on this machine. A leased device that another session
+   `launchApp`, so the app's fresh launch talks to the stack; and this
+   machine's browser through
+   a local `mason daemon` of its own, every browser on a fresh, empty profile
+   under the run directory's `browser-profiles/`, which goes with the
+   daemon at the end of the run. The daemon runs with a 3-hour idle
+   timeout (`DAEMON_IDLE_TIMEOUT_SEC`) instead of the daemon's default 30
+   minutes: a scenario may spend longer than 30 minutes on its stack before
+   its first browser step, and a daemon whose runner was killed before it
+   could shut it down still exits on its own. The run shuts it down when it
+   ends. Its log is kept as the run directory's
+   `mason-<daemon>.log`, and a step that fails because its socket went
+   says why: its idle stop or other exit from that log, a death with no
+   exit in it, or its run directory deleted. A leased device that another session
    (a hub's own, say) has attached is `blocked: device <id> is attached by
-another session`; the runner never detaches it (under a caller's lease
-   it closes that session first).
+another session`; the runner never detaches it.
 5. It writes the handover (see "The handoff and the handover"), calls
    `runScenario(spec, scenario, handoff, { maestro })` with its own
    connected client, then releases everything in `finally`: the handover's
@@ -207,9 +175,8 @@ none), and each
 `testing-secrets`, `webcam-crops`, `pinned-target`, `build-trigger-key`),
 and each `setup-gap:<what>` one names: `setup-gap:goldens-imported`, a
 pinned golden no stage of the testing Space holds (the goldens were not
-imported; a row whose checkpoint compares against it is blocked, exit 2,
-naming the key, the hash and the stage chain, and a row that never
-compares it, such as one whose device is of another class, is not). A run's
+imported; the run is blocked, exit 2, naming the key, the hash and the
+stage chain). A run's
 `result.json` carries them, with those the harness met at run time, as
 `runner.shortfalls` (`{ scenario, step, tool | capability, why, issue }`,
 each once); its `run.log` ends with the **Mason shortfalls** section. A
@@ -232,29 +199,18 @@ there is named as ignored); by path, what
 the runner left in its state directory and never deletes (partial
 director-take downloads in
 `fixtures/director-take/.partial/`), each to be removed by name once no
-run uses it; the runner's daemon home; `checkTools()`; one generic Mason
-mesh browser, leased through the runner's mesh browser pool for five
-minutes at most (`DOCTOR_LEASE_SECONDS`, never renewed, so one it never
-releases ends by itself; never a browser the settings' `excludeDevices`
-names), the doctor's own page (`DOCTOR_HTML`, its title
-in large text) drawn there by writing it into `about:blank`, because a
-mesh browser opens web addresses only, screenshotted as
-`doctor-browser.png` in its run directory and released, the line naming
-the browser and its version (when no generic browser it may lease is
-free and at least one is held by another lease or in use, it says
-`mesh browser: skipped: no free Mason browser (…)`, which does not change
-the exit code; a mesh that lists none it may lease, or only ones listed
-not ready or not available, is Blocked `runner:needs-mason-browser`);
-which mapped testing secrets Mason has; where a
+run uses it; the runner's daemon home; `checkTools()`; a local `mason daemon` browser opened on
+the doctor's own page (`DOCTOR_PAGE`, a `data:` URL with its title in
+large text; the daemon's own Chromium, or `TS_E2E_H264_CHROME`'s
+browser when set), screenshotted as `doctor-browser.png` in its run
+directory and shut down; which mapped testing secrets Mason has; where a
 pool stack's dev Space comes from (`--dev-space`, else Mason's `DEV_SPACE`,
 with whether Mason has it) and where its certificate archives are kept
 (the testing Space's `stack-certificates/`, or `TS_E2E_CERTIFICATES`'s
 directory); and the Mason shortfalls of the selected scenarios of this checkout's
 `e2e/manifest.json` (streaming's included), totalled. Every check runs
 whatever the ones before it answered. Exit 0, or 2 when any is Blocked or
-fails. The doctor never starts a browser or a daemon on its own machine,
-and runs the mesh browser check only once the client, the `mason` binary,
-the target, its status and the daemon home all answered.
+fails.
 
 Stopped by SIGINT (^C) or SIGTERM (a kill), a lone run says so and lets go
 of what it holds, as its `finally` would (`held.mjs`, `cli.mjs`
@@ -264,8 +220,7 @@ daemon, the stack it brought up, for a minute at most
 lease still labelled `e2e-run <run id> ` under the principal its grants
 answered (a lease granted while its call was in flight, whose id it never
 recorded), logging each one, a refusal, or `Mason: no lease of this run
-left`. A lease the run's caller holds (`--lease`) is never released, by id
-or by label: its device is detached and the lease left. Its `result.json` is Blocked `stopped by SIGINT` (or `SIGTERM`) and
+left`. Its `result.json` is Blocked `stopped by SIGINT` (or `SIGTERM`) and
 it exits 130 (SIGINT) or 143 (SIGTERM). A second signal while it is still
 letting go exits at once, 130 or 143 by that signal, leaving what was not
 yet released to its lease's end. The same signal again within a second
@@ -292,7 +247,8 @@ or unbaselined; 130 and 143 when SIGINT or SIGTERM stopped it. With `--fault`, 0
 the result's detection row is appended to `config.ledger` (never for a
 blocked run or a harness error). The run directory holds `run.log` and
 `result.json`, neither with a secret in it (and, while the scenario runs,
-the handover's files). `--keep-screens` keeps nothing while every browser row runs on a Mason mesh browser, which keeps no `assertVisible` screens for a remote caller; the run says so in its log.
+the handover's files); with `--keep-screens`, also
+the screen each passing browser `assertVisible` saw, under `screens/`.
 
 ## Secrets
 
@@ -316,20 +272,20 @@ The runner reads no vault, keychain, 1Password item or settings file.
   Nothing is written to disk, and every value is redacted from what the
   runner prints and writes. The names, runner's to Mason's:
 
-  | Runner             | Mason                | What it is                                                                                                                  |
-  | ------------------ | -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-  | `testingSpace`     | `TESTING_SPACE`      | the testing Space's key, `<access key>:<secret key>` (goldens, fixtures, the AI corpus); every run needs it                 |
-  | `anthropic`        | `ANTHROPIC`          | an Anthropic key: a `real-dictation` stack's dictation, a `real-model` stack's Tess, a test that declares it                |
-  | `jev`              | `JEV`                | TypeSafe's Jev key: a test that declares it                                                                                 |
-  | `speech`           | `SPEECH`             | an xAI key: a `real-dictation` stack's dictation and narration                                                              |
-  | `googleMaps`       | `GOOGLE_MAPS`        | a Google Maps web key: a `google-maps` stack's map                                                                          |
-  | `googlePlaces`     | `GOOGLE_PLACES`      | a Google Places key, for a test that declares it                                                                            |
-  | `webcam`           | `WEBCAM_URL`         | the bench camera's stream, for a `bench-webcam` role                                                                        |
-  | `gogKeyring`       | `GOG_KEYRING`        | the test mailbox's gog keyring (a file), for the `mail` fixture                                                             |
-  | `apns`             | `APNS`               | APNs credentials as JSON text, `{ keyId, teamId, p8Key, topic }`: a `real-push` stack's push                                |
-  | `devSpace`         | `DEV_SPACE`          | the dev Space that holds the synthetic camera fixtures, `<bucket>/<region>`: a pool stack's, when no `--dev-space` is given |
-  | `testingSpaceSite` | `TESTING_SPACE_SITE` | the testing Space's place, JSON `{ "endpoint", "region", "bucket" }` (site.mjs)                                             |
-  | `mailbox`          | `MAILBOX`            | the test mailbox a seat fixture's accounts are addressed at, when a scenario reads mail; optional (site.mjs)                |
+  | Runner             | Mason                | What it is                                                                                                                                  |
+  | ------------------ | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `testingSpace`     | `TESTING_SPACE`      | the testing Space's key, `<access key>:<secret key>` (goldens, fixtures, the AI corpus); every run needs it                                 |
+  | `anthropic`        | `ANTHROPIC`          | an Anthropic key: the local browser's AI checks, a `real-dictation` stack's dictation, a `real-model` stack's Tess, a test that declares it |
+  | `jev`              | `JEV`                | TypeSafe's Jev key: the local browser's AI checks, a test that declares it                                                                  |
+  | `speech`           | `SPEECH`             | an xAI key: a `real-dictation` stack's dictation and narration                                                                              |
+  | `googleMaps`       | `GOOGLE_MAPS`        | a Google Maps web key: a `google-maps` stack's map                                                                                          |
+  | `googlePlaces`     | `GOOGLE_PLACES`      | a Google Places key, for a test that declares it                                                                                            |
+  | `webcam`           | `WEBCAM_URL`         | the bench camera's stream, for a `bench-webcam` role                                                                                        |
+  | `gogKeyring`       | `GOG_KEYRING`        | the test mailbox's gog keyring (a file), for the `mail` fixture                                                                             |
+  | `apns`             | `APNS`               | APNs credentials as JSON text, `{ keyId, teamId, p8Key, topic }`: a `real-push` stack's push                                                |
+  | `devSpace`         | `DEV_SPACE`          | the dev Space that holds the synthetic camera fixtures, `<bucket>/<region>`: a pool stack's, when no `--dev-space` is given                 |
+  | `testingSpaceSite` | `TESTING_SPACE_SITE` | the testing Space's place, JSON `{ "endpoint", "region", "bucket" }` (site.mjs)                                                             |
+  | `mailbox`          | `MAILBOX`            | the test mailbox a seat fixture's accounts are addressed at, when a scenario reads mail; optional (site.mjs)                                |
 
   The last two, and Mason's address pairs, are the site: the runner names
   no infrastructure of its own, as a Jenkinsfile names none. The stacks'
@@ -344,8 +300,8 @@ e2e-stack`) loads them from Mason when it starts. A missing
   A run fetches what its scenario needs: `testingSpace`, its declared
   secrets, its stack services' (`real-dictation`: `speech` and `anthropic`;
   `google-maps`: `googleMaps`; `real-model`: `anthropic`; `real-push`: `apns`), `devSpace` when it brings a pool stack up without `--dev-space`, and the rows above that its roles, fixtures
-  and file call for. A browser row fetches no AI key: its Mason mesh
-  browser runs its AI checks on the hub's own keys. A name Mason lacks blocks, `secret <name> is not
+  and file call for; and `jev` and `anthropic` for its local browser
+  whenever Mason has them. A name Mason lacks blocks, `secret <name> is not
 among Mason's teamstation-e2e secrets (<NAME>)`; one with only
   config-limited variants, `secret <name> has no default variant …`; a
   project Mason answers 404 or 403 for, `mason-gap:testing-secrets`.
@@ -362,7 +318,9 @@ Space (fixtures/director-take/take.mov)`.
   the union its items need once and hands each run its share this way, and
   a browser droplet, which has no Mason key, gets its runs' secrets so.
 
-The runner hands a test only the secrets its spec declares; `speech`, `anthropic` and `googleMaps` go to the one stack
+The runner hands a test only the secrets its spec declares; `jev` and
+`anthropic` go to this machine's browser daemon at its web attach (`ai`)
+whenever there; `speech`, `anthropic` and `googleMaps` go to the one stack
 brought up with their service, into its `serverConfig.json` alone.
 
 `npm run e2e -- secrets check [--secrets -]` prints
@@ -439,8 +397,7 @@ commit, params: { seat: 'production' } }` (the seat a string: a branch other tha
   TestFlight or Google Play, so a master build with no run under way is
   blocked saying so, and a run someone requested is followed. Each (commit, app,
   platform) build is obtained before any device is leased, so no device
-  waits idle on Mason, except one the caller already holds (`--lease`): a
-  lone run obtains its own before its first lease,
+  waits idle on Mason: a lone run obtains its own before its first lease,
   and a sweep obtains every build its Mac items install once, beside its
   stacks, before its Mac pass, and hands them to its runs. One run per
   commit and workflow serves every build of a run, or of a sweep: the
@@ -571,71 +528,6 @@ npm run e2e -- devices
 lists the target's devices: id (`<id>@<node>`), node, kind, free or held,
 class and features, and name.
 
-### A lease the caller holds
-
-```
-npm run e2e -- run <file> --surface ios-app \
-  --lease 4b1d7c02-9e35-4f6a-8d21-0c5e7a913f64@node-b:FAKEPHONE01@node-b
-npm run e2e -- run <file> --surface web-safari-ios \
-  --lease scorer-a=4b1d7c02-9e35-4f6a-8d21-0c5e7a913f64@node-b:FAKEPHONE01@node-b \
-  --lease scorer-b=c86f2a19-31d4-4b07-a5e8-72f09b64d3e1@node-k:FAKE13PRO01@node-k
-```
-
-A run leases its devices and releases them at its end, so a caller that
-runs one test after another frees the phone between them, and another
-holder may take it. `--lease [<role>=]<lease id>:<device id>@<node>`
-(`callerLeases.mjs`), once per device role, has the run drive that role's
-device under a lease its caller already holds. The lease id is given whole,
-as `mason lease --json` prints it: `<uuid>@<node>`, its own node included. One
-given without it is refused as no longer live. The role may be left out when
-the surface has one device role. Roles it does not name are procured as ever,
-and never get a device it names. `sweep` refuses the flag: its scheduler
-places the devices.
-
-- **The runner never renews or releases the lease**: not at the run's end,
-  on a failure, on a signal, or when its Mason client closes. The caller
-  takes it for long enough to last the whole run, and releases it. One
-  lease serves one run at a time.
-- **What is checked**, before a stack is made: the lease is live and is on
-  that device, and Mason lists the device, which is a physical phone, tablet
-  or TV, not excluded, ready, and meets the role's needs. The lease must be
-  held by the runner's own Mason key. When the device is procured, the runner
-  checks again that the lease is live and on that device, and that the device
-  is ready. Anything else is `blocked`, exit 2, naming the role, the lease and the
-  device, as is a malformed value, a lease, device or role given twice, a
-  role the surface does not have, and any lease on a surface with no device
-  role.
-- **Sessions**: the runner closes any session open on the device when it
-  checks the lease, so the run gets a new one, and closes its own at the
-  end. The lease stays through both. Once the lease is no longer live the
-  runner sends the device nothing, as it may be another holder's.
-- **Once the run lets go of the device** (at its end, or on a signal while
-  its stack still comes down) nothing the run or its scenario calls reaches
-  it, though the lease is live: a call under way is cut, a new one and an
-  attach are refused, and an attach still unanswered is detached as soon as
-  it is answered. The run, or its stop, waits for that answer up to 5 minutes
-  from when it let go, then says `an attach to <device> was not answered in
-  time: its session may be left open`.
-- **The device is held while the stack comes up and the build is made.**
-  Running the row once without the flag first leaves the build ready, so
-  the caller takes its lease only after that.
-
-`run.log` says `<role>: physical <class> <device> under the caller's lease
-<id>, which ends <time>`. At the end it says `<device> is not attached; the
-caller's lease <id> is left as it is` when no session is open any more (the
-harness closes its own as the scenario ends), or `detached <device>; the
-caller's lease <id> is left as it is` when the runner closed one.
-
-When a setup step or the scenario does not pass, the run reads each lease
-again. One that has ended since, by running out or by being released, makes
-the run `blocked`, exit 2, with the reason `the caller's lease <id> on
-<device> (role <role>) is no longer live (when the run took it, it was to end
-at <time>); the scenario: <its own reason>`, or `; the setup step <phase>:
-<its error>` (the phases of `runner.setupFailed`) when the run had not
-reached the scenario. No golden is accepted, no fault row is written and
-`runner.setupFailed` is absent. A scenario that passed stays `passed`. A hub
-outage or a signal that stopped the run keeps its own reason.
-
 ## Device capabilities
 
 Mason keeps each device's `capabilities` JSON as its node's device
@@ -686,7 +578,7 @@ none of the four.
 
 ## Stacks
 
-`npm run e2e -- stack up [--label l] [--ref r] [--name <pool name>] [--bench-ip a] [--services real-dictation,google-maps,viewport-probe,stream-publisher,rtmp-bench] [--dev-space <bucket>/<region>]`,
+`npm run e2e -- stack up [--label l] [--ref r] [--name <pool name>] [--bench-ip a] [--services real-dictation,google-maps,stream-publisher,rtmp-bench] [--dev-space <bucket>/<region>]`,
 `stack down <id>`, `stack status`, `stack prune`,
 `stack certificates import <dir>`. The dev Space holds the synthetic
 camera fixtures (`e2e-fixtures/synthetic`, which a stack's publisher
@@ -790,7 +682,7 @@ ref's fault server names, and `dictation-model` when the ref's stand-ins
 needs the real model declares `real-model`.
 
 `real-dictation`, `google-maps`, `real-model`, `real-push`, `stack-builds`,
-`log-collector`, `viewport-probe`, `stream-publisher` and `rtmp-bench` are the services a stack is brought up with, rather than ones every stack of the ref has (`BROUGHT_UP` in
+`log-collector`, `stream-publisher` and `rtmp-bench` are the services a stack is brought up with, rather than ones every stack of the ref has (`BROUGHT_UP` in
 `stacks/pool.mjs`, each with the caller's secrets it needs and the
 serverConfig.json sections those keys make). A scenario declares one in
 `services`, with its secret in `secrets` and `stack: 'isolated'`; `stack up
@@ -836,7 +728,7 @@ recorded, and iOS sends also reach Apple); its services line reports
 `real-push` when `push.apns` has a key and `push.logOnly` is false. `topic`
 is the develop bundle id: develop builds are signed for production APNs.
 
-`stack-builds`, `log-collector` and `viewport-probe` need no secret.
+`stack-builds` and `log-collector` need no secret.
 
 - `stack-builds` runs the stack builder (`stacks/builder.mjs`, root's unit
   `teamstation-e2e-builder` on 127.0.0.1:9600, beside the restarter and
@@ -859,22 +751,10 @@ build.logs`, unit `teamstation-e2e-logs` on 127.0.0.1:9700) in front of the
   `https://develop@<site>/102`, the web project (app `TS web`), as a seat's
   is; project 101 (app `TS`) takes the app builds' rows. The collector's
   spool is the file `/srv/e2e/logs/spool/rows.jsonl`.
-- `viewport-probe` puts the viewport probe pages
-  (`e2e/fixtures/viewportProbe`) in the stack's own web build: the deploy
-  runs `stage.mjs` right after `npm run build.web`, and Caddy serves them
-  under `/viewportProbe/`. A phone browser's layout is read through them. It
-  has no unit; the deploy checks that the scoring page is the probe's. The
-  specs that open the pages declare it: `platform/web/scoring-toolbar`,
-  `scoring/layout/device-matrix` and `scoring/layout/side-column`. A
-  stack handed to any of them with `--stack` must be brought up with
-  `--services viewport-probe`, whichever surface it is for: `services` holds
-  for every surface of a spec, so their native rows are blocked without it
-  too.
 
-Each is started after the restarter, with its health waited on (or its
-pages looked for), and only then named in the services line, which is
-printed after them; `up` fails when the line leaves out a service it was
-brought up with.
+Each is started after the restarter, with its health waited on, and only
+then named in the services line, which is printed after them; `up` fails
+when the line leaves out a service it was brought up with.
 
 `stream-publisher` makes the publisher machine beside the stack: its
 init script, its ufw rule (9400 from the stack's public address), the
@@ -914,7 +794,7 @@ stack that has every one it declares, the one with no others first; the
 others take those stacks only when every other stack is full. Without a
 set's secrets, the sweep brings no stack up for it and says so, and those
 scenarios are blocked naming the secret. The other services, which need no
-secret (`stack-builds`, `log-collector`, `viewport-probe`), make no stack of their own: every stack of
+secret (`stack-builds`, `log-collector`), make no stack of their own: every stack of
 a sweep whose scenarios declare one is brought up with it, and they choose
 no stack.
 
@@ -960,20 +840,6 @@ another machine's run left is unknown to it, and is destroyed only as an
 orphan, after 24 hours. The reap loads no installed package, so the job
 pulls and reaps and installs nothing.
 
-`reap` (and `npm run e2e -- stack prune`, but not `up`'s own reap) also
-takes down a stack that is idle: one this machine brought up, over two
-hours old, that no run of this machine still holds (its ledger's process
-is gone), whose machine has carried no more than 0.01 Mbps, in and out
-together, for two hours. Each reap reads the machine's boot id and byte
-counters through `mason ssh` and keeps that sample in
-`~/.config/teamstation-e2e/ledgers/traffic/<id>.json`; a reboot, or two
-samples more than 45 minutes apart, counts the quiet again. A stack nobody
-uses carries about 0.001 to 0.005 Mbps. One in use passes 0.03, and one with
-a publisher streaming to it carries several Mbps. A stack kept for later
-runs is held by its traffic, not its process: a lone `stack up` exits once
-it prints the handle. Without traffic, the stack's Mason TTL still ends it
-after a day.
-
 ## Goldens
 
 On the private testing bucket (Mason's TESTING_SPACE_SITE) (site.mjs `testingSpace()`), as
@@ -1013,15 +879,9 @@ its stacks deploy only a pushed commit; each refusal exits 2 before
 anything is made. Its browser droplets fetch TeamStation at HEAD's commit
 from GitHub (committed files only; nothing is sent from the Mac), and its
 stacks deploy the same commit. The sweep's directory keeps `sweep.log`, `ledger.json`,
-`summary.json` and every run's directory. It brings K pool stacks (default 1, at most 16:
+`summary.json` and every run's directory. It brings K pool stacks (default 2, at most 16:
 one per pool name) of HEAD's commit up, each on the lowest free testing
-name Mason lists (with `--address-label`, that lane's), and runs two passes at once against them.
-One plain stack runs up to three scenarios at once, which is enough for most
-sweeps, and each set of keyed services still gets a stack of its own (below).
-An exclusive scenario (one that changes its stack, such as
-`platform/offline/cached-screens`) holds a stack alone while the others wait,
-so a sweep with one plain stack and an exclusive scenario among others says
-so in one line, naming `--stacks 2`. With `--names`, every
+name Mason lists (with `--address-label`, that lane's), and runs two passes at once against them. With `--names`, every
 stack the sweep brings up takes its name from it, in order: the K plain
 stacks first (without `--stacks`, as many as the names the sets of services
 leave), then one per set of services (below). A `--names` with fewer names
@@ -1042,12 +902,9 @@ brought up) and are pinned in the sweep's checkout; a browser droplet's run
 reports them in `result.json`'s `runner.accepted`, and the sweep pins them
 here.
 
-- **the droplet pass** (`browserDroplets.mjs`): off. `--browser-droplets`
-  above 0 is refused (Blocked, before anything is made): every browser row
-  leases its browser from the Mason mesh, and a droplet's runner is handed
-  no Mason key. Module 16 removes the pass; until then it reads: every browser scenario
+- **the droplet pass** (`browserDroplets.mjs`): every browser scenario
   with no device role whose browser needs neither `video` nor `gpu`, and no
-  dump world, dealt longest first to N browser droplets. A
+  dump world, dealt longest first to N browser droplets (default 2). A
   browser droplet runs no stack: it is a Mason test machine of its own from
   the daily image, labelled `teamstation-e2e-browser`, the sweep's run tag
   and `e2e-browser-<stamp>-<NN>`, reached only through Mason's relay and
@@ -1073,20 +930,8 @@ here.
 - **the Mac pass** (`sweep/scheduler.mjs`): everything else, longest
   first, each as soon as all its roles can be met by free physical
   devices on Mason's nodes (or simulators where the spec allows them, `simulatorSlots` at
-  once), and, for a browser row, a free browser slot (`browserSlots`, 4: the
-  browser rows it runs at once, each leasing its browser from the Mason mesh).
-  The pass claims a free mesh browser that serves the row's needs and hands
-  it to the row's run, which tries it first and falls back to its usual
-  ranking when another holder took it, and no lease of the run (its
-  first or a later one) takes a browser the pass claimed for another row:
-  it waits instead, naming that claim in its wait line and in a Blocked
-  reason; the run reports the browser
-  its first lease took, and the claim moves onto that one. A claim lasts
-  until the mesh lists that browser leased or the row ends, never dropped
-  because the browser was briefly not ready, attached or busy. While a
-  started row whose claimed browser another holder leased has leased none,
-  the free browser it would lease is kept for it, and other rows start on
-  the rest. `--max-devices
+  once), and, for the Mac's own browser (Chrome for Testing, for video and
+  GPU scenarios), a free browser slot (`browserSlots`). `--max-devices
 ios-phone=1,android-phone=1` caps how
   many physical devices of each class the sweep holds at once: a role whose
   class is at its cap takes a simulator where the spec allows one, or waits,
@@ -1225,7 +1070,7 @@ state directory, `~/.config/teamstation-e2e/`. A `local.json` there, or
 
 | Setting                                                                                                              | Value                                                                                                                                                       |
 | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `browserSlots`, `deviceWaitMinutes`, `leaseSeconds`, `stackSlots`, `simulatorSlots`, `aiBudgetUsd`, `judgeBudgetUsd` | 4, 20, 3600, 3, 2, 1, 1; `--browser-slots` sets a sweep's browser slots                                                                                     |
+| `browserSlots`, `deviceWaitMinutes`, `leaseSeconds`, `stackSlots`, `simulatorSlots`, `aiBudgetUsd`, `judgeBudgetUsd` | 2, 20, 3600, 3, 2, 1, 1; `--browser-slots` sets a sweep's browser slots                                                                                     |
 | `apps`                                                                                                               | `teamstation-ios` and `teamstation-android`: `app.teamstation.develop`; `teamstation-tvos`: `app.teamstation.tv`                                            |
 | `mailbox`                                                                                                            | the test mailbox                                                                                                                                            |
 | `seats`                                                                                                              | none: the seat droplet holds no tester seat                                                                                                                 |

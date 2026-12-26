@@ -43,8 +43,8 @@ export class HeldReleases {
     // The principal Mason holds this registry's runs' leases under (notePrincipal): a release by label matches only its leases.
     this.principal = undefined
     this.held = new Set()
-    // Teardowns under way (noteTeardown), which a stop lets finish past its grace: undefined for a stack being taken down, else what is waited for, in words.
-    this.teardowns = new Map()
+    // Teardowns under way (noteTeardown): a stack being taken down, which a stop lets finish past its grace.
+    this.teardowns = new Set()
     // Set once releaseAll has run: the sweep is stopping, and a run starts or keeps no lease.
     this.stopped = false
     // Aborted once the sweep abandons the run past its ceiling (harness.mjs runItem): its stack calls are refused, and those in flight cut (abandonable).
@@ -62,19 +62,15 @@ export class HeldReleases {
     this.parent?.notePrincipal(principal)
   }
 
-  /**
-   * Records a teardown under way (a stack's, or a release registered after
-   * the stop), here and in the sweep's registry. `what` says, for the log,
-   * what is waited for when that is no stack teardown.
-   */
-  noteTeardown(work, what) {
+  /** Records a teardown under way (a stack's, or a release registered after the stop), here and in the sweep's registry. */
+  noteTeardown(work) {
     const settled = Promise.resolve(work).then(
       () => undefined,
       () => undefined
     )
-    this.teardowns.set(settled, what)
+    this.teardowns.add(settled)
     settled.then(() => this.teardowns.delete(settled))
-    this.parent?.noteTeardown(work, what)
+    this.parent?.noteTeardown(work)
   }
 
   /** Answers once every teardown under way, and any noted while waiting, has ended, or after `limitMs` (`sleep`); true when they all ended. */
@@ -83,7 +79,7 @@ export class HeldReleases {
     const limit = sleep(limitMs).then(() => (late = true))
     const lateNow = () => late
     while (this.teardowns.size > 0 && !lateNow())
-      await Promise.race([Promise.all([...this.teardowns.keys()]), limit])
+      await Promise.race([Promise.all([...this.teardowns]), limit])
     return this.teardowns.size === 0
   }
 

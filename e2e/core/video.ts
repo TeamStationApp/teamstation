@@ -1,25 +1,14 @@
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import {
-  closeSync,
-  fstatSync,
   mkdirSync,
   mkdtempSync,
-  openSync,
   readdirSync,
-  readFileSync,
-  readSync,
   rmdirSync,
   unlinkSync,
   writeFileSync
 } from 'node:fs'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 
-import {
-  eachLineOfFile,
-  headTail,
-  TOOL_TEXT_CAP,
-  toolOutputDir
-} from './cappedText'
 import { masonClientEnv } from './masonHome'
 import { BlockedError } from './result'
 import { requireMasonBin } from './settings'
@@ -170,47 +159,12 @@ export function contactSheet(
  * directory.
  */
 
-/**
- * How the layer runs a tool: `makeRunTool`'s, or a stand-in. `maxBuffer` is
- * ignored by `makeRunTool` (its output goes to files) and kept for the
- * stand-ins. `stdoutFile` (`stderrFile`) is set only when stdout (stderr)
- * was over the cap: then `stdout` (`stderr`) is its head, a marker line and
- * its tail, and the file holds all of it. A parser that needs every line
- * reads them through `eachOutputLine`.
- */
+/** How the layer runs a tool: `spawnSync` with text output, or a stand-in. */
 export type RunTool = (
   file: string,
   args: string[],
   options?: { maxBuffer?: number }
-) => {
-  status: number | null
-  stdout: string
-  stderr: string
-  stdoutFile?: string
-  stderrFile?: string
-}
-
-/**
- * Hands each line of a tool's `stream` to `take`: from the file that holds
- * it whole when it was over the cap (a chunk at a time, never one string),
- * else from its text.
- */
-export function eachOutputLine(
-  ran: ReturnType<RunTool>,
-  stream: 'stdout' | 'stderr',
-  take: (line: string) => void
-): void {
-  const file = stream === 'stdout' ? ran.stdoutFile : ran.stderrFile
-  if (file != null) eachLineOfFile(file, take)
-  else ran[stream].split('\n').forEach(take)
-}
-
-/** How `makeRunTool` starts a tool whose output goes to two open files: `spawnSync`, or a stand-in. */
-export type SpawnToFiles = (
-  file: string,
-  args: string[],
-  options: { stdio: ['ignore', number, number] }
-) => { status: number | null; error?: Error }
+) => { status: number | null; stdout: string; stderr: string }
 
 /** How the layer streams a tool's raw output: `spawn`, or a stand-in. */
 export type StreamTool = typeof spawn
@@ -233,85 +187,14 @@ function stderrTail(child: ChildProcess, keep = 2000): () => string {
 const exitAndLog = (code: number | null, log: string): string =>
   `exit ${code}${log === '' ? '' : `: ${log.slice(-300)}`}`
 
-/** Which runTool call this is in the process: names its output files. */
-let toolCalls = 0
-
-/**
- * The text of a tool's output file: whole, the file then removed, when it
- * is no longer than `cap`; else its head and tail, read in place, and the
- * file kept.
- */
-function readOutput(
-  path: string,
-  fd: number,
-  cap: number
-): { text: string; file?: string } {
-  const size = fstatSync(fd).size
-  if (size <= cap) {
-    const text = readFileSync(path, 'utf8')
-    unlinkSync(path)
-    return { text }
-  }
-  const half = Math.floor(cap / 2)
-  const kept = Buffer.alloc(half * 2)
-  readSync(fd, kept, 0, half, 0)
-  readSync(fd, kept, half, half, size - half)
-  return { text: headTail(kept, size, cap, path), file: path }
+const runTool: RunTool = (file, args, options = {}) => {
+  const ran = spawnSync(file, args, {
+    encoding: 'utf8',
+    maxBuffer: options.maxBuffer ?? 64 * 1024 * 1024
+  })
+  if (ran.error != null) throw ran.error
+  return { status: ran.status, stdout: ran.stdout, stderr: ran.stderr }
 }
-
-/**
- * A RunTool whose tool writes its stdout and stderr straight to files in
- * `dir()` (the run's `tool-output/`), so the harness holds none of it while
- * it runs. Each stream is read back whole when it is at most `cap` bytes,
- * and as its head and tail otherwise, the whole kept on disk (L112: no read
- * builds a string over V8's limit).
- */
-export function makeRunTool({
-  spawn = spawnSync,
-  cap = TOOL_TEXT_CAP,
-  dir = toolOutputDir
-}: {
-  spawn?: SpawnToFiles
-  cap?: number
-  dir?: () => string
-} = {}): RunTool {
-  return (file, args) => {
-    const stem = join(dir(), `${basename(file)}-${++toolCalls}`)
-    const outPath = `${stem}.stdout`
-    const errPath = `${stem}.stderr`
-    const outFd = openSync(outPath, 'w+')
-    let errFd: number
-    try {
-      errFd = openSync(errPath, 'w+')
-    } catch (error) {
-      closeSync(outFd)
-      unlinkSync(outPath)
-      throw error
-    }
-    try {
-      const ran = spawn(file, args, { stdio: ['ignore', outFd, errFd] })
-      if (ran.error != null) {
-        unlinkSync(outPath)
-        unlinkSync(errPath)
-        throw ran.error
-      }
-      const out = readOutput(outPath, outFd, cap)
-      const err = readOutput(errPath, errFd, cap)
-      return {
-        status: ran.status,
-        stdout: out.text,
-        stderr: err.text,
-        ...(out.file == null ? {} : { stdoutFile: out.file }),
-        ...(err.file == null ? {} : { stderrFile: err.file })
-      }
-    } finally {
-      closeSync(outFd)
-      closeSync(errFd)
-    }
-  }
-}
-
-const runTool: RunTool = makeRunTool()
 
 /** What the device must answer to be recorded through maestro-d. */
 export interface RecordableDevice {
@@ -623,12 +506,10 @@ export function screenshotText(
   const read = run('swift', [OCR_SCRIPT, ...paths])
   if (read.status !== 0)
     throw new Error(`the pictures were not read: ${read.stderr.slice(-300)}`)
-  const texts: Array<{ file: string; lines: string[] }> = []
-  eachOutputLine(read, 'stdout', line => {
-    if (line.startsWith('{'))
-      texts.push(JSON.parse(line) as { file: string; lines: string[] })
-  })
-  return texts
+  return read.stdout
+    .split('\n')
+    .filter(line => line.startsWith('{'))
+    .map(line => JSON.parse(line) as { file: string; lines: string[] })
 }
 
 /**
@@ -766,33 +647,6 @@ export async function runFfmpeg(
 }
 
 /**
- * What the run's FFmpeg complains of while it decodes the whole of `input`, a
- * file or a playlist's URL: '' for one that decodes cleanly. Rejects only
- * when FFmpeg cannot be started; a decode that fails is a complaint too.
- */
-export async function decodeComplaints(
-  input: string,
-  run: StreamTool = spawn
-): Promise<string> {
-  const ffmpeg = toolPath('ffmpeg')
-  const child = run(
-    ffmpeg,
-    ['-nostdin', '-hide_banner', '-v', 'error', '-i', input, '-f', 'null', '-'],
-    { stdio: ['ignore', 'ignore', 'pipe'] }
-  )
-  const log = stderrTail(child)
-  return await new Promise<string>((resolve, reject) => {
-    child.on('error', error => {
-      reject(new Error(`FFmpeg (${ffmpeg}) could not start: ${error.message}`))
-    })
-    child.on('close', code => {
-      const said = log()
-      resolve(code === 0 || said !== '' ? said : `exit ${code}`)
-    })
-  })
-}
-
-/**
  * Every video frame's presentation time in a recording, in seconds and in
  * order, as ffprobe lists its packets.
  */
@@ -808,13 +662,11 @@ export function frameTimes(file: string, run: RunTool = runTool): number[] {
   if (probe.status !== 0) {
     throw new Error(`ffprobe could not read ${file}: ${probe.stderr}`)
   }
-  const times: number[] = []
-  const take = (line: string): void => {
-    if (line.trim() !== '') times.push(Number(line))
-  }
-  // Over the cap, the whole list is only on disk: read it a chunk at a time, never as one string.
-  eachOutputLine(probe, 'stdout', take)
-  return times.sort((a, b) => a - b)
+  return probe.stdout
+    .split('\n')
+    .filter(line => line.trim() !== '')
+    .map(Number)
+    .sort((a, b) => a - b)
 }
 
 /**
@@ -992,26 +844,26 @@ export function lumaDiffs(
     throw new Error(`ffmpeg could not compare the pictures: ${ran.stderr}`)
   }
   // `tblend` emits from the second picture on: one value a pair.
-  const diffs: number[] = []
-  eachOutputLine(ran, 'stdout', line => {
-    for (const match of line.matchAll(/lavfi\.signalstats\.YAVG=([0-9.]+)/g))
-      diffs.push(Number(match[1]))
-  })
-  return diffs
+  return [...ran.stdout.matchAll(/lavfi\.signalstats\.YAVG=([0-9.]+)/g)].map(
+    match => Number(match[1])
+  )
 }
 
 /**
- * Cuts `box` out of a PNG to `scratch`, scaled to 160 px high, dark on light
- * and with a white margin: `digits` inverts it (a burned-in counter), `white`
- * keeps only the brightest pixels, black on white (a burned-in name).
+ * The text inside `box` of a PNG, read with tesseract on one line: `digits`
+ * turns the box dark on light and reads only digits (a burned-in counter),
+ * `white` keeps only the brightest pixels, black on white (a burned-in
+ * name). The box is cut out, scaled up and given a white margin first, as
+ * tesseract drops a character that touches the edge; that picture is kept at
+ * `scratch`.
  */
-export function cutBox(
+export function ocrBox(
   png: string,
   box: PixelRect,
   scratch: string,
   mode: 'digits' | 'white',
   run: RunTool = runTool
-): void {
+): string {
   const crop = `crop=${Math.round(box.w)}:${Math.round(box.h)}:${Math.round(box.x)}:${Math.round(box.y)},scale=-2:160,format=gray,`
   const ink = mode === 'digits' ? 'negate' : "lut=c0='if(gt(val,235),0,255)'"
   const cut = run(toolPath('ffmpeg'), [
@@ -1022,39 +874,15 @@ export function cutBox(
   if (cut.status !== 0) {
     throw new Error(`ffmpeg could not cut the box: ${cut.stderr}`)
   }
-}
-
-/**
- * The white text inside `box` of a PNG (a burned-in name), read with
- * tesseract on one line from the `white` cut `cutBox` leaves at `scratch`.
- * The cut's margin matters: tesseract drops a character that touches the edge.
- */
-export function ocrBox(
-  png: string,
-  box: PixelRect,
-  scratch: string,
-  run: RunTool = runTool
-): string {
-  cutBox(png, box, scratch, 'white', run)
-  const read = run(toolPath('tesseract'), [scratch, 'stdout', '--psm', '7'])
-  if (read.status !== 0) {
-    throw new Error(`tesseract could not read the box: ${read.stderr}`)
-  }
-  return read.stdout.trim()
-}
-
-/**
- * The digits on a picture `cutBox` has left at `scratch`, read with tesseract
- * on one line and as digits alone, so a 0 is never an O. For a counter in a
- * font no digit matcher knows.
- */
-export function ocrDigits(scratch: string, run: RunTool = runTool): string {
   const read = run(toolPath('tesseract'), [
-    ...[scratch, 'stdout', '--psm', '7'],
-    ...['-c', 'tessedit_char_whitelist=0123456789']
+    scratch,
+    'stdout',
+    '--psm',
+    '7',
+    ...(mode === 'digits' ? ['-c', 'tessedit_char_whitelist=0123456789'] : [])
   ])
   if (read.status !== 0) {
-    throw new Error(`tesseract could not read the digits: ${read.stderr}`)
+    throw new Error(`tesseract could not read the box: ${read.stderr}`)
   }
   return read.stdout.trim()
 }
@@ -1107,13 +935,12 @@ export function momentaryLoudness(
     throw new Error(`ffmpeg measured nothing in ${file}: ${measured.stderr}`)
   }
   const seconds = new Map<number, string>()
-  eachOutputLine(measured, 'stderr', line => {
-    const match = /t:\s*([\d.]+)\s+TARGET:.*?M:\s*(-?[\d.]+|-inf)/.exec(line)
-    if (match == null) return
+  for (const match of measured.stderr.matchAll(
+    /t:\s*([\d.]+)\s+TARGET:.*?M:\s*(-?[\d.]+|-inf)/g
+  )) {
     const second = Math.floor(Number(match[1]))
     if (!seconds.has(second)) seconds.set(second, match[2])
-  })
-  // The summary closes the output, so a tail kept over the cap holds it.
+  }
   const summary = /Summary:[\s\S]*$/.exec(measured.stderr)?.[0] ?? ''
   return { seconds, summary: summary.trim() }
 }

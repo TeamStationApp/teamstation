@@ -1,7 +1,6 @@
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
-import { keyboardShowing } from '../../../core/keyboard'
 import type { HarnessContext } from '../../../core/spec'
 import {
   enterPlayerName,
@@ -138,17 +137,8 @@ async function createPlayerOffline(
   await enterPlayerName(sheet, PLAYER)
   // Return moves on to the jersey, whose number pad only its Done closes:
   // Return never does, and the sheet's button sits under the keyboard.
-  // On Android Return leaves the jersey with no Done to tap, its keyboard
-  // down on a Galaxy S23 (Android 16). A phone that may still show the
-  // number pad gets Enter again, the pad's Done (the jersey blurs on
-  // submit), as the point tap below would land on a key. Never Back
-  // (hideKeyboard): over this Modal a Back the keyboard does not take
-  // closes the sheet (keyboardAwayStep), and a Galaxy S23 has said yes for
-  // a keyboard already going away.
   await m.pressKey({ key: 'Enter' })
-  if (phone.platform === 'ios') await m.tapOn({ text: 'Done' })
-  else if ((await keyboardShowing(m)) !== false)
-    await m.pressKey({ key: 'Enter' })
+  await m.tapOn({ text: 'Done' })
   // Create Player is also the sheet's title and the roster's row behind it:
   // on iOS the sheet's own button, the topmost; Android's tree names no
   // buttons, so there the point where the sheet draws it.

@@ -91,15 +91,14 @@ export function fakeSpace({
   }
 }
 
-/** A device handle: records each command. `info` is the device as Mason answers it, its `attached` false once detached. */
+/** A device handle: records each command. */
 export function fakeHandle(
   id,
   calls,
   {
     installAnswer = () => ({ cached: false, etag: '"e1"' }),
     failures = {},
-    platformInfo,
-    info
+    platformInfo
   } = {}
 ) {
   const record = (name, args) => {
@@ -108,9 +107,8 @@ export function fakeHandle(
     const error = failures[name]?.shift()
     if (error != null) throw error instanceof Error ? error : new Error(error)
   }
-  const handle = {
+  return {
     id,
-    info: { id, attached: false, ...info },
     installApp: async options => {
       record('installApp', [options])
       return installAnswer(options)
@@ -123,10 +121,7 @@ export function fakeHandle(
     run: async steps => record('run', [steps]),
     renew: async options => record('renew', [options.ttlSec]),
     release: async () => record('release', []),
-    detach: async () => {
-      record('detach', [])
-      handle.info = { ...handle.info, attached: false }
-    },
+    detach: async () => record('detach', []),
     platformInfo: async () => {
       record('platformInfo', [])
       return {
@@ -140,7 +135,6 @@ export function fakeHandle(
       }
     }
   }
-  return handle
 }
 
 /** The principal a fake target's key holds its leases as. */
@@ -187,10 +181,7 @@ export function deviceInUse(id, holder = 'e2e-run lane-b') {
  * the `id` a cloud lease launches, the `deviceMinutes` its release reports
  * (as the hub does: `{ metered, total, estimated }`),
  * and a `leaseError` a cloud lease rejects with. `platformInfo` is what
- * every device handle's platformInfo answers. `leases` are the leases other
- * callers of the same key hold (callerLease), which `claim` reads: a test
- * ends one by taking it out of the list. As the client does, `close` calls
- * `release` on every handle a claim answered.
+ * every device handle's platformInfo answers.
  */
 export function fakeMaestro({
   devices = [],
@@ -203,23 +194,16 @@ export function fakeMaestro({
   raced = [],
   cloud = {},
   platformInfo,
-  principal = PRINCIPAL,
-  leases = []
+  principal = PRINCIPAL
 } = {}) {
   const calls = []
-  const claimed = []
   const racing = new Set(raced)
   const handles = new Map()
   const handleOf = id => {
     if (!handles.has(id))
       handles.set(
         id,
-        fakeHandle(id, calls, {
-          installAnswer,
-          failures,
-          platformInfo,
-          info: devices.find(row => row.id === id)
-        })
+        fakeHandle(id, calls, { installAnswer, failures, platformInfo })
       )
     return handles.get(id)
   }
@@ -301,17 +285,6 @@ export function fakeMaestro({
       }
       if (listed != null) listed.lease = { id: `lease-${options.device}` }
       const handle = handleOf(options.device)
-      // As the mesh does, a released lease frees the device in the next listing.
-      if (listed != null && handle.freesListing !== true) {
-        const record = handle.release
-        handle.release = async (...args) => {
-          const answer = await record(...args)
-          delete listed.lease
-          listed.available = true
-          return answer
-        }
-        handle.freesListing = true
-      }
       handle.lease = {
         id: `lease-${options.device}`,
         device: options.device,
@@ -320,50 +293,9 @@ export function fakeMaestro({
       }
       return handle
     },
-    claim: async (id, options = {}) => {
-      calls.push(['claim', id, options])
-      const error = failures?.claim?.shift()
-      if (error != null) throw error
-      const lease = leases.find(row => row.id === id)
-      if (lease == null) throw leaseExpired(id)
-      if (lease.state === 'scheduled')
-        throw masonError(
-          'LEASE_NOT_STARTED',
-          `lease ${id} on ${lease.device} starts later`,
-          409
-        )
-      const row = devices.find(listed => listed.id === lease.device)
-      if (row == null)
-        throw masonError('DEVICE_NOT_FOUND', `no device ${lease.device}`, 404)
-      const device = handleOf(lease.device)
-      // Mason reads the device afresh at each claim.
-      device.info = { ...device.info, ready: row.ready }
-      // A handle of its own over the device's: its lease, and a detach refused as Mason refuses one.
-      const handle = Object.assign(Object.create(device), {
-        lease: { ...lease },
-        detach: async () => {
-          if (!leases.includes(lease)) {
-            calls.push(['detach', lease.device])
-            throw leaseExpired(id)
-          }
-          const { attached } = device.info
-          await device.detach()
-          if (attached !== true)
-            throw masonError(
-              'DEVICE_NOT_ATTACHED',
-              `device ${lease.device} is not attached`,
-              404
-            )
-        }
-      })
-      claimed.push(handle)
-      return handle
-    },
     attach: async options => {
       calls.push(['attach', options.device, options])
-      const handle = handleOf(options.device)
-      handle.info = { ...handle.info, attached: true }
-      return handle
+      return handleOf(options.device)
     },
     catalog: async options => {
       calls.push(['catalog', options.hub])
@@ -382,28 +314,10 @@ export function fakeMaestro({
       calls.push(['deleteDevice', id])
       return { id }
     },
-    close: async () => {
-      calls.push(['close'])
-      for (const handle of claimed) await handle.release()
-    }
+    close: async () => calls.push(['close'])
   }
   return client
 }
-
-/** LEASE_EXPIRED, as the Mason client rejects with it for a lease that has ended or that Mason does not know. */
-export const leaseExpired = id =>
-  masonError('LEASE_EXPIRED', `lease ${id} has ended`, 409)
-
-/** A live lease on `device` that a run's caller holds, in Mason's shape. */
-export const callerLease = (id, device, overrides = {}) => ({
-  id,
-  device,
-  holder: PRINCIPAL,
-  label: 'lane-a',
-  state: 'active',
-  expiresAt: '2099-01-01T00:00:00Z',
-  ...overrides
-})
 
 /** A device as the Mason target lists it (`GET /api/v2/test-devices/devices`); `trafficShaping` as the listing says it (a traffic shaper configured for it). */
 export const meshDevice = (
@@ -430,26 +344,6 @@ export const meshDevice = (
   ...(location == null ? {} : { location }),
   ...(trafficShaping == null ? {} : { trafficShaping }),
   capabilities: capabilities ?? { class: cls, features }
-})
-
-/** A browser as the Mason target lists one (`platform web`, `kind browser`), with the features it carries. */
-export const meshBrowser = (
-  id,
-  { hub = 'node-m', features, lease, model = 'Chrome/158.0.8127.0' } = {}
-) => ({
-  id: `${id}@${hub}`,
-  hub,
-  localId: id,
-  platform: 'web',
-  kind: 'browser',
-  name: id,
-  model,
-  ready: true,
-  attached: false,
-  available: lease == null,
-  location: 'mesh',
-  ...(lease == null ? {} : { lease }),
-  ...(features == null ? {} : { features })
 })
 
 /**
@@ -705,22 +599,14 @@ export function fakeLeases(
  * request on any other route (a device's attach, a step) is never answered
  * while `stall` is set, so a scenario stays under way. `onRequest(call,
  * target)` sees each request after it is recorded; `grant(lease)` adds a
- * lease the way one granted while its call was in flight is listed, under
- * `holder` when another principal is to hold it, and `end(id)` ends one.
- * `GET /leases/<id>` and a device's detach answer as Mason does: 409
- * LEASE_EXPIRED for a lease it does not know, and for the detach then 403
- * for another principal's and 404 for a device not attached. With `attach`
- * on, a device's attach is answered too, whatever `stall` says, and any
- * other request on a device with no session is 404 DEVICE_NOT_ATTACHED, as
- * Mason answers it. Each recorded call carries the lease it was sent under (`lease`).
- * Answers `{ url, calls, devices, leases, grant, end, close }`; `say` gets a line per
+ * lease the way one granted while its call was in flight is listed.
+ * Answers `{ url, calls, leases, grant, close }`; `say` gets a line per
  * request.
  */
 export async function startFakeTarget({
   devices = [],
   principal = PRINCIPAL,
   stall = true,
-  attach = false,
   onRequest = () => {},
   say = () => {},
   // The site's testing secrets (site.mjs), as Mason's teamstation-e2e project holds them, for a node child that loads them.
@@ -745,15 +631,14 @@ export async function startFakeTarget({
   const leases = []
   const pending = new Set()
   let next = 0
-  const grant = ({ device, label, ttlSec = 300, holder = principal }) => {
+  const grant = ({ device, label, ttlSec = 300 }) => {
     const lease = {
       id: `L${++next}`,
       device,
-      holder,
+      holder: principal,
       label: String(label).slice(0, 64),
       ttlSec,
-      state: 'active',
-      expiresAt: new Date(Date.now() + ttlSec * 1000).toISOString()
+      state: 'active'
     }
     leases.push(lease)
     const listed = devices.find(row => row.id === device)
@@ -768,11 +653,11 @@ export async function startFakeTarget({
     const listed = devices.find(row => row.id === gone.device)
     if (listed != null) {
       delete listed.lease
-      Object.assign(listed, { available: true, attached: false })
+      listed.available = true
     }
     return gone
   }
-  const target = { calls, devices, leases, grant, end }
+  const target = { calls, leases, grant }
   const server = createServer(async (req, res) => {
     const chunks = []
     for await (const chunk of req) chunks.push(chunk)
@@ -785,9 +670,6 @@ export async function startFakeTarget({
       method,
       path,
       authorization: req.headers.authorization,
-      ...(req.headers['x-maestro-lease'] == null
-        ? {}
-        : { lease: req.headers['x-maestro-lease'] }),
       ...(text === '' ? {} : { body: JSON.parse(text) })
     }
     calls.push(call)
@@ -866,36 +748,6 @@ export async function startFakeTarget({
         }
       })
     }
-    const refuse = (status, code, message) =>
-      json(status, { error: { code, message } })
-    const deviceRoute = /^\/devices\/([^/]+)\/(attach|detach)$/.exec(route)
-    if (method === 'POST' && deviceRoute?.[2] === 'detach') {
-      // The lease first, then who holds it, then the session, as Mason checks them.
-      const lease = leases.find(
-        row => row.id === call.lease && row.device === deviceRoute[1]
-      )
-      const listed = devices.find(row => row.id === deviceRoute[1])
-      if (lease == null) return refuse(409, 'LEASE_EXPIRED', 'no such lease')
-      if (lease.holder !== principal)
-        return refuse(403, 'FORBIDDEN', 'another principal holds it')
-      if (listed?.attached !== true)
-        return refuse(404, 'DEVICE_NOT_ATTACHED', 'no session is open')
-      listed.attached = false
-      return json(200, { ok: true })
-    }
-    if (attach && method === 'POST' && deviceRoute?.[2] === 'attach') {
-      const listed = devices.find(row => row.id === deviceRoute[1])
-      if (listed == null) return missing(route)
-      listed.attached = true
-      return json(200, { device: listed })
-    }
-    const step = /^\/devices\/([^/]+)\/./.exec(route)
-    if (
-      attach &&
-      step != null &&
-      devices.find(row => row.id === step[1])?.attached !== true
-    )
-      return refuse(404, 'DEVICE_NOT_ATTACHED', 'no session is open')
     const leaseRoute = /^\/leases\/([^/]+)(\/renew)?$/.exec(route)
     if (leaseRoute != null && method === 'POST' && leaseRoute[2] != null) {
       const lease = leases.find(row => row.id === leaseRoute[1])
@@ -903,12 +755,6 @@ export async function startFakeTarget({
         ? json(404, {
             error: { code: 'LEASE_EXPIRED', message: 'no such lease' }
           })
-        : json(200, { lease })
-    }
-    if (leaseRoute != null && method === 'GET' && leaseRoute[2] == null) {
-      const lease = leases.find(row => row.id === leaseRoute[1])
-      return lease == null
-        ? refuse(409, 'LEASE_EXPIRED', 'no such lease')
         : json(200, { lease })
     }
     if (leaseRoute != null && method === 'DELETE' && leaseRoute[2] == null) {

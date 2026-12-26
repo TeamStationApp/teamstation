@@ -134,9 +134,6 @@ interface Scope {
  */
 const DIVISION_SECTIONS: Scope = { id: 'sticky-division-sections' }
 
-/** The strip's top is above this y while it is docked under the header. */
-const STRIP_DOCKS_ABOVE = 400
-
 /** The nodes inside `scope`'s bounds, as maestro-d's `childOf` keeps them. */
 function inside(nodes: Node[], scope: Scope | undefined): Node[] {
   if (scope == null) return nodes
@@ -164,16 +161,8 @@ async function androidApp(
   return { m, appId }
 }
 
-/**
- * The app's safe band between its header and its tab bar, from the hierarchy.
- * A division's section strip docked under the header counts as the header,
- * except for a tap inside the strip (`scope`): the page's own controls scroll
- * behind it, and a tap there presses one of its tabs.
- */
-function band(
-  nodes: Node[],
-  scope?: Scope
-): {
+/** The app's safe band between its header and its tab bar, from the hierarchy. */
+function band(nodes: Node[]): {
   top: number
   bottom: number
   width: number
@@ -192,11 +181,7 @@ function band(
         n =>
           n.bounds != null &&
           n.bounds.y < height / 4 &&
-          (n.text === 'Back' ||
-            n.text?.startsWith('Account,') === true ||
-            (scope?.id !== DIVISION_SECTIONS.id &&
-              n.id === DIVISION_SECTIONS.id &&
-              n.bounds.y < STRIP_DOCKS_ABOVE))
+          (n.text === 'Back' || n.text?.startsWith('Account,') === true)
       )
       .map(n => n.bounds!.y + n.bounds!.height)
   )
@@ -245,7 +230,7 @@ async function nativeTap(m: any, text: string, scope?: Scope): Promise<void> {
       n => names(n, text) && n.bounds != null
     )
     if (node?.bounds == null) throw new Error('Native action missing: ' + text)
-    const { top, bottom } = band(nodes, scope)
+    const { top, bottom } = band(nodes)
     const center = node.bounds.y + node.bounds.height / 2
     if (center < top + 24) {
       await m.swipe({ start: '50%,35%', end: '50%,75%', duration: 400 })
@@ -270,13 +255,6 @@ async function nativeTap(m: any, text: string, scope?: Scope): Promise<void> {
 async function openPlaceholderForm(m: any): Promise<void> {
   let missed: unknown
   for (let tap = 1; tap <= 2; tap++) {
-    // Under every suggested team, further than `nativeTap` looks.
-    await m.scrollUntilVisible({
-      element: { text: 'Create Placeholder Team' },
-      centerElement: true,
-      maxScrolls: 60,
-      timeout: 120000
-    })
     await nativeTap(m, 'Create Placeholder Team')
     try {
       await m.assertVisible({ text: 'TEAM NAME', timeout: 15000 })
@@ -341,9 +319,8 @@ async function nativeInput(
     entered.some(n => n.type === 'EditText' && n.text === value),
     'Native field retains input: ' + label
   ).equals(true)
-  // The field is in the team picker, a modal: hiding the keyboard is a Back
-  // there, which closes it. A tap on the caption puts the keyboard away.
-  await m.tapOn({ text: label.toUpperCase(), timeout: 15000 })
+  if (entered.some(n => n.id?.includes('inputmethod') === true))
+    await m.hideKeyboard()
 }
 
 export default defineHarness({
@@ -543,13 +520,7 @@ export default defineHarness({
         [placeholder[0].id]
       )
       expect(newGame.id).not.equals(game)
-      // Read from the screen: Mason's Android assertNotVisible reports an
-      // element that leaves during its lookup as still there.
-      await eventually(async () => {
-        expect(JSON.stringify(await m.hierarchy())).not.includes(
-          'Game changes saved'
-        )
-      }, 8000)
+      await m.assertNotVisible({ text: 'Game changes saved', timeout: 8000 })
       // The app reads the replacement game: its form shows the new
       // placeholder opponent away and the division's home team kept.
       await open(`/games/${String(newGame.id)}/settings`)

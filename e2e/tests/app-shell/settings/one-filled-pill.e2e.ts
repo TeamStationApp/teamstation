@@ -2,15 +2,11 @@ import { expect } from 'chai'
 
 import { tsBallpark } from '../../../../src/app/theme/tsBallpark'
 import { tsDark } from '../../../../src/app/theme/tsDark'
-import {
-  formatDateRange,
-  seasonTimeFrames
-} from '../../../../src/common/seasonTimeFrames'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import { expression } from '../../../core/webReads'
 import {
   answer,
   apiAs,
+  CREATION_CLOCK,
   type CreationPage,
   openPage,
   rows,
@@ -25,6 +21,19 @@ import {
  */
 
 const WORLD = 'league-pair'
+const WINDOW = { width: 1280, height: 900 }
+const PINNED = { clock: CREATION_CLOCK, timeZone: 'America/Los_Angeles' }
+
+/** Opens the app as `role`, in the window these screens are looked at in. */
+async function open(
+  ctx: HarnessContext,
+  role: string,
+  emulation: Parameters<typeof openPage>[2] = {}
+): Promise<CreationPage> {
+  const page = await openPage(ctx, role, emulation)
+  await page.web.page.setViewport(WINDOW)
+  return page
+}
 
 /** Each theme's secondary fill, as a page's computed styles spell it. */
 const QUIET = [tsBallpark, tsDark].map(({ secondaryButtonColor: hex }) =>
@@ -41,7 +50,7 @@ async function filled(page: CreationPage, named: string[]): Promise<string[]> {
   // A button's colours settle first: its background fades as it is enabled.
   await page.m.waitForAnimationToEnd()
   return await until('the buttons', async () => {
-    const found = await page.web.web.evaluate(
+    const found = await page.web.page.evaluate(
       (wanted: string[], quiet: string[]) => {
         const colour = (node: Element): number[] | null => {
           const parts = getComputedStyle(node).backgroundColor.match(/[\d.]+/g)
@@ -112,7 +121,7 @@ async function shot(
 /** The age sheet's two answers: neither outweighs the other but by the rule. */
 async function ageSheet(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('age-gate')
-  const page = await openPage(ctx, 'parent')
+  const page = await open(ctx, 'parent')
   try {
     await page.go(`/teams/${world.ids.team}?tab=chats`)
     await page.present('[data-testid="chat-age-sheet"]')
@@ -149,7 +158,7 @@ async function requestCard(ctx: HarnessContext): Promise<void> {
     201,
     'The invitation'
   )
-  const page = await openPage(ctx, 'leagueAdmin')
+  const page = await open(ctx, 'leagueAdmin')
   const invited = `${ids.teamAName} invited to ${ids.divisionBName}`
   try {
     await page.go('/notifications')
@@ -175,7 +184,7 @@ async function requestCard(ctx: HarnessContext): Promise<void> {
 async function safesportConfirm(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture(WORLD)
   const league = world.ids.leagueA
-  const page = await openPage(ctx, 'leagueAdmin')
+  const page = await open(ctx, 'leagueAdmin')
   const row = '[aria-label="SafeSport Local Affiliated Organization"]'
   try {
     await page.go(`/leagues/${league}/manage`)
@@ -206,7 +215,7 @@ async function safesportConfirm(ctx: HarnessContext): Promise<void> {
 /** Node settings: the Jev key's Set stands above the card's own Save. */
 async function nodeJev(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture(WORLD)
-  const page = await openPage(ctx, 'siteAdmin')
+  const page = await open(ctx, 'siteAdmin')
   const api = await apiAs(ctx, world.accounts.siteAdmin)
   const configured = async (): Promise<boolean> => {
     const settings = await answer<{ jev: { configured: boolean } }>(
@@ -220,7 +229,7 @@ async function nodeJev(ctx: HarnessContext): Promise<void> {
     await page.go('/node')
     await page.present('input[aria-label="Jev API key"]')
     await page.fill('Jev API key', `e2e-jev-${world.nonce}`)
-    await page.web.web.evaluate(() => {
+    await page.web.page.evaluate(() => {
       const field = document.querySelector('input[aria-label="Jev API key"]')
       if (field !== null) field.scrollIntoView({ block: 'center' })
     })
@@ -240,19 +249,19 @@ async function nodeJev(ctx: HarnessContext): Promise<void> {
 /** A TV link of another server: Scan is filled, and the browser is offered. */
 async function tvOtherServer(ctx: HarnessContext): Promise<void> {
   await ctx.fixture(WORLD)
-  const page = await openPage(ctx, 'leagueAdmin')
+  const page = await open(ctx, 'leagueAdmin')
   const token = 'a'.repeat(43)
   const server = 'https://web.teamstation.app'
   try {
+    // The press would open the other server: it is caught in the page.
+    await page.web.page.evaluateOnNewDocument(`
+      window.__opened = []
+      window.open = function (url) { window.__opened.push(String(url)); return null }
+    `)
     await page.go(
       `/account/tv?token=${token}&server=${encodeURIComponent(server)}`
     )
     await page.text('Open in browser')
-    // The press would open the other server: it is caught in the page.
-    await expression(
-      page.web,
-      '(window.__opened = [], window.open = url => { window.__opened.push(String(url)); return null }, true)'
-    )
     await shot(ctx, page, 'tv-login.png')
     expect(await filled(page, ['Scan QR code', 'Open in browser'])).deep.equals(
       ['Scan QR code']
@@ -260,7 +269,9 @@ async function tvOtherServer(ctx: HarnessContext): Promise<void> {
     await page.press('Open in browser')
     expect(
       await until('the link to open', async () => {
-        const opened = await expression<string[]>(page.web, 'window.__opened')
+        const opened = (await page.web.page.evaluate(
+          'window.__opened'
+        )) as string[]
         return opened.length > 0 ? opened : undefined
       })
     ).deep.equals([`${server}/account/tv?token=${token}`])
@@ -273,18 +284,17 @@ async function tvOtherServer(ctx: HarnessContext): Promise<void> {
 async function createSeason(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture(WORLD)
   const name = `Demo Season ${world.nonce}`
-  // One the step offers whatever today is, and not what it opens on.
-  const next = seasonTimeFrames()[2]
-  const page = await openPage(ctx, 'leagueAdmin')
+  const page = await open(ctx, 'leagueAdmin', PINNED)
   try {
     await page.go(`/create/season?league=${world.ids.leagueA}`)
     await page.fill('Season name', name)
     await page.press('Continue')
-    await page.press(next.label, 'radio')
-    await page.text(formatDateRange(next.startsOn, next.endsOn))
+    await page.text('Fall 2026')
+    await page.m.tapOn({ text: 'Fall 2026' })
+    await page.text('Sep 1, 2026')
     await shot(ctx, page, 'create-season.png')
     // Every button of the step, whatever a preset's control is.
-    const names = await page.web.web.evaluate(() =>
+    const names = await page.web.page.evaluate(() =>
       [...document.querySelectorAll('[role="button"]')]
         .filter(
           node =>
@@ -305,10 +315,7 @@ async function createSeason(ctx: HarnessContext): Promise<void> {
         [name]
       )
       if (made == null) return undefined
-      expect(made).deep.equals({
-        first: next.startsOn,
-        last: next.endsOn
-      })
+      expect(made).deep.equals({ first: '2026-09-01', last: '2026-11-30' })
       return true
     })
   } finally {

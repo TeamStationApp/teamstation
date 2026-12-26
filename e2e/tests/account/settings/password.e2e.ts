@@ -15,8 +15,7 @@ import {
   type Opened,
   openSettings,
   sql,
-  tap,
-  waitForCss
+  tap
 } from './settingsScreens'
 
 /**
@@ -67,7 +66,7 @@ async function openWatched(
  */
 async function signOut(opened: Opened): Promise<void> {
   await tap(opened.web, 'Sign out')
-  await waitForCss(opened.web, 'input[aria-label="E-mail address"]', {
+  await opened.web.page.waitForSelector('input[aria-label="E-mail address"]', {
     timeout: 30000
   })
 }
@@ -84,7 +83,7 @@ async function login(
   await fill(web, 'E-mail address', email)
   await fill(web, 'Password', password)
   await tap(web, 'Sign in')
-  await web.web.waitFor(
+  await web.page.waitForFunction(
     () => document.querySelector('[aria-label^="Account, "]') != null,
     { timeout: 30000 }
   )
@@ -168,9 +167,10 @@ export default defineHarness({
       await contains(web, 'Verifying your email creates an')
       await fill(web, 'Sign-in code', await mailedCode(ctx, admin.email, asked))
       await tap(web, 'Sign in')
-      await waitForCss(web, `[aria-label^="Account, ${admin.displayName}"]`, {
-        timeout: 30000
-      })
+      await web.page.waitForSelector(
+        `[aria-label^="Account, ${admin.displayName}"]`,
+        { timeout: 30000 }
+      )
       // A role with text matches the whole name exactly: by its label's start.
       await web.m.tapOn({
         css: '[role="button"][aria-label^="Account, "]',

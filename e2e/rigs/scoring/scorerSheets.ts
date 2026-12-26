@@ -13,10 +13,8 @@ import {
   typeKeys
 } from '../../core/typeInto'
 import { appLink } from '../app/pointAtStack'
-import { fieldRef } from '../appFieldIds'
 import { clearSignInLimits, serverKeptOnHubPhone } from '../coach/coachApp'
 import { emptyPitcherTarget } from '../emptyPitcherTarget'
-import { withReader } from '../readerSession'
 import { safeSwipe } from '../swipeSafety'
 
 /**
@@ -298,26 +296,6 @@ export function offWindow(
   )
 }
 
-/** The roster sheet's Roster list, which ends where the footer begins. */
-export const ROSTER_LIST = 'Edit roster players'
-
-/**
- * Whether `node` is a row of the roster sheet's list whose middle, where a
- * tap presses, is scrolled out of the list. The tree still gives such a row
- * its whole box, and a tap there presses what is drawn past the list's edge
- * (the footer's microphone).
- */
-export function outOfList(nodes: Node[], node: Node): boolean {
-  const list = nodes.find(one => one.id === ROSTER_LIST)
-  return (
-    list?.bounds != null &&
-    list !== node &&
-    node.bounds != null &&
-    flat(list).includes(node) &&
-    offWindow(node.bounds, list.bounds)
-  )
-}
-
 /** The control Safari draws on the field without naming it to the hierarchy. */
 export const EMPTY_PITCHER = 'Assign P'
 
@@ -356,17 +334,13 @@ export function scorerOn(
   ): Promise<{
     node: Node | undefined
     window: Node['bounds']
-    /** Scrolled out of the list it is a row of. */
-    out: boolean
   }> => {
     const all = flat((await m.hierarchy()) as Node)
-    const node =
-      named(pageOf(all), label) ??
-      (phoneBrowser && SAFARI_OWN.has(label) ? named(all, label) : undefined)
     return {
-      node,
-      window: windowOf(all),
-      out: node != null && outOfList(all, node)
+      node:
+        named(pageOf(all), label) ??
+        (phoneBrowser && SAFARI_OWN.has(label) ? named(all, label) : undefined),
+      window: windowOf(all)
     }
   }
   const point = async (x: number, y: number): Promise<void> => {
@@ -462,17 +436,15 @@ export function scorerOn(
       await pause()
       return
     }
-    if (look.out || offWindow(look.node.bounds, look.window)) {
-      // Drawn past the window's edge, or its list's (a row a list grew by
-      // pushed it below the fold): scrolled into view and looked for again,
-      // never pressed off screen, where maestro-d refuses the point, nor
-      // under the roster's footer, whose microphone would take the tap.
+    if (offWindow(look.node.bounds, look.window)) {
+      // Drawn past the window's edge (a row a list grew by pushed it below
+      // the fold): scrolled into view and looked for again, never pressed
+      // off screen, where maestro-d refuses the point.
       await reach(label)
       look = await pressable(label)
       if (
         look.node?.bounds == null ||
         look.window == null ||
-        look.out ||
         offWindow(look.node.bounds, look.window)
       )
         throw new Error(`${label} is drawn off screen, even once reached`)
@@ -560,15 +532,9 @@ export function scorerOn(
     }
     throw new Error(`${label} never came clear on screen`)
   }
-  /**
-   * Whether `node` is the text field `label` names: by its label, its label
-   * used as its id, or the id the app gives the field (`fieldRef`), which
-   * names an iOS field in place of its label.
-   */
+  /** Whether `node` is the text field `label` names. */
   const fieldNamed = (node: Node, label: string): boolean =>
-    (textOf(node) === label ||
-      node.id === label ||
-      node.id === fieldRef(label).id) &&
+    (textOf(node) === label || node.id === label) &&
     /TextField|EditText|textbox/i.test(node.type ?? 'TextField')
   /** The field `label` where the tree draws it now. */
   const fieldOf = async (label: string): Promise<Node | undefined> =>
@@ -616,17 +582,14 @@ export function scorerOn(
   /**
    * What the field holds once it reads `value`, or by the deadline; nothing
    * where the surface gives a field no value (Android, the web's tree).
-   * Read by the field's id, and by its label where the tree has no id.
    */
   const settled = async (
     label: string,
     value: string
   ): Promise<string | undefined> => {
-    const { id } = fieldRef(label)
     const until = Date.now() + timing.readBack
     for (;;) {
-      const actual =
-        (await readTextField(m, id)) ?? (await readTextField(m, label))
+      const actual = await readTextField(m, label)
       if (actual == null || actual === value || Date.now() >= until)
         return actual
       await pause(Math.min(timing.step, 100))
@@ -641,9 +604,7 @@ export function scorerOn(
   /**
    * Puts back any other field that typing `label` changed from what it held
    * in `before`: text typed while a Return's focus move is under way goes
-   * to the field losing focus. `before` keys each field by the name the tree
-   * gives it, its id where the app sets one and else its label, so `label`
-   * is passed over by either.
+   * to the field losing focus.
    */
   const restoreStrays = async (
     label: string,
@@ -651,10 +612,9 @@ export function scorerOn(
   ): Promise<void> => {
     if (before == null) return
     const after = await readTextFields(m)
-    const { id } = fieldRef(label)
     for (const [name, held] of before) {
       const now = after?.get(name)
-      if (name === label || name === id || now == null || now === held) continue
+      if (name === label || now == null || now === held) continue
       if ((await fieldOf(name))?.bounds == null)
         throw new Error(
           `${name} went from ${JSON.stringify(held)} to ${JSON.stringify(now)} while typing ${label}`
@@ -858,7 +818,7 @@ export async function openScorer(
   const origin = ctx.stack.origin
   await clearSignInLimits(ctx)
   if (ctx.surface === 'web-chromium') {
-    const session = withReader(await ctx.browser(size))
+    const session = await ctx.browser(size)
     await session.m.openLink({ link: `${origin}/sign-in` })
     await ctx.signIn(role, session.m)
     return scorerOn(session.m, ctx.surface, origin, ctx.artifact, session)

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { cpus } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -37,9 +37,9 @@ import { CAMERA_URL, RemuxError } from './remux'
  *                             answers once it has ended
  *   ingest-files     { videoId }
  *                    the ingest's own live directory for the video
- *                    (`liveVideoDir`), every name in it and its size, and
- *                    its `master.m3u8`, beside the stack's `live` settings
- *                    → { live, names, sizes, master }
+ *                    (`liveVideoDir`), every name in it, and its
+ *                    `master.m3u8`, beside the stack's `live` settings
+ *                    → { live, names, master }
  *
  * The encode queue. The broadcaster encodes its whole picture before T0, on
  * the same processors as the stack's API and ingest, so at most `encodeSlots`
@@ -119,8 +119,6 @@ export interface BroadcastDeps {
   ) => BroadcastChild
   readDir: (dir: string) => Promise<string[]>
   readText: (file: string) => Promise<string>
-  /** A file's length in bytes. */
-  sizeOf: (file: string) => Promise<number>
   makeId: () => string
   /** This machine's processors, which the encode slots and estimates scale with. */
   vcpus: () => number
@@ -808,13 +806,7 @@ export function broadcastActions(
       const master = await deps
         .readText(join(dir, 'master.m3u8'))
         .catch(() => '')
-      const sizes: Record<string, number> = {}
-      for (const name of names) {
-        // One the writer replaced or removed since the listing has none.
-        const size = await deps.sizeOf(join(dir, name)).catch(() => null)
-        if (size != null) sizes[name] = size
-      }
-      return { live: config.live ?? {}, names, sizes, master }
+      return { live: config.live ?? {}, names, master }
     }
   }
 }
@@ -831,7 +823,6 @@ export function stackBroadcasts(
       spawn(file, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] }),
     readDir: async dir => await readdir(dir),
     readText: async file => await readFile(file, 'utf8'),
-    sizeOf: async file => (await stat(file)).size,
     vcpus: () => cpus().length,
     log: line => {
       console.error(line)

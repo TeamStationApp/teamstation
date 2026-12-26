@@ -4,7 +4,6 @@ import { writeFileSync } from 'node:fs'
 import { recordOf } from '../../../../src/common/scoring/gumbo'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessScenario } from '../../../core/spec'
-import { PLAYER_ENTRY, recordFieldNodes } from '../../../rigs/appFieldIds'
 import { turnWheel, wheelAt, wheelValue } from '../../../rigs/iosWheel'
 import {
   begin,
@@ -19,7 +18,6 @@ import {
   until,
   waitForBook
 } from '../../../rigs/scoring/scorerSheets'
-import { fieldDriver } from '../../../rigs/scoring/scoringPage'
 
 /**
  * The scoring screen's sheets as a scorekeeper of both teams drives them,
@@ -131,13 +129,6 @@ export async function behavior(run: Sheets): Promise<void> {
   await s.input('First Name', 'Jose')
   await s.input('Last Name', 'Ramirez')
   await s.input('Jersey Number', '11')
-  // Which id each surface's tree gives the three fields, and what each reads
-  // back by it: the proof that the rig's read-back by id is not blind.
-  await recordFieldNodes(
-    s.m,
-    Object.values(PLAYER_ENTRY),
-    run.ctx.artifact('field-nodes.json')
-  )
   await s.finishKeyboard()
   for (const label of [
     'Player position P',
@@ -188,7 +179,7 @@ export async function behavior(run: Sheets): Promise<void> {
   await s.menu('Set Team Rosters')
   await s.reach(gerrit)
   await s.shown(`${gerrit}, jersey 12, bats right, throws right, edit settings`)
-  await s.tap('Back')
+  await s.tap('Cancel')
   await s.shown('Undo ')
   await s.tapStarts('Undo ')
   await waitForBook(run, book => !savedRoster(book), 'the undone game roster')
@@ -196,7 +187,7 @@ export async function behavior(run: Sheets): Promise<void> {
   // Undo reverses the game edit. The created team account still exists.
   await s.reach(gerrit)
   await s.shown(`${gerrit}, jersey 12, bats right, throws right, edit settings`)
-  await s.tap('Back')
+  await s.tap('Cancel')
   for (const [label, undo] of [
     ['End Half Inning', 'Undo End half inning'],
     ['End Game', 'Undo End game']
@@ -218,9 +209,9 @@ export async function openErrorDecision(run: Sheets): Promise<void> {
   await s.tap('Swing in Play')
   await s.tap('Error')
   if (s.web != null) {
-    const { setTrajectory, tapFielder } =
+    const { maestroDriver, setTrajectory, tapFielder } =
       await import('../../../rigs/fieldPointer')
-    const pointer = fieldDriver(s.m)
+    const pointer = maestroDriver(s.m)
     await tapFielder(pointer, 'P')
     await setTrajectory(pointer)
   } else {
@@ -244,7 +235,7 @@ export async function openErrorDecision(run: Sheets): Promise<void> {
   await s.shown('Who committed the error')
 }
 
-/** End Game, from the menu: of an open at-bat, a ball in play and a game with no at-bat. */
+/** End Game from an at-bat, a ball in play, an error's credit and the tiebreaker. */
 export async function endGameBehavior(run: Sheets): Promise<void> {
   const { s } = run
   await open(run)
@@ -317,10 +308,24 @@ export async function endGameBehavior(run: Sheets): Promise<void> {
     'Undo brings the ball in play back as it was'
   )
 
+  await openErrorDecision(run)
+  await s.tap('End Game')
+  await s.shown('What is still undecided is left undecided')
+  await s.tap('Cancel')
+  await s.shown('Who committed the error')
+  await s.tap('End Game')
+  await s.tap('Confirm End Game')
+  const filed = await waitForBook(
+    run,
+    game => game.currentPlay == null && game.plays.length === 2,
+    'the chosen result and the final score'
+  )
+  assert.equal(filed.plays[0].result?.eventType, 'field_error')
+
   await open(run)
   await s.menu('Set Team Rosters')
   await s.shown('Roster')
-  await s.tap('Back')
+  await s.tap('Cancel')
   await s.menu('End Game')
   if (s.native) await s.shown('End the game at Owls 0, Hawks 0')
   else {
@@ -330,6 +335,13 @@ export async function endGameBehavior(run: Sheets): Promise<void> {
     await s.shown('Undo takes it back')
     await s.shown('Owls 0 · Hawks 0')
   }
+  await s.tap('Cancel')
+  await s.tap('More')
+  await s.tap('Place a Runner (Tiebreaker)')
+  await s.tap('End Game')
+  await s.tap('Cancel')
+  await s.shown('Place runner on base')
+  await s.tap('End Game')
   await s.tap('Confirm End Game')
   await s.shown('Game over')
 }
@@ -452,8 +464,8 @@ async function placeholderCount(run: Sheets, count: number): Promise<void> {
   }
   await s.tap('Create')
   await s.shown('Create Player')
-  // Creating them closes the player form (a Cancel now would drop them from
-  // the draft); the new players' Add … to Lineup rows are on the Lineup tab.
+  // Creating them closes the player form (a Cancel now would close the roster
+  // sheet); the new players' Add … to Lineup rows are on the Lineup tab.
   await s.tap('Lineup')
   await s.reach(count === 1 ? 'Add OWLS A to Lineup' : 'Add OWLS P to Lineup', {
     top: 200,
@@ -508,7 +520,7 @@ async function shells(run: Sheets, section: string): Promise<void> {
     await s.tap('Done')
   }
   await s.menu('Set Team Rosters')
-  await s.shown('^Defense$')
+  await s.shown('^Save Rosters$')
   await s.tap('Lineup')
   await capture(run, 'roster-lineup')
   await s.tap('Defense')
@@ -529,7 +541,7 @@ async function shells(run: Sheets, section: string): Promise<void> {
   await capture(run, 'placeholders')
   await s.tap('Cancel')
   await s.tap('Cancel')
-  await s.tap('Back')
+  await s.tap('Cancel')
 }
 
 /** The tiebreaker, Overrides, End Half Inning, End Game and Exit, captured. */
@@ -740,8 +752,7 @@ function section(name: string): HarnessScenario {
         await run.s.tap('Create Placeholder Player')
         await run.s.shown('Select number of players to create')
         await capture(run, 'placeholders')
-        for (let i = 0; i < 2; i++) await run.s.tap('Cancel')
-        await run.s.tap('Back')
+        for (let i = 0; i < 3; i++) await run.s.tap('Cancel')
         return
       case 'basic':
       case 'player':

@@ -1,7 +1,11 @@
 import { expect } from 'chai'
 
 import { BlockedError } from '../../../core/result'
-import { defineHarness, type HarnessContext } from '../../../core/spec'
+import {
+  defineHarness,
+  type HarnessContext,
+  type WebSession
+} from '../../../core/spec'
 import {
   type ActivityPageBody,
   apiGet,
@@ -46,15 +50,36 @@ const PHONE = { width: 390, height: 844 }
 const NODE_ADMIN = 'José Alvarez'
 const ACCOUNT_ROW = `Account, ${NODE_ADMIN}`
 /**
- * The phone header's account button, by either of its labels: a node
- * administrator may act on every request waiting anywhere on the node, so
- * while another world on the stack holds one (the long lists' invitations,
- * say) the button reads "notifications waiting" and its picture, and the
- * menu's Notifications row, carry a dot (`AppHeader`).
+ * The account row's names: a node administrator is asked about every pending
+ * request on the node, so another world's request on the same stack names the
+ * row with notifications waiting (header_account_waiting). Either is the row.
  */
-const ACCOUNT_BUTTON = [ACCOUNT_ROW, `${ACCOUNT_ROW}, notifications waiting`]
-/** Those dots: drawn by what other worlds on the stack hold, not this one. */
-const PENDING_DOTS = ['notification-pending-dot', 'notification-row-dot']
+const ACCOUNT_ROWS = [ACCOUNT_ROW, `${ACCOUNT_ROW}, notifications waiting`]
+
+/**
+ * The dot on the account picture when notifications are waiting, which for
+ * the node administrator another world's request on the stack draws (see
+ * `ACCOUNT_ROWS`): masked wherever it is drawn, and nothing where it is not.
+ */
+const PENDING_DOT = {
+  css: '[data-testid="notification-pending-dot"]',
+  every: true
+}
+
+/** The account row's name as the page has it, whichever of `ACCOUNT_ROWS`. */
+async function accountRowName(web: WebSession): Promise<string> {
+  const named = await web.page.evaluate(
+    (names: string[]) =>
+      names.filter(name =>
+        [...document.querySelectorAll('[role="button"], button')].some(
+          node => node.getAttribute('aria-label') === name
+        )
+      ),
+    ACCOUNT_ROWS
+  )
+  expect(named, 'the account row is on the page').length.greaterThan(0)
+  return named[named.length - 1]
+}
 const TABS = ['Recent Logins', 'Recent Sessions', 'User List']
 const REFUSED = 'Only node administrators can open User Management.'
 const SESSION_GAP = '120 minutes'
@@ -89,7 +114,6 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/screens/UserManagementScreen.tsx',
-    'src/app/components/PagedListEnd.tsx',
     'src/app/screens/NodeAdministrationScreen.tsx',
     'src/app/screens/AdminAccountScreen.tsx',
     'src/app/screens/nodeOnly.ts',
@@ -128,17 +152,15 @@ export default defineHarness({
       await ctx.checkpoint('sidebar-node-admin', {
         expect: [{ text: 'Node administration' }],
         readBack: async () => {
-          const footer = await web.web.evaluate(() =>
+          const footer = await web.page.evaluate(() =>
             [
               ...document.querySelectorAll(
                 '[data-testid="sidebar-account-footer"] [role="button"]'
               )
             ].map(button => String(button.getAttribute('aria-label')))
           )
-          expect(footer.slice(-2)).deep.equals([
-            'Node administration',
-            ACCOUNT_ROW
-          ])
+          expect(footer.at(-2)).equals('Node administration')
+          expect(ACCOUNT_ROWS).includes(footer.at(-1))
         },
         golden: await worldGolden(web, world)
       })
@@ -155,7 +177,7 @@ export default defineHarness({
       await ctx.checkpoint('account-without-node-row', {
         expect: [{ text: 'Delete account' }],
         readBack: async () => {
-          const offered = await web.web.evaluate(() =>
+          const offered = await web.page.evaluate(() =>
             [...document.querySelectorAll('[role="button"]')].some(
               button =>
                 button.closest('[data-testid="navigation-sidebar"]') == null &&
@@ -171,7 +193,7 @@ export default defineHarness({
       await ctx.checkpoint('node-administration', {
         expect: [{ text: 'User Management.*' }],
         readBack: async () => {
-          const row = await web.web.evaluate(() => {
+          const row = await web.page.evaluate(() => {
             const button = [
               ...document.querySelectorAll<HTMLElement>('[role="button"]')
             ].find(node =>
@@ -192,7 +214,7 @@ export default defineHarness({
       await ctx.checkpoint('user-management-tabs', {
         expect: TABS.map(tab => ({ text: tab })),
         readBack: async () => {
-          const tabs = await web.web.evaluate(() =>
+          const tabs = await web.page.evaluate(() =>
             [...document.querySelectorAll('[role="tab"]')].map(tab =>
               String(tab.textContent)
             )
@@ -300,7 +322,7 @@ export default defineHarness({
             return true`
         })
         await new Promise(resolve => setTimeout(resolve, 300))
-        kept = await web.web.evaluate(() => window.scrollY)
+        kept = await web.page.evaluate(() => window.scrollY)
       } finally {
         await setFault(null)
       }
@@ -309,15 +331,12 @@ export default defineHarness({
         text: '.*Could not load more.*',
         timeout: 20_000
       })
-      // The words stay in the page, unseen, for as long as they fade.
-      let words = true
-      for (let at = 0; at < 20 && words; at++) {
-        words = (await bodyText(web)).includes('Could not load more')
-        if (words) await new Promise(resolve => setTimeout(resolve, 100))
-      }
-      expect(words, 'the page read again').equals(false)
       expect(
-        Math.abs((await web.web.evaluate(() => window.scrollY)) - kept),
+        (await bodyText(web)).includes('Could not load more'),
+        'the page read again'
+      ).equals(false)
+      expect(
+        Math.abs((await web.page.evaluate(() => window.scrollY)) - kept),
         'the place is kept'
       ).lessThan(400)
     },
@@ -500,7 +519,7 @@ export default defineHarness({
         expect: [{ text: 'Node administration', absent: true }],
         readBack: async () => {
           expect(
-            await web.web.evaluate(
+            await web.page.evaluate(
               () =>
                 document.querySelector('[aria-label="Node administration"]') ==
                 null
@@ -529,7 +548,7 @@ export default defineHarness({
           expect: [{ text: exactly(REFUSED) }],
           readBack: async () => {
             // No tab of User Management, and no field of the account.
-            const shown = await web.web.evaluate(
+            const shown = await web.page.evaluate(
               (tabs: string[]) =>
                 [...document.querySelectorAll('[role="tab"]')].filter(tab =>
                   tabs.includes(String(tab.textContent))
@@ -551,15 +570,16 @@ export default defineHarness({
       const web = await openLogins(ctx, PHONE)
       // No sidebar: the account menu's last row.
       await openPath(ctx, web, '/')
-      await tapNamed(web, ACCOUNT_BUTTON)
+      await tapNamed(web, await accountRowName(web))
       await waitForCss(web, byLabel('Node administration'))
       await web.m.waitForAnimationToEnd()
       // The menu is what this frames: Home's length under it, and so its
       // scrollbar's thumb, follows the whole node's recent games.
       const unmaskBar = await maskNodeWide(web, 'scrollbar')
+      const golden = await worldGolden(web, world)
       await ctx.checkpoint('menu-node-admin', {
         expect: [{ text: 'Node administration' }],
-        golden: await worldGolden(web, world, [], PENDING_DOTS)
+        golden: { ...golden, mask: [...(golden.mask ?? []), PENDING_DOT] }
       })
       await unmaskBar()
       await tapNamed(web, 'Node administration')
@@ -570,7 +590,7 @@ export default defineHarness({
         expect: [{ text: holding('Last active') }],
         readBack: async () => {
           expect(
-            await web.web.evaluate(
+            await web.page.evaluate(
               () => document.documentElement.scrollWidth <= window.innerWidth
             ),
             'no sideways scroll'
@@ -583,7 +603,7 @@ export default defineHarness({
         readBack: async () => {
           expect((await location(web)).search).equals('?tab=sessions')
           expect(
-            await web.web.evaluate(
+            await web.page.evaluate(
               () => document.documentElement.scrollWidth <= window.innerWidth
             ),
             'no sideways scroll'

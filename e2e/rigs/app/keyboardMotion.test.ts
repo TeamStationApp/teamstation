@@ -6,8 +6,6 @@ import {
   type Frame,
   motionFile,
   motionOf,
-  patchOf,
-  patchTopPerFrame,
   restRow
 } from './keyboardMotion'
 
@@ -57,32 +55,6 @@ describe('keyboard motion in a recording of the screen', function () {
         1300
       )
     ).deep.equals(edges)
-  })
-
-  it('finds a thing by its look however far it goes between two frames', function () {
-    // A tile of 30 rows with a stripe of its own, on a page of even light.
-    const page = (top?: number): Frame => {
-      const data = new Uint8Array(20 * 400).fill(240)
-      if (top != null) {
-        data.fill(200, top * 20, (top + 30) * 20)
-        data.fill(60, (top + 12) * 20, (top + 16) * 20)
-      }
-      return { width: 20, height: 400, data }
-    }
-    const patch = patchOf(page(300), 300, 30)
-    expect([patch.width, patch.height]).deep.equals([20, 30])
-    expect(
-      patchTopPerFrame(
-        [undefined, 100, 190, 270, 300].map(page),
-        patch,
-        100,
-        300
-      )
-    ).deep.equals([undefined, 100, 190, 270, 300])
-    // Outside the rows it is looked for in, it is not there.
-    expect(patchTopPerFrame([page(90)], patch, 150, 300)).deep.equals([
-      undefined
-    ])
   })
 
   it('calls a ramp up and back animated, and a jump not', function () {

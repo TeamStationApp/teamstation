@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 
 import { expect } from 'chai'
@@ -91,10 +91,6 @@ function fake(
     readText: async file => {
       if (file.includes('vid_nomaster')) throw new Error('ENOENT')
       return `#EXTM3U\n# ${file}\n`
-    },
-    sizeOf: async file => {
-      if (file.endsWith('seg-2.m4s')) throw new Error('ENOENT')
-      return basename(file).length
     },
     log: line => {
       logged.push(line)
@@ -969,12 +965,6 @@ describe('the broadcast actions', function () {
       'seg-1.m4s',
       'seg-2.m4s'
     ])
-    // A piece gone since the listing has no size.
-    expect(files.sizes).deep.equals({
-      '.writer-init.mp4': 16,
-      'master.m3u8': 11,
-      'seg-1.m4s': 9
-    })
     expect(files.master).contains(
       join(liveVideoDir('/srv/e2e/media', 'vid_1'), 'master.m3u8')
     )

@@ -1,7 +1,6 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { WaitTimeout } from './masonPage'
 import { isAssertion, isPageWaitTimeout } from './result'
 
 /** An error with puppeteer's name and message. */
@@ -55,20 +54,6 @@ describe('telling a failed check from a broken test', function () {
     expect(isAssertion(new Error('Waiting failed: 20000ms exceeded'))).equals(
       false
     )
-  })
-
-  it('takes a web.waitFor that ran out on a page that answered as a check, and one whose last poll failed as not', function () {
-    const message = 'web.waitFor: () => false was not true within 500 ms'
-    expect(isAssertion(new WaitTimeout(message))).equals(true)
-    expect(
-      isAssertion(
-        new WaitTimeout(
-          `${message} (last error: Cannot find context)`,
-          new Error('Cannot find context')
-        )
-      )
-    ).equals(false)
-    expect(isAssertion(new Error(message))).equals(false)
   })
 
   it('knows a page wait that ran out from any other error a wait throws', function () {

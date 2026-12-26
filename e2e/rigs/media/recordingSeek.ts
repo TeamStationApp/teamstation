@@ -1,8 +1,9 @@
 import { expect } from 'chai'
 
 import { TeamStationClient } from '../../../src/common/api'
+import { passwordBytes } from '../../../src/common/passwordProtocol'
+import { nativeArgon } from '../../../src/server/auth/passwords'
 import type { E2eContext, WebSession } from '../../core/spec'
-import { nodePasswordKdf } from '../passwordKdfStub'
 import type { StackMedia } from './stackSpace'
 
 /** What the `<video>` showing a picture is doing, the furthest along of them. */
@@ -75,7 +76,8 @@ export async function apiToken(
 ): Promise<string> {
   const session = await new TeamStationClient({
     baseUrl: api,
-    passwordKdf: nodePasswordKdf
+    passwordKdf: async (password, parameters) =>
+      await nativeArgon(passwordBytes(password), parameters)
   }).signInWithPassword(account.email, account.password)
   return session.token
 }

@@ -6,8 +6,9 @@ import { type Point, pointer, pointerMove } from '../rosterDrag'
  * A browser page as a scoring test uses it: read through puppeteer, acted
  * on only through maestro-d. A tap on a selector is maestro-d's `tapOn`, a
  * press, a move or a key is a pointer or key event `evalBrowserScript` sends
- * to the page, and opening an address is `openLink`. Anything else that would
- * act on the page through puppeteer throws, naming the maestro-d way.
+ * to the page, opening an address is `openLink`, and going offline is
+ * `setNetworkConditions`. Anything else that would act on the page through
+ * puppeteer throws, naming the maestro-d way.
  */
 
 /** The parts of a maestro-d web device the page acts through. */
@@ -15,6 +16,7 @@ export interface ActingDevice {
   tapOn: (options: { css: string; timeout?: number }) => Promise<unknown>
   openLink: (options: { link: string }) => Promise<unknown>
   evalBrowserScript: (options: { script: string }) => Promise<unknown>
+  setNetworkConditions: (options: { offline: boolean }) => Promise<unknown>
 }
 
 /** A key as puppeteer names it, as a page's keyboard event carries it. */
@@ -106,6 +108,9 @@ export function maestroPage(page: Page, m: ActingDevice): Page {
     goto: async (url: string) => {
       await m.openLink({ link: url })
       return null
+    },
+    offline: async (on: boolean) => {
+      await m.setNetworkConditions({ offline: on })
     }
   }
   return new Proxy(page, {
@@ -122,6 +127,13 @@ export function maestroPage(page: Page, m: ActingDevice): Page {
       return typeof value === 'function' ? value.bind(target) : value
     }
   })
+}
+
+/** The page's own `offline` (`setNetworkConditions`), on a page from `maestroPage`. */
+export async function setOffline(page: Page, on: boolean): Promise<void> {
+  await (
+    page as unknown as { offline: (on: boolean) => Promise<void> }
+  ).offline(on)
 }
 
 /**

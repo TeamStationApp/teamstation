@@ -15,15 +15,11 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import { measuredBoard } from '../../../rigs/fieldPointer'
-import { withReader } from '../../../rigs/readerSession'
 import {
-  filmed,
-  normalMotion,
-  sampleStep,
-  slowMotion
-} from '../../../rigs/scoring/motionSteps'
-import { fieldDriver } from '../../../rigs/scoring/scoringPage'
+  FIELD_SCENE_PROBE,
+  maestroDriver,
+  measuredBoard
+} from '../../../rigs/fieldPointer'
 import {
   expectSwapped,
   remotePitch,
@@ -33,9 +29,6 @@ import {
 
 const strip = '[data-testid="scoringNotice"]'
 const held = '[data-testid="heldGameMessage"]'
-/** The strip and its words, by the names the motion check reads. */
-const BAR =
-  /^scoringNotice$|^scoring-notice-strip$|Home and away were|Saving…|Offline/
 const offline = "Offline. Edits will send when you're back online."
 const parked =
   "The server's copy of this game changed. The innings scored here are still in this tab and were not sent."
@@ -47,10 +40,12 @@ const tap = async (s: WebSession, label: string): Promise<void> =>
 async function open(
   ctx: HarnessContext,
   world: FixtureManifest,
-  role = 'scorekeeper',
-  size = { width: 390, height: 844 }
+  role = 'scorekeeper'
 ): Promise<WebSession> {
-  const s = withReader(await ctx.browser(size))
+  const s = await ctx.browser(
+    { width: 390, height: 844 },
+    { beforeLoad: FIELD_SCENE_PROBE }
+  )
   try {
     await s.m.openLink({ link: ctx.stack.origin })
     await ctx.signIn(role, s.m)
@@ -106,25 +101,7 @@ async function geometry(s: WebSession, includeLog = false): Promise<unknown> {
       ...(log ? ['[data-testid="remote-scoring-updates"]'] : [])
     ].map(rect)
   }, includeLog)
-  return { boxes, board: await measuredBoard(fieldDriver(s.m)) }
-}
-
-/**
- * The geometry once the field's camera has come to rest: the first two reads
- * in a row that are exactly equal. What is compared with it is compared exactly.
- */
-async function restingGeometry(
-  s: WebSession,
-  includeLog = false
-): Promise<unknown> {
-  let last = await geometry(s, includeLog)
-  await eventually(async () => {
-    const next = await geometry(s, includeLog)
-    const was = last
-    last = next
-    expect(next, 'the field is still moving').deep.equals(was)
-  }, 15000)
-  return last
+  return { boxes, board: await measuredBoard(maestroDriver(s.m)) }
 }
 
 async function notice(s: WebSession, message: string): Promise<void> {
@@ -220,15 +197,13 @@ async function calls(
   }
 }
 
-/** Reads the scoring client's actual queue for this game, off the page's React tree. */
+/** Read the scoring client's actual queue for this game, through the mounted test root. */
 async function queueState(
   s: WebSession,
   game: string
 ): Promise<{ count: number; state?: string }> {
   return await s.page.evaluate(async gameId => {
     interface Fiber {
-      return?: Fiber
-      stateNode?: { current: Fiber }
       child?: Fiber
       sibling?: Fiber
       memoizedProps?: {
@@ -241,15 +216,9 @@ async function queueState(
         }
       }
     }
-    // React keeps each element's fiber on it, and every fiber its parent.
-    const drawn = document.querySelector('[aria-label="Open scoring menu"]')!
-    const key = Object.keys(drawn).find(name =>
-      name.startsWith('__reactFiber$')
-    )
-    let top = (drawn as unknown as Record<string, Fiber>)[String(key)]
-    while (top.return != null) top = top.return
-    // The top's own root knows which of React's two trees is on screen.
-    const nodes = [top.stateNode!.current]
+    const nodes = (
+      window as unknown as { qaRoots: Array<{ current: Fiber }> }
+    ).qaRoots.map(root => root.current)
     while (nodes.length > 0) {
       const node = nodes.pop()!
       if (node.child != null) nodes.push(node.child)
@@ -308,7 +277,7 @@ async function queueScenario(
   const s = await open(ctx, world)
   try {
     await peerBall(ctx, world, s)
-    const before = await restingGeometry(s, true)
+    const before = await geometry(s, true)
     // Offline as the browser emulates it; that no Ball reached the server
     // is read back below.
     await offlineMode(s, world.ids.game, true)
@@ -323,24 +292,13 @@ async function queueScenario(
 
     await control.call('PUT', route, { mode })
     try {
+      await offlineMode(s, world.ids.game, false)
       // The browser's offline emulation affects requests; dispatch the
       // connectivity notification a phone's browser delivers when its
       // network is back.
-      const back = async (): Promise<void> => {
-        await offlineMode(s, world.ids.game, false)
-        await s.m.evalBrowserScript({
-          script: "window.dispatchEvent(new Event('online'))"
-        })
-        if (mode === 'hold') await notice(s, 'Saving…')
-      }
-      if (mode === 'hold') {
-        // The bar stands still while its words change.
-        await slowMotion(s.page)
-        await sampleStep(ctx, s.page, 'the words change to Saving', back, {
-          only: BAR
-        })
-        await normalMotion(s.page)
-      } else await back()
+      await s.m.evalBrowserScript({
+        script: "window.dispatchEvent(new Event('online'))"
+      })
       await eventually(async () => {
         expect(
           ((await control.call('GET', route)) as { arrivals: number }).arrivals
@@ -368,11 +326,7 @@ async function queueScenario(
         await settled(s, "Use Server's Copy")
         await snapshot(ctx, s, 'held-choice-after')
         await tap(s, 'Cancel')
-        await s.page.waitForSelector(`[aria-label="Use Server's Copy"]`, {
-          hidden: true
-        })
         await tap(s, 'Unsent changes')
-        await settled(s, "Use Server's Copy")
         await tap(s, "Use Server's Copy")
       }
     } finally {
@@ -392,7 +346,7 @@ async function queueScenario(
 }
 
 /**
- * The scoring screen's bottom strip in a phone-sized window: the swap report in
+ * The scoring screen's bottom strip in the Mac's Chrome: the swap report in
  * yellow across the strip for eight seconds, the offline notice and Saving…
  * over a held write, a parked game's message and its choices, and a roster
  * conflict's notice in front of the sheet, with nothing else moving.
@@ -410,7 +364,7 @@ export default defineHarness({
   fixtures: ['coach-game'],
   exclusive: false,
   surfaces: {
-    // The scoring screen draws in 3D: a browser with a GPU.
+    // The scoring screen draws in 3D: the Mac's Chrome, with its GPU.
     'web-chromium': {
       devices: [],
       browser: { role: 'browser', needs: ['gpu'] }
@@ -431,18 +385,10 @@ export default defineHarness({
       const s = await open(ctx, world)
       try {
         await peerBall(ctx, world, s)
-        const before = await restingGeometry(s)
-        await slowMotion(s.page)
-        await sampleStep(
-          ctx,
-          s.page,
-          'the swap report comes',
-          async () => {
-            await menuSwap(s)
-            await notice(s, RESET_AND_SWAP_REPORT)
-          },
-          { only: BAR }
-        )
+        const before = await geometry(s)
+        await menuSwap(s)
+        await notice(s, RESET_AND_SWAP_REPORT)
+        const shown = Date.now()
         // The strip eases in: measure it once it has come to rest.
         await settled(s, RESET_AND_SWAP_REPORT)
         expect(await geometry(s)).deep.equals(before)
@@ -467,69 +413,16 @@ export default defineHarness({
           'none'
         ])
         expect(
-          await s.page.$$eval(
-            '[aria-label="' + RESET_AND_SWAP_REPORT + '"]',
-            nodes => nodes.length
-          )
-        ).equals(1)
+          await s.page.$$('[aria-label="' + RESET_AND_SWAP_REPORT + '"]')
+        ).length(1)
         await snapshot(ctx, s, 'swap-notice-after')
         await expectSwapped(ctx, world)
+        await s.page.waitForSelector(strip, { hidden: true, timeout: 10500 })
+        expect(Date.now() - shown).within(7000, 10000)
+        await pause(250)
+        expect(await geometry(s)).deep.equals(before)
       } finally {
         await s.close()
-      }
-      // Its way out on a game of its own: the bar stands for eight seconds,
-      // which reading it at rest over the network can use up.
-      const leaving = await scoringSwapFixture(ctx)
-      const last = await open(ctx, leaving)
-      try {
-        await peerBall(ctx, leaving, last)
-        const before = await restingGeometry(last)
-        await slowMotion(last.page)
-        await menuSwap(last)
-        await notice(last, RESET_AND_SWAP_REPORT)
-        const shown = Date.now()
-        await sampleStep(
-          ctx,
-          last.page,
-          'the swap report goes',
-          async () => {
-            // The bar's test id goes as it starts out; its words, with it.
-            await last.page.waitForFunction(
-              (words: string) =>
-                document.querySelector('[aria-label="' + words + '"]') == null,
-              { timeout: 11500 },
-              RESET_AND_SWAP_REPORT
-            )
-            // Its eight seconds, and the slowed way out.
-            expect(Date.now() - shown).within(7000, 11000)
-          },
-          {
-            // A bar on its way out gives up its test id at once: the bar as
-            // it is drawn is followed by its words.
-            only: BAR,
-            ignore: ['scoringNotice']
-          }
-        )
-        await pause(250)
-        expect(await geometry(last)).deep.equals(before)
-      } finally {
-        await last.close()
-      }
-      // Both ways again on film, on a game of its own.
-      const again = await scoringSwapFixture(ctx)
-      const seen = await open(ctx, again)
-      try {
-        await peerBall(ctx, again, seen)
-        await filmed(ctx, seen.m, 'notice-bar-motion.mp4', async () => {
-          await menuSwap(seen)
-          await notice(seen, RESET_AND_SWAP_REPORT)
-          await seen.page.waitForSelector(strip, {
-            hidden: true,
-            timeout: 10500
-          })
-        })
-      } finally {
-        await seen.close()
       }
     },
     'held-game': async ctx => {
@@ -542,11 +435,9 @@ export default defineHarness({
       const world = await scoringSwapFixture(ctx)
       const s = await open(ctx, world)
       try {
-        const coach = await open(ctx, world, 'coach', {
-          width: 1000,
-          height: 850
-        })
+        const coach = await open(ctx, world, 'coach')
         try {
+          await coach.resize({ width: 1000, height: 850 })
           const edit = async (): Promise<void> => {
             await tap(s, 'Open scoring menu')
             await tap(s, 'Set Team Rosters')
@@ -643,11 +534,16 @@ export default defineHarness({
             }
           }
           await tap(s, 'Cancel')
+          await step('cancel-closes-editor', async () => {
+            await s.page.waitForSelector('[data-testid="Roster editor top"]', {
+              hidden: true
+            })
+          })
           await step('cancel-clears-strip', async () => {
             await s.page.waitForSelector(strip, { hidden: true })
           })
-          // The editor stays open, on the other's order.
-          await step('cancel-shows-theirs', async () => {
+          await edit()
+          await step('reopened-shows-theirs', async () => {
             await s.page.waitForFunction(
               expected => {
                 const current = Array.from(

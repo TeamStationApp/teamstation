@@ -3,7 +3,6 @@ import { expect } from 'chai'
 import { retryWhileBusy } from '../../../core/busyRetry'
 import type { FixtureAccount, FixtureManifest } from '../../../core/fixtures'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import { nodePasswordKdf } from '../../../rigs/passwordKdfStub'
 
 /**
  * The umpire leaderboard's route on the stack's API, as an administrator and
@@ -30,9 +29,13 @@ async function sessionOf(
   account: FixtureAccount
 ): Promise<string> {
   const { TeamStationClient } = await import('../../../../src/common/api')
+  const { passwordBytes } =
+    await import('../../../../src/common/passwordProtocol')
+  const { nativeArgon } = await import('../../../../src/server/auth/passwords')
   const client = new TeamStationClient({
     baseUrl: `${ctx.stack.origin.replace(/\/+$/, '')}/api/v1`,
-    passwordKdf: nodePasswordKdf
+    passwordKdf: async (password: string, parameters: any) =>
+      await nativeArgon(passwordBytes(password), parameters)
   })
   const session = await retryWhileBusy(
     `signing ${account.role} in`,

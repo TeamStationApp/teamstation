@@ -12,7 +12,6 @@ import { editingState } from '../../../rigs/umpires/setups'
 import {
   checkedBoxes,
   contains,
-  evaluate,
   focus,
   tapCss,
   until
@@ -89,7 +88,7 @@ async function tapHolding(
 async function selectors(
   web: WebSession
 ): Promise<Array<{ x: number; y: number; width: number; height: number }>> {
-  return await evaluate(web, () =>
+  return await web.page.evaluate(() =>
     [...document.querySelectorAll('[data-testid^="umpire-select-drag-"]')].map(
       n => {
         const r = n.getBoundingClientRect()

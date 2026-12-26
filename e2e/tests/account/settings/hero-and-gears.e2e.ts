@@ -1,15 +1,11 @@
 /* eslint-disable @typescript-eslint/prefer-nullish-coalescing -- Code that runs in the page is serialized without the test transform's helpers, so it spells out `??` as a ternary. */
-import { AssertionError } from 'node:assert'
-
 import { expect } from 'chai'
 
 import { teamTint } from '../../../../src/app/components/teamTile'
-import { isWaitTimeout } from '../../../core/masonPage'
 import { defineHarness } from '../../../core/spec'
+import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   contains,
-  evaluate,
-  exists,
   fill,
   go,
   literal,
@@ -18,8 +14,7 @@ import {
   openSettings,
   rgbOf,
   sql,
-  tap,
-  waitForCss
+  tap
 } from './settingsScreens'
 
 /**
@@ -42,8 +37,8 @@ const WIDTHS = [
 /** Reads the team pickers' first result row, as `settingsCleanup3`'s `pickerCheck`. */
 async function expectPlainPicker(opened: Opened): Promise<void> {
   const { web } = opened
-  await waitForCss(web, '[data-testid^="team-result-"]')
-  const result = await evaluate(web, () => {
+  await web.page.waitForSelector('[data-testid^="team-result-"]')
+  const result = await web.page.evaluate(() => {
     const row = document.querySelector<HTMLElement>(
       '[data-testid^="team-result-"]'
     )
@@ -95,11 +90,8 @@ async function expectPlainPicker(opened: Opened): Promise<void> {
 /** The initials preview's glyphs fill most of their tile and stay inside it. */
 async function expectFilledInitials(opened: Opened): Promise<void> {
   const { web } = opened
-  await evaluate(web, async () => {
-    await document.fonts.ready
-    return true
-  })
-  const metrics = await evaluate(web, () => {
+  await web.page.evaluate(async () => await document.fonts.ready)
+  const metrics = await web.page.evaluate(() => {
     const preview = document.querySelector<HTMLElement>(
       '[aria-label^="Initials preview:"]'
     )
@@ -136,7 +128,7 @@ async function expectFilledInitials(opened: Opened): Promise<void> {
 
 /** The tints behind every `WW` tile on the page. */
 async function tileTints(opened: Opened): Promise<string[]> {
-  return await evaluate(opened.web, () =>
+  return await opened.web.page.evaluate(() =>
     [...document.querySelectorAll<HTMLElement>('*')]
       .filter(node => node.children.length === 0 && node.textContent === 'WW')
       .map(node =>
@@ -173,30 +165,6 @@ function rowTints(label: string): string[] | null {
 }
 
 /**
- * Whether the search result card `label` holds a `WW` tile on `tint`:
- * `rowTints`' read, compared in the page. Runs in the page, so it repeats
- * `rowTints`' body rather than calling it.
- */
-function rowHasTint(label: string, tint: string): boolean {
-  const target = document.querySelector<HTMLElement>(
-    `[aria-label=${JSON.stringify(label)}], [aria-label^=${JSON.stringify(label + ',')}]`
-  )
-  const row =
-    target === null
-      ? null
-      : target.closest<HTMLElement>('[data-testid="search-result-row"]')
-  if (row === null) return false
-  return [...row.querySelectorAll<HTMLElement>('*')]
-    .filter(node => node.children.length === 0 && node.textContent === 'WW')
-    .map(node =>
-      node.parentElement === null
-        ? ''
-        : getComputedStyle(node.parentElement).backgroundColor
-    )
-    .includes(tint)
-}
-
-/**
  * Waits until the search results hold `team`'s row with its `WW` tile on
  * `tint`, as the page draws it, and names what it saw if it never does.
  */
@@ -207,17 +175,17 @@ async function discoveryTile(
   timeout = 30000
 ): Promise<void> {
   const label = `Open ${team}`
+  const read = `(${rowTints.toString()})(${scriptLiteral(label)})`
   try {
-    await opened.web.web.waitFor(rowHasTint, { timeout }, label, tint)
-  } catch (error) {
-    const seen = await evaluate(opened.web, rowTints, label).catch(
-      () => 'unreadable'
+    await opened.web.page.waitForFunction(
+      `(() => { const tints = ${read}; return tints !== null && tints.includes(${scriptLiteral(tint)}) })()`,
+      { timeout }
     )
-    const message = `The discovery results never drew a search-result-row card holding "${label}" with a WW tile on ${tint} within ${timeout} ms (that card's WW tints, null for no card: ${JSON.stringify(seen)}): ${(error as Error).message}`
-    // The wait running out on a page that answered is a check that failed; any other error is the test breaking.
-    if (isWaitTimeout(error) && error.lastError === undefined)
-      throw new AssertionError({ message })
-    throw new Error(message)
+  } catch (error) {
+    const seen = await opened.web.page.evaluate(read).catch(() => 'unreadable')
+    throw new Error(
+      `The discovery results never drew a search-result-row card holding "${label}" with a WW tile on ${tint} within ${timeout} ms (that card's WW tints, null for no card: ${JSON.stringify(seen)}): ${(error as Error).message}`
+    )
   }
 }
 
@@ -272,9 +240,9 @@ export default defineHarness({
         for (const [width, height] of WIDTHS) {
           await web.resize({ width, height })
           await go(opened, web, `/groups/team/${ids.teamA}`, name)
-          await waitForCss(web, '[aria-label="Manage"]')
+          await web.page.waitForSelector('[aria-label="Manage"]')
           await contains(web, '1st Place')
-          const metrics = await evaluate(web, () => {
+          const metrics = await web.page.evaluate(() => {
             const box = (node: Element | null): DOMRect => {
               if (node == null) throw new Error('Missing hero part')
               return node.getBoundingClientRect()
@@ -378,19 +346,15 @@ export default defineHarness({
         ]
       ] as const) {
         await go(opened, web, path, text)
-        await waitForCss(web, `[aria-label="${gear}"]`)
-        const metrics = await evaluate(
-          web,
-          (css: string) => {
-            const box = document.querySelector(css)!.getBoundingClientRect()
-            return { width: box.width, height: box.height }
-          },
-          `[aria-label="${gear}"]`
-        )
+        await web.page.waitForSelector(`[aria-label="${gear}"]`)
+        const metrics = await web.page.$eval(`[aria-label="${gear}"]`, node => {
+          const box = node.getBoundingClientRect()
+          return { width: box.width, height: box.height }
+        })
         expect(metrics.width, `${gear} full touch target`).at.least(48)
         expect(metrics.height, `${gear} full touch target`).at.least(48)
-        expect(await exists(web, '[role="tab"][aria-label="Settings"]')).equals(
-          false
+        expect(await web.page.$('[role="tab"][aria-label="Settings"]')).equals(
+          null
         )
         await ctx.checkpoint(`${name}-gear`, {
           expect: [{ text: `.*${literal(text)}.*` }]
@@ -494,7 +458,7 @@ export default defineHarness({
       })
       // Choosing the team returns to the new game's draft at once.
       await tap(web, `Choose ${away}`)
-      await waitForCss(web, `[aria-label="${away}, Away"]`)
+      await web.page.waitForSelector(`[aria-label="${away}, Away"]`)
       await go(
         opened,
         web,
@@ -510,15 +474,12 @@ export default defineHarness({
       })
       // The current team is selected for assistive technology, with no radio.
       expect(
-        await evaluate(
-          web,
-          (css: string) =>
-            document.querySelector(css)!.getAttribute('aria-selected'),
-          `[data-testid="team-result-${ids.teamA}"]`
+        await web.page.$eval(`[data-testid="team-result-${ids.teamA}"]`, node =>
+          node.getAttribute('aria-selected')
         )
       ).equals('true')
       await tap(web, `Choose ${home}`)
-      await waitForCss(web, `[aria-label="${home}, Home"]`)
+      await web.page.waitForSelector(`[aria-label="${home}, Home"]`)
     },
     'initials-preview': async ctx => {
       const opened = await openSettings(ctx)
@@ -533,7 +494,7 @@ export default defineHarness({
         await fill(web, `${noun} name`, 'Winter Wolves')
         await tap(web, 'Continue')
         if (kind === 'division') {
-          const label = await evaluate(web, () =>
+          const label = await web.page.evaluate(() =>
             [...document.querySelectorAll<HTMLElement>('[role="radio"]')]
               .map(node => {
                 const named = node.getAttribute('aria-label')
@@ -548,7 +509,8 @@ export default defineHarness({
           expect(label, 'division preset exists').not.equals(undefined)
           await tap(web, label!, 'radio')
         } else if (
-          await exists(web, '[aria-label="Location not set, Add a city"]')
+          (await web.page.$('[aria-label="Location not set, Add a city"]')) !=
+          null
         ) {
           // Any city will do: the stand-in's own answer, Springfield.
           await tap(web, 'Location not set, Add a city')

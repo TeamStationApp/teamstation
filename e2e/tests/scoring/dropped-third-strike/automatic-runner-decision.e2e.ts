@@ -1,9 +1,7 @@
 import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import { recordScreen } from '../../../core/video'
 import { placeOffered } from '../../../rigs/fieldPointer'
-import { SAVED_PLAY } from '../../../rigs/scoring/gameWrites'
 import {
   choiceCopy,
   fillOf,
@@ -33,7 +31,7 @@ type Case = 'loaded-safe' | 'loaded-out' | 'empty-out'
  *   finished: the third out ends the half (Bottom 1st), or the next batter
  *   is up, with no run.
  *
- * The page sends one save for each step that scores and nothing else.
+ * The page writes nothing but saves.
  */
 async function droppedThird(
   ctx: HarnessContext,
@@ -42,8 +40,8 @@ async function droppedThird(
   const loaded = scenario.startsWith('loaded')
   await withFieldGame(
     ctx,
-    { size: { width: 390, height: 844 }, watchWrites: true },
-    async ({ scorer, page, m }) => {
+    { size: { width: 390, height: 844 } },
+    async ({ scorer, page, m, unexpected }) => {
       if (loaded) await overrideBases({ scorer, page }, LOADED)
       await scorer.click('Open scoring menu')
       await scorer.click('Overrides')
@@ -51,51 +49,36 @@ async function droppedThird(
       if (loaded) await scorer.click('Outs 2')
       await scorer.click('Apply Override')
       await scorer.click('More')
+      await scorer.click('Dropped Third Strike')
       const decision = loaded
         ? 'Home plate decision for Player 8'
         : 'Runner decision for Jordan K.'
-      const ask = async (): Promise<void> => {
-        await scorer.click('Dropped Third Strike')
-        await shown(page, labelled(decision), 30000)
-        await ctx.checkpoint(
-          'decision-asked-at-once',
-          {
-            readBack: async () => {
-              expect(await present(page, labelled(decision))).equals(true)
-              expect(await present(page, labelled('Time to edit play'))).equals(
-                false
-              )
-              expect(await present(page, labelled('Back'))).equals(false)
-              expect(
-                await page.$$eval(labelled('Safe'), nodes => nodes.length)
-              ).equals(1)
-              for (const label of ['Safe', 'Out']) {
-                const copy = await choiceCopy(page, label)
-                expect(copy.text).equals(label + (loaded ? '' : 'At First'))
-                // Automatic home-queue decisions deliberately have no
-                // subtitle; a runner-action destination uses At First.
-                if (!loaded) {
-                  expect(copy.subtitleSize).equals('10.5px')
-                  expect(copy.align).equals('center')
-                }
+      await shown(page, labelled(decision), 30000)
+      await ctx.checkpoint(
+        'decision-asked-at-once',
+        {
+          readBack: async () => {
+            expect(await present(page, labelled(decision))).equals(true)
+            expect(await present(page, labelled('Time to edit play'))).equals(
+              false
+            )
+            expect(await present(page, labelled('Back'))).equals(false)
+            expect(await page.$$(labelled('Safe'))).has.length(1)
+            for (const label of ['Safe', 'Out']) {
+              const copy = await choiceCopy(page, label)
+              expect(copy.text).equals(label + (loaded ? '' : 'At First'))
+              // Automatic home-queue decisions deliberately have no
+              // subtitle; a runner-action destination uses At First.
+              if (!loaded) {
+                expect(copy.subtitleSize).equals('10.5px')
+                expect(copy.align).equals('center')
               }
             }
-          },
-          m
-        )
-        await shot(ctx, m, `dropped-third-${scenario}`)
-      }
-      const out = async (): Promise<void> => {
-        await scorer.click('Out')
-        await placeOffered(scorer.field())
-        await scorer.click('Bottom Finish defensive play')
-      }
-      if (scenario === 'empty-out')
-        await recordScreen(m, ctx.runDir, 'runner-decision', async () => {
-          await ask()
-          await out()
-        })
-      else await ask()
+          }
+        },
+        m
+      )
+      await shot(ctx, m, `dropped-third-${scenario}`)
       if (scenario === 'loaded-safe') {
         await scorer.click('Safe')
         await shown(page, labelled('Time to edit play'), 30000)
@@ -117,7 +100,9 @@ async function droppedThird(
         await scorer.click('Bottom Finish at-bat')
         await shown(page, labelHolding('Batter Player 2'))
       } else {
-        if (loaded) await out()
+        await scorer.click('Out')
+        await placeOffered(scorer.field())
+        await scorer.click('Bottom Finish defensive play')
         await shown(
           page,
           scenario === 'loaded-out'
@@ -149,43 +134,7 @@ async function droppedThird(
                 )
               )
             ).equals(true)
-            const { game } = scorer
-            await game.settle({
-              // The override (with runners, one more before it), the strike,
-              // the call, and the play closing: by Finish at-bat after Safe,
-              // by itself after an out that empties the bases or is the third.
-              writes: [game.saves(loaded ? 5 : 4)],
-              changes: {
-                ...SAVED_PLAY,
-                'events.plays': after => {
-                  expect(after).length(1)
-                  expect(
-                    after[0].gumbo.runners.filter(
-                      (row: any) => row.movement.isOut === true
-                    )
-                  ).length(scenario === 'loaded-safe' ? 0 : 1)
-                },
-                'events.currentPlay': after => {
-                  expect(after.about).include({
-                    atBatIndex: 1,
-                    isTopInning: scenario !== 'loaded-out'
-                  })
-                  expect(after.count).include({
-                    balls: 0,
-                    strikes: 0,
-                    outs: { 'loaded-safe': 2, 'loaded-out': 0, 'empty-out': 1 }[
-                      scenario
-                    ]
-                  })
-                },
-                'game.awayScore': after => {
-                  expect(after).equals(scenario === 'loaded-safe' ? 1 : 0)
-                },
-                'game.homeScore': after => {
-                  expect(after).equals(0)
-                }
-              }
-            })
+            expect(unexpected).deep.equals([])
           }
         },
         m

@@ -17,7 +17,6 @@ import {
   pointAtStack,
   SERVER_LINK_SETTLE_MS
 } from '../app/pointAtStack'
-import { withReader } from '../readerSession'
 
 /**
  * The game plan's tests on any surface: the develop app on the iPhone or
@@ -276,7 +275,7 @@ export async function openCoachApp(
   const size = web.size ?? PHONE_WINDOW
   await clearSignInLimits(ctx)
   if (ctx.surface === 'web-chromium') {
-    const session = withReader(await ctx.browser(size, web.emulation))
+    const session = await ctx.browser(size, web.emulation)
     const { m } = session
     await m.openLink({ link: `${origin}/` })
     if (!(await signedOutUnlessAs(m, displayName))) await ctx.signIn(role, m)
@@ -543,7 +542,6 @@ export function defineCoachSpec(options: {
   minutes: number
   faults: string[]
   scenarios: HarnessSpec['scenarios']
-  scenarioOn?: HarnessSpec['scenarioOn']
 }): HarnessSpec {
   return defineHarness({
     ...options,

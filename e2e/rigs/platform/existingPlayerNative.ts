@@ -7,8 +7,6 @@ import type { FixtureAccount, FixtureManifest } from '../../core/fixtures'
 import { readJson } from '../../core/readback'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext } from '../../core/spec'
-import { navTab } from '../app/navTab'
-import { screenBox } from '../app-shell/screenBox'
 
 /**
  * The existing-player specs' navigation on the TeamStation app, as
@@ -45,8 +43,7 @@ export interface Label {
   h: number
 }
 
-export interface Node {
-  type?: string
+interface Node {
   text?: string
   accessibilityText?: string
   id?: string
@@ -54,7 +51,7 @@ export interface Node {
   children?: Node[]
 }
 
-export const flat = (node: Node): Node[] => [
+const flat = (node: Node): Node[] => [
   node,
   ...(node.children ?? []).flatMap(flat)
 ]
@@ -72,31 +69,15 @@ export function labelsOf(root: Node): Label[] {
     .filter(node => node.label !== '')
 }
 
-/**
- * The screen's size in points, as `screenBox` finds it: a list's content can
- * be far taller than the screen, and a tree can start at a root that has no
- * bounds.
- */
+/** The screen's size in points: the widest node's bounds. */
 export function screenOf(root: Node): { width: number; height: number } {
-  const { width, height } = screenBox(flat(root)) ?? { width: 0, height: 0 }
+  let width = 0
+  let height = 0
+  for (const node of flat(root)) {
+    width = Math.max(width, node.bounds?.width ?? 0)
+    height = Math.max(height, node.bounds?.height ?? 0)
+  }
   return { width, height }
-}
-
-/**
- * The phone's own screen, however tall a page scrolled on it is: the root's
- * bounds, or where the root is only a list of windows, as an Android tree's
- * is, those of its largest window. Undefined for a tree without bounds.
- */
-export function phoneScreen(root: Node): Node['bounds'] {
-  if (root.bounds != null && root.bounds.height > 0) return root.bounds
-  const area = ({ bounds }: Node): number =>
-    bounds == null ? 0 : bounds.width * bounds.height
-  return [...(root.children ?? [])].sort((a, b) => area(b) - area(a))[0]?.bounds
-}
-
-/** Every node on screen, from one read of the tree. */
-export async function nodesOn(m: any): Promise<Node[]> {
-  return flat((await m.hierarchy()) as Node)
 }
 
 export async function labels(m: any): Promise<Label[]> {
@@ -116,29 +97,8 @@ export async function tap(m: any, text: string): Promise<void> {
   await settle(m)
 }
 
-/**
- * Taps a page's own section tab. A team's header has a pill that reads Team
- * as the tab does, and by its text alone the pill, listed first, is tapped.
- */
-async function tapSection(m: any, name: string): Promise<void> {
-  const tab = flat((await m.hierarchy()) as Node).find(
-    node =>
-      (node.id ?? '').endsWith('pill-slot') &&
-      labelsOf(node).some(({ label }) => label === name)
-  )?.bounds
-  if (tab == null) {
-    await tap(m, name)
-    return
-  }
-  await m.tapOn({
-    point: `${Math.round(tab.x + tab.width / 2)},${Math.round(tab.y + tab.height / 2)}`,
-    retryTapIfNoChange: false
-  })
-  await settle(m)
-}
-
 /** The top of the floating tab bar, or Infinity where none is drawn. */
-export function tabBarTop(nodes: Node[]): number {
+function tabBarTop(nodes: Node[]): number {
   return Math.min(
     ...nodes
       .filter(
@@ -149,7 +109,7 @@ export function tabBarTop(nodes: Node[]): number {
 }
 
 /** The bounds of the first node whose text or label `pattern` matches. */
-export function boundsOf(
+function boundsOf(
   nodes: Node[],
   pattern: RegExp
 ): NonNullable<Node['bounds']> | undefined {
@@ -194,8 +154,7 @@ export async function tapAboveTabBar(m: any, text: string): Promise<void> {
 }
 
 /**
- * Puts a scrolled page at the same offset on every run, to a unit of the
- * phone's tree, which is near enough for an Android phone's golden:
+ * Puts a scrolled page at the same offset on every run, for its golden:
  * `scroll` and `scrollUntilVisible` stop wherever their fling ends (the
  * whole of Team Settings and Player Settings sat a few rows off their pins,
  * the cloud Android phone, 2026-12-03). The node reading `anchor` (a
@@ -205,8 +164,7 @@ export async function tapAboveTabBar(m: any, text: string): Promise<void> {
  * plus what the last one lost to the touch slop, slowly, so it hardly
  * flings, and the hierarchy is read again once the page is still: at most
  * three drags, until the anchor is within a unit of its place (a pixel on
- * Android, a point on iOS). A point is three pixels, too coarse for an
- * iPhone's golden: that takes `pinToPixel` (`pinnedPage.ts`).
+ * Android, a point on iOS).
  */
 export async function pinUnderHeader(
   m: any,
@@ -340,6 +298,29 @@ export async function keyboardAwayForChoice(
   if (ctx.surface === 'ios-app') await m.hideKeyboard()
 }
 
+/** What each tab's root page shows, for a surface that cannot read selection. */
+const TAB_ROOT = { home: 'Your Home', schedule: 'Upcoming' } as const
+
+/**
+ * Opens one of the bottom tabs and waits until it is open. On Android that
+ * is the tab reported selected. The iPhone in the cloud is driven through
+ * Appium, whose page source carries no `selected` state: the Home tab, open
+ * and drawn selected, matched no `{ id: 'tab-home', selected: true }`
+ * (run 2026-12-03 03:35). On iOS the tab is open when its root page shows:
+ * `Your Home` in Home's header, the Schedule's `Upcoming` pill.
+ */
+export async function navTab(
+  ctx: HarnessContext,
+  m: any,
+  id: keyof typeof TAB_ROOT
+): Promise<void> {
+  await m.tapOn({ id: `tab-${id}` })
+  if (ctx.surface === 'ios-app')
+    await m.assertVisible({ text: `^${TAB_ROOT[id]}$`, timeout: 15000 })
+  else
+    await m.assertVisible({ id: `tab-${id}`, selected: true, timeout: 15000 })
+}
+
 /** Out of scoring, or anywhere else, to the app's tabs. */
 export async function home(m: any, appId: string): Promise<void> {
   await m.launchApp({ appId, stopApp: true })
@@ -352,7 +333,7 @@ export async function openRosters(
   m: any,
   world: FixtureManifest
 ): Promise<void> {
-  await navTab(m, 'schedule', ctx.surface)
+  await navTab(ctx, m, 'schedule')
   await tap(m, gameRow(world))
   await tap(m, 'Score')
   await tap(m, 'Full game scoring')
@@ -370,12 +351,12 @@ export async function openFalcons(
   page: 'Manage' | 'Team'
 ): Promise<void> {
   await home(m, appId)
-  await navTab(m, 'home', ctx.surface)
+  await navTab(ctx, m, 'home')
   const falcons = teamName(world, 'falcons')
   if (!(await onScreen(m, new RegExp(falcons)))) await tap(m, 'More teams')
   await tap(m, falcons)
   await settle(m, 3000)
-  await tapSection(m, page)
+  await tap(m, page)
 }
 
 /** The Falcons' team settings, scrolled to Create Player. */
@@ -439,9 +420,8 @@ export async function caretSeen(
   const field = labelsOf(root)
     .filter(node => node.label === 'Search players')
     .sort((a, b) => a.w * a.h - b.w * b.h)[0]
-  // The phone's own screen: Add Player's list, taller than it, is in the tree.
-  const screen = screenBox(flat(root))
-  if (field == null || screen == null) return 0
+  if (field == null) return 0
+  const screen = screenOf(root)
   let most = 0
   for (let attempt = 0; attempt < 6 && most <= 30; attempt++) {
     const png = (await m.screenshot()) as Buffer

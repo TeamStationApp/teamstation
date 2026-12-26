@@ -1,7 +1,6 @@
 import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
-import type { Web } from '../../../core/webReads'
 import {
   originOf,
   readHeroCard,
@@ -17,10 +16,13 @@ import {
 } from '../../../rigs/app-shell/gameHeroLogic'
 
 /** The hero card once it holds `text`. */
-async function cardWith(web: Web, text: string): Promise<HeroCard> {
+async function cardWith(
+  page: Parameters<typeof readHeroCard>[0],
+  text: string
+): Promise<HeroCard> {
   const end = Date.now() + 20000
   for (;;) {
-    const card = await readHeroCard(web)
+    const card = await readHeroCard(page)
     if (card?.all.includes(text) === true) return card
     if (Date.now() > end) expect.fail(`No hero card with ${text}`)
     await new Promise(resolve => setTimeout(resolve, 200))
@@ -69,7 +71,7 @@ export default defineHarness({
             link: `${originOf(ctx)}/games/${ids.scheduledGame}`
           })
           await session.m.assertVisible({ text: date, timeout: 20000 })
-          const card = await cardWith(session, ids.homeTeamName)
+          const card = await cardWith(session.page, ids.homeTeamName)
           await ctx.checkpoint(`scheduled-${window.name}`, {
             expect: [
               { text: date },
@@ -117,7 +119,7 @@ export default defineHarness({
             text: ids.awayTeamName,
             timeout: 20000
           })
-          const card = await cardWith(session, ids.awayTeamName)
+          const card = await cardWith(session.page, ids.awayTeamName)
           await ctx.checkpoint(`final-${window.name}`, {
             expect: [{ text: ids.awayTeamName }, { text: '^14$' }],
             readBack: async () => {
@@ -132,7 +134,7 @@ export default defineHarness({
             css: `[data-testid="event-hero"] [role="link"][aria-label="${ids.homeTeamName}"]`
           })
           await waitForPath(
-            session,
+            session.page,
             path => path.includes('/teams/'),
             'the team page'
           )

@@ -3,6 +3,7 @@ import { expect } from 'chai'
 import { runnerTargets } from '../../../../src/app/scoring/runnerDrag'
 import { tapPoint } from '../../../rigs/tapPoint'
 import type { ScoringField } from './runnerField'
+import { plateOf } from './runnerObservations'
 
 /**
  * A runner dragged one base toward a base another runner holds pushes that
@@ -27,32 +28,6 @@ interface Stroke {
 }
 
 /**
- * Page script: from the next press on, where `position`'s nameplate is on
- * each frame, with the seconds since that press.
- */
-function samplerOf(position: string): string {
-  return `(() => {
-  const s = { done: false, taken: [] }
-  window.__plateSamples = s
-  addEventListener('pointerdown', () => {
-    const pressed = performance.now()
-    const take = () => {
-      if (s.done) return
-      const n = document.querySelector('[data-nameplate][data-position="${position}"]')
-      const r = n == null ? null : n.getBoundingClientRect()
-      s.taken.push({
-        t: (performance.now() - pressed) / 1000,
-        plate: r == null ? null : { x: r.x + r.width / 2, y: r.y + r.height / 2 }
-      })
-      requestAnimationFrame(take)
-    }
-    take()
-  }, { capture: true, once: true })
-  return true
-})()`
-}
-
-/**
  * One slow stroke through `points` with nothing else pressed, recorded from
  * `recordingStart` (Date.now() when the recording began): when it reached
  * each point, by the rule `dragPath` shares its duration by, and on the
@@ -72,25 +47,35 @@ export async function stroke(
       Math.hypot(at.x - points[index].x, at.y - points[index].y)
     )
   const total = legs.reduce((sum, leg) => sum + leg, 0)
-  // The page samples itself, on each frame: a browser reached over the wire
-  // answers no read until the stroke is done.
-  const watched = field.web && watch != null ? field.app.web!.page : undefined
-  if (watched != null) await watched.evaluate(samplerOf(watch!))
+  const samples: Stroke['samples'] = []
+  const running = { done: false }
+  const sampling = (async () => {
+    if (!field.web || watch == null) return
+    while (!running.done) {
+      samples.push({
+        t: (Date.now() - recordingStart) / 1000,
+        plate: await plateOf(field, watch)
+      })
+      await field.app.web!.page.evaluate(async () => {
+        await new Promise<void>(resolve =>
+          requestAnimationFrame(() => {
+            resolve()
+          })
+        )
+      })
+    }
+  })()
   const start = (Date.now() - recordingStart) / 1000
-  await field.m.dragPath({
-    points: points.map(point),
-    holdDuration,
-    duration
-  })
-  // Each sample's time is from the press the page saw, which is `start`.
-  const samples: Stroke['samples'] =
-    watched == null
-      ? []
-      : (
-          (await watched.evaluate(
-            '(() => { const s = window.__plateSamples; s.done = true; return s.taken })()'
-          )) as Stroke['samples']
-        ).map(({ t, plate }) => ({ t: start + t, plate }))
+  try {
+    await field.m.dragPath({
+      points: points.map(point),
+      holdDuration,
+      duration
+    })
+  } finally {
+    running.done = true
+    await sampling
+  }
   let along = 0
   const at = [start + holdDuration / 1000]
   for (const leg of legs) {

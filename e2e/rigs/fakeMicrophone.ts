@@ -10,11 +10,6 @@
  *
  *   await page.evaluateOnNewDocument(fakeMicrophone, wavBase64)
  *
- * or, on a Mason browser, which runs no script before a page, once the page
- * has loaded and before dictation starts, which is when the app looks for it:
- *
- *   await session.web.evaluate(fakeMicrophone, wavBase64)
- *
  * `window.__playClip()` plays that clip into the microphone opened last and
  * resolves when it has finished; `window.__playClip(otherBase64)` plays
  * another, so one page can say several sentences, on several microphones.

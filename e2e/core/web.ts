@@ -13,7 +13,6 @@ import {
 } from './browserCdp'
 import { browserClassOf } from './goldens'
 import { attachDevice, connectDaemon, type MaestroDevice } from './maestro'
-import { masonPage } from './masonPage'
 import type { WebSession } from './spec'
 
 /**
@@ -71,7 +70,6 @@ export async function openWebSession(
     return {
       m,
       page,
-      web: masonPage(m),
       deviceClass: browserClassOf(await browser.version(), size),
       resize: deviceMetricsResizer(page, emulation),
       close

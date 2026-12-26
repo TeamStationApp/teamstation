@@ -18,7 +18,7 @@ async function dragThrough(
   pointerKind: 'mouse' | 'touch'
 ): Promise<void> {
   const size = { width: 390, height: 844 }
-  await withField(ctx, { size }, async f => {
+  await withField(ctx, { size, touch: pointerKind === 'touch' }, async f => {
     await f.shown(labelled(`${kind} in Play`))
     const pointer = f.pointer(pointerKind)
     const trigger = await f.centre(`${kind} in Play`)

@@ -4,7 +4,6 @@
 //       [--stage s] [--accept-goldens <checkpoint>…] [--label l] [--build-ref r] [--run-dir d]
 //       [--artifacts d] [--keep-screens] [--stack-handle <file>] [--run-id id]
 //       [--exclude-devices <id>@<node>,…] [--allow-cloud] [--dev-space <bucket>/<region>]
-//       [--lease [<role>=]<lease id>:<device id>@<node>]…
 //       --app <kind>=<id>… [--secrets -]
 //   sweep [--category c] [--only <spec#scenario[@surface]>…] [--stacks K] [--names <pool name>… | --address-label l]
 //         [--max-devices ios-phone=1,android-phone=1] [--exclude-devices <id>@<node>,…] [--allow-cloud] [--fault f] [--accept-goldens <checkpoint>…]
@@ -52,15 +51,13 @@
 // daemon, its stack (one still coming up is stopped, and what its ledger
 // names taken down), then every lease on the Mason target still labelled
 // with its run id; its result.json is Blocked `stopped by <signal>` and it
-// exits 130 or 143. A second signal exits at once. A lease its caller holds
-// (`--lease`, callerLeases.mjs) is never among them.
+// exits 130 or 143. A second signal exits at once.
 //
 // `doctor` is the preflight: the target and whether it answers, the
 // committed settings, the client, the pinned binary and its drivers/, the
-// runner's daemon home, the tools (tools.mjs checkTools), one leased
-// generic Mason mesh browser drawn on, screenshotted and released (or
-// skipped when none is free), which testing secrets Mason has, and the
-// Mason shortfalls of this checkout's selected scenarios;
+// runner's daemon home, the tools (tools.mjs checkTools), a local `mason
+// daemon` browser opened and screenshotted, which testing secrets Mason
+// has, and the Mason shortfalls of this checkout's selected scenarios;
 // exit 0, or 2 when anything is Blocked or fails. `exec` runs one command
 // with what a run hands over (handover.mjs): a run directory, the named
 // testing secrets (or those on stdin), the handover file and environment;
@@ -74,11 +71,11 @@ import {
   realpathSync,
   writeFileSync
 } from 'node:fs'
-import { constants as osConstants, hostname } from 'node:os'
+import { constants as osConstants } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { parseLeases } from './callerLeases.mjs'
+import { openLocalBrowser } from './browsers.mjs'
 import { capabilitiesOf, DEVICE_CLASSES } from './capabilities.mjs'
 import {
   applyFlags,
@@ -137,21 +134,9 @@ import {
   execFile,
   versionRefusal
 } from './mason/remote.mjs'
-import {
-  excludedSet,
-  isFree,
-  isPhysical,
-  nodeOf,
-  releaseLeasesByHolder
-} from './mesh.mjs'
-import {
-  BROWSER_GAP,
-  browserDown,
-  browserGap,
-  browserPool
-} from './meshBrowsers.mjs'
+import { isFree, isPhysical, nodeOf, releaseLeasesByHolder } from './mesh.mjs'
 import { requirePushed } from './pushed.mjs'
-import { leaseHolder, newRunId, runOne } from './run.mjs'
+import { newRunId, runOne } from './run.mjs'
 import {
   Blocked,
   HarnessFault,
@@ -202,7 +187,7 @@ import { checkTools, toolPaths } from './tools.mjs'
 
 /** Flags that take every value up to the next flag, and those that may come more than once. */
 const LISTS = new Set(['--accept-goldens', '--only', '--names'])
-const REPEATED = new Set(['--app', '--lease'])
+const REPEATED = new Set(['--app'])
 const SWITCHES = new Set(['--dry-run', '--keep-screens', '--allow-cloud'])
 
 /** The positional words and the flags of a command line. */
@@ -249,19 +234,6 @@ export function parseApps(values = []) {
     apps[value.slice(0, at)] = value.slice(at + 1)
   }
   return apps
-}
-
-/**
- * The sweep's browser droplets, refused while every browser row leases its
- * browser from the Mason mesh: a droplet's runner is handed no Mason key, so
- * each row it ran would be Blocked. The droplet pass goes in module 16.
- */
-export function noBrowserDroplets(count) {
-  if (count > 0)
-    throw new Blocked(
-      "--browser-droplets: a browser row leases its browser from the Mason mesh, and a browser droplet's runner holds no Mason key; run the sweep without it"
-    )
-  return count
 }
 
 /** `--max-devices ios-phone=1,android-phone=1`: how many physical devices of each class a sweep holds at once. */
@@ -651,22 +623,8 @@ export const manifestNeeds = (row, checkout) => ({
       : dumpWorlds(checkout, row.scenario.fixtures ?? []).length
 })
 
-/** The page the doctor writes into the leased mesh browser's blank tab (a mesh browser opens web addresses only, never a `data:` URL): text it can be seen to have drawn. */
-export const DOCTOR_HTML =
-  '<!doctype html><title>teamstation-e2e doctor</title><body style="font:48px sans-serif;padding:64px"><h1>teamstation-e2e doctor</h1><p>A Mason mesh browser drew this page.</p></body>'
-
-/** How long the doctor's mesh browser lease lasts at most, so one it never releases ends by itself. */
-export const DOCTOR_LEASE_SECONDS = 300
-
-/**
- * The timers the doctor's browser pool renews its lease with: none. The
- * check takes seconds, so its lease is never renewed and ends
- * DOCTOR_LEASE_SECONDS after it was taken, whatever the doctor is doing.
- */
-export const DOCTOR_TIMERS = Object.freeze({
-  setInterval: () => undefined,
-  clearInterval: () => undefined
-})
+/** The page the doctor opens in the local browser: text it can be seen to have drawn. */
+export const DOCTOR_PAGE = `data:text/html,${encodeURIComponent('<!doctype html><title>teamstation-e2e doctor</title><body style="font:48px sans-serif;padding:64px"><h1>teamstation-e2e doctor</h1><p>The local mason daemon browser opened this page.</p></body>')}`
 
 /**
  * `doctor`: one line (or a few) per check, never a key. Answers 0, or 2
@@ -694,8 +652,7 @@ export async function doctor(flags, deps, say) {
       return undefined
     }
   }
-  const runId = (deps.newRunId ?? newRunId)()
-  const runDir = join(config.runsDir, `doctor-${runId}`)
+  const runDir = join(config.runsDir, `doctor-${(deps.newRunId ?? newRunId)()}`)
   mkdirSync(runDir, { recursive: true })
   say(`doctor: ${runDir}`)
 
@@ -716,8 +673,6 @@ export async function doctor(flags, deps, say) {
     say(`drivers: ${driversOf(mason.bin)}`)
   }
   // The target: where it is from, never its key, and whether its test devices answer, and its host accepts the installed mason.
-  // Whether the target's status answered: a target that did not is never connected, so the doctor rides out no outage there.
-  let status
   const target = await attempt('target', async () =>
     (deps.masonTarget ?? masonTarget)({ env })
   )
@@ -728,7 +683,7 @@ export async function doctor(flags, deps, say) {
     say(
       `build key: ${build == null ? `not set (${BUILD_KEY_ENV}): a device role that installs an app is Blocked` : build.source}`
     )
-    status = await attempt('target status', async () => {
+    await attempt('target status', async () => {
       const url = `${devicesUrl(target.origin)}/status`
       let reply
       try {
@@ -750,7 +705,6 @@ export async function doctor(flags, deps, say) {
         )
       if (!reply.ok) throw new Blocked(`GET ${url} answered ${reply.status}`)
       say(`status: GET ${url} answered ${reply.status}`)
-      return true
     })
   }
 
@@ -786,126 +740,52 @@ export async function doctor(flags, deps, say) {
   )
   for (const line of lines ?? []) say(`tool ${line}`)
 
-  // One generic Mason mesh browser, leased through the runner's pool as a row leases one (never a browser the
-  // settings' excludeDevices names), attached on about:blank, DOCTOR_HTML written into it (so the screenshot shows
-  // a page the browser drew, not a blank frame), screenshotted and released. A mesh with no generic browser it may
-  // lease is a block; one whose every such browser is held is a skip.
-  // Nothing starts on this machine: the run directory's Mason homes serve the in-process client alone.
-  if (
-    client != null &&
-    mason != null &&
-    target != null &&
-    status === true &&
-    home != null
-  ) {
-    await attempt('mesh browser', async () => {
-      const local = await (deps.readyLocalDaemon ?? readyLocalDaemon)({
-        env,
-        scratch: runDir,
-        stateDir: config.stateDir,
-        say
-      })
-      let connected
-      // The check's own error, which a failed close after it is named under, never replaces.
-      let failure
-      const closing = async close => {
-        try {
-          await close()
-        } catch (error) {
-          if (failure == null || typeof failure !== 'object') throw error
-          failure.lines = [
-            ...(failure.lines ?? []),
-            `and then: ${error instanceof Error ? error.message : String(error)}`
-          ]
-        }
-      }
-      try {
-        connected = await (deps.connectTarget ?? connectTarget)({
-          Mason: client.Mason,
-          target,
-          home: local.home,
-          say,
-          sleep: deps.sleep ?? hubSleep,
-          ride: false
+  // A local mason daemon browser: attached on about:blank, navigated to DOCTOR_PAGE (so the screenshot shows
+  // a page the browser drew, not a blank frame), screenshotted, shut down. The browser is the daemon's own
+  // Chromium, as a harness web attach asks, or TS_E2E_H264_CHROME's, as an H.264 one does.
+  if (client != null && mason != null && home != null) {
+    const chrome =
+      env.TS_E2E_H264_CHROME != null && env.TS_E2E_H264_CHROME !== ''
+        ? env.TS_E2E_H264_CHROME
+        : 'chromium'
+    await attempt(
+      `local browser (${chrome === 'chromium' ? "the daemon's chromium" : `TS_E2E_H264_CHROME ${chrome}`})`,
+      async () => {
+        const local = await (deps.readyLocalDaemon ?? readyLocalDaemon)({
+          env,
+          scratch: runDir,
+          stateDir: config.stateDir,
+          say
         })
-        const excluded = excludedSet(config.excludeDevices)
-        // A mesh with no generic browser the doctor may lease, or only ones listed not ready or not available, can never serve the check: that blocks, it is no skip.
-        const listed = await connected.devices()
-        const gap =
-          browserGap(listed, { needs: [] }, { excluded }) ??
-          browserDown(listed, { needs: [] }, { excluded })
-        if (gap != null) throw new Blocked(gap)
-        const pool = (deps.browserPool ?? browserPool)(
-          connected,
-          { needs: [] },
-          {
-            ttlSec: DOCTOR_LEASE_SECONDS,
-            holder: leaseHolder({
-              runId,
-              label: 'doctor',
-              host: deps.hostname ?? hostname()
-            }),
-            waitMinutes: 0,
-            excluded,
-            timers: DOCTOR_TIMERS,
-            say
-          }
-        )
-        let browser
+        const opened = await (deps.openLocalBrowser ?? openLocalBrowser)({
+          Mason: client.Mason,
+          name: `e2e-doctor-${process.pid}`,
+          home: local.home,
+          profiles: join(runDir, 'browser-profiles'),
+          logDir: runDir,
+          say
+        })
         try {
-          browser = await pool.open()
-        } catch (error) {
-          if (
-            error instanceof Blocked &&
-            error.message.startsWith(BROWSER_GAP)
-          ) {
-            say(
-              `mesh browser: skipped: no free Mason browser (${error.message})`
-            )
-            return
-          }
-          throw error
-        }
-        let page
-        try {
-          page = await connected.attach({
-            device: browser.id,
+          const page = await opened.client.attach({
+            device: 'doctor',
             platform: 'web',
             url: 'about:blank',
             appId: 'about:blank',
-            extra: { windowSize: '1280x800' }
+            extra: { browser: chrome, headed: false, windowSize: '1280x800' }
           })
-          const drawn = await page.evalBrowserScript({
-            script: `document.open(); document.write(${JSON.stringify(DOCTOR_HTML)}); document.close(); return document.title`
-          })
-          if (drawn?.data !== 'teamstation-e2e doctor')
-            throw new Blocked(
-              `the doctor's page did not draw on ${browser.id}: its title reads ${JSON.stringify(drawn?.data ?? null)}`
-            )
+          await page.openLink({ link: DOCTOR_PAGE })
           const png = await page.screenshot()
           const file = join(runDir, 'doctor-browser.png')
           writeFileSync(file, png)
           say(
-            `mesh browser: drew the doctor's page on ${browser.id} (${browser.version}); screenshot ${file} (${png.length} bytes)`
+            `local browser: opened the doctor's page on ${opened.browser.daemon} (${chrome}); screenshot ${file} (${png.length} bytes)`
           )
-        } catch (error) {
-          failure ??= error
-          throw error
+          await page.detach?.().catch(() => undefined)
         } finally {
-          await page?.detach?.().catch(() => undefined)
-          await closing(async () => await pool.close())
-        }
-      } catch (error) {
-        failure ??= error
-        throw error
-      } finally {
-        try {
-          await closing(async () => await connected?.close())
-        } finally {
-          local.release?.()
+          await opened.close()
         }
       }
-    })
+    )
   }
 
   // The testing secrets Mason has: names only.
@@ -1129,13 +1009,11 @@ export async function execCommand(flags, command, deps, say) {
  * stopped and runs its releases (the run's leases by the ids it recorded,
  * its browser daemon, its stack, which a stack still coming up is from
  * before up starts: stopped, and taken down; run.mjs) for up to `graceMs`,
- * and a stack teardown under way (held.teardowns), or an attach to a
- * caller's device still unanswered (callerLeases.mjs), for up to
+ * and a stack teardown under way (held.teardowns) for up to
  * `teardownGraceMs` more, then asks the Mason target to release every lease whose label starts with `e2e-run <run id> `
  * under the principal the run's grants answered (mesh.mjs
  * releaseLeasesByHolder): a lease granted while its call was in flight,
- * whose id the run never recorded; never one the run's caller holds
- * (`run --lease`). It then has the run make its
+ * whose id the run never recorded. It then has the run make its
  * result.json Blocked `stopped by <signal>`, keeping its outcomes (Mason
  * shortfalls, accepted goldens, cloud usage), and exits 130 (SIGINT) or 143
  * (SIGTERM); a run that had written its own report before the signal keeps
@@ -1177,20 +1055,11 @@ export function stopOnSignals({
     )
     await Promise.race([runLetGo, sleep(graceMs)])
     // A stack teardown under way is let finish (its own calls have deadlines): cut short, it leaves the machine, Space and pool name held.
-    // An unanswered attach to a caller's device has its own, shorter limit, and is named as what it is.
     if (held.teardowns?.size > 0) {
-      const stackUnderWay = () =>
-        [...held.teardowns.values()].includes(undefined)
-      if (stackUnderWay())
-        say(
-          `a stack teardown is under way: waiting for it, up to ${teardownGraceMs / 60_000} min more (a second signal exits now)`
-        )
-      for (const what of held.teardowns.values())
-        if (what != null) say(`${what} (a second signal exits now)`)
-      if (
-        !(await held.teardownsDone({ sleep, limitMs: teardownGraceMs })) &&
-        stackUnderWay()
+      say(
+        `a stack teardown is under way: waiting for it, up to ${teardownGraceMs / 60_000} min more (a second signal exits now)`
       )
+      if (!(await held.teardownsDone({ sleep, limitMs: teardownGraceMs })))
         say(
           `the stack teardown did not end within ${teardownGraceMs / 60_000} min: the reaper takes down what its ledger names`
         )
@@ -1205,8 +1074,6 @@ export function stopOnSignals({
           target: run.target,
           prefix: `e2e-run ${run.runId} `,
           principal: held.principal,
-          // The leases the run's caller holds, whatever their label.
-          ...(run.callerLeases?.size > 0 ? { keep: run.callerLeases } : {}),
           fetchFn
         })
         for (const { device, label } of released)
@@ -1448,8 +1315,7 @@ export async function main(argv, deps = {}) {
           '--allow-cloud',
           '--dev-space',
           '--address-label',
-          '--seat-command',
-          '--lease'
+          '--seat-command'
         ],
         'run'
       )
@@ -1530,11 +1396,7 @@ export async function main(argv, deps = {}) {
               : { addressLabel: flags['--address-label'] }),
             ...(flags['--seat-command'] == null
               ? {}
-              : { seatCommand: flags['--seat-command'] }),
-            // The devices the caller holds a lease on, by role.
-            ...(flags['--lease'] == null
-              ? {}
-              : { leases: parseLeases(flags['--lease']) })
+              : { seatCommand: flags['--seat-command'] })
           },
           runDepsOf(deps, { print, held, onRun })
         ))
@@ -1615,11 +1477,13 @@ export async function main(argv, deps = {}) {
             : {
                 excludeDevices: parseExcludeDevices(flags['--exclude-devices'])
               }),
-          // At most thirty-two pool names exist. Browser droplets are refused: their runner holds no Mason key, and a browser row leases its browser from the mesh.
-          browserDroplets: noBrowserDroplets(
-            count('--browser-droplets', sweepDefaults.browserDroplets, 0)
+          // At most thirty-two pool names exist; a sweep's browser droplets reach its stacks, never one of their own.
+          browserDroplets: count(
+            '--browser-droplets',
+            sweepDefaults.browserDroplets,
+            0
           ),
-          // The browser rows the sweep runs at once, in place of the settings' browserSlots for this sweep.
+          // This Mac's browser scenarios at once, in place of the settings' browserSlots for this sweep.
           ...(flags['--browser-slots'] == null
             ? {}
             : { browserSlots: count('--browser-slots', undefined, 0) }),

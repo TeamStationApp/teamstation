@@ -1,4 +1,3 @@
-import { keyboardShowing } from '../../../core/keyboard'
 import { defineHarness } from '../../../core/spec'
 import {
   center,
@@ -8,7 +7,6 @@ import {
   tapInSheet,
   withPhoneScorer
 } from '../../../rigs/scoring/phoneWebScorer'
-import { backFromRosters } from '../../../rigs/scoring/rosterFooter'
 
 /** Taps the text field labelled `label`. */
 async function field(s: PhoneScorer, label: string): Promise<void> {
@@ -19,21 +17,10 @@ async function field(s: PhoneScorer, label: string): Promise<void> {
   await s.touch(center(node.bounds))
 }
 
-/** Waits for Safari's keyboard to be up, or away. */
-async function keyboard(s: PhoneScorer, up: boolean): Promise<void> {
-  for (let read = 0; read < 10; read++) {
-    if ((await keyboardShowing(s.m)) === up) return
-    await new Promise(resolve => setTimeout(resolve, 300))
-  }
-  throw new Error(`The keyboard never ${up ? 'came up' : 'went away'}`)
-}
-
 /**
  * Setting players up from the scoring screen in Safari on an iPhone: the
  * player form focuses its first field, keeps the hands and positions chosen,
- * saves and resets for another, typing upright never asks for the phone to be
- * turned while turning it sideways does and puts the keyboard away with the
- * text kept, the new player is offered to the lineup
+ * saves and resets for another, the new player is offered to the lineup
  * until the roster is cancelled, placeholder players are cancelled, added
  * one and then three at a time from the count wheel, the rosters save and
  * undo, and the sheet opens full screen in landscape.
@@ -58,7 +45,7 @@ export default defineHarness({
   services: [],
   apps: [],
   secrets: [],
-  costUsd: 0.05,
+  costUsd: 0,
   minutes: 8,
   guards: [],
   faults: [],
@@ -104,35 +91,7 @@ export default defineHarness({
         await s.tap('Save and Create Another Player')
         await s.visible('^First Name$')
         await s.shot('player-form-reset')
-        // Upright, the keyboard leaves the page wider than tall: still no
-        // request to turn the phone.
-        await field(s, 'First Name')
-        for (const key of 'Mookie') {
-          await m.inputText(key)
-          await new Promise(resolve => setTimeout(resolve, 150))
-        }
-        await keyboard(s, true)
-        await s.shot('typed-upright')
-        await s.absent('^Rotate to portrait')
-        // Turned with the keyboard up, it goes away so the words can be read.
-        await s.orient('landscape')
-        await s.visible('^Rotate to portrait')
-        await keyboard(s, false)
-        await s.shot('typed-landscape')
-        await s.orient('portrait')
-        await s.absent('^Rotate to portrait')
-        await s.shot('typed-upright-again')
-        // Safari's tree gives no field's value: judged on the screen.
-        await ctx.checkpoint(
-          'typed-name-kept',
-          {
-            expect: [{ text: '^First Name$' }],
-            compare: 'ai',
-            prompt:
-              'In the Create Player sheet, the First Name field reads Mookie, and the Last Name and Jersey Number fields are empty.'
-          },
-          s.m
-        )
+        await m.hideKeyboard()
         await s.tap('Cancel')
         // Players join the lineup from the Lineup tab.
         await s.tap('Lineup')
@@ -142,9 +101,7 @@ export default defineHarness({
         })
         await s.visible('^Add Alex S(afari)? to Lineup$')
         await s.shot('added-player-roster')
-        // Cancel drops the added player from the draft and stays; Back closes.
         await s.tap('Cancel')
-        await backFromRosters(s.m)
         await s.tap('Open scoring menu')
         await s.tap('Set Team Rosters')
         await s.tap('Lineup')
@@ -152,7 +109,7 @@ export default defineHarness({
         // cancelling the roster sheet keeps him (as it keeps a cancelled
         // batch's placeholders; Paul to confirm, 2026-11-30).
         await s.visible('^Add Alex S(afari)? to Lineup$')
-        await backFromRosters(s.m)
+        await s.tap('Cancel')
         // Placeholders come from the Roster's Create Player form; their
         // count sheet's Create closes the form, its Cancel may leave it open.
         // A tab tap that lands as the sheet slides in leaves it where it
@@ -178,11 +135,7 @@ export default defineHarness({
           await tapInSheet(s, 'Create Placeholder Player')
           await s.visible('^Number of placeholder players$')
         }
-        // The form still sliding down is no form to cancel: that Cancel is
-        // the roster's, which drops what was added.
         const closeForm = async (): Promise<void> => {
-          await s.absent('^Number of placeholder players$')
-          await m.waitForAnimationToEnd()
           if ((await s.nodes()).some(n => n.text === 'First Name'))
             await s.tap('Cancel')
         }
@@ -241,7 +194,9 @@ export default defineHarness({
         await s.tap('Open scoring menu')
         await s.tap('Set Team Rosters')
         await rotateNotice(s, 'full-screen-landscape')
-        await backFromRosters(s.m)
+        // Save Rosters waits, disabled, for a change: Cancel shows the sheet.
+        await s.visible('^Cancel$')
+        await s.touch(center(await s.find(/^Cancel$/)))
         s.log(
           'PASS full-screen roster, focused player form, preferences, repeated entry and Cancel'
         )

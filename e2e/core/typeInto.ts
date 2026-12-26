@@ -1,6 +1,4 @@
 import { onCloudAndroid, onCloudPhone } from './cloudPhone'
-import { keyboardShowing } from './keyboard'
-import { noteShortfall } from './shortfalls'
 
 /**
  * Typing on a phone. WebDriverAgent drops or swaps a key when a field redraws
@@ -14,7 +12,7 @@ const wait = async (ms: number): Promise<void> => {
 }
 
 /** The driver's raw hierarchy, as text, or nothing when this device has none. */
-export async function hierarchyText(device: any): Promise<string | undefined> {
+async function hierarchyText(device: any): Promise<string | undefined> {
   if (typeof device.hierarchyRaw !== 'function') return undefined
   try {
     const raw = await device.hierarchyRaw()
@@ -132,12 +130,7 @@ export async function readTextFields(
   device: any
 ): Promise<Map<string, string> | undefined> {
   const raw = await hierarchyText(device)
-  return raw == null ? undefined : textFieldsIn(raw)
-}
-
-/** What every named XCUITest text field in `raw` holds, as `readTextFields` reads it. */
-function textFieldsIn(raw: string): Map<string, string> | undefined {
-  if (raw.trimStart().startsWith('{')) return undefined
+  if (raw == null || raw.trimStart().startsWith('{')) return undefined
   const held = new Map<string, string>()
   for (const [element] of raw.matchAll(/<[^>]*>/g)) {
     if (!TEXT_FIELD.test(element)) continue
@@ -172,94 +165,9 @@ async function readFieldRef(
   if (raw == null || raw.trim() === '') return undefined
   return (
     valueFromHierarchy(raw, field.id) ??
-    labelFieldValue(raw, field.name) ??
+    valueFromHierarchy(raw, field.name) ??
     emptySecureField(raw, field.id) ??
     emptySecureField(raw, field.name)
-  )
-}
-
-/**
- * The value of the XCUITest text field named `name` in `raw` that typing
- * presses (`pickField`: the last on screen, else the last), where it is
- * listed with one; `''` where a non-secure field lists none (Safari's empty
- * field), nothing where no such field is listed or a secure one lists none,
- * never another field's value. The static label drawn above the field shares its name
- * (Safari names both by it) and is passed over, so the label's own text is
- * never read as the field's; so is a field an earlier screen Safari keeps
- * in the tree. A JSON tree is read as `valueFromHierarchy` reads it.
- */
-function labelFieldValue(raw: string, name: string): string | undefined {
-  if (raw.trimStart().startsWith('{')) return valueFromHierarchy(raw, name)
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const fields = [
-    ...raw.matchAll(new RegExp(`<[^>]*\\bname="${escaped}"[^>]*>`, 'g'))
-  ]
-    .map(([element]) => element)
-    .filter(element => TEXT_FIELD.test(element))
-    .map(element => ({ element, bounds: xmlBounds(element) }))
-  const screen = xmlBounds(/<XCUIElementTypeApplication\b[^>]*>/.exec(raw)?.[0])
-  // A tree that lists no frames: the last such field.
-  const field = (pickField(screen, fields, () => true) ?? fields.at(-1))
-    ?.element
-  if (field == null) return undefined
-  const value = /\bvalue="([^"]*)"/.exec(field)?.[1]
-  if (value != null) return decode(value)
-  // Safari lists an empty field without a value; a secure one is left to
-  // `emptySecureField` and the keyboard checks that read it.
-  return /^<XCUIElementTypeSecureTextField\b/.test(field) ? undefined : ''
-}
-
-/** The frame an XCUITest element lists, or nothing where it lists none. */
-function xmlBounds(element: string | undefined): Bounds | undefined {
-  if (element == null) return undefined
-  const read = (key: string): number | undefined => {
-    const found = new RegExp(`\\b${key}="(-?[\\d.]+)"`).exec(element)?.[1]
-    return found == null ? undefined : Number(found)
-  }
-  const [x, y, width, height] = ['x', 'y', 'width', 'height'].map(read)
-  if (x == null || y == null || width == null || height == null)
-    return undefined
-  return { x, y, width, height }
-}
-
-/**
- * The node `isField` picks that typing presses, among `nodes` that have a
- * size: the last whose centre lies on `screen`, else the last. Two fields
- * can share a label (an earlier screen's field that Safari keeps in the
- * tree comes first), and the one showing is the later one; tapping,
- * dragging clear of the keyboard and reading back all take this node, so
- * none of them presses one field and reads the other.
- */
-export function pickField<T extends { bounds?: Bounds; type?: string }>(
-  screen: Bounds | undefined,
-  nodes: T[],
-  isField: (node: T) => boolean
-): T | undefined {
-  const sized = nodes.filter(
-    node =>
-      isField(node) &&
-      node.type !== 'Keyboard' &&
-      node.bounds != null &&
-      node.bounds.width > 0 &&
-      node.bounds.height > 0
-  )
-  const showing = sized.filter(node => centreOn(screen, node.bounds))
-  return showing.at(-1) ?? sized.at(-1)
-}
-
-/** Whether the centre of `box` lies on `screen` (yes where either is unknown). */
-function centreOn(
-  screen: Bounds | undefined,
-  box: Bounds | undefined
-): boolean {
-  if (screen == null || box == null) return true
-  const x = box.x + box.width / 2
-  const y = box.y + box.height / 2
-  return (
-    x >= screen.x &&
-    x < screen.x + screen.width &&
-    y >= screen.y &&
-    y < screen.y + screen.height
   )
 }
 
@@ -277,115 +185,6 @@ function emptySecureField(raw: string, name: string): string | undefined {
 function holds(actual: string, expected: string): boolean {
   if (actual === expected) return true
   return actual.length === expected.length && /^[•●*]+$/u.test(actual)
-}
-
-/**
- * `holds`, and a secure field's bullets one per character it holds: iOS
- * composes `e` and a combining accent into one `é` as they are typed, so a
- * decomposed password shows a bullet for each code point of its NFC form.
- */
-export function fieldHolds(actual: string, expected: string): boolean {
-  if (holds(actual, expected)) return true
-  if (!/^[•●*]+$/u.test(actual)) return false
-  const bullets = codePoints(actual)
-  return (
-    bullets === codePoints(expected) ||
-    bullets === codePoints(expected.normalize('NFC'))
-  )
-}
-
-/** How many code points `text` has: a secure field's bullets count them. */
-function codePoints(text: string): number {
-  return Array.from(text).length
-}
-
-/** How a device types: in a browser, and on a simulator or emulator. */
-interface DeviceKind {
-  web: boolean
-  simulator: boolean
-}
-
-/** What `platformInfo` says of the device; a device that cannot say is neither. */
-async function deviceKind(device: any): Promise<DeviceKind> {
-  if (typeof device.platformInfo !== 'function')
-    return { web: false, simulator: false }
-  try {
-    const info = await device.platformInfo()
-    return {
-      web: String(info?.platform ?? '').toLowerCase() === 'web',
-      simulator: info?.isSimulator === true
-    }
-  } catch {
-    return { web: false, simulator: false }
-  }
-}
-
-/**
- * Whether the keyboard may be up on the device, as the keyboard check asks
- * it: only a `false` from a real device is no. A simulator's or emulator's
- * connected hardware keyboard hides the software one while the field holds
- * focus and takes keys, so its `false` cannot tell.
- */
-async function keyboardMayBeUp(
-  device: any,
-  kind: DeviceKind
-): Promise<boolean> {
-  if (kind.simulator) return true
-  return (await keyboardShowing(device)) !== false
-}
-
-/**
- * What `field` holds on the device path, read as `readFieldRef` reads it,
- * except a secure field listed without a value (XCUITest lists a field
- * Safari or the app typed a password into that way too): with the keyboard
- * up, it cannot tell, so nothing, unless another field's value changed from
- * `others` (what every field held before the typing), which fails naming
- * that field; with no keyboard, `''`, a password that went nowhere. On a
- * simulator, whose hardware keyboard hides the software one, the keyboard
- * counts as up only where the tree shows it on screen or shows the field
- * focused: there the app lists a secure field holding text with bullets, so
- * a value-less one with neither is most likely empty, and is typed again.
- */
-async function readFieldRead(
-  device: any,
-  field: FieldRef,
-  others: Map<string, string> | undefined,
-  kind: DeviceKind
-): Promise<string | undefined> {
-  const raw = await hierarchyText(device)
-  if (raw == null || raw.trim() === '') return undefined
-  const value =
-    valueFromHierarchy(raw, field.id) ?? labelFieldValue(raw, field.name)
-  if (value != null) return value
-  if (
-    (emptySecureField(raw, field.id) ?? emptySecureField(raw, field.name)) ==
-    null
-  )
-    return undefined
-  const typedInto = kind.simulator
-    ? (await focusedIn(device, field)) ||
-      (await keyboardShowing(device)) === true
-    : await keyboardMayBeUp(device, kind)
-  if (!typedInto) return ''
-  for (const [name, held] of textFieldsIn(raw) ?? []) {
-    if (name === field.id || name === field.name) continue
-    const was = others?.get(name)
-    if (was != null && was !== held)
-      throw neverTookText(field.name, `the keys went into ${name}`)
-  }
-  return undefined
-}
-
-/** Whether the device's tree shows `field`, by its id or label, focused. */
-async function focusedIn(device: any, field: FieldRef): Promise<boolean> {
-  return ((await treeOf(device)) ?? []).some(
-    node =>
-      node.focused === true &&
-      (node.id === field.id ||
-        node.id === field.name ||
-        node.accessibilityText === field.name ||
-        node.text === field.name)
-  )
 }
 
 /**
@@ -413,10 +212,6 @@ interface SlowTyping {
   readBack?: () => Promise<string | undefined>
   /** For the first key to show. */
   readBackMs?: number
-  /** Between keys; 150 ms unless given. */
-  pauseMs?: number
-  /** Whether what the field reads back holds what was typed; `holds` unless given. */
-  same?: (actual: string, expected: string) => boolean
 }
 
 /** The failure of a field that would not take what was typed into it. Never names the text. */
@@ -451,20 +246,6 @@ async function within<T>(
 }
 
 /**
- * The keys `text` is typed as, one a grapheme: a decomposed accent (e and
- * U+0301) is one key, as a keyboard sends it. Sent apart, the iOS driver
- * typed the lone combining mark as nothing the app took ("Wrong e-mail or
- * password" for 'Accent parity 9 e\u0301', iPhone 15, 2026-12-10). ASCII
- * text gives a key a character, as before.
- */
-export function keysOf(text: string): string[] {
-  return Array.from(
-    new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text),
-    part => part.segment
-  )
-}
-
-/**
  * Types `text` one key at a time, and gives the field up once `slow` runs
  * out. Where the field can be read, the first key is read back before the
  * next is typed: a field that neither shows it nor grows holds no focus,
@@ -479,18 +260,17 @@ async function typeSlowly(
   slow: SlowTyping
 ): Promise<void> {
   const until = Date.now() + slow.ms
-  const keys = keysOf(text)
   let typed = 0
   const late = (): Error =>
     neverTookText(
       name,
-      `typing it one key at a time ran past ${slow.ms / 1000} s, ${typed} of ${keys.length} keys in`
+      `typing it one key at a time ran past ${slow.ms / 1000} s, ${typed} of ${text.length} keys in`
     )
   const before =
     slow.readBack == null
       ? undefined
       : await within(slow.readBack(), until - Date.now(), late)
-  for (const character of keys) {
+  for (const character of text) {
     if (Date.now() >= until) throw late()
     await within(
       Promise.resolve(device.inputText({ text: character })),
@@ -500,18 +280,13 @@ async function typeSlowly(
     typed++
     if (typed === 1 && slow.readBack != null) {
       const shown = await within(
-        readBackWithin(
-          slow.readBack,
-          character,
-          slow.readBackMs ?? 0,
-          slow.same
-        ),
+        readBackWithin(slow.readBack, character, slow.readBackMs ?? 0),
         until - Date.now(),
         late
       )
       if (
         shown != null &&
-        !(slow.same ?? holds)(shown, character) &&
+        !holds(shown, character) &&
         shown.length <= (before?.length ?? 0)
       )
         throw neverTookText(
@@ -519,7 +294,7 @@ async function typeSlowly(
           `typing it one key at a time, the first key never landed (it reads back ${shown.length} characters)`
         )
     }
-    await wait(slow.pauseMs ?? 150)
+    await wait(150)
   }
 }
 
@@ -599,8 +374,6 @@ export interface TypingTiming extends FocusTiming {
   readBackMs?: number
   /** For the focused field and the keyboard to stop moving; STILL_MS by default. */
   stillMs?: number
-  /** For a tapped field's keyboard to come up before it is tapped again; KEYBOARD_RISE_MS by default. */
-  keyboardMs?: number
 }
 
 /** How long a focused field and its keyboard may go on moving before typing starts anyway. */
@@ -680,202 +453,18 @@ async function isAndroid(device: any): Promise<boolean> {
 /** How long a covered field's scroll into view may take. */
 const SCROLL_MS = 10000
 
-type Bounds = NonNullable<FocusNode['bounds']>
-
-/** How far above the keyboard a bar it raises may reach: the iPad's shortcut bar, Safari's form toolbar. */
-const BAR_MAX = 120
-
 /**
- * `box` in the app's axes, and whether it was listed turned: on an iPad in
- * landscape XCUITest lists the keyboard in the portrait axes (370 wide and
- * 1210 tall in a 1210 by 834 app), so a node taller than the screen is read
- * turned: its width is its height, and its x its distance up from the
- * screen's bottom, counted from `base`'s (the keyboard's own x, 3 there).
- */
-function inAppAxes(
-  screen: Bounds,
-  box: Bounds,
-  base: number = box.x
-): { box: Bounds; turned: boolean } {
-  if (box.height <= screen.height + 1) return { box, turned: false }
-  return {
-    box: {
-      x: screen.x,
-      y: screen.y + screen.height - (box.x - base) - box.width,
-      width: box.height,
-      height: box.width
-    },
-    turned: true
-  }
-}
-
-/** Whether `box` reaches into the screen: a parked keyboard sits wholly past one edge. */
-function reachesInto(screen: Bounds, box: Bounds): boolean {
-  return (
-    box.y < screen.y + screen.height &&
-    box.y + box.height > screen.y &&
-    box.x < screen.x + screen.width &&
-    box.x + box.width > screen.x
-  )
-}
-
-/**
- * The on-screen keyboard's node, in the app's axes, or nothing when the
- * tree shows none on screen. iOS 27 leaves a closed keyboard's node parked
- * past the window (y 869 on an 852 pt phone, `keyboardOnScreen`); a node
- * listed turned is checked in the portrait axes it is listed in, where a
- * parked one lies past the portrait screen's edge.
- */
-function keyboardOf(
-  screen: Bounds,
-  nodes: FocusNode[]
-): { node: FocusNode; box: Bounds; listedX: number } | undefined {
-  for (const node of nodes) {
-    if (node.type !== 'Keyboard' || node.bounds == null) continue
-    const { box, turned } = inAppAxes(screen, node.bounds)
-    const listed = turned
-      ? {
-          x: screen.x,
-          y: screen.y,
-          width: screen.height,
-          height: screen.width
-        }
-      : screen
-    if (reachesInto(listed, node.bounds))
-      return { node, box, listedX: node.bounds.x }
-  }
-  return undefined
-}
-
-/**
- * Where the on-screen keyboard's top edge is, in the app's points, or
- * nothing when the tree shows no keyboard on screen (`keyboardOf`).
- */
-export function keyboardTop(
-  screen: Bounds | undefined,
-  nodes: FocusNode[]
-): number | undefined {
-  if (screen == null) return undefined
-  return keyboardOf(screen, nodes)?.box.y
-}
-
-/**
- * The top of what the keyboard covers: the keyboard's top, or higher where
- * a bar listed apart from it stands on it, Safari's Previous/Next/Done
- * toolbar or the iPad's shortcut bar (58 points above the Keyboard node).
- * A bar is a node other than `field` whose bottom meets the keyboard's top
- * and that spans half the screen's width, no taller than BAR_MAX; Safari's
- * toolbar is found by its buttons' ids. Nothing when no keyboard is on
- * screen.
- */
-export function coveredFrom(
-  screen: Bounds | undefined,
-  nodes: FocusNode[],
-  field?: FocusNode
-): number | undefined {
-  if (screen == null) return undefined
-  const keyboard = keyboardOf(screen, nodes)
-  if (keyboard == null) return undefined
-  const top = keyboard.box.y
-  let covered = top
-  for (const node of nodes) {
-    if (
-      node === keyboard.node ||
-      node === field ||
-      node === nodes[0] ||
-      node.bounds == null ||
-      node.type === 'Keyboard'
-    )
-      continue
-    const { box } = inAppAxes(screen, node.bounds, keyboard.listedX)
-    if (box.y >= top || box.y < top - BAR_MAX) continue
-    const toolbar = ['Previous', 'Next', 'Done'].includes(node.id ?? '')
-    const bar =
-      Math.abs(box.y + box.height - top) <= 4 &&
-      box.height <= BAR_MAX &&
-      box.width >= screen.width / 2
-    if (toolbar || bar) covered = Math.min(covered, box.y)
-  }
-  return covered
-}
-
-/**
- * Drags the form up until the field `isField` picks sits above what the
- * on-screen keyboard covers (`coveredFrom`: the keyboard and any bar
- * standing on it), at most three drags, each by what is still covered plus
- * twice the field's height. A keyboard that rose for the e-mail field
- * covers the password field on an iPad in landscape (L110), and Mason taps
- * there without refusing: the tap lands on the keyboard or its bar and the
- * password goes into the e-mail field. The drag starts two fifths of the
- * way down to what is covered, clear of the bars; on the sign-in card,
- * shorter than the screen, the drag puts the keyboard away (Screen's
- * `keyboardDismissMode`). A cloud phone, where every look at the tree is a
- * round trip to AWS, a device whose tree shows no keyboard, and one that
- * cannot drag are left as they are.
- */
-async function dragAboveKeyboard(
-  device: any,
-  isField: (node: FocusNode) => boolean
-): Promise<void> {
-  if (typeof device.swipe !== 'function' || onCloudPhone(device)) return
-  for (let drag = 0; drag < 3; drag++) {
-    const nodes = await treeOf(device)
-    if (nodes == null || nodes.length === 0) return
-    const screen = nodes[0].bounds
-    const fieldNode = pickField(screen, nodes, isField)
-    const field = fieldNode?.bounds
-    const top = coveredFrom(screen, nodes, fieldNode)
-    if (screen == null || top == null || field == null) return
-    const bottom = field.y + field.height
-    if (bottom < top - 8) return
-    const x = Math.round(screen.x + screen.width / 2)
-    const from = Math.round(screen.y + (top - screen.y) * 0.4)
-    await device.swipe({
-      startX: x,
-      startY: from,
-      endX: x,
-      endY: Math.max(
-        Math.round(screen.y + 1),
-        Math.round(from - (bottom - top) - field.height * 2)
-      ),
-      duration: 1000
-    })
-    await wait(500)
-  }
-}
-
-/**
- * Taps the field `tapping` names (`fieldTap`): by its selector, or where
- * `atNode` asks, at the centre of the node `isField` picks, looked up
- * afresh for each tap (by the selector only where no such node has bounds;
- * where its centre is off the screen or under the keyboard, `nodePoint`,
- * it is taken as a refusal, never tapped by the id its label shares).
- * Before the first tap the form is dragged clear of the keyboard, measuring
- * that same node. When maestro-d refuses because the keyboard is over
+ * Taps `selector`, and when maestro-d refuses because the keyboard is over
  * the field, gets it out of the way and taps again: on Android by hiding
  * the keyboard (except on a cloud phone), then, still covered, by scrolling the field into view. On
  * iOS hiding the keyboard sends Return, and the e-mail field's Return sends
  * the form before the password is in it, so there it only scrolls. A tap
  * that is still refused fails with the first refusal.
  */
-async function tapUncovered(device: any, tapping: FieldTap): Promise<void> {
-  const { selector, isField, atNode } = tapping
-  const tap = async (): Promise<void> => {
-    if (!atNode) return await device.tapOn(selector)
-    const point = await nodePoint(device, isField)
-    // Covered or off the screen: the bare id may press the static label
-    // that shares it, which maestro-d does not refuse, so this counts as
-    // the refusal and the keyboard is cleared as for one.
-    if (point === 'covered')
-      throw new Error(
-        `${selector.id ?? selector.text} lies off the screen or the keyboard is covering it`
-      )
-    await device.tapOn(point ?? selector)
-  }
-  await dragAboveKeyboard(device, isField)
+async function tapUncovered(device: any, selector: object): Promise<void> {
   let covered: unknown
   try {
-    await tap()
+    await device.tapOn(selector)
     return
   } catch (error) {
     if (!coveredByKeyboard(error)) throw error
@@ -890,7 +479,7 @@ async function tapUncovered(device: any, tapping: FieldTap): Promise<void> {
   ) {
     await device.hideKeyboard().catch(() => undefined)
     try {
-      await tap()
+      await device.tapOn(selector)
       return
     } catch (error) {
       if (!coveredByKeyboard(error)) throw error
@@ -905,7 +494,7 @@ async function tapUncovered(device: any, tapping: FieldTap): Promise<void> {
       })
       .catch(() => undefined)
     try {
-      await tap()
+      await device.tapOn(selector)
       return
     } catch (error) {
       if (!coveredByKeyboard(error)) throw error
@@ -914,91 +503,9 @@ async function tapUncovered(device: any, tapping: FieldTap): Promise<void> {
   throw covered
 }
 
-/** The tree's kinds of text field, on each surface, which a label's own static text is not. */
-const TEXT_FIELD_TYPE =
-  /TextField|SecureTextField|TextView|SearchField|EditText|textbox/i
-
-/** Whether the tree gives `node` no id and no label. */
-const nameless = (node: FocusNode): boolean =>
-  (node.id ?? '') === '' && (node.accessibilityText ?? '') === ''
-
-/** How `focusField` taps a field, and how it knows the tapped node. */
-export interface FieldTap {
-  selector: { id?: string; text?: string }
-  isField: (node: FocusNode) => boolean
-  /** Tap the centre of the node `isField` picks, not `selector`. */
-  atNode: boolean
-}
-
 /**
- * How to tap `field` in `nodes`, and how to know the tapped node: by its id
- * where a node has it; else, where a text field's id is the label (Safari
- * names a web field by its label, never its testID, and the static label
- * drawn above the field shares that id), at that text field's own place
- * on screen: Mason's iOS drivers put an editable match first before they
- * apply an index, and with none pick the deepest match, so neither an
- * index counted in tree order nor the bare id is sure to reach the field,
- * and a point tap presses it where it lies, as Safari's sheets need; else
- * by its label's text. Android may list a field by its placeholder alone,
- * with neither id nor label: where that is the one text field on the screen,
- * it is the field the label's tap reached.
- */
-export function fieldTap(nodes: FocusNode[], field: FieldRef): FieldTap {
-  if (nodes.some(node => node.id === field.id))
-    return {
-      selector: { id: field.id },
-      isField: node => node.id === field.id,
-      atNode: false
-    }
-  const isLabelField = (node: FocusNode): boolean =>
-    node.id === field.name && TEXT_FIELD_TYPE.test(node.type ?? '')
-  if (nodes.some(isLabelField))
-    return { selector: { id: field.name }, isField: isLabelField, atNode: true }
-  const typed = nodes.filter(node => (node.type ?? '').includes('EditText'))
-  const alone = typed.length === 1 && nameless(typed[0])
-  return {
-    selector: { text: field.name },
-    isField: node =>
-      (alone && (node.type ?? '').includes('EditText') && nameless(node)) ||
-      node.id === field.name ||
-      node.accessibilityText === field.name ||
-      node.text === field.name,
-    atNode: false
-  }
-}
-
-/**
- * The centre of the node `isField` picks (`pickField`), as a point tap
- * takes it; nothing where the tree has no such node with bounds; and
- * `'covered'` where that centre lies off the screen or on what the
- * keyboard covers (`coveredFrom`). maestro-d never refuses a point tap,
- * so one there would press the keyboard or its bar, typing a stray key
- * into the focused field, and the bare id may press the static label
- * above it; `tapUncovered` clears the keyboard and looks again.
- */
-async function nodePoint(
-  device: any,
-  isField: (node: FocusNode) => boolean
-): Promise<{ point: string } | 'covered' | undefined> {
-  const nodes = (await treeOf(device)) ?? []
-  const screen = nodes[0]?.bounds
-  const node = pickField(screen, nodes, isField)
-  const box = node?.bounds
-  if (box == null) return undefined
-  const x = box.x + box.width / 2
-  const y = box.y + box.height / 2
-  if (screen != null) {
-    const covered = coveredFrom(screen, nodes, node)
-    if (!centreOn(screen, box) || (covered != null && y >= covered))
-      return 'covered'
-  }
-  return { point: `${Math.round(x)},${Math.round(y)}` }
-}
-
-/**
- * Taps `field` as `fieldTap` says: by its id when the tree has a node
- * with it, else at the text field whose id is its label, else by its
- * label's text; and where the tree reports focus waits for the field to hold it.
+ * Taps `field` by its id when the tree has a node with it, else by its
+ * label, and where the tree reports focus waits for the field to hold it.
  * A tap that leaves another field focused is tried once more; a second
  * miss fails, so text never goes into the wrong field unseen. Android's
  * tree gives a field no value to read back, so this is its only check.
@@ -1009,10 +516,16 @@ async function focusField(
   field: FieldRef,
   timing: Required<FocusTiming> & Pick<TypingTiming, 'stillMs'>
 ): Promise<void> {
-  const tapping = fieldTap((await treeOf(device)) ?? [], field)
-  const { isField } = tapping
+  const byId = ((await treeOf(device)) ?? []).some(node => node.id === field.id)
+  const selector = byId ? { id: field.id } : { text: field.name }
+  const isField = (node: FocusNode): boolean =>
+    byId
+      ? node.id === field.id
+      : node.id === field.name ||
+        node.accessibilityText === field.name ||
+        node.text === field.name
   for (let tap = 1; tap <= 2; tap++) {
-    await tapUncovered(device, tapping)
+    await tapUncovered(device, selector)
     if ((await focusOf(device, isField, timing)) !== 'elsewhere') {
       await holdStill(device, isField, timing.stillMs ?? STILL_MS)
       return
@@ -1072,15 +585,12 @@ async function writeField(
   field: FieldRef,
   text: string,
   slow: SlowTyping | undefined,
-  timing: Required<FocusTiming> & Pick<TypingTiming, 'stillMs' | 'keyboardMs'>,
-  beforeTyping?: () => Promise<void>,
-  confirmKeyboard?: DeviceKind
+  timing: Required<FocusTiming> & Pick<TypingTiming, 'stillMs'>,
+  beforeTyping?: () => Promise<void>
 ): Promise<void> {
   const once = async (): Promise<void> => {
     await focusField(device, field, timing)
     if (slow != null) await focusField(device, field, timing)
-    if (confirmKeyboard != null)
-      await keyboardUp(device, field, timing, confirmKeyboard)
     if (typeof device.eraseText === 'function') {
       await device.eraseText({ characters: Math.max(text.length + 8, 80) })
     }
@@ -1102,50 +612,6 @@ async function writeField(
   }
 }
 
-/** How long a tapped field's keyboard has to come up before the field is tapped again. */
-export const KEYBOARD_RISE_MS = 1000
-const KEYBOARD_POLL_MS = 200
-
-/**
- * Waits for the tapped field to take keys before the first is typed: a tap
- * that left no keyboard up within `keyboardMs` (L110, a tablet's password
- * field) is tapped again, up to twice more, and a field still without one
- * fails, naming the field, never the text, unless the tree shows the field
- * focused (a hardware keyboard keeps the software one down). A device that
- * cannot tell goes on.
- */
-async function keyboardUp(
-  device: any,
-  field: FieldRef,
-  timing: Required<FocusTiming> & Pick<TypingTiming, 'stillMs' | 'keyboardMs'>,
-  kind: DeviceKind
-): Promise<void> {
-  const ms = timing.keyboardMs ?? KEYBOARD_RISE_MS
-  for (let tap = 1; !(await keyboardWithin(device, kind, ms)); tap++) {
-    if (tap >= 3) {
-      if (await focusedIn(device, field)) return
-      throw new Error(
-        `${field.name} never took focus: no keyboard came up after three taps`
-      )
-    }
-    await focusField(device, field, timing)
-  }
-}
-
-/** Whether the keyboard may be up (`keyboardMayBeUp`) within `ms`, asked every KEYBOARD_POLL_MS. */
-async function keyboardWithin(
-  device: any,
-  kind: DeviceKind,
-  ms: number
-): Promise<boolean> {
-  const until = Date.now() + ms
-  for (;;) {
-    if (await keyboardMayBeUp(device, kind)) return true
-    if (Date.now() >= until) return false
-    await wait(KEYBOARD_POLL_MS)
-  }
-}
-
 /**
  * How long a cloud phone's field has to read back the whole string it was
  * given, read again every READ_BACK_POLL_MS. On a Device Farm iPhone the
@@ -1159,13 +625,12 @@ const READ_BACK_POLL_MS = 200
 async function readBackWithin(
   readBack: () => Promise<string | undefined>,
   text: string,
-  ms: number,
-  same: (actual: string, expected: string) => boolean = holds
+  ms: number
 ): Promise<string | undefined> {
   const start = Date.now()
   for (;;) {
     const held = await readBack()
-    if (held == null || same(held, text) || Date.now() - start >= ms) {
+    if (held == null || holds(held, text) || Date.now() - start >= ms) {
       return held
     }
     await wait(READ_BACK_POLL_MS)
@@ -1270,9 +735,7 @@ async function typeFirstKeyThenRest(
   text: string,
   timing: Required<TypingTiming>,
   readBack: () => Promise<string | undefined>,
-  beforeTyping?: () => Promise<void>,
-  confirmKeyboard?: DeviceKind,
-  same: (actual: string, expected: string) => boolean = holds
+  beforeTyping?: () => Promise<void>
 ): Promise<boolean> {
   if (text.length < 2) return false
   await writeField(
@@ -1281,19 +744,17 @@ async function typeFirstKeyThenRest(
     text.slice(0, 1),
     undefined,
     timing,
-    beforeTyping,
-    confirmKeyboard
+    beforeTyping
   )
   const first = await readBackWithin(
     readBack,
     text.slice(0, 1),
-    timing.readBackMs,
-    same
+    timing.readBackMs
   )
-  if (first == null || !same(first, text.slice(0, 1))) return false
+  if (first == null || !holds(first, text.slice(0, 1))) return false
   await device.inputText({ text: text.slice(1) })
-  const held = await readBackWithin(readBack, text, timing.readBackMs, same)
-  return held == null || same(held, text)
+  const held = await readBackWithin(readBack, text, timing.readBackMs)
+  return held == null || holds(held, text)
 }
 
 /** `device`, each of whose calls throws once `stopped()`. */
@@ -1351,26 +812,17 @@ export async function typeIntoField(
     keyMs: SLOW_KEY_MS,
     readBackMs: CLOUD_READ_BACK_MS,
     stillMs: STILL_MS,
-    keyboardMs: KEYBOARD_RISE_MS,
     ...focus
   }
-  if (onCloudPhone(device)) {
-    await typeWholeOnCloud(device, field, text, timing, async () => {
-      return await readFieldRef(device, field)
-    })
-    return
-  }
-  const kind = await deviceKind(device)
-  if (kind.web) {
-    await typeOnWeb(device, field, text, timing, kind)
-    return
-  }
-  const others = await readTextFields(device)
   const readBack = async (): Promise<string | undefined> =>
-    await readFieldRead(device, field, others, kind)
-  await writeField(device, field, text, undefined, timing, undefined, kind)
+    await readFieldRef(device, field)
+  if (onCloudPhone(device)) {
+    await typeWholeOnCloud(device, field, text, timing, readBack)
+    return
+  }
+  await writeField(device, field, text, undefined, timing)
   const actual = await readBack()
-  if (actual == null || fieldHolds(actual, text)) return
+  if (actual == null || holds(actual, text)) return
   // Given up on for time, the retry may still answer later: each device
   // call it makes from then on throws, so it starts no tap, erase or key
   // over the slow typing. A call already sent when time ran out can land.
@@ -1381,10 +833,7 @@ export async function typeIntoField(
       field,
       text,
       timing,
-      readBack,
-      undefined,
-      kind,
-      fieldHolds
+      readBack
     ),
     timing.slowTypingMs,
     () => {
@@ -1397,120 +846,13 @@ export async function typeIntoField(
     device,
     field,
     text,
-    {
-      ms: oneKeyMs(text, timing),
-      readBack,
-      readBackMs: timing.readBackMs,
-      same: fieldHolds
-    },
-    timing,
-    undefined,
-    kind
+    { ms: oneKeyMs(text, timing), readBack, readBackMs: timing.readBackMs },
+    timing
   )
   const after = await readBack()
-  if (after == null || fieldHolds(after, text)) return
+  if (after == null || holds(after, text)) return
   throw neverTookText(
     field.name,
     `after typing it one key at a time it reads back ${after.length} characters, not the ${text.length} typed`
-  )
-}
-
-/** `value` as a literal in a page script, nothing in it able to end the script. */
-function pageLiteral(value: unknown): string {
-  return JSON.stringify(value).replace(
-    /[<>/\u2028\u2029]/g,
-    char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`
-  )
-}
-
-/**
- * A page script's statements finding `field`'s input as `element`: the
- * inputs its test id marks, else those its label names; of them the
- * focused one, else the first shown (`offsetParent`), else the first. On
- * the web React Navigation keeps earlier screens mounted and hidden, and a
- * hidden input with the same label must not be read or set instead.
- */
-function findOnPage(field: FieldRef): string {
-  return (
-    `const inputOf = found => found.matches('input,textarea') ? found : found.querySelector('input,textarea');` +
-    `const byId = [...document.querySelectorAll('[data-testid=' + JSON.stringify(${pageLiteral(field.id)}) + ']')].map(inputOf).filter(found => found != null);` +
-    `const matching = byId.length > 0 ? byId : [...document.querySelectorAll('input,textarea')].filter(found => found.getAttribute('aria-label') === ${pageLiteral(field.name)});` +
-    `const element = matching.find(found => found === document.activeElement) ?? matching.find(found => found.offsetParent != null) ?? matching[0];`
-  )
-}
-
-/** What the page's `field` holds, or nothing when the page has no such field or cannot say. */
-async function readOnPage(
-  device: any,
-  field: FieldRef
-): Promise<string | undefined> {
-  if (typeof device.evalBrowserScript !== 'function') return undefined
-  try {
-    const reply = (await device.evalBrowserScript({
-      script: `${findOnPage(field)}return JSON.stringify(element == null ? null : String(element.value))`
-    })) as { data?: unknown } | undefined
-    const data = reply?.data
-    const value = typeof data === 'string' ? JSON.parse(data) : data
-    return typeof value === 'string' ? value : undefined
-  } catch {
-    return undefined
-  }
-}
-
-/** Sets the page's `field` to `text` as React hears a keystroke: its native setter, then an `input` event. */
-async function setOnPage(
-  device: any,
-  field: FieldRef,
-  text: string
-): Promise<void> {
-  await device.evalBrowserScript({
-    script:
-      `${findOnPage(field)}if (element == null) throw new Error('no field');` +
-      `const proto = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;` +
-      `Object.getOwnPropertyDescriptor(proto, 'value').set.call(element, ${pageLiteral(text)});` +
-      `element.dispatchEvent(new Event('input', { bubbles: true }));return JSON.stringify(true)`
-  })
-}
-
-/**
- * Typing in a browser (Mason's web device), whose tree gives a field no
- * value: the field is read back through the page. A miss is erased and
- * typed one key at a time, 25 ms apart; still short, the value is set
- * through the page and the shortfall noted, naming the field. A field that
- * still does not hold the text fails, naming the field, never the text.
- */
-async function typeOnWeb(
-  device: any,
-  field: FieldRef,
-  text: string,
-  timing: Required<TypingTiming>,
-  kind: DeviceKind
-): Promise<void> {
-  const same = (held: string | undefined): boolean =>
-    held == null || held === text
-  await writeField(device, field, text, undefined, timing, undefined, kind)
-  if (same(await readOnPage(device, field))) return
-  await writeField(
-    device,
-    field,
-    text,
-    { ms: oneKeyMs(text, timing), pauseMs: 25 },
-    timing,
-    undefined,
-    kind
-  )
-  if (same(await readOnPage(device, field))) return
-  await setOnPage(device, field, text)
-  noteShortfall({
-    step: `typing ${field.name}`,
-    tool: 'mason-web-input',
-    why: `${field.name}: Mason web inputText dropped keys; set by value`,
-    issue: 'Mason web inputText drops keys in a controlled input'
-  })
-  const after = await readOnPage(device, field)
-  if (same(after)) return
-  throw neverTookText(
-    field.name,
-    `set by value it reads back ${after?.length ?? 0} characters, not the ${text.length} typed`
   )
 }

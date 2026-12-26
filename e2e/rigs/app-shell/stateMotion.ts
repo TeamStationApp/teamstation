@@ -3,14 +3,8 @@ import { join } from 'node:path'
 
 import { expect } from 'chai'
 
-import {
-  MOTION_FRAMES_GAP,
-  pageFor,
-  REQUEST_HOLD_GAP
-} from '../../core/masonGap'
 import { checkMotion, type MotionReport } from '../../core/motion'
 import type { HarnessContext, WebSession } from '../../core/spec'
-import { expression } from '../../core/webReads'
 import { until } from '../people/creationWeb'
 import { foundTwice, type MotionFinding } from './motionFindings'
 
@@ -79,15 +73,13 @@ export function motionPass(
   web: WebSession,
   reduced: boolean
 ): MotionPass {
-  // A browser with no page to sample is Blocked here, before any step.
-  const page = pageFor(web, MOTION_FRAMES_GAP)
   const reports: MotionReport[] = []
   const { found, again } = runs.get(ctx) ?? { found: [], again: false }
   const pass: MotionFinding['pass'] = reduced ? 'reduced' : 'moving'
   // Scrollbars overlay the page and scroll anchoring is off, as on a phone:
   // a page that grows past the window moves nothing sideways.
   const overlay = async (on: boolean): Promise<void> => {
-    await web.web.evaluate(
+    await web.page.evaluate(
       (id: string, wanted: boolean) => {
         const old = document.getElementById(id)
         if (old !== null) old.remove()
@@ -108,7 +100,7 @@ export function motionPass(
       await overlay(true)
       try {
         const report = await checkMotion(
-          page,
+          web.page,
           reduced ? `${label}-reduced` : label,
           act,
           {
@@ -191,9 +183,7 @@ export async function scriptRequests(
   web: WebSession,
   first: ScriptedAnswer[] = []
 ): Promise<void> {
-  await pageFor(web, REQUEST_HOLD_GAP).evaluateOnNewDocument(
-    `${SCRIPT}(${JSON.stringify(first)})`
-  )
+  await web.page.evaluateOnNewDocument(`${SCRIPT}(${JSON.stringify(first)})`)
 }
 
 /** Answers one more request of the page now open as scripted. */
@@ -201,17 +191,17 @@ export async function answerNext(
   web: WebSession,
   answer: ScriptedAnswer
 ): Promise<void> {
-  await expression(web, `window.__answers.push(${JSON.stringify(answer)})`)
+  await web.page.evaluate(`window.__answers.push(${JSON.stringify(answer)})`)
 }
 
 /** Lets the one request held go on, once the page has made it. */
 export async function release(web: WebSession): Promise<void> {
   await until('a held request', async () =>
-    (await expression<boolean>(web, 'window.__held.length > 0'))
+    (await web.page.evaluate('window.__held.length > 0')) === true
       ? true
       : undefined
   )
-  await expression(web, 'window.__held.shift()()')
+  await web.page.evaluate('window.__held.shift()()')
 }
 
 /** Where a line of words is drawn: the text itself, not the box around it. */
@@ -226,7 +216,7 @@ export async function textBox(web: WebSession, text: string): Promise<TextBox> {
   return await until(
     `the words "${text}"`,
     async () =>
-      await web.web.evaluate((wanted: string) => {
+      await web.page.evaluate((wanted: string) => {
         const shown = [...document.querySelectorAll('*')].filter(
           node =>
             node.children.length === 0 &&

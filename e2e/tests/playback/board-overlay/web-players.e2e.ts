@@ -391,8 +391,8 @@ async function liveUnstampedAndGrid(ctx: HarnessContext): Promise<void> {
   const shows = await broadcastTogether(stack, [
     { into: unstamped, options: { duration, lead } },
     { into: stamped, options: { stamped: true, duration, lead } },
-    { into: h1, options: { duration: 40, lead } },
-    { into: h2, options: { duration: 40, lead } }
+    { into: h1, options: { duration: 40, size: '640x360', lead } },
+    { into: h2, options: { duration: 40, size: '640x360', lead } }
   ])
   const t0 = shows[0].t0
   print('T0', iso(t0))
@@ -810,8 +810,8 @@ async function noScoring(ctx: HarnessContext): Promise<void> {
   const h1 = await camera(stack, gameH, 'E8 H one')
   const h2 = await camera(stack, gameH, 'E8 H two')
   const shows = await broadcastTogether(stack, [
-    { into: h1, options: { duration: 40 } },
-    { into: h2, options: { duration: 40 } }
+    { into: h1, options: { duration: 40, size: '640x360' } },
+    { into: h2, options: { duration: 40, size: '640x360' } }
   ])
   const codes = await Promise.all(shows.map(async show => await show.done()))
   expect(codes, 'both streams published').deep.equals([0, 0])

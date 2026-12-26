@@ -1,15 +1,7 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-
 import { expect } from 'chai'
 import { JSDOM } from 'jsdom'
 import { describe, it } from 'mocha'
 
-import { masonPage } from '../../core/masonPage'
-import { pageGap, RESIZE_GAP } from '../../core/meshSession'
-import { BlockedError } from '../../core/result'
-import type { WebSession } from '../../core/spec'
 import {
   address,
   allText,
@@ -20,7 +12,6 @@ import {
   chooseTime,
   contains,
   element,
-  evaluate,
   fill,
   fitsWidth,
   focus,
@@ -33,23 +24,19 @@ import {
   tap,
   tapCss,
   textOf,
-  umpireGolden,
-  until
+  umpireGolden
 } from './web'
 
 /**
- * A Mason browser over JSDOM, for the rig's mocha cases: every Mason step
- * is recorded, `evalBrowserScript` runs its script in the DOM, and `web` is
- * masonPage over that device, on a clock that moves only when a wait sleeps
- * (`clock.now`). It has no puppeteer page, so a rig that read one would
- * throw.
+ * A page and a maestro-d device over JSDOM, for the rig's mocha cases: the
+ * page's functions and maestro-d's scripts run in the DOM, and every
+ * maestro-d command is recorded.
  */
 export interface FakeWeb {
   dom: JSDOM
   calls: Array<[string, unknown]>
   m: any
-  web: ReturnType<typeof masonPage>
-  clock: { now: number }
+  page: any
 }
 
 export function fakeWeb(
@@ -70,6 +57,8 @@ export function fakeWeb(
   Object.defineProperty(win.document, 'fonts', {
     value: { ready: Promise.resolve() }
   })
+  const run = (fn: unknown, args: unknown[]): unknown =>
+    win.eval(`(${String(fn)})`)(...args)
   const calls: Array<[string, unknown]> = []
   const record =
     (name: string) =>
@@ -89,115 +78,24 @@ export function fakeWeb(
     },
     openLink: record('openLink'),
     pressKey: record('pressKey'),
-    uploadFile: record('uploadFile'),
-    // Writes FAKE_PNG where it is told to, and answers it.
-    takeScreenshot: async (value: { path?: string } = {}) => {
-      calls.push(['takeScreenshot', value])
-      if (value.path != null) writeFileSync(value.path, FAKE_PNG)
-      return { data: FAKE_PNG.toString('base64') }
-    },
     evalBrowserScript: async (value: { script: string }) => {
       calls.push(['evalBrowserScript', value.script])
       return { data: await win.eval(`(async () => { ${value.script} })()`) }
     }
   }
-  const clock = { now: 0 }
-  const web = masonPage(m, {
-    now: () => clock.now,
-    sleep: async (ms: number) => {
-      clock.now += ms
-    }
-  })
-  return { dom, calls, m, web, clock }
-}
-
-/** The PNG `fakeWeb`'s `takeScreenshot` answers: one transparent pixel. */
-export const FAKE_PNG = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
-  'base64'
-)
-
-/**
- * `web`, with each function sent to the page called here, in Node, on the
- * same DOM instead of from its source: a mistake in one throws where it is
- * written, and coverage counts its lines. While it runs, the page's globals
- * (`window`, `innerWidth`, `innerHeight`, `location`, `getComputedStyle`,
- * `document`) are the JSDOM window's. A wait takes one poll: it answers the
- * first truthy value the function returns, as `masonPage`'s `waitFor` waits
- * until it answers truthy, and throws `not yet` on a falsy one.
- */
-export function here(web: FakeWeb): FakeWeb {
-  const run = async (
-    fn: (...args: any[]) => any,
-    args: unknown[]
-  ): Promise<any> => {
-    const win = web.dom.window
-    const page: Record<string, unknown> = {
-      window: win,
-      innerWidth: win.innerWidth,
-      innerHeight: win.innerHeight,
-      location: win.location,
-      getComputedStyle: win.getComputedStyle.bind(win),
-      document: win.document
-    }
-    const saved = Object.keys(page).map(
-      name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const
-    )
-    for (const [name, value] of Object.entries(page))
-      Object.defineProperty(globalThis, name, { value, configurable: true })
-    try {
-      return await fn(...args)
-    } finally {
-      for (const [name, before] of saved)
-        if (before === undefined) Reflect.deleteProperty(globalThis, name)
-        else Object.defineProperty(globalThis, name, before)
-    }
-  }
-  return {
-    ...web,
-    web: {
-      ...web.web,
-      evaluate: async (fn, ...args) => await run(fn, args),
-      waitFor: async (fn, _options, ...args) => {
-        const value = await run(fn, args)
-        const truthy = Boolean(value)
-        if (!truthy) throw new Error('not yet')
-        return value
-      }
-    }
-  }
-}
-
-/** A `fakeWeb` as a mesh browser's session. */
-export type MeshSession = FakeWeb & WebSession
-
-/**
- * `web` as the session `harness.ts` builds for a mesh browser: its `page`
- * getter throws `BlockedError(pageGap(…))`, and its `resize` is Blocked on
- * `RESIZE_GAP`. `close` is recorded as a call.
- */
-export function meshSession(
-  web: FakeWeb,
-  specId = 'app-shell/fake/spec'
-): MeshSession {
-  return {
-    ...web,
-    get page(): WebSession['page'] {
-      throw new BlockedError(pageGap(specId))
+  const page = {
+    evaluate: async (fn: unknown, ...args: unknown[]) => await run(fn, args),
+    waitForFunction: async (
+      fn: unknown,
+      _options: unknown,
+      ...args: unknown[]
+    ) => {
+      if ((await run(fn, args)) !== true)
+        throw new Error(`never true: ${String(fn)}`)
     },
-    deviceClass: 'mesh-chromium',
-    resize: async () => {
-      throw new BlockedError(RESIZE_GAP)
-    },
-    close: async () => {
-      web.calls.push(['close', undefined])
-    }
+    url: () => String(win.location.href)
   }
-}
-
-/** How many `evalBrowserScript` calls `web` has recorded. */
-function scripts(web: FakeWeb): number {
-  return web.calls.filter(([name]) => name === 'evalBrowserScript').length
+  return { dom, calls, m, page }
 }
 
 describe('the umpire web rig', function () {
@@ -217,7 +115,7 @@ describe('the umpire web rig', function () {
     expect(await textOf(web, '#gone')).equals(null)
     expect(await bodyText(web)).contains('Sign Up')
     expect(await allText(web)).contains('Sign Up')
-    expect((await address(web)).searchParams.get('days')).equals('5')
+    expect(address(web).searchParams.get('days')).equals('5')
     expect(await checkedBoxes(web)).deep.equals(['Select Ada Lee'])
     expect(await fitsWidth(web)).equals(true)
     let missed = false
@@ -225,116 +123,6 @@ describe('the umpire web rig', function () {
       missed = true
     })
     expect(missed).equals(true)
-  })
-
-  it('reads the page only through evalBrowserScript, and has no puppeteer page', async function () {
-    const web = fakeWeb(
-      '<div id="a" data-x="1">Sign Up</div><div role="checkbox" aria-checked="true" aria-label="Select Ada Lee"></div>'
-    )
-    expect(web).not.to.have.property('page')
-    const reads: Array<() => Promise<unknown>> = [
-      async () => await present(web, '#a'),
-      async () => await attribute(web, '#a', 'data-x'),
-      async () => await textOf(web, '#a'),
-      async () => await bodyText(web),
-      async () => await allText(web),
-      async () => await checkedBoxes(web),
-      async () => await fitsWidth(web)
-    ]
-    for (const [i, read] of reads.entries()) {
-      await read()
-      expect(scripts(web)).equals(i + 1)
-    }
-    expect(web.calls.every(([name]) => name === 'evalBrowserScript')).equals(
-      true
-    )
-  })
-
-  it('waits by polling evalBrowserScript every 250 ms, at most 81 calls in 20 s', async function () {
-    const held = fakeWeb('<div id="a">Sign Up</div>')
-    await contains(held, 'Sign Up')
-    expect(scripts(held)).equals(1)
-    await element(held, '#a')
-    expect(scripts(held)).equals(2)
-    expect(held.clock.now).equals(0)
-
-    const later = fakeWeb('<div id="a"></div>')
-    const doc = later.dom.window.document
-    const shows = later.m.evalBrowserScript
-    later.m.evalBrowserScript = async (value: { script: string }) => {
-      if (later.clock.now >= 1000) doc.getElementById('a')!.textContent = 'Go'
-      return await shows(value)
-    }
-    await until(
-      later,
-      (css: string) => document.querySelector(css)!.textContent === 'Go',
-      '#a'
-    )
-    expect(later.clock.now).equals(1000)
-    expect(scripts(later)).equals(1 + 1000 / 250)
-
-    const shown = (css: string): boolean => document.querySelector(css) !== null
-    const waits: Array<[string, (web: FakeWeb) => Promise<void>]> = [
-      [
-        'contains',
-        async web => {
-          await contains(web, 'Confirm')
-        }
-      ],
-      [
-        'until',
-        async web => {
-          await until(web, shown, '#b')
-        }
-      ],
-      [
-        'element',
-        async web => {
-          await element(web, '#b')
-        }
-      ]
-    ]
-    for (const [name, wait] of waits) {
-      const web = fakeWeb('<div id="a"></div>')
-      let error: unknown
-      await wait(web).catch((caught: unknown) => {
-        error = caught
-      })
-      expect(String(error), name)
-        .contains('web.waitFor: ')
-        .and.contains('was not true within 20000 ms')
-      expect(scripts(web), name).at.most(1 + Math.ceil(20000 / 250))
-      expect(web.clock.now, name).equals(20000)
-    }
-    const own = fakeWeb('')
-    let error: unknown
-    await contains(own, 'Confirm', 1000).catch((caught: unknown) => {
-      error = caught
-    })
-    expect(String(error)).contains('was not true within 1000 ms')
-    expect(scripts(own)).equals(1 + 1000 / 250)
-  })
-
-  it('reads the address, and evaluates a function with its arguments', async function () {
-    const web = fakeWeb(
-      '<p>x</p>',
-      'https://stack.example.test/umpires/lea_1?sort=-date'
-    )
-    const url = await address(web)
-    expect(url).instanceOf(URL)
-    expect(url.pathname).equals('/umpires/lea_1')
-    expect(url.searchParams.get('sort')).equals('-date')
-    expect(web.calls.at(-1)?.[0]).equals('evalBrowserScript')
-    expect(String(web.calls.at(-1)?.[1])).contains('location.href')
-    expect(
-      await evaluate(
-        web,
-        (css: string, n: number) => document.querySelectorAll(css).length + n,
-        'p',
-        2
-      )
-    ).equals(3)
-    expect(scripts(web)).equals(2)
   })
 
   it('runs scripts through maestro-d and reads their answer', async function () {
@@ -389,14 +177,10 @@ describe('the umpire web rig', function () {
     await fill(web, 'Type name', '1st')
     expect(input.value).equals('1st')
     expect(web.calls.map(([name]) => name)).deep.equals([
-      'evalBrowserScript',
       'tapOn',
-      'evalBrowserScript',
       'tapOn',
-      'evalBrowserScript',
       'tapOn',
-      'inputText',
-      'evalBrowserScript'
+      'inputText'
     ])
     const empty = fakeWeb('<input aria-label="Level name">')
     await fill(empty, 'Level name', 'AA')
@@ -472,69 +256,5 @@ describe('the umpire web rig', function () {
     const emblems = { css: '[data-testid="emblem"]', every: true }
     expect(umpireGolden()).deep.equals({ mask: [emblems] })
     expect(umpireGolden(ticker)).deep.equals({ mask: [ticker, emblems] })
-  })
-})
-
-describe('the shared web test helpers', function () {
-  it('records uploadFile and takeScreenshot, which writes and answers a fixed PNG', async function () {
-    const web = fakeWeb('')
-    await web.m.uploadFile({ css: 'input[type="file"]', path: '/x.webp' })
-    const path = join(mkdtempSync(join(tmpdir(), 'fake-web-')), 'held.png')
-    const shot = await web.m.takeScreenshot({ path })
-    expect(readFileSync(path).equals(FAKE_PNG)).equals(true)
-    expect(Buffer.from(shot.data, 'base64').equals(FAKE_PNG)).equals(true)
-    expect(web.calls).deep.equals([
-      ['uploadFile', { css: 'input[type="file"]', path: '/x.webp' }],
-      ['takeScreenshot', { path }]
-    ])
-  })
-
-  it("here runs a page function in Node over the page's globals, and waits answer the first truthy value", async function () {
-    const web = here(
-      fakeWeb('<b>Hi</b>', 'https://stack.example.test/teams/t_1')
-    )
-    expect(
-      await web.web.evaluate(() => ({
-        path: location.pathname,
-        same: window.document === document,
-        width: innerWidth > 0 && innerHeight > 0,
-        display: getComputedStyle(document.body).display
-      }))
-    ).deep.equals({
-      path: '/teams/t_1',
-      same: true,
-      width: true,
-      display: 'block'
-    })
-    expect(
-      await web.web.waitFor(
-        (css: string) => (document.querySelector(css) === null ? '' : 'label'),
-        { timeout: 1000 },
-        'b'
-      )
-    ).equals('label')
-    const error = await web.web
-      .waitFor(() => 0, { timeout: 1000 })
-      .catch((caught: unknown) => caught)
-    expect(String(error)).contains('not yet')
-    expect(Object.getOwnPropertyDescriptor(globalThis, 'location')).equals(
-      undefined
-    )
-  })
-
-  it('meshSession blocks its page and its resize, as a mesh browser does', async function () {
-    const session = meshSession(fakeWeb('<b>Hi</b>'), 'app-shell/x/y')
-    expect(() => session.page).to.throw(BlockedError, 'app-shell/x/y')
-    expect(() => session.page).to.throw(pageGap('app-shell/x/y'))
-    const resized = await session
-      .resize({ width: 1, height: 1 })
-      .catch((caught: unknown) => caught)
-    expect(resized).instanceOf(BlockedError)
-    expect((resized as Error).message).equals(RESIZE_GAP)
-    expect(await session.web.evaluate(() => document.body.textContent)).equals(
-      'Hi'
-    )
-    await session.close()
-    expect(session.calls.at(-1)).deep.equals(['close', undefined])
   })
 })

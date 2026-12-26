@@ -55,8 +55,7 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'runner-held-and-advanced-by-touch': async ctx => {
-      const open = { size: PHONE, touch: true, observeNetwork: true }
-      await withGame(ctx, open, async desk => {
+      await withGame(ctx, { size: PHONE, touch: true }, async desk => {
         await chooseHit(desk, 'Single')
         await shown(desk, WINDOW, 30000)
         await until(
