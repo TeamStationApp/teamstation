@@ -27,7 +27,7 @@ import Animated, {
 import { scheduleOnRN } from 'react-native-worklets'
 
 import type { TeamStationClient } from '../../common/api'
-import type { CrossGroup } from '../../common/divisionScheduling'
+import type { CrossGroup, ScheduleSetup } from '../../common/divisionScheduling'
 import {
   Button,
   Screen,
@@ -198,7 +198,6 @@ export function toggled(
 }
 
 const keyOf = (cell: { key: string }): string => cell.key
-const NO_DIVISIONS: readonly NamedDivision[] = []
 
 /**
  * Groups divisions of the run's leagues, for their teams to play each other:
@@ -268,13 +267,14 @@ export function GroupDivisionsScreen({
   )
   const ready = run.loaded && league != null
   const { groups } = run
-  // The same one from tap to tap, so a tap draws no other division again.
-  const toggle = useCallback(
-    (id: string): void => {
-      setSelected(now => toggled(now, id, groups))
-    },
-    [groups]
-  )
+  // The same one for the screen's life, so that neither a tap nor a change of
+  // the groups draws a division that it leaves as it was.
+  const grouped = useRef(groups)
+  grouped.current = groups
+  const toggle = useCallback((id: string): void => {
+    const groups = grouped.current
+    setSelected(now => toggled(now, id, groups))
+  }, [])
   // A division that left the run is selected no more.
   const listed = new Set(
     columns.flatMap(column => column.divisions.map(({ id }) => id))
@@ -389,21 +389,27 @@ export function GroupDivisionsScreen({
   )
 }
 
-/** The run's leagues, its own first, each with its season's divisions. */
+/**
+ * The run's leagues, its own first, each with its season's divisions: their
+ * names alone, for a setting the grid does not show changes nothing in it.
+ */
 function columnsOf(
   run: RunState,
   own: { id: string; name: string; imageUrl: string | null }
 ): Column[] {
   return [
-    { ...own, divisions: run.own?.divisions ?? NO_DIVISIONS },
+    { ...own, divisions: namesOf(run.own) },
     ...run.leagues.map(league => ({
       id: league.leagueId,
       name: league.name,
       imageUrl: league.imageUrl,
-      divisions: league.setup?.divisions ?? NO_DIVISIONS
+      divisions: namesOf(league.setup)
     }))
   ]
 }
+
+const namesOf = (setup: ScheduleSetup | undefined): NamedDivision[] =>
+  (setup?.divisions ?? []).map(({ id, name }) => ({ id, name }))
 
 interface GroupGridProps {
   columns: Column[]
@@ -758,9 +764,11 @@ function LeagueColumn({
             <View style={[styles.cell, { height: textRem(GROUP_ROW_REM) }]} />
           ) : (
             <DivisionCell
-              division={item.division}
+              id={item.division.id}
+              name={item.division.name}
               last={last}
-              group={item.group}
+              tint={item.group?.tint}
+              group={item.group?.name}
               selected={selected.includes(item.division.id)}
               onToggle={onToggle}
             />
@@ -771,17 +779,26 @@ function LeagueColumn({
   )
 }
 
-/** A division, filled with its group's colour, and outlined while selected. */
+/**
+ * A division, filled with its group's colour, and outlined while selected.
+ * Memoized on the words and the colour it shows.
+ */
 const DivisionCell = React.memo(function DivisionCell({
-  division,
+  id,
+  name,
   last,
+  tint: colour,
   group,
   selected,
   onToggle
 }: {
-  division: NamedDivision
+  id: string
+  name: string
   last: boolean
-  group?: CrossGroup
+  /** Its group's colour. */
+  tint?: CrossGroup['tint']
+  /** Its group's name. */
+  group?: string
   selected: boolean
   onToggle: (divisionId: string) => void
 }): React.ReactElement {
@@ -789,8 +806,8 @@ const DivisionCell = React.memo(function DivisionCell({
   const styles = getStyles(theme)
   const textRem = useTextRem()
   // The colour it had is what fades out of it.
-  const tint = useRef(group?.tint)
-  if (group != null) tint.current = group.tint
+  const tint = useRef(colour)
+  if (group != null) tint.current = colour
   const fill = useFade(group != null)
   const outline = useFade(selected)
   const plain = theme.primaryTextColor
@@ -801,11 +818,9 @@ const DivisionCell = React.memo(function DivisionCell({
   }))
   return (
     <Pressable
-      testID={`group-division-${division.id}`}
+      testID={`group-division-${id}`}
       accessibilityRole="button"
-      accessibilityLabel={
-        group == null ? division.name : `${division.name}, in ${group.name}`
-      }
+      accessibilityLabel={group == null ? name : `${name}, in ${group}`}
       accessibilityState={{ selected }}
       // react-native-web does not render `aria-selected` from the state above.
       aria-selected={selected}
@@ -816,7 +831,7 @@ const DivisionCell = React.memo(function DivisionCell({
         pressed && styles.pressed
       ]}
       onPress={() => {
-        onToggle(division.id)
+        onToggle(id)
       }}
     >
       <Animated.View
@@ -829,7 +844,7 @@ const DivisionCell = React.memo(function DivisionCell({
         ]}
       />
       <Animated.Text numberOfLines={2} style={[styles.divisionName, words]}>
-        {division.name}
+        {name}
       </Animated.Text>
       {/* On a group's colour a white line inside the blue one, which some of
           those colours are too close to. */}
