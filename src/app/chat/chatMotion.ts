@@ -15,17 +15,56 @@ import {
 import { EASE_OUT, useMovedTransition } from '../components/presenceMotion'
 import { useMotionPreference } from '../components/useMotionPreference'
 
+/** How long a `SLIDE` takes. */
+export const SLIDE_MS = 220
+
 /**
  * Tiles, chips and words of a fixed size moving over as one beside them comes
  * or goes, on the phones.
  */
-export const SLIDE = LinearTransition.duration(220)
+export const SLIDE = LinearTransition.duration(SLIDE_MS)
   .easing(Easing.bezier(0.2, 0.9, 0.3, 1))
   .reduceMotion(ReduceMotion.Never)
+
+/**
+ * `SLIDE`, and what moves with it: `along`, a worklet, runs as the first of
+ * the views that slide begins to, in that same frame.
+ */
+export class SlideAlong extends LinearTransition {
+  constructor(along: () => void) {
+    super()
+    this.build = () => {
+      const slide = SLIDE.build()
+      return values => {
+        'worklet'
+        along()
+        return slide(values)
+      }
+    }
+  }
+}
 
 /** A timing that eases to a stop. Its caller has read Reduce Motion. */
 export function eased(duration: number): WithTimingConfig {
   return { duration, easing: EASE_OUT, reduceMotion: ReduceMotion.Never }
+}
+
+/**
+ * What is left of the same once `passed` of its `duration` has gone by, from
+ * where it is by then: `EASE_OUT(passed / duration)` of the way.
+ */
+export function easedFrom(duration: number, passed: number): WithTimingConfig {
+  'worklet'
+  const gone = passed / duration
+  const before = EASE_OUT(gone)
+  return {
+    duration: duration - passed,
+    easing: progress => {
+      'worklet'
+      return (EASE_OUT(gone + progress * (1 - gone)) - before) / (1 - before)
+    },
+    reduceMotion: ReduceMotion.Never
+  }
 }
 
 /**

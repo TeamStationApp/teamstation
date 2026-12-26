@@ -1,4 +1,6 @@
 /** DOM interactions belong to the browser twin; phones import no DOM code. */
+import { readPicked } from './chatFiles'
+import type { PrepareFiles } from './chatFileTypes'
 import type { ChatBounds } from './chatInteractionModel'
 export { useLayoutEffect as useChatOverlayCommit } from 'react'
 let restoringFocus = false
@@ -591,6 +593,43 @@ export function bindAttachmentMenu(
   return (restoreFocus = true) => {
     view.ownerDocument.removeEventListener('click', click, true)
     unbindKeys(restoreFocus && !outside)
+  }
+}
+
+/** Whether words are only the files' own names, as a file manager copies them. */
+function namesOnly(words: string, files: readonly File[]): boolean {
+  const names = new Set(files.map(file => file.name))
+  return words
+    .split(/[\r\n]+/)
+    .map(line => line.trim())
+    .filter(line => line !== '')
+    .every(line => names.has(line))
+}
+
+/**
+ * Files pasted into a field. Words on the clipboard beside them win, as
+ * spreadsheet cells come with a picture of themselves.
+ */
+export function bindAttachmentPaste(
+  view: unknown,
+  onPrepare: PrepareFiles
+): () => void {
+  if (!(view instanceof HTMLElement)) return () => {}
+  const paste = (event: ClipboardEvent): void => {
+    const files = Array.from(event.clipboardData?.files ?? [])
+    if (files.length === 0) return
+    if (!namesOnly(event.clipboardData?.getData('text/plain') ?? '', files))
+      return
+    event.preventDefault()
+    onPrepare(
+      async (remaining, signal) =>
+        await readPicked(files, undefined, remaining, signal),
+      { name: files[0].name }
+    )
+  }
+  view.addEventListener('paste', paste)
+  return () => {
+    view.removeEventListener('paste', paste)
   }
 }
 
