@@ -1504,6 +1504,35 @@ describe('the board timeline', function () {
       })
     })
 
+    /**
+     * Counts how often the hub asks the store whether a game's board
+     * exists: once a check, and once more for each socket that runs it.
+     */
+    const counting = (): {
+      wrap: (made: ScoreboardStore) => ScoreboardStore
+      asked: (gameId: string) => number
+      onAsked: (step: () => void) => void
+    } => {
+      const asked = new Map<string, number>()
+      let next: (() => void) | undefined
+      return {
+        wrap: made => ({
+          ...made,
+          exists: async gameId => {
+            asked.set(gameId, (asked.get(gameId) ?? 0) + 1)
+            const step = next
+            next = undefined
+            step?.()
+            return await made.exists(gameId)
+          }
+        }),
+        asked: gameId => asked.get(gameId) ?? 0,
+        onAsked: step => {
+          next = step
+        }
+      }
+    }
+
     describe('who may see the game, asked at each check', function () {
       const pools: Pool[] = []
       after(async function () {
@@ -1513,35 +1542,6 @@ describe('the board timeline', function () {
           })
         )
       })
-
-      /**
-       * Counts how often the hub asks the store whether a game's board
-       * exists: once a check, and once more for each socket that runs it.
-       */
-      const counting = (): {
-        wrap: (made: ScoreboardStore) => ScoreboardStore
-        asked: (gameId: string) => number
-        onAsked: (step: () => void) => void
-      } => {
-        const asked = new Map<string, number>()
-        let next: (() => void) | undefined
-        return {
-          wrap: made => ({
-            ...made,
-            exists: async gameId => {
-              asked.set(gameId, (asked.get(gameId) ?? 0) + 1)
-              const step = next
-              next = undefined
-              step?.()
-              return await made.exists(gameId)
-            }
-          }),
-          asked: gameId => asked.get(gameId) ?? 0,
-          onAsked: step => {
-            next = step
-          }
-        }
-      }
 
       /**
        * A database for the hub, on a pool of its own, that can run a step
@@ -1869,19 +1869,85 @@ describe('the board timeline', function () {
         }
       }
       const POOL_TIMEOUT = 'timeout exceeded when trying to connect'
-      /** A socket is open before it is admitted, which reads the same database. */
-      const admitted = async (): Promise<void> => {
-        await new Promise(resolve => setTimeout(resolve, 150))
+      /**
+       * A socket is open before it is admitted, which reads the same database:
+       * waits for the hub to admit `count` of `socket`, a `gameId kind[ timeline]`.
+       */
+      const admitted = async (
+        worker: Worker,
+        socket: string,
+        count = 1
+      ): Promise<void> => {
+        await until(
+          `${socket} admitted`,
+          () => worker.admitted.filter(one => one === socket).length >= count
+        )
+      }
+      /**
+       * Waits until a check that began after this call has been refused and
+       * dealt with: a room's checks run one at a time, so the second refusal
+       * from now comes after the first one's end. Stops if the socket closes.
+       */
+      const refusedTwice = async (
+        failing: ReturnType<typeof failingDb>,
+        probe: Probe
+      ): Promise<void> => {
+        const before = failing.refusals()
+        await until(
+          'two more refusals',
+          () =>
+            failing.refusals() >= before + 2 ||
+            probe.socket.readyState !== WebSocket.OPEN
+        )
+      }
+      /**
+       * Whether the hub still holds the socket open. It answers a ping only
+       * while it does, and a close it had sent before would come first.
+       */
+      const answers = async (probe: Probe): Promise<boolean> => {
+        if (probe.socket.readyState !== WebSocket.OPEN) return false
+        const pong = new Promise<boolean>(resolve =>
+          probe.socket.once('pong', () => {
+            resolve(true)
+          })
+        )
+        probe.socket.ping()
+        return await Promise.race([pong, probe.closed.then(() => false)])
+      }
+      /**
+       * Starts a worker whose regular checks run only when `turn` is called,
+       * so any other check is one the hub asked for itself.
+       */
+      const checkedByHand = async (
+        start: (checkMs: number) => Promise<Worker>
+      ): Promise<{ worker: Worker; turn: () => void }> => {
+        const checkMs = 86_399_999
+        const real = globalThis.setInterval
+        let check: (() => void) | undefined
+        globalThis.setInterval = ((run: () => void, ms?: number) => {
+          if (ms === checkMs) check = run
+          return real(run, ms)
+        }) as typeof setInterval
+        try {
+          const worker = await start(checkMs)
+          if (check == null) throw new Error('The hub set no regular check')
+          return { worker, turn: check }
+        } finally {
+          globalThis.setInterval = real
+        }
       }
 
       it('keeps a room’s sockets and asks again soon, not at the next regular check', async function () {
         const failing = failingDb()
-        const worker = await startWorker({
-          db: failing.db,
-          checkMs: 200,
-          starvedCheckMs: 20,
-          starvedCloseMs: HOUR
-        })
+        const { worker, turn } = await checkedByHand(
+          async checkMs =>
+            await startWorker({
+              db: failing.db,
+              checkMs,
+              starvedCheckMs: 20,
+              starvedCloseMs: HOUR
+            })
+        )
         const gameId = await newGame()
         const owner = await addPerson(db, 'starvedOwner', {
           owns: teams.home.id
@@ -1894,17 +1960,16 @@ describe('the board timeline', function () {
           `${worker.ws}/${gameId}/socket?timeline=1`,
           owner
         )
-        await admitted()
+        await admitted(worker, `${gameId} viewer timeline`, 2)
         logged.length = 0
         failing.refuse(POOL_TIMEOUT)
-        await new Promise(resolve => setTimeout(resolve, 400))
-        // Two regular checks in that time, and more than that many asks.
-        expect(failing.refusals()).greaterThan(2)
+        turn()
+        // One regular check: every ask after it is the hub asking again.
+        await until('more asks', () => failing.refusals() > 2)
         expect(logged.join()).includes('asking again')
         expect(logged.join()).not.includes('authorization')
         for (const socket of [first, second])
-          expect(socket.socket.readyState).equals(WebSocket.OPEN)
-        failing.refuse(undefined)
+          expect(await answers(socket)).equals(true)
         // A session that ended while it could not ask is still noticed.
         await db
           .deleteFrom('auth_sessions')
@@ -1914,6 +1979,7 @@ describe('the board timeline', function () {
           .deleteFrom('api_tokens')
           .where('user_id', '=', owner.userId)
           .execute()
+        failing.refuse(undefined)
         expect(await first.closed).equals(4401)
         expect(await second.closed).equals(4401)
       })
@@ -1931,61 +1997,84 @@ describe('the board timeline', function () {
           `${worker.ws}/${gameId}/socket?timeline=1`,
           runner
         )
-        await admitted()
+        await admitted(worker, `${gameId} viewer timeline`)
         logged.length = 0
         failing.refuse(POOL_TIMEOUT)
         await until('a failed check', () =>
           logged.some(line => line.includes('asking again'))
         )
         clock += 10 * 60_000 - 1
-        await new Promise(resolve => setTimeout(resolve, 100))
-        expect(listener.socket.readyState).equals(WebSocket.OPEN)
+        await refusedTwice(failing, listener)
+        expect(await answers(listener)).equals(true)
         clock += 2
         expect(await listener.closed).equals(1011)
       })
 
       it('starts the time again after a check that succeeds', async function () {
         const failing = failingDb()
+        const checks = counting()
         const worker = await startWorker({
           db: failing.db,
           checkMs: 40,
           starvedCheckMs: 20,
-          starvedCloseMs: 10 * 60_000
+          starvedCloseMs: 10 * 60_000,
+          store: checks.wrap
         })
         const gameId = await newGame()
         const listener = await opened(
           `${worker.ws}/${gameId}/socket?timeline=1`,
           runner
         )
-        await admitted()
+        await admitted(worker, `${gameId} viewer timeline`)
+        logged.length = 0
         failing.refuse(POOL_TIMEOUT)
-        await new Promise(resolve => setTimeout(resolve, 100))
+        await until('a failed check', () =>
+          logged.some(line => line.includes('asking again'))
+        )
         clock += 10 * 60_000 - 1
         failing.refuse(undefined)
-        await new Promise(resolve => setTimeout(resolve, 100))
+        // A check asks for the board only once it has read the game, and the
+        // next check begins only when it has ended: the second ask from here
+        // means the first one's check succeeded.
+        const asked = checks.asked(gameId)
+        await until(
+          'a check that succeeds',
+          () => checks.asked(gameId) >= asked + 2
+        )
         failing.refuse(POOL_TIMEOUT)
         clock += 2
-        await new Promise(resolve => setTimeout(resolve, 100))
-        expect(listener.socket.readyState).equals(WebSocket.OPEN)
+        await refusedTwice(failing, listener)
+        expect(await answers(listener)).equals(true)
+        // The time runs again from the first refusal after that check.
+        clock += 10 * 60_000
+        expect(await listener.closed).equals(1011)
       })
 
-      /** A worker on a database that can refuse, and a game with a publisher and a dashboard. */
+      /**
+       * A worker on a database that can refuse, and a game with a publisher
+       * and a dashboard. Its regular checks run by hand: on a timer they queue
+       * faster than a slow database answers them, and hold up the room.
+       */
       const runningRoom = async (
         starvedCloseMs: number
       ): Promise<{
         failing: ReturnType<typeof failingDb>
         worker: Worker
+        turn: () => void
         gameId: string
         publisher: Probe
         dashboard: Probe
       }> => {
         const failing = failingDb()
-        const worker = await startWorker({
-          db: failing.db,
-          checkMs: 40,
-          starvedCheckMs: 20,
-          starvedCloseMs
-        })
+        const { worker, turn } = await checkedByHand(
+          async checkMs =>
+            await startWorker({
+              db: failing.db,
+              checkMs,
+              starvedCheckMs: 20,
+              starvedCloseMs
+            })
+        )
         const gameId = await newGame()
         const publisher = await opened(`${worker.ws}/${gameId}/publish`, runner)
         const dashboard = await opened(
@@ -1993,21 +2082,22 @@ describe('the board timeline', function () {
           runner
         )
         await messages(dashboard, 1)
-        await admitted()
-        return { failing, worker, gameId, publisher, dashboard }
+        await admitted(worker, `${gameId} publisher`)
+        await admitted(worker, `${gameId} dashboard`)
+        return { failing, worker, turn, gameId, publisher, dashboard }
       }
 
       it('keeps a publisher and a dashboard through failed checks, and the time still runs', async function () {
-        const { failing, publisher, dashboard } = await runningRoom(HOUR)
+        const { failing, turn, publisher, dashboard } = await runningRoom(HOUR)
         logged.length = 0
         failing.refuse(POOL_TIMEOUT)
-        await new Promise(resolve => setTimeout(resolve, 300))
-        // The regular checks are not what asks: the starved ones come faster.
-        expect(failing.refusals()).greaterThan(4)
+        turn()
+        // One regular check: every ask after it is the hub asking again.
+        await until('more asks', () => failing.refusals() > 4)
         expect(logged.join()).includes('asking again')
         expect(logged.join()).not.includes('authorization')
         for (const socket of [publisher, dashboard])
-          expect(socket.socket.readyState).equals(WebSocket.OPEN)
+          expect(await answers(socket)).equals(true)
         // The time was never reset by a check that swallowed its failure:
         clock += HOUR + 1
         expect(await publisher.closed).equals(1011)
@@ -2015,19 +2105,23 @@ describe('the board timeline', function () {
       })
 
       it('leaves a plain viewer open when the time is up, as nobody checks its authority', async function () {
-        const { failing, worker, gameId, publisher } = await runningRoom(HOUR)
+        const { failing, worker, turn, gameId, publisher } =
+          await runningRoom(HOUR)
         const viewer = await opened(`${worker.ws}/${gameId}/socket`)
+        await admitted(worker, `${gameId} viewer`)
         failing.refuse(POOL_TIMEOUT)
+        turn()
         await until('a failed check', () => failing.refusals() > 0)
         clock += HOUR + 1
         expect(await publisher.closed).equals(1011)
-        await new Promise(resolve => setTimeout(resolve, 60))
-        expect(viewer.socket.readyState).equals(WebSocket.OPEN)
+        // The hub closes a room's sockets in one pass, so it has been passed by.
+        expect(await answers(viewer)).equals(true)
       })
 
       it('closes a socket whose check fails for another reason, at once', async function () {
-        const { failing, publisher, dashboard } = await runningRoom(HOUR)
+        const { failing, turn, publisher, dashboard } = await runningRoom(HOUR)
         failing.failCredentials('relation "auth_sessions" does not exist')
+        turn()
         expect(await publisher.closed).equals(1011)
         expect(await dashboard.closed).equals(1011)
         expect(logged.join()).includes('authorization')
@@ -2074,14 +2168,16 @@ describe('the board timeline', function () {
         const seen = dashboard.texts.length
         publisher.socket.send(JSON.stringify({ balls: 2 }))
         await messages(viewer, 2)
+        await messages(dashboard, seen + 1)
         const before = dashboard.texts.length
         expect(before).equals(seen + 1)
         failing.refuse(POOL_TIMEOUT)
         await worker.store.mergeWatcher(gameId, { balls: 3 }, clock)
         await messages(viewer, 3)
-        await new Promise(resolve => setTimeout(resolve, 60))
+        // The hub sends to a room's sockets in one pass, so a message to the
+        // dashboard would come before the answer.
+        expect(await answers(dashboard)).equals(true)
         expect(dashboard.texts.length).equals(before)
-        expect(dashboard.socket.readyState).equals(WebSocket.OPEN)
         failing.refuse(undefined)
         await messages(dashboard, before + 1)
         const last = JSON.parse(dashboard.texts.at(-1)!) as {
@@ -2103,7 +2199,7 @@ describe('the board timeline', function () {
           `${worker.ws}/${gameId}/socket?timeline=1`,
           runner
         )
-        await admitted()
+        await admitted(worker, `${gameId} viewer timeline`)
         failing.failCredentials('relation "auth_sessions" does not exist')
         expect(await listener.closed).equals(1011)
         expect(logged.join()).includes('authorization')
