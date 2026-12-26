@@ -2765,6 +2765,7 @@ function Shell(props: AppProps): React.ReactElement {
                           ? route.next
                           : undefined
                     }
+                    email={route.name === 'signIn' ? route.email : undefined}
                     client={client}
                     onSignedIn={signedIn}
                     onDiscover={() => {
