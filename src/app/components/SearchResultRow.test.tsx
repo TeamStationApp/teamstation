@@ -10,8 +10,8 @@ import type {
 } from '../../common/search/types'
 import { userIdOfGumbo } from '../../common/userId'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
+import { clearOf } from './easedToggle'
 import {
-  clearOf,
   FOLLOW_HEIGHT_REM,
   FOLLOW_SLOP,
   kindLabel,

@@ -10,6 +10,7 @@ import {
 } from '../../common/api'
 import { asEventInfo, type EventInfo } from '../../common/eventInfo'
 import { userIdOfGumbo } from '../../common/userId'
+import { motionSettled } from '../../test/motionTesting'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { canScheduleRsvp, ScheduleRsvpControl } from './ScheduleRsvpControl'
 
@@ -160,6 +161,8 @@ describe('compact upcoming schedule RSVP control', () => {
         .find(row => row.textContent === 'Done')!
         .click()
     })
+    // The button cross-fades to the faces.
+    await motionSettled()
     expect(
       document.querySelector('[data-testid="schedule-rsvp-button"]')
     ).equals(null)
@@ -191,6 +194,7 @@ describe('compact upcoming schedule RSVP control', () => {
         .find(row => row.textContent === 'Done')!
         .click()
     })
+    await motionSettled()
     expect(
       getComputedStyle(
         document.querySelector(
@@ -205,6 +209,7 @@ describe('compact upcoming schedule RSVP control', () => {
     await act(async () => {
       root!.render(node)
     })
+    await motionSettled()
     expect(
       document.querySelectorAll('[data-testid^="schedule-rsvp-avatar-"]')
     ).length(2)

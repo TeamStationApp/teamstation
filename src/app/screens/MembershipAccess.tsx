@@ -2,8 +2,10 @@ import React, { useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
-import { Button } from '../components/Button'
+import { EasedSwap } from '../components/EasedSwap'
+import { Expanding } from '../components/Expanding'
 import { RadioMark } from '../components/RadioMark'
+import { SteadyButton } from '../components/SteadyButton'
 import { WarningSheet } from '../components/WarningSheet'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
@@ -13,6 +15,11 @@ const resourceName = {
   videos: 'Videos',
   plays: 'Plays'
 } as const
+
+/** Every label the button shows on the page, where it goes once a request is sent. */
+const PAGE_LABELS = ['Log in / Sign up', 'Request membership', 'Send request']
+/** In the sheet it stays, to close it. */
+const SHEET_LABELS = [...PAGE_LABELS, 'Done']
 
 /** A request is explicit and names one team; it never grants access itself. */
 export function MembershipAccess({
@@ -126,43 +133,41 @@ export function MembershipAccess({
   const onAction = (): void => {
     action().catch(() => undefined)
   }
-  const choicesView =
-    !sent &&
-    choices?.map(team => (
-      <Pressable
-        key={team.id}
-        accessibilityRole="radio"
-        accessibilityLabel={team.name}
-        accessibilityState={{ checked: selected === team.id }}
-        disabled={busy}
-        onPress={() => {
-          setSelected(team.id)
-        }}
+  const choosing = !sent && choices != null
+  const choiceRows = choices?.map(team => (
+    <Pressable
+      key={team.id}
+      accessibilityRole="radio"
+      accessibilityLabel={team.name}
+      accessibilityState={{ checked: selected === team.id }}
+      disabled={busy}
+      onPress={() => {
+        setSelected(team.id)
+      }}
+      style={{
+        padding: theme.rem(0.75),
+        minHeight: 48,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: theme.rem(0.75),
+        borderBottomWidth: 1,
+        borderBottomColor:
+          presentation === 'sheet' ? '#806100' : theme.secondaryTextColor
+      }}
+    >
+      <Text
         style={{
-          padding: theme.rem(0.75),
-          minHeight: 48,
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: theme.rem(0.75),
-          borderBottomWidth: 1,
-          borderBottomColor:
-            presentation === 'sheet' ? '#806100' : theme.secondaryTextColor
+          flex: 1,
+          color: presentation === 'sheet' ? '#211B00' : theme.primaryTextColor,
+          fontFamily: theme.semiBoldTextFont,
+          fontSize: theme.rem(1)
         }}
       >
-        <Text
-          style={{
-            flex: 1,
-            color:
-              presentation === 'sheet' ? '#211B00' : theme.primaryTextColor,
-            fontFamily: theme.semiBoldTextFont,
-            fontSize: theme.rem(1)
-          }}
-        >
-          {team.name}
-        </Text>
-        <RadioMark on={selected === team.id} />
-      </Pressable>
-    ))
+        {team.name}
+      </Text>
+      <RadioMark eased on={selected === team.id} />
+    </Pressable>
+  ))
   if (presentation === 'sheet')
     return (
       <WarningSheet
@@ -172,27 +177,28 @@ export function MembershipAccess({
         onAction={onAction}
         onClose={() => onClose?.()}
         busy={busy}
+        eased={SHEET_LABELS}
       >
-        {choicesView}
+        <Expanding open={choosing}>{choiceRows}</Expanding>
       </WarningSheet>
     )
+  const gap = theme.rem(1)
   return (
-    <View
-      testID="statsMembershipAccess"
-      style={{ gap: theme.rem(1), padding: theme.rem(1) }}
-    >
-      <Text
-        accessibilityRole="alert"
-        style={{
-          color: theme.primaryTextColor,
-          fontFamily: theme.semiBoldTextFont,
-          fontSize: theme.rem(1.125),
-          textAlign: 'center'
-        }}
-      >
-        {message}
-      </Text>
-      {detail != null && (
+    <View testID="statsMembershipAccess" style={{ gap, padding: theme.rem(1) }}>
+      <EasedSwap id={message}>
+        <Text
+          accessibilityRole="alert"
+          style={{
+            color: theme.primaryTextColor,
+            fontFamily: theme.semiBoldTextFont,
+            fontSize: theme.rem(1.125),
+            textAlign: 'center'
+          }}
+        >
+          {message}
+        </Text>
+      </EasedSwap>
+      <EasedSwap id={detail ?? ''} open={detail != null} gap={gap}>
         <Text
           style={{
             color: theme.primaryTextColor,
@@ -203,18 +209,21 @@ export function MembershipAccess({
         >
           {detail}
         </Text>
-      )}
-      {choicesView}
-      {!sent && (
-        <Button
+      </EasedSwap>
+      <Expanding open={choosing} gap={gap}>
+        {choiceRows}
+      </Expanding>
+      <Expanding open={!sent} gap={gap}>
+        <SteadyButton
+          labels={PAGE_LABELS}
           label={actionLabel}
           onPress={onAction}
           busy={busy}
           color="#1565C0"
           textColor="#FFFFFF"
-          style={{ alignSelf: 'center' }}
+          place={{ alignSelf: 'center' }}
         />
-      )}
+      </Expanding>
     </View>
   )
 }

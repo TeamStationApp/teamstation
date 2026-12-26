@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Text } from 'react-native'
 
-import { Button } from '../components/Button'
 import { CancelAction } from '../components/CancelAction'
+import { EasedSwap } from '../components/EasedSwap'
+import { SteadyButton } from '../components/SteadyButton'
 import { lstrings, sprintf } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
-import { ChatActionOverlay } from './ChatActionOverlay'
+import { ACTION_OVERLAY_GAP_REM, ChatActionOverlay } from './ChatActionOverlay'
 import { getChatStyles } from './chatStyles'
 
 export type ChatSafetyAction = 'block' | 'unblock' | 'report' | 'reportAndBlock'
@@ -82,12 +83,16 @@ export function ChatBlockConfirmation(props: {
           {unblock ? lstrings.chat_unblock_detail : lstrings.chat_block_detail}
         </Text>
       )}
-      {failed && (
+      <EasedSwap
+        id="failed"
+        open={failed}
+        gap={theme.rem(ACTION_OVERLAY_GAP_REM)}
+      >
         <Text style={styles.error} accessibilityLiveRegion="polite">
           {lstrings.chat_block_failed}
         </Text>
-      )}
-      <Button
+      </EasedSwap>
+      <SteadyButton
         testID="chat-safety-confirm"
         label={label}
         accessibilityLabel={label}

@@ -155,7 +155,6 @@ describe('request classes', function () {
     expect(name('POST', '/api/v1/users?slug=moob-7k2q9xwd')).equals(undefined)
     expect(name('GET', '/api/v1/players/usr_1')).equals('player')
     expect(name('GET', '/api/v1/players/usr_1?forTeam=tem_1')).equals('player')
-    expect(name('GET', '/api/v1/players/usr_1/highlights')).equals(undefined)
     expect(name('GET', '/api/v1/players')).equals(undefined)
     expect(name('PATCH', '/api/v1/players/usr_1')).equals(undefined)
     expect(name('GET', '/api/v1/chat/dm-reach?userId=usr_1')).equals('dm-reach')
@@ -183,7 +182,7 @@ describe('request classes', function () {
     expect(REQUEST_CLASSES.map(row => row.name)).includes('history-page')
   })
 
-  it('names a league or division group read by its group, and no other read of it', function () {
+  it('names a team, league or division group read by its group, and no other read of it', function () {
     expect(requestClass('GET', '/api/v1/divisions/div_1')).deep.equals({
       class: 'group-read',
       method: 'GET',
@@ -194,7 +193,10 @@ describe('request classes', function () {
     expect(
       requestClass('GET', '/api/v1/leagues/lea_1?x=1')?.conversation
     ).equals('lea_1')
-    expect(requestClass('GET', '/api/v1/teams/tea_1')).equals(null)
+    expect(requestClass('GET', '/api/v1/teams/tea_1')?.conversation).equals(
+      'tea_1'
+    )
+    expect(requestClass('GET', '/api/v1/teams/search')).equals(null)
     expect(requestClass('PUT', '/api/v1/divisions/div_1')).equals(null)
     expect(requestClass('GET', '/api/v1/divisions/div_1/games')).equals(null)
     expect(requestClass('GET', '/api/v1/groups/division/div_1')).equals(null)
@@ -213,6 +215,97 @@ describe('request classes', function () {
     expect(
       requestClass('PUT', '/api/v1/leagues/lea_1/umpire-requirements')
     ).equals(null)
+  })
+
+  it('names what the pages with a hero card ask, and no other request of theirs', function () {
+    const asked: Array<[request: string, name: string | undefined]> = [
+      ['GET /me/roles', 'roles'],
+      ['GET /me/roles/x', undefined],
+      ['GET /teams/tem_1/players/usr_1/guardians', 'player-guardians'],
+      ['POST /teams/tem_1/players/usr_1/guardians', 'player-guardians'],
+      ['DELETE /teams/tem_1/players/usr_1/guardians/usr_2', 'player-guardians'],
+      ['DELETE /teams/tem_1/players/usr_1/guardians', undefined],
+      ['GET /events/evt_1/info', 'event-replies'],
+      ['GET /events/evt_1', undefined],
+      ['PUT /events/evt_1/rsvps/usr_1', 'event-reply'],
+      ['PUT /events/evt_1/rsvps', undefined],
+      ['GET /sponsor-rows?teamId=tem_1', 'sponsor-rows'],
+      ['PUT /sponsor-rows', undefined],
+      ['GET /players/usr_1/highlights?before=3', 'player-highlights'],
+      ['GET /videos/vid_1/highlights', undefined],
+      ['GET /players/usr_1/stats', 'player-stats'],
+      ['GET /teams/tem_1/stats', undefined],
+      ['PUT /teams/tem_1/players/usr_1/settings', 'player-save'],
+      ['PUT /players/usr_1/settings', 'player-save'],
+      ['GET /players/usr_1/settings', undefined],
+      ['PUT /people/usr_1/age', 'person-age'],
+      ['PUT /me/account/age', undefined],
+      ['GET /teams/search?query=a', undefined],
+      ['GET /teams?view=public', undefined],
+      ['PUT /teams/tem_1', undefined],
+      ['GET /teams/tem_1/people/usr_1', 'person-page'],
+      ['GET /leagues/lea_1/people/usr_1', 'person-page'],
+      ['GET /teams/tem_1/people', undefined],
+      ['GET /teams/tem_1/games?limit=9', 'team-games'],
+      ['POST /teams/tem_1/games', undefined],
+      ['GET /divisions/div_1/games', undefined],
+      ['GET /divisions/div_1/standings', 'standings'],
+      ['GET /invites?scopeType=team', 'scope-invites'],
+      ['GET /invites/inv_1', undefined],
+      ['GET /me/follows', 'follows'],
+      ['PUT /me/follows/team/tem_1', 'follow'],
+      ['DELETE /me/follows/team/tem_1', 'unfollow'],
+      ['PUT /manage/team/tem_1/people/usr_1/roles/coach', 'role-give'],
+      ['DELETE /manage/team/tem_1/people/usr_1/roles/coach', undefined],
+      ['PUT /manage/team/tem_1/people/usr_1/roles', undefined],
+      ['PUT /groups/division/div_1', 'group-save'],
+      ['GET /manage/league/lea_1', 'group-people'],
+      ['GET /manage/league/lea_1/people', undefined],
+      ['GET /game-requests?scopeKind=team', 'game-requests'],
+      ['POST /game-requests', undefined],
+      ['PUT /manage/league/lea_1/safesport', 'safesport-save'],
+      ['PUT /manage/team/tem_1/safesport', undefined],
+      ['PUT /leagues/lea_1/umpire-settings', 'umpire-save'],
+      ['GET /leagues/lea_1/umpire-settings', undefined],
+      ['DELETE /manage/team/tem_1/people/usr_1', 'person-remove'],
+      ['DELETE /divisions/div_1/memberships/tem_1', 'participation-end'],
+      ['PUT /divisions/div_1/memberships/tem_1', undefined],
+      ['PUT /parent-links', 'parent-leave'],
+      ['POST /relationship-requests', 'relationship-request'],
+      ['POST /relationship-requests/rel_1/accept', undefined],
+      ['GET /me/account', 'account'],
+      ['PUT /me/account/name', 'account-save'],
+      ['PUT /me/account/photo', 'account-save'],
+      ['PUT /me/account/password', 'account-save'],
+      ['PUT /me/account/emails/primary', 'account-save'],
+      ['POST /me/account/password/reset', 'account-code'],
+      ['POST /me/account/emails/request', 'account-code'],
+      ['POST /me/account/emails/confirm', 'account-code'],
+      ['DELETE /me/account', 'account-delete'],
+      ['DELETE /me/account/photo', undefined],
+      ['GET /chat/blocks', 'chat-blocks'],
+      ['DELETE /chat/blocks/usr_1', 'chat-unblock'],
+      ['POST /chat/blocks', undefined],
+      ['GET /me/affiliations', 'affiliations'],
+      ['GET /me/api-keys?areas=a', 'api-keys'],
+      ['DELETE /me/api-keys/key_1', 'api-key-delete'],
+      ['POST /me/api-keys', undefined],
+      ['GET /users?view=administration&query=a', 'user-directory'],
+      ['GET /users?query=a', undefined],
+      ['GET /users/usr_1/administration', 'user-administration'],
+      ['PUT /users/usr_1/administration', undefined],
+      ['GET /node/logins?cursor=a', 'node-logins'],
+      ['GET /node/sessions', 'node-sessions']
+    ]
+    for (const [request, wanted] of asked) {
+      const [method, path] = request.split(' ')
+      const found = requestClass(method, `/api/v1${path}`)
+      expect(found?.class, request).equals(wanted)
+      // Only chat's paths name a conversation.
+      expect(found?.conversation ?? null, request).equals(null)
+      // And only under the API.
+      expect(requestClass(method, path), path).equals(null)
+    }
   })
 })
 
