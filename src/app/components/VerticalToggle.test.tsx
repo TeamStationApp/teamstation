@@ -92,6 +92,33 @@ describe('the vertical toggle', () => {
     expect(thumbAt(0, -5, 22)).equals(0)
   })
 
+  it('sets its drag up once, however often its row is drawn', async () => {
+    let draw: () => void = () => undefined
+    function Row(): React.ReactElement {
+      const [count, setCount] = React.useState(0)
+      draw = () => {
+        setCount(count + 1)
+      }
+      return (
+        <VerticalToggle
+          label={`Preferred days ${count}`}
+          options={OPTIONS}
+          value="weekend"
+          onChange={() => undefined}
+        />
+      )
+    }
+    await mount(<Row />)
+    const gesture = (): unknown =>
+      propsOf<{ gesture: unknown }>(GestureDetector)[0].gesture
+    const first = gesture()
+    await act(async () => {
+      draw()
+    })
+    expect(hasLabel('Preferred days 1: Weekend')).equals(true)
+    expect(gesture()).equals(first)
+  })
+
   it('sends its thumb to the end a drag chose, and back from one too short', async () => {
     const back = preferMotion(false)
     const chosen: Days[] = []

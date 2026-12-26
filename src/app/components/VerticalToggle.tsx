@@ -1,6 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, View } from 'react-native'
-import { GestureDetector, usePanGesture } from 'react-native-gesture-handler'
+import {
+  GestureDetector,
+  type PanGestureConfig,
+  usePanGesture
+} from 'react-native-gesture-handler'
 import Animated, {
   interpolateColor,
   ReduceMotion,
@@ -111,27 +115,33 @@ export function VerticalToggle<T extends string>({
     setDrags(count => count + 1)
   }, [])
   const travel = theme.rem(END_REM)
-  const drag = usePanGesture({
-    enabled: !frozen,
-    // Kept from the page's scroll once it is a drag, and left to the table's
-    // when it goes sideways.
-    activeOffsetY: [-DRAG_POINTS, DRAG_POINTS],
-    failOffsetX: [-2 * DRAG_POINTS, 2 * DRAG_POINTS],
-    shouldCancelWhenOutside: false,
-    onActivate: () => {
-      'worklet'
-      start.value = progress.value
-      scheduleOnRN(began)
-    },
-    onUpdate: event => {
-      'worklet'
-      progress.value = thumbAt(start.value, event.translationY, travel)
-    },
-    onDeactivate: event => {
-      'worklet'
-      scheduleOnRN(ended, event.canceled ? 0 : event.translationY)
-    }
-  })
+  // Kept between draws: a new configuration has the gesture taken down, sent
+  // to the native side whole and set up again.
+  const pan = useMemo<PanGestureConfig>(
+    () => ({
+      enabled: !frozen,
+      // Kept from the page's scroll once it is a drag, and left to the table's
+      // when it goes sideways.
+      activeOffsetY: [-DRAG_POINTS, DRAG_POINTS],
+      failOffsetX: [-2 * DRAG_POINTS, 2 * DRAG_POINTS],
+      shouldCancelWhenOutside: false,
+      onActivate: () => {
+        'worklet'
+        start.value = progress.value
+        scheduleOnRN(began)
+      },
+      onUpdate: event => {
+        'worklet'
+        progress.value = thumbAt(start.value, event.translationY, travel)
+      },
+      onDeactivate: event => {
+        'worklet'
+        scheduleOnRN(ended, event.canceled ? 0 : event.translationY)
+      }
+    }),
+    [frozen, travel, began, ended, progress, start]
+  )
+  const drag = usePanGesture(pan)
   // With Reduce Motion on, a thumb at each end, one fading into the other.
   const thumb = useAnimatedStyle(() =>
     reduced
