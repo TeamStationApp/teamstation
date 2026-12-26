@@ -91,18 +91,32 @@ export function selectionQuery(query: Query, teams: boolean): Filter {
 }
 
 /**
- * Whether `teams` may draft in the season: active in any division of it. The
- * one test for draft setup's Add teams, its write, and every later read.
+ * Whether `teams` may draft in the season by its place (`st`, a
+ * `division_teams` row) in one division (`s`) of it: it plays there, and
+ * belongs to the league or is managed by that division.
+ */
+export function draftTeamIn(
+  leagueId: string,
+  seasonId: string | RawBuilder<string>
+): RawBuilder<boolean> {
+  return sql<boolean>`teams.kind='full' and teams.merged_into is null
+    and st.active and s.season_id = ${seasonId} and s.league_id = ${leagueId}
+    and (teams.league_id = ${leagueId} or exists (
+      select 1 from division_team_parents p where p.team_id=teams.id and p.division_id=s.id))`
+}
+
+/**
+ * Whether `teams` may draft in the season: active in any division of it
+ * (`draftTeamIn`). The one test for draft setup's Add teams, its write, and
+ * every later read.
  */
 export function draftTeamEligible(
   leagueId: string,
   seasonId: string | RawBuilder<string>
 ): RawBuilder<boolean> {
-  return sql<boolean>`teams.kind='full' and teams.merged_into is null and exists (
+  return sql<boolean>`exists (
     select 1 from division_teams st join divisions s on s.id = st.division_id
-    where st.team_id = teams.id and st.active and s.season_id = ${seasonId} and s.league_id = ${leagueId}
-      and (teams.league_id = ${leagueId} or exists (
-        select 1 from division_team_parents p where p.team_id=teams.id and p.division_id=s.id)))`
+    where st.team_id = teams.id and ${draftTeamIn(leagueId, seasonId)})`
 }
 
 function page(items: PoolCandidate[], limit: number): PoolCandidatePage {

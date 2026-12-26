@@ -600,7 +600,10 @@ clients. Recoverability depends on an authorized device retaining old keys.
 Every assessment and every draft belongs to one season of its league. `POST` on
 either collection requires `seasonId`, and `?season=` narrows either list to one,
 which the answer then names as `season`.
-A draft may take the teams of any division of its season.
+A draft may take the teams of any division of its season. `GET
+/leagues/{leagueId}/drafts/{draftId}/divisions` lists that season's divisions in
+their order, each with the teams the draft may take, for the league's
+administrators.
 
 Who reads an assessment, its people, results and notes: an administrator of the
 league reads every one, an assessor those they are assigned to. Anybody else,

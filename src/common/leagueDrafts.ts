@@ -133,6 +133,21 @@ export interface DraftTeamPage {
   nextCursor: string | null
 }
 
+/**
+ * What draft setup's Add teams from division lists: the season's divisions,
+ * in its order, each with its teams a draft may take, by name.
+ */
+export interface DraftDivisions {
+  divisions: Array<{
+    id: string
+    name: string
+    logoUrl: string | null
+    leaguePictureUrl: string | null
+    teams: Array<{ id: string; name: string }>
+  }>
+}
+export type DraftDivision = DraftDivisions['divisions'][number]
+
 /** A draft team's emblem and lines, as the Search screen draws a team. */
 export interface DraftTeamChoice {
   teamId: string

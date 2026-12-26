@@ -921,7 +921,7 @@ describe('league draft API decisions at the database boundary', () => {
   })
   it('documents both explicit review/confirmation workflows', () => {
     const contract = draftPaths({})
-    expect(Object.keys(contract)).length(10)
+    expect(Object.keys(contract)).length(11)
     expect(contract).to.have.property(
       '/leagues/{leagueId}/drafts/{draftId}/announcements/send'
     )
