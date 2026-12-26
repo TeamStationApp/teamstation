@@ -6,18 +6,21 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import {
   asBattingRow,
+  asGameDetail,
   asPitchingRow,
   type BattingRow,
   type LineScoreSide,
   type PitchingRow,
   TeamStationClient
 } from '../../common/api'
+import type { GumboPlay } from '../../common/gumboPlay'
+import { halfOutcomes, lineScore } from '../../common/scoring/linescore'
 import { userIdOfGumbo } from '../../common/userId'
 import { PaneFrameProvider } from '../components/useBreakpoint'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
-import { battingOrder, BoxScore } from './BoxScore'
+import { battingOrder, BoxScore, runsByInning } from './BoxScore'
 import { GameScreen } from './GameScreen'
 
 let root: Root | undefined
@@ -461,6 +464,185 @@ async function moduleBoxScore(
   })
   return host.textContent ?? ''
 }
+
+describe('the line score’s innings', function () {
+  /** A completed play closing a half at the score after it. */
+  const play = (
+    atBatIndex: number,
+    inning: number,
+    halfInning: 'top' | 'bottom',
+    awayScore: number,
+    homeScore: number
+  ): GumboPlay =>
+    ({
+      about: { atBatIndex, inning, halfInning },
+      result: { eventType: 'field_out', awayScore, homeScore },
+      count: { balls: 0, strikes: 0, outs: 3 },
+      runners: [],
+      playEvents: []
+    }) as unknown as GumboPlay
+
+  async function lineOf(
+    plays: GumboPlay[],
+    away: number,
+    home: number
+  ): Promise<{ away: string[]; home: string[] }> {
+    // Stored as the server stores it, and read as the app reads a game.
+    const stored = JSON.parse(
+      JSON.stringify(lineScore(plays, halfOutcomes(plays), away, home))
+    ) as Record<string, unknown>
+    const game = asGameDetail({
+      nonMemberView: false,
+      id: 'g1',
+      awayTeamId: 'away',
+      homeTeamId: 'home',
+      awayTeamName: 'Owls',
+      homeTeamName: 'Hawks',
+      divisionId: null,
+      startAt: null,
+      venue: null,
+      status: 'final',
+      homeScore: home,
+      awayScore: away,
+      ingestStatus: 'done',
+      ingestMessage: null,
+      canScore: false,
+      assignedRoles: { away: [], home: [] },
+      videos: [],
+      linescore: stored
+    })
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <BoxScore
+          game={game}
+          box={{ stats: undefined, batting: [], pitching: [] }}
+          theme={tsBallpark}
+          sideBySide={false}
+        />
+      )
+    })
+    return {
+      away: rowAcross(host, 'Owls'),
+      home: rowAcross(host, 'Hawks')
+    }
+  }
+
+  it('heads each column by its inning, and leaves a half with no plays a dash, its runs in their own inning', async function () {
+    // Part of a game imported: the top of the 2nd has no plays.
+    const shown = await lineOf(
+      [
+        play(0, 1, 'top', 1, 0),
+        play(1, 1, 'bottom', 1, 0),
+        play(2, 2, 'bottom', 1, 2),
+        play(3, 3, 'top', 3, 2),
+        play(4, 3, 'bottom', 3, 2)
+      ],
+      3,
+      2
+    )
+    expect(rowAcross(host!, 'Owls', 0).slice(1, 5)).deep.equals([
+      '1',
+      '2',
+      '3',
+      'R'
+    ])
+    expect(shown.away.slice(0, 5)).deep.equals(['Owls', '1', '–', '2', '3'])
+    expect(shown.home.slice(0, 5)).deep.equals(['Hawks', '0', '2', '0', '2'])
+  })
+
+  it('shows the bottom of a last inning nobody batted in as the same dash', async function () {
+    const shown = await lineOf(
+      [
+        play(0, 1, 'top', 0, 0),
+        play(1, 1, 'bottom', 0, 1),
+        play(2, 2, 'top', 0, 1)
+      ],
+      0,
+      1
+    )
+    expect(shown.away.slice(0, 4)).deep.equals(['Owls', '0', '0', '0'])
+    expect(shown.home.slice(0, 4)).deep.equals(['Hawks', '1', '–', '1'])
+  })
+
+  it('places a late inning stored alone under its own number, and falls back to the runs’ order for innings no real game has', function () {
+    const side: LineScoreSide = {
+      runs: [1, 2],
+      r: 3,
+      h: 1,
+      e: 0,
+      bb: 0,
+      k: 0,
+      hr: 0,
+      hbp: 0
+    }
+    const home: LineScoreSide = { ...side, runs: [0], r: 0 }
+    // A game imported from its 12th inning keeps the 12th's runs.
+    const late = runsByInning({
+      away: { ...side, runs: [2], r: 2 },
+      home,
+      innings: [{ num: 12, away: { runs: 2 }, home: { runs: 0 } }]
+    })
+    expect(late.away).deep.equals([...Array(11).fill(null), 2])
+    expect(late.home).deep.equals([...Array(11).fill(null), 0])
+    // Numbered far out, at 0, or in part: every run still shows, in order.
+    for (const num of [2_000_000_000, 0, 1.5]) {
+      const shown = runsByInning({
+        away: side,
+        home,
+        innings: [
+          { num: 1, away: { runs: 1 }, home: { runs: 0 } },
+          { num, away: { runs: 2 }, home: {} }
+        ]
+      })
+      expect(shown.away, String(num)).deep.equals([1, 2])
+      expect(shown.home, String(num)).deep.equals([0, null])
+    }
+  })
+
+  it('keeps a line score stored without its innings in its runs’ order', async function () {
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    const side = (runs: number[], r: number): LineScoreSide => ({
+      runs,
+      r,
+      h: 1,
+      e: 0,
+      bb: 0,
+      k: 0,
+      hr: 0,
+      hbp: 0
+    })
+    await act(async () => {
+      root!.render(
+        <BoxScore
+          game={{
+            ...gameFixture,
+            linescore: { away: side([1, 0], 1), home: side([2], 2) }
+          }}
+          box={{ stats: undefined, batting: [], pitching: [] }}
+          theme={tsBallpark}
+          sideBySide={false}
+        />
+      )
+    })
+    expect(rowAcross(host, 'Owls').slice(0, 4)).deep.equals([
+      'Owls',
+      '1',
+      '0',
+      '1'
+    ])
+    expect(rowAcross(host, 'Hawks').slice(0, 4)).deep.equals([
+      'Hawks',
+      '2',
+      '–',
+      '2'
+    ])
+  })
+})
 
 describe('the line score’s team names', function () {
   const side = (): LineScoreSide => ({

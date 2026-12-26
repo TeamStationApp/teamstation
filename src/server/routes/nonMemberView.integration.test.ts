@@ -56,8 +56,33 @@ describe('the non-member view', function () {
       .updateTable('games')
       .set({
         linescore: JSON.stringify({
-          away: side([0, 1, 2]),
-          home: side([2, 0, 4])
+          away: side([0, 1, 2, 0]),
+          home: side([2, 0, 4]),
+          innings: [
+            ...[0, 1, 2].map(index => ({
+              num: index + 1,
+              ordinalNum: ['1st', '2nd', '3rd'][index],
+              away: {
+                runs: [0, 1, 2][index],
+                hits: 2,
+                errors: 0,
+                leftOnBase: 1
+              },
+              home: {
+                runs: [2, 0, 4][index],
+                hits: 3,
+                errors: 1,
+                leftOnBase: 0
+              }
+            })),
+            // The home side, ahead, never batted in the bottom of the 4th.
+            {
+              num: 4,
+              ordinalNum: '4th',
+              away: { runs: 0, hits: 0, errors: 0, leftOnBase: 0 },
+              home: { hits: 0, errors: 0, leftOnBase: 0 }
+            }
+          ]
         })
       })
       .where('id', '=', game)
@@ -202,9 +227,16 @@ describe('the non-member view', function () {
           hr: null,
           hbp: null
         }
+        // Each inning keeps its number and runs, and nothing else.
         expect(body.linescore).deep.equals({
-          away: { runs: [0, 1, 2], r: 3, ...withheld },
-          home: { runs: [2, 0, 4], r: 6, ...withheld }
+          away: { runs: [0, 1, 2, 0], r: 3, ...withheld },
+          home: { runs: [2, 0, 4], r: 6, ...withheld },
+          innings: [
+            { num: 1, away: { runs: 0 }, home: { runs: 2 } },
+            { num: 2, away: { runs: 1 }, home: { runs: 0 } },
+            { num: 3, away: { runs: 2 }, home: { runs: 4 } },
+            { num: 4, away: { runs: 0 }, home: {} }
+          ]
         })
         expect(body.videos).to.have.length(1)
         expect(body.videos[0].posterUrl).to.be.a('string')

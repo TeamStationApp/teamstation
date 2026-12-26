@@ -5990,7 +5990,9 @@ export function openApiDocument(version: string): OpenApiDocument {
             'anonymous callers and signed-in callers who are members of neither team: ' +
             'that caller reads the game, its records, logos and videos with ' +
             'their posters, but each `linescore` side carries `runs` and `r` ' +
-            'alone (`h`, `e`, `bb`, `k`, `hr` and `hbp` are null), and ' +
+            'alone (`h`, `e`, `bb`, `k`, `hr` and `hbp` are null), the line ' +
+            'score\u2019s `innings` carry each inning\u2019s `num` and each side\u2019s `runs` ' +
+            'alone, and ' +
             '`canScore` and `canDj` are false and `coachSides` empty. ' +
             'Private notes, arrival timing, ingest details, scoring ownership and ' +
             'scoreboard access are null in this public projection. Playback ' +

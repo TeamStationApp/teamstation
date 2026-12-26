@@ -13,6 +13,7 @@ import type {
   BattingRow,
   BoxScore as BoxScoreData,
   GameDetail,
+  GameLineInning,
   LineScoreSide,
   PitchingRow
 } from '../../common/api'
@@ -340,11 +341,12 @@ function LineScore(props: {
   const { game, theme, empty = false } = props
   const styles = getStyles(theme)
   const paneWidth = usePaneWidth()
-  const line: Record<'away' | 'home', ShownSide> | null =
+  const line: ShownLine | null =
     game.linescore ?? (empty ? { away: NO_RUNS, home: NO_RUNS } : null)
   if (line == null) return null
 
-  const innings = Math.max(line.away.runs.length, line.home.runs.length)
+  const byInning = runsByInning(line)
+  const innings = byInning.away.length
   const rows: LineScoreRow[] = [
     { key: 'away', name: game.awayTeamName, side: line.away },
     { key: 'home', name: game.homeTeamName, side: line.home }
@@ -357,7 +359,7 @@ function LineScore(props: {
     ...Array.from({ length: innings }, (unused, index) => ({
       label: String(index + 1),
       sample: '9',
-      value: (row: LineScoreRow) => String(row.side.runs[index] ?? '–')
+      value: (row: LineScoreRow) => String(byInning[row.key][index] ?? '–')
     })),
     {
       label: 'R',
@@ -414,6 +416,49 @@ type ShownSide = Pick<LineScoreSide, 'runs' | 'h' | 'e' | 'hr'> & {
   r: number | null
 }
 const NO_RUNS: ShownSide = { runs: [], r: null, h: null, e: null, hr: null }
+
+/** The most innings a line score places by number; no real game comes near. */
+const MOST_INNINGS = 99
+
+type ShownLine = Record<'away' | 'home', ShownSide> & {
+  innings?: GameLineInning[]
+}
+
+/**
+ * Each side's runs inning by inning, first inning first, null where it has
+ * none to show. The innings by number place them, so a half with no plays (a
+ * game imported in part, or a half ended before anybody batted) keeps its
+ * column and shows a dash, as the bottom of a last inning nobody batted in
+ * does. A line score stored without its innings, or with innings that cannot
+ * place them, has only its runs, in order.
+ */
+export function runsByInning(
+  line: ShownLine
+): Record<'away' | 'home', Array<number | null>> {
+  const innings = line.innings ?? []
+  // Innings numbered past any real game, or not counted from 1, cannot place
+  // the runs, so the runs show in their stored order and none is dropped.
+  const placeable = innings.every(
+    inning =>
+      Number.isInteger(inning.num) &&
+      inning.num >= 1 &&
+      inning.num <= MOST_INNINGS
+  )
+  if (innings.length === 0 || !placeable) {
+    const count = Math.max(line.away.runs.length, line.home.runs.length)
+    const of = (side: ShownSide): Array<number | null> =>
+      Array.from({ length: count }, (unused, index) => side.runs[index] ?? null)
+    return { away: of(line.away), home: of(line.home) }
+  }
+  const byNum = new Map(innings.map(inning => [inning.num, inning]))
+  const count = Math.max(...byNum.keys())
+  const of = (which: 'away' | 'home'): Array<number | null> =>
+    Array.from(
+      { length: count },
+      (unused, index) => byNum.get(index + 1)?.[which].runs ?? null
+    )
+  return { away: of('away'), home: of('home') }
+}
 
 /** One side's row of the line score. */
 interface LineScoreRow {

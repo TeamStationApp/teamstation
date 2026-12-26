@@ -3881,10 +3881,13 @@ describe('api client', function () {
     })
     const client = new TeamStationClient({ baseUrl: 'http://x/api/v1', fetch })
     const game = await client.game('gam_1')
-    // The totals the scoreboard draws, and nothing it does not read.
+    // The totals the scoreboard draws, and each inning's runs by its number,
+    // which place them in the box score; nothing else it does not read.
     expect(game.linescore).deep.equals({
       away: { runs: [1], r: 1, h: 1, e: 0, bb: 0, k: 0, hr: 1, hbp: 0 },
-      home: { runs: [0], r: 0, h: 0, e: 0, bb: 0, k: 0, hr: 0, hbp: 0 }
+      home: { runs: [0], r: 0, h: 0, e: 0, bb: 0, k: 0, hr: 0, hbp: 0 },
+      // The bottom of the 1st has no plays, so no runs.
+      innings: [{ num: 1, away: { runs: 1 }, home: {} }]
     })
   })
 

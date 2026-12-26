@@ -1206,7 +1206,11 @@ export const asVideoSummary = asObject({
 export type VideoSummary = ReturnType<typeof asVideoSummary>
 
 export const asLineScoreSide = asObject({
-  /** Runs in each inning, first inning first. */
+  /**
+   * Runs in each half the side batted in, first inning first. A half with no
+   * plays has no entry, so the innings say which inning each is. A side that
+   * batted in no half holds its total as its one entry.
+   */
   runs: asArray(asNumber),
   r: asNumber,
   /** Null when the plays cannot say — which is not the same as none. */
@@ -1230,6 +1234,55 @@ export const asLineScoreSide = asObject({
 })
 
 export type LineScoreSide = ReturnType<typeof asLineScoreSide>
+
+/**
+ * One inning of a game's line score, by its number: each side's runs in it,
+ * absent for a half with no plays, which `runs` above leaves out.
+ */
+export const asGameLineInning = asObject({
+  num: asNumber,
+  away: asObject({ runs: asOptional(asNumber) }),
+  home: asObject({ runs: asOptional(asNumber) })
+})
+
+export interface GameLineInning {
+  num: number
+  away: { runs?: number }
+  home: { runs?: number }
+}
+
+const asGameLineSides = asObject({
+  away: asLineScoreSide,
+  home: asLineScoreSide
+})
+
+/**
+ * A game's line score: each side's runs and totals, and the innings by
+ * number, first inning first. A line score stored before they were kept has
+ * none, and its `runs` stand alone.
+ */
+function asGameLine(raw: unknown): {
+  away: LineScoreSide
+  home: LineScoreSide
+  innings?: GameLineInning[]
+} {
+  const sides = asGameLineSides(raw)
+  const innings = asOptional(asArray(asGameLineInning))(
+    (raw as { innings?: unknown }).innings
+  )
+  if (innings == null) return sides
+  // A half with no plays has no runs: no key, as the server leaves it out.
+  const side = (one: { runs?: number }): { runs?: number } =>
+    one.runs == null ? {} : { runs: one.runs }
+  return {
+    ...sides,
+    innings: innings.map(inning => ({
+      num: inning.num,
+      away: side(inning.away),
+      home: side(inning.home)
+    }))
+  }
+}
 
 export const asGameDetail = withEventMetadata(
   asObject({
@@ -1309,15 +1362,7 @@ export const asGameDetail = withEventMetadata(
      * two cannot disagree. An error is charged to the side that made it, which
      * is the fielding side.
      */
-    linescore: asOptional(
-      asNullable(
-        asObject({
-          away: asLineScoreSide,
-          home: asLineScoreSide
-        })
-      ),
-      null
-    ),
+    linescore: asOptional(asNullable(asGameLine), null),
     /**
      * Feet from home plate to the fence the game is played to: its own, its
      * division's or its league's, fixed once the game has plays. A server from
