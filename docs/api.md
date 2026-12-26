@@ -60,21 +60,23 @@ below). A search keeps only somebody every typed word finds, so each row found
 by typing lists, as `matched`, every typed word, folded: what the phone keeps to
 find them again offline.
 
-A **slug**, such as `sandiego-4f8m` or `moob-7k2q9xwd`, names one team or
-person. Every search of teams or people takes a whole one in the parameter
-that takes a name, and answers that team or person alone when the search may
-offer them, or else searches as for a name; part of a slug finds nobody by it.
+A **slug**, such as `sandiego-4f8m`, `spring2027-4f8m` or `moob-7k2q9xwd`,
+names one team, league, division, season or person. Every search of groups or
+people takes a whole one in the parameter that takes a name, and answers what
+it names alone when the search may offer it, or else searches as for a name;
+part of a slug finds nobody by it. Only the search socket finds a season, and
+only by its slug.
 `GET /users?slug=…` takes nothing else and answers `[{userId, shortName}]`, or
 `[]`: the person a slug names, by public short name, whether or not the asker
 could open their page. An account may ask for 60 slugs that name nothing in ten
 minutes; past that a slug finds it only people it could find anyway.
 Whoever may open a page reads its slug with the page's own answer, as `slug`:
-a team's from `GET /teams/:id`, signed out included, and a person's from
+a group's from `GET /{teams,divisions,leagues}/:id`, `view=brief` too, and
+`GET /seasons/:seasonId`, signed out included, and a person's from
 `GET /players/:userId`, `GET /{teams,divisions,leagues}/:id/people/:userId`,
 `GET /me/account`, `GET /users/:userId/account` and
-`GET /users/:userId/administration`. No list carries one, a league and a division
-have none, and Tess and service tokens are given no person's. Nothing changes a
-slug.
+`GET /users/:userId/administration`. No list carries one, and Tess and service
+tokens are given no person's. Nothing changes a slug.
 
 - **Repeat a parameter for several values:** `?division=a&division=b`.
 - **Leaving a parameter out keeps the collection's existing answer.** Adding
