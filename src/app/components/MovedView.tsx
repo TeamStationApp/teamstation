@@ -6,12 +6,7 @@ import React, {
   useMemo,
   useRef
 } from 'react'
-import {
-  Platform,
-  type StyleProp,
-  type View,
-  type ViewStyle
-} from 'react-native'
+import { Platform, type StyleProp, View, type ViewStyle } from 'react-native'
 import Animated, {
   type AnimatedStyle,
   ReduceMotion,
@@ -140,20 +135,21 @@ export function useMoved(arrangement: string, held?: () => boolean): Move {
   }
 }
 
-/** A view that what comes and goes above it moves (`useMoved`). */
-export function MovedView({
-  arrangement,
-  held,
-  style,
-  testID,
-  children
-}: {
+interface MovedViewProps {
   arrangement: string
   held?: () => boolean
   style?: StyleProp<ViewStyle>
   testID?: string
   children?: React.ReactNode
-}): React.ReactElement {
+}
+
+function WebMovedView({
+  arrangement,
+  held,
+  style,
+  testID,
+  children
+}: MovedViewProps): React.ReactElement {
   const moved = useMoved(arrangement, held)
   return (
     <Around.Provider value={moved.place}>
@@ -167,3 +163,26 @@ export function MovedView({
     </Around.Provider>
   )
 }
+
+/**
+ * Never moved but by the layout. It stays a view of its own, so that what is
+ * inside it, moved with it, has not moved in the view around it.
+ */
+export function PhoneMovedView({
+  style,
+  testID,
+  children
+}: Omit<MovedViewProps, 'arrangement' | 'held'>): React.ReactElement {
+  return (
+    <View collapsable={false} testID={testID} style={style}>
+      {children}
+    </View>
+  )
+}
+
+/**
+ * A view that what comes and goes above it moves (`useMoved`): on the phones a
+ * plain one, as a list has one for each of its lines.
+ */
+export const MovedView: React.ComponentType<MovedViewProps> =
+  Platform.OS === 'web' ? WebMovedView : PhoneMovedView
