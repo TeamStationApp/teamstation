@@ -3071,9 +3071,15 @@ describe('a game swapped under the coach screen', function () {
           }
         })
       }
+      // The old editor stays in the page while it fades out, before the new
+      // one, so a press by label would land in it and be lost with it.
+      const before = node('Save Rosters')!
       await notice(changes)
       await waitFor(() => opens === 2, 'the game read again')
-      await waitFor(() => node('Save Rosters') != null, 'the roster screen')
+      await waitFor(
+        () => !before.isConnected && node('Save Rosters') != null,
+        'the new editor alone'
+      )
 
       const guests: unknown[] = []
       held.client.createGuestPlayer = async (gameId, side, player) => {
@@ -3157,8 +3163,14 @@ describe('a game swapped under the coach screen', function () {
         }
       })
     }
+    // As above: the change is staged once the old editor has faded out.
+    const before = node('Save Rosters')!
     await reset(1)
     await waitFor(() => opens === 2, 'the game read again')
+    await waitFor(
+      () => !before.isConnected && node('Save Rosters') != null,
+      'the new editor alone'
+    )
     await stageChange()
     await reset(2)
     await waitFor(
