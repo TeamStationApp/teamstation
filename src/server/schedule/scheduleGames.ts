@@ -562,6 +562,8 @@ async function applyRow(
       // filed a game between two divisions' teams in each, and the row's own
       // copy is the one its feed has kept.
       .orderBy(sql`division_id = ${resolved.id}`, 'desc')
+      // Of two there, one that stands before one canceled.
+      .orderBy(sql`status = 'cancelled'`)
       .orderBy('created_at')
       .executeTakeFirst()
     // A twin outside the row's division takes the row's id, as one in it
@@ -1295,7 +1297,10 @@ interface ResolveOptions {
  * The opponent a row names, when it is the other team of a crossover the
  * scheduling team plays at the row's moment, one of whose divisions is
  * `divisionId`. That team may play in another league, where a name alone
- * finds nobody, and the row would file the game again against a new team.
+ * finds nobody, and the row would file the game again against a new team. A
+ * canceled crossover is the row's only where none that stands is, and no
+ * other team of `divisionId` has the name: a reinstated one is found again,
+ * and takes no row of the division's own game.
  */
 async function crossoverOpponent(
   trx: Transaction<Database>,
@@ -1319,7 +1324,7 @@ async function crossoverOpponent(
         ])
       )
     )
-    .select(['teams.id', 'teams.name'])
+    .select(['teams.id', 'teams.name', 'games.status'])
     .where('games.start_at', '=', new Date(row.startAt))
     .where(eb =>
       eb.or([
@@ -1336,7 +1341,15 @@ async function crossoverOpponent(
     )
     .execute()
   const wanted = teamNameKey(opponent.name)
-  return others.find(team => teamNameKey(team.name) === wanted)?.id
+  const named = others.filter(team => teamNameKey(team.name) === wanted)
+  const standing = named.find(team => team.status !== 'cancelled')
+  if (standing != null || named.length === 0) return standing?.id
+  const own = await divisionTeamsOf(trx, divisionId)
+  return own.some(
+    team => team.id !== teamId && teamNameKey(team.name) === wanted
+  )
+    ? undefined
+    : named[0].id
 }
 
 async function resolveRowOpponent(
