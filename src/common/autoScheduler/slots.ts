@@ -144,47 +144,20 @@ export function firstOpenDate(
 }
 
 /**
- * Every start a division's game can take on the run's fields: each field that
- * sets up as its size, each date of the division that isn't a blackout, and
- * every 5-minute step where the whole game fits inside both the field's
- * open time and the division's window. A division is only dates, so its days,
- * blackouts and windows are read in the zone of each field, as the field's
- * own hours are, and two fields in different zones each keep their own.
- * Zones in use are offset from UTC by whole multiples of five minutes, so a
- * 5-minute step in UTC is one on the wall clock as well.
+ * The time each of a division's fields is open to it, field by field and date
+ * by date: what both the field's open time and the division's window hold.
+ * A division is only dates, so its days, blackouts and windows are read in
+ * the zone of each field, as the field's own hours are, and two fields in
+ * different zones each keep their own.
  */
-export function divisionSlots(
+export function* divisionWindowsSteps(
   input: EngineInput,
-  division: EngineDivision,
-  clock: LocalClock
-): DivisionSlots {
-  return finishSteps(divisionSlotsSteps(input, division, clock))
-}
-
-export function* divisionSlotsSteps(
-  input: EngineInput,
-  division: EngineDivision,
-  clock: LocalClock
-): Generator<void, DivisionSlots> {
+  division: EngineDivision
+): Generator<void, DivisionWindow[]> {
   const { settings } = division
-  const gameMs = settings.gameMinutes * MINUTE
-  const stride = gameMs + settings.bufferMinutes * MINUTE
   const blackouts = new Set(settings.blackouts)
-  const fields = divisionFields(input.fields, settings)
-
-  const slots: Slot[] = []
   const windows: DivisionWindow[] = []
-  const supply: Supply = {
-    games: 0,
-    timeOfDay: [0, 0, 0],
-    weekdays: [0, 0, 0, 0, 0, 0, 0]
-  }
-  for (const field of fields) {
-    const scarcity = input.divisions.filter(
-      other =>
-        other.id !== division.id &&
-        divisionFields([field], other.settings).length > 0
-    ).length
+  for (const field of divisionFields(input.fields, settings)) {
     const { timezone } = field.availability
     for (
       let date = firstOpenDate(division, input.notBefore, timezone);
@@ -197,38 +170,101 @@ export function* divisionSlotsSteps(
       if (open.length === 0) continue
       const fieldOpen = fieldWindows(field.availability, date)
       if (fieldOpen.length === 0) continue
-      const weekday = weekdayOf(date)
       for (const interval of mergeIntervals(intersect(fieldOpen, open))) {
         const start = Math.max(interval.start, input.notBefore)
         if (start >= interval.end) continue
         windows.push({ fieldId: field.id, date, start, end: interval.end })
-        for (
-          let at = alignUp(start);
-          at + gameMs <= interval.end;
-          at += stride
-        ) {
-          supply.games++
-          supply.timeOfDay[clock.timeOfDay(date, at, timezone)]++
-          supply.weekdays[weekday]++
-        }
-        const first = alignUp(start)
-        const addSlot = (at: number): void => {
-          slots.push({
-            ...clock.pointOn(date, at, timezone),
-            index: 0,
-            divisionId: division.id,
-            fieldId: field.id,
-            size: settings.fieldSize,
-            start: at,
-            end: at + gameMs,
-            scarcity,
-            onGrid: (at - first) % stride === 0
-          })
-        }
-        for (let at = first; at + gameMs <= interval.end; at += STEP)
-          addSlot(at)
       }
     }
+  }
+  return windows
+}
+
+/** How many of a division's on-grid slots an open window holds. */
+export function gridStarts(
+  window: DivisionWindow,
+  settings: EngineDivision['settings']
+): number {
+  const gameMs = settings.gameMinutes * MINUTE
+  const stride = gameMs + settings.bufferMinutes * MINUTE
+  // A slot starts on a 5-minute step, whatever a game's length.
+  let apart = stride
+  while (apart % STEP !== 0) apart += stride
+  const room = window.end - alignUp(window.start) - gameMs
+  return room < 0 ? 0 : Math.floor(room / apart) + 1
+}
+
+/**
+ * Every start a division's game can take on the run's fields: each field that
+ * sets up as its size, each date of the division that isn't a blackout, and
+ * every 5-minute step where the whole game fits inside both the field's
+ * open time and the division's window (`divisionWindowsSteps`).
+ * Zones in use are offset from UTC by whole multiples of five minutes, so a
+ * 5-minute step in UTC is one on the wall clock as well.
+ */
+export function divisionSlots(
+  input: EngineInput,
+  division: EngineDivision,
+  clock: LocalClock
+): DivisionSlots {
+  return finishSteps(divisionSlotsSteps(input, division, clock))
+}
+
+/** `divisionSlots` in steps; a caller that has read the open windows gives them. */
+export function* divisionSlotsSteps(
+  input: EngineInput,
+  division: EngineDivision,
+  clock: LocalClock,
+  open?: DivisionWindow[]
+): Generator<void, DivisionSlots> {
+  const { settings } = division
+  const gameMs = settings.gameMinutes * MINUTE
+  const stride = gameMs + settings.bufferMinutes * MINUTE
+  const fields = divisionFields(input.fields, settings)
+  const windows = open ?? (yield* divisionWindowsSteps(input, division))
+
+  const slots: Slot[] = []
+  const supply: Supply = {
+    games: 0,
+    timeOfDay: [0, 0, 0],
+    weekdays: [0, 0, 0, 0, 0, 0, 0]
+  }
+  const scarcities = new Map(
+    fields.map(field => [
+      field.id,
+      input.divisions.filter(
+        other =>
+          other.id !== division.id &&
+          divisionFields([field], other.settings).length > 0
+      ).length
+    ])
+  )
+  const zones = new Map(
+    fields.map(field => [field.id, field.availability.timezone])
+  )
+  for (const { fieldId, date, start, end } of windows) {
+    yield
+    const timezone = zones.get(fieldId)!
+    const scarcity = scarcities.get(fieldId)!
+    const weekday = weekdayOf(date)
+    const first = alignUp(start)
+    for (let at = first; at + gameMs <= end; at += stride) {
+      supply.games++
+      supply.timeOfDay[clock.timeOfDay(date, at, timezone)]++
+      supply.weekdays[weekday]++
+    }
+    for (let at = first; at + gameMs <= end; at += STEP)
+      slots.push({
+        ...clock.pointOn(date, at, timezone),
+        index: 0,
+        divisionId: division.id,
+        fieldId,
+        size: settings.fieldSize,
+        start: at,
+        end: at + gameMs,
+        scarcity,
+        onGrid: (at - first) % stride === 0
+      })
   }
 
   const fieldOrder = new Map(fields.map((field, i) => [field.id, i]))

@@ -584,6 +584,33 @@ describe('preparing a run', function () {
     await prepare(request)
   })
 
+  it('answers others while it counts a run', async function () {
+    administers('lea_west', 'lea_east')
+    mock.method(snapshots, 'snapshot', async () => ({
+      ...snapshotFor(RUN),
+      engine: twoLeagues()
+    }))
+    // Each look at the clock finds a stretch gone by.
+    let now = 0
+    mock.method(performance, 'now', () => (now += 100))
+    let turns = 0
+    let counting = true
+    const turn = (): void => {
+      turns++
+      if (counting) setImmediate(turn)
+    }
+    setImmediate(turn)
+    await prepare({
+      mode: 'full',
+      existing: 'workAround',
+      run: RUN
+    }).finally(() => {
+      counting = false
+    })
+    // One for each date of each division, at the least.
+    expect(turns).greaterThan(100)
+  })
+
   it('recalculates in the run its preview was built for, and in no other', async function () {
     const { calls } = administers('lea_west', 'lea_east')
     const earlier = {

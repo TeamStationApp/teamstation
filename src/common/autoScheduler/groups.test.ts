@@ -10,8 +10,16 @@ import {
   manyLeagues,
   twoLeagues
 } from './fixtures.test'
-import { groupBalance, runColumns } from './groups'
-import type { EngineDivision, EngineGroup } from './types'
+import {
+  type ColumnSpec,
+  columnSpecsSteps,
+  groupBalance,
+  MAX_RUN_COLUMNS,
+  runColumns,
+  totalColumns
+} from './groups'
+import { finishSteps } from './steps'
+import type { EngineDivision, EngineGroup, EngineInput } from './types'
 
 const group = (
   divisionIds: string[],
@@ -163,5 +171,105 @@ describe('division groups: the size of a run’s model', function () {
       ]
     }
     expect(runColumns(input(sizes))).greaterThan(onGrid + short)
+  })
+
+  /** The columns told under a limit, and in how many steps. */
+  const under = (
+    run: EngineInput,
+    limit: number
+  ): { specs: ColumnSpec[]; steps: number } => {
+    const counted = columnSpecsSteps(run, limit)
+    for (let steps = 0; ; steps++) {
+      const step = counted.next()
+      if (step.done === true) return { specs: step.value, steps }
+    }
+  }
+  /** Runs of every kind of start: packed, shared, closed, partial, late. */
+  const kinds = (): Record<string, EngineInput> => {
+    const leagues = twoLeagues()
+    const [west, , east] = leagues.divisions
+    const shared = (gameMinutes: number, id: string): EngineDivision =>
+      division({ gameMinutes, fieldIds: ['fld_one', 'fld_two'] }, { id })
+    const divisions = [90, 75, 60].map(each => shared(each, `sea_${each}`))
+    const fields = [field(), field({ id: 'fld_two' })]
+    return {
+      'fields of their own': leagues,
+      'days one division is closed': {
+        ...leagues,
+        divisions: leagues.divisions.map(each =>
+          each === east
+            ? {
+                ...each,
+                settings: {
+                  ...each.settings,
+                  startsOn: '2027-03-11',
+                  blackouts: ['2027-04-01', '2027-04-03']
+                }
+              }
+            : each
+        )
+      },
+      'some of the teams': {
+        ...leagues,
+        teamIds: [...west.participants.slice(1), ...east.participants]
+      },
+      'a shared head coach': {
+        ...leagues,
+        divisions: leagues.divisions.map(each =>
+          each === west
+            ? { ...each, settings: { ...each.settings, gameMinutes: 60 } }
+            : each
+        ),
+        headCoaches: {
+          [west.participants[0]]: 'usr_one',
+          [east.participants[0]]: 'usr_one'
+        }
+      },
+      'shared fields': input({ divisions, fields }),
+      'a run under way': input({
+        divisions,
+        fields,
+        notBefore: Date.parse('2027-04-03T15:22:00Z')
+      }),
+      'a game of no whole step': input({
+        divisions: [shared(62, 'sea_odd'), divisions[0]],
+        fields
+      })
+    }
+  }
+
+  it('never refuses, by the starts on the grid alone, a run that fits', function () {
+    for (const [name, run] of Object.entries(kinds())) {
+      const full = finishSteps(columnSpecsSteps(run))
+      const columns = totalColumns(full)
+      const least = under(run, 0).specs
+      expect(totalColumns(least), name).greaterThan(0).and.at.most(columns)
+      // It is told part by part, and no part is too high.
+      expect(
+        least.map(({ kind, id }) => [kind, id]),
+        name
+      ).deep.equals(full.map(({ kind, id }) => [kind, id]))
+      least.forEach((spec, i) => {
+        expect(spec.columns, `${name}: ${spec.id}`).at.most(full[i].columns)
+      })
+      // At a limit it just fits, it is counted whole.
+      expect(under(run, columns).specs, name).deep.equals(full)
+    }
+    // The starts that pack are more than the grid's, so these two differ.
+    const packed = kinds()['shared fields']
+    expect(totalColumns(under(packed, 0).specs)).lessThan(runColumns(packed))
+  })
+
+  it('counts a run just under the engine’s limit whole, and one just over it by its grid', function () {
+    const near = (minors: number): EngineInput =>
+      manyLeagues([10, 10, 10, 9], 12, 4, minors)
+    const fits = under(near(3), MAX_RUN_COLUMNS)
+    expect(totalColumns(fits.specs)).equals(396_900)
+    expect(fits.specs).deep.equals(finishSteps(columnSpecsSteps(near(3))))
+    const over = under(near(4), MAX_RUN_COLUMNS)
+    expect(totalColumns(over.specs)).equals(400_500)
+    expect(runColumns(near(4))).equals(400_500)
+    // The one refused is never counted slot by slot.
+    expect(over.steps).lessThan(fits.steps / 1.5)
   })
 })
