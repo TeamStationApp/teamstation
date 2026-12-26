@@ -340,48 +340,68 @@ export function useDictationControls(
         justifyContent: 'flex-end'
       }}
     >
+      <LogLines entries={entries} />
+    </View>
+  )
+  return { control, log, ...handle }
+}
+
+/**
+ * The log's lines, each one that arrives growing in at the bottom, so those
+ * above it slide up rather than jump. The ones the log opens with come in
+ * with it.
+ */
+function LogLines({
+  entries
+}: {
+  entries: readonly LogEntry[]
+}): React.ReactElement {
+  const theme = useTheme()
+  const [first] = useState(() => new Set(entries.map(entry => entry.key)))
+  return (
+    <>
       {entries.map((entry, index) => {
         const latest = !entries
           .slice(index + 1)
           .some(later => later.kind === entry.kind)
         return (
-          <Text
-            key={entry.key}
-            accessibilityLabel={
-              !latest
-                ? undefined
-                : entry.kind === 'said'
-                  ? lstrings.dictation_said
-                  : entry.kind === 'play'
-                    ? lstrings.dictation_play
-                    : lstrings.dictation_message
-            }
-            // Two columns: what was said on the right, in white; what was
-            // done on the left, in the log's yellow.
-            style={{
-              textAlign: entry.kind === 'said' ? 'right' : 'left',
-              color:
-                entry.kind === 'said'
-                  ? SAID_COLOR
-                  : entry.kind === 'message'
-                    ? MESSAGE_COLOR
-                    : theme.scoringCountdownColor,
-              fontFamily:
-                entry.kind === 'said'
-                  ? theme.regularTextFont
-                  : theme.semiBoldTextFont,
-              fontStyle: entry.kind === 'said' ? 'italic' : 'normal',
-              fontSize: 14,
-              lineHeight: LINE_HEIGHT
-            }}
-          >
-            {entry.text}
-          </Text>
+          <Expanding key={entry.key} open appear={!first.has(entry.key)} resize>
+            <Text
+              accessibilityLabel={
+                !latest
+                  ? undefined
+                  : entry.kind === 'said'
+                    ? lstrings.dictation_said
+                    : entry.kind === 'play'
+                      ? lstrings.dictation_play
+                      : lstrings.dictation_message
+              }
+              // Two columns: what was said on the right, in white; what was
+              // done on the left, in the log's yellow.
+              style={{
+                textAlign: entry.kind === 'said' ? 'right' : 'left',
+                color:
+                  entry.kind === 'said'
+                    ? SAID_COLOR
+                    : entry.kind === 'message'
+                      ? MESSAGE_COLOR
+                      : theme.scoringCountdownColor,
+                fontFamily:
+                  entry.kind === 'said'
+                    ? theme.regularTextFont
+                    : theme.semiBoldTextFont,
+                fontStyle: entry.kind === 'said' ? 'italic' : 'normal',
+                fontSize: 14,
+                lineHeight: LINE_HEIGHT
+              }}
+            >
+              {entry.text}
+            </Text>
+          </Expanding>
         )
       })}
-    </View>
+    </>
   )
-  return { control, log, ...handle }
 }
 
 /**

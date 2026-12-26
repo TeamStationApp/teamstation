@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react'
-import type { ViewProps, ViewStyle } from 'react-native'
+import type { StyleProp, ViewProps, ViewStyle } from 'react-native'
 import Animated, {
+  type AnimatedStyle,
   ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
@@ -22,8 +23,9 @@ export const FIELD_SCALE = 0.9
 /** A menu or a dialog's card grows from nothing, where it meets its button. */
 export const FROM_NOTHING = 0
 
-export interface FieldMotionProps extends ViewProps {
+export interface FieldMotionProps extends Omit<ViewProps, 'style'> {
   open: boolean
+  style?: StyleProp<AnimatedStyle<ViewStyle>>
   /** The size it grows from as it fades in; without it, it only fades. */
   from?: number
   /** Where it grows from, its own centre by default. */

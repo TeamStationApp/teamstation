@@ -16,6 +16,11 @@ import {
   useWindowDimensions,
   View
 } from 'react-native'
+import Animated, {
+  interpolateColor,
+  useAnimatedStyle,
+  useSharedValue
+} from 'react-native-reanimated'
 
 import type {
   ExistingPlayerAnswer,
@@ -53,7 +58,7 @@ import { ButtonIcon } from '../components/ButtonIcon'
 import { Expanding, useBulkChanges } from '../components/Expanding'
 import { useSharedFit } from '../components/fittedText'
 import { StateCrossFade } from '../components/StateCrossFade'
-import { useLastDefined } from '../components/stateMotion'
+import { useLastDefined, useStateMotion } from '../components/stateMotion'
 import { forgetFound } from '../hooks/useRosterCandidates'
 import { lstrings, plural, sprintf } from '../locales/strings'
 import type { Insets } from '../platform/insets'
@@ -176,6 +181,7 @@ export function rosterFooterSizes(
 export const ROSTER_SAVE_FIT = 0.75
 /** The compact buttons' padding, both sides: half their 36-point shell. */
 const ROSTER_FOOTER_INSET = 36
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
 /**
  * A cell of the Defense grid on the web, half the grid less half the gap: a
  * length the browser keeps to the grid's width as a scrollbar comes and
@@ -1989,11 +1995,24 @@ function BoxScorePill({
 }): React.ReactElement {
   const theme = useTheme()
   const height = compact ? 40 : 36
+  const motion = useStateMotion()
+  const on = useSharedValue(selected ? 1 : 0)
+  useEffect(() => {
+    on.value = motion.timing(selected ? 1 : 0)
+  }, [on, selected, motion])
+  const { scoringSelectorIdle: idle, scoringMenuActiveBackground: lit } = theme
+  const { primaryTextColor: idleText, scoringMenuActiveText: litText } = theme
+  const box = useAnimatedStyle(() => ({
+    backgroundColor: interpolateColor(on.value, [0, 1], [idle, lit])
+  }))
+  const letters = useAnimatedStyle(() => ({
+    color: interpolateColor(on.value, [0, 1], [idleText, litText])
+  }))
   return (
     // Straight under the screen's header, whose gap above it is seven
     // points: half the fourteen it had.
     <View style={{ alignSelf: 'center' }}>
-      <Pressable
+      <AnimatedPressable
         testID="Box Score pill"
         accessibilityRole="tab"
         accessibilityLabel={lstrings.coach_box_score}
@@ -2001,38 +2020,33 @@ function BoxScorePill({
         aria-selected={selected}
         hitSlop={{ top: 6, bottom: 6 }}
         onPress={onPress}
-        style={{
-          minHeight: height,
-          // Clears the pill's rounded ends (docs/ui-rules.md).
-          paddingHorizontal: height / 2,
-          justifyContent: 'center',
-          alignItems: 'center',
-          borderRadius: theme.radiusPill,
-          borderWidth: theme.scoringSheet === true ? 1 : 0,
-          borderColor: theme.scoringSurface.badges.green.border,
-          backgroundColor: selected
-            ? theme.scoringMenuActiveBackground
-            : theme.scoringSelectorIdle,
-          shadowColor: theme.buttonShadowColor,
-          shadowOpacity: 1,
-          shadowRadius: 8,
-          shadowOffset: { width: 0, height: 3 },
-          elevation: 3
-        }}
+        style={[
+          {
+            minHeight: height,
+            // Clears the pill's rounded ends (docs/ui-rules.md).
+            paddingHorizontal: height / 2,
+            justifyContent: 'center',
+            alignItems: 'center',
+            borderRadius: theme.radiusPill,
+            borderWidth: theme.scoringSheet === true ? 1 : 0,
+            borderColor: theme.scoringSurface.badges.green.border,
+            shadowColor: theme.buttonShadowColor,
+            shadowOpacity: 1,
+            shadowRadius: 8,
+            shadowOffset: { width: 0, height: 3 },
+            elevation: 3
+          },
+          box
+        ]}
       >
-        <Text
+        <Animated.Text
           selectable={false}
           numberOfLines={1}
-          style={{
-            fontFamily: theme.semiBoldTextFont,
-            color: selected
-              ? theme.scoringMenuActiveText
-              : theme.primaryTextColor
-          }}
+          style={[{ fontFamily: theme.semiBoldTextFont }, letters]}
         >
           {lstrings.coach_box_score}
-        </Text>
-      </Pressable>
+        </Animated.Text>
+      </AnimatedPressable>
     </View>
   )
 }

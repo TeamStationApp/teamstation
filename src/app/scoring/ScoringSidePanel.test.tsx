@@ -13,7 +13,7 @@ import {
 } from '../../test/replayGameFixture'
 import { scoringFrame } from '../field/scoringFrame'
 import { ThemeProvider } from '../theme/ThemeContext'
-import { fixture } from './remoteScoringFixture.test'
+import { fixture, settle } from './remoteScoringFixture.test'
 import { ScoringSidePanel } from './ScoringSidePanel'
 
 describe('the scoring side column', function () {
@@ -52,6 +52,8 @@ describe('the scoring side column', function () {
       await act(async () => {
         host.querySelector<HTMLElement>(`[aria-label="${label}"]`)!.click()
       })
+      // What it closes stays drawn until it has gone.
+      await settle()
     }
     await show(1133, 744)
     expect(el('scoring-side')!.firstElementChild).equals(el('replay-box-score'))
@@ -69,6 +71,10 @@ describe('the scoring side column', function () {
       el('remote-scoring-updates')
     )
     expect(el('remote-scoring-update-lines')!.style.height).equals('20px')
+    // It grows open, so the box score under it slides rather than jumps.
+    expect(Number(el('remote-scoring-updates')!.style.opacity)).lessThan(1)
+    await settle()
+    expect(Number(el('remote-scoring-updates')!.style.opacity)).equals(1)
     await tap('Collapse scoring updates')
     expect(el('remote-scoring-update-lines')).equals(null)
     await show(390, 844)

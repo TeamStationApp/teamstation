@@ -102,6 +102,25 @@ describe('the roster screen for a coach', function () {
     expect(node(`Remove ${name(home.battingOrder[0])}`)).not.equals(null)
   })
 
+  it('fades the box score pill’s light in and out', async function () {
+    await mount()
+    const pill = (): string => node('Box Score')!.style.backgroundColor
+    const idle = pill()
+    const seen: string[] = []
+    const watch = new window.MutationObserver(() => {
+      seen.push(pill())
+    })
+    watch.observe(node('Box Score')!, { attributes: true })
+    await click('Box Score')
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 400))
+    })
+    watch.disconnect()
+    const lit = pill()
+    expect(lit).not.equals(idle)
+    expect(seen.some(color => color !== idle && color !== lit)).equals(true)
+  })
+
   it('draws a long name as its first and last name, each a line of its own at full size', async function () {
     const session = copyState(state.session)
     // Every player of this game bats, so the second is taken out of the

@@ -204,8 +204,24 @@ export async function unmount(): Promise<void> {
   host.remove()
   root = undefined
 }
+/** The panel, unless it is on its way out: then it is drawn but out of use. */
 export const panel = (): HTMLElement | null =>
-  host.querySelector<HTMLElement>('[data-testid="remote-scoring-updates"]')
+  host.querySelector<HTMLElement>(
+    '[data-testid="remote-scoring-updates"]:not([aria-hidden="true"])'
+  )
+/** The button that resumes following, unless it is on its way out. */
+export const resume = (): HTMLElement | null => {
+  const button = host.querySelector<HTMLElement>(
+    '[aria-label="Follow latest scoring updates"]'
+  )
+  return button?.closest('[aria-hidden="true"]') == null ? button : null
+}
+/** Lets what moves finish. */
+export async function settle(ms = 400): Promise<void> {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, ms))
+  })
+}
 export async function tap(label: string): Promise<void> {
   await act(async () => {
     host.querySelector<HTMLElement>(`[aria-label="${label}"]`)!.click()

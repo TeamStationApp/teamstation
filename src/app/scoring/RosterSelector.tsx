@@ -10,7 +10,12 @@ import Animated, {
   withTiming
 } from 'react-native-reanimated'
 
-import { REDUCED_MS } from '../components/stateMotion'
+import {
+  ENTER_MS,
+  EXIT_MS,
+  REDUCED_MS,
+  usePresence
+} from '../components/stateMotion'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { useTheme } from '../theme/ThemeContext'
 import { RosterSelectorDrag } from './RosterSelectorDrag'
@@ -68,7 +73,10 @@ export function RosterSelector({
   const left = useRef(0)
   const thumb = useSharedValue(0)
   const reduced = useMotionPreference()
-  const shade = useSharedValue(1)
+  const shade = useSharedValue(value < 0 ? 0 : 1)
+  const enterMs = reduced ? REDUCED_MS : ENTER_MS
+  const exitMs = reduced ? REDUCED_MS : EXIT_MS
+  const thumbDrawn = usePresence(value >= 0, exitMs)
   const animated = useAnimatedStyle(() => ({
     left: thumb.value,
     opacity: shade.value
@@ -122,14 +130,22 @@ export function RosterSelector({
     })
   ).current
   useEffect(() => {
-    // With no segment chosen the thumb is hidden where it was, and slides
-    // from there to the next one chosen.
-    if (value < 0) return
-    const to = (value * width) / count
     const reduceMotion = ReduceMotion.Never
-    const moves = stood.current !== value
+    const from = stood.current
+    const moves = from !== value
     stood.current = value
-    if (!reduced) thumb.value = withTiming(to, { duration: 150, reduceMotion })
+    // With no segment chosen the thumb fades out where it was, and the next
+    // one chosen fades in where it is.
+    if (value < 0) {
+      if (moves) shade.value = withTiming(0, { duration: exitMs, reduceMotion })
+      return
+    }
+    const to = (value * width) / count
+    if (from < 0) {
+      thumb.value = to
+      shade.value = withTiming(1, { duration: enterMs, reduceMotion })
+    } else if (!reduced)
+      thumb.value = withTiming(to, { duration: 150, reduceMotion })
     else if (!moves) thumb.value = to
     else {
       // Under Reduce Motion it fades out where it was and in where it goes.
@@ -148,7 +164,7 @@ export function RosterSelector({
     return () => {
       cancelAnimation(thumb)
     }
-  }, [thumb, shade, value, width, count, reduced])
+  }, [thumb, shade, value, width, count, reduced, enterMs, exitMs])
 
   const content = (
     <View
@@ -173,7 +189,7 @@ export function RosterSelector({
         elevation: 3
       }}
     >
-      {value >= 0 && (
+      {thumbDrawn && (
         <Animated.View
           testID="Roster selector thumb"
           pointerEvents="none"
