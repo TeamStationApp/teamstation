@@ -24,7 +24,6 @@ import {
 } from '../../common/groupCreation'
 import { asParentActions } from '../../common/groupLinks'
 import { isId } from '../../common/idPrefixes'
-import { makeId } from '../../common/ids'
 import { asLeagueAgeCutoff } from '../../common/leagueAge'
 import { asLocality } from '../../common/locality'
 import type {
@@ -51,6 +50,7 @@ import {
   type OwnershipChoice,
   ownershipPreflight
 } from '../groups/ownershipPreflight'
+import { endParticipation, recordParentChange } from '../groups/participation'
 import { publicNames, teamsFormattedBy } from '../groups/playerNamePrivacy'
 import {
   discoverGroups,
@@ -889,21 +889,12 @@ export function groupRoutes(
         await withDivisionConflict(async () => {
           await applyParents(trx, [actor], preview, clock.now())
         })
-        await trx
-          .insertInto('notification_events')
-          .values({
-            id: makeId('audit'),
-            source_type: 'parentUnlink',
-            source_id: makeId('audit'),
-            revision: 1,
-            actor_id: actor.userId,
-            metadata: {
-              title: 'Parent relationships updated',
-              description: preview.explanation.join(' ')
-            },
-            recorded_recipients: [...new Set([actor.userId, ...recipients])]
-          })
-          .execute()
+        await recordParentChange(
+          trx,
+          actor.userId,
+          preview.explanation.join(' '),
+          recipients
+        )
       })
       res.json({ ok: true })
     })
@@ -1161,13 +1152,7 @@ export function groupRoutes(
           } catch {}
         }
         if (!allowed) throw forbidden()
-        await trx
-          .updateTable('division_teams')
-          .set({ active: false })
-          .where('division_id', '=', divisionId)
-          .where('team_id', '=', teamId)
-          .execute()
-        noteScopeChange(trx, { divisionId, teamId })
+        await endParticipation(trx, { teamId, divisionId }, actor.userId)
       })
       res.json({ ok: true })
     })

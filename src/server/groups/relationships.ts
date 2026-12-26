@@ -18,7 +18,11 @@ import type { Database } from '../db/database'
 import { supersedeDatedRequests } from '../seasons/dates'
 import { refuseSeasonConflict } from '../seasons/divisionConflict'
 import { groupScopeIds, noteScopeChange } from '../socket/syncRevision'
-import { effectiveAdminIds, requireAdministrator } from './adminGuard'
+import {
+  effectiveAdminIds,
+  leftWithoutAdministrator,
+  requireAdministrator
+} from './adminGuard'
 import {
   addManagement,
   refuseManagementConflict,
@@ -736,11 +740,7 @@ export async function applyParents(
     await addManagement(trx, managed)
     // A group administered only through a parent loses it with that link.
     for (const ref of administered)
-      await requireAdministrator(
-        trx,
-        ref,
-        `This change leaves the ${ref.kind} with no administrator, because its parent link carried their authority. Add a direct administrator to the ${ref.kind} first.`
-      )
+      await requireAdministrator(trx, ref, leftWithoutAdministrator(ref.kind))
     // Who sees which team moved: told to those who see either side.
     for (const effect of current.effects)
       noteScopeChange(trx, {

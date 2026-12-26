@@ -713,6 +713,65 @@ describe('group settings identity and individual saves', () => {
       await unmount()
     }
   })
+  for (const kind of ['team', 'division'] as const)
+    it(`says on a ${kind} that management ends, with both names, and closes each row the pair had`, async () => {
+      const f = fixture(kind)
+      const own = await f.client.group({ kind, id: 'canonical' })
+      const other = asPublicGroup({
+        kind: kind === 'team' ? 'division' : 'team',
+        id: 'pair',
+        name: 'Spring Weekends',
+        locality: null,
+        imageUrl: null
+      })
+      let ended = false
+      f.client.group = async () => ({
+        ...own,
+        parents: kind === 'team' && !ended ? [other] : [],
+        participatingDivisions: kind === 'team' && !ended ? [other] : [],
+        children: kind === 'division' && !ended ? [other] : [],
+        competingTeams: kind === 'division' && !ended ? [other] : []
+      })
+      f.client.endParticipation = async () => {
+        ended = true
+      }
+      await mount(
+        <GroupSettingsScreen
+          client={f.client}
+          groupRef={{ kind, id: 'canonical' }}
+          onRequest={() => {}}
+        />
+      )
+      if (kind === 'team') {
+        expect(text()).includes(
+          'Leaving a division that manages the team also ends its management. Scheduled games stay as they are.'
+        )
+        expect(find('Leave Spring Weekends')).not.equals(undefined)
+      }
+      await press(
+        kind === 'team'
+          ? 'Leave division Spring Weekends'
+          : 'End participation for Spring Weekends'
+      )
+      expect(text()).includes(
+        kind === 'team'
+          ? 'Spring Weekends also stops managing Bluebirds, and its administrators lose their access to the team. Scheduled games stay as they are.'
+          : 'Bluebirds also stops managing Spring Weekends, and its administrators lose their access to the team. Scheduled games stay as they are.'
+      )
+      await act(async () => {
+        document
+          .querySelector<HTMLElement>(
+            `[data-testid="confirm-${kind === 'team' ? 'division-departure' : 'participation-end'}"]`
+          )!
+          .click()
+      })
+      await settle(600)
+      expect(text())
+        .not.includes('Spring Weekends')
+        .and.not.includes('DIVISION PARTICIPATIONS')
+        .and.not.includes('PARENT ORGANIZATIONS')
+        .and.not.includes('PARTICIPATING TEAMS')
+    })
   for (const kind of ['team', 'division', 'league'] as const)
     it(`shows ${kind} identity and saves the name without leaving settings`, async () => {
       const f = fixture(kind)

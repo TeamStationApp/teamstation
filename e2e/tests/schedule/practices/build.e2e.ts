@@ -438,8 +438,9 @@ async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
   // Give the regular division only the Owls and Rockets, and the playoffs only
   // the Hawks and Kestrels. Each pair must play once. Both divisions can play
   // Tuesday, and neither playoff team can play then because it has practice.
-  // The scheduler includes parent-managed teams even after they leave a
-  // division. Exhibition flags determine which of them receive regular games.
+  // The scheduler takes the teams that play in the division or are managed by
+  // it, and leaving ends both. Exhibition flags determine which of them
+  // receive regular games.
   for (const name of [
     'Hawks',
     'Foxes',

@@ -1,8 +1,14 @@
 import { type Kysely, sql } from 'kysely'
 
 import { conflict } from '../../common/errors'
+import { makeId } from '../../common/ids'
 import type { Database } from '../db/database'
 import { noteScopeChange } from '../socket/syncRevision'
+import {
+  effectiveAdminIds,
+  leftWithoutAdministrator,
+  requireAdministrator
+} from './adminGuard'
 
 /** A team and a division: one manages the other, or the team plays there. */
 export interface TeamDivision {
@@ -131,4 +137,85 @@ export async function refuseManagementConflict(
       ? `${found.team} already plays in ${found.other} this season`
       : `${found.team} cannot play in both ${found.division} and ${found.other} this season`
   )
+}
+
+/**
+ * Ends a team's play in a division, and with it the division's management of
+ * the team where there is any: a team a division manages always plays there.
+ * One that does not play there now is left as it is. Refused when the team
+ * would be left with no administrator. Games, rosters and results stay.
+ *
+ * Every read is by the two groups' ids, whatever the node holds: it runs in
+ * the caller's transaction, under the `creation:parent-graph` lock the
+ * caller holds, which every pick, board and group write waits for.
+ */
+export async function endParticipation(
+  trx: Kysely<Database>,
+  { teamId, divisionId }: TeamDivision,
+  actorId: string
+): Promise<void> {
+  const plays = await trx
+    .selectFrom('division_teams')
+    .select('active')
+    .where('division_id', '=', divisionId)
+    .where('team_id', '=', teamId)
+    .executeTakeFirst()
+  if (plays?.active !== true) return
+  const managed = await trx
+    .selectFrom('division_team_parents as parent')
+    .innerJoin('teams', 'teams.id', 'parent.team_id')
+    .innerJoin('divisions', 'divisions.id', 'parent.division_id')
+    .select(['teams.name as team', 'divisions.name as division'])
+    .where('parent.division_id', '=', divisionId)
+    .where('parent.team_id', '=', teamId)
+    .executeTakeFirst()
+  if (managed != null) {
+    const team = { kind: 'team' as const, id: teamId }
+    const teamAdmins = await effectiveAdminIds(trx, team)
+    const divisionAdmins = await effectiveAdminIds(trx, {
+      kind: 'division',
+      id: divisionId
+    })
+    await trx
+      .deleteFrom('division_team_parents')
+      .where('division_id', '=', divisionId)
+      .where('team_id', '=', teamId)
+      .execute()
+    if (teamAdmins.length > 0)
+      await requireAdministrator(trx, team, leftWithoutAdministrator('team'))
+    await recordParentChange(
+      trx,
+      actorId,
+      `Remove ${managed.division} as parent of ${managed.team}. ${managed.team} no longer plays in ${managed.division}. Rosters, games and results are preserved.`,
+      [...teamAdmins, ...divisionAdmins]
+    )
+  }
+  await trx
+    .updateTable('division_teams')
+    .set({ active: false })
+    .where('division_id', '=', divisionId)
+    .where('team_id', '=', teamId)
+    .execute()
+  noteScopeChange(trx, { teamId, divisionId })
+}
+
+/** Tells `recipients`, and whoever made it, of a change of parents. */
+export async function recordParentChange(
+  trx: Kysely<Database>,
+  actorId: string,
+  description: string,
+  recipients: readonly string[]
+): Promise<void> {
+  await trx
+    .insertInto('notification_events')
+    .values({
+      id: makeId('audit'),
+      source_type: 'parentUnlink',
+      source_id: makeId('audit'),
+      revision: 1,
+      actor_id: actorId,
+      metadata: { title: 'Parent relationships updated', description },
+      recorded_recipients: [...new Set([actorId, ...recipients])]
+    })
+    .execute()
 }
