@@ -518,9 +518,14 @@ export async function pillBeforeGear(
       .find(n => n.getClientRects().length > 0)
     const cog = Array.from(${TOP}.querySelectorAll(${scriptLiteral(gear)}))
       .find(n => n.getClientRects().length > 0)
-    if (!pill || !cog) return false
+    // The button named, or the one inside the wrapper named. Its first child
+    // is the disc: the button itself lies over the pill's end.
+    const button = cog && (cog.matches('[role="button"]')
+      ? cog : cog.querySelector('[role="button"]'))
+    const disc = button && button.firstElementChild
+    if (!pill || !disc) return false
     const p = pill.getBoundingClientRect()
-    const g = cog.getBoundingClientRect()
+    const g = disc.getBoundingClientRect()
     // Left of it, in its row: the two overlap from top to bottom.
     return p.right <= g.left + 1 && p.top < g.bottom && p.bottom > g.top
   })()`
