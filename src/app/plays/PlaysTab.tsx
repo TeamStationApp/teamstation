@@ -366,25 +366,29 @@ const Settled = createContext<{ readonly current: boolean }>({ current: false })
 
 /**
  * How a new piece of the stream arrives: it fades in, over the time its
- * room opens (`Smooth`), or with Reduce Motion on, in a short cross-fade.
+ * room opens (`Smooth`), or with Reduce Motion on, in a short cross-fade. On
+ * the phones it is then there at once (`useSnaps`).
  * Only opacity: a layout transition on the web scales a box from its old
  * size, which draws a growing line squashed.
  */
 interface StreamMotion {
-  entering: FadeIn
+  entering: FadeIn | undefined
   reduced: boolean
 }
 
 function useStreamMotion(): StreamMotion {
   const reduced = useReducedMotion()
+  const snaps = useSnaps()
   return useMemo(
     () => ({
-      entering: reduced
-        ? FadeIn.duration(120).reduceMotion(ReduceMotion.Never)
-        : FadeIn.duration(OPEN_MS),
+      entering: snaps
+        ? undefined
+        : reduced
+          ? FadeIn.duration(120).reduceMotion(ReduceMotion.Never)
+          : FadeIn.duration(OPEN_MS),
       reduced
     }),
-    [reduced]
+    [reduced, snaps]
   )
 }
 
@@ -466,12 +470,21 @@ function easeHeight(eased: EasedHeight, value: number): void {
 }
 
 /**
+ * How a box cuts off what it is too short for. The phones measure what stands
+ * in a box of no height as nothing, and it would never open; in one that
+ * scrolls, which cuts just the same, they measure it at its own height.
+ */
+const CUTS = Platform.OS === 'web' ? 'hidden' : 'scroll'
+
+/**
  * Content whose height eases to each size it takes, so what is below it
  * moves down or up rather than jumping: a line that is stored, corrected or
  * inserted above the at-bat in progress. Drawn with the stream, it is simply
  * there; arriving later, it opens from nothing. A width change (the window
  * resized) is not a change of the content, and takes its new height at once;
- * so does every change with Reduce Motion on, where a new piece fades in.
+ * so does every change with Reduce Motion on, where a new piece fades in. The
+ * phones then leave it at the content's own height, in the layout of the
+ * render that draws it (`useSnaps`).
  *
  * Only what can still change is wrapped (`Live`): the half being played and
  * what arrives after the first draw. The content stays in the flow (views
@@ -487,11 +500,12 @@ function Smooth(props: {
   children: React.ReactNode
 }): React.ReactElement {
   const reduced = useReducedMotion()
+  const snaps = useSnaps()
   const ease = useContext(ContentEase)
   // Fixed at mount: drawn with the stream, it is there at its own height.
   const grows = useArrivedLive()
   const height = useEasedHeight(grows ? 0 : -1)
-  const fade = useSharedValue(grows && reduced ? 0 : 1)
+  const fade = useSharedValue(grows && reduced && !snaps ? 0 : 1)
   const still = useSharedValue(props.still)
   const width = useRef<number | undefined>(undefined)
   // The box needs its first measure even when it mounts still.
@@ -506,12 +520,13 @@ function Smooth(props: {
     if (!props.still) height.to.value = -1
   }, [props.still, still, height])
   const style = useAnimatedStyle(() =>
+    snaps ||
     height.to.value < 0 ||
     (still.value && height.to.value > 0 && height.done.value >= 1)
       ? { height: 'auto', overflow: 'visible', opacity: unit(fade.value) }
       : {
           height: heightOf(height),
-          overflow: 'hidden',
+          overflow: CUTS,
           opacity: unit(fade.value)
         }
   )
@@ -526,7 +541,7 @@ function Smooth(props: {
     const first = height.to.value <= 0
     if ((first && !grows) || reduced || turned || height.to.value < 0) {
       setHeight(height, layout.height)
-      if (first && grows && reduced)
+      if (first && grows && reduced && !snaps)
         fade.value = fromFirstFrame(
           withTiming(1, {
             duration: 120,
@@ -810,7 +825,10 @@ export const SHUT_MS = 200
  */
 function useOpenness(
   open: boolean,
-  /** It opens in the frame that draws it: its line eases the room (`Place`). */
+  /**
+   * It opens in the frame that draws it, as its line eases the room (`Place`)
+   * or nothing eases (`useSnaps`), and there it shuts so too.
+   */
   atOnce: boolean
 ): {
   /** Made the first time the line opens: a shut line holds none. */
@@ -822,16 +840,24 @@ function useOpenness(
   const [progress, setProgress] = useState<SharedValue<number> | undefined>(
     () => (open ? makeMutable(1) : undefined)
   )
-  if (open && progress == null) setProgress(makeMutable(atOnce ? 1 : 0))
+  // The pitches stay drawn while they shut, then go.
+  const [shown, setShown] = useState(open)
+  // On the phones one opened at once is drawn open from its first frame: a
+  // value it kept would open it only some frames later.
+  const anew = Platform.OS !== 'web' && atOnce && !shown
+  if (open && (progress == null || anew))
+    setProgress(makeMutable(atOnce ? 1 : 0))
+  if (open && !shown) setShown(true)
+  if (!open && atOnce && shown) {
+    setShown(false)
+    setProgress(undefined)
+  }
   useEffect(
     () => () => {
       if (progress != null) cancelAnimation(progress)
     },
     [progress]
   )
-  // The pitches stay drawn while they shut, then go.
-  const [shown, setShown] = useState(open)
-  if (open && !shown) setShown(true)
   useLayoutEffect(() => {
     if (open && atOnce && progress != null) progress.value = 1
   }, [open, atOnce, progress])
@@ -839,8 +865,9 @@ function useOpenness(
   // after that moves it.
   const was = useRef(open)
   useEffect(() => {
-    if (was.current === open || progress == null) return
+    if (was.current === open) return
     was.current = open
+    if (progress == null) return
     if (open) {
       if (atOnce) return
       progress.value = withTiming(1, {
@@ -891,18 +918,21 @@ function Disclosure(props: {
   const { progress, reduced } = props
   const settled = useContext(Settled)
   const ease = useContext(ContentEase)
+  const snaps = useSnaps()
   // Fixed at mount: drawn with the stream, the pitches are simply there.
   const [there] = useState(props.there)
   const [grows] = useState(
     () => settled.current && props.arrivesOpen && !props.there
   )
   const height = useEasedHeight(0)
-  // With Reduce Motion on, pitches arriving open fade in instead.
-  const fade = useSharedValue(there || (grows && reduced) ? 0 : 1)
+  // With Reduce Motion on, pitches arriving open fade in instead. On the phones
+  // they are there at once: they stand in the layout, at their own height.
+  const fade = useSharedValue(there || (grows && reduced && !snaps) ? 0 : 1)
   const style = useAnimatedStyle(() => {
     const open = unit(progress.value)
     const full = heightOf(height)
     if (there && full === 0) return { height: 'auto', opacity: fade.value }
+    if (snaps) return { height: open > 0 ? 'auto' : 0, opacity: open }
     return reduced
       ? { height: open > 0 ? full : 0, opacity: open * unit(fade.value) }
       : { height: full * open, opacity: unit(fade.value) }
@@ -925,13 +955,12 @@ function Disclosure(props: {
     else ease?.(-full * now, SHUT_MS)
   }, [props.open, reduced, progress, height, ease])
   // With Reduce Motion on, it takes its height at once and the web cuts
-  // nothing: a pitch that goes fades where it stood, past its new end. The
-  // phones give it that height some frames after its pitches are drawn.
+  // nothing: a pitch that goes fades where it stood, past its new end.
   const cuts = !reduced || Platform.OS !== 'web'
   return (
     <Animated.View style={[cuts && { overflow: 'hidden' }, style]}>
       <View
-        style={!there && APART}
+        style={!there && !snaps && APART}
         onLayout={event => {
           const measured = event.nativeEvent.layout.height
           if (measured === height.to.value) return
@@ -951,7 +980,7 @@ function Disclosure(props: {
             // arrive open fade in as a whole; a pitch added to a drawn list
             // fades in on its own (`Row`), and the pitches above stay still.
             setHeight(height, measured)
-            if (first)
+            if (first && !snaps)
               fade.value = fromFirstFrame(
                 withTiming(1, {
                   duration: 120,
@@ -1191,7 +1220,17 @@ function AtBatLine(props: LineProps): React.ReactElement {
   // same setting.
   const still = useMotionPreference()
   const there = Platform.OS === 'web' && !live && line.inProgress && !still
-  const { progress, shown, reduced } = useOpenness(open, there)
+  // Stored, or put back in progress, it shuts or opens by no tap of the viewer:
+  // where nothing eases, at once with its words.
+  const snaps = useSnaps()
+  const wasInProgress = useRef(line.inProgress)
+  useLayoutEffect(() => {
+    wasInProgress.current = line.inProgress
+  }, [line.inProgress])
+  const { progress, shown, reduced } = useOpenness(
+    open,
+    there || (snaps && (line.inProgress || wasInProgress.current))
+  )
   const { View: LineView } = pieces(arrived)
   const outs =
     line.newOuts == null
@@ -1312,7 +1351,7 @@ function AtBatLine(props: LineProps): React.ReactElement {
             atBatIndex={line.atBatIndex}
             styles={styles}
             // With Reduce Motion on, the list does not grow: a pitch added
-            // to it fades in.
+            // to it fades in, or on the phones is there.
             entering={reduced ? motion.entering : undefined}
           />
         </Disclosure>
