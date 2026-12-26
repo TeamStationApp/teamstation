@@ -23,7 +23,6 @@ import {
 import Animated, {
   type AnimatedRef,
   makeMutable,
-  ReduceMotion,
   scrollTo,
   setNativeProps,
   type SharedValue,
@@ -37,11 +36,14 @@ import Animated, {
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
 import { type Theme, useTheme } from '../theme/ThemeContext'
+import { type Aim, partOf, placeFor } from './fieldPlace'
 import { useHeaderSlot } from './headerSlot'
-import { holdHeaderGlass } from './pinnedGlass'
-import { EASE_OUT, FADE_IN_MS, FADE_OUT_MS } from './presenceMotion'
+import { ARRIVE_LATEST_MS, type FadeWith, pageFade, timing } from './pageFade'
+import { EASE_OUT } from './presenceMotion'
 import { screenReaderOn, watchScreenReader } from './screenReader'
 import { useMotionPreference } from './useMotionPreference'
+
+export type { FadeWith }
 
 /**
  * The space a page keeps under its focused field, which holds the message
@@ -67,27 +69,12 @@ const LINE_REM = 1.5
  */
 const lines = new Map<string, number>()
 
-// The motion picks itself from the viewer's setting (`useMotionPreference`),
-// so Reanimated's own reading of it must not skip the motion as well.
-const timing = (
-  duration: number
-): {
-  duration: number
-  easing: typeof EASE_OUT
-  reduceMotion: ReduceMotion
-} => ({
-  duration,
-  easing: EASE_OUT,
-  reduceMotion: ReduceMotion.Never
-})
 const OPEN = timing(220)
 const CLOSE_MS = 180
 /** Frames a pinned head is given to hear the last scroll of a move. */
 const HEAR_FRAMES = 10
 /** How often one move starts again from where Android has put the page. */
 const PULLS = 3
-const LEAVE = timing(FADE_OUT_MS)
-const RETURN = timing(FADE_IN_MS)
 
 /**
  * How long after the room's last smaller layout a pinned head still takes a
@@ -97,8 +84,6 @@ const RETURN = timing(FADE_IN_MS)
 const SETTLE_MS = 100
 /** And if no layout says the room has reached its height. */
 const SETTLE_LATEST_MS = 1000
-/** How long a reveal waits for a layout that never comes. */
-const ARRIVE_LATEST_MS = 600
 /** How long a focused field waits for a keyboard on the screen. */
 const KEYBOARD_LATEST_MS = 600
 /** With Reduce Motion, how long the page stays out for its move to mount. */
@@ -147,13 +132,6 @@ export interface PageKeyboardOptions {
    */
   contentSized?: (width: number, height: number) => void
 }
-
-/**
- * With Reduce Motion: makes `move` while the page is faded out, in the one
- * fade that reveals the field just focused, or in one of its own when no
- * reveal comes.
- */
-export type FadeWith = (move: () => void) => void
 
 export interface PageKeyboard<T> {
   /** For the scroll view: the caller's ref, held here too on Android. */
@@ -493,23 +471,7 @@ function belongsTo(input: Host | Input, column: HostNode | null): boolean {
   return false
 }
 
-/** What must show of a view that takes focus, and where it may stand. */
-interface Aim {
-  /** The view's top in the page's content. */
-  y: number
-  /** How far below its top the part that must show begins, and ends. */
-  top: number
-  foot: number
-  /** The space to keep under that part. */
-  gap: number
-  /** The window's stretch it must stand in. */
-  under: number
-  limit: number
-  /** Where the page starts in the window, and how far it scrolls. */
-  pageTop: number
-  end: number
-  /** From above, to the stretch's top and not its foot. */
-  nearest: boolean
+interface Fades {
   /** With Reduce Motion, unless the text being typed would blink. */
   fades: boolean
 }
@@ -573,81 +535,15 @@ function pageKeys(parts: Parts): {
   let settling: ReturnType<typeof setTimeout> | undefined
   let arriving: ReturnType<typeof setTimeout> | undefined
 
-  /** With Reduce Motion: the column is there, going, or out. */
-  let column: 'in' | 'leaving' | 'out' = 'in'
-  let moves: Array<() => void> = []
-  let frame: number | undefined
-  let returning: ReturnType<typeof setTimeout> | undefined
-  /** A move of the content's own that waits for the next reveal. */
-  let besides: (() => void) | undefined
-  let waiting: ReturnType<typeof setTimeout> | undefined
+  /** With Reduce Motion, the cross-fade that stands in for motion. */
+  const { fade, beside, flush, stay, start, stop } = pageFade(
+    page,
+    opacity,
+    () => (pending ? ARRIVE_LATEST_MS : SWAP_MS)
+  )
 
   const held = (): Input | undefined =>
     attached && input?.isFocused() === true ? input : undefined
-
-  // --- The cross-fade that stands in for motion -------------------------
-
-  const back = (): void => {
-    if (column === 'in') holdHeaderGlass(page, false)
-  }
-  const comeBack = (): void => {
-    clearTimeout(returning)
-    returning = setTimeout(
-      () => {
-        column = 'in'
-        scheduleOnUI(() => {
-          'worklet'
-          opacity.value = withTiming(1, RETURN, finished => {
-            if (finished === true) scheduleOnRN(back)
-          })
-        })
-      },
-      pending ? ARRIVE_LATEST_MS : SWAP_MS
-    )
-  }
-  const gone = (): void => {
-    if (!attached) return
-    column = 'out'
-    const due = moves
-    moves = []
-    for (const move of due) move()
-    comeBack()
-  }
-  /** Makes `move` while the column is out: at once, or once it has faded. */
-  const fade = (move: () => void): void => {
-    if (column === 'out') {
-      move()
-      comeBack()
-      return
-    }
-    moves.push(move)
-    if (column === 'leaving') return
-    column = 'leaving'
-    // The column's panes may be drawing the header's glass: the header draws
-    // its own first, and the fade starts on the frame after it has.
-    holdHeaderGlass(page, true)
-    frame = requestAnimationFrame(() => {
-      scheduleOnUI(() => {
-        'worklet'
-        opacity.value = withTiming(0, LEAVE, finished => {
-          if (finished === true) scheduleOnRN(gone)
-        })
-      })
-    })
-  }
-
-  const besidesNow = (): void => {
-    clearTimeout(waiting)
-    const move = besides
-    besides = undefined
-    if (move != null) fade(move)
-  }
-  /** One fade for both, not a jump or a blink before the keyboard's own. */
-  const beside: FadeWith = move => {
-    besides = move
-    clearTimeout(waiting)
-    waiting = setTimeout(besidesNow, ARRIVE_LATEST_MS)
-  }
 
   // --- The room ---------------------------------------------------------
 
@@ -925,20 +821,12 @@ function pageKeys(parts: Parts): {
    * is going, as this runs.
    */
   const seek = (
-    aim: Aim,
+    aim: Aim & Fades,
     lead: SharedValue<number | undefined> | undefined
   ): void => {
     'worklet'
-    const at = going.value ?? offset.value
-    const window = aim.y - at + aim.pageTop
-    // A point of rounding is not a cover.
-    const covered = window + aim.foot + aim.gap > aim.limit + 1
-    const gone = window + aim.top < aim.under - 1
-    if (!covered && !gone) return
-    const place =
-      gone && aim.nearest ? aim.top - aim.under : aim.foot + aim.gap - aim.limit
-    const to = Math.max(0, Math.min(aim.end, aim.y + aim.pageTop + place))
-    if (Math.abs(to - at) < 1) return
+    const to = placeFor(aim, going.value ?? offset.value)
+    if (to == null) return
     if (aim.fades) scheduleOnRN(swapTo, to)
     else ride(to, false, lead)
   }
@@ -946,12 +834,7 @@ function pageKeys(parts: Parts): {
   /** `view`'s place in the page, and what shows of the page, then `seek`. */
   const look = (
     view: Host | Input,
-    aimed: (
-      tall: number
-    ) => Pick<
-      Aim,
-      'top' | 'foot' | 'gap' | 'under' | 'limit' | 'nearest' | 'fades'
-    >,
+    aimed: (tall: number) => Omit<Aim, 'y' | 'pageTop' | 'end'> & Fades,
     still: () => boolean
   ): void => {
     const scroller = page.scroller.current
@@ -990,18 +873,14 @@ function pageKeys(parts: Parts): {
     change?: number
   ): { top: number; foot: number } => {
     const { rem, line: tallLine } = latest.current
-    if (whole <= space) return { top: 0, foot: whole }
-    if (line == null)
-      return {
-        top: Math.max(0, whole - tallLine - rem(PADDING_REM)),
-        foot: whole
-      }
-    const foot = Math.min(whole, line + tallLine)
-    // The line's own top, and once its lines have moved, no lower than it.
-    const row = Math.floor((line - rem(PADDING_REM)) / tallLine)
-    const top =
-      change == null ? rem(PADDING_REM) + row * tallLine : line - tallLine
-    return { top: Math.max(0, Math.min(top, whole)), foot }
+    return partOf({
+      whole,
+      space,
+      line,
+      tallLine,
+      padding: rem(PADDING_REM),
+      moved: change != null
+    })
   }
 
   /**
@@ -1010,7 +889,7 @@ function pageKeys(parts: Parts): {
    * the field's own change of height.
    */
   function reveal(change?: number): void {
-    besidesNow()
+    flush()
     const field = held()
     const limit = Keyboard.metrics()?.screenY
     if (field != null && limit != null) {
@@ -1032,7 +911,7 @@ function pageKeys(parts: Parts): {
       // Only Android knows where the keyboard's arrows take a cursor.
       if ((tall ?? 0) + gap > limit - under()) follow(true)
     }
-    if (column === 'out') comeBack()
+    stay()
   }
 
   /** Whatever took focus, in the page with no keyboard over it. */
@@ -1173,6 +1052,7 @@ function pageKeys(parts: Parts): {
   return {
     attach: () => {
       attached = true
+      start()
       page.focus = focus
       page.touch = touch
       page.press = press
@@ -1191,7 +1071,6 @@ function pageKeys(parts: Parts): {
         page.press = undefined
         page.beside = undefined
         reader()
-        besides = undefined
         shown.remove()
         hidden.remove()
         turn.value += 1
@@ -1199,10 +1078,7 @@ function pageKeys(parts: Parts): {
         clearTimeout(bare)
         clearTimeout(settling)
         clearTimeout(arriving)
-        clearTimeout(returning)
-        clearTimeout(waiting)
-        if (frame != null) cancelAnimationFrame(frame)
-        holdHeaderGlass(page, false)
+        stop()
       }
     },
     placed: () => {
