@@ -787,32 +787,41 @@ describe('a page’s side of Android’s keyboard', function () {
     })
 
     /** What is above the field grows by `by` at each of `times` layouts. */
-    const growAbove = async (by: number, times: number): Promise<number[]> => {
-      const feet: number[] = []
+    const growAbove = async (by: number, times: number): Promise<void> => {
       for (let time = 0; time < times; time++) {
         fields.low = { ...fields.low, y: fields.low.y + by }
         content += by
         await run(16)
-        feet.push(foot('low'))
       }
-      return feet
     }
 
     it('keeps a field in place at each frame as what is above it eases taller', async () => {
       await mount({ low: { y: 700, h: 48 } })
       await focus('low')
       await show(500)
-      const feet = await growAbove(10, 20)
-      // Never more than a few frames of the growth behind it.
-      expect(Math.max(...feet)).lessThanOrEqual(500 - GAP + 40)
+      // Each layout is followed by one step, however long a frame takes here:
+      // an easing begun for each would pass places in between.
+      for (let time = 0; time < 5; time++) {
+        const from = scroller().scrollTop
+        forget()
+        await growAbove(10, 1)
+        for (let turn = 0; turn < 400 && foot('low') !== 500 - GAP; turn++)
+          await run(4)
+        expect(foot('low')).equals(500 - GAP)
+        expect(strictlyBetween(offsets, from, from + 10)).deep.equals([])
+      }
+      // And with a layout at each frame, whatever is on its way.
+      forget()
+      await growAbove(10, 20)
       await rest()
-      expect(foot('low')).closeTo(500 - GAP, 1)
-      // By less than half a point at a time, as an easing ends.
+      expect(foot('low')).equals(500 - GAP)
+      expect(offsets).deep.equals([...offsets].sort((a, b) => a - b))
+      // By less than half a point at a time, as an easing ends: four in all, of
+      // which the sums let one stand, and the last layout and a cut half each.
       await growAbove(0.4, 10)
       await rest()
-      expect(foot('low')).closeTo(500 - GAP, 1.1)
-      // Taken away from the field on the way, the page is left there.
-      await growAbove(10, 3)
+      expect(foot('low')).lessThan(500 - GAP + 3)
+      // Taken away from the field, the page is left there as it goes on.
       await act(async () => {
         ;(columnProp('onTouchStart') as () => void)()
       })
