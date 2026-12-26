@@ -325,8 +325,13 @@ describe('a cross-fade', function () {
     }
   })
 
-  for (const boxAt of [120, 80])
-    it(`with stays, leaves a page at its end where it is though the new copy is shorter, its box moved to ${boxAt}`, async function () {
+  // The last old copy ends above the window's foot: the page has room under it.
+  for (const [boxAt, tall, under] of [
+    [120, 900, 50],
+    [80, 900, 50],
+    [120, 350, 150]
+  ])
+    it(`with stays, leaves a page at its end where it is though the new copy is shorter than ${tall}, its box moved to ${boxAt}`, async function () {
       host = document.createElement('div')
       host.style.overflowY = 'auto'
       document.body.appendChild(host)
@@ -341,19 +346,23 @@ describe('a cross-fade', function () {
           )
         })
       }
-      // A window of 500 on a page whose box starts at 100 and is 900 tall,
-      // then 200: scrolled no further than its end each time it is laid out,
-      // which an old copy as tall as it was holds where it stands.
+      // A window of 500 on a page whose box starts at 100 and is `tall`, then
+      // 200 with 50 under it: scrolled no further than its end each time it is
+      // laid out. An old copy holds that end up as far as it reaches.
+      const end = 100 + tall + under - 500
+      const px = (value = ''): number => (value === '' ? 0 : parseFloat(value))
       let scrolled = 0
       const top = (): number => (node('two') == null ? 100 : boxAt)
       const laidOut = (): number => {
         const old = node('one')
         const style = old == null ? undefined : copyOf(old).view.style
-        const tall = style?.height === '0px' ? 0 : 900
-        const down = style?.top === '' ? 0 : parseFloat(style?.top ?? '0')
+        const reach =
+          (style?.height === '0px' ? 0 : tall) + px(style?.paddingBottom)
+        const down = px(style?.top)
         const length = Math.max(
-          top() + 200,
-          style == null ? 0 : top() + down + tall
+          top() + 250,
+          style == null ? 0 : top() + down + reach,
+          node('two') == null ? 100 + tall + under : 0
         )
         scrolled = Math.min(scrolled, Math.max(0, length - 500))
         return length
@@ -374,19 +383,29 @@ describe('a cross-fade', function () {
       })
       Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
         configurable: true,
-        value: () => {
+        value: function (this: HTMLElement) {
           laidOut()
-          return new window.DOMRect(0, top() - scrolled, 300, 40)
+          if (this === page) return new window.DOMRect(0, 0, 300, 500)
+          const old = node('one')
+          const drawnAt = top() - scrolled
+          return old != null && this === copyOf(old).view
+            ? new window.DOMRect(0, drawnAt + px(this.style.top), 300, tall)
+            : new window.DOMRect(0, drawnAt, 300, 40)
         }
       })
       try {
         await draw('one')
-        page.scrollTop = 500
+        page.scrollTop = end
         page.dispatchEvent(new window.Event('scroll'))
         await draw('two')
-        expect(scrolled).equals(500)
+        expect(scrolled).equals(end)
         // Where it stood in the page, too.
         expect(copyOf(node('one')!).view.style.top).equals(`${100 - boxAt}px`)
+        // Called back as it leaves, it stands in the box again.
+        await draw('one')
+        const back = copyOf(node('one')!).view.style
+        expect([back.top, back.paddingBottom]).deep.equals(['', ''])
+        await draw('two')
         // Gone, it holds the page no longer.
         await wait(400)
         expect(node('one')).equals(undefined)

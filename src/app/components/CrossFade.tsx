@@ -226,6 +226,10 @@ export function CrossFade({
       return
     }
     const node = box.current as unknown as HTMLElement
+    const [drawnNow, justLeft] = node.children as unknown as HTMLElement[]
+    // What was put straight onto it as it left, should it be called back.
+    drawnNow.style.top = ''
+    drawnNow.style.paddingBottom = ''
     // The old copies stand in the page as they did, though the box in it has
     // moved by so much.
     let last = was
@@ -246,11 +250,21 @@ export function CrossFade({
     const pulled = pulledBack(node)
     moveTo(node.getBoundingClientRect().top - (pulled?.by ?? 0))
     pulled?.putBack()
+    // The one that just left holds up the page's end again, but for the space
+    // there was under it: it is given that, down to where the window ended.
+    const page = scrollerOf(node)
+    const short = pulledBack(node)
+    if (page != null && short != null) {
+      const foot = page.getBoundingClientRect().top + page.clientHeight
+      const { bottom } = justLeft.getBoundingClientRect()
+      justLeft.style.paddingBottom = `${foot + short.by - bottom}px`
+      short.putBack()
+    }
+    moveTo(node.getBoundingClientRect().top)
     if (typeof ResizeObserver === 'undefined') return
     // What moves the page after this and before it is painted, as
     // `usePinnedHead` does from its observer, or as it hears of a scroll, moves
     // them too. A listener and an observer made now hear after its own.
-    const page = scrollerOf(node)
     const settle = (): void => {
       moveTo(node.getBoundingClientRect().top)
     }
