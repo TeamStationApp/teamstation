@@ -99,7 +99,7 @@ describe('a hero card’s slug', function () {
   })
 
   it('stands before its button for a team, at the right, and after it for a person', async () => {
-    await draw({ of: 'team', name: 'Demo Hawks', slug: TEAM })
+    await draw({ of: 'group', name: 'Demo Hawks', slug: TEAM })
     expect(heroSlugLines()).deep.equals([
       { slug: TEAM, copy: 'Copy the slug of Demo Hawks', first: 'slug' }
     ])
@@ -119,7 +119,7 @@ describe('a hero card’s slug', function () {
 
   it('is in a fixed-width font, whole and selectable', async () => {
     const long = `${'a'.repeat(25)}-0a1b2c3d4`
-    await draw({ of: 'team', name: 'Demo Hawks', slug: long })
+    await draw({ of: 'group', name: 'Demo Hawks', slug: long })
     const style = getComputedStyle(heroSlugNode()!)
     expect(style.fontFamily).matches(/mono|menlo|courier/i)
     expect(style.userSelect).equals('text')
@@ -134,7 +134,7 @@ describe('a hero card’s slug', function () {
 
   it('copies the slug, and says so for two seconds', async () => {
     const copied = clipboard('writes')
-    await draw({ of: 'team', name: 'Demo Hawks', slug: TEAM })
+    await draw({ of: 'group', name: 'Demo Hawks', slug: TEAM })
     expect(icon()).equals('content_copy')
     expect(said()).equals('')
     await press()
@@ -150,7 +150,7 @@ describe('a hero card’s slug', function () {
 
   it('starts the two seconds again on another press', async () => {
     const copied = clipboard('writes')
-    await draw({ of: 'team', name: 'Demo Hawks', slug: TEAM })
+    await draw({ of: 'group', name: 'Demo Hawks', slug: TEAM })
     await press()
     await wait(1300)
     await press()
@@ -183,7 +183,7 @@ describe('a hero card’s slug', function () {
 
   it('says nothing of a copy that ends after it has gone', async () => {
     clipboard('writes')
-    await draw({ of: 'team', name: 'Demo Hawks', slug: TEAM })
+    await draw({ of: 'group', name: 'Demo Hawks', slug: TEAM })
     await act(async () => {
       heroSlugCopy()!.click()
       root!.unmount()
@@ -209,11 +209,11 @@ describe('a hero card’s slug', function () {
   })
 
   it('has no line for a slug that never comes, and opens and closes one with a slug', async () => {
-    await draw({ of: 'team', name: 'Demo Hawks' })
+    await draw({ of: 'group', name: 'Demo Hawks' })
     expect(heroSlugLines()).deep.equals([])
-    await draw({ of: 'team', name: 'Demo Hawks', slug: TEAM })
+    await draw({ of: 'group', name: 'Demo Hawks', slug: TEAM })
     expect(heroSlugLines()).length(1)
-    await draw({ of: 'team', name: 'Demo Hawks' })
+    await draw({ of: 'group', name: 'Demo Hawks' })
     await wait(600)
     expect(heroSlugLines()).deep.equals([])
   })

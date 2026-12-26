@@ -113,7 +113,10 @@ describe('season cleaners', () => {
       canOpenAssessments: false,
       canOpenDrafts: true
     }
-    expect(asSeasonDetail(detail)).deep.equals(detail)
+    // An older server sends no slug.
+    expect(asSeasonDetail(detail)).deep.equals({ ...detail, slug: undefined })
+    const slug = 'spring2027-4f8m'
+    expect(asSeasonDetail({ ...detail, slug }).slug).equals(slug)
     expect(() =>
       asSeasonPage({ seasons: [{ ...summary, divisions: [{}] }], more: false })
     ).throws(TypeError)

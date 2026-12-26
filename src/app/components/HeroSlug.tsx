@@ -12,11 +12,11 @@ import { StateCrossFade } from './StateCrossFade'
 
 export interface HeroSlugProps {
   /**
-   * Whose slug it is, which gives its side of the card: a team's stands at
+   * Whose slug it is, which gives its side of the card: a group's stands at
    * the right with its copy button after it, a person's at the left with the
    * button before it.
    */
-  of: 'team' | 'person'
+  of: 'group' | 'person'
   /** Their name, for the button's label. */
   name: string
   slug?: string
@@ -41,7 +41,7 @@ const TOLD_MS = 2000
 const EMPTY = '\u00a0'.repeat(13)
 
 /**
- * The last line of a team's or a person's hero card: their slug, whole, in a
+ * The last line of a group's or a person's hero card: their slug, whole, in a
  * fixed-width font, and the button that copies it. The button's icon becomes
  * a check, or a cross when nothing could be copied, for two seconds.
  */
@@ -125,10 +125,12 @@ export function HeroSlug({
     <Expanding
       testID="hero-slug-line"
       open={slug != null || room}
+      // A group's slug can wrap, and its card may have kept one line for it.
+      resize
       gap={gap}
-      style={of === 'team' ? styles.team : styles.person}
+      style={of === 'group' ? styles.group : styles.person}
     >
-      <View style={[styles.line, of === 'team' && styles.lineAtRight]}>
+      <View style={[styles.line, of === 'group' && styles.lineAtRight]}>
         {of === 'person' && button}
         <StateCrossFade id={slug ?? ''} style={styles.words}>
           {slug == null ? (
@@ -139,13 +141,13 @@ export function HeroSlug({
             <Text
               testID="hero-slug"
               selectable
-              style={[styles.slug, of === 'team' && styles.slugAtRight]}
+              style={[styles.slug, of === 'group' && styles.slugAtRight]}
             >
               {slug}
             </Text>
           )}
         </StateCrossFade>
-        {of === 'team' && button}
+        {of === 'group' && button}
         <Text accessibilityLiveRegion="polite" style={styles.told}>
           {told == null ? '' : TOLD[told]}
         </Text>
@@ -162,7 +164,7 @@ const TOLD = {
 const getStyles = cacheStyles((theme: Theme) => ({
   // The button is wider than its icon by this much on each side. It lies over
   // the card's padding, so that the icon lines up with what the card holds.
-  team: { marginRight: -theme.rem(0.625) },
+  group: { marginRight: -theme.rem(0.625) },
   person: { marginLeft: -theme.rem(0.625), maxWidth: '100%' as const },
   line: {
     flexDirection: 'row' as const,
