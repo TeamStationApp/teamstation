@@ -42,6 +42,7 @@ import { scheduleRights } from '../schedule/scheduleGames'
 import { visibleScheduleGame } from '../schedule/visibleGames'
 import { listedIn, statDivision } from '../seasons/crossDivision'
 import {
+  divisionGameCounts,
   divisionParticipantCounts,
   divisionParticipants
 } from '../stats/divisionTeams'
@@ -146,23 +147,9 @@ export function divisionRoutes(
           if (held != null) held.teams = total
         }
 
-        const gameRows = await db
-          .selectFrom('games')
-          .leftJoin('videos', join =>
-            join.onRef('videos.game_id', '=', 'games.id').on(isRealVideo)
-          )
-          .select(['games.division_id as divisionId', 'games.id as gameId'])
-          .select(eb => eb.fn.count<number>('videos.id').as('videoCount'))
-          .where('games.division_id', 'in', ids)
-          .where(visibleScheduleGame())
-          .groupBy(['games.division_id', 'games.id'])
-          .execute()
-        for (const row of gameRows) {
-          const held =
-            row.divisionId == null ? undefined : counts.get(row.divisionId)
-          if (held == null) continue
-          held.games += 1
-          held.videos += Number(row.videoCount)
+        for (const [id, of] of await divisionGameCounts(db, ids)) {
+          const held = counts.get(id)
+          if (held != null) Object.assign(held, of)
         }
       }
 

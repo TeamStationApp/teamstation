@@ -772,11 +772,14 @@ describe('GET /me/home', function () {
       })
       .execute()
     try {
-      const crossed = (await lists(fx.flags)).divisions.find(
-        row => row.id === fx.divisionMember
-      )
+      const cards = (await lists(fx.flags)).divisions
+      const crossed = cards.find(row => row.id === fx.divisionMember)
       expect(crossed?.teams).equals(2)
       expect(crossed?.games).equals(2)
+      // It counts in both, so the visitors' division counts it too.
+      const gamesOf = (rows: typeof cards): number | undefined =>
+        rows.find(row => row.id === fx.divisionCoach)?.games
+      expect(gamesOf(cards)).equals(gamesOf(home.divisions)! + 1)
     } finally {
       await database()
         .deleteFrom('games')
