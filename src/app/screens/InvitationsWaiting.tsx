@@ -2,8 +2,13 @@ import React, { useEffect, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
 
 import type { ManagePage, TeamStationClient } from '../../common/api'
-import { Button, DangerText, Emblem, SectionHeader } from '../components'
-import { ActionList, ActionRow } from '../components/ActionRow'
+import { Button, DangerText, Emblem } from '../components'
+import { ActionRow, CardThemeScope } from '../components/ActionRow'
+import { EasedHeader } from '../components/EasedHeader'
+import { EasedSwap } from '../components/EasedSwap'
+import { Expanding } from '../components/Expanding'
+import { EASED_ROWS } from '../components/KeptRows'
+import { MotionListCard } from '../components/MotionListCard'
 import { useSceneReveals } from '../components/sceneShown'
 import { useConfirmedAction } from '../components/useConfirmedAction'
 import { useLatestRequest } from '../hooks/useLatestRequest'
@@ -11,17 +16,27 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { calendarDate } from './format'
 import { ManagePlayers } from './ManagePlayers'
 
-export function InvitationsWaiting({
+/** Memoized: the settings around it are drawn again for each letter typed. */
+export const InvitationsWaiting = React.memo(function InvitationsWaiting({
   client,
   scopeKind,
   scopeId,
-  onChanged
+  onChanged,
+  onNotice,
+  gap = 0
 }: {
   client: TeamStationClient
   scopeKind: 'team' | 'division' | 'league'
   scopeId: string
   onChanged?: () => void
-}): React.ReactElement | null {
+  /** Says over the page what was done. */
+  onNotice?: (message: string) => void
+  /**
+   * The gap its container puts between children: each of its sections is one
+   * of them, and comes and goes with it.
+   */
+  gap?: number
+}): React.ReactElement {
   const styles = getStyles(useTheme())
   const [page, setPage] = useState<ManagePage>()
   const [revision, setRevision] = useState(0)
@@ -97,29 +112,25 @@ export function InvitationsWaiting({
       }
     }
   }
-  if (
-    scopeKind !== 'team' &&
-    (page?.pending.length ?? 0) === 0 &&
-    error === '' &&
-    confirmation.sheet == null
-  )
-    return null
+  const pending = page?.pending ?? []
   return (
-    <View style={styles.page}>
-      {page != null && (
-        <>
-          {page.pending.length > 0 && (
-            <View style={styles.section}>
-              <SectionHeader
-                title="Invitations waiting"
-                note={String(page.pending.length)}
-              />
-              <ActionList>
-                {page.pending.map(invite => (
+    // Each section is a child of the page of its own: what is below moves
+    // down with it as its read brings it.
+    <>
+      <Expanding quiet open={pending.length > 0} gap={gap}>
+        <View style={styles.section}>
+          <EasedHeader
+            title="Invitations waiting"
+            note={String(pending.length)}
+          />
+          <CardThemeScope>
+            <MotionListCard quiet>
+              {pending.map((invite, index) => {
+                const detail = `Invited ${calendarDate(invite.invitedAt)}, not joined yet${resent === invite.email ? ' · Sent again' : ''}`
+                const row = (
                   <ActionRow
-                    key={invite.inviteId}
                     title={invite.email}
-                    detail={`Invited ${calendarDate(invite.invitedAt)}, not joined yet${resent === invite.email ? ' · Sent again' : ''}`}
+                    detail={detail}
                     leading={<Emblem fallback="" icon="mail" />}
                     end={
                       <View>
@@ -143,7 +154,7 @@ export function InvitationsWaiting({
                           onPress={() => {
                             confirmation.open({
                               title: `Withdraw invitation to ${invite.email}?`,
-                              detail: `They will no longer be able to join ${page.scope.name} using this invitation. Existing memberships stay unchanged.`,
+                              detail: `They will no longer be able to join ${page?.scope.name ?? ''} using this invitation. Existing memberships stay unchanged.`,
                               label: 'Withdraw',
                               accessibilityLabel: 'Confirm withdrawal',
                               run: async current => {
@@ -156,24 +167,32 @@ export function InvitationsWaiting({
                       </View>
                     }
                   />
-                ))}
-              </ActionList>
-            </View>
-          )}
-          {scopeKind === 'team' && (
-            <ManagePlayers
-              client={client}
-              teamId={scopeId}
-              teamName={page.scope.name}
-              people={page.people}
-              onChanged={refresh}
-            />
-          )}
-        </>
-      )}
+                )
+                return index < EASED_ROWS ? (
+                  <EasedSwap key={invite.inviteId} id={detail} sequential>
+                    {row}
+                  </EasedSwap>
+                ) : (
+                  <React.Fragment key={invite.inviteId}>{row}</React.Fragment>
+                )
+              })}
+            </MotionListCard>
+          </CardThemeScope>
+        </View>
+      </Expanding>
+      <Expanding quiet open={page != null && scopeKind === 'team'} gap={gap}>
+        <ManagePlayers
+          client={client}
+          teamId={scopeId}
+          teamName={page?.scope.name ?? ''}
+          people={page?.people ?? []}
+          onChanged={refresh}
+          onNotice={onNotice}
+        />
+      </Expanding>
       {confirmation.sheet}
-      {error !== '' && (
-        <>
+      <EasedSwap id={error} open={error !== ''} gap={gap}>
+        <View style={styles.failed}>
           <Text accessibilityRole="alert" style={styles.error}>
             {error}
           </Text>
@@ -183,13 +202,14 @@ export function InvitationsWaiting({
               setRevision(value => value + 1)
             }}
           />
-        </>
-      )}
-    </View>
+        </View>
+      </EasedSwap>
+    </>
   )
-}
+})
+
 const getStyles = cacheStyles((theme: Theme) => ({
-  page: { gap: theme.rem(1.25) },
+  failed: { gap: theme.rem(1.25) },
   section: { gap: theme.rem(0.75) },
   error: { color: theme.dangerColor }
 }))

@@ -22,12 +22,15 @@ export function LeagueAgeCutoffRow({
   value,
   suggestedYear,
   onSave,
-  disabled
+  disabled,
+  eased
 }: {
   value: string | null
   suggestedYear: number
   onSave: (value: string | null) => Promise<void>
   disabled?: boolean
+  /** Eases the day chosen in its calendar (`CalendarPicker`). */
+  eased?: boolean
 }): React.ReactElement {
   const theme = useTheme()
   const [page, setPage] = useState<'edit' | 'calendar' | null>(null)
@@ -91,6 +94,7 @@ export function LeagueAgeCutoffRow({
               <CalendarPicker
                 minYear={1}
                 keepDayOnYearChange
+                eased={eased}
                 value={choice ?? suggestion}
                 onChoose={date => {
                   setChoice(date)

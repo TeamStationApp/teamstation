@@ -5,6 +5,7 @@ import type { FixtureManifest } from '../../core/fixtures'
 import type { HarnessContext } from '../../core/spec'
 import { appLink, openInApp } from '../app/pointAtStack'
 import { turnWheel, wheelAt } from '../iosWheel'
+import { tapAboveTabBar } from '../platform/existingPlayerNative'
 import { type PrivacyApi, privacyApi } from './namePrivacyApi'
 import {
   buttonPoint,
@@ -40,6 +41,8 @@ export interface PrivacyPhone {
   open: (path: string, text: string) => Promise<void>
   show: (text: string, timeout?: number) => Promise<void>
   tap: (text: string) => Promise<void>
+  /** Taps the settings row, clear of the tab bar, and waits for its wheel. */
+  openWheel: () => Promise<void>
   /**
    * Scores a pitch by its deck button's own name ("Ball"), once that button
    * is drawn and enabled, and waits for the play to be taken.
@@ -117,6 +120,10 @@ export async function withPrivacyPhone(
     await phone.tapOnPoint({ point })
     await new Promise(resolve => setTimeout(resolve, PITCH_TAKEN_MS))
   }
+  const openWheel = async (): Promise<void> => {
+    await tapAboveTabBar(phone, 'Player Name Privacy.*')
+    await show('Show players as')
+  }
   const labels = wheelLabels()
   const spin = async (stop: number): Promise<void> => {
     // On Android the same words also sit behind the dialog, so the row is
@@ -159,13 +166,13 @@ export async function withPrivacyPhone(
     open,
     show,
     tap,
+    openWheel,
     pitch,
     texts: async () => screenTexts((await phone.hierarchy()) as UiNode),
     spin,
     choose: async (from, stops, label) => {
       await open(paths.team, from)
-      await tap('Player Name Privacy.*')
-      await show('Show players as')
+      await openWheel()
       for (const stop of stops) await spin(stop)
       await tap('Use')
       await show(label)

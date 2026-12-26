@@ -726,6 +726,11 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
               scrollTo(scrollRef, 0, at - 1, false)
               scrollTo(scrollRef, 0, at, false)
             }
+            // Held on its row, no scroll comes to place the card and the
+            // pills again, and a commit made as the page opened can leave
+            // them where they were laid out, above the screen, for good.
+            // A hundredth of a pixel, which is not seen, places them.
+            if (!touched.value && holdRow.value && y.value >= 1) y.value += 0.01
           })()
         }, 900)
       )
@@ -942,16 +947,46 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
 
   /**
    * During an ease the page's end is kept up to date, frame by frame, on the
-   * UI thread alone, and a page that follows its end is kept at it: no room
-   * is sized and nothing is told.
+   * UI thread alone, and a page that follows its end is kept at it, as one
+   * held on a row is on that row: no room is sized and nothing is told.
    */
   const followGrowth = useCallback((): void => {
     const anchor = lastAnchor.current
-    const { viewport, pinAt: pin, content } = measured.current
+    const { viewport, pinAt: pin, content, rowY, sectionY } = measured.current
     if (anchor == null || viewport == null || pin == null || content == null)
       return
     const { headerHeight, tail } = latest.current
     const contentBottom = headerHeight + content.y + content.height + tail
+    if (holdRow.value && rowFrom.current != null && rowY != null) {
+      const to = rowAnchored(
+        rowFrom.current,
+        (sectionY ?? 0) + rowY,
+        pin,
+        contentBottom,
+        viewport
+      )
+      const end = Math.max(to.y, contentBottom - viewport)
+      lastAnchor.current = {
+        ...anchor,
+        offset: to.y - pin,
+        reach: to.y,
+        contentBottom
+      }
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- as above
+      runOnUI((at: number, held: number, last: number) => {
+        'worklet'
+        contentEnd.value = last
+        if (!holdRow.value || dragging.value) return
+        // A jump still being kept is kept here from now on.
+        if (jumpTo.value >= 0) jumpTo.value = at
+        // Most often the row stays where it is as the card above it grows.
+        if (Math.abs(y.value - at) < 0.5) return
+        y.value = at
+        collapse.value = held
+        scrollTo(scrollRef, 0, at, false)
+      })(to.y, to.collapse, end)
+      return
+    }
     const end = Math.max(anchor.offset + pin, contentBottom - viewport)
     lastAnchor.current = { ...anchor, contentBottom }
     // eslint-disable-next-line @typescript-eslint/no-deprecated -- as above
@@ -960,7 +995,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       contentEnd.value = to
       if (follow && !dragging.value) scrollTo(scrollRef, 0, to, false)
     })(end, followingEnd())
-  }, [contentEnd, dragging, scrollRef])
+  }, [collapse, contentEnd, dragging, holdRow, jumpTo, scrollRef, y])
 
   const scrollToEnd = useCallback((animated: boolean): void => {
     if (pending.current != null) {

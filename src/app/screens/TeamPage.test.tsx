@@ -11,9 +11,13 @@ import {
 import { HttpError } from '../../common/errors'
 import { asGroupDetail, type GroupDetail } from '../../common/publicGroups'
 import { userIdOfGumbo } from '../../common/userId'
+import { propsOf } from '../../test/fiberProps'
 import { heroSlugLines } from '../../test/heroSlugTesting'
+import { motionSettled } from '../../test/motionTesting'
 import { pageOf, pageOfGames } from '../../test/pageOf'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
+import { onSteadyClock } from '../../test/steadyClock'
+import { CardDivider, ListRow } from '../components'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { ManagementCard } from './ManagementCard'
 import { TeamPage } from './TeamPage'
@@ -58,6 +62,8 @@ async function mount(el: React.ReactElement): Promise<void> {
     )
     await new Promise(resolve => setTimeout(resolve, 20))
   })
+  // The tab's content comes once "Loading…" has faded out.
+  await motionSettled(250)
 }
 async function press(label: string): Promise<void> {
   const n = [
@@ -68,6 +74,9 @@ async function press(label: string): Promise<void> {
     n!.click()
   })
 }
+// Its waits are counted in frames drawn, however busy the machine is.
+onSteadyClock()
+
 describe('restored access-aware team presentation', () => {
   for (const allowed of [true, false])
     it(`offers canonical-team event creation only when scheduling is ${allowed ? 'allowed' : 'refused'}`, async () => {
@@ -260,6 +269,7 @@ describe('restored access-aware team presentation', () => {
       null
     )
     await press('Schedule')
+    await motionSettled()
     expect(document.body.textContent).includes('No games scheduled.')
     await press('Team')
     expect(document.body.textContent).includes('Standalone team')
@@ -468,6 +478,7 @@ describe('restored access-aware team presentation', () => {
       notices.notifyNow()
       await new Promise(resolve => setTimeout(resolve, 20))
     })
+    await motionSettled()
     expect(document.body.textContent).includes(
       'No game has a video attached yet.'
     )
@@ -548,17 +559,10 @@ describe('restored access-aware team presentation', () => {
 })
 describe('gear-only team actions', () => {
   /** What the management card draws, in order: each row's title, and '' for a divider. */
-  const drawn = (title: string): string[] => {
-    const leaf = [...document.querySelectorAll('*')].find(
-      node => node.childElementCount === 0 && node.textContent === title
+  const drawn = (): string[] =>
+    propsOf<{ title?: string }>(ListRow, CardDivider).map(
+      ({ title }) => title ?? ''
     )
-    // A title's column sits straight in its row, and the row in the card.
-    const card = leaf?.parentElement?.parentElement?.parentElement
-    expect(card, title).not.equals(undefined)
-    return [...card!.children].map(node =>
-      (node.textContent ?? '').replace('chevron_right', '')
-    )
-  }
   const opens = {
     onAddPeople: () => undefined,
     onInvites: () => undefined,
@@ -598,7 +602,7 @@ describe('gear-only team actions', () => {
   ] as Array<[string, Partial<GroupDetail>, string[]]>)
     it(`draws a divider between each two rows, and none at the ends, for ${who}`, async () => {
       await mount(<ManagementCard detail={detail(patch)} {...opens} />)
-      expect(drawn(rows[0])).deep.equals(rows)
+      expect(drawn()).deep.equals(rows)
     })
   it('forwards canonical team contexts for every full-team management action', async () => {
     const seen: unknown[] = []

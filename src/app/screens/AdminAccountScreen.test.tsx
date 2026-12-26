@@ -101,12 +101,16 @@ describe('another person’s account, for a node administrator', function () {
 
   it('shows their name, photo and addresses, and none of the administrator’s own', async function () {
     const f = fixture(async () => settings('Tim Raines'))
+    const notices: string[] = []
     await mount(
       <AdminAccountScreen
         client={f.client}
         session={session}
         allowed
         userId={target}
+        onNotice={message => {
+          notices.push(message)
+        }}
       />
     )
     expect(f.asked).deep.equals([target])
@@ -130,7 +134,7 @@ describe('another person’s account, for a node administrator', function () {
     await press('Save name')
     await settle(0)
     expect(f.writes).deep.equals([{ displayName: 'Timothy Raines' }])
-    expect(text()).includes('Name saved')
+    expect(notices).deep.equals(['Name saved'])
   })
 
   it('shows nothing of anybody until their account loads, and Retry when it fails', async function () {

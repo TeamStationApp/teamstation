@@ -426,6 +426,17 @@ export async function phoneBoxes(
   }
 }
 
+/** How tall a phone draws `text`, in its own units: the tallest of them. */
+export async function phoneTextHeight(m: any, text: string): Promise<number> {
+  const nodes = flat((await m.hierarchy()) as PhoneNode)
+  return Math.max(
+    0,
+    ...nodes
+      .filter(node => (node.text ?? node.accessibilityText) === text)
+      .map(node => node.bounds?.height ?? 0)
+  )
+}
+
 /** Waits for the card on a phone to show `slug` in its place. */
 export async function phoneShows(
   m: any,

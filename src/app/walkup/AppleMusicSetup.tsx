@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import {
   Image,
+  type LayoutChangeEvent,
   Linking,
   Pressable,
   ScrollView,
@@ -13,6 +14,7 @@ import { ButtonIcon } from '../components/ButtonIcon'
 import { GlassView } from '../components/GlassView'
 import { Icon } from '../components/Icon'
 import { Modal } from '../components/Modal'
+import { StateCrossFade } from '../components/StateCrossFade'
 import { lstrings } from '../locales/strings'
 import { useInsets } from '../platform/safeArea'
 import { MODAL_ORIENTATIONS } from '../scoring/modalOrientations'
@@ -58,6 +60,14 @@ export function AppleMusicSetup(
   const styles = getStyles(tsDark)
   const insets = useInsets()
   const [page, setPage] = useState(0)
+  // The pages' width, measured on the first of them, so a page's screenshot
+  // has its size from the first frame and the words under it never move. Not
+  // "100%": an image takes its own width from its asset, and a 3x screenshot
+  // of a whole screen's width overruns the page's margins.
+  const [width, setWidth] = useState(0)
+  const measure = (event: LayoutChangeEvent): void => {
+    setWidth(event.nativeEvent.layout.width)
+  }
   // Back to the first page as it closes, so the next opening slides in on
   // page 1 rather than jumping there from where it was left.
   useEffect(() => {
@@ -113,47 +123,58 @@ export function AppleMusicSetup(
           style={styles.body}
           contentContainerStyle={styles.bodyContent}
         >
-          {page === 0 ? (
-            <>
-              <View style={styles.noteCircle}>
-                <Icon
-                  name="music_note"
-                  size={3}
-                  color={tsDark.buttonTextColor}
+          <StateCrossFade fill id={String(page)}>
+            {page === 0 ? (
+              <View
+                testID="apple-music-setup-page"
+                style={styles.page}
+                onLayout={measure}
+              >
+                <View style={styles.noteCircle}>
+                  <Icon
+                    name="music_note"
+                    size={3}
+                    color={tsDark.buttonTextColor}
+                  />
+                </View>
+                <View style={styles.spacer} />
+                <Text style={styles.intro}>{lstrings.walkup_setup_intro}</Text>
+                <View style={styles.list}>
+                  {SETTINGS().map(name => (
+                    <View key={name} style={styles.listRow}>
+                      <View style={styles.bullet} />
+                      <Text style={styles.listText}>{name}</Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            ) : (
+              <View
+                testID="apple-music-setup-page"
+                style={styles.page}
+                onLayout={measure}
+              >
+                <Shot
+                  width={width}
+                  shot={page === 1 ? appleMusicSettings1 : appleMusicSettings2}
+                  label={
+                    page === 1
+                      ? `${lstrings.walkup_setup_add_playlist}, ${lstrings.walkup_setup_sync}`
+                      : `${lstrings.walkup_setup_cellular}, ${lstrings.walkup_setup_auto}`
+                  }
+                  styles={styles}
                 />
+                <Text style={styles.path}>{lstrings.walkup_setup_path}</Text>
+                {page === 2 && (
+                  <Text style={styles.note}>{lstrings.walkup_setup_note}</Text>
+                )}
               </View>
-              <View style={styles.spacer} />
-              <Text style={styles.intro}>{lstrings.walkup_setup_intro}</Text>
-              <View style={styles.list}>
-                {SETTINGS().map(name => (
-                  <View key={name} style={styles.listRow}>
-                    <View style={styles.bullet} />
-                    <Text style={styles.listText}>{name}</Text>
-                  </View>
-                ))}
-              </View>
-            </>
-          ) : (
-            <>
-              <Shot
-                shot={page === 1 ? appleMusicSettings1 : appleMusicSettings2}
-                label={
-                  page === 1
-                    ? `${lstrings.walkup_setup_add_playlist}, ${lstrings.walkup_setup_sync}`
-                    : `${lstrings.walkup_setup_cellular}, ${lstrings.walkup_setup_auto}`
-                }
-                styles={styles}
-              />
-              <Text style={styles.path}>{lstrings.walkup_setup_path}</Text>
-              {page === 2 && (
-                <Text style={styles.note}>{lstrings.walkup_setup_note}</Text>
-              )}
-            </>
-          )}
+            )}
+          </StateCrossFade>
         </ScrollView>
-        <View style={styles.bottom}>
+        <StateCrossFade id={String(page)}>
           {page === 0 ? (
-            <>
+            <View style={styles.bottom}>
               <View style={styles.flex} />
               <DarkButton
                 label={lstrings.walkup_setup_next}
@@ -162,9 +183,9 @@ export function AppleMusicSetup(
                 }}
                 styles={styles}
               />
-            </>
+            </View>
           ) : page === 1 ? (
-            <>
+            <View style={styles.bottom}>
               <View style={styles.flex} />
               {settingsButton}
               <DarkButton
@@ -175,9 +196,9 @@ export function AppleMusicSetup(
                 }}
                 styles={styles}
               />
-            </>
+            </View>
           ) : (
-            <>
+            <View style={styles.bottom}>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={lstrings.walkup_setup_back}
@@ -202,9 +223,9 @@ export function AppleMusicSetup(
                 onPress={onClose}
                 styles={styles}
               />
-            </>
+            </View>
           )}
-        </View>
+        </StateCrossFade>
       </View>
     </Modal>
   )
@@ -256,31 +277,21 @@ function DarkButton(props: {
 
 /** A screenshot of Settings, at its own shape, as wide as the page. */
 function Shot(props: {
+  /** The page's width; 0 until it is measured. */
+  width: number
   shot: SettingsShot | null
   label: string
   styles: ReturnType<typeof getStyles>
 }): React.ReactElement | null {
-  const { shot, label, styles } = props
-  // Measured, not "100%": an image takes its own width from its asset, and
-  // a 3x screenshot of a whole screen's width overruns the page's margins.
-  const [width, setWidth] = useState(0)
-  if (shot == null) return null
+  const { width, shot, label, styles } = props
+  if (shot == null || width === 0) return null
   return (
-    <View
-      style={styles.shotFrame}
-      onLayout={event => {
-        setWidth(event.nativeEvent.layout.width)
-      }}
-    >
-      {width > 0 && (
-        <Image
-          accessibilityLabel={label}
-          source={shot.source}
-          resizeMode="contain"
-          style={[styles.shot, { width, height: width / shot.aspectRatio }]}
-        />
-      )}
-    </View>
+    <Image
+      accessibilityLabel={label}
+      source={shot.source}
+      resizeMode="contain"
+      style={[styles.shot, { width, height: width / shot.aspectRatio }]}
+    />
   )
 }
 
@@ -310,9 +321,12 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   bodyContent: {
     flexGrow: 1,
-    alignItems: 'stretch',
     paddingHorizontal: theme.rem(theme.spaceLgRem),
-    paddingVertical: theme.rem(theme.spaceMdRem),
+    paddingVertical: theme.rem(theme.spaceMdRem)
+  },
+  page: {
+    flexGrow: 1,
+    alignItems: 'stretch',
     gap: theme.rem(theme.spaceMdRem)
   },
   noteCircle: {
@@ -353,9 +367,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(1.0625),
     color: theme.primaryTextColor
-  },
-  shotFrame: {
-    alignSelf: 'stretch'
   },
   shot: {
     borderRadius: theme.rem(0.75)
