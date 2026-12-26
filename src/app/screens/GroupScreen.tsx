@@ -181,7 +181,8 @@ function GroupContent({
   GroupScreenProps,
   'signedIn' | 'onSignIn' | 'onAddExistingPlayer' | 'onCreatePlayer'
 >): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
   const { kind, id } = groupRef
   const [detail, setDetail] = useState<GroupDetail | undefined>()
   const [error, setError] = useState('')
@@ -366,6 +367,7 @@ function GroupContent({
                   client={client}
                   groupRef={canonical}
                   onRequest={onOpenRequest}
+                  gap={theme.rem(0.75)}
                 />
               )}
             </View>

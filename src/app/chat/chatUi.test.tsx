@@ -1952,8 +1952,11 @@ describe('starting a direct message', function () {
     await until('no match', () => text().includes('Nobody matches that name.'))
     expect(text()).contains('Matches')
     await typeInto('Search for an adult', 'Hank')
-    await until('Hank', () => text().includes('Hank C'))
-    expect(text()).not.contains('Glen G')
+    // The answers before, which may hold him too, fade out under the new one.
+    await until(
+      'Hank alone',
+      () => labelled('Include Hank C') != null && !text().includes('Glen G')
+    )
     await press('Include Hank C')
     await press('Do not include Hank C')
     await press('Include Hank C')

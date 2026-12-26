@@ -3,8 +3,10 @@ import { Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import { formatClip, type WalkUpSong } from '../../common/walkUpSong'
-import { Button, Card, Emblem } from '../components'
+import { Card, Emblem } from '../components'
+import { EasedSwap } from '../components/EasedSwap'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
+import { SteadyButton } from '../components/SteadyButton'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { clipFade } from './useSongPlayer'
@@ -145,21 +147,6 @@ export function WalkUpTab(props: WalkUpTabProps): React.ReactElement {
     }
   }, [music, onPhone])
 
-  if (loadError != null) {
-    return (
-      <Card>
-        <Text style={styles.error}>{loadError}</Text>
-      </Card>
-    )
-  }
-  if (song === undefined) {
-    return (
-      <Card>
-        <Text style={styles.muted}>{lstrings.player_loading}</Text>
-      </Card>
-    )
-  }
-
   const preview = (): void => {
     if (song == null || handle == null) return
     setError(undefined)
@@ -210,35 +197,56 @@ export function WalkUpTab(props: WalkUpTabProps): React.ReactElement {
       })
   }
 
-  return (
+  const tab = (
+    shows: 'failed' | 'loading' | 'none' | 'song',
+    children: React.ReactElement
+  ): React.ReactElement => <EasedSwap id={shows}>{children}</EasedSwap>
+  if (loadError != null)
+    return tab(
+      'failed',
+      <Card>
+        <Text style={styles.error}>{loadError}</Text>
+      </Card>
+    )
+  if (song === undefined)
+    return tab(
+      'loading',
+      <Card>
+        <Text style={styles.muted}>{lstrings.player_loading}</Text>
+      </Card>
+    )
+  return tab(
+    song == null ? 'none' : 'song',
     <Card style={styles.card}>
       {song == null ? (
         <Text style={styles.muted}>{lstrings.player_walkup_none}</Text>
       ) : (
-        <View style={styles.song}>
-          <Emblem
-            uri={song.provider === 'appleMusic' ? song.artworkUrl : null}
-            fallback=""
-            icon="music_note"
-            size={4}
-          />
-          <View style={styles.songText}>
-            <Text style={styles.title} numberOfLines={2}>
-              {song.title}
-            </Text>
-            <Text style={styles.meta} numberOfLines={1}>
-              {song.artist}
-            </Text>
-            <Text style={styles.meta}>
-              {sprintf(lstrings.player_walkup_clip, formatClip(song))}
-            </Text>
-            <Text style={styles.provider}>
-              {song.provider === 'appleMusic'
-                ? lstrings.player_walkup_apple_music
-                : lstrings.player_walkup_local_file}
-            </Text>
+        <EasedSwap id={JSON.stringify(song)}>
+          <View style={styles.song}>
+            <Emblem
+              uri={song.provider === 'appleMusic' ? song.artworkUrl : null}
+              fallback=""
+              icon="music_note"
+              size={4}
+            />
+            <View style={styles.songText}>
+              <Text style={styles.title} numberOfLines={2}>
+                {song.title}
+              </Text>
+              <Text style={styles.meta} numberOfLines={1}>
+                {song.artist}
+              </Text>
+              <Text style={styles.meta}>
+                {sprintf(lstrings.player_walkup_clip, formatClip(song))}
+              </Text>
+              <Text style={styles.provider}>
+                {song.provider === 'appleMusic'
+                  ? lstrings.player_walkup_apple_music
+                  : lstrings.player_walkup_local_file}
+              </Text>
+            </View>
           </View>
-        </View>
+        </EasedSwap>
       )}
 
       {!onPhone && (
@@ -248,7 +256,8 @@ export function WalkUpTab(props: WalkUpTabProps): React.ReactElement {
       {onPhone && (
         <View style={styles.actions}>
           {onPick != null && (
-            <Button
+            <SteadyButton
+              labels={PICK_LABELS}
               label={
                 song == null
                   ? lstrings.player_walkup_set
@@ -261,7 +270,8 @@ export function WalkUpTab(props: WalkUpTabProps): React.ReactElement {
             />
           )}
           {song != null && (
-            <Button
+            <SteadyButton
+              labels={PREVIEW_LABELS}
               label={
                 handle === null
                   ? lstrings.player_walkup_not_here
@@ -280,7 +290,8 @@ export function WalkUpTab(props: WalkUpTabProps): React.ReactElement {
             />
           )}
           {song != null && (
-            <Button
+            <SteadyButton
+              labels={REMOVE_LABELS}
               label={
                 armed
                   ? lstrings.player_walkup_remove_confirm
@@ -294,10 +305,28 @@ export function WalkUpTab(props: WalkUpTabProps): React.ReactElement {
         </View>
       )}
 
-      {error != null && <Text style={styles.error}>{error}</Text>}
+      <EasedSwap
+        id={error ?? ''}
+        open={error != null}
+        gap={theme.rem(theme.spaceMdRem)}
+      >
+        <Text style={styles.error}>{error}</Text>
+      </EasedSwap>
     </Card>
   )
 }
+
+/** Every word each of its buttons shows. */
+const PICK_LABELS = [lstrings.player_walkup_set, lstrings.player_walkup_change]
+const PREVIEW_LABELS = [
+  lstrings.player_walkup_preview,
+  lstrings.player_walkup_stop,
+  lstrings.player_walkup_not_here
+]
+const REMOVE_LABELS = [
+  lstrings.player_walkup_remove,
+  lstrings.player_walkup_remove_confirm
+]
 
 const getStyles = cacheStyles((theme: Theme) => ({
   card: {

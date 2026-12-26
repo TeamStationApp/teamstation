@@ -4,6 +4,7 @@ import { Switch, View } from 'react-native'
 import type { TeamStationClient } from '../../common/api'
 import type { UmpireSettings } from '../../common/umpires'
 import { ListCard, ListRow, SectionHeader } from '../components'
+import { EasedSwap } from '../components/EasedSwap'
 import { useSceneReveals } from '../components/sceneShown'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
@@ -150,7 +151,9 @@ export function UmpireSettingsCard({
           }}
         />
       </ListCard>
-      <UmpireError error={error} />
+      <EasedSwap id={error} open={error !== ''} gap={theme.rem(0.75)}>
+        <UmpireError error={error} />
+      </EasedSwap>
     </View>
   )
 }
