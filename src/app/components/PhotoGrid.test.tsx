@@ -4,6 +4,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import type { AvailablePicture } from '../../common/pictureCatalog'
+import { motionSettled } from '../../test/motionTesting'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { CreationCard } from './CreationCard'
 import { PhotoGrid } from './PhotoGrid'
@@ -64,6 +65,63 @@ describe('shared picture grid and creation cards', () => {
     await render(selected)
     expect(host.textContent).includes('✓')
   })
+  for (const eased of [false, true])
+    it(`marks the picture chosen after another ${eased ? 'by easing both, with `eased`' : 'at once without `eased`'}`, async () => {
+      const host = document.createElement('div')
+      document.body.append(host)
+      root = createRoot(host)
+      const entries = ['ball', 'glove'].map(id => ({
+        id,
+        label: id,
+        kind: 'photo',
+        url: 'data:image/png;base64,AAAA'
+      })) as AvailablePicture[]
+      const render = async (selectedId: string): Promise<void> => {
+        await act(async () => {
+          root!.render(
+            <ThemeProvider>
+              <PhotoGrid
+                entries={entries}
+                selectedId={selectedId}
+                eased={eased}
+                onSelect={() => {}}
+                onUpload={() => {}}
+              />
+            </ThemeProvider>
+          )
+        })
+      }
+      const tile = (id: string): HTMLElement =>
+        host.querySelector<HTMLElement>(`[role="button"][aria-label="${id}"]`)!
+          .firstElementChild as HTMLElement
+      const border = (id: string): string =>
+        getComputedStyle(tile(id)).borderTopColor
+      /** How much of the check on a picture shows. */
+      const check = (id: string): number => {
+        const mark = [...tile(id).querySelectorAll<HTMLElement>('*')].find(
+          node => node.textContent === '✓'
+        )
+        return mark == null ? 0 : Number(getComputedStyle(mark).opacity)
+      }
+      await render('ball')
+      const chosen = border('ball')
+      const plain = border('glove')
+      expect(chosen).not.equals(plain)
+      expect([check('ball'), check('glove')]).deep.equals([1, 0])
+      const views = host.querySelectorAll('*').length
+      await render('glove')
+      if (eased) {
+        // Both are drawn throughout: only their colours and marks move.
+        expect(host.querySelectorAll('*').length).equals(views)
+        await motionSettled()
+      }
+      expect([check('ball'), check('glove')]).deep.equals([0, 1])
+      expect(border('glove')).equals(chosen)
+      expect(border('ball')).equals(plain)
+      expect(
+        host.querySelector('[aria-label="glove"]')?.getAttribute('aria-label')
+      ).equals('glove')
+    })
   it('renders centered heading and left-aligned description with one creation action', async () => {
     const host = document.createElement('div')
     document.body.append(host)

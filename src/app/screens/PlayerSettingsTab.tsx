@@ -24,6 +24,7 @@ import { useModalShown } from '../components/Modal'
 import { PlayerForm, type PlayerFormFields } from '../components/PlayerForm'
 import { useMovedTransition } from '../components/presenceMotion'
 import { Reveal, useLeaving } from '../components/Reveal'
+import { StateCrossFade } from '../components/StateCrossFade'
 import { useEasedPill } from '../components/useEased'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, sprintf } from '../locales/strings'
@@ -683,12 +684,14 @@ function BirthMonthSection(props: {
                 choose({ year: year - 1 })
               }}
             />
-            <Text
-              style={styles.year}
-              accessibilityLabel={`${lstrings.player_birth_year} ${year}`}
-            >
-              {year}
-            </Text>
+            <StateCrossFade id={String(year)}>
+              <Text
+                style={styles.year}
+                accessibilityLabel={`${lstrings.player_birth_year} ${year}`}
+              >
+                {year}
+              </Text>
+            </StateCrossFade>
             <Chip
               label="+"
               accessibilityLabel={lstrings.player_birth_year_later}
