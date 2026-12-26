@@ -52,6 +52,20 @@ const TEAMS: Array<[string, string]> = [
   ['x'.repeat(30), 'X'.repeat(80)],
   ['team', '⚾ !!']
 ]
+/** The other groups: a kind, a name and its base. */
+const GROUPS: Array<[string, string, string]> = [
+  ['league', 'Las Vegas Softball', 'lasvegas'],
+  ['league', 'Little League', 'little'],
+  ['league', '⚾', 'league'],
+  ['division', '12U Majors', '12umajors'],
+  ['division', 'Intermediate 50/70', 'intermediate'],
+  ['division', '!!', 'division'],
+  // Always both words, for the year.
+  ['season', 'Spring 2027', 'spring2027'],
+  ['season', 'Fall 2027 Rec', 'fall2027'],
+  ['season', 'Winterball', 'winterball'],
+  ['season', '⚾ !!', 'season']
+]
 
 describe('slugs migration', function () {
   this.timeout(120000)
@@ -100,10 +114,48 @@ describe('slugs migration', function () {
       called
     ])
   }
+  /** A league, a season of it and a division in that season, by one id. */
+  const addGroups = async (
+    n: string,
+    names: { league: string; season: string; division: string }
+  ): Promise<void> => {
+    await pool.query('insert into leagues (id, name) values ($1, $2)', [
+      `lge_${n}`,
+      names.league
+    ])
+    await pool.query(
+      `insert into seasons (id, league_id, name, starts_on, ends_on, timezone)
+       values ($1, $2, $3, '2027-03-01', '2027-06-01', 'America/Los_Angeles')`,
+      [`szn_${n}`, `lge_${n}`, names.season]
+    )
+    await pool.query(
+      `insert into divisions
+         (id, league_id, season_id, name, year, starts_on, ends_on, timezone)
+       values ($1, $2, $3, $4, 2027, '2027-03-01', '2027-06-01', 'America/Los_Angeles')`,
+      [`div_${n}`, `lge_${n}`, `szn_${n}`, names.division]
+    )
+  }
+  const SPRING = {
+    league: 'Las Vegas Softball',
+    season: 'Spring 2027',
+    division: '12U Majors'
+  }
+  const SPRING_BASES = {
+    league: 'lasvegas',
+    season: 'spring2027',
+    division: '12umajors'
+  }
+  const groupBases = (n: string): Record<string, string> => ({
+    [`lge_${n}`]: SPRING_BASES.league,
+    [`szn_${n}`]: SPRING_BASES.season,
+    [`div_${n}`]: SPRING_BASES.division
+  })
   /** Every owner's slug, by their id. */
   const slugs = async (): Promise<Record<string, string>> => {
     const { rows } = await pool.query<{ owner: string; slug: string }>(
-      'select coalesce(user_id, team_id) as owner, slug from slugs'
+      `select coalesce(user_id, team_id, league_id, division_id, season_id)
+                as owner, slug
+         from slugs`
     )
     for (const row of rows) expect(slugOf(row.slug), row.slug).equals(row.slug)
     return Object.fromEntries(rows.map(row => [row.owner, row.slug]))
@@ -161,7 +213,7 @@ describe('slugs migration', function () {
     }
   }
 
-  it('makes the base from three letters of a first name and one of a last, or a team’s first words', async () => {
+  it('makes the base from three letters of a first name and one of a last, or a group’s first words', async () => {
     await migrateUp(pool, catalog)
     for (const [base, display, first, last] of BASES) {
       const { rows } = await pool.query<{ base: string }>(
@@ -176,6 +228,13 @@ describe('slugs migration', function () {
         [called]
       )
       expect(rows[0].base, called).equals(base)
+    }
+    for (const [kind, called, base] of GROUPS) {
+      const { rows } = await pool.query<{ base: string }>(
+        'select ts_slug_base($1, $2) as base',
+        [kind, called]
+      )
+      expect(rows[0].base, `${kind} ${called}`).equals(base)
     }
   })
 
@@ -211,6 +270,7 @@ describe('slugs migration', function () {
     await addPerson(3, 'Mookie Betts')
     await addPerson(4, 'Deleted user', true)
     await addTeam('tem_tigers', 'Tigers 12U')
+    await addGroups('a', SPRING)
     const client = await begin()
     await client.query(migration.up)
     // The first draws all come out alike.
@@ -227,16 +287,34 @@ describe('slugs migration', function () {
     await end(client, 'commit')
     const found = await slugs()
     expect(Object.keys(found).sort()).deep.equals(
-      [id(1), id(2), id(3), 'tem_tigers'].sort()
+      [id(1), id(2), id(3), 'tem_tigers', 'lge_a', 'szn_a', 'div_a'].sort()
     )
-    expect(new Set(Object.values(found)).size).equals(4)
+    expect(new Set(Object.values(found)).size).equals(7)
     expect(Object.values(found)).includes('moob-aaaaaaaa')
     expect(await bases()).deep.equals({
       [id(1)]: 'moob',
       [id(2)]: 'moob',
       [id(3)]: 'moob',
-      tem_tigers: 'tigers'
+      tem_tigers: 'tigers',
+      ...groupBases('a')
     })
+  })
+
+  it('gives each group made later a slug, keeps it through a rename, and takes it with the group', async () => {
+    await migrateUp(pool, catalog)
+    await addGroups('a', SPRING)
+    await addGroups('b', SPRING)
+    expect(await bases()).deep.equals({
+      ...groupBases('a'),
+      ...groupBases('b')
+    })
+    const before = await slugs()
+    for (const table of ['leagues', 'divisions', 'seasons'])
+      await pool.query(`update ${table} set name = 'Renamed'`)
+    expect(await slugs()).deep.equals(before)
+    for (const table of ['divisions', 'seasons', 'leagues'])
+      await pool.query(`delete from ${table} where id like '%\\_a'`)
+    expect(await bases()).deep.equals(groupBases('b'))
   })
 
   it('goes up, down and up again', async () => {
@@ -261,6 +339,7 @@ describe('slugs migration', function () {
     await addPerson(3, 'Christopher Sale')
     await addPerson(4, 'New account')
     await addTeam('tem_gone', 'Tigers 12U')
+    await addGroups('gone', SPRING)
     const client = await filled()
     // None of these waits: the backfill holds nothing a write needs.
     await addPerson(5, 'Bo Bichette')
@@ -281,6 +360,9 @@ describe('slugs migration', function () {
       [id(3)]
     )
     await pool.query("delete from teams where id = 'tem_gone'")
+    await addGroups('new', SPRING)
+    for (const table of ['divisions', 'seasons', 'leagues'])
+      await pool.query(`delete from ${table} where id like '%\\_gone'`)
     await settle(client, await cutOver(client))
     await end(client, 'commit')
     expect(await bases()).deep.equals({
@@ -289,7 +371,8 @@ describe('slugs migration', function () {
       [id(2)]: 'aarj',
       [id(4)]: 'newa',
       [id(5)]: 'bob',
-      tem_new: 'sandiego'
+      tem_new: 'sandiego',
+      ...groupBases('new')
     })
   })
 
@@ -399,8 +482,8 @@ describe('slugs migration', function () {
       id(1)
     ])
     const client = await filled()
-    expect(await refusal(cutOver(client, 200))).includes(
-      'being written to for 200 ms'
+    expect(await refusal(cutOver(client, 200))).equals(
+      'users, teams, leagues, divisions, seasons were being written to for 200 ms: run the migration again'
     )
     await end(client, 'rollback')
     await end(writer, 'commit')

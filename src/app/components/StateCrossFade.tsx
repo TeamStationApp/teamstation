@@ -14,6 +14,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 
+import { standsAtOnce } from './InPlaceFade'
 import {
   easeOutCubic,
   ENTER_MS,
@@ -56,7 +57,11 @@ export function StateCrossFade({
 }: {
   /** What it shows, as one key: a change of it cross-fades. */
   id: string
-  /** Its layers fill it, for a `flex: 1` body; else they take their height. */
+  /**
+   * Its layers fill it, for a `flex: 1` body; else they take their height. On
+   * iOS a new one stands at once, under the old one fading out: it is a page,
+   * and may hold glass (`standsAtOnce`).
+   */
   fill?: boolean
   style?: StyleProp<ViewStyle>
   testID?: string
@@ -147,7 +152,7 @@ export function StateCrossFade({
           holds={sequential ? held.current : key}
           leaving={(sequential ? held.current : key) !== id}
           over={!sequential}
-          appear={drawn.current}
+          appear={drawn.current && !standsAtOnce(fill)}
           fill={fill}
           enterMs={enterMs}
           exitMs={exitMs}
@@ -219,7 +224,8 @@ export function FadeTogether({
 
 /** The leaving layer: over the new one, from the wrapper's top. */
 const over = { position: 'absolute', top: 0, left: 0, right: 0 } as const
-const overAll = { ...over, bottom: 0 } as const
+/** On top on a phone too, which draws the new layer after it. */
+const overAll = { ...over, bottom: 0, zIndex: 1 } as const
 
 /** How long a new layer's layout must hold still before it fades in. */
 const SETTLE_MS = 50

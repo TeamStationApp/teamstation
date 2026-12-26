@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Text } from 'react-native'
+import { Platform, Text } from 'react-native'
 
 import { ThemeProvider } from '../theme/ThemeContext'
 import { FadeTogether, StateCrossFade } from './StateCrossFade'
@@ -115,6 +115,29 @@ describe('a view that cross-fades in place when what it shows changes', function
     await settle()
     await settle()
     expect(shown('a')).eq(1)
+  })
+
+  it('on iOS, stands a page that fills it at once, under the old one fading out', async function () {
+    const os = Platform.OS
+    Platform.OS = 'ios'
+    try {
+      // Glass made in a page that is transparent is never drawn.
+      await draw(view('loading', 'Loading…', true))
+      await draw(view('page', 'Page', true))
+      expect(layer('page').style.opacity).eq('1')
+      expect(layer('loading').getAttribute('aria-hidden')).eq('true')
+      expect(getComputedStyle(layer('loading')).zIndex).eq('1')
+      await settle()
+      await settle()
+      expect(layers()).deep.eq(['layer-page'])
+      expect(layer('page').style.opacity).eq('1')
+      // What does not fill it still fades in.
+      await draw(view('page', 'Words'))
+      await draw(view('other', 'Other words'))
+      expect(layer('other').style.opacity).eq('0')
+    } finally {
+      Platform.OS = os
+    }
   })
 
   it('shows every fade part-way on a page whose frames are as slow as the fade is long', async function () {
