@@ -225,12 +225,13 @@ describe('scheduling setup routes', function () {
     )
     expect(
       await json(await f.h.request('GET', path, undefined, 101))
-    ).deep.equals({ ...saved, selectedFields })
+    ).deep.equals({ ...answered, selectedFields })
     // Each save replaces both blackout lists: an empty one clears what was
     // stored, and so does one left out.
     const { blackouts, timedBlackouts, ...unlisted } = saved
-    const cleared = { ...saved, blackouts: [], timedBlackouts: [] }
-    for (const body of [cleared, unlisted]) {
+    const none = { blackouts: [], timedBlackouts: [] }
+    const cleared = { ...answered, ...none }
+    for (const body of [{ ...saved, ...none }, unlisted]) {
       expect(
         await json(await f.h.request('PUT', path, saved, 101))
       ).deep.includes({ blackouts, timedBlackouts })
