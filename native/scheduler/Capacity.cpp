@@ -309,13 +309,22 @@ std::optional<Cause> blockingCause(const RunContext& context) {
       if (openSlots(division, game.home, game.away) > 0) return std::nullopt;
     if (blocked == nullptr) blocked = &division;
   }
+  int requested = blocked == nullptr ? 0 : requestedTargets(*blocked).regular;
+  for (size_t group = 0; group < context.input->groups.size(); ++group) {
+    if (context.input->groups[group].interleague == 0) continue;
+    const int index = static_cast<int>(group);
+    if (crossoverOpen(context, index)) return std::nullopt;
+    if (blocked != nullptr) continue;
+    // Divisions that play nothing but crossovers have no games of their own:
+    // the first with a team short of them says why.
+    const std::vector<GroupTeam> teams = groupTeams(context, index);
+    const std::vector<int> needs = crossoverNeeds(context, index);
+    for (size_t t = 0; t < teams.size() && blocked == nullptr; ++t)
+      if (needs[t] > 0) blocked = &context.divisions[teams[t].division];
+    if (blocked != nullptr) requested = blocked->settings().regularGames;
+  }
   if (blocked == nullptr) return std::nullopt;
-  for (size_t group = 0; group < context.input->groups.size(); ++group)
-    if (context.input->groups[group].interleague > 0 &&
-        crossoverOpen(context, static_cast<int>(group)))
-      return std::nullopt;
-  return capacityCause(context, *blocked, GameKind::Regular,
-                       requestedTargets(*blocked).regular);
+  return capacityCause(context, *blocked, GameKind::Regular, requested);
 }
 
 }  // namespace teamstation::scheduler

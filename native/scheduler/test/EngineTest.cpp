@@ -1097,6 +1097,24 @@ TEST_CASE("dates that never overlap leave the crossovers unmet, never refused") 
   CHECK(fixtures::number(built.find("groups")->array.front().find("placed")) == 0);
 }
 
+TEST_CASE("divisions of nothing but crossovers that never overlap are blocked, with the cause") {
+  Run run = fixtures::twoLeagues(4, 2, 2);
+  run.divisions = {run.divisions[0], run.divisions[2]};
+  run.divisions[0].endsOn = "2027-04-15";
+  run.divisions[1].startsOn = "2027-04-20";
+  const json::Value built = fixtures::build(run);
+  CHECK(built.find("options")->array.empty());
+  const json::Value* cause = built.find("blocking");
+  REQUIRE(cause != nullptr);
+  REQUIRE(!cause->isNull());
+  CHECK(fixtures::text(cause->find("divisionId")) == "sea_westmajors");
+  CHECK(fixtures::text(cause->find("rule")) == "capacity");
+  CHECK(fixtures::number(cause->find("requested")) == 2);
+  // Days they share are enough to build again.
+  run.divisions[1].startsOn = run.divisions[0].startsOn;
+  CHECK(fixtures::build(run).find("blocking")->isNull());
+}
+
 TEST_CASE("interleague games above a division's games are refused with the division named") {
   Run run = fixtures::twoLeagues(4, 6, 3);
   run.divisions[2].regularGames = 2;
