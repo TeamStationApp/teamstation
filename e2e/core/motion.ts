@@ -286,7 +286,10 @@ export function analyzeMotion(
       const goesOff = hidden(b, a)
       // Unmounted (or drawn at zero size) now: the mirror of `mounted`.
       const unmounted = absent(b)
-      const leaving = unmounted && continues(i - 1, -1)
+      // One scaled to nothing may be hidden for a frame before it is unmounted.
+      const leaving =
+        (unmounted || (b![4] <= GONE && area(a) < peak / 2)) &&
+        continues(i - 1, -1)
       // A swap is flagged once, on the track that replaced this one.
       if (
         (unmounted ? wholeInView(a, v) : full(a, v)) &&
