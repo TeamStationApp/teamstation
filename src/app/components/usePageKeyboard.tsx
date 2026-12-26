@@ -1175,6 +1175,9 @@ function pageKeys(parts: Parts): {
       }
       scheduleOnUI(() => {
         'worklet'
+        // A move ends here: it would go on telling that head of its places.
+        trip.value += 1
+        going.value = undefined
         room.held.value = 0
         room.shrinking.value = false
         room.lead.value = undefined

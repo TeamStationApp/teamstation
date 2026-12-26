@@ -1041,6 +1041,39 @@ describe('a page’s side of Android’s keyboard', function () {
       expect([...seen]).deep.equals([0, false, undefined])
     })
 
+    it('tells it nothing of a move on its way on the one sliding out', async () => {
+      const told = {
+        held: { value: 0 },
+        shrinking: { value: false },
+        pinned: { value: 0 },
+        lead: { value: undefined as number | undefined }
+      }
+      fields = { button: { y: 1500, h: 48 } }
+      const pages = (page: string, index: number): React.ReactElement => (
+        <TabPages page={page} index={index} fill>
+          <Screen key={page} keyboardRoom={told as unknown as KeyboardRoom}>
+            {page === 'one' ? <View testID="button" /> : <Child />}
+          </Screen>
+        </TabPages>
+      )
+      await draw(pages('one', 0))
+      await act(async () => {
+        ;(columnProp('onFocus') as (event: object) => void)({
+          target: byId('button')
+        })
+      })
+      for (let turn = 0; turn < 200 && told.lead.value == null; turn++)
+        await run(4)
+      expect(told.lead.value).not.equals(undefined)
+      const seen = new Set<unknown>()
+      await draw(pages('two', 1))
+      for (let turn = 0; turn < 20; turn++) {
+        seen.add(told.lead.value)
+        await run(8)
+      }
+      expect([...seen]).deep.equals([undefined])
+    })
+
     it('closes the room in whole pixels, as Android lays it out', async () => {
       // eslint-disable-next-line @typescript-eslint/unbound-method -- Restored below.
       const ratio = PixelRatio.get
