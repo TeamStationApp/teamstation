@@ -148,8 +148,10 @@ async function waitForComposer(
   let approved = false
   let readySince: number | undefined
   // Signing in types on the phone and can take most of a minute on its own;
-  // the conversation then gets its own minute to open.
-  let deadline = Date.now() + 60000
+  // the conversation then gets its own time to open. A phone takes seconds
+  // over each look at its tree, and links itself first.
+  const opens = web == null ? 180000 : 60000
+  let deadline = Date.now() + opens
   // An app that keeps returning to the sign-in form fails here, bounded,
   // rather than signing in until the scenario's ceiling.
   let signIns = 0
@@ -188,7 +190,7 @@ async function waitForComposer(
       )
       await signInOnAnySurface(m, observer.person)
       signIns++
-      deadline = Date.now() + 60000
+      deadline = Date.now() + opens
     } else if (labels.includes('I’m 18 or Older')) {
       await m.tapOn({ id: 'chat-age-adult' })
     } else if (nodes.some(node => node.id === 'notification-ask-not-now')) {

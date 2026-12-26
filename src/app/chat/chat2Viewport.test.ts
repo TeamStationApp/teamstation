@@ -5,7 +5,8 @@ import {
   anchorAfterChromeChange,
   chatLayout,
   type ChatLayoutInput,
-  keyboardOverlap
+  keyboardOverlap,
+  topRow
 } from './chatLayoutModel'
 import { bindPopupKeys, watchVisualViewport } from './chatWebInteractions'
 import { watchVisualViewport as watchNativeVisualViewport } from './chatWebInteractions.native'
@@ -32,6 +33,17 @@ describe('chat overlay layout', function () {
     expect(anchorAfterChromeChange(64, 64, 96, -1)).equals(96)
     expect(anchorAfterChromeChange(100, 64, 96, 8)).equals(100)
     expect(anchorAfterChromeChange(80, 96, 64, 8)).equals(80)
+  })
+
+  it('holds a reader by the first row whose top they see, or by one so tall that they see no top', function () {
+    const rows = [
+      { id: 'c', relativeY: 190 },
+      { id: 'a', relativeY: -10 },
+      { id: 'b', relativeY: 90 }
+    ]
+    expect(topRow(rows, 800)?.id).equals('b')
+    expect(topRow(rows, 80)?.id).equals('a')
+    expect(topRow<{ relativeY: number }>([], 800)).equals(undefined)
   })
 
   it('leaves one rem above the measured navigation while keeping the scroll frame full height', function () {
