@@ -9,6 +9,7 @@ import { layOutAll, revealOf } from '../../test/easedIn'
 import { mount, unmount } from '../../test/gameFormDom'
 import { preferMotion, restoreMotion } from '../../test/heldSheets'
 import { scoringSession } from '../../test/scoringSession'
+import { steadily } from '../../test/steadyClock'
 import { gameFixture } from './isUnscoredGame.test'
 import {
   RosterEditor,
@@ -95,81 +96,85 @@ describe('what draws the roster editor again', function () {
     'the conflict’s banner',
     'the microphone'
   ] as const)
-    it(`draws the field at one height while ${what} eases in, and at one as it goes`, async function () {
-      // Little room: the field is what gives way.
-      const whole = 300
-      const putBack = layOutAll(24)
-      preferMotion(false)
-      try {
-        await open()
-        await click('Defense')
-        if (what === 'the conflict’s banner') await click('Clear Defense')
-        await eases('Defensive field viewport', [whole])
-        const box = (): HTMLElement | null => {
-          if (what === 'the microphone') return byId('Roster mic column')
-          const words =
-            what === 'the conflict’s banner'
-              ? byId('Roster conflict')
-              : byId('Roster footer').querySelector('[role="alert"]')
-          return words == null
-            ? null
-            : revealOf(
-                words,
-                'marginBottom',
-                what === 'the conflict’s banner' ? 8 : 6
-              )
-        }
-        const height = (): number => {
-          const drawn = box()?.style.height
-          return drawn === 'auto' ? 24 : parseFloat(drawn ?? '0')
-        }
-        const from = what === 'the microphone' ? height() : 0
-        /** The box's heights on its way, and the field's for each. */
-        const follow = async (): Promise<[Set<number>, Set<string>]> => {
-          const boxes = new Set<number>()
-          const fields = new Set<string>()
-          for (let frame = 0; frame < 25; frame++) {
-            const now = height()
-            boxes.add(now)
-            // Told whole, as a browser tells it, while the box is not.
-            await eases('Defensive field viewport', [
-              Math.round(whole + from - now)
-            ])
-            fields.add(byId('Defense P card').style.height)
-            await settle(16)
+    it(
+      `draws the field at one height while ${what} eases in, and at one as it goes`,
+      // Each look at the box is a frame after the last, however long one takes.
+      steadily(async () => {
+        // Little room: the field is what gives way.
+        const whole = 300
+        const putBack = layOutAll(24)
+        preferMotion(false)
+        try {
+          await open()
+          await click('Defense')
+          if (what === 'the conflict’s banner') await click('Clear Defense')
+          await eases('Defensive field viewport', [whole])
+          const box = (): HTMLElement | null => {
+            if (what === 'the microphone') return byId('Roster mic column')
+            const words =
+              what === 'the conflict’s banner'
+                ? byId('Roster conflict')
+                : byId('Roster footer').querySelector('[role="alert"]')
+            return words == null
+              ? null
+              : revealOf(
+                  words,
+                  'marginBottom',
+                  what === 'the conflict’s banner' ? 8 : 6
+                )
           }
-          return [boxes, fields]
-        }
-        const change = async (on: boolean): Promise<void> => {
-          await act(async () => {
-            if (what === 'the conflict’s banner') again({ conflict: on })
-            else if (what === 'the microphone')
-              again({ dictationAvailable: on })
-            else {
-              // The pitcher behind the plate as well, and then not.
-              const draft = copyState(scoringSession(gameFixture))
-              const { defense } = draft.liveData.boxscore.teams.away
-              if (on) defense.C = defense.P
-              again({
-                redraws: on ? 1 : 2,
-                initialDraft: { draft, side: 'away', mode: 'defense' }
-              })
+          const height = (): number => {
+            const drawn = box()?.style.height
+            return drawn === 'auto' ? 24 : parseFloat(drawn ?? '0')
+          }
+          const from = what === 'the microphone' ? height() : 0
+          /** The box's heights on its way, and the field's for each. */
+          const follow = async (): Promise<[Set<number>, Set<string>]> => {
+            const boxes = new Set<number>()
+            const fields = new Set<string>()
+            for (let frame = 0; frame < 25; frame++) {
+              const now = height()
+              boxes.add(now)
+              // Told whole, as a browser tells it, while the box is not.
+              await eases('Defensive field viewport', [
+                Math.round(whole + from - now)
+              ])
+              fields.add(byId('Defense P card').style.height)
+              await settle(16)
             }
-          })
+            return [boxes, fields]
+          }
+          const change = async (on: boolean): Promise<void> => {
+            await act(async () => {
+              if (what === 'the conflict’s banner') again({ conflict: on })
+              else if (what === 'the microphone')
+                again({ dictationAvailable: on })
+              else {
+                // The pitcher behind the plate as well, and then not.
+                const draft = copyState(scoringSession(gameFixture))
+                const { defense } = draft.liveData.boxscore.teams.away
+                if (on) defense.C = defense.P
+                again({
+                  redraws: on ? 1 : 2,
+                  initialDraft: { draft, side: 'away', mode: 'defense' }
+                })
+              }
+            })
+          }
+          for (const on of [true, false]) {
+            await change(on)
+            const [boxes, fields] = await follow()
+            // The microphone goes at once.
+            if (on || what !== 'the microphone')
+              expect(boxes.size, 'heights on the way').greaterThan(4)
+            expect([...fields]).has.length(1)
+          }
+        } finally {
+          restoreMotion()
+          putBack()
         }
-        for (const on of [true, false]) {
-          await change(on)
-          const [boxes, fields] = await follow()
-          // The microphone goes at once.
-          if (on || what !== 'the microphone')
-            expect(boxes.size, 'heights on the way').greaterThan(4)
-          expect([...fields]).has.length(1)
-        }
-      } finally {
-        restoreMotion()
-        putBack()
-      }
-    })
+      })
+    )
 
   for (const tab of ['Lineup', 'Defense'])
     it(`is not the height of the ${tab} tab’s lists, but where the list is given another`, async function () {

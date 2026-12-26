@@ -931,6 +931,8 @@ describe('roster screen Share Lineup', function () {
     await act(async () => {
       camera.props!.onCode(lineupQrFixture4.text)
     })
+    // The sheet is drawn until a timer has ended its way out.
+    await pass(50)
     expect(document.body.textContent).not.includes('Import Lineup')
     const note = 'Imported 12 players · 9 benched'
     expect(host.textContent).includes(note)
