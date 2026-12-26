@@ -4753,18 +4753,24 @@ export function openApiDocument(version: string): OpenApiDocument {
             'division carries `leagueId` and `leaguePictureUrl`, its ' +
             'league\u2019s signed picture (null without one), as a followed ' +
             'division\u2019s public group does, and `leagueName`, its ' +
-            'league\u2019s name (null without a league).',
+            'league\u2019s name (null without a league). `seasons` are the ' +
+            'seasons that hold the member divisions, each once: the latest ' +
+            'first day first, then by name. Each has `id`, `name`, ' +
+            '`leagueId`, `leagueName`, `leaguePictureUrl` and `divisions`, ' +
+            'how many of the member divisions it holds.',
           security: [{ bearer: [] }],
           responses: {
             200: {
-              description: 'The three lists, direct rows first',
+              description:
+                'The lists: direct rows first, and the newest season first',
               content: {
                 'application/json': {
                   schema: {
                     type: 'object',
-                    required: ['teams', 'divisions', 'leagues'],
+                    required: ['teams', 'seasons', 'divisions', 'leagues'],
                     properties: {
                       teams: { type: 'array', items: { type: 'object' } },
+                      seasons: { type: 'array', items: { type: 'object' } },
                       divisions: { type: 'array', items: { type: 'object' } },
                       leagues: { type: 'array', items: { type: 'object' } }
                     }
