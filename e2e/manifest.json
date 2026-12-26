@@ -35314,18 +35314,23 @@
     },
     {
       "id": "people/groups/managed-team-plays#create-and-draft",
-      "title": "A team a division manages plays in it, and one that plays elsewhere in the season is refused by name",
+      "title": "A team a division manages plays in it, one that plays elsewhere in the season is refused by name, and leaving ends both",
       "kind": "e2e",
       "covers": [
+        "src/app/components/BreakParentSheet.tsx",
         "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/DivisionParticipations.tsx",
         "src/app/screens/DivisionPresentation.tsx",
         "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/ParentOrganizations.tsx",
         "src/app/screens/ParticipationList.tsx",
+        "src/app/screens/useBreakParent.tsx",
         "src/server/drafts/setup.ts",
         "src/server/groups/createGroup.ts",
         "src/server/groups/participation.ts",
         "src/server/groups/relationships.ts",
-        "src/server/groups/requests.ts"
+        "src/server/groups/requests.ts",
+        "src/server/routes/groups.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -35341,7 +35346,54 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 8,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "not-saved",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "people/groups/managed-team-plays",
+      "file": "e2e/tests/people/groups/managed-team-plays.e2e.ts"
+    },
+    {
+      "id": "people/groups/managed-team-plays#end-both",
+      "title": "A team a division manages plays in it, one that plays elsewhere in the season is refused by name, and leaving ends both",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/BreakParentSheet.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/DivisionParticipations.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/ParentOrganizations.tsx",
+        "src/app/screens/ParticipationList.tsx",
+        "src/app/screens/useBreakParent.tsx",
+        "src/server/drafts/setup.ts",
+        "src/server/groups/createGroup.ts",
+        "src/server/groups/participation.ts",
+        "src/server/groups/relationships.ts",
+        "src/server/groups/requests.ts",
+        "src/server/routes/groups.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
       "guards": [],
       "faults": [
         "api-500",
@@ -35356,18 +35408,23 @@
     },
     {
       "id": "people/groups/managed-team-plays#link-existing",
-      "title": "A team a division manages plays in it, and one that plays elsewhere in the season is refused by name",
+      "title": "A team a division manages plays in it, one that plays elsewhere in the season is refused by name, and leaving ends both",
       "kind": "e2e",
       "covers": [
+        "src/app/components/BreakParentSheet.tsx",
         "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/DivisionParticipations.tsx",
         "src/app/screens/DivisionPresentation.tsx",
         "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/ParentOrganizations.tsx",
         "src/app/screens/ParticipationList.tsx",
+        "src/app/screens/useBreakParent.tsx",
         "src/server/drafts/setup.ts",
         "src/server/groups/createGroup.ts",
         "src/server/groups/participation.ts",
         "src/server/groups/relationships.ts",
-        "src/server/groups/requests.ts"
+        "src/server/groups/requests.ts",
+        "src/server/routes/groups.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -35383,7 +35440,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 8,
+      "minutes": 12,
       "guards": [],
       "faults": [
         "api-500",

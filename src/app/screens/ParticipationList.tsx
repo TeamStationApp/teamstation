@@ -1,93 +1,152 @@
 import React from 'react'
+import { Text } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type { PublicGroup } from '../../common/publicGroups'
 import { SectionHeader } from '../components'
-import { ActionList } from '../components/ActionRow'
+import { CardThemeScope } from '../components/ActionRow'
+import { InPlaceFade } from '../components/InPlaceFade'
+import { MotionListCard } from '../components/MotionListCard'
+import { Reveal } from '../components/Reveal'
 import { useConfirmedAction } from '../components/useConfirmedAction'
+import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import {
   GroupRelationshipRow,
   relationshipDetails
 } from './GroupRelationshipRow'
-import { participationExplanation } from './participationExplanation'
+import {
+  managementEnds,
+  participationExplanation
+} from './participationExplanation'
 
+/**
+ * The teams that play in a division, or the divisions a team plays in, each
+ * ended after a confirmation. The section comes and goes with its rows: the
+ * last one to go closes it, while the confirmation, outside it, slides away.
+ */
 export function ParticipationList({
   client,
   owner,
   groups,
+  managedIds,
+  hint,
+  gapBefore,
   disabled = false,
   onLeft
 }: {
   client: TeamStationClient
   owner: { kind: 'division' | 'team'; id: string; name: string }
   groups: PublicGroup[]
+  /**
+   * Those of `groups` that the division's management joins to `owner`: ending
+   * one's participation ends the management too, and its confirmation says so.
+   */
+  managedIds: ReadonlySet<string>
+  /** Below the heading. New words cross-fade in the old ones' place. */
+  hint?: string
+  /** The gap its parent leaves before it. */
+  gapBefore?: number
   disabled?: boolean
   onLeft: () => void
-}): React.ReactElement | null {
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
   const divisionSide = owner.kind === 'division'
   const confirmation = useConfirmedAction(
     client,
-    `${owner.kind}:${owner.id}:${owner.name}:${disabled}:${groups.map(g => `${g.id}:${g.name}`).join('|')}`
+    `${owner.kind}:${owner.id}:${owner.name}:${disabled}:${groups.map(g => `${g.id}:${g.name}:${managedIds.has(g.id)}`).join('|')}`,
+    { keepDrawn: true }
   )
-  if (groups.length === 0) return null
   return (
     <>
-      {divisionSide && <SectionHeader title="Participating teams" />}
-      {/* Each side's collection is one shared card. */}
-      <ActionList
-        bounded
+      <Reveal
+        shown={groups.length > 0}
+        gapBefore={gapBefore}
+        style={styles.section}
         testID={
-          divisionSide
-            ? 'participating-teams-list'
-            : 'division-participations-card'
+          divisionSide ? 'participating-teams' : 'division-participations'
         }
       >
-        {groups.map(group => (
-          <GroupRelationshipRow
-            key={group.id}
-            group={group}
-            action={divisionSide ? 'End' : 'Leave'}
-            label={
+        <SectionHeader
+          title={
+            divisionSide ? 'Participating teams' : 'Division Participations'
+          }
+        />
+        {hint != null && (
+          // The two hints may take another number of lines.
+          <Reveal resizes>
+            <InPlaceFade id={hint}>
+              <Text style={styles.hint}>{hint}</Text>
+            </InPlaceFade>
+          </Reveal>
+        )}
+        {/* Each side's collection is one shared card. */}
+        <CardThemeScope>
+          <MotionListCard
+            testID={
               divisionSide
-                ? `End participation for ${group.name}`
-                : `Leave division ${group.name}`
+                ? 'participating-teams-list'
+                : 'division-participations-card'
             }
-            detail={relationshipDetails(group)}
-            disabled={disabled || confirmation.busy}
-            onLeave={() => {
-              const team = divisionSide ? group : owner
-              const division = divisionSide ? owner : group
-              confirmation.open({
-                title: divisionSide
-                  ? `End participation for ${team.name} in ${division.name}?`
-                  : `Leave ${division.name}?`,
-                detail: participationExplanation,
-                sheetLabel: divisionSide
-                  ? 'End participation'
-                  : 'Leave division',
-                dismissLabel: divisionSide
-                  ? 'Cancel participation end'
-                  : 'Cancel division departure',
-                fallback: 'Participation could not end. Retry.',
-                testID: divisionSide
-                  ? 'confirm-participation-end'
-                  : 'confirm-division-departure',
-                label: divisionSide
-                  ? 'End participation'
-                  : `Leave ${division.name}`,
-                accessibilityLabel: divisionSide
-                  ? 'Confirm end participation'
-                  : undefined,
-                run: async current => {
-                  await client.endParticipation(division.id, team.id)
-                  if (current()) onLeft()
+          >
+            {groups.map(group => (
+              <GroupRelationshipRow
+                key={group.id}
+                group={group}
+                action={divisionSide ? 'End' : 'Leave'}
+                label={
+                  divisionSide
+                    ? `End participation for ${group.name}`
+                    : `Leave division ${group.name}`
                 }
-              })
-            }}
-          />
-        ))}
-      </ActionList>
+                detail={relationshipDetails(group)}
+                disabled={disabled || confirmation.busy}
+                onLeave={() => {
+                  const team = divisionSide ? group : owner
+                  const division = divisionSide ? owner : group
+                  confirmation.open({
+                    title: divisionSide
+                      ? `End participation for ${team.name} in ${division.name}?`
+                      : `Leave ${division.name}?`,
+                    detail: managedIds.has(group.id)
+                      ? managementEnds(division.name, team.name)
+                      : participationExplanation,
+                    sheetLabel: divisionSide
+                      ? 'End participation'
+                      : 'Leave division',
+                    dismissLabel: divisionSide
+                      ? 'Cancel participation end'
+                      : 'Cancel division departure',
+                    fallback: 'Participation could not end. Retry.',
+                    testID: divisionSide
+                      ? 'confirm-participation-end'
+                      : 'confirm-division-departure',
+                    label: divisionSide
+                      ? 'End participation'
+                      : `Leave ${division.name}`,
+                    accessibilityLabel: divisionSide
+                      ? 'Confirm end participation'
+                      : undefined,
+                    run: async current => {
+                      await client.endParticipation(division.id, team.id)
+                      if (current()) onLeft()
+                    }
+                  })
+                }}
+              />
+            ))}
+          </MotionListCard>
+        </CardThemeScope>
+      </Reveal>
       {confirmation.sheet}
     </>
   )
 }
+
+const getStyles = cacheStyles((theme: Theme) => ({
+  section: { gap: theme.rem(0.75) },
+  hint: {
+    fontSize: theme.rem(0.875),
+    lineHeight: theme.rem(1.35),
+    color: theme.secondaryTextColor
+  }
+}))

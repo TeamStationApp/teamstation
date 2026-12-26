@@ -250,7 +250,8 @@ and touch targets at least 48 points.
 Use green for adding/enabling and red for removing/ending. Destructive actions
 open a confirmation modal; opening or cancelling it must not change the item.
 Use `ActionRow` and `ActionList` for these collections, with
-`GroupRelationshipRow` for groups. Navigation and the destructive action are
+`GroupRelationshipRow` for groups. Rows that leave while the card is on show
+stand in a `MotionListCard` inside `CardThemeScope` instead. Navigation and the destructive action are
 separate touch targets. The confirmation names the item and the relationship,
 keeps failed writes retryable, blocks duplicate submissions, and ignores a
 completion after the user leaves its owning group or person. This includes

@@ -39,12 +39,13 @@ async function summaryAndApprovals(ctx: HarnessContext): Promise<void> {
     "select id from notification_events where source_type='schedulePublished' and metadata->>'divisionId'=$1",
     [ids.division]
   )
-  // A parent-managed Owls team remains schedulable after withdrawing from
-  // active participation. Playing it gives the other league its own consent.
-  await api(
-    web,
-    'DELETE',
-    '/divisions/' + ids.division + '/memberships/' + ids.team('Owls')
+  // The Owls as a team the upgrade skipped: managed by the division without
+  // playing in it, which no route can make. They remain schedulable, and
+  // playing them gives the other league its own consent.
+  await sqlRows(
+    ctx,
+    'update division_teams set active=false where division_id=$1 and team_id=$2',
+    [ids.division, ids.team('Owls')]
   )
   for (const name of [
     'Hawks',

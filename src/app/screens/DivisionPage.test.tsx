@@ -16,6 +16,7 @@ import {
   type PublicGroup
 } from '../../common/publicGroups'
 import { userIdOfGumbo } from '../../common/userId'
+import { layOutAll, preferMotion, settle } from '../../test/gameFormDom'
 import { pageOfGames } from '../../test/pageOf'
 import { EXIT_MS } from '../components/stateMotion'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -248,11 +249,51 @@ describe('the division page', () => {
     expect(document.body.textContent).includes(
       'Remove Demo Spring as parent of Demo Hawks'
     )
-    await press('Cancel')
+    const review = (): Element | null =>
+      document.querySelector('[aria-label="Review relationship changes"]')
+    // Not awaited: with no dismissal to wait for, it is gone a moment later.
+    act(() => {
+      button('Cancel')!.click()
+    })
+    // Drawn while it slides back down.
+    expect(review()).not.equals(null)
+    await settle()
+    expect(review()).equals(null)
     expect(applied).equals(0)
     expect(document.body.textContent).not.includes(
       'Review relationship changes'
     )
+  })
+  it('opens a line above its teams for a review that could not be read, and closes it as it is asked again', async () => {
+    const restore = preferMotion(false)
+    try {
+      const api = client()
+      let refuse = true
+      api.parentPreview = async actions => {
+        if (refuse) throw new Error('No signal. Retry.')
+        return { actions, effects: actions, expected: {}, explanation: [] }
+      }
+      const line = (): Element | null =>
+        document.querySelector('[role="alert"]')
+      await mount(render(api))
+      await press('Leave Demo Hawks from Demo Spring')
+      expect(line()?.textContent).equals('No signal. Retry.')
+      expect(
+        line()!.compareDocumentPosition(button('Add team')!) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).not.equals(0)
+      await layOutAll()
+      refuse = false
+      await act(async () => {
+        button('Leave Demo Hawks from Demo Spring')!.click()
+      })
+      // Still drawn while it closes.
+      expect(line()?.textContent).equals('No signal. Retry.')
+      await settle(400)
+      expect(line()).equals(null)
+    } finally {
+      restore()
+    }
   })
   it('shows a visitor the teams without management', async () => {
     await mount(render(client(false)))

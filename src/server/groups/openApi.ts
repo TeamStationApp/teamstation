@@ -405,8 +405,10 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
     '/divisions/{divisionId}/memberships/{teamId}': {
       delete: {
         summary:
-          'Either endpoint admin ends competition membership, preserving all games and parent permissions',
+          'Either endpoint admin ends competition membership, and the division’s management of the team where there is any',
         security: [{ bearer: [] }],
+        description:
+          'A team a division manages always plays in it, so ending its competition membership also removes the division as its parent, and tells the administrators of both. A 409 when that would leave the team with no administrator, and neither changes. A membership that has already ended is left as it is. Rosters, games and results are preserved.',
         parameters: [parameter('divisionId'), parameter('teamId')],
         responses
       },

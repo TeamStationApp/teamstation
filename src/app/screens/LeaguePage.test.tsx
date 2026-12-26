@@ -1272,6 +1272,8 @@ describe('the league page', () => {
     await press('Break relationship')
     expect(applied?.actions).deep.equals(asked.at(-1))
     expect(loads).greaterThan(before)
+    // The sheet slides away.
+    await settle()
     expect(document.body.textContent).not.includes(
       'Review relationship changes'
     )
@@ -1495,8 +1497,38 @@ describe('the league page', () => {
       kind: 'division',
       id: 'division_new'
     })
-    await press('Cancel')
+    const review = (): Element | null =>
+      document.querySelector('[aria-label="Review relationship changes"]')
+    // Not awaited: with no dismissal to wait for, it is gone a moment later.
+    act(() => {
+      button('Cancel')!.click()
+    })
+    // Drawn while it slides back down.
+    expect(review()).not.equals(null)
+    await settle()
+    expect(review()).equals(null)
     expect(writes).equals(0)
+  })
+  it('opens a line for a review that could not be read, and closes it as it is asked again', async () => {
+    const api = leagueClient()
+    let refuse = true
+    api.parentPreview = async actions => {
+      if (refuse) throw new Error('No signal. Retry.')
+      return { actions, effects: actions, expected: {}, explanation: [] }
+    }
+    await mount(render(api, opened(), 'divisions'))
+    await settle()
+    await press('Leave Demo Spring from Demo League')
+    expect(document.querySelector('[role="alert"]')?.textContent).equals(
+      'No signal. Retry.'
+    )
+    refuse = false
+    await press('Leave Demo Spring from Demo League')
+    await settle()
+    expect(document.querySelector('[role="alert"]')).equals(null)
+    expect(
+      document.querySelector('[aria-label="Review relationship changes"]')
+    ).not.equals(null)
   })
   it('keeps the relationship and hides management from a visitor', async () => {
     const api = leagueClient()
