@@ -16,6 +16,7 @@ import {
   type PublicGroup
 } from '../../common/publicGroups'
 import { userIdOfGumbo } from '../../common/userId'
+import { motionSettled } from '../../test/motionTesting'
 import { pageOfGames } from '../../test/pageOf'
 import { EXIT_MS } from '../components/stateMotion'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -369,6 +370,7 @@ describe('a division’s People tab, and a team’s roster, through the group pa
         }}
       />
     )
+    await motionSettled()
     await tapRow('Tim R')
     expect(persons).deep.equals([
       [{ kind: 'team', id: 'team_canonical' }, userIdOfGumbo(106)]

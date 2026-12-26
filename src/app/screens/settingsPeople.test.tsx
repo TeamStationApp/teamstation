@@ -15,6 +15,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { isLeaving, motionSettled } from '../../test/motionTesting'
 import { AddPeopleScreen } from './AddPeopleScreen'
 import { GroupLocationPage } from './GroupLocationPage'
 import { GroupPeoplePage } from './GroupPeoplePage'
@@ -429,10 +430,18 @@ describe('settings people flows', function () {
       ) & Node.DOCUMENT_POSITION_FOLLOWING
     ).not.equals(0)
     await press('Resend invitation to parent@example.test')
+    // Its words fade out before the new ones are drawn, in the same row.
+    const words = resend.closest('[aria-hidden="true"]')
+    expect(words?.textContent).includes('not joined yet')
+    await motionSettled()
+    expect(find('Resend invitation to parent@example.test')).equals(resend)
     expect(text()).includes('Sent again')
     await press('Withdraw invitation to parent@example.test')
     await press('Confirm withdrawal')
-    await settle()
+    // The section closes with its last row, out of reach.
+    expect(text()).includes('INVITATIONS WAITING')
+    expect(isLeaving(resend)).equals(true)
+    await motionSettled()
     expect(text()).not.includes('INVITATIONS WAITING')
     expect(calls).deep.equals([['request_fixture', 'resend'], 'invite_fixture'])
   })
@@ -440,6 +449,7 @@ describe('settings people flows', function () {
     const api = client()
     let removed = 0
     let fail = true
+    const notices: string[] = []
     api.managePage = async () => page(false)
     api.removePerson = async (_kind, _id, user) => {
       expect(user).equals(userIdOfGumbo(102))
@@ -448,7 +458,14 @@ describe('settings people flows', function () {
       return { removed: true }
     }
     await mount(
-      <InvitationsWaiting client={api} scopeKind="team" scopeId={group.id} />
+      <InvitationsWaiting
+        client={api}
+        scopeKind="team"
+        scopeId={group.id}
+        onNotice={message => {
+          notices.push(message)
+        }}
+      />
     )
     await press('Remove Aaron Judge')
     expect(text()).includes('Remove Aaron Judge from Bluebirds?')
@@ -457,9 +474,13 @@ describe('settings people flows', function () {
     await press('Remove Aaron Judge')
     await confirm('Remove Aaron Judge')
     expect(text()).includes('Removal unavailable')
+    expect(notices).deep.equals([])
     fail = false
     await confirm('Remove Aaron Judge')
     expect(removed).equals(1)
+    // Said over the page, not in it.
+    expect(notices).deep.equals(['Aaron Judge was removed from Bluebirds'])
+    expect(text()).not.includes('was removed from')
   })
   it('shows active spectator links, creates and disables them', async () => {
     const api = client()

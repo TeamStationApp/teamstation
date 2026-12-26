@@ -7,7 +7,9 @@ import { releaseChat } from '../chat/engine/links'
 import type { ChatKeyStore } from '../chat/keyRecord'
 import { keyStore } from '../chat/keyStore'
 import { Button } from '../components'
+import { EasedSwap } from '../components/EasedSwap'
 import { Modal } from '../components/Modal'
+import { StateCrossFade } from '../components/StateCrossFade'
 import { lstrings } from '../locales/strings'
 import { SlideToStop } from '../stream/overlay/SlideToStop'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -36,12 +38,13 @@ export function DeleteAccountSheet(
   const { client, userId, store = keyStore, onCancel, onLeave } = props
   const theme = useTheme()
   const styles = getStyles(theme)
+  const gap = theme.rem(SHEET_GAP_REM)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   const [ended, setEnded] = useState(false)
   // Why the server refused, under the failure itself, when it said.
   const [error, setError] = useState('')
-  // A new key puts the knob back at the start after a failure.
+  // A new key fades in a knob back at the start after a failure.
   const [attempt, setAttempt] = useState(0)
   const working = useRef(false)
 
@@ -106,53 +109,59 @@ export function DeleteAccountSheet(
         />
         <View style={styles.sheet} accessibilityLabel={lstrings.account_delete}>
           <Text style={styles.message}>{lstrings.account_delete_confirm}</Text>
-          {ended && (
+          <EasedSwap id="ended" open={ended} gap={gap} style={styles.line}>
             <Text accessibilityRole="alert" style={styles.error}>
               {lstrings.account_delete_session_ended}
             </Text>
-          )}
-          {failed && (
+          </EasedSwap>
+          <EasedSwap id={error} open={failed} gap={gap} style={styles.line}>
             <Text accessibilityRole="alert" style={styles.error}>
               {lstrings.account_delete_failed}
               {error === '' ? '' : `\n${error}`}
             </Text>
-          )}
-          {ended ? (
-            <Button
-              testID="delete-account-sign-in"
-              label={lstrings.account_delete_sign_in}
-              color={theme.linkTextColor}
-              textColor="#FFFFFF"
-              style={styles.cancel}
-              onPress={onLeave}
-            />
-          ) : (
-            <>
-              <View style={[styles.slide, busy && styles.busy]}>
-                <SlideToStop
-                  key={attempt}
-                  testID="delete-account-slide"
-                  label={lstrings.account_delete_slide}
-                  glyph="chevron"
-                  onStop={remove}
-                />
-              </View>
+          </EasedSwap>
+          <EasedSwap id={ended ? 'ended' : 'slide'} style={styles.line}>
+            {ended ? (
               <Button
-                testID="delete-account-cancel"
-                label={lstrings.account_delete_cancel}
+                testID="delete-account-sign-in"
+                label={lstrings.account_delete_sign_in}
                 color={theme.linkTextColor}
                 textColor="#FFFFFF"
-                disabled={busy}
                 style={styles.cancel}
-                onPress={cancel}
+                onPress={onLeave}
               />
-            </>
-          )}
+            ) : (
+              <View style={styles.actions}>
+                <View style={[styles.slide, busy && styles.busy]}>
+                  <StateCrossFade id={String(attempt)}>
+                    <SlideToStop
+                      key={attempt}
+                      testID="delete-account-slide"
+                      label={lstrings.account_delete_slide}
+                      glyph="chevron"
+                      onStop={remove}
+                    />
+                  </StateCrossFade>
+                </View>
+                <Button
+                  testID="delete-account-cancel"
+                  label={lstrings.account_delete_cancel}
+                  color={theme.linkTextColor}
+                  textColor="#FFFFFF"
+                  disabled={busy}
+                  style={styles.cancel}
+                  onPress={cancel}
+                />
+              </View>
+            )}
+          </EasedSwap>
         </View>
       </View>
     </Modal>
   )
 }
+
+const SHEET_GAP_REM = 1
 
 const getStyles = cacheStyles((theme: Theme) => ({
   scrim: { flex: 1, justifyContent: 'flex-end' },
@@ -172,7 +181,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     backgroundColor: theme.cardBackgroundColor,
     padding: theme.rem(1.25),
     paddingBottom: theme.rem(2),
-    gap: theme.rem(1),
+    gap: theme.rem(SHEET_GAP_REM),
     borderTopLeftRadius: theme.rem(1),
     borderTopRightRadius: theme.rem(1)
   },
@@ -185,6 +194,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     lineHeight: theme.rem(1.6)
   },
   error: { color: theme.dangerColor, textAlign: 'center' },
+  line: { alignSelf: 'stretch' },
+  actions: { alignItems: 'center', gap: theme.rem(SHEET_GAP_REM) },
   slide: { marginTop: theme.rem(0.5) },
   busy: { opacity: 0.5, pointerEvents: 'none' },
   cancel: { alignSelf: 'center' }

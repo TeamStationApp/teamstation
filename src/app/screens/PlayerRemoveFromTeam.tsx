@@ -2,8 +2,9 @@ import React, { useState } from 'react'
 import { Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
-import { Button } from '../components'
 import { ChoiceSheet } from '../components/ChoiceSheet'
+import { EasedSwap } from '../components/EasedSwap'
+import { SteadyButton } from '../components/SteadyButton'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
@@ -62,7 +63,7 @@ export function PlayerRemoveFromTeam(
 
   return (
     <View style={styles.section} testID="playerRemoveFromTeam">
-      <Button
+      <SteadyButton
         label={sprintf(lstrings.player_remove_from_team, teamName)}
         color={theme.dangerColor}
         textColor={theme.buttonTextColor}
@@ -71,11 +72,15 @@ export function PlayerRemoveFromTeam(
           setAsking(true)
         }}
       />
-      {error != null && (
+      <EasedSwap
+        id={error ?? ''}
+        open={error != null}
+        gap={theme.rem(theme.spaceSmRem)}
+      >
         <Text accessibilityRole="alert" style={styles.error}>
           {error}
         </Text>
-      )}
+      </EasedSwap>
       {asking && (
         <ChoiceSheet
           title={sprintf(lstrings.player_remove_title, shortName, teamName)}

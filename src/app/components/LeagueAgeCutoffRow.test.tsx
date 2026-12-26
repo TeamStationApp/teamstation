@@ -42,6 +42,7 @@ describe('the league age cutoff row', function () {
       <LeagueAgeCutoffRow
         value={null}
         suggestedYear={2027}
+        eased
         onSave={async value => {
           if (refuse) {
             refuse = false
@@ -55,6 +56,8 @@ describe('the league age cutoff row', function () {
     expect(page()).contains('This date sets league age')
     // The calendar, left without a choice, goes back to the form.
     await pressRow('league-age-cutoff-date')
+    // Its calendar eases the day chosen, and the day left.
+    expect(anyProp<boolean>('eased')).equals(true)
     await act(async () => {
       anyProp<() => void>('onCancel')()
     })
