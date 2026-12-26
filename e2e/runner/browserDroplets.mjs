@@ -191,7 +191,7 @@ export const spacesProbeHost = () => new URL(testingSpace().endpoint).host
  * which headless Chromium never grants. The app's presigned GET of an
  * encrypted attachment or a link preview thumbnail then fails with
  * "Permission was denied for this request to access the `local` address
- * space", and the app says "That attachment could not be opened." A Mac, off
+ * space", and the app says "Could not open file." A Mac, off
  * DigitalOcean's network, gets the public address and opens it.
  *
  * So resolved asks public resolvers, and each netplan link's own DNS (the
