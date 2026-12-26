@@ -29,10 +29,17 @@ import { markSchedulesChanged } from './scheduleChanges'
 
 type Db = Kysely<Database>
 
+/** A crossover that is not this person's to clear, and the other league. */
+interface Left {
+  id: string
+  leagueName: string
+}
+
 /**
- * The chosen divisions' games in the range, a crossover filed in another
- * division for its away team here included, and what the person may clear of
- * them. A crossover with a league they do not administer is left.
+ * The chosen divisions' games in the range, and their proposals still waiting,
+ * a crossover filed in another division for its away team here included, and
+ * what the person may clear of them. A crossover with a league they do not
+ * administer is left.
  */
 async function selectedGames(
   trx: Db,
@@ -46,7 +53,8 @@ async function selectedGames(
     cross_division_id: string | null
   }>
   upcoming: string[]
-  left: Array<{ id: string; leagueName: string }>
+  left: Left[]
+  leftRequests: Left[]
   requests: Array<
     Pick<
       Selectable<Database['group_requests']>,
@@ -94,19 +102,20 @@ async function selectedGames(
     .orderBy('games.id')
     .forNoKeyUpdate('games')
     .execute()
-  const left: Array<{ id: string; leagueName: string }> = []
+  // Read once, and only for a crossover, whichever league filed it.
+  let scopes: Awaited<ReturnType<typeof adminScopes>> | undefined
+  const administers = async (leagueId: string): Promise<boolean> => {
+    scopes ??= await adminScopes(trx, actor.userId, actor.isAdmin)
+    return scopes.isAdmin || scopes.leagueIds.has(leagueId)
+  }
+  const left: Left[] = []
   const upcoming = await withRolesRead(trx, async () => {
-    // Read once, and only for a crossover, whichever league filed it.
-    const administered = games.some(game => game.other_league_id != null)
-      ? await adminScopes(trx, actor.userId, actor.isAdmin)
-      : undefined
     const ids: string[] = []
     for (const game of games) {
       if (game.status !== 'scheduled' || game.start_at <= now) continue
       if (
         game.other_league_id != null &&
-        administered?.isAdmin !== true &&
-        administered?.leagueIds.has(game.other_league_id) !== true
+        !(await administers(game.other_league_id))
       ) {
         left.push({ id: game.id, leagueName: game.other_league_name ?? '' })
         continue
@@ -156,11 +165,14 @@ async function selectedGames(
       eb.or([
         eb.and([
           eb('kind', '=', 'game'),
-          eb(
-            sql<string>`terms->'game'->>'divisionId'`,
-            'in',
-            choice.divisionIds
-          ),
+          eb.or([
+            eb(
+              sql<string>`terms->'game'->>'divisionId'`,
+              'in',
+              choice.divisionIds
+            ),
+            eb(sql<string>`terms->>'crossDivisionId'`, 'in', choice.divisionIds)
+          ]),
           sql<boolean>`((terms->'game'->>'startAt')::timestamptz at time zone coalesce(terms->'game'->>'timezone',(select timezone from divisions where id=terms->'game'->>'divisionId'),'UTC'))::date between ${choice.from}::date and ${choice.until}::date`
         ]),
         ...(upcoming.length === 0 ? [] : [eb('game_id', '=', anyOf(upcoming))])
@@ -171,17 +183,48 @@ async function selectedGames(
     .execute()
 
   const clearing = new Set(upcoming)
+  const clearsWithGame = (request: { game_id: string | null }): boolean =>
+    request.game_id != null && clearing.has(request.game_id)
+  // The home divisions of the crossovers that are here for their away team.
+  const chosen = new Set(choice.divisionIds)
+  const homeIds = new Set(
+    candidates.flatMap(request =>
+      clearsWithGame(request) ||
+      request.proposal_division_id == null ||
+      chosen.has(request.proposal_division_id)
+        ? []
+        : [request.proposal_division_id]
+    )
+  )
+  const homes = new Map(
+    homeIds.size === 0
+      ? []
+      : (
+          await trx
+            .selectFrom('divisions')
+            .innerJoin('leagues', 'leagues.id', 'divisions.league_id')
+            .select(['divisions.id', 'leagues.id as league_id', 'leagues.name'])
+            .where('divisions.id', 'in', [...homeIds])
+            .execute()
+        ).map(home => [home.id, home] as const)
+  )
+  const leftGames = new Set(left.map(game => game.id))
+  const leftRequests: Left[] = []
   const requests = await withRolesRead(trx, async () => {
     const allowed = []
-    for (const request of candidates)
-      if (
-        (request.game_id != null && clearing.has(request.game_id)) ||
-        (await canWithdrawGameRequest(trx, actor, request))
-      )
+    for (const request of candidates) {
+      const home = homes.get(request.proposal_division_id ?? '')
+      if (clearsWithGame(request)) allowed.push(request)
+      else if (home != null && !(await administers(home.league_id))) {
+        // A change to a game that is left is counted with the game.
+        if (request.game_id == null || !leftGames.has(request.game_id))
+          leftRequests.push({ id: request.id, leagueName: home.name })
+      } else if (await canWithdrawGameRequest(trx, actor, request))
         allowed.push(request)
+    }
     return allowed
   })
-  return { games, upcoming, left, requests }
+  return { games, upcoming, left, leftRequests, requests }
 }
 
 async function selectedPractices(
@@ -259,9 +302,10 @@ export async function clearSchedule(
       throw badRequest('Choose divisions of this league')
 
     const now = clock.now()
-    const { games, upcoming, left, requests } = choice.games
+    const { games, upcoming, left, leftRequests, requests } = choice.games
       ? await selectedGames(trx, choice, actor, now)
-      : { games: [], upcoming: [], left: [], requests: [] }
+      : { games: [], upcoming: [], left: [], leftRequests: [], requests: [] }
+    const leftBehind = [...left, ...leftRequests]
     const { practices, manageable } = choice.practices
       ? await selectedPractices(trx, choice, actor)
       : { practices: [], manageable: new Set<string>() }
@@ -281,7 +325,7 @@ export async function clearSchedule(
           choice.practices,
           games.map(g => g.id),
           upcoming,
-          left.map(g => g.id),
+          leftBehind.map(g => g.id),
           requestIds,
           practiceIds
         ])
@@ -295,8 +339,10 @@ export async function clearSchedule(
       practices: { deleted: practices.length },
       pendingRequests: requests.length,
       interleagueLeft: {
-        games: left.length,
-        leagueNames: [...new Set(left.map(game => game.leagueName))].sort()
+        games: leftBehind.length,
+        leagueNames: [
+          ...new Set(leftBehind.map(game => game.leagueName))
+        ].sort()
       },
       reviewToken
     }
@@ -341,12 +387,10 @@ export async function clearSchedule(
           if (terms.previous?.fieldId != null)
             affectedFields.add(terms.previous.fieldId)
           if (terms.gameId != null) affectedGames.add(terms.gameId)
+          // A crossover's two divisions both lose it, as with a game.
+          for (const id of [terms.game.divisionId, terms.crossDivisionId])
+            if (id != null) changedDivisions.add(id)
         }
-        if (
-          request.proposal_division_id != null &&
-          choice.divisionIds.includes(request.proposal_division_id)
-        )
-          changedDivisions.add(request.proposal_division_id)
       }
       // A visitor whose last game or proposal was cleared still needs its next summary.
       const recipients = [...tallies].flatMap(([teamId, tally]) =>

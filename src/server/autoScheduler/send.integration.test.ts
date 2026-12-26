@@ -145,4 +145,66 @@ describe('sending a run of two leagues', function () {
     )
     expect(await told()).includes('Majors: 4 games, 0 practices')
   })
+
+  it('leaves a held game at Westside out of Eastside’s summary until Westside is sent', async () => {
+    const team = w.ids.eastsideTeamHawks
+    const game = await db
+      .selectFrom('games')
+      .selectAll()
+      .where('schedule_preview_id', '=', w.previewId)
+      .where('division_id', '=', w.ids.westsideCurrentMajors)
+      .where('away_team_id', '=', team)
+      .orderBy('id')
+      .executeTakeFirstOrThrow()
+    // One more of the kind, which waits for a team's approval.
+    await db
+      .insertInto('group_requests')
+      .values({
+        id: 'grq_held_crossover',
+        kind: 'game',
+        status: 'pending',
+        held: true,
+        sender_id: w.actor.userId,
+        sender_scope_type: 'division',
+        sender_scope_id: w.ids.westsideCurrentMajors,
+        sent_at: w.clock.now(),
+        expires_at: new Date(w.clock.now().getTime() + 7 * 86400000),
+        terms: JSON.stringify({
+          gameId: null,
+          proposedGameId: 'gam_held_crossover',
+          schedulePreviewId: w.previewId,
+          crossDivisionId: w.ids.eastsideCurrentMajors,
+          countsInBoth: true,
+          game: {
+            divisionId: w.ids.westsideCurrentMajors,
+            homeTeamId: game.home_team_id,
+            awayTeamId: team,
+            startAt: game.start_at.toISOString(),
+            endAt: game.end_at?.toISOString() ?? null,
+            timezone: 'UTC',
+            status: 'scheduled'
+          }
+        })
+      })
+      .execute()
+    const eastside = async (): Promise<{ released: number }> =>
+      await sendSchedules(
+        db,
+        w.actor,
+        w.ids.eastsideLeague,
+        [w.ids.eastsideCurrentMajors],
+        w.clock
+      )
+    expect(await eastside()).includes({ released: 0 })
+    expect(await told()).includes('Majors: 4 games, 0 practices')
+    await sendSchedules(
+      db,
+      w.actor,
+      w.ids.westsideLeague,
+      [w.ids.westsideCurrentMajors],
+      w.clock
+    )
+    await eastside()
+    expect(await told()).includes('Majors: 5 games (1 awaiting approval)')
+  })
 })

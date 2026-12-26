@@ -38,7 +38,8 @@ interface TeamDivisionSummary {
 /**
  * Each participant's current numbers, including the zeroes of an emptied
  * division. A crossover's away team counts it in its own division, whichever
- * league filed it.
+ * league filed it, once its home division has been sent: until then the
+ * proposal is held, and nobody is told of it.
  */
 async function summaries(
   db: Db,
@@ -54,7 +55,7 @@ async function summaries(
       from group_requests r
       join divisions s on s.id = r.terms->'game'->>'divisionId'
       where (s.id = any(${ids}::text[]) or r.terms->>'crossDivisionId' = any(${ids}::text[]))
-        and r.kind = 'game' and r.status = 'pending'
+        and r.kind = 'game' and r.status = 'pending' and not r.held
         and r.expires_at > ${now}
       order by logical_id, r.sent_at desc, r.id desc
     ), calendar as (
