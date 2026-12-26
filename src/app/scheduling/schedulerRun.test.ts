@@ -492,6 +492,37 @@ describe('the run of a league’s next schedule', () => {
     expect(reads.slice(4)).deep.equals([`${EAST} szn_past`])
   })
 
+  it('reads a league again on the next return after a read of it failed, its old setup on show meanwhile', async () => {
+    const { client, reads, control } = server({
+      leagues: [{ leagueId: EAST, seasonId: 'szn_now' }],
+      groups: [],
+      countInBoth: true
+    })
+    await readSchedulerRun(client, WEST, 'szn_now')
+    readRunLeagues(client, WEST)
+    await pause(20)
+    const [{ setup }] = schedulerRun(client, WEST).leagues
+    expect(setup?.leagueId).equals(EAST)
+    markLeagueChanged(client, EAST)
+    const { marks } = schedulerRun(client, WEST)
+    control.failSetup = true
+    readRunLeagues(client, WEST)
+    await pause(20)
+    const [failed] = schedulerRun(client, WEST).leagues
+    expect(failed.error).equals('This league could not load. Try again.')
+    expect(failed.setup).equals(setup)
+    // Not by itself: a screen reads the leagues again when it is told to.
+    expect(schedulerRun(client, WEST).marks).equals(marks)
+    control.failSetup = false
+    reads.length = 0
+    readRunLeagues(client, WEST)
+    await pause(20)
+    readRunLeagues(client, WEST)
+    await pause(20)
+    expect(reads).deep.equals([`${EAST} szn_now`])
+    expect(schedulerRun(client, WEST).leagues[0].error).equals('')
+  })
+
   it('takes a league’s divisions out of every group with it, and dissolves a group left with one', async () => {
     const majors = (league: string): string => `${league}/szn_now/majors`
     const minors = (league: string): string => `${league}/szn_now/minors`

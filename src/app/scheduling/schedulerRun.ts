@@ -527,10 +527,13 @@ async function readLeague(
     })
     keepRunDivisions(client, leagueId, entry)
   } catch {
-    if (current())
+    if (current()) {
+      // What is on show of it is old: the next screen of the run reads it.
+      entry.changed.add(id)
       showLeague(entry, id, {
         error: 'This league could not load. Try again.'
       })
+    }
   } finally {
     if (current()) {
       entry.reads.delete(id)
@@ -559,7 +562,8 @@ export function changeRunSetup(
 
 /**
  * Reads the run's added leagues that need it: one not read yet, one whose
- * last read failed, and one marked changed since. With `fresh`, all of them.
+ * last read failed, whatever is on show of it, and one marked changed since.
+ * With `fresh`, all of them.
  */
 export function readRunLeagues(
   client: TeamStationClient,

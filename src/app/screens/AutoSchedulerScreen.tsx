@@ -783,33 +783,43 @@ export function AutoSchedulerScreen({
       waited = reading.current
       answered = await waited
     } while (waited !== reading.current)
-    if (!answered)
-      return 'This division could not be read again. Retry, then save.'
-    const owner = schedulerRun(client, leagueId).leagues.find(
-      ({ setup }) =>
-        setup?.divisions.some(item => item.id === shown.id) === true
-    )
-    const latest = (owner?.setup ?? setupNow.current)?.divisions.find(
-      item => item.id === shown.id
-    )
-    const division = { ...(latest ?? shown), ...stored.current.get(shown.id) }
+    const unread = 'This division could not be read again. Retry, then save.'
+    if (!answered) return unread
+    const { id } = shown
+    const own = setupNow.current?.divisions.find(item => item.id === id)
+    let latest: ScheduleSettings
+    if (own != null) latest = stored.current.get(id)?.settings ?? own.settings
+    else {
+      // An added league's is read as it is stored now, once a group's
+      // settings are in it: its setup here may still be read again, or have
+      // failed to be, and would undo what another screen saved.
+      await runGroupsSettled(client, leagueId)
+      try {
+        latest = (await client.scheduleSettings(id)).settings
+      } catch {
+        return unread
+      }
+    }
     try {
       // The field priorities are the priority table's own: left out, they
       // stay as stored.
-      const { fieldRanks: _kept, ...settings } = division.settings
-      const saved = await client.saveScheduleSettings(division.id, {
+      const { fieldRanks: _kept, ...settings } = latest
+      const saved = await client.saveScheduleSettings(id, {
         ...settings,
         ...changes
       })
-      stored.current.set(division.id, { settings: saved.settings })
+      stored.current.set(id, { settings: saved.settings })
       const settle = (setup: ScheduleSetup): ScheduleSetup => ({
         ...setup,
         divisions: setup.divisions.map(item =>
-          item.id === division.id
+          item.id === id
             ? { ...item, saved: true, settings: saved.settings }
             : item
         )
       })
+      const owner = schedulerRun(client, leagueId).leagues.find(
+        ({ setup }) => setup?.divisions.some(item => item.id === id) === true
+      )
       if (owner == null)
         setSetup(current => (current == null ? current : settle(current)))
       else changeRunSetup(client, leagueId, owner.leagueId, settle)

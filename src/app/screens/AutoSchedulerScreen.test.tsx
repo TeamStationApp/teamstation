@@ -63,7 +63,11 @@ import { MoveScope } from '../components/Moved'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { EXIT_MS } from '../components/stateMotion'
 import { StepHeader } from '../components/StepHeader'
-import { markLeagueChanged, schedulerRun } from '../scheduling/schedulerRun'
+import {
+  groupRunDivisions,
+  markLeagueChanged,
+  schedulerRun
+} from '../scheduling/schedulerRun'
 import { ScopedThemeProvider } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
 import {
@@ -224,6 +228,8 @@ function fakeClient(
   sent: Array<'save' | 'build' | 'fieldManager'>
   choices: ScheduleSetupChoice[]
   saves: Array<[string, ScheduleSettings]>
+  /** Each division's settings as they are stored, once saved. */
+  stored: Map<string, ScheduleSettings>
   /** Anything a save sent beyond the division and its settings. */
   extras: unknown[][]
   builds: PreviewRequest[]
@@ -234,6 +240,7 @@ function fakeClient(
     sent: [] as Array<'save' | 'build' | 'fieldManager'>,
     choices: [] as ScheduleSetupChoice[],
     saves: [] as Array<[string, ScheduleSettings]>,
+    stored: new Map<string, ScheduleSettings>(),
     extras: [] as unknown[][],
     builds: [] as PreviewRequest[],
     client: undefined as unknown as TeamStationClient
@@ -333,6 +340,7 @@ function fakeClient(
       record.extras.push(extra)
       if (record.saves.length === 1) await options.holdFirstSave
       if (options.failSave === true) throw new Error('')
+      record.stored.set(divisionId, settings)
       return { divisionId, saved: true, settings }
     }
   } as unknown as TeamStationClient
@@ -1044,6 +1052,8 @@ describe('the Auto-Scheduler setup', () => {
         fields: SetupField[]
         fail: boolean
         failSave: boolean
+        /** One division's settings cannot be read. */
+        failSettings: boolean
         /** What else Eastside's setup answers. */
         setup: Partial<ScheduleSetup>
       }
@@ -1056,8 +1066,20 @@ describe('the Auto-Scheduler setup', () => {
         fields: [field()],
         fail: false,
         failSave: false,
+        failSettings: false,
         setup
       }
+      const eastside = (): ScheduleSetup =>
+        setupOf({
+          leagueId: EAST,
+          fields: control.fields,
+          divisionIds: ['sea_e'],
+          divisions: [
+            division({ id: 'sea_e', name: 'East Regular', participants: 4 }),
+            division({ id: 'sea_f', name: 'East Fall', participants: 4 })
+          ],
+          ...control.setup
+        })
       Object.assign(fake.client, {
         seasons: async (leagueId: string) => ({
           seasons:
@@ -1086,16 +1108,16 @@ describe('the Auto-Scheduler setup', () => {
               crossSchedule: { leagues, groups, countInBoth }
             })
           if (control.fail) throw new Error('down')
-          return setupOf({
-            leagueId,
-            fields: control.fields,
-            divisionIds: ['sea_e'],
-            divisions: [
-              division({ id: 'sea_e', name: 'East Regular', participants: 4 }),
-              division({ id: 'sea_f', name: 'East Fall', participants: 4 })
-            ],
-            ...control.setup
-          })
+          return eastside()
+        },
+        scheduleSettings: async (divisionId: string) => {
+          if (control.failSettings) throw new Error('down')
+          const settings =
+            fake.stored.get(divisionId) ??
+            [...setupOf().divisions, ...eastside().divisions].find(
+              item => item.id === divisionId
+            )!.settings
+          return { divisionId, saved: true, settings }
         },
         saveCrossSchedule: async (_id: string, value: CrossSchedule) => {
           if (control.failSave) throw new Error('down')
@@ -1515,6 +1537,69 @@ describe('the Auto-Scheduler setup', () => {
       await tapLabel('Auto-schedule East Regular')
       await settle(20)
       expect(text()).includes('Choose divisions of this league')
+    })
+
+    it('saves an added league’s cell onto what is stored now, not onto the copy on show', async () => {
+      const { fake, control } = run()
+      await open(fake.client, 'szn_now')
+      // Saved on the division's own screen, or elsewhere, and not read here.
+      const blackouts = ['2027-05-01']
+      fake.stored.set('sea_e', {
+        ...SETTINGS,
+        blackouts,
+        fieldRanks: { fld_one: 30 }
+      })
+      const type = async (shown: string, value: string): Promise<void> => {
+        await tapLabel(`East Regular Total games: ${shown}`)
+        await fill('Edit East Regular Total games', value)
+        await key('Enter')
+        await settle(20)
+      }
+      await type('3', '6')
+      expect(fake.saves).deep.equals([
+        ['sea_e', { ...SETTINGS, blackouts, regularGames: 6 }]
+      ])
+      expect(hasLabel('East Regular Total games: 6')).equals(true)
+      // Nothing is saved over what could not be read, and it says so.
+      control.failSettings = true
+      await type('6', '7')
+      expect(fake.saves).length(1)
+      expect(text()).includes('could not be read again. Retry, then save.')
+    })
+
+    it('saves an added league’s cell after a group’s settings on their way into its division', async () => {
+      const { fake } = run()
+      await open(fake.client, 'szn_now')
+      let land: () => void = () => undefined
+      const held = new Promise<void>(resolve => {
+        land = resolve
+      })
+      const save = fake.client.saveScheduleSettings.bind(fake.client)
+      fake.client.saveScheduleSettings = async (...args) => {
+        await held
+        return await save(...args)
+      }
+      let grouped = Promise.resolve()
+      await act(async () => {
+        grouped = groupRunDivisions(fake.client, 'lea_a', ['sea_a', 'sea_e'])
+      })
+      await tapLabel('East Regular Total games: 3')
+      await fill('Edit East Regular Total games', '6')
+      await key('Enter')
+      await act(async () => {
+        land()
+        await grouped
+      })
+      await settle(20)
+      expect(fake.saves.map(([id]) => id)).deep.equals([
+        'sea_a',
+        'sea_e',
+        'sea_e'
+      ])
+      expect(fake.saves[2][1]).deep.includes({
+        fieldSize: '46/60',
+        regularGames: 6
+      })
     })
 
     it('draws the one grid that a tap, a save or a read changes, and none for a write that changes no grid', async () => {
