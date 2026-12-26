@@ -285,8 +285,9 @@ function Artwork({
             // line and still takes up 1em, so nothing around it moves.
             height: points * FONT_LINE,
             marginBottom: points * (1 - FONT_LINE),
-            // Both native renderers retain the font's 0.1em descender below
-            // its visible artwork when centering the natural text frame.
+            // The line starts 1.1em above the baseline, 0.1em more than the
+            // artwork's em square, so the artwork is drawn 0.1em low in the
+            // slot until it is lifted.
             transform: [
               { translateY: -points / 10 },
               // The bundled play outline spans x=320..760 in a 960-unit
