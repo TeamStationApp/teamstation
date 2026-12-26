@@ -30,10 +30,12 @@ describe('the scoring notice bar', function () {
   let host: HTMLDivElement
   let root: Root
   let reduced: boolean
+  let rereads: number
   const draw = async (
     notice: ScoringNotice | null,
     bottom = 0,
-    compact?: string
+    compact?: string,
+    centred?: boolean
   ): Promise<void> => {
     await act(async () => {
       root.render(
@@ -58,6 +60,10 @@ describe('the scoring notice bar', function () {
                 : undefined
             }
             onSettled={() => undefined}
+            onReread={() => {
+              rereads++
+            }}
+            centred={centred}
           />
         </ThemeProvider>
       )
@@ -69,6 +75,7 @@ describe('the scoring notice bar', function () {
     host.querySelector('[aria-label]:not([role="button"])')!
   beforeEach(() => {
     reduced = true
+    rereads = 0
     host = document.createElement('div')
     document.body.append(host)
     root = createRoot(host)
@@ -301,6 +308,29 @@ describe('the scoring notice bar', function () {
       expect(button.textContent).equals('Not sent: Refused play')
     })
 
+    it('keeps a read-again line’s button as its words change, and leaves with it, taking no press', async () => {
+      const swapped: ScoringNotice = { kind: 'reread', text: 'Swapped.' }
+      await draw(swapped)
+      await pass(320)
+      const button = host.querySelector('[data-testid="gameReplacedMessage"]')!
+      await draw({ kind: 'reread', text: 'Swapped and reset.' })
+      expect(host.querySelector('[data-testid="gameReplacedMessage"]')).equals(
+        button
+      )
+      const [going, ...others] = fading('FadeOut')
+      expect(others).length(0)
+      expect(going.textContent).equals('Swapped.')
+      await faded(going)
+      expect(button.textContent).equals('Swapped and reset.')
+      await draw(null)
+      await pass(48)
+      expect(drop()).greaterThan(0)
+      expect(strip()!.contains(button)).equals(true)
+      expect(getComputedStyle(button).pointerEvents).equals('none')
+      await pass(128)
+      expect(host.textContent).equals('')
+    })
+
     it('fades a held line’s button out with its words when a report takes its place', async () => {
       await draw({ kind: 'held', text: 'Not sent: Refused lineup' })
       await pass(320)
@@ -333,6 +363,42 @@ describe('the scoring notice bar', function () {
     expect(modal.textContent).includes('Not sent: Refused lineup')
     expect(modal.textContent).includes('Try Again')
     expect(modal.textContent).includes("Use Server's Copy")
+  })
+
+  it('reads the game again when that line is pressed, and says so in its short form too', async () => {
+    const text = 'x'.repeat(200)
+    const prototype = HTMLElement.prototype
+    const old = Object.getOwnPropertyDescriptor(prototype, 'scrollHeight')
+    Object.defineProperty(prototype, 'scrollHeight', {
+      configurable: true,
+      get: () => 48
+    })
+    try {
+      await draw({ kind: 'reread', text })
+    } finally {
+      if (old != null) Object.defineProperty(prototype, 'scrollHeight', old)
+      else Reflect.deleteProperty(prototype, 'scrollHeight')
+    }
+    expect(bar()).equals(null)
+    const button = host.querySelector<HTMLElement>('[role="button"]')!
+    expect(button.dataset.testid).equals('gameReplacedMessage')
+    expect(button.getAttribute('aria-label')).equals('Read the game again')
+    expect(button.textContent).equals(
+      'Tap to read the game again. Unsaved changes are dropped.'
+    )
+    expect(button.closest('[aria-live="polite"]')).not.equals(null)
+    await act(async () => {
+      button.click()
+    })
+    expect(rereads).equals(1)
+  })
+
+  it('centres its words in a taller bar only when asked', async () => {
+    const top = (): string => getComputedStyle(label().parentElement!).marginTop
+    await draw(report('First report'), 8)
+    expect(top()).equals('0px')
+    await draw(report('First report'), 8, undefined, true)
+    expect(top()).equals('4px')
   })
 
   it('fits at 13, 12 or 11 points and summarizes a detail that still overflows, retaining its accessible label', async () => {

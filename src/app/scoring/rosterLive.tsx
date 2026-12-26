@@ -1,9 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Text, View } from 'react-native'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { GameSocketEvent } from '../../common/gameSocket'
-import { lstrings } from '../locales/strings'
-import { useTheme } from '../theme/ThemeContext'
 
 /** The part of the app's `GameSocket` a screen hears one game's changes on. */
 export interface GameChanges {
@@ -100,8 +97,8 @@ export interface RosterLiveOptions {
 
 export interface RosterLive {
   /**
-   * Somebody else changed the lineups under unsaved changes: the screen shows
-   * `RosterConflictBanner` while the draft stays dirty.
+   * Somebody else changed the lineups under unsaved changes: the screen says
+   * so in its notice bar while the draft stays dirty.
    */
   conflict: boolean
   /**
@@ -206,38 +203,4 @@ export function useRosterLive(options: RosterLiveOptions): RosterLive {
     latest.current.onReload()
   }, [conflict, dirty])
   return { conflict: conflict && dirty, start, stop, saving, clear }
-}
-
-/**
- * The warning at the top of a roster screen whose unsaved changes another
- * device's change has arrived under, in the yellow outline of the scoring
- * instructions.
- */
-export function RosterConflictBanner(): React.ReactElement {
-  const theme = useTheme()
-  return (
-    <View
-      testID="Roster conflict"
-      accessibilityRole="alert"
-      style={{
-        borderRadius: theme.rem(theme.radiusRem),
-        borderWidth: 2,
-        borderColor: theme.scoringInstructionBorder,
-        backgroundColor: theme.scoringInstructionBackground,
-        paddingHorizontal: 8,
-        paddingVertical: 6
-      }}
-    >
-      <Text
-        style={{
-          color: theme.scoringCountdownColor,
-          fontFamily: theme.semiBoldTextFont,
-          fontSize: 14,
-          lineHeight: 18
-        }}
-      >
-        {lstrings.scoring_roster_conflict}
-      </Text>
-    </View>
-  )
 }

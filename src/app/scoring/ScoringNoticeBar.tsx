@@ -5,7 +5,7 @@ import React, {
   useRef,
   useState
 } from 'react'
-import { Platform, Text, View } from 'react-native'
+import { Platform, Pressable, Text, View } from 'react-native'
 import Animated, {
   LayoutAnimationConfig,
   ReduceMotion,
@@ -98,6 +98,8 @@ function shortDetail(notice: ScoringNotice): string {
     return notice.text === PARKED_GAME_MESSAGE
       ? 'Game changed on the server. Your edits are held here.'
       : 'Edits not sent. Tap for details.'
+  if (notice.kind === 'reread')
+    return 'Tap to read the game again. Unsaved changes are dropped.'
   if (notice.text.startsWith('Not saved:'))
     return 'The server could not save these changes.'
   return 'A queued game update was reported.'
@@ -106,11 +108,14 @@ function shortDetail(notice: ScoringNotice): string {
 function NoticeText({
   notice,
   compact,
-  width
+  width,
+  top
 }: {
   notice: ScoringNotice
   compact?: string
   width: number
+  /** The bar's room over the words. */
+  top: number
 }): React.ReactElement {
   const theme = useTheme()
   const candidate = compact ?? notice.text
@@ -133,6 +138,7 @@ function NoticeText({
     <View
       style={{
         height: NOTICE_TEXT_AREA,
+        marginTop: top,
         justifyContent: 'center',
         paddingHorizontal: 8,
         paddingVertical: 4
@@ -201,12 +207,15 @@ interface Line {
   compact?: string
   /** What a press on a held game's line opens; no other line has it. */
   held?: HeldGameControl
+  /** What a press on a `reread` line does; no other line has it. */
+  onReread?: () => void
 }
 
 /**
- * The scoring screen's one line of notice, over everything at its foot. It
- * slides in with its first notice and out with its last, drawn as it last
- * was; from one notice to the next it stands still, and the words cross-fade.
+ * A screen's one line of notice, drawn over what it shows: at the scoring
+ * screen's foot, and over the team's name in Coach Game's header. It slides
+ * in with its first notice and out with its last, drawn as it last was; from
+ * one notice to the next it stands still, and the words cross-fade.
  */
 export function ScoringNoticeBar({
   frame,
@@ -214,7 +223,9 @@ export function ScoringNoticeBar({
   notice,
   compact,
   held,
-  onSettled
+  onSettled,
+  onReread,
+  centred = false
 }: {
   frame: NoticeFrame
   reducedMotion: boolean
@@ -222,11 +233,20 @@ export function ScoringNoticeBar({
   compact?: string
   held?: HeldGameControl
   onSettled: (arrived: boolean) => void
+  /** Reads the game again, for a `reread` notice. */
+  onReread?: () => void
+  /** Centres the words in the bar, rather than leaving its foot to an inset. */
+  centred?: boolean
 }): React.ReactElement | null {
   const live: Line | undefined =
     notice == null
       ? undefined
-      : { notice, compact, held: notice.kind === 'held' ? held : undefined }
+      : {
+          notice,
+          compact,
+          held: notice.kind === 'held' ? held : undefined,
+          onReread: notice.kind === 'reread' ? onReread : undefined
+        }
   // The line last on show, which a leaving bar keeps until it has gone.
   const last = useRef<Line | undefined>(undefined)
   useLayoutEffect(() => {
@@ -245,6 +265,7 @@ export function ScoringNoticeBar({
       reducedMotion={reducedMotion}
       line={line}
       shown={live != null}
+      centred={centred}
       onSettled={onSettled}
       onGone={gone}
     />
@@ -257,6 +278,7 @@ function SlidingBar({
   reducedMotion,
   line,
   shown,
+  centred,
   onSettled,
   onGone
 }: {
@@ -264,6 +286,7 @@ function SlidingBar({
   reducedMotion: boolean
   line: Line
   shown: boolean
+  centred: boolean
   onSettled: (arrived: boolean) => void
   /** Once it has slid out. Stable. */
   onGone: () => void
@@ -287,8 +310,9 @@ function SlidingBar({
     }),
     [reducedMotion, stripHeight]
   )
-  const { notice, compact, held } = line
+  const { notice, compact, held, onReread } = line
   const report = shown && notice.kind === 'report'
+  const pressed = held != null || onReread != null
   const words = compact ?? notice.text
   const text = (
     <NoticeText
@@ -296,6 +320,7 @@ function SlidingBar({
       notice={notice}
       compact={compact}
       width={fieldWidth}
+      top={centred ? (stripHeight - NOTICE_TEXT_AREA) / 2 : 0}
     />
   )
   return (
@@ -304,8 +329,10 @@ function SlidingBar({
     <LayoutAnimationConfig skipExiting>
       <Animated.View
         testID={report ? 'scoringNotice' : undefined}
-        pointerEvents={shown && held != null ? 'box-none' : 'none'}
-        accessibilityLiveRegion={report ? 'polite' : undefined}
+        pointerEvents={shown && pressed ? 'box-none' : 'none'}
+        accessibilityLiveRegion={
+          report || (shown && onReread != null) ? 'polite' : undefined
+        }
         accessibilityElementsHidden={!shown}
         importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
         style={[
@@ -322,23 +349,36 @@ function SlidingBar({
           motion
         ]}
       >
-        {/* A held game's button stays, and its open sheet, as its words change. */}
+        {/* A line's button stays, and a held game's open sheet, as its words change. */}
         <CrossFade
-          of={held != null ? 'held' : `report:${words}`}
+          of={pressed ? notice.kind : `report:${words}`}
           style={{ height: stripHeight }}
         >
-          {held != null ? (
+          {pressed ? (
             // The words go with a button that goes, not by a fade of their own.
             <LayoutAnimationConfig skipExiting>
               <View collapsable={false} style={{ flex: 1 }}>
-                <HeldGameNotice
-                  fill
-                  held={held}
-                  onSettled={onSettled}
-                  testID="heldGameMessage"
-                >
-                  <CrossFade of={words}>{text}</CrossFade>
-                </HeldGameNotice>
+                {held != null ? (
+                  <HeldGameNotice
+                    fill
+                    held={held}
+                    onSettled={onSettled}
+                    testID="heldGameMessage"
+                  >
+                    <CrossFade of={words}>{text}</CrossFade>
+                  </HeldGameNotice>
+                ) : (
+                  <Pressable
+                    testID="gameReplacedMessage"
+                    style={{ flex: 1 }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Read the game again"
+                    accessibilityHint={notice.text}
+                    onPress={onReread}
+                  >
+                    <CrossFade of={words}>{text}</CrossFade>
+                  </Pressable>
+                )}
               </View>
             </LayoutAnimationConfig>
           ) : (

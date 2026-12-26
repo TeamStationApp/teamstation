@@ -96,7 +96,6 @@ import {
   ROSTER_COLUMN_GAP,
   rosterGridColumns
 } from './rosterLayout'
-import { RosterConflictBanner } from './rosterLive'
 import { RosterName } from './RosterName'
 import { byJersey } from './rosterOrder'
 import { RosterRemoveButton } from './RosterRemoveButton'
@@ -239,7 +238,6 @@ export function RosterEditor({
   hiddenTeams,
   guests = [],
   unaccepted = false,
-  conflict = false,
   onDraftChange,
   onDirtyChange,
   onHeldChange,
@@ -342,11 +340,6 @@ export function RosterEditor({
    * change, as saving the lineup as it stands accepts it.
    */
   unaccepted?: boolean
-  /**
-   * Another device changed the lineups under this draft's unsaved changes:
-   * the warning shows at the top while the draft stays dirty.
-   */
-  conflict?: boolean
   onDraftChange?: (draft: RosterEditorDraft) => void
   /** The game's guests: a pool player among them keeps their own name. */
   guests?: readonly RosterEntry[]
@@ -986,7 +979,6 @@ export function RosterEditor({
       pointerEvents={spoken.busy ? 'none' : 'auto'}
       style={{ flex: 1, minHeight: 0, gap }}
     >
-      {conflict && dirty && <RosterConflictBanner />}
       <ScrollView
         testID="Roster editor top"
         // Browser chrome can leave much less room than the screen height.

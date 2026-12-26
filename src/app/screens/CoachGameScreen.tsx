@@ -45,6 +45,7 @@ import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { Modal } from '../components/Modal'
 import { type SuccessNotice, SuccessToast } from '../components/SuccessToast'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { useHardwareBack } from '../hooks/useHardwareBack'
 import { edgeMarginRem } from '../layout/margins'
 import { lstrings, sprintf } from '../locales/strings'
@@ -52,7 +53,6 @@ import type { Route } from '../navigation/routes'
 import { useInsets } from '../platform/safeArea'
 import { candidateNames } from '../scoring/candidateNames'
 import { guestRenames, sendGuestRenames } from '../scoring/guestRenames'
-import { HeldGameNotice } from '../scoring/HeldGameNotice'
 import type { PlanContext } from '../scoring/plan/PlanTab'
 import { rosterPlayerBody } from '../scoring/playerDraft'
 import type { RosterDictationOptions } from '../scoring/rosterDictation'
@@ -65,13 +65,11 @@ import {
 import { RosterEditor, type RosterEditorDraft } from '../scoring/RosterEditor'
 import { type GameChanges, listen, useRosterLive } from '../scoring/rosterLive'
 import { resumedScoringState } from '../scoring/scoringMachine'
+import type { ScoringNotice } from '../scoring/scoringNotice'
+import { ScoringNoticeBar } from '../scoring/ScoringNoticeBar'
 import { scoringPreferences } from '../scoring/scoringPreferences'
 import { withoutPrivateNames } from '../scoring/scoringRosterCache'
-import {
-  ScoringError,
-  ScoringSheet,
-  ScoringSheetHeight
-} from '../scoring/ScoringSheet'
+import { ScoringSheet, ScoringSheetHeight } from '../scoring/ScoringSheet'
 import { useScoringSheetTheme } from '../scoring/scoringSheetTheme'
 import {
   type ScoringSource,
@@ -288,11 +286,14 @@ function replacedGeneration(
   return read != null && opened != null && read !== opened
 }
 
-/** Shown over a staged change when the game was swapped or reset under it. */
-function replacedBanner(change: GameReplaced): string {
-  if (!change.reset)
-    return 'Home and away were swapped. Your unsaved changes are for your old side and are dropped when the game is read again.'
-  return `${change.swapped ? 'Home and away were swapped and the game was reset.' : 'This game was reset.'} Your unsaved changes are for the plays it deleted and are dropped when the game is read again.`
+/** Said over a staged change when the game was swapped or reset under it. */
+function replacedLine(change: GameReplaced): string {
+  const what = !change.reset
+    ? 'Home and away were swapped.'
+    : change.swapped
+      ? 'Home and away were swapped and the game was reset.'
+      : 'This game was reset.'
+  return `${what} Tap to read the game again; unsaved changes are dropped.`
 }
 
 function CoachGame(props: CoachGameScreenProps): React.ReactElement {
@@ -321,7 +322,6 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   const [unaccepted, setUnaccepted] = useState(false)
   // Whether the game holds the opponent's lineup, which the box score lists.
   const [theirsHeld, setTheirsHeld] = useState(false)
-  const [problem, setProblem] = useState<string>()
   const [detail, setDetail] = useState<GameDetail>()
   const [box, setBox] = useState<BoxScoreData>()
   const [asking, setAsking] = useState<(leave: boolean) => void>()
@@ -333,7 +333,21 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   const [planRefused, setPlanRefused] = useState(false)
   const [plan, setPlan] = useState<GamePlan>()
   const [savedPlan, setSavedPlan] = useState<GamePlan>()
-  const [planNotice, setPlanNotice] = useState<SuccessNotice>()
+  // What was done, or in the error tone what failed, over the screen for a
+  // few seconds. What failed is still on the editor, or read again.
+  const [toast, setToast] = useState<SuccessNotice>()
+  const fail = useCallback((message: string): void => {
+    setToast({ id: Date.now(), message, tone: 'error' })
+  }, [])
+  /** Withdraws what failed before; a confirmation stays. */
+  const clearFailure = useCallback((): void => {
+    setToast(shown => (shown?.tone === 'error' ? undefined : shown))
+  }, [])
+  const reducedMotion = useMotionPreference(true)
+  // The header's place for a notice: over the team's name, in the band the
+  // header row stands in.
+  const [nameSlot, setNameSlot] = useState<{ x: number; width: number }>()
+  const [bandHeight, setBandHeight] = useState<number>()
   // The lineups digest last read or saved, which a save names as its base.
   const digest = useRef('')
   // His team's default, for a side a save left unseen. Null when he has
@@ -346,7 +360,6 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   // why.
   const phoneOffline = usePhoneOffline(client)
   const heldGame = useHeldGameControl(client, gameId)
-  const heldQueue = heldGame?.text
   // Read the game again once the phone gave its held edits up.
   const [reopened, setReopened] = useState(0)
   /** The phone gave up its edits, and the server's copy has not come. */
@@ -369,13 +382,13 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   useEffect(() => {
     if (outboxNotice == null) return
     if (outboxNotice.added)
-      setPlanNotice({ id: Date.now(), message: outboxNotice.text })
+      setToast({ id: Date.now(), message: outboxNotice.text })
     else {
-      setProblem(outboxNotice.text)
+      fail(outboxNotice.text)
       setReopened(value => value + 1)
     }
     outboxNotice.dismiss()
-  }, [outboxNotice])
+  }, [outboxNotice, fail])
 
   /**
    * What the server's lineups say: the digest, and which are held. His own
@@ -604,6 +617,8 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     let current = true
     setOpened(undefined)
     setFailed(undefined)
+    // This read is the one the line asks for.
+    setReplaced(undefined)
     const load = async (): Promise<void> => {
       // With no signal known, each read answers what the phone stored at
       // once, rather than after its deadline.
@@ -845,7 +860,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   ): void | Promise<void> => {
     if (opened == null || state == null) return
     const saving = opened
-    setProblem(undefined)
+    clearFailure()
     // Before the game has begun, a plan that holds a position sets the
     // defence his lineup starts in: its first inning's column
     // (`inningDefense`, none while that inning is not planned), saved with
@@ -890,7 +905,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
           : warnings === ''
             ? undefined
             : sprintf(lstrings.coach_plan_saved_warnings, warnings)
-      if (message != null) setPlanNotice({ id: Date.now(), message })
+      if (message != null) setToast({ id: Date.now(), message })
     }
     // The plan as saved follows the order being saved with it: a changed
     // plan is saved, and a saved one whose rows bat in another order is
@@ -930,7 +945,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
           )
         })
         .catch(() => {
-          setProblem(lstrings.coach_save_failed)
+          fail(lstrings.coach_save_failed)
         })
     }
     // Only the plan changed, and not the defence it starts: the lineup is
@@ -1014,7 +1029,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
         sendPlan()
       })
       .catch((caught: unknown) => {
-        setProblem(
+        fail(
           caught instanceof HttpError
             ? caught.message
             : lstrings.coach_save_failed
@@ -1062,6 +1077,19 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     color: theme.primaryTextColor,
     fontFamily: theme.regularTextFont
   }
+  const editing =
+    failed == null && opened != null && state != null && side != null
+  // The header's one line of notice, the first of these that holds.
+  const notice: ScoringNotice | null =
+    heldGame != null
+      ? { text: heldGame.text, kind: 'held' }
+      : replaced != null
+        ? { text: replacedLine(replaced), kind: 'reread' }
+        : editing && live.conflict
+          ? { text: lstrings.scoring_roster_conflict, kind: 'report' }
+          : phoneOffline
+            ? { text: OFFLINE_BANNER, kind: 'report' }
+            : null
   return (
     <View
       testID="Coach game"
@@ -1075,82 +1103,100 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
         gap: 8
       }}
     >
+      {/* The row, and round it the room that makes a notice over it 48 points
+          tall, which the margins take back: seven points stay over the Box
+          Score pill. */}
       <View
-        testID="Coach header"
-        // Seven points over the Box Score pill, half the fourteen it had.
         style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 12,
-          marginBottom: -1
+          paddingTop: 7,
+          paddingBottom: 1,
+          marginTop: -7,
+          marginBottom: -2
+        }}
+        onLayout={event => {
+          setBandHeight(event.nativeEvent.layout.height)
         }}
       >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={lstrings.common_back}
-          hitSlop={8}
-          onPress={exit}
-          style={{ marginLeft: -8 }}
-        >
-          <ButtonIcon
-            name="chevron_left"
-            size={2.5}
-            color={theme.primaryTextColor}
-          />
-        </Pressable>
-        <Text
-          accessibilityRole="header"
-          numberOfLines={1}
+        <View
+          testID="Coach header"
           style={{
-            ...text,
-            flex: 1,
-            textAlign: 'right',
-            fontFamily: theme.boldTextFont,
-            fontSize: 20
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 12,
+            minHeight: 40
           }}
         >
-          {team}
-        </Text>
-      </View>
-      {problem != null && <ScoringError message={problem} />}
-      {replaced != null && (
-        <View style={{ padding: 12, gap: 8 }}>
-          <Text accessibilityRole="alert" style={text}>
-            {replacedBanner(replaced)}
-          </Text>
-          <Button
-            label="Read the game again"
-            accessibilityLabel="Read the game again"
-            onPress={() => {
-              setReplaced(undefined)
-              setReopened(value => value + 1)
-            }}
-          />
-        </View>
-      )}
-      {heldGame != null ? (
-        <HeldGameNotice
-          held={heldGame}
-          onSettled={arrived => {
-            copyPending.current = !arrived
-            setReopened(value => value + 1)
-          }}
-        >
-          <Text
-            accessibilityRole="alert"
-            testID="heldGameMessage"
-            style={{ ...text, color: theme.dangerColor }}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={lstrings.common_back}
+            hitSlop={8}
+            onPress={exit}
+            style={{ marginLeft: -8 }}
           >
-            {heldQueue}
-          </Text>
-        </HeldGameNotice>
-      ) : (
-        phoneOffline && (
-          <Text accessibilityRole="text" testID="coachOffline" style={text}>
-            {OFFLINE_BANNER}
-          </Text>
-        )
-      )}
+            <ButtonIcon
+              name="chevron_left"
+              size={2.5}
+              color={theme.primaryTextColor}
+            />
+          </Pressable>
+          <View
+            style={{ flex: 1 }}
+            onLayout={event => {
+              const { x, width } = event.nativeEvent.layout
+              setNameSlot(at =>
+                at?.x === x && at.width === width ? at : { x, width }
+              )
+            }}
+          >
+            <Text
+              accessibilityRole="header"
+              numberOfLines={1}
+              style={{
+                ...text,
+                textAlign: 'right',
+                fontFamily: theme.boldTextFont,
+                fontSize: 20
+              }}
+            >
+              {team}
+            </Text>
+          </View>
+        </View>
+        {/* Clipped at the band's foot, a notice sliding in never crosses the
+            editor, and nothing moves for it. */}
+        {nameSlot != null && bandHeight != null && (
+          <View
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: nameSlot.x,
+              width: nameSlot.width,
+              height: bandHeight,
+              overflow: 'hidden',
+              pointerEvents: 'box-none'
+            }}
+          >
+            <ScoringNoticeBar
+              frame={{
+                stripTop: 0,
+                stripHeight: bandHeight,
+                fieldWidth: nameSlot.width
+              }}
+              centred
+              reducedMotion={reducedMotion}
+              notice={notice}
+              held={heldGame}
+              onSettled={arrived => {
+                copyPending.current = !arrived
+                setReopened(value => value + 1)
+              }}
+              onReread={() => {
+                setReopened(value => value + 1)
+              }}
+            />
+          </View>
+        )}
+      </View>
       {failed != null ? (
         <Text accessibilityRole="alert" style={{ ...text, padding: 16 }}>
           {failed}
@@ -1257,7 +1303,6 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
                 return entry
               }}
               unaccepted={unaccepted}
-              conflict={live.conflict}
               onDirtyChange={setDirty}
               onHeldChange={onEditorHeld}
               renderBoxScore={() => (
@@ -1305,7 +1350,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
               planChanged={planChanged}
               onPlanChange={setPlan}
               onReload={() => {
-                setProblem(undefined)
+                clearFailure()
                 setPlan(savedPlan)
                 live.clear()
                 reload().catch(() => undefined)
@@ -1347,7 +1392,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
         </ScoringSheet>
       )}
       {/* Held while Player Settings covers it, to show as that closes. */}
-      <SuccessToast notice={editingPlayer == null ? planNotice : undefined} />
+      <SuccessToast notice={editingPlayer == null ? toast : undefined} />
       {asking != null && (
         <Modal
           transparent

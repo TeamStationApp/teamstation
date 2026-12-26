@@ -13,6 +13,12 @@ import type { ScoringMutation } from '../../common/scoring/scoringMutation'
 import { ScoringSession } from '../../common/scoring/session'
 import type { Side } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
+import {
+  coachHeaderBand,
+  coachLine,
+  layOutCoachHeader,
+  shownToast
+} from '../../test/coachNotices'
 import { type FrameClock, installFrameClock } from '../../test/frameClock'
 import {
   fieldServer,
@@ -26,6 +32,7 @@ import {
   testSqliteExecutor,
   testSqliteReady
 } from '../../test/testSqliteExecutor'
+import { lstrings } from '../locales/strings'
 import { TRY_AGAIN, USE_SERVER_COPY } from '../scoring/HeldGameNotice'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
 import type { GameChanges } from '../scoring/rosterLive'
@@ -699,6 +706,7 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
       )
     })
     for (let i = 0; i < 100 && !hasLabel('Save Rosters'); i++) await settle(10)
+    await layOutCoachHeader()
     expect(
       document.querySelector('[data-testid="heldGameMessage"]')?.textContent
     ).equals('Not sent: Only the head coach.')
@@ -732,9 +740,8 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
     })
     for (let i = 0; i < 100 && !hasLabel('Save Rosters'); i++) await settle(10)
     expect(hasLabel('Save Rosters'), 'the roster screen').equals(true)
-    expect(
-      document.querySelector('[data-testid="coachOffline"]')?.textContent
-    ).equals(OFFLINE_BANNER)
+    await layOutCoachHeader()
+    expect(status()).equals(OFFLINE_BANNER)
 
     await click('Lineup')
     // A pitch is in: no removal, so he moves his leadoff man down a place.
@@ -944,8 +951,260 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
     })
     await settle(100)
     expect(await rows()).deep.equals([])
-    expect(document.body.textContent).includes(NEWER_LINEUP_MESSAGE)
+    expect(shownToast()).deep.equals({
+      text: NEWER_LINEUP_MESSAGE,
+      error: true
+    })
     expect(opens.count, 'the game is read again').greaterThan(before)
+  })
+
+  describe('what Coach Game says over its header, and in its toast', function () {
+    this.timeout(20000)
+    const NOTHING: OutboxSummary = {
+      count: 0,
+      chains: {},
+      games: {},
+      teams: {}
+    }
+    const REFUSED: OutboxSummary = {
+      count: 1,
+      chains: { 'game:g1': 1 },
+      games: { g1: { state: 'dead', message: 'Only the head coach.' } },
+      teams: {}
+    }
+    const HELD = 'Not sent: Only the head coach.'
+    const SWAPPED =
+      'Home and away were swapped. Tap to read the game again; unsaved changes are dropped.'
+
+    /** Coach Game on a phone whose queue, signal and socket a test speaks for. */
+    async function openCoach(): Promise<{
+      client: CachingClient
+      /** How many times the game was read again since it opened. */
+      rereads: () => number
+      queue: (summary: OutboxSummary) => Promise<void>
+      offline: (value: boolean) => Promise<void>
+      tell: (notice: OutboxNotice) => Promise<void>
+      swap: () => Promise<void>
+      conflict: () => Promise<void>
+    }> {
+      const { client } = await preparedPhone()
+      const opens = opensOf(client)
+      let queued: (summary: OutboxSummary) => void = () => undefined
+      let signal: (value: boolean) => void = () => undefined
+      let noticed: (notice: OutboxNotice) => void = () => undefined
+      const heard = new Set<(event: GameSocketEvent) => void>()
+      client.outboxSummary = async () => NOTHING
+      client.subscribeOutbox = listener => {
+        queued = listener
+        return () => undefined
+      }
+      client.subscribeOffline = listener => {
+        signal = listener
+        return () => undefined
+      }
+      client.subscribeOutboxNotices = listener => {
+        noticed = listener
+        return () => undefined
+      }
+      const host = document.createElement('div')
+      document.body.appendChild(host)
+      root = createRoot(host)
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <GestureHandlerRootView>
+              <CoachGameScreen
+                client={client}
+                gameId="g1"
+                teamId="home"
+                onExit={() => undefined}
+                socket={{
+                  subscribe: (_gameId, listener) => {
+                    heard.add(listener)
+                    return () => {
+                      heard.delete(listener)
+                    }
+                  }
+                }}
+              />
+            </GestureHandlerRootView>
+          </ThemeProvider>
+        )
+      })
+      await opened()
+      await layOutCoachHeader()
+      const once = opens.count
+      // After the bar has eased, and any read it asked for has answered.
+      const say = async (work: () => void): Promise<void> => {
+        await act(async () => {
+          work()
+        })
+        await settle(300)
+      }
+      const change = async (kind: string, data: object): Promise<void> => {
+        await say(() => {
+          for (const listener of [...heard])
+            listener({
+              type: 'change',
+              gameId: 'g1',
+              kind,
+              at: '2026-10-23T12:00:00Z',
+              data
+            } as unknown as GameSocketEvent)
+        })
+      }
+      return {
+        client,
+        rereads: () => opens.count / once - 1,
+        queue: async summary => {
+          await say(() => {
+            queued(summary)
+          })
+        },
+        offline: async value => {
+          await say(() => {
+            signal(value)
+          })
+        },
+        tell: async notice => {
+          await say(() => {
+            noticed(notice)
+          })
+        },
+        swap: async () => {
+          await change('game', {
+            status: 'scheduled',
+            awayScore: null,
+            homeScore: null,
+            homeTeamId: 'away',
+            awayTeamId: 'home'
+          })
+        },
+        conflict: async () => {
+          await change('lineups', { digest: 'theirs' })
+        }
+      }
+    }
+    async function opened(): Promise<void> {
+      for (let i = 0; i < 100 && !hasLabel('Save Rosters'); i++)
+        await settle(10)
+      expect(hasLabel('Save Rosters'), 'the roster screen').equals(true)
+    }
+    /** His leadoff man moved down a place: a change staged. */
+    async function stage(): Promise<void> {
+      await click('Lineup')
+      const leadoff = document.querySelector<HTMLElement>(
+        '[aria-label^="Reorder "]'
+      )!
+      for (const key of ['Enter', 'ArrowDown', 'Enter'])
+        await act(async () => {
+          leadoff.dispatchEvent(
+            new window.KeyboardEvent('keydown', { key, bubbles: true })
+          )
+        })
+      await settle()
+    }
+    /** What the line is as a button; none for one that is not pressed. */
+    const pressed = (): string | null | undefined =>
+      coachHeaderBand()
+        .children[1].querySelector('[role="button"]')
+        ?.getAttribute('aria-label')
+
+    it('says one thing at a time: held edits, then a swap, then a conflict, then no signal', async function () {
+      const phone = await openCoach()
+      let retries = 0
+      phone.client.retryGame = async () => {
+        retries++
+      }
+      expect(coachLine()).equals('')
+      await phone.offline(true)
+      expect(coachLine()).equals(OFFLINE_BANNER)
+      expect(pressed()).equals(undefined)
+      await stage()
+      await phone.conflict()
+      expect(coachLine()).equals(lstrings.scoring_roster_conflict)
+      expect(pressed()).equals(undefined)
+      await phone.swap()
+      expect(coachLine()).equals(SWAPPED)
+      expect(pressed()).equals('Read the game again')
+      await phone.queue(REFUSED)
+      expect(coachLine()).equals(HELD)
+      expect(pressed()).equals('Unsent changes')
+      // Try Again reads nothing, and the line that waited shows.
+      await click('Unsent changes')
+      await click(TRY_AGAIN)
+      await settle()
+      expect(retries).equals(1)
+      await phone.queue(NOTHING)
+      expect(coachLine()).equals(SWAPPED)
+      expect(phone.rereads()).equals(0)
+      await click('Read the game again')
+      await settle(300)
+      await opened()
+      expect(phone.rereads(), 'read once').equals(1)
+      expect(coachLine()).equals(OFFLINE_BANNER)
+      await phone.offline(false)
+      expect(coachLine()).equals('')
+    })
+
+    it('ends a waiting read-again line when the server’s copy is taken', async function () {
+      const phone = await openCoach()
+      await stage()
+      await phone.swap()
+      await phone.queue(REFUSED)
+      let gaveUp = false
+      phone.client.discardGame = async () => {
+        gaveUp = true
+        return true
+      }
+      await click('Unsent changes')
+      await click(USE_SERVER_COPY)
+      await phone.queue(NOTHING)
+      await opened()
+      expect(gaveUp).equals(true)
+      expect(phone.rereads()).equals(1)
+      expect(coachLine()).equals('')
+    })
+
+    for (const message of [
+      NEWER_LINEUP_MESSAGE,
+      PENDING_APPROVAL_MESSAGE,
+      'Not added: That jersey is taken.'
+    ])
+      it(`fails in the toast and reads the game again: ${message}`, async function () {
+        const phone = await openCoach()
+        await stage()
+        await phone.swap()
+        expect(coachLine()).equals(SWAPPED)
+        await phone.tell({ gameId: 'g1', message })
+        await opened()
+        expect(shownToast()).deep.equals({ text: message, error: true })
+        expect(document.body.textContent!.split(message)).has.length(2)
+        expect(phone.rereads()).equals(1)
+        expect(coachLine(), 'the read it asked for is made').equals('')
+      })
+
+    it('holds a failure back while Player Settings is open, and shows it for five seconds as that closes', async function () {
+      const phone = await openCoach()
+      await click('Roster')
+      const player = document.querySelector<HTMLElement>(
+        '[data-testid="Edit roster players"] [aria-label$="edit settings"]'
+      )!
+      await click(player.getAttribute('aria-label')!)
+      await phone.tell({ gameId: 'g1', message: NEWER_LINEUP_MESSAGE })
+      await opened()
+      expect(document.body.textContent).includes('— Settings')
+      expect(shownToast()).equals(undefined)
+      await click('Cancel')
+      const closedAt = Date.now()
+      await settle(50)
+      expect(document.body.textContent).not.includes('— Settings')
+      expect(shownToast()?.text).equals(NEWER_LINEUP_MESSAGE)
+      await settle(4500 - (Date.now() - closedAt))
+      expect(shownToast()?.text).equals(NEWER_LINEUP_MESSAGE)
+      await settle(1000)
+      expect(shownToast()).equals(undefined)
+    })
   })
 
   describe('who was told of an existing player added with no signal', function () {
@@ -998,11 +1257,12 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
       for (let i = 0; i < 100 && !hasLabel('Save Rosters'); i++)
         await settle(10)
     }
-    /** The confirmation on show, not one sinking away. */
-    const toast = (): string | null | undefined =>
-      document.querySelector(
-        '[data-testid="notice-toast"]:not([aria-hidden="true"])'
-      )?.textContent
+    /** The confirmation on show; a failure would not be one. */
+    const toast = (): string | undefined => {
+      const shown = shownToast()
+      expect(shown?.error).not.equals(true)
+      return shown?.text
+    }
 
     it('is said on the scoring screen once the add lands, with nothing read again', async function () {
       const phone = await preparedPhone()

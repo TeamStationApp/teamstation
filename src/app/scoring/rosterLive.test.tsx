@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act, useEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { Text } from 'react-native'
 
 import type { GameLineupsResponse } from '../../common/api'
 import type { GameSocketEvent } from '../../common/gameSocket'
@@ -203,26 +204,32 @@ describe('a roster screen following the lineups', function () {
         return stop
       }, [start, stop])
       return (
-        <RosterEditor
-          key={read}
-          state={state}
-          audience={audience}
-          {...(audience === 'coach' ? { fixedSide: 'away' as const } : {})}
-          conflict={following.conflict}
-          onDirtyChange={setChanged}
-          onCancel={() => {
-            cancels++
-            following.clear()
-          }}
-          onReload={() => {
-            following.clear()
-            reloads++
-            setRead(value => value + 1)
-          }}
-          onSave={() => {
-            if (options.save != null) following.saving(options.save())
-          }}
-        />
+        <>
+          {following.conflict && (
+            <Text testID="Roster conflict">
+              {lstrings.scoring_roster_conflict}
+            </Text>
+          )}
+          <RosterEditor
+            key={read}
+            state={state}
+            audience={audience}
+            {...(audience === 'coach' ? { fixedSide: 'away' as const } : {})}
+            onDirtyChange={setChanged}
+            onCancel={() => {
+              cancels++
+              following.clear()
+            }}
+            onReload={() => {
+              following.clear()
+              reloads++
+              setRead(value => value + 1)
+            }}
+            onSave={() => {
+              if (options.save != null) following.saving(options.save())
+            }}
+          />
+        </>
       )
     }
     host = document.createElement('div')

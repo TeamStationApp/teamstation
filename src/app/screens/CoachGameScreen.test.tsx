@@ -34,6 +34,12 @@ import {
 import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks } from '../../test/chatAgeTesting'
 import {
+  coachHeaderBand,
+  coachLine,
+  layOutCoachHeader,
+  shownToast
+} from '../../test/coachNotices'
+import {
   dictatingHealth,
   type FakeDictation,
   fakeDictation
@@ -43,6 +49,7 @@ import { measureBoxes } from '../../test/measureBoxes'
 import { completeMotions } from '../../test/scoringHelpers'
 import { App } from '../App'
 import { edgeMarginRem } from '../layout/margins'
+import { lstrings } from '../locales/strings'
 import {
   currentRoute,
   showRoute,
@@ -322,8 +329,34 @@ async function coach(
     />
   )
   await waitFor(() => node('Save Rosters') != null, 'the roster screen')
+  await layOutCoachHeader()
   return { exits: () => exits }
 }
+
+/** A failure is said in the toast, in the error tone, and nowhere else. */
+function expectFailed(message: string): void {
+  expect(shownToast()).deep.equals({ text: message, error: true })
+  expect(document.body.textContent!.split(message)).has.length(2)
+}
+
+/**
+ * The header's band, the editor under it in the column, and the first of
+ * what the editor draws: the same with a notice showing as with none.
+ */
+function expectNothingPushed(first: Element | null, line: string): void {
+  const band = coachHeaderBand()
+  expect(coachLine()).equals(line)
+  expect(band.children[0].getAttribute('data-testid')).equals('Coach header')
+  const place = band.children[1] as HTMLElement
+  expect(getComputedStyle(place).position).equals('absolute')
+  expect(getComputedStyle(place).overflowY).equals('hidden')
+  expect(place.contains(node('Back', 'button'))).equals(false)
+  expect(band.querySelector('[role="heading"]')!.textContent).equals('Hawks')
+  expect(band.nextElementSibling!.contains(node('Save Rosters'))).equals(true)
+  expect(editorTop()).equals(first)
+}
+const editorTop = (): Element | null =>
+  coachHeaderBand().nextElementSibling!.firstElementChild!.firstElementChild
 
 /** Takes the first batter out of the lineup: a change staged by hand. */
 async function stageChange(): Promise<string> {
@@ -1018,6 +1051,8 @@ describe('Coach Game (U25)', function () {
         document.body.textContent!.includes('Finish the current play first'),
       'the refusal'
     )
+    expectFailed('Finish the current play first')
+    expect(coachLine()).equals('')
     expect(node(removed)).equals(null)
     expect(saveDisabled()).equals(false)
     held.answer = async () => {
@@ -1025,10 +1060,28 @@ describe('Coach Game (U25)', function () {
     }
     await click('Save Rosters')
     await waitFor(
-      () => document.body.textContent!.includes('Unable to save the lineup'),
+      () => shownToast()?.text === lstrings.coach_save_failed,
       'the failure'
     )
+    expect(shownToast()!.error).equals(true)
+    expect(node(removed)).equals(null)
+    expect(saveDisabled()).equals(false)
   })
+
+  for (const next of ['Save Rosters', 'Cancel'])
+    it(`withdraws a failure’s toast at ${next}`, async function () {
+      const held = server()
+      held.answer = async () => {
+        throw new HttpError('conflict', 'Finish the current play first')
+      }
+      await coach(held)
+      await stageChange()
+      await click('Save Rosters')
+      await waitFor(() => shownToast()?.error === true, 'the refusal')
+      held.answer = async () => await new Promise(() => undefined)
+      await click(next)
+      expect(shownToast()).equals(undefined)
+    })
 
   it('keeps a later save on screen when an earlier one is refused, and reads the server’s lineups', async function () {
     const held = server()
@@ -1614,15 +1667,34 @@ describe('Coach Game (U25)', function () {
     await stageChange()
     await socket.change('lineups', 'again')
     await waitFor(
-      () => document.querySelector('[data-testid="Roster conflict"]') != null,
+      () => coachLine() === lstrings.scoring_roster_conflict,
       'the warning'
     )
+    expect(
+      coachHeaderBand().children[1].querySelector('[role="button"]')
+    ).equals(null)
     events = held.reads.events
     await click('Cancel')
     await waitFor(() => held.reads.events > events, 'the game read again')
-    expect(document.querySelector('[data-testid="Roster conflict"]')).equals(
-      null
-    )
+    await waitFor(() => coachLine() === '', 'the warning gone')
+  })
+
+  it('says another device’s change over the team’s name, moving nothing, until his own save', async function () {
+    const held = server()
+    const socket = new FakeChanges()
+    await coach(held, { socket })
+    await waitFor(() => held.reads.lineups >= 2, 'the digest read')
+    const removed = await stageChange()
+    const first = editorTop()
+    expect(first).not.equals(null)
+    expectNothingPushed(first, '')
+    await socket.change('lineups', 'theirs')
+    await waitFor(() => coachLine() !== '', 'the warning')
+    expectNothingPushed(first, lstrings.scoring_roster_conflict)
+    expect(node(removed)).equals(null)
+    await click('Save Rosters')
+    await waitFor(() => coachLine() === '', 'the warning gone')
+    expect(held.saved).has.length(1)
   })
 
   it('ends the Box Score one card margin above the roster’s actions', async function () {
@@ -2764,13 +2836,117 @@ describe('the coach’s game plan', function () {
     await plan(held)
     await type(3, 2, ['s'])
     await click('Save Rosters')
-    await waitFor(
-      () => document.body.textContent!.includes('Unable to save the lineup'),
-      'the failure'
-    )
+    await waitFor(() => shownToast() != null, 'the failure')
+    expectFailed(lstrings.coach_save_failed)
     expect(cell(3, 2).textContent).equals('SS')
     expect(saveDisabled()).equals(false)
+    // Pressed again, it sends the same plan.
+    const sent: GamePlan[] = []
+    held.client.saveGamePlan = async (_gameId, teamId, plan) => {
+      sent.push(plan)
+      return { ...HOME_PLAN, teamId, plan }
+    }
+    await click('Save Rosters')
+    await waitFor(() => saveDisabled(), 'a clean plan')
+    expect(sent).has.length(1)
+    expect(sent[0].rows[2].cells[1]).equals('SS')
+    expect(shownToast()?.error).not.equals(true)
   })
+
+  it('sends a plan again with the next lineup when its save for a new order fails', async function () {
+    const held = accepted()
+    storedPlan(held, [3, 1, 2, 4, 5, 6, 7, 8, 9])
+    const save = held.client.saveGamePlan.bind(held.client)
+    let tries = 0
+    held.client.saveGamePlan = async () => {
+      tries++
+      throw new Error('offline')
+    }
+    await coach(held)
+    await stageChange()
+    await click('Save Rosters')
+    await waitFor(() => shownToast() != null, 'the failure')
+    expectFailed(lstrings.coach_save_failed)
+    expect(tries).equals(1)
+    held.client.saveGamePlan = save
+    await stageChange()
+    await click('Save Rosters')
+    await waitFor(() => held.savedPlans.length === 1, 'the plan sent again')
+    expect(held.writes).deep.equals(['lineups', 'lineups', 'plan'])
+  })
+
+  it('holds a failed plan save’s toast while Player Settings is open, and shows it for five seconds as that closes', async function () {
+    const held = accepted()
+    let refuse: () => void = () => undefined
+    held.client.saveGamePlan = async () =>
+      await new Promise((_resolve, reject) => {
+        refuse = () => {
+          reject(new Error('offline'))
+        }
+      })
+    await plan(held)
+    await type(3, 2, ['s'])
+    await click('Save Rosters')
+    await click('Roster', 'tab')
+    const player = document.querySelector<HTMLElement>(
+      '[data-testid="Edit roster players"] [aria-label$="edit settings"]'
+    )!
+    await click(player.getAttribute('aria-label')!)
+    expect(document.body.textContent).includes('— Settings')
+    await act(async () => {
+      refuse()
+    })
+    await settle()
+    expect(shownToast()).equals(undefined)
+    expect(document.body.textContent).includes('— Settings')
+    const cancels = document.querySelectorAll<HTMLElement>(
+      '[aria-label="Cancel"]'
+    )
+    await act(async () => {
+      cancels[cancels.length - 1].click()
+    })
+    const closed = Date.now()
+    await settle()
+    expect(document.body.textContent).not.includes('— Settings')
+    expectFailed(lstrings.coach_save_failed)
+    const until = async (ms: number): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve =>
+          setTimeout(resolve, closed + ms - Date.now())
+        )
+      })
+    }
+    await until(4500)
+    expectFailed(lstrings.coach_save_failed)
+    await until(5500)
+    expect(shownToast()).equals(undefined)
+  })
+
+  for (const next of ['Save Rosters', 'Cancel'])
+    it(`leaves a confirmation standing at ${next}`, async function () {
+      const held = accepted()
+      held.plans = {
+        away: null,
+        home: {
+          ...HOME_PLAN,
+          rules: {
+            ...DEFAULT_PLAYING_TIME_RULES,
+            defensivePlayingTime: true,
+            measuredIn: 'outs'
+          }
+        }
+      }
+      await plan(held)
+      await type(1, 1, ['p'])
+      await click('Save Rosters')
+      await waitFor(() => shownToast() != null, 'the confirmation')
+      const said = shownToast()
+      expect(said!.error).equals(false)
+      await stageChange()
+      held.answer = async () => await new Promise(() => undefined)
+      await click(next)
+      expect(shownToast()).deep.equals(said)
+    })
 
   it('says the plan could not be read, and saves none', async function () {
     const held = accepted()
@@ -2943,16 +3119,68 @@ describe('a game swapped under the coach screen', function () {
       }
     })
     await stageChange()
+    const first = editorTop()
+    expectNothingPushed(first, '')
     held.game = swappedGame(held)
     await notice(changes)
-    await waitFor(
-      () => document.body.textContent!.includes('Home and away were swapped'),
-      'the swap notice'
+    await waitFor(() => coachLine() !== '', 'the swap notice')
+    expectNothingPushed(
+      first,
+      'Home and away were swapped. Tap to read the game again; unsaved changes are dropped.'
     )
     expect(opens).equals(1)
     await click('Read the game again')
     await waitFor(() => opens === 2, 'the game read again')
-    expect(document.body.textContent).not.includes('Home and away were swapped')
+    await waitFor(() => coachLine() === '', 'the line gone')
+    await settle()
+    expect(opens, 'read once').equals(2)
+  })
+
+  it('names a swap and a reset that came together', async function () {
+    const held = server({ generation: 0 })
+    const changes = new FakeChanges()
+    await coach(held, { socket: changes })
+    await stageChange()
+    held.game = { ...swappedGame(held), generation: 1 }
+    await changes.emit({ type: 'resync', gameId: 'g1' })
+    await waitFor(() => coachLine() !== '', 'the notice')
+    expect(coachLine()).equals(
+      'Home and away were swapped and the game was reset. Tap to read the game again; unsaved changes are dropped.'
+    )
+  })
+
+  it('ends a waiting read-again line when an older save’s refusal reads the game again', async function () {
+    const held = server()
+    const changes = new FakeChanges()
+    let refuse!: () => void
+    let first = true
+    const answer = held.answer
+    held.answer = async body => {
+      if (!first) return await answer(body)
+      first = false
+      await new Promise<void>(resolve => {
+        refuse = resolve
+      })
+      throw new HttpError('conflict', 'Finish the current play first')
+    }
+    await coach(held, { socket: changes })
+    await stageChange()
+    await click('Save Rosters')
+    await stageChange()
+    await click('Save Rosters')
+    await waitFor(() => held.saved.length === 2, 'both saves')
+    await settle()
+    await stageChange()
+    await notice(changes)
+    await waitFor(() => coachLine() !== '', 'the swap notice')
+    await act(async () => {
+      refuse()
+    })
+    await waitFor(() => coachLine() === '', 'the line gone')
+    expect(shownToast()).deep.equals({
+      text: 'Finish the current play first',
+      error: true
+    })
   })
 
   it('follows a reset: a clean screen reads the game again, and a staged change is asked about first (A9)', async function () {
@@ -2990,17 +3218,14 @@ describe('a game swapped under the coach screen', function () {
     await waitFor(() => opens === 2, 'the game read again')
     await stageChange()
     await reset(2)
-    await waitFor(
-      () => document.body.textContent!.includes('This game was reset.'),
-      'the reset notice'
-    )
-    expect(document.body.textContent).includes(
-      'Your unsaved changes are for the plays it deleted'
+    await waitFor(() => coachLine() !== '', 'the reset notice')
+    expect(coachLine()).equals(
+      'This game was reset. Tap to read the game again; unsaved changes are dropped.'
     )
     expect(opens).equals(2)
     await click('Read the game again')
     await waitFor(() => opens === 3, 'the game read again')
-    expect(document.body.textContent).not.includes('This game was reset.')
+    await waitFor(() => coachLine() === '', 'the line gone')
   })
 
   /**
@@ -3118,7 +3343,7 @@ describe('a game swapped under the coach screen', function () {
     // warned over, and Cancel reads the game again.
     await changes.change('lineups', 'swapped')
     await waitFor(
-      () => document.querySelector('[data-testid="Roster conflict"]') != null,
+      () => coachLine() === lstrings.scoring_roster_conflict,
       'the warning'
     )
     await click('Cancel')

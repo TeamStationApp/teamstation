@@ -3244,9 +3244,6 @@ describe('the scorekeeper’s roster sheet on the game socket', function () {
     expect(
       document.querySelector('[data-testid="scoringNotice"]')?.textContent
     ).equals(lstrings.scoring_roster_conflict)
-    expect(document.querySelector('[data-testid="Roster conflict"]')).equals(
-      null
-    )
     expect(document.querySelectorAll('[data-testid="scoringNotice"]')).length(1)
     expect(
       document.querySelector(

@@ -992,18 +992,23 @@ export default defineHarness({
         order.splice(2, 0, order.shift())
         return [{ type: 'lineup', kind: 'battingOrder', side: 'home', order }]
       })
-      await coach.page.waitForSelector('[data-testid="Roster conflict"]', {
+      await coach.page.waitForSelector('[data-testid="scoringNotice"]', {
         timeout: 15000
       })
       expect(
-        await coach.page.$eval('[data-testid="Roster conflict"]', node =>
+        await coach.page.$eval('[data-testid="scoringNotice"]', node =>
           String(node.textContent)
         )
       ).equals(BANNER)
       expect(await coach.lineup()).deep.equals(mine)
       await coach.tap('Cancel')
       await coach.waitLineup(theirs)
-      expect(await coach.page.$('[data-testid="Roster conflict"]')).equals(null)
+      // The line slides away over the team's name.
+      await coach.page.waitForFunction(
+        (said: string) => !String(document.body.textContent).includes(said),
+        { timeout: 15000 },
+        BANNER
+      )
       expect(await coach.saveDisabled()).equals(true)
     },
 
