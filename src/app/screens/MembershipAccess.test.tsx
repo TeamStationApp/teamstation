@@ -4,7 +4,14 @@ import React from 'react'
 
 import { TeamStationClient } from '../../common/api'
 import { asGroupDetail } from '../../common/publicGroups'
-import { find, mount, press, text, unmount } from '../../test/gameFormDom'
+import {
+  find,
+  mount,
+  press as pressNow,
+  text,
+  unmount
+} from '../../test/gameFormDom'
+import { motionSettled } from '../../test/motionTesting'
 import { lstrings } from '../locales/strings'
 import { MembershipAccess } from './MembershipAccess'
 
@@ -33,6 +40,12 @@ function client(external = false): TeamStationClient {
       canManage: false
     })
   return api
+}
+
+/** Presses, and lets what it changed finish fading. */
+async function press(label: string): Promise<void> {
+  await pressNow(label)
+  await motionSettled()
 }
 
 describe('membership access requests', () => {

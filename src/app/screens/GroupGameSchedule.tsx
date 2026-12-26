@@ -5,6 +5,9 @@ import type { TeamStationClient } from '../../common/api'
 import type { GameScheduleProposal } from '../../common/gameApprovals'
 import type { GroupRef } from '../../common/groupCreation'
 import { Button, Card, SectionHeader } from '../components'
+import { EasedSwap } from '../components/EasedSwap'
+import { Expanding } from '../components/Expanding'
+import { KeptRows } from '../components/KeptRows'
 import { useNoticedRead } from '../hooks/useNoticedRead'
 import { useScreenScope } from '../hooks/useScreenScope'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -13,14 +16,19 @@ export function GroupGameSchedule({
   client,
   groupRef,
   onRequest,
-  disabled = false
+  disabled = false,
+  gap
 }: {
   client: TeamStationClient
   groupRef: GroupRef
   onRequest: (id: string) => void
   disabled?: boolean
+  /** The gap its container puts between children, which it comes and goes with. */
+  gap?: number
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const rowGap = theme.rem(0.75)
   const { kind, id } = groupRef
   const [proposals, setProposals] = useState<GameScheduleProposal[]>([])
   const [names, setNames] = useState<Record<string, string>>({})
@@ -64,60 +72,76 @@ export function GroupGameSchedule({
     }
   }
   return (
-    <View style={styles.section}>
-      {proposals.length > 0 && <SectionHeader title="Game proposals" />}
-      {proposals.map(proposal => (
-        <Card key={proposal.requestId} style={styles.card}>
-          <Text style={styles.title}>
-            {names[proposal.game.awayTeamId] ?? 'Away team'} at{' '}
-            {names[proposal.game.homeTeamId] ?? 'Home team'}
-          </Text>
-          <Text style={styles.hint}>
-            {new Date(proposal.game.startAt).toLocaleString()}
-            {proposal.game.venue == null ? '' : ` · ${proposal.game.venue}`}
-          </Text>
-          <Text style={styles.status}>
-            {proposal.status === 'declined' ? 'Declined' : 'Awaiting approval'}
-            {proposal.gameId == null
-              ? ''
-              : ' · Proposed change; current approved schedule remains'}
-          </Text>
-          <Button
-            label="Open game proposal"
-            disabled={disabled}
-            kind="secondary"
-            onPress={() => {
-              onRequest(proposal.requestId)
-            }}
-          />
-          {proposal.canDelete && (
+    <Expanding quiet open={proposals.length > 0 || error !== ''} gap={gap}>
+      <View style={styles.section}>
+        <Expanding quiet open={proposals.length > 0} gap={rowGap}>
+          <SectionHeader title="Game proposals" />
+        </Expanding>
+        <KeptRows gap={rowGap}>
+          {proposals.map(proposal => (
+            <EasedSwap
+              key={proposal.requestId}
+              id={`${proposal.status} ${proposal.gameId ?? ''} ${proposal.canDelete} ${proposal.game.startAt} ${proposal.game.venue ?? ''}`}
+              sequential
+            >
+              <Card style={styles.card}>
+                <Text style={styles.title}>
+                  {names[proposal.game.awayTeamId] ?? 'Away team'} at{' '}
+                  {names[proposal.game.homeTeamId] ?? 'Home team'}
+                </Text>
+                <Text style={styles.hint}>
+                  {new Date(proposal.game.startAt).toLocaleString()}
+                  {proposal.game.venue == null
+                    ? ''
+                    : ` · ${proposal.game.venue}`}
+                </Text>
+                <Text style={styles.status}>
+                  {proposal.status === 'declined'
+                    ? 'Declined'
+                    : 'Awaiting approval'}
+                  {proposal.gameId == null
+                    ? ''
+                    : ' · Proposed change; current approved schedule remains'}
+                </Text>
+                <Button
+                  label="Open game proposal"
+                  disabled={disabled}
+                  kind="secondary"
+                  onPress={() => {
+                    onRequest(proposal.requestId)
+                  }}
+                />
+                {proposal.canDelete && (
+                  <Button
+                    label="Delete declined entry"
+                    disabled={disabled}
+                    kind="secondary"
+                    onPress={() => {
+                      remove(proposal.requestId).catch(() => undefined)
+                    }}
+                  />
+                )}
+              </Card>
+            </EasedSwap>
+          ))}
+        </KeptRows>
+        <EasedSwap id={error} open={error !== ''} gap={rowGap}>
+          <View style={styles.section}>
+            <Text accessibilityRole="alert" style={styles.error}>
+              {error}
+            </Text>
             <Button
-              label="Delete declined entry"
+              label="Retry game proposals"
               disabled={disabled}
               kind="secondary"
               onPress={() => {
-                remove(proposal.requestId).catch(() => undefined)
+                load().catch(() => undefined)
               }}
             />
-          )}
-        </Card>
-      ))}
-      {error !== '' && (
-        <>
-          <Text accessibilityRole="alert" style={styles.error}>
-            {error}
-          </Text>
-          <Button
-            label="Retry game proposals"
-            disabled={disabled}
-            kind="secondary"
-            onPress={() => {
-              load().catch(() => undefined)
-            }}
-          />
-        </>
-      )}
-    </View>
+          </View>
+        </EasedSwap>
+      </View>
+    </Expanding>
   )
 }
 

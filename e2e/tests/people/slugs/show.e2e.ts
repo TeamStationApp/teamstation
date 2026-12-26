@@ -14,6 +14,9 @@ import {
 } from '../../../core/spec'
 import { recordScreen } from '../../../core/video'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
+import { type HeroChange, leftOut } from '../../../rigs/people/heroMotion'
+import { HERO_PAGES } from '../../../rigs/people/heroPages'
+import { HERO_SETTINGS } from '../../../rigs/people/heroSettings'
 import {
   COPIED,
   copied,
@@ -36,6 +39,7 @@ import {
   slugCard,
   withRules
 } from '../../../rigs/people/heroSlugs'
+import { HeroStack, heroWorldOn } from '../../../rigs/people/heroStack'
 import { movesWell, paste, slugIn } from '../../../rigs/people/slugMotion'
 import {
   settle,
@@ -57,12 +61,14 @@ import {
   contains,
   fill,
   go,
+  mailedCode,
   openAs,
   type Opened,
   openSettings,
   PHONE,
   tap
 } from '../../account/settings/settingsScreens'
+import { picture } from '../../schedule/sponsors/sponsorMedia'
 
 /**
  * Every hero card of a team or a person shows its slug, with a button that
@@ -784,6 +790,175 @@ async function layoutOnPhone(ctx: HarnessContext): Promise<void> {
   }
 }
 
+const HERO_SCREENS = { ...HERO_PAGES, ...HERO_SETTINGS }
+
+/**
+ * What each film shows: a screen's changes from one on, by its label, and how
+ * many of them.
+ */
+const FILMS: Record<
+  string,
+  Array<[screen: string, from: string, changes: number]>
+> = {
+  'card-lines': [
+    [
+      'team',
+      'the schedule comes in place of Loading, and the place with it',
+      2
+    ],
+    ['team', 'the place opens above Follow', 1],
+    ['player', 'the player comes', 2]
+  ],
+  'late-sections': [
+    ['team', 'they ask for membership from Stats', 4],
+    ['team', 'a reply is refused', 3],
+    ['player', 'a request to be a guardian is refused', 4],
+    ['person', 'a role is refused', 2],
+    ['person', 'a coach gives up their own role, and every switch goes', 1],
+    ['team-settings', 'the cards come', 3],
+    ['team-settings', 'a player’s removal is refused', 2],
+    ['league-settings', 'SafeSport and the people come', 1],
+    ['account', 'the affiliations come', 2],
+    ['account', 'its deletion is refused', 2],
+    ['users', 'the logins cannot be read', 2]
+  ],
+  'form-errors': [
+    ['team-settings', 'a name is refused', 4],
+    ['division-settings', 'the range is refused', 2],
+    ['account', 'the password form opens', 7]
+  ],
+  'time-frame-dialog': [['division-settings', 'the time frame is left', 11]],
+  'person-states': [['users', 'the search fails', 5]],
+  'name-saved-toast': [
+    ['account', 'the refusal goes, with the next save held', 2]
+  ]
+}
+
+/** The film a screen's change is in, if any. */
+function filmOf(screen: string, changes: HeroChange[], at: number): string {
+  for (const [film, parts] of Object.entries(FILMS))
+    for (const [name, label, count] of parts) {
+      if (name !== screen) continue
+      const from = changes.findIndex(one => one.label.endsWith(`: ${label}`))
+      expect(from, `${film}: ${label}`).least(0)
+      if (at >= from && at < from + count) return film
+    }
+  return ''
+}
+
+/** Films a browser from now until the answer is called. */
+function filming(
+  ctx: HarnessContext,
+  web: WebSession,
+  name: string
+): () => Promise<void> {
+  let stop = (): void => undefined
+  const over = new Promise<void>(resolve => {
+    stop = resolve
+  })
+  const done = recordScreen(web.m, ctx.runDir, name, async () => {
+    await over
+  })
+  return async () => {
+    stop()
+    await done
+  }
+}
+
+/** Makes every change at one size, and answers what went wrong in any. */
+async function changesWell(
+  ctx: HarnessContext,
+  size: { width: number; height: number },
+  films: boolean
+): Promise<string[]> {
+  const drawn = (name: string, width: number, height: number): string =>
+    picture(ctx.artifact(`${name}.png`), width, height, 'orange')
+  const { hero } = await heroWorldOn(ctx, {
+    photo: drawn('photo', 256, 256),
+    rowLogo: drawn('rowLogo', 128, 128),
+    rowBackground: drawn('rowBackground', 1920, 224)
+  })
+  const on = new HeroStack(
+    ctx,
+    size,
+    async (address, since) => await mailedCode(ctx, address, since)
+  )
+  const wrong: string[] = []
+  const reel: {
+    now?: { name: string; web: WebSession; end: () => Promise<void> }
+  } = {}
+  let parts = 0
+  const cut = async (): Promise<void> => {
+    await reel.now?.end()
+    reel.now = undefined
+  }
+  try {
+    for (const [screen, changesOf] of Object.entries(HERO_SCREENS)) {
+      const changes = changesOf(hero)
+      for (const [at, change] of changes.entries()) {
+        const name = films ? filmOf(screen, changes, at) : ''
+        if (reel.now !== undefined && reel.now.name !== name) await cut()
+        const label = `${size.width}: ${change.label}`
+        try {
+          await change.before?.(on)
+          if (!films) {
+            await movesWell(
+              ctx,
+              on.web,
+              label,
+              async () => {
+                await change.act(on)
+              },
+              {
+                ignore: leftOut(change, size.width),
+                known: change.known,
+                drifts: change.drifts
+              }
+            )
+            continue
+          }
+          if (name !== '' && reel.now?.web !== on.web) {
+            await cut()
+            reel.now = {
+              name,
+              web: on.web,
+              end: filming(ctx, on.web, `${name}-${++parts}`)
+            }
+          }
+          if (name !== '') await pause(1000)
+          await change.act(on)
+          if (name !== '') await pause(1200)
+          if (change.label === 'Team settings: and a short one')
+            await proveScreen(ctx, on.web, 'name-saved-after.png')
+          // Until its toast has gone.
+          if (name === 'name-saved-toast') await pause(4000)
+        } catch (error) {
+          wrong.push(
+            `${label}: ${error instanceof Error ? error.message : String(error)}`
+          )
+        }
+      }
+    }
+  } finally {
+    await cut()
+    await on.close()
+  }
+  return wrong
+}
+
+/**
+ * What the screens with a hero card change once they are on show, frame by
+ * frame at both widths, and then filmed. All that went wrong is told at once.
+ */
+async function motion(ctx: HarnessContext): Promise<void> {
+  const wrong = [
+    ...(await changesWell(ctx, PHONE, false)),
+    ...(await changesWell(ctx, DESKTOP, false)),
+    ...(await changesWell(ctx, PHONE, true))
+  ]
+  expect(wrong, wrong.join('\n')).deep.equals([])
+}
+
 export default defineHarness({
   id: 'people/slugs/show',
   title: 'Every hero card of a team or a person shows its slug and copies it',
@@ -801,6 +976,14 @@ export default defineHarness({
     'src/app/screens/GroupSettingsScreen.tsx',
     'src/app/screens/AccountScreen.tsx',
     'src/app/screens/UserManagementScreen.tsx',
+    'src/app/screens/MembershipAccess.tsx',
+    'src/app/screens/EventRsvpModal.tsx',
+    'src/app/components/RoleRows.tsx',
+    'src/app/screens/PlayerNamePrivacyRow.tsx',
+    'src/app/components/DateRangePicker.tsx',
+    'src/app/components/Expanding.tsx',
+    'src/app/components/StateCrossFade.tsx',
+    'src/app/components/SteadyButton.tsx',
     'src/server/groups/publicSummary.ts',
     'src/server/routes/players.ts',
     'src/server/routes/account.ts',
@@ -822,22 +1005,25 @@ export default defineHarness({
       ]
     }
   },
-  scenarioOn: { 'public-team': ['web-chromium'] },
+  scenarioOn: {
+    'public-team': ['web-chromium'],
+    motion: ['web-chromium']
+  },
   services: [],
   apps: ['teamstation-ios', 'teamstation-android'],
   secrets: [],
   costUsd: 0,
-  minutes: 25,
+  minutes: 40,
   guards: [],
   faults: [],
   manual: false,
-  sendsNoMail: true,
   scenarios: {
     'see-and-copy': async ctx => {
       if (ctx.surface === 'web-chromium') await seeAndCopy(ctx)
       else await seeAndCopyOnPhone(ctx)
     },
     'public-team': publicTeam,
+    motion,
     layout: async ctx => {
       if (ctx.surface === 'web-chromium') await layout(ctx)
       else await layoutOnPhone(ctx)
