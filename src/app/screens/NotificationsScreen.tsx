@@ -583,24 +583,32 @@ function InboxCard(props: {
 }
 
 /**
- * The list's end, grown open for its spinner or its failure and collapsed
- * once neither shows: it keeps what it last said while it leaves.
+ * The list's end. While more pages remain it stands open at its spinner's
+ * height, so that a page read on as the reader scrolls lays nothing out again
+ * but its cards: only the spinner fades in and out. It grows for a failure,
+ * and collapses once, after the last page, still saying what it last said.
  */
 function InboxEnd(props: {
   list: PagedRows<Notification>
 }): React.ReactElement {
   const { list } = props
   const styles = getStyles(useTheme())
+  const { ends, failed, loadingMore, rows } = list
+  const says = failed ? 'failed' : loadingMore ? 'loading' : 'nothing'
   return (
     <Expanding
       testID="notifications-end"
       gentle
       resize
-      open={list.failed || list.loadingMore}
+      open={says !== 'nothing' || (rows.length > 0 && !ends.end)}
     >
       <View style={styles.end}>
-        <StateCrossFade id={list.failed ? 'failed' : 'loading'}>
-          <PagedListEnd list={list} />
+        <StateCrossFade id={says}>
+          {says === 'nothing' ? (
+            <View style={styles.endAtRest} />
+          ) : (
+            <PagedListEnd list={list} />
+          )}
         </StateCrossFade>
       </View>
     </Expanding>
@@ -1291,6 +1299,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
   list: { marginBottom: -theme.rem(1) },
   /** What `list` takes back, so that the end stands clear of the tab bar. */
   end: { paddingBottom: theme.rem(1) },
+  /** As high as `PagedListEnd` with its spinner, which is 20 points. */
+  endAtRest: { height: 20 + 2 * theme.rem(theme.spaceMdRem) },
   title: {
     fontSize: theme.rem(1.5),
     color: theme.primaryTextColor,
