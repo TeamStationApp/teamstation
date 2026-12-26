@@ -449,6 +449,14 @@ export function useGridNumberEditor({
   const pending = useRef<Promise<boolean> | undefined>(undefined)
   const mounted = useRef(true)
   const refocus = useRef(false)
+  // The message as last said: React draws the host once more for a state set to
+  // what it already is, and with it every row of the grid.
+  const said = useRef('')
+  const say = (message: string): void => {
+    if (message === said.current) return
+    said.current = message
+    setError(message)
+  }
   const update = (next: Edit | undefined): void => {
     active.current = next
     setEdit(next)
@@ -487,7 +495,7 @@ export function useGridNumberEditor({
     }
   }, [openCell])
   const refuse = (message: string): false => {
-    setError(message)
+    say(message)
     setRefusals(n => n + 1)
     refocus.current = true
     return false
@@ -498,13 +506,13 @@ export function useGridNumberEditor({
     if (held == null) return true
     if (held.value !== '' && Number(held.value) === Number(held.before)) {
       update(undefined)
-      setError('')
+      say('')
       return true
     }
     const refused = numberRefusal(held.column, titleOf(held.column), held.value)
     if (refused != null) return refuse(refused)
     const task = (async (): Promise<boolean> => {
-      setError('')
+      say('')
       setSaving(true)
       try {
         const failure = await onSave(
@@ -538,7 +546,7 @@ export function useGridNumberEditor({
     if (pending.current != null) return
     refocus.current = false
     update(undefined)
-    setError('')
+    say('')
   }
   const activate = (cell: GridCell): void => {
     const value = valueOf(cell.divisionId, cell.column)
@@ -565,7 +573,7 @@ export function useGridNumberEditor({
     write: value => {
       if (pending.current != null || active.current == null) return false
       active.current = { ...active.current, value }
-      setError('')
+      say('')
       return true
     }
   }))
