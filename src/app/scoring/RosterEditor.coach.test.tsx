@@ -679,7 +679,8 @@ describe('the roster screen for a coach', function () {
     })
     const cards = [...grid.children] as HTMLElement[]
     expect(cards.length).greaterThan(1)
-    for (const card of cards) expect(card.style.width).equals('177px')
+    // Half the grid less half the gap: 177 of these 370.
+    for (const card of cards) expect(card.style.width).equals('calc(50% - 8px)')
     expect(grid.style.columnGap).equals('16px')
   })
 })

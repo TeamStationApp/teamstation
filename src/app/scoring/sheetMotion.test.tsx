@@ -140,27 +140,54 @@ describe('how a sheet of the scoring screen closes', function () {
   })
 
   it('takes the items of its lists away with it, none left fading over the page', async function () {
-    const sheet = (visible: boolean): React.ReactElement => (
-      <ScoringSheet visible={visible} title="Assign" onClose={() => undefined}>
-        <SheetListItem>
-          <Text testID="item">Kershaw</Text>
-        </SheetListItem>
-      </ScoringSheet>
+    const sheet = (open: boolean): React.ReactElement => (
+      <KeptWhileLeaving of={open ? 'Kershaw' : undefined}>
+        {(name, visible) => (
+          <ScoringSheet
+            visible={visible}
+            title="Assign"
+            onClose={() => undefined}
+          >
+            <SheetListItem>
+              <Text testID="item">{name}</Text>
+            </SheetListItem>
+          </ScoringSheet>
+        )}
+      </KeptWhileLeaving>
     )
     const items = (): number =>
       document.querySelectorAll('[data-testid="item"]').length
-    await draw(sheet(true))
-    await wait(DISMISS_MS)
-    expect(items()).equals(1)
-    await draw(sheet(false))
-    let left = 0
-    for (let waited = 0; waited < DISMISS_MS + 200; waited += 10) {
-      await wait(10)
-      if (document.querySelector('[aria-modal]') == null)
-        left = Math.max(left, items())
+    // jsdom lays nothing out, so it knows no `offsetParent`, where a browser
+    // draws the copy of an item that has an exit.
+    const page = window.HTMLElement.prototype
+    const unknown = Object.getOwnPropertyDescriptor(page, 'offsetParent')!
+    Object.defineProperty(page, 'offsetParent', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.parentElement
+      }
+    })
+    const reactAct = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    try {
+      await draw(sheet(true))
+      await wait(DISMISS_MS)
+      expect(items()).equals(1)
+      await draw(sheet(false))
+      // As a browser draws it: `act` would run the commit and the removal of
+      // the sheet's portal in one batch, where no copy is ever drawn.
+      reactAct.IS_REACT_ACT_ENVIRONMENT = false
+      let left = 0
+      for (let waited = 0; waited < DISMISS_MS + 200; waited += 10) {
+        await new Promise(resolve => setTimeout(resolve, 10))
+        if (!text().includes('Assign')) left = Math.max(left, items())
+      }
+      expect(text()).not.includes('Assign')
+      expect(left).equals(0)
+      expect(items()).equals(0)
+    } finally {
+      reactAct.IS_REACT_ACT_ENVIRONMENT = true
+      Object.defineProperty(page, 'offsetParent', unknown)
     }
-    expect(left).equals(0)
-    expect(items()).equals(0)
   })
 
   it('is kept on iOS until the sheet closed with it, over it, has gone first', async function () {

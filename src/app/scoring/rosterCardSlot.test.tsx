@@ -276,7 +276,7 @@ describe('roster card slot', function () {
     expect(await letGo(600)).lessThan(48)
     await settle(300)
     expect(slot.style.height).equals('48px')
-    expect(await letGo(210)).equals(48)
+    expect(await letGo(150)).equals(48)
   })
 
   it('keeps the view of a place cleared without a drag, so its content can cross-fade', async function () {

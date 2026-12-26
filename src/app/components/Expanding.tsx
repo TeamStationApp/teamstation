@@ -5,7 +5,7 @@ import React, {
   useRef,
   useState
 } from 'react'
-import { Platform, type StyleProp, type ViewStyle } from 'react-native'
+import { Platform } from 'react-native'
 import Animated, {
   Easing,
   measure,
@@ -102,7 +102,7 @@ export function Expanding({
    * no press and is hidden from assistive technology while it leaves.
    */
   inert?: boolean
-  style?: StyleProp<ViewStyle>
+  style?: React.ComponentProps<typeof Animated.View>['style']
   testID?: string
   children?: React.ReactNode
 }): React.ReactElement | null {
