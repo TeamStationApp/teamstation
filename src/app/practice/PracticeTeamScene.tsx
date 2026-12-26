@@ -24,6 +24,7 @@ import { Modal } from '../components/Modal'
 import { SEARCH_FIELD_HEIGHT, SearchField } from '../components/SearchField'
 import { StateCrossFade } from '../components/StateCrossFade'
 import { ENTER_MS } from '../components/stateMotion'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, sprintf } from '../locales/strings'
 import { useInsets } from '../platform/safeArea'
 import { affiliationLine } from '../screens/affiliationLine'
@@ -75,10 +76,11 @@ interface PracticeTeamSceneProps {
 export function PracticeTeamScene(
   props: PracticeTeamSceneProps
 ): React.ReactElement {
+  const reduced = useMotionPreference(true)
   return (
     <Modal
       visible={props.visible}
-      animationType="slide"
+      animationType={reduced ? 'fade' : 'slide'}
       presentationStyle="fullScreen"
       onRequestClose={props.onClose}
     >
