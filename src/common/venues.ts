@@ -101,6 +101,8 @@ export function placeWhere(place: PlaceName): string {
 
 /** The longest a size switch may take, in minutes. */
 export const MAX_SIZE_SWITCH_MINUTES = 240
+/** What the server says of any other size switch time, and the app before it. */
+export const SIZE_SWITCH_RANGE = `Choose a size switch time from 0 to ${MAX_SIZE_SWITCH_MINUTES} minutes`
 
 /** The most days the blackouts of a division, venue or field can cover. */
 export { MAX_BLACKOUT_DAYS }
@@ -196,9 +198,7 @@ export function asVenueChanges(raw: unknown): VenueChanges {
       minutes < 0 ||
       minutes > MAX_SIZE_SWITCH_MINUTES
     )
-      throw new TypeError(
-        `Choose a size switch time from 0 to ${MAX_SIZE_SWITCH_MINUTES} minutes`
-      )
+      throw new TypeError(SIZE_SWITCH_RANGE)
     changes.sizeSwitchMinutes = minutes
   }
   if (raw.defaultHours !== undefined && raw.defaultWindows !== undefined)
@@ -377,6 +377,10 @@ export const asVenueUse = asObject({
   fieldIds: asArray(asString)
 })
 export type VenueUse = ReturnType<typeof asVenueUse>
+
+/** What a league's use of a Google place answers: its venue, and the field used. */
+export const asPlaceUse = asObject({ venueId: asString, fieldId: asString })
+export type PlaceUse = ReturnType<typeof asPlaceUse>
 
 /** Leagues' uses of a venue, by the league's name. */
 export function byLeagueName(uses: readonly VenueUse[]): VenueUse[] {

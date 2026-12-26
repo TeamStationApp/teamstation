@@ -7,6 +7,7 @@ import { parseEmailList } from '../../common/emailList'
 import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
 import { userIdOfGumbo } from '../../common/userId'
 import {
+  animationsEnd,
   fill,
   find,
   mount,
@@ -15,6 +16,10 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import {
+  createModalPresence,
+  ModalPresenceProvider
+} from '../components/modalPresence'
 import { AddPeopleScreen } from './AddPeopleScreen'
 import { GroupLocationPage } from './GroupLocationPage'
 import { GroupPeoplePage } from './GroupPeoplePage'
@@ -435,6 +440,39 @@ describe('settings people flows', function () {
     await settle()
     expect(text()).not.includes('INVITATIONS WAITING')
     expect(calls).deep.equals([['request_fixture', 'resend'], 'invite_fixture'])
+  })
+  it('stays for the last invitation’s confirmation to leave, then draws nothing', async () => {
+    for (const withdrawn of [true, false]) {
+      const api = client()
+      let pending = true
+      api.managePage = async () => page(pending)
+      api.decideRelationship = async id => {
+        pending = false
+        return { id, status: 'pending' }
+      }
+      api.revokeInvite = async () => {
+        pending = false
+      }
+      await mount(
+        <ModalPresenceProvider presence={createModalPresence(60000)}>
+          <InvitationsWaiting client={api} scopeKind="league" scopeId="one" />
+        </ModalPresenceProvider>
+      )
+      await press('Withdraw invitation to parent@example.test')
+      if (withdrawn) await press('Confirm withdrawal')
+      else {
+        await press('Cancel')
+        // The list empties while the sheet is still on its way out.
+        await press('Resend invitation to parent@example.test')
+      }
+      await settle()
+      expect(find('Resend invitation to parent@example.test')).equals(undefined)
+      expect(find('Confirm withdrawal')).not.equals(undefined)
+      await animationsEnd()
+      expect(find('Confirm withdrawal')).equals(undefined)
+      expect(text()).equals('')
+      await unmount()
+    }
   })
   it('confirms player removal, retains errors, and cancel makes no write', async () => {
     const api = client()

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useMemo, useRef } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import Animated from 'react-native-reanimated'
 
@@ -41,6 +41,8 @@ export interface SectionHeaderProps {
    * the same size and weight with no tracking (`StepHeader`).
    */
   uppercase?: boolean
+  /** Its title and its count cross to new ones where they stand. */
+  crosses?: boolean
 }
 
 /** A small header pill, naming its section in its accessible label. */
@@ -70,7 +72,8 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
     awaitsActions = false,
     noteActions = [],
     titleLines = 1,
-    uppercase = true
+    uppercase = true,
+    crosses = false
   } = props
   const styles = getStyles(useTheme())
   // The pills on the header's first draw stand there at once, so a screen
@@ -127,24 +130,57 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
     )
   }
 
-  return (
-    // Once it has held pills, or while it awaits them, as tall as they are while it has none (a save
-    // under way), so the section below does not jump up and back.
-    <View
-      style={[styles.row, (awaitsActions || hadActions.current) && styles.held]}
-    >
+  // The same elements while they read the same, so an `InPlaceFade` has nothing
+  // new to draw as the header's host draws again.
+  const words = useMemo(
+    () => (
       <Text
-        style={[styles.title, !uppercase && styles.asWritten]}
+        style={[
+          styles.title,
+          !uppercase && styles.asWritten,
+          crosses && styles.ownWidth
+        ]}
         numberOfLines={titleLines}
       >
         {uppercase ? title.toUpperCase() : title}
       </Text>
+    ),
+    [title, titleLines, uppercase, crosses, styles]
+  )
+  const count = useMemo(
+    () =>
+      note != null && (
+        <View testID="settings-pill-count" style={styles.note}>
+          <Text style={styles.noteLabel}>{note}</Text>
+        </View>
+      ),
+    [note, styles]
+  )
+
+  return (
+    // Once it has held pills, or while it awaits them, as tall as they are
+    // while it has none (a save under way), so the section below does not jump
+    // up and back.
+    <View
+      style={[styles.row, (awaitsActions || hadActions.current) && styles.held]}
+    >
+      {crosses ? (
+        // As wide as the header leaves it, so an old title longer than the
+        // new one keeps its line as it fades out.
+        <InPlaceFade id={title} style={styles.words}>
+          {words}
+        </InPlaceFade>
+      ) : (
+        words
+      )}
       <View style={styles.right}>
         {noteActions.map(pill('note'))}
-        {note != null && (
-          <View testID="settings-pill-count" style={styles.note}>
-            <Text style={styles.noteLabel}>{note}</Text>
-          </View>
+        {crosses && note != null ? (
+          <InPlaceFade id={note} anchor="end">
+            {count}
+          </InPlaceFade>
+        ) : (
+          count
         )}
         {actionLabel != null && onAction != null && (
           <Pressable
@@ -196,6 +232,9 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.secondaryTextColor
   },
   asWritten: { letterSpacing: 0 },
+  words: { flex: 1 },
+  // So a count that grows beside it moves no edge of it.
+  ownWidth: { alignSelf: 'flex-start' as const },
   held: { minHeight: 48 },
   right: {
     flexDirection: 'row',

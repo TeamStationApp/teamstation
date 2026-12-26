@@ -19,7 +19,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
-import { lineOf } from '../../test/sectionHeadersDom'
+import { headerRowOf, lineOf } from '../../test/sectionHeadersDom'
 import {
   addDateWindow,
   chooseDateRange,
@@ -1330,12 +1330,6 @@ const steps = (): string[] =>
     .map(node => node.textContent ?? '')
     .filter(words => /^Step \d+: /.test(words))
 
-/** The header row titled `title`. */
-const headerRow = (title: string): HTMLElement =>
-  [...document.querySelectorAll<HTMLElement>('[dir="auto"]')].find(
-    node => node.textContent === title
-  )!.parentElement!
-
 /** Step 6's row's accessible name: its title, then its subtitle if it has one. */
 const practicesRow = (): string | null | undefined =>
   find('Schedule practices')?.getAttribute('aria-label')
@@ -1454,11 +1448,11 @@ describe('a division’s steps', () => {
     expect(adds[0].textContent).equals('Add Field')
     // The pill sits directly under the header, with no empty card between
     // it and the next step.
-    const header = headerRow('Step 4: Select fields to use')
+    const header = headerRowOf('Step 4: Select fields to use')
     expect(header.querySelector('[role="button"]')).equals(null)
     expect(header.nextElementSibling!.contains(adds[0])).equals(true)
     expect(header.nextElementSibling!.nextElementSibling).equals(
-      headerRow('Step 5: Select exhibition teams')
+      headerRowOf('Step 5: Select exhibition teams')
     )
     await unmount()
     await show(practicesClient(0, [...FIELDS, PRACTICE_AREA]).client)
@@ -1468,7 +1462,7 @@ describe('a division’s steps', () => {
     expect(action).length(1)
     expect(action[0].textContent).equals('Add field')
     expect(
-      headerRow('Step 4: Select fields to use').contains(action[0])
+      headerRowOf('Step 4: Select fields to use').contains(action[0])
     ).equals(true)
     expect(text()).not.includes('Add Field')
   })

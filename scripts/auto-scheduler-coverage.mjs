@@ -206,6 +206,8 @@ const tsSuites = [
   // division's date range once had.
   'src/app/theme/tokens.test.ts',
   'src/app/navigation/routes.test.ts',
+  // A venue registered from its place's own screen is still that screen.
+  'src/app/navigation/stackScene.test.ts',
   // Practice Scheduling 4: who owns a venue, and a division's practice saves
   // waited for before their count is read back.
   'src/server/venues/ownership.unit.test.ts',
@@ -239,6 +241,18 @@ const appSuites = [
   'src/app/screens/FieldManagerScreen.test.tsx',
   'src/app/screens/VenueScreen.test.tsx',
   'src/app/screens/FieldScreen.test.tsx',
+  // The setting rows those screens hold, and the umpire screen's beside them.
+  'src/app/components/settings/settingRows.test.tsx',
+  'src/app/umpires/notificationsScreen.test.tsx',
+  // Their buttons, eased as a write holds them.
+  'src/app/components/EasedHolds.test.tsx',
+  // The confirmation those screens ask.
+  'src/app/components/relationshipLists.test.tsx',
+  'src/app/scoring/plan/PlanTab.test.tsx',
+  // Those whose rows go with the write they ask for, and the setting all read.
+  'src/app/screens/DivisionParticipations.test.tsx',
+  'src/app/screens/relationshipAccess.test.tsx',
+  'src/app/components/useMotionPreference.test.tsx',
   'src/app/components/PinMap.test.tsx',
   'src/app/components/MapFrame.test.tsx',
   // Practice Scheduling 4: an event's map draws nothing when Google's cannot.
@@ -313,6 +327,7 @@ const appSuites = [
   'src/app/screens/LeagueTimeWindowsList.test.tsx',
   'src/app/screens/LeagueFieldTimesScreen.test.tsx',
   // Their sections' motion, and the shell's toast.
+  'src/app/components/ChoiceSheet.test.tsx',
   'src/app/components/Reveal.test.tsx',
   'src/app/components/SuccessToast.test.tsx'
 ]
@@ -488,7 +503,10 @@ if (!reuseUnitRuns) {
           'react-native-web/dist/modules/AssetRegistry'
       },
       stdin: {
-        contents: `import './${suite}'`,
+        // In a suite of its own, as build-scoring-tests.mjs loads it: a hook the
+        // file declares outside its describe blocks then runs before the shared
+        // clean-up empties the page, so it can still unmount what it drew.
+        contents: `import { describe } from 'mocha'\ndescribe('', () => {\n  require('./${suite}')\n})`,
         resolveDir: process.cwd(),
         sourcefile: `auto-scheduler-test-${index}.ts`
       },

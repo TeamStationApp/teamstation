@@ -4,25 +4,17 @@ import React, { act } from 'react'
 import { Text } from 'react-native'
 
 import { click, mountAssessment } from '../../test/assessmentUiHarness'
+import { propsAbove } from '../../test/fiberProps'
 import { mount, preferMotion, settle, unmount } from '../../test/gameFormDom'
 import { endModalAnimations } from '../../test/heldSheets'
 import { HeldSheet } from '../scoring/useHeldSheet'
+import { type AppModalProps, Modal } from './Modal'
 import { createModalPresence, ModalPresenceProvider } from './modalPresence'
 import { EXIT_MS } from './stateMotion'
 import { type ConfirmedAction, useConfirmedAction } from './useConfirmedAction'
 
 let close: (() => Promise<void>) | undefined
 const page = (): string => document.body.textContent ?? ''
-
-/** The props React gave the nearest component above `node` with `name`. */
-function propOf<T>(node: Element, name: string): T {
-  const at = Object.keys(node).find(k => k.startsWith('__reactFiber'))!
-  let fiber = (node as unknown as Record<string, any>)[at]
-  while (fiber != null && fiber.memoizedProps?.[name] === undefined)
-    fiber = fiber.return
-  if (fiber == null) throw Error('Missing ' + name)
-  return fiber.memoizedProps[name] as T
-}
 
 const leaf = (text: string): Element =>
   [...document.querySelectorAll('*')].find(
@@ -81,20 +73,33 @@ describe('a confirmed action', function () {
   })
 
   for (const keepDrawn of [undefined, false, true])
-    it(`shows a refusal and closes after a write${keepDrawn === true ? ', kept drawn while it slides away' : ', drawn while open'}`, async function () {
+    it(`shows a refusal and closes after a write${keepDrawn === true ? ', sliding by itself' : ', slid by its modal'}`, async function () {
+      // The modal's own slide ends as the browser says, the sheet's in its time.
+      const gone = async (): Promise<void> => {
+        if (keepDrawn === true) await leave()
+        else
+          await act(async () => {
+            endModalAnimations()
+          })
+      }
       let attempt = 0
       close = await mountAssessment(
-        <Confirming
-          keepDrawn={keepDrawn}
-          run={async () => {
-            attempt++
-            if (attempt === 1) throw Error('The draft changed.')
-          }}
-        />
+        <ModalPresenceProvider presence={createModalPresence(1000)}>
+          <Confirming
+            keepDrawn={keepDrawn}
+            run={async () => {
+              attempt++
+              if (attempt === 1) throw Error('The draft changed.')
+            }}
+          />
+        </ModalPresenceProvider>
       )
       await click('Ask')
       expect(page()).contains('Remove Owls?')
-      const modal = propOf<string>(leaf('Remove Owls?'), 'animationType')
+      // Reduce Motion is asked for as the first sheet mounts.
+      await settle(0)
+      const modal = propsAbove<AppModalProps>(leaf('Remove Owls?'), Modal)[0]
+        .animationType
       // Left out, the modal slides the sheet itself, as it always did.
       expect(modal).eq(keepDrawn === true ? 'none' : 'slide')
       await click('Remove')
@@ -106,7 +111,7 @@ describe('a confirmed action', function () {
       ).eq(keepDrawn === true)
       await click('Remove')
       await leave()
-      if (keepDrawn === true) await leave()
+      await gone()
       expect(page()).not.contains('Remove Owls?')
       // A tap outside closes it as well.
       await click('Ask')
@@ -114,11 +119,9 @@ describe('a confirmed action', function () {
       await click('Cancel confirmation')
       const backdrop = (): Element | null =>
         document.querySelector('[aria-label="Cancel confirmation"]')
-      if (keepDrawn === true) {
-        // Still drawn while it slides down, over a backdrop that fades.
-        expect(backdrop()).not.eq(null)
-        await leave()
-      }
+      // Still drawn while it slides down, over a backdrop that fades.
+      expect(backdrop()).not.eq(null)
+      await gone()
       expect(backdrop()).eq(null)
       expect(page()).not.contains('Remove Owls?')
     })
@@ -128,7 +131,7 @@ let open: (run: () => void | Promise<void>) => void
 const owner = {}
 
 function Screen(): React.ReactElement {
-  const confirming = useConfirmedAction(owner, 'plan')
+  const confirming = useConfirmedAction(owner, 'plan', { held: true })
   open = run => {
     confirming.open({
       title: 'Clear the plan?',
