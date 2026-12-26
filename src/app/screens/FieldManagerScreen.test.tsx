@@ -22,7 +22,7 @@ import { NameLine } from '../components/NameLine'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { openSchedulerRun, schedulerRun } from '../scheduling/schedulerRun'
 import { tsBallpark } from '../theme/tsBallpark'
-import { FieldManagerScreen, getStyles } from './FieldManagerScreen'
+import { FieldManagerScreen, getStyles, VenueCard } from './FieldManagerScreen'
 
 const OWN: VenueSummary = {
   id: 'ven_demo',
@@ -277,6 +277,23 @@ describe('one league’s Field Manager', () => {
     ])
       expect(revealed(gone), gone).equals(undefined)
     expect(revealed('East Park')).equals(true)
+  })
+
+  it('draws none of the venues found for another letter typed', async () => {
+    const { client } = fake()
+    const opened: string[] = []
+    await show(client, opened)
+    await fill('Search venues', 'Pa')
+    await settle(400)
+    const cards = propsOf(VenueCard)
+    expect(cards.length).greaterThan(1)
+    await fill('Search venues', 'Par')
+    expect(propsOf(VenueCard)).deep.equals(cards)
+    expect(propsOf(VenueCard).every((card, i) => card === cards[i])).equals(
+      true
+    )
+    await press('Open East Park')
+    expect(opened).length(1)
   })
 
   it('fades the league’s name in where its line stood empty, and over its venues', async () => {

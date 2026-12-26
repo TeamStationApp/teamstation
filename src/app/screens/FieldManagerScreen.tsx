@@ -161,13 +161,19 @@ export function FieldManagerScreen({
       : group === 'claimed' && !searching && position != null
         ? 'Claimed venues nearby'
         : GROUP_TITLES[group]
-  const open = (item: VenueSummary): void => {
-    // Whatever is changed there, the run reads that league's fields again.
-    if (leagueId != null && runLeagueId != null)
-      markLeagueChanged(client, leagueId)
-    if (item.id == null) onOpenPlace(item.placeId)
-    else onOpenVenue(item.id)
-  }
+  // The same one from letter to letter, so typing draws no venue again.
+  const openers = useRef({ onOpenPlace, onOpenVenue })
+  openers.current = { onOpenPlace, onOpenVenue }
+  const open = useCallback(
+    (item: VenueSummary): void => {
+      // Whatever is changed there, the run reads that league's fields again.
+      if (leagueId != null && runLeagueId != null)
+        markLeagueChanged(client, leagueId)
+      if (item.id == null) openers.current.onOpenPlace(item.placeId)
+      else openers.current.onOpenVenue(item.id)
+    },
+    [client, leagueId, runLeagueId]
+  )
   const none =
     answer?.query === ''
       ? 'No claimed venues yet. Search for a park, school or address to claim one.'
@@ -257,9 +263,10 @@ export function FieldManagerScreen({
 
 /**
  * A titled group of venues. Each grows in and shrinks out by itself, and the
- * title with the first and the last of them.
+ * title with the first and the last of them. Memoized: a letter typed in the
+ * search draws none of them.
  */
-function VenueGroup({
+const VenueGroup = React.memo(function VenueGroup({
   title,
   rows,
   onOpen
@@ -304,7 +311,7 @@ function VenueGroup({
       ))}
     </>
   )
-}
+})
 
 /** One venue in a list: its name and address, and who owns it. */
 export function VenueCard({
