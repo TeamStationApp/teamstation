@@ -1004,7 +1004,7 @@ async function easeTrial(ctx: HarnessContext): Promise<void> {
   const s = scorerOn(m, ctx.surface, origin, ctx.artifact)
   const run = randomUUID()
   const fresh = freshReading(probeControl(control), run)
-  const list = (process.env.EASE_LIST ?? 'today,fix,40,70,100').split(',')
+  const list = (process.env.EASE_LIST ?? 'fix,-10,0,10,20').split(',')
   const reps = Number(process.env.EASE_REPS ?? 3)
   const log: unknown[] = []
   const body = async (): Promise<void> => {
@@ -1012,7 +1012,7 @@ async function easeTrial(ctx: HarnessContext): Promise<void> {
     await signInOnPhone(m, world.accounts.scorekeeper, origin, true)
     await m.launchApp({ appId: SAFARI, stopApp: true })
     await m.openLink({
-      link: `${origin}/viewportProbe/scoring.html?run=${run}&game=${world.ids.game}&ease=${list.join(',')}`,
+      link: `${origin}/viewportProbe/scoring.html?run=${run}&game=${world.ids.game}&ease=${list.join(',')}&w=${process.env.EASE_W ?? 0.0195}`,
       browser: true
     })
     await s.shown('^Open scoring menu$', 60000)

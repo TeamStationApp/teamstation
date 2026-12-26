@@ -16,8 +16,8 @@
     '[data-testid="scoring-viewport"]{box-shadow:0 calc(-130px - var(' +
     NAME +
     ', 0px)) 0 0 rgb(79,121,56) !important}'
-  const W = 0.0195
-  const left = ms => (1 + W * ms) * Math.exp(-W * ms)
+  const W = Number(new URLSearchParams(location.search).get('w') ?? 0.0195)
+  const left = ms => (ms <= 0 ? 1 : (1 + W * ms) * Math.exp(-W * ms))
   let turn = -1
   let mode = list[0]
   let last = 0
@@ -31,6 +31,19 @@
           : band
   }
   use(mode)
+  // A bar in the film: 1 px per 4 ms since the last step, in frames as drawn.
+  const bar = document.createElement('div')
+  bar.style.cssText =
+    'position:absolute;top:0;left:0;height:8px;width:0;background:#f0f;z-index:99;pointer-events:none'
+  let stepAt = 0
+  const tick = now => {
+    const ms = now - stepAt
+    bar.style.width = (stepAt > 0 && ms < 600 ? 4 + Math.max(0, ms) / 4 : 0) + 'px'
+    const scorer = document.querySelector('[data-testid="scoring-viewport"]')
+    if (scorer && bar.parentElement !== scorer) scorer.append(bar)
+    requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
   const carry = (from, curve, ms) => {
     const scorer = document.querySelector('[data-testid="scoring-viewport"]')
     const frames = Array.from({ length: 31 }, (_, i) => ({
@@ -48,8 +61,9 @@
       use(list[turn % list.length])
     }
     last = now
+    if (Math.abs(step) >= 40) stepAt = performance.now()
     const lag = Number(mode)
-    if (!(lag >= 0) || mode === '') return
+    if (!Number.isFinite(lag)) return
     // The small step is not Safari's slide: it only has to be eased.
     if (Math.abs(step) < 40) carry(-step, left, 420)
     else carry(-step, t => left(t + lag), 420)
