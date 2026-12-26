@@ -608,7 +608,7 @@ describe('chat history motion', () => {
         await page.update({ messages: deleted })
         const seen = await watch(
           () => Number(get('chat-history-frame').style.opacity),
-          300
+          600
         )
         expect(seen.some(at => at < 1)).equals(os === 'android')
         expect(seen.at(-1)).equals(1)

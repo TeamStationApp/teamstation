@@ -8,6 +8,7 @@ import React, {
   useSyncExternalStore
 } from 'react'
 import {
+  AppState,
   Keyboard,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -1598,6 +1599,23 @@ export function ConversationScreen(
     setAtLiveEdge(next)
   }, [])
   useLayoutEffect(syncLiveEdge)
+  const readsAtEndNow = useRef<() => boolean>(() => false)
+  // Android's list answers each step of its end inset by a scroll a frame
+  // later, and loses those that come while another app, such as the photo
+  // picker, is over this one. So a follower whom the steps have left short is
+  // taken the rest of the way once they are over.
+  const landFollower = useRef<() => void>(() => {})
+  landFollower.current = () => {
+    if (
+      Platform.OS !== 'android' ||
+      !paneActive.current ||
+      menuReading.current != null ||
+      readerEase.current != null ||
+      room.current != null
+    )
+      return
+    followGrowth.current(true)
+  }
   /**
    * A step of the end's growth, for a reader who follows. A menu, a jump, a
    * restoration or an older page landing keeps its own hold instead; growth
@@ -1617,9 +1635,26 @@ export function ConversationScreen(
     clearTimeout(growing.current)
     growing.current = setTimeout(() => {
       growing.current = undefined
-      if (mounted.current) syncLiveEdge()
+      if (!mounted.current) return
+      landFollower.current()
+      syncLiveEdge()
     }, GROWTH_QUIET_MS)
   }, [syncLiveEdge])
+  useEffect(() => {
+    if (Platform.OS !== 'android') return
+    let followed = false
+    const listening = AppState.addEventListener('change', state => {
+      if (state !== 'active') {
+        followed ||= readsAtEndNow.current()
+        return
+      }
+      if (followed) holdGrowth()
+      followed = false
+    })
+    return () => {
+      listening.remove()
+    }
+  }, [holdGrowth])
   const acknowledgeInitialFollow = (): boolean => {
     if (!initialFollow.current || !widthLayoutReady()) return false
     const current = latestView.current
@@ -2873,6 +2908,7 @@ export function ConversationScreen(
     (growing.current != null ||
       scrolled.current.followNewest ||
       atBottom.current)
+  readsAtEndNow.current = readsAtEnd
   /**
    * The row a band newly covers, and how far it must ease to clear it: the
    * first one read under the overlays as they were, each `lower` points below

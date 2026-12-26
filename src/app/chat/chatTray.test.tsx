@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 import React, { act } from 'react'
+import { AppState } from 'react-native'
 
 import { MAX_ATTACHMENTS } from '../../common/chatContent'
 import { lstrings, sprintf } from '../locales/strings'
@@ -21,6 +22,8 @@ import {
   render,
   reveal,
   step,
+  unmount,
+  VIEWPORT,
   watch
 } from './chatMotion.test.helpers'
 import { Composer, type ComposerPicker, type ComposerProps } from './Composer'
@@ -550,6 +553,45 @@ describe('the preparations of a draft', () => {
 
 describe('a conversation’s tray', () => {
   motionPage()
+
+  it('takes Android’s follower the rest of the way once the photo picker has gone', async () => {
+    const heard: Array<(state: string) => void> = []
+    put(AppState, 'addEventListener', {
+      value: (_type: string, listener: (state: string) => void) => {
+        heard.push(listener)
+        return { remove: () => heard.splice(heard.indexOf(listener), 1) }
+      }
+    })
+    platform('android')
+    const chat = conversation({ messages: posts(40) })
+    await open(chat)
+    const app = async (state: string): Promise<void> => {
+      await act(async () => {
+        for (const listener of [...heard]) listener(state)
+      })
+    }
+    const short = (): number =>
+      chat.history().scrollHeight - VIEWPORT - chat.history().scrollTop
+    chat.history().scrollTop = chat.history().scrollHeight
+    await step(50)
+    expect(short()).equals(0)
+    // The tray grew at the end behind the picker, and the list missed it.
+    await app('background')
+    chat.extent.more = 170
+    expect(short()).equals(170)
+    await app('active')
+    await watch(() => undefined, 600)
+    expect(short()).closeTo(0, 1)
+    // A reader further up is left there.
+    await chat.scrollTo(900)
+    await app('background')
+    chat.extent.more = 340
+    await app('active')
+    await watch(() => undefined, 600)
+    expect(chat.history().scrollTop).equals(900)
+    await unmount()
+    expect(heard).deep.equals([])
+  })
 
   it('keeps a failed file while a message fails to send, and lets it go with a sent one', async () => {
     const chat = conversation({ messages: posts(3) })
