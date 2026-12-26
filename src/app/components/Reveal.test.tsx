@@ -828,16 +828,28 @@ describe('Reveal, on the phones', () => {
       for (let time = 0; time < 2; time++) {
         first = undefined
         await render(view(true))
-        expect(first).deep.equals(['0px', 0])
+        // One that leaves room around its children takes that much for its
+        // margins to take back, so that what is under it does not move.
+        const none = resizes ? 16 : 0
+        expect(first).deep.equals([`${none}px`, 0])
+        const { marginTop, marginBottom } = getComputedStyle(outer()!)
+        expect(none + parseFloat(marginTop) + parseFloat(marginBottom)).equals(
+          0
+        )
         await frames(60)
-        expect(parseFloat(heightOf())).greaterThan(0)
+        expect(parseFloat(heightOf())).greaterThan(none)
         expect(parseFloat(heightOf())).lessThan(100)
         await frames(600)
         expect(heightOf()).equals(resizes ? '100px' : 'auto')
         expect(opacityOf()).equals(1)
         await render(view(false))
-        await frames(600)
+        let least = 100
+        for (let frame = 0; outer() != null && frame < 60; frame++) {
+          await frames(FRAME_MS)
+          if (outer() != null) least = Math.min(least, parseFloat(heightOf()))
+        }
         expect(outer()).equals(null)
+        expect(least).within(none, none + 10)
       }
     })
 
