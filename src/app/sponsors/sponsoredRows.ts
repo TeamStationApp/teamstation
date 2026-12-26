@@ -94,3 +94,7 @@ export function withSponsoredRows<T>(
   spliced.push(...(before.get(items.length) ?? []))
   return spliced
 }
+
+/** Which sponsored rows a list shows, for the fade that brings them in. */
+export const sponsoredRowsKey = (rows: readonly SponsoredRow[]): string =>
+  rows.map(row => row.id).join(' ')

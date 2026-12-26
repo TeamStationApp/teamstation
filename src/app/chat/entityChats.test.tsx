@@ -11,6 +11,7 @@ import {
 import { newIdentityId } from '../../common/chatCrypto/messageIds'
 import { userIdOfGumbo } from '../../common/userId'
 import { TestChatAge } from '../../test/chatAgeTesting'
+import { motionSettled } from '../../test/motionTesting'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { useChatAge } from './AgeGate'
 import { ChatLinks } from './ChatLinks'
@@ -193,6 +194,8 @@ describe('entity chat scoped rows', () => {
         </ThemeProvider>
       )
     })
+    // The list fades out as the sentence for none fades in.
+    await motionSettled()
     expect(document.querySelector('[data-testid="entity-chat-list"]')).equals(
       null
     )
