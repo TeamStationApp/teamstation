@@ -10,6 +10,7 @@ import {
 import {
   type ChangeOptions,
   clearOfTheBand,
+  comesBack,
   type EasedBy,
   historyFlags,
   isOfflineBar,
@@ -18,6 +19,7 @@ import {
   type Profile,
   type Recording,
   rowJumps,
+  rowsThatTurn,
   shiftOf,
   verdictOf
 } from './motionAudit'
@@ -314,7 +316,28 @@ describe('the motion audit of a web page', () => {
     expect(found(true)).to.deep.equal([])
   })
 
-  it('finds rows that sink with the band and climb back, but for a line in three frames', () => {
+  it('takes what turns back in the composer band for no part of the row behind it', () => {
+    const words = (y: number): number => {
+      const all = trace({
+        ...page,
+        ...rows(() => 0, 10),
+        words: i => [
+          20,
+          y,
+          200 - 15 * eased(i - 5) + 60 * eased(i - 15),
+          12,
+          1,
+          1
+        ]
+      })
+      return historyFlags(analyzeMotion(all, { easing: appEase }), {}, all)
+        .length
+    }
+    expect(words(424), 'in a row').to.equal(1)
+    expect(words(738), 'in the band, over a row').to.equal(0)
+  })
+
+  it('finds rows that sink with the band and climb back, by a line too', () => {
     const sinks = (px: number, turns: number): string[] => {
       const by = (i: number): number =>
         i < 3
@@ -345,7 +368,7 @@ describe('the motion audit of a web page', () => {
       'backwards chat-message-row-0',
       'backwards chat-message-row-1'
     ])
-    expect(sinks(20, 5)).to.deep.equal([])
+    expect(sinks(20, 5)).to.have.length(2)
     expect(sinks(20, 12)).to.have.length(2)
   })
 
@@ -672,6 +695,95 @@ describe('the motion audit of a phone’s recording', () => {
     expect(far({ further: -160 }, -42, -25, -3)).to.deep.equal([])
     expect(far(undefined, -60, -10, -3)).to.have.length(1)
     expect(far({ further: 234 }, 0, { further: -226 })).to.deep.equal([])
+  })
+
+  it('finds rows that go further than their place and come back', () => {
+    // An Android phone's send with a reply, as it was: up 100, back 35.
+    expect(comesBack([0, -100, 0, 12, 9, 7, 4, 3])).to.equal(35)
+    // An iPhone's, with photos: down with the composer, then up.
+    expect(comesBack([42, 0, -60, -90, -20])).to.equal(42)
+    // One way, or a frame's rounding; what cannot be told adds nothing.
+    expect(comesBack([-60, -20, undefined, -9, 0, -3])).to.equal(0)
+    expect(comesBack([-60, 1, -20, 1, -9])).to.equal(1)
+  })
+
+  it('fails a send whose rows ease too far and back, which only looks smooth', () => {
+    // Every frame of it is less than the app's curve allows, both ways.
+    const way = [-20, -20, -20, -15, -10, 9, 9, 7, 5, 3, 1]
+    let at = 0
+    const profiles = [...between([]), ...way, ...between([])].map(by => {
+      at += by
+      return strip(at)
+    })
+    const all = recording({
+      times: dense(profiles.length),
+      means: profiles.map((_, i) => (i >= 40 && i < 51 ? 1 : 0)),
+      tiles: profiles.map((_, i) => (i >= 40 && i < 51 ? 3 : 0)),
+      spread: profiles.map(() => 0),
+      lifted: profiles.map(() => false),
+      profiles,
+      // Three lines of the screen in one of a profile's, and one a point.
+      height: 850
+    })
+    const judged = (oneWay: boolean): ReturnType<typeof judgeChange> =>
+      judgeChange(all, {
+        start: 0.5,
+        end: 1.2,
+        strip: { top: 0, bottom: 1 },
+        oneWay
+      })
+    expect(judged(false).verdict, 'any other change').to.equal('moves')
+    expect(judged(true).verdict).to.equal('snaps')
+    expect(judged(true).detail.at(-1)).to.match(/^the rows went \d+ points too/)
+  })
+
+  it('follows the rows by the upper part of their strip as a message fades in below them', () => {
+    const lines = 160
+    const way = [-20, -20, -20, -15, -10, 9, 9, 7, 5, 3, 1]
+    let at = 0
+    const profiles = [...between([]), ...way, ...between([])].map((by, i) => {
+      at += by
+      const own = strip(at)
+      // Other words, a little stronger in each frame, over its lower part.
+      const shows = Math.min(1, Math.max(0, (i - 39) / 11))
+      for (let k = Math.round(lines * 0.7) * 4; k < own.length; k++)
+        own[k] = own[k] * (1 - shows) + ((k * 37) % 255) * shows
+      return own
+    })
+    const moves = profiles.map((_, i) => i >= 40 && i < 51)
+    const all = recording({
+      times: dense(profiles.length),
+      means: moves.map(is => (is ? 1 : 0)),
+      tiles: moves.map(is => (is ? 3 : 0)),
+      spread: moves.map(() => 0),
+      lifted: moves.map(() => false),
+      profiles,
+      height: 850
+    })
+    const judged = judgeChange(all, {
+      start: 0.5,
+      end: 1.2,
+      strip: { top: 0, bottom: 1 },
+      oneWay: true
+    })
+    expect(judged.detail.at(-1)).to.match(/^the rows went \d+ points too/)
+  })
+
+  it('fails a page’s send whose rows go down with the band and up again, or too far', () => {
+    const rows = (y: (frame: number) => number): string[] =>
+      rowsThatTurn(
+        trace(
+          { row: i => [0, y(i), 390, 60, 1, 1] },
+          { row: { label: 'chat-message-row-msg_1' } }
+        )
+      )
+    expect(rows(i => 500 - 120 * eased(i - 5))).to.deep.equal([])
+    expect(
+      rows(i => 500 + 12 * eased(i - 5) - 120 * eased(i - 8))
+    ).to.have.length(1)
+    expect(
+      rows(i => 500 - 155 * eased(i - 5) + 35 * eased(i - 9))
+    ).to.have.length(1)
   })
 
   const recording = (over: Partial<Recording>): Recording => {

@@ -105,6 +105,11 @@ export interface ChangeOptions {
    */
   turns?: RegExp
   /**
+   * The rows make room for a message at the end: they go one way, and never
+   * further than their place and back (`comesBack`), whatever eases them.
+   */
+  oneWay?: boolean
+  /**
    * The history is scrolled in it, which a browser does in one frame, taking
    * the rows it leaves off the page: the rig's own scrolls, as they were made;
    * a `jump`, from the tap that asks for it until its message lights up; or
@@ -352,10 +357,6 @@ export function carriesItsRows(
   return ways.every(one => Math.abs(one - ways[0]) <= 2)
 }
 
-/** How far, and for how many frames, a row may go down with the band. */
-const TURN_PX = 24
-const TURN_FRAMES = 3
-
 /** Less of a thing than this, by its opacity and how much of it shows, is not seen to jump. */
 const HARDLY = 0.1
 
@@ -371,7 +372,8 @@ const ROW = /^chat-(message(?!-history)|bubble|avatar|arriving-row|highlight-)/
 
 /**
  * Whether all a flag names is the history's: its rows, and what stands within
- * one. What the message's menu or the pointer brings over a row is not.
+ * one. What the message's menu or the pointer brings over a row is not, nor
+ * what stands wholly in the composer band, whose rows behind it nobody sees.
  */
 export function inTheHistory(
   flag: MotionFlag,
@@ -381,8 +383,19 @@ export function inTheHistory(
     .filter(id => samples.tracks[id].label.startsWith('chat-message-row'))
     .map(id => boxesOf(id, samples))
   const [from, to] = [flag.frames[0], flag.frames.at(-1)!]
+  const bands = tracksOf('chat-composer-band', samples).map(id =>
+    boxesOf(id, samples)
+  )
   return eachOf(flag, id => {
     if (ROW.test(samples.tracks[id].label)) return true
+    const box = boxesOf(id, samples)
+    const inBand = bands.some(band =>
+      [from, to].every(at => {
+        const [is, around] = [box[at], band[at]]
+        return is != null && around != null && isWithin(is, around)
+      })
+    )
+    if (inBand) return false
     if (IN_THE_BAND.test(samples.tracks[id].label)) return false
     if (OVER_THE_ROWS.test(samples.tracks[id].label)) return false
     const own = boxesOf(id, samples)
@@ -395,51 +408,6 @@ export function inTheHistory(
       })
     })
   })
-}
-
-/**
- * Whether rows only went with the composer band before they turned: a sent
- * draft's own room closes a frame before its message begins to grow, each
- * eased, and the end the rows stand on is the band's edge.
- */
-export function wentWithTheBand(
-  flag: MotionFlag,
-  samples: MotionSamples
-): boolean {
-  if (flag.kind !== 'backwards' || !inTheHistory(flag, samples)) return false
-  const turn = flag.frames.at(-1)!
-  const goes = Object.keys(samples.tracks)
-    .filter(id => samples.tracks[id].label === 'chat-composer-band')
-    .map(id => boxesOf(id, samples).map(box => box?.[1]))
-    .map(tops => tops.findIndex((top, i) => i > 0 && top !== tops[i - 1]))
-    .find(first => first > 0)
-  if (goes == null) return false
-  // Down with the band for a frame or two, a line at most, and then up.
-  const soon = eachOf(flag, id => {
-    const tops = boxesOf(id, samples).map(box => box?.[1])
-    const [from] = tops.filter(top => top != null)
-    const down = tops.map(top => (top == null ? 0 : top - from))
-    const furthest = Math.max(...down)
-    return furthest <= TURN_PX && down.indexOf(furthest) - goes <= TURN_FRAMES
-  })
-  if (!soon) return false
-  const moved = (label: RegExp): number[] =>
-    Object.keys(samples.tracks)
-      .filter(id => label.test(samples.tracks[id].label))
-      .flatMap(id => {
-        const boxes = boxesOf(id, samples)
-        const [before, after] = [boxes[0], boxes[turn]]
-        return before == null || after == null ? [] : [after[1] - before[1]]
-      })
-  const [band] = moved(/^chat-composer-band$/)
-  const rows = moved(/^chat-message-row/)
-  return (
-    band != null &&
-    band > 0 &&
-    rows.length > 0 &&
-    // The message can have begun to grow under them by then.
-    rows.every(by => by <= band + 2 && Math.abs(by - rows[0]) <= 1)
-  )
 }
 
 /** Whether what a flag says went was wholly behind the app's glass header. */
@@ -1041,7 +1009,6 @@ export function ownFlags(
     if (easedBy !== 1)
       return !(
         outOfSight(flag, samples) ||
-        wentWithTheBand(flag, samples) ||
         oneNameTwoThings(flag, samples) ||
         (options.menu === true && emptiesItsMenu(flag, samples)) ||
         (options.scrolls === 'jump' && stillJumping(flag, samples)) ||
@@ -1382,6 +1349,56 @@ export function rowJumps(
   return { jumps, skipped }
 }
 
+/** What rows that go one way may come back by, in points: a frame's rounding. */
+const BACK = 2
+
+/**
+ * How far rows went one way and then the other, given how far they went in each
+ * frame: the lesser of the two, 0 for rows that only ever go one way. A frame
+ * in which nobody can say how far they went counts for nothing, so what turned
+ * in a pause of the recording, or behind a message as tall as the strip that is
+ * read, is not found.
+ */
+export function comesBack(steps: Array<number | undefined>): number {
+  let [at, lowest, highest, up, down] = [0, 0, 0, 0, 0]
+  for (const by of steps) {
+    at += by ?? 0
+    lowest = Math.min(lowest, at)
+    highest = Math.max(highest, at)
+    down = Math.max(down, at - lowest)
+    up = Math.max(up, highest - at)
+  }
+  return Math.min(up, down)
+}
+
+const wentTooFar = (by: number): string =>
+  `the rows went ${by.toFixed(0)} points too far and came back`
+
+/** The rows of a page that turned back, one line for the one that did most. */
+export function rowsThatTurn(samples: MotionSamples): string[] {
+  const { height } = samples.viewport
+  const most = Math.max(
+    0,
+    ...Object.keys(samples.tracks)
+      .filter(id => samples.tracks[id].label.startsWith('chat-message-row'))
+      .map(id => {
+        const boxes = boxesOf(id, samples)
+        return comesBack(
+          boxes.map((box, i) => {
+            const before = boxes[i - 1]
+            const seen = [before, box].some(
+              one => one != null && one[1] < height && one[1] + one[3] > 0
+            )
+            return before == null || box == null || !seen
+              ? undefined
+              : box[1] - before[1]
+          })
+        )
+      })
+  )
+  return most > BACK ? [wentTooFar(most)] : []
+}
+
 /** A recording read frame by frame, each against the one before it. */
 export interface Recording {
   times: number[]
@@ -1494,6 +1511,8 @@ export interface RecordedChange {
   fadesOut?: boolean
   /** Something slides over the rows (`ChangeOptions.covers`). */
   covers?: boolean
+  /** The rows go one way (`ChangeOptions.oneWay`). */
+  oneWay?: boolean
 }
 
 /**
@@ -1514,6 +1533,9 @@ const EARLY_S = 0.2
 export function clearOfTheBand(before: Strip, after: Strip | undefined): Strip {
   return after != null && after.bottom < before.bottom ? after : before
 }
+
+/** How much of the strip of rows a message that comes leaves to them. */
+const UPPER_PART = 0.6
 
 /** How much of the screen another app's comes or goes over at once. */
 const WHOLE_SCREEN = 0.5
@@ -1562,32 +1584,47 @@ export function judgeChange(
       ? whole
       : verdictOf(calm(recording.tiles), at, TILE_NOISE, takes)
   const { strip } = change
-  const rows =
+  // A phone is about 850 points tall.
+  const point = recording.height / 850
+  const shifts =
     strip == null
-      ? { jumps: [], skipped: false }
-      : rowJumps(
-          within(recording.profiles).map((profile, i, all) => {
-            if (i === 0 || recording.lifted[first + i]) return undefined
-            const top = Math.round(strip.top * recording.lines)
-            const over = Math.min(top, Math.round(HEADER * recording.lines))
-            const shift = (above: number): number | undefined => {
-              const cut = (from: Profile): Profile =>
-                from.subarray(
-                  (top - above) * COLUMNS,
-                  Math.round(strip.bottom * recording.lines) * COLUMNS
-                )
-              return shiftOf(cut(all[i - 1]), cut(profile), above)
-            }
-            const by = shift(0)
-            if (by != null) return by * PER_LINE
-            // Further than the strip tells: as a part of a longer move alone.
-            const further = shift(top - over)
-            return further == null ? undefined : { further: further * PER_LINE }
-          }),
-          at,
-          // A phone is about 850 points tall.
-          recording.height / 850
+      ? []
+      : within(recording.profiles).map((profile, i, all) => {
+          if (i === 0 || recording.lifted[first + i]) return undefined
+          const top = Math.round(strip.top * recording.lines)
+          const over = Math.min(top, Math.round(HEADER * recording.lines))
+          const foot = Math.round(strip.bottom * recording.lines)
+          const shift = (above: number, bottom = foot): number | undefined => {
+            const cut = (from: Profile): Profile =>
+              from.subarray((top - above) * COLUMNS, bottom * COLUMNS)
+            return shiftOf(cut(all[i - 1]), cut(profile), above)
+          }
+          // Or the rows in the upper part of it alone, as something else, a
+          // message that comes, is drawn below them.
+          const by =
+            shift(0) ?? shift(0, Math.round(top + (foot - top) * UPPER_PART))
+          if (by != null) return by * PER_LINE
+          // Further than the strip tells: as a part of a longer move alone.
+          const further = shift(top - over)
+          return further == null ? undefined : { further: further * PER_LINE }
+        })
+  const rows = rowJumps(shifts, at, point)
+  const back =
+    change.oneWay === true
+      ? comesBack(
+          shifts.map(by => (typeof by === 'number' ? by / point : undefined))
         )
+      : 0
+  // A message that fades in over the strip leaves some frames of its coming
+  // unread. What one read frame of them went is then no share of the whole: a
+  // jump there is not found, only rows that turn back.
+  if (
+    change.oneWay === true &&
+    rows.jumps.length > 0 &&
+    shifts.slice(1).some(by => typeof by !== 'number')
+  )
+    rows.jumps.length = 0
+  if (back > BACK) rows.jumps.push(wentTooFar(back))
   // Something small is hardly there in the whole: its own place tells.
   const judged =
     means[most] < SMALL && place.verdict !== 'unseen' ? [place] : [whole, place]
@@ -1771,6 +1808,7 @@ export class MotionAudit {
         fadesOut: asked.fadesOut,
         covers: asked.covers,
         unseen: asked.unseen,
+        oneWay: asked.oneWay,
         strip:
           strip == null
             ? undefined
@@ -1824,6 +1862,7 @@ export class MotionAudit {
           )
         : []
     const said = (flag: MotionFlag): string => `${flag.kind}: ${flag.detail}`
+    const turned = asked.oneWay === true ? rowsThatTurn(samples) : []
     const others = report.flags.filter(
       flag => !own.includes(flag) && !rows.includes(flag)
     )
@@ -1833,9 +1872,10 @@ export class MotionAudit {
     this.add(
       change,
       easedBy,
-      own.length > 0 ? 'snaps' : seen ? 'moves' : 'unseen',
+      own.length + turned.length > 0 ? 'snaps' : seen ? 'moves' : 'unseen',
       [
         ...own.map(said),
+        ...turned,
         ...(report.settled.after ? [] : ['it had not come to rest'])
       ],
       others.filter(flag => !list.includes(flag)).map(said),

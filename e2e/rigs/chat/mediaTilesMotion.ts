@@ -920,38 +920,32 @@ async function motionSteps(
     await chat.toLatest()
     const b = await theirs()
     const arrive = async (change: string, body: string): Promise<void> => {
-      await audit.change(change, 2, async () => {
-        const sent = await b.sendText(s.main, body)
-        assert(sent != null)
-        await chat.shown(bubble(sent.id))
-        await delay(600)
-      })
+      await audit.change(
+        change,
+        2,
+        async () => {
+          const sent = await b.sendText(s.main, body)
+          assert(sent != null)
+          await chat.shown(bubble(sent.id))
+          await delay(600)
+        },
+        { oneWay: true }
+      )
     }
     await arrive('one-line-arrives', 'One line')
     await arrive('twelve-lines-arrive', TWELVE_LINES)
-    await audit.change('two-arrive-together', 2, async () => {
-      await Promise.all([
-        b.sendText(s.main, 'Together one'),
-        b.sendText(s.main, 'Together two')
-      ])
-      await delay(1500)
-    })
-    await chat.reply(await newest(s.main))
-    await chat.type('A line of my own')
-    await audit.change('sent-with-a-reply-chip', 2, async () => {
-      await chat.send()
-      await chat.gone({ text: '^Cancel reply$' })
-    })
-    await chat.pick(photo('sent-one.jpg', 900, 600, 30))
-    await chat.stagedCount(1)
-    await chat.pick(photo('sent-two.jpg', 600, 900, 160))
-    await chat.stagedCount(2)
-    await chat.type('Two photos')
-    await audit.change('sent-with-two-photos', 2, async () => {
-      await chat.send()
-      await chat.stagedCount(0)
-      await delay(1500)
-    })
+    await audit.change(
+      'two-arrive-together',
+      2,
+      async () => {
+        await Promise.all([
+          b.sendText(s.main, 'Together one'),
+          b.sendText(s.main, 'Together two')
+        ])
+        await delay(1500)
+      },
+      { oneWay: true }
+    )
     await chat.leaveLatest()
     await rowsStay('arrival-further-up', 2, async () => {
       await b.sendText(s.main, 'While A reads further up')
@@ -1502,6 +1496,72 @@ async function motionSteps(
       }, SEEN_MS)
       await a.setChatBlock(world.people.B.userId, false)
     }
+  })
+  /** Sends what the composer holds, whose rows go one way for it. */
+  const sent = async (
+    change: string,
+    gone?: () => Promise<void>
+  ): Promise<void> => {
+    await audit.change(
+      change,
+      2,
+      async () => {
+        await chat.send()
+        await gone?.()
+        await delay(1500)
+      },
+      { oneWay: true }
+    )
+  }
+  await audit.step('25-sends', async () => {
+    await chat.open(s.main)
+    await chat.toLatest()
+    await chat.type('A plain line')
+    await sent('sent-plain')
+    await chat.reply(await newest(s.main))
+    await chat.type('A line of my own')
+    await sent('sent-with-a-reply-chip', async () => {
+      await chat.gone({ text: '^Cancel reply$' })
+    })
+    await chat.type(LONG.slice(0, 170))
+    await sent('sent-with-five-lines')
+  })
+  await audit.step('26-sends-with-more', async () => {
+    await chat.open(s.main)
+    await chat.toLatest()
+    const b = await theirs()
+    const page = await scriptPreviewPages(ctx)
+    await chat.type('Look at ' + page.url)
+    await chat.shown({ id: 'chat-dismiss-link-preview' }, 20000)
+    // Its picture has come too.
+    await delay(3000)
+    await sent('sent-with-a-link-card', async () => {
+      await chat.gone({ id: 'chat-dismiss-link-preview' })
+    })
+    await chat.pick(photo('sent-one.jpg', 900, 600, 30))
+    await chat.stagedCount(1)
+    await chat.pick(photo('sent-two.jpg', 600, 900, 160))
+    await chat.stagedCount(2)
+    await chat.type('Two photos')
+    await sent('sent-with-two-photos', async () => {
+      await chat.stagedCount(0)
+    })
+    await chat.type('Right after yours')
+    await audit.change(
+      'sent-while-another-grows',
+      2,
+      async () => {
+        // Both on their way at once. A phone takes longer over a tap.
+        const other = async (): Promise<unknown> =>
+          await b.sendText(s.main, TWELVE_LINES)
+        if (phone) {
+          await chat.send()
+          await other()
+        } else await Promise.all([other(), chat.send()])
+        await delay(1500)
+      },
+      { oneWay: true }
+    )
   })
   await audit.step('24-a-member-is-blocked', async () => {
     const a = await world.client('A')
