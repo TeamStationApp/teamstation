@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import type { PlannedGame } from '../../common/autoScheduler/types'
+import { editedGames } from '../../common/schedulePreviews'
 import { MAIN_FIELD } from '../../common/venues'
 import {
   ALL_GAMES,
@@ -465,6 +466,38 @@ describe('the schedule preview calendar', () => {
       ...UTC
     })
     expect(tied.rows.map(row => row[1])).deep.equals(same)
+  })
+
+  it('orders teams and games with no `localeCompare`, which makes a collator for every call on Android', () => {
+    const early = game('2027-03-02T18:00:00.000Z')
+    const late = game('2027-03-02T20:00:00.000Z')
+    const games = [late, { ...early, key: 'h' }, { ...early, key: 'a' }]
+    const strings = String.prototype
+    const compare = Object.getOwnPropertyDescriptor(strings, 'localeCompare')!
+    let calls = 0
+    Object.defineProperty(strings, 'localeCompare', {
+      ...compare,
+      value: () => {
+        calls++
+        return 0
+      }
+    })
+    try {
+      filterChoices(PREVIEW, games, null)
+      const [week] = calendarWeeks(games, { firstDay: undefined, ...UTC })
+      const edits = { option: 0, rejectedGameKeys: [], addedGames: [] }
+      const orders = [
+        week.rows.map(row => row[1]?.key),
+        editedGames({ games }, edits, 0).map(({ key }) => key)
+      ]
+      expect(orders).deep.equals([
+        ['a', 'h', late.key],
+        ['a', 'h', late.key]
+      ])
+    } finally {
+      Object.defineProperty(strings, 'localeCompare', compare)
+    }
+    expect(calls).equals(0)
   })
 
   it('leaves out the weeks with no game, and the rest keep their numbers', () => {

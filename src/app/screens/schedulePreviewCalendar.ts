@@ -2,7 +2,8 @@ import type { PlannedGame } from '../../common/autoScheduler/types'
 import { addDays, daysBetween, monthDay } from '../../common/calendarDates'
 import { weekdayOf } from '../../common/fieldAvailability'
 import { fieldLabels } from '../../common/fieldLabels'
-import type { SchedulePreview } from '../../common/schedulePreviews'
+import { compareText } from '../../common/nameOrder'
+import { byStart, type SchedulePreview } from '../../common/schedulePreviews'
 
 export { fieldLabels, fieldPillLabel } from '../../common/fieldLabels'
 
@@ -119,7 +120,7 @@ const isIn = (
   game.divisionId === divisionId || away.get(game.key) === divisionId
 
 const byLabel = (a: { label: string }, b: { label: string }): number =>
-  a.label.localeCompare(b.label)
+  compareText(a.label, b.label)
 
 /** What of a preview its Teams and Fields rows are made from. */
 type PreviewChoices = Pick<
@@ -338,11 +339,7 @@ export function calendarWeeks(
   options: { firstDay: string | undefined; zone: string }
 ): CalendarWeek[] {
   if (games.length === 0) return []
-  const sorted = [...games].sort((a, b) =>
-    a.startAt === b.startAt
-      ? a.key.localeCompare(b.key)
-      : a.startAt.localeCompare(b.startAt)
-  )
+  const sorted = [...games].sort(byStart)
   const dayOf = dayReader(options.zone)
   const days = new Map<string, PlannedGame[]>()
   for (const game of sorted) {

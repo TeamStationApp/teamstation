@@ -27,6 +27,7 @@ import {
   MAX_SETUP_DIVISIONS
 } from './divisionScheduling'
 import { isRecord } from './groupCreation'
+import { compareIds } from './nameOrder'
 import type { EngineDecision, EngineEvent, EngineLimit } from './scheduler/wire'
 import { isSeasonId } from './seasons'
 import { asFieldSize, type FieldSize } from './venues'
@@ -440,6 +441,10 @@ export type SchedulePreview = Omit<
 export const asSchedulePreview = (raw: unknown): SchedulePreview =>
   sent(asWireSchedulePreview(raw))
 
+/** The start order of games: ISO instants, and a key only to settle a tie. */
+export const byStart = (a: PlannedGame, b: PlannedGame): number =>
+  compareIds(a.startAt, b.startAt) || compareIds(a.key, b.key)
+
 /**
  * An option's games as they stand after its edits: its own games less the
  * rejected ones, and the added games, in start order.
@@ -457,11 +462,7 @@ export function editedGames(
   return [
     ...option.games.filter(game => !edits.rejectedGameKeys.includes(game.key)),
     ...edits.addedGames
-  ].sort((a, b) =>
-    a.startAt === b.startAt
-      ? a.key.localeCompare(b.key)
-      : a.startAt.localeCompare(b.startAt)
-  )
+  ].sort(byStart)
 }
 
 /**
