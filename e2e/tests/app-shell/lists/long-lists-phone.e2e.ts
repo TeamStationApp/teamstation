@@ -5,6 +5,7 @@ import { expect } from 'chai'
 import type { FixtureManifest } from '../../../core/fixtures'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { recordScreen } from '../../../core/video'
 import {
   acrossScreen,
   byId,
@@ -55,6 +56,7 @@ import {
   turnColumn,
   visible
 } from '../../../rigs/app-shell/longListsPhone'
+import { notificationsOn } from '../../../rigs/app-shell/notificationsPhone'
 import { personApi } from '../../../rigs/app-shell/personApi'
 import { turnWheel, wheelAt, type WheelNode } from '../../../rigs/iosWheel'
 
@@ -410,8 +412,26 @@ async function notificationPages({ ctx, phone, world }: Run): Promise<void> {
   expect(opening[0], `reminders come first, in ${opening.join(' ')}`).equals(
     firstReminder
   )
-  await tap(m, 'Dismiss')
-  await pause(1200)
+  // The title is drawn once: on the page at its top, in the header once the
+  // page has scrolled a little, and there still when another list replaces
+  // the one shown. How it fades between the two is judged from the recording.
+  const { title, pills, change, scrollTitleAway } = notificationsOn(m)
+  await recordScreen(m, ctx.runDir, 'notifications-title', async () => {
+    expect(await title(), 'at rest').equals('page')
+    const place = await scrollTitleAway()
+    // Each list is longer than the screen, so the page has no cause to move.
+    for (const mode of ['History', 'Sent', 'Pending']) {
+      await change(mode)
+      expect(await pills(), `the page’s place on ${mode}`).closeTo(place, 1)
+      expect(await title(), `${mode}, pressed while scrolled`).equals('header')
+    }
+    await m.swipe({ start: '50%, 40%', end: '50%, 70%', duration: 400 })
+    await m.assertVisible({ id: firstReminder, timeout: 30000 })
+    expect(await title(), 'back at the top').equals('page')
+    await tap(m, 'Dismiss')
+    await pause(1200)
+    expect(await title(), 'a reminder dismissed').equals('page')
+  })
   expect(await rowsOnShow(), 'the dismissed row leaves').not.includes(
     opening[0]
   )

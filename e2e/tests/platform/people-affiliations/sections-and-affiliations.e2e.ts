@@ -1,9 +1,17 @@
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
-import { defineHarness, type HarnessContext } from '../../../core/spec'
+import {
+  defineHarness,
+  type HarnessContext,
+  type WebSession
+} from '../../../core/spec'
 import { scriptLiteral } from '../../../rigs/pageScript'
-import { pillBesideCount } from '../../../rigs/platform/geometry'
+import {
+  type Box,
+  centredArtwork,
+  pillBesideCount
+} from '../../../rigs/platform/geometry'
 import {
   bodyText,
   byLabel,
@@ -47,6 +55,26 @@ async function seed(ctx: HarnessContext): Promise<{
 }> {
   const world = await ctx.fixture(WORLD)
   return { world, name: base => `${base} ${world.nonce}` }
+}
+
+/** Every badge reading `label` in a row that opens a person, with its row, as boxes. */
+async function badgesInRows(
+  web: WebSession,
+  label: string
+): Promise<Array<{ badge: Box; row: Box }>> {
+  const answer = (await web.m.evalBrowserScript({
+    script: `const box = node => {
+        const { left, top, width, height } = node.getBoundingClientRect()
+        return { left, top, width, height }
+      }
+      return JSON.stringify(
+        [...document.querySelectorAll('[data-testid="settings-pill-badge"]')]
+          .filter(badge => badge.textContent === ${scriptLiteral(label)})
+          .map(badge => ({ badge, row: badge.closest('[role="button"]') }))
+          .filter(({ row }) => row !== null)
+          .map(({ badge, row }) => ({ badge: box(badge), row: box(row) })))`
+  })) as { data?: unknown }
+  return JSON.parse(String(answer.data)) as Array<{ badge: Box; row: Box }>
 }
 
 export default defineHarness({
@@ -133,6 +161,14 @@ export default defineHarness({
           expect(
             await hasLabel(web, `Add Staff to ${name('Demo Regular')}`)
           ).equals(true)
+          // The league's administrator is one here too, and says so in a
+          // badge on the middle of the row.
+          const badges = await badgesInRows(web, 'League admin')
+          expect(badges, 'rows with a League admin badge').not.deep.equals([])
+          for (const { badge, row } of badges)
+            expect(
+              centredArtwork(row, badge, { label: 'the League admin badge' })
+            ).equals(undefined)
         },
         golden: await worldGolden(web, world)
       })
