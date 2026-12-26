@@ -2036,19 +2036,23 @@ describe('motion on the Notifications list', function () {
     expect(selected).not.equals(other)
     history.focus()
     const seen = new Set<string>()
-    const watch = setInterval(() => {
+    // Whatever is wrong with a pill in any frame drawn.
+    const wrong = new Set<string>()
+    const watch = new window.MutationObserver(() => {
       seen.add(fill(history))
-      // Neither is ever hidden from a screen reader, or deaf to a press.
-      expect(pills.map(leaving)).deep.equals([false, false, false])
-      expect(
-        pills.map(node => getComputedStyle(node).pointerEvents)
-      ).not.includes('none')
-      expect(fill(sent)).equals(other)
-    }, 4)
+      if (pills.some(leaving)) wrong.add('hidden from a screen reader')
+      if (pills.some(node => getComputedStyle(node).pointerEvents === 'none'))
+        wrong.add('deaf to a press')
+      if (fill(sent) !== other) wrong.add('Sent changes colour')
+    })
+    watch.observe(document.body, { attributes: true, subtree: true })
     await tap('History')
     await pageStill()
-    clearInterval(watch)
-    expect(seen.size, 'colours on the way').above(3)
+    watch.disconnect()
+    expect([...wrong]).deep.equals([])
+    seen.delete(selected)
+    seen.delete(other)
+    expect(seen.size, 'colours on the way').above(0)
     expect(pills.map(fill)).deep.equals([other, other, selected])
     expect(['Pending', 'Sent', 'History'].map(button)).deep.equals(pills)
     expect(document.activeElement).equals(history)

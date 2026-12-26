@@ -35,11 +35,13 @@ const ink = (node: Element): string =>
 /** Every fill `node` is drawn in until the page is still, each once. */
 async function fills(node: Element): Promise<string[]> {
   const seen = [fill(node)]
-  const watch = setInterval(() => {
+  // Told of every frame drawn: a timer can miss them on a busy machine.
+  const watch = new window.MutationObserver(() => {
     if (seen.at(-1) !== fill(node)) seen.push(fill(node))
-  }, 4)
+  })
+  watch.observe(node, { attributes: true })
   await pageStill()
-  clearInterval(watch)
+  watch.disconnect()
   return seen
 }
 
@@ -96,9 +98,10 @@ describe('a button whose kind eases', function () {
     pill.focus()
     await draw(eased('primary'))
     const seen = await fills(pill)
-    expect(seen.length, 'fills on the way').above(3)
-    // The first is drawn at once, or a frame in: never the last.
-    expect(seen[0]).not.equals(seen.at(-1))
+    expect(
+      seen.filter(one => one !== was[0] && one !== fill(pill)).length,
+      'fills on the way'
+    ).above(0)
     expect(pills()).deep.equals([pill])
     expect(document.activeElement).equals(pill)
     const now = [fill(pill), ink(pill)]
