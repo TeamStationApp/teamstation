@@ -53,8 +53,9 @@ export function scrolled(state: HeadState, y: number): HeadState {
 
 /**
  * The head as it is to be drawn: where the page last scrolled to, or, while
- * Android's closing keyboard room takes the page down, where the room's next
- * height puts it, which the page's own scroll reports a frame late.
+ * Android's keyboard moves the page (up to its focused field, or down as its
+ * room closes), where it goes next, which the page's own scroll reports a
+ * frame late.
  */
 export function leading(state: HeadState, lead: number | undefined): HeadState {
   'worklet'

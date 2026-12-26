@@ -63,8 +63,8 @@ export function dockShift(
 
 /**
  * The keyboard's height under the last result, on Android: the window does
- * not shrink for it, and the page makes no room for a field outside it, so the list needs the room to scroll its last
- * row clear of the raised dock. iOS insets the scroll view by the keyboard
+ * not shrink for it, and the page makes no room for a field outside it, so
+ * the list needs the room to scroll its last row clear of the raised dock. iOS insets the scroll view by the keyboard
  * itself (`automaticallyAdjustKeyboardInsets` on `Screen`): nothing here.
  */
 export function KeyboardSpacer(): React.ReactElement | null {

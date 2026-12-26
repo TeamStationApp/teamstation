@@ -8,11 +8,10 @@ export const KEYBOARD_GAP = 16
 
 /**
  * Asks the screen to scroll a field `KEYBOARD_GAP` above the keyboard, when
- * the keyboard covers any of it. Android draws the app under the keyboard,
- * edge to edge, so nothing else moves a field low on the screen into view.
- * iOS scrolls the field up to the keyboard's edge itself as the keyboard
- * rises, so there the field is already clear and this leaves the screen
- * where it is.
+ * the keyboard covers any of it. For iOS alone, whose fields call it: iOS
+ * scrolls a field up to the keyboard's edge itself as the keyboard rises, so
+ * most are clear already and this leaves the screen where it is. On Android
+ * the page reveals its focused field itself (`usePageKeyboard`).
  */
 export function revealAboveKeyboard(
   input: Input | null,
@@ -28,8 +27,7 @@ export function revealAboveKeyboard(
 
 /**
  * A screen's `scrollToKeyboard`, built from its `Screen`'s `scrollRef`, as
- * the page layouts, the Auto-Scheduler's grid and every week of hours take
- * it: scrolls the page, up or down and never above its top, so `input` sits
+ * the Auto-Scheduler's grid and every week of hours take it: scrolls the page, up or down and never above its top, so `input` sits
  * `gap` above the keyboard. React Native's sum takes the scroll view to start
  * at the window's top; the measured top keeps it right if not.
  */
