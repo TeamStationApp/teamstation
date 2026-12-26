@@ -133,6 +133,13 @@ describe('a league page lists its divisions, its teams and where they play', fun
         timezone: 'UTC'
       })
       .execute()
+    // The Hawks play in one division of a season: Demo Regular, not both.
+    await f.h.db
+      .updateTable('division_teams')
+      .set({ active: false })
+      .where('team_id', '=', f.teamA)
+      .where('division_id', '=', f.playoffs)
+      .execute()
     await f.h.db
       .updateTable('divisions')
       .set({ season_id: season })

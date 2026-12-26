@@ -5149,7 +5149,11 @@ export function openApiDocument(version: string): OpenApiDocument {
             'is 409, and nothing is made. Otherwise, in one transaction, a ' +
             'regular team is made, put in the division, and given the ids, and ' +
             'the answer is 201 with the division and whether this call made ' +
-            'it, or `division: null` for a standalone team.',
+            'it, or `division: null` for a standalone team.\n\n' +
+            '**With an `idempotencyKey`** the body is the app\u2019s own, and ' +
+            'takes a `parent` league or division instead of `division`. A ' +
+            'team made with a division as its `parent` is managed by it and ' +
+            'plays in it.',
           security: [{ bearer: [] }],
           requestBody: {
             required: true,

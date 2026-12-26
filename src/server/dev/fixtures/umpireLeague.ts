@@ -1,5 +1,7 @@
 import { makeId } from '../../../common/ids'
 import { fixtureTypes } from '../../../test/umpireTypes'
+import { atomic } from '../../db/atomic'
+import { addManagement } from '../../groups/participation'
 import {
   createAccount,
   type FixtureAccount,
@@ -149,10 +151,9 @@ export async function runUmpireLeague(
       })
       .execute()
     if (parent != null)
-      await db
-        .insertInto('division_team_parents')
-        .values({ team_id: id, division_id: parent })
-        .execute()
+      await atomic(db, async trx => {
+        await addManagement(trx, [{ teamId: id, divisionId: parent }])
+      })
     await admin(by, 'team', id)
     return id
   }
@@ -237,14 +238,17 @@ export async function runUmpireLeague(
     .execute()
   await db
     .insertInto('division_teams')
+    // The Hawks play in Demo Regular already, which manages them.
     .values(
-      [hawks, eagles].flatMap(teamId =>
-        [regular, playoffs].map(divisionId => ({
-          division_id: divisionId,
-          team_id: teamId,
-          active: true
-        }))
-      )
+      [
+        [hawks, playoffs],
+        [eagles, regular],
+        [eagles, playoffs]
+      ].map(([teamId, divisionId]) => ({
+        division_id: divisionId,
+        team_id: teamId,
+        active: true
+      }))
     )
     .execute()
   const game = makeId('game')
