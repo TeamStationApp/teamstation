@@ -5,7 +5,6 @@ import {
   check,
   chooseHit,
   fromMenu,
-  gone,
   labelled,
   present,
   press,
@@ -72,8 +71,6 @@ export default defineHarness({
         await desk.scorer.press(labelled('Last Name'), 'Last Name')
         await desk.scorer.type('Trout')
         await press(desk, 'Create Player')
-        // The player sheet slides away over the tabs first.
-        await gone(desk, labelled('First Name'))
         await press(desk, 'Lineup')
         // His row is the roster's last, under the sheet's footer.
         await reach(desk, 'Add Mike T to Lineup')

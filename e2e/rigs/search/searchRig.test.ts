@@ -5,36 +5,27 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { NETWORK_LOG_GAP } from '../../core/masonGap'
 import { BlockedError, HarnessError } from '../../core/result'
-import type { E2eContext, WebSession } from '../../core/spec'
-import { fakeWeb, here, meshSession } from '../umpires/web.test'
+import type { E2eContext } from '../../core/spec'
 import {
-  alerts,
   answered,
   apiBase,
   byLabel,
   byLabelStart,
   exactly,
-  fieldPlacement,
-  fieldText,
   jevOf,
   MILES_FROM_SAN_DIEGO,
   Overtaken,
   ownRows,
-  pathname,
   proveLog,
-  readRows,
   ringProblems,
   rowCity,
   rowKind,
   rowName,
-  SEARCH_FIELD,
   searchFrameLog,
   type SearchRow,
   searchSpec,
   serverLogCount,
-  watchSearchFrames,
   within
 } from './searchRig'
 
@@ -49,29 +40,6 @@ const context = (stack: Record<string, unknown>, runDir = ''): E2eContext =>
     stack: { origin: 'https://e2e-01.example.test', ...stack },
     artifact: (name: string) => join(runDir, name)
   }) as unknown as E2eContext
-
-/** The result rows as the Search tab's markup. */
-const rowsHtml = (rows: SearchRow[]): string =>
-  rows
-    .map(
-      ({ label, text, follow }) =>
-        `<div data-testid="search-result-row"><div aria-label="${label}">${text}</div>${follow == null ? '' : `<div aria-label="${follow}"></div>`}</div>`
-    )
-    .join('')
-
-/**
- * A mesh browser showing the rows `next` answers: it is asked just before
- * each read of the page.
- */
-const showing = (next: () => SearchRow[]): WebSession => {
-  const web = fakeWeb('')
-  const evaluate = web.m.evalBrowserScript
-  web.m.evalBrowserScript = async (value: { script: string }) => {
-    web.dom.window.document.body.innerHTML = rowsHtml(next())
-    return await evaluate(value)
-  }
-  return meshSession(web)
-}
 
 describe('the search rig', function () {
   it('selects by a whole or a starting label, and matches text exactly', function () {
@@ -280,94 +248,18 @@ describe('the search rig', function () {
     ])
   })
 
-  it('reads the rows, the field, the alerts and the path through web', async function () {
-    const rows: SearchRow[] = [
-      { ...row('Demo Hawks 1a2b', 'Team'), follow: 'Follow Demo Hawks 1a2b' },
-      row('LaTroy Hawkins', 'Person')
-    ]
-    const web = fakeWeb(
-      `<div id="box"><input aria-label="${SEARCH_FIELD}" value="hawk"></div>${rowsHtml(rows)}<div data-testid="search-result-row">Loading</div><div role="alert">No answer</div>`,
-      'https://stack.example.test/discover?q=1'
-    )
-    const doc = web.dom.window.document
-    const boxed: Pick<DOMRect, 'top' | 'bottom'> = { top: 60, bottom: 104 }
-    const first: Pick<DOMRect, 'top'> = { top: 120 }
-    doc.querySelector('#box')!.getBoundingClientRect = () => boxed as DOMRect
-    doc.querySelector(
-      '[data-testid="search-result-row"]'
-    )!.getBoundingClientRect = () => first as DOMRect
-    // Each reader's page function runs from its source in the page, and here in Node.
-    for (const page of [meshSession(web), meshSession(here(web))]) {
-      expect(await readRows(page)).deep.equals([
-        ...rows,
-        { label: '', text: 'Loading', follow: null }
-      ])
-      expect(await fieldText(page)).equals('hawk')
-      expect(await alerts(page)).deep.equals(['No answer'])
-      expect(await pathname(page)).equals('/discover')
-      expect(
-        await fieldPlacement(page, '#box', '[data-testid="search-result-row"]')
-      ).deep.equals({
-        fieldTop: 60,
-        fieldBottom: 104,
-        firstTop: 120,
-        windowHeight: web.dom.window.innerHeight
-      })
-      expect(await fieldPlacement(page, '#gone', '#none')).deep.equals({
-        fieldTop: null,
-        fieldBottom: null,
-        firstTop: null,
-        windowHeight: web.dom.window.innerHeight
-      })
-    }
-    expect(web.calls.every(([name]) => name === 'evalBrowserScript')).equals(
-      true
-    )
-  })
-
-  it('watches the search socket’s frames over CDP, and is Blocked on mason#77 on a mesh browser', async function () {
-    const heard = new Map<string, (event: unknown) => void>()
-    const sent: string[] = []
-    const cdp = {
-      send: async (method: string) => {
-        sent.push(method)
-      },
-      on: (name: string, listener: (event: unknown) => void) => {
-        heard.set(name, listener)
-      }
-    }
-    const frames = await watchSearchFrames({
-      page: { createCDPSession: async () => cdp }
-    } as unknown as WebSession)
-    expect(sent).deep.equals(['Network.enable'])
-    const event = (payload: unknown): unknown => ({
-      requestId: 'a',
-      response: { payloadData: JSON.stringify(payload) }
-    })
-    heard.get('Network.webSocketFrameSent')!(
-      event({ type: 'search', seq: 1, text: 'hawk' })
-    )
-    heard.get('Network.webSocketFrameReceived')!(
-      event({ type: 'results', seq: 1, stage: 'jev' })
-    )
-    expect(frames.lastSent()).to.include({ socket: 'a', seq: 1, text: 'hawk' })
-    expect(frames.stages()).deep.equals(['jev'])
-
-    const error = await watchSearchFrames(meshSession(fakeWeb(''))).catch(
-      (caught: unknown) => caught
-    )
-    expect(error).instanceOf(BlockedError)
-    expect((error as Error).message).equals(NETWORK_LOG_GAP)
-  })
-
   it('reads the rows only once they answer the whole typed text and hold still', async function () {
     const log = searchFrameLog()
     const shown: SearchRow[][] = []
     let reads = 0
-    const web = showing(() => {
-      reads++
-      return shown.length > 1 ? shown.shift()! : shown[0]
-    })
+    const web = {
+      page: {
+        evaluate: async () => {
+          reads++
+          return shown.length > 1 ? shown.shift() : shown[0]
+        }
+      }
+    } as any
     const prefix = [row('Demo Hawks 8c00', 'Team')]
     const whole = [row('Demo Hawks 8cd6', 'Team')]
     // The answer to a prefix is on screen: not read.
@@ -440,15 +332,19 @@ describe('the search rig', function () {
     const log = searchFrameLog()
     const whole = [row('Demo Hawks 8cd6', 'Team')]
     let reads = 0
-    const web = showing(() => {
-      // Jev's frame arrives while the rows are being read.
-      if (++reads === 2)
-        log.received(
-          'a',
-          JSON.stringify({ type: 'results', seq: 1, stage: 'jev' })
-        )
-      return whole
-    })
+    const web = {
+      page: {
+        evaluate: async () => {
+          // Jev's frame arrives while the rows are being read.
+          if (++reads === 2)
+            log.received(
+              'a',
+              JSON.stringify({ type: 'results', seq: 1, stage: 'jev' })
+            )
+          return whole
+        }
+      }
+    } as any
     log.sent('a', JSON.stringify({ type: 'search', seq: 1, text: '8cd6' }))
     log.received(
       'a',

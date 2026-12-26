@@ -4,7 +4,6 @@ import type { HarnessContext } from '../../../core/spec'
 import type { Page } from '../../../core/web'
 import { clearSignInLimits } from '../../coach/coachApp'
 import { atRest, type FieldDriver, groundPoint } from '../../fieldPointer'
-import { requestList, type WatchOptions } from '../scoringPage'
 import { openWebScorer, type WebScorer } from '../webScorer'
 
 /**
@@ -24,7 +23,7 @@ export interface FieldGame {
   page: Page
   m: any
   world: FixtureManifest
-  /** Writes to the API the scoring screen sent that are no save; needs `observeNetwork`. */
+  /** Writes to the API the scoring screen sent that are no save. */
   unexpected: string[]
 }
 
@@ -69,13 +68,8 @@ export async function openFieldGame(
   ctx: HarnessContext,
   {
     bats = 'switch',
-    size = { width: 1200, height: 900 },
-    observeNetwork,
-    watchWrites
-  }: {
-    bats?: Bats
-    size?: { width: number; height: number }
-  } & WatchOptions = {}
+    size = { width: 1200, height: 900 }
+  }: { bats?: Bats; size?: { width: number; height: number } } = {}
 ): Promise<FieldGame> {
   const world = await ctx.fixture('scoring-field')
   const control = ctx.stack.control
@@ -86,18 +80,13 @@ export async function openFieldGame(
     world.ids.awayUser1
   ])
   await clearSignInLimits(ctx)
-  const scorer = await openWebScorer(ctx, 'scorer', size, {
-    observeNetwork,
-    watchWrites,
-    world
+  const scorer = await openWebScorer(ctx, 'scorer', size)
+  const unexpected: string[] = []
+  scorer.page.on('request', request => {
+    const url = new URL(request.url())
+    if (unexpectedWrite(request.method(), url.pathname))
+      unexpected.push(`${request.method()} ${url.pathname}`)
   })
-  const unexpected = requestList<string>({ observeNetwork }, '`unexpected`')
-  if (observeNetwork === true)
-    scorer.page.on('request', request => {
-      const url = new URL(request.url())
-      if (unexpectedWrite(request.method(), url.pathname))
-        unexpected.push(`${request.method()} ${url.pathname}`)
-    })
   await scorer.go(`/games/${world.ids.game}/score`)
   await shown(scorer.page, 'canvas[data-field-ready="true"]', 60000)
   await waitReady(scorer.page)
@@ -274,7 +263,6 @@ export async function withFieldGame(
   let failed = false
   try {
     await work(game)
-    await game.scorer.finished()
   } catch (error) {
     failed = true
     throw error

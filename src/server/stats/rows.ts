@@ -1,7 +1,11 @@
 import { type Kysely, type RawBuilder, sql, type SqlBool } from 'kysely'
 
 import { asStatExtras } from '../../common/statExtras'
-import { visibleGamesWhere, type VisibleScopes } from '../access'
+import {
+  crossDivisionScope,
+  visibleGamesWhere,
+  type VisibleScopes
+} from '../access'
 import { survivorsOf } from '../admin/people'
 import { anyOf } from '../db/anyOf'
 import type { Database } from '../db/database'
@@ -88,6 +92,8 @@ export interface StatRowWithGame extends StatRow {
   divisionId: string | null
   /** The division the game is filed in. */
   gameDivisionId: string | null
+  /** The visitors' division, of a game that counts in both. */
+  crossDivisionId: string | null
   startAt: Date | string | null
   /** The name and year of the division the line counts in. */
   divisionName: string | null
@@ -204,6 +210,7 @@ export async function statRows(
       'game_player_stats.pitch_er as pitchEr',
       lineDivision.as('divisionId'),
       'games.division_id as gameDivisionId',
+      crossDivisionScope.as('crossDivisionId'),
       'games.start_at as startAt',
       ofLine<string>('name').as('divisionName'),
       ofLine<number>('year').as('divisionYear'),

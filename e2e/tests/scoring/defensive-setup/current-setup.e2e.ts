@@ -20,6 +20,7 @@ import type { HTTPResponse } from '../../../core/web'
 import { clearSignInLimits, stackSql } from '../../../rigs/coach/coachApp'
 import {
   FIELD_SCENE_PROBE,
+  maestroDriver,
   playerAt,
   setTrajectory,
   tapFielder
@@ -31,7 +32,6 @@ import {
   type ControlCopy
 } from '../../../rigs/scoring/controlCopy'
 import { until } from '../../../rigs/scoring/phoneScorer'
-import { fieldDriver } from '../../../rigs/scoring/scoringPage'
 import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
@@ -720,7 +720,7 @@ async function picture(page: Page, name: string): Promise<void> {
 }
 async function tapField(page: Page, slot: Position): Promise<void> {
   // A filled pitcher has no nameplate. Tap his torso above the mound.
-  const [x, y] = await playerAt(fieldDriver(page.driver), slot, 5)
+  const [x, y] = await playerAt(maestroDriver(page.driver), slot, 5)
   await page.mouse.click(x, y)
 }
 async function tapSlot(page: Page, slot: Position): Promise<void> {
@@ -1036,7 +1036,7 @@ export default defineHarness({
               await click(page, `Add ${current.labels.away[0]} to Lineup`)
               await click(page, 'Save Rosters')
               expect(await text(page)).includes('Only one player in lineup')
-            } else await click(page, 'Back')
+            } else await click(page, 'Cancel')
             await click(page, 'Accept Lineup')
             expect(await text(page)).not.includes(
               'Insufficient batting lineup.'
@@ -1088,7 +1088,7 @@ export default defineHarness({
         await click(page, 'Swing in Play')
         await click(page, 'Single')
         // In a play, a tapped defender takes the ball where he stands.
-        const field = fieldDriver(page.driver)
+        const field = maestroDriver(page.driver)
         await tapFielder(field, 'SS')
         expect(await page.$('[aria-label="Defensive roster"]')).equals(null)
         await setTrajectory(field)

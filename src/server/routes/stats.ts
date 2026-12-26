@@ -6,7 +6,13 @@ import { badRequest, notFound, unauthorized } from '../../common/errors'
 import { compareNames } from '../../common/nameOrder'
 import { inningsPitched } from '../../common/statExtras'
 import { asUserId } from '../../common/userId'
-import { guardsPerson, openablePeople, visibleScopes } from '../access'
+import {
+  crossDivisionScope,
+  guardsPerson,
+  openablePeople,
+  type VisibleScopes,
+  visibleScopes
+} from '../access'
 import { onePerson } from '../admin/people'
 import type { Database } from '../db/database'
 import {
@@ -34,7 +40,7 @@ import {
 } from '../stats'
 import { divisionParticipants, divisionResults } from '../stats/divisionTeams'
 import { playerSplits } from '../stats/playerSplits'
-import { playerFilterOf, statRows } from '../stats/rows'
+import { playerFilterOf, statRows, type StatRowWithGame } from '../stats/rows'
 import { readerOf } from '../users/readerNames'
 
 /** Whether figures count exhibition games, as every route here asks it. */
@@ -103,20 +109,15 @@ export function statsRoutes(
 
       // A player's own figures are always theirs to see, and their
       // guardian's, from every team they have played for; anyone else's are
-      // visible only for the teams the reader can already see, or the
-      // division the game is filed in.
+      // visible only for the teams the reader can already see, or a division
+      // the game counts in.
       const ownFigures =
         person.userIds.includes(actor.userId) ||
         (await guardsPerson(db, scopes, actor.userId, person))
       const visible =
         ownFigures || scopes.isAdmin
           ? all
-          : all.filter(
-              row =>
-                (row.teamId != null && scopes.teamIds.has(row.teamId)) ||
-                (row.gameDivisionId != null &&
-                  scopes.divisionIds.has(row.gameDivisionId))
-            )
+          : all.filter(row => canSeeLine(scopes, row))
       if (visible.length === 0 && all.length > 0 && !ownFigures) {
         throw notFound()
       }
@@ -370,10 +371,11 @@ export function statsRoutes(
           'events.eventType as eventType',
           'events.rbi as rbi',
           'events.startTime as startTime',
-          // The division the play counts in, and the one its game is filed
-          // in, which decides who may see it.
+          // The division the play counts in, and those its game counts in,
+          // which decide who may see it.
           playDivision.as('divisionId'),
           'games.division_id as gameDivisionId',
+          crossDivisionScope.as('crossDivisionId'),
           'games.start_at as gameStartAt',
           'event_players.team_id as teamId',
           'event_players.role as role'
@@ -414,12 +416,7 @@ export function statsRoutes(
       // The same rule as everywhere else, applied row by row: a play is
       // visible if its game is.
       const visible = rows.filter(
-        row =>
-          scopes.isAdmin ||
-          ownPlays ||
-          (row.teamId != null && scopes.teamIds.has(row.teamId)) ||
-          (row.gameDivisionId != null &&
-            scopes.divisionIds.has(row.gameDivisionId))
+        row => scopes.isAdmin || ownPlays || canSeeLine(scopes, row)
       )
 
       res.json(
@@ -441,6 +438,24 @@ export function statsRoutes(
   )
 
   return router
+}
+
+/**
+ * Whether a reader sees somebody else's line or play: through its team, or
+ * through a division its game counts in.
+ */
+function canSeeLine(
+  scopes: VisibleScopes,
+  row: Pick<StatRowWithGame, 'gameDivisionId' | 'crossDivisionId'> & {
+    teamId: string | null
+  }
+): boolean {
+  return (
+    (row.teamId != null && scopes.teamIds.has(row.teamId)) ||
+    [row.gameDivisionId, row.crossDivisionId].some(
+      id => id != null && scopes.divisionIds.has(id)
+    )
+  )
 }
 
 /** The calendar year a game was played in, for the year filter. */

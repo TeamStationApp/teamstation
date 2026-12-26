@@ -14,8 +14,8 @@ import {
 const PDF_NAME = /^Hosts-game-plan-\d{4}-\d{2}-\d{2}\.pdf$/
 
 /**
- * Stands in for the hardware a browser in a test lacks, on the open page,
- * whose app looks for it when it is asked to share or print: a share sheet that keeps the files it is handed, and a printer
+ * Stands in for the hardware a browser in a test lacks, before any page
+ * script: a share sheet that keeps the files it is handed, and a printer
  * that counts the frames asked to print.
  */
 const SHARE_AND_PRINTER = `
@@ -81,13 +81,11 @@ export default defineCoachSpec({
     'share-and-print': async ctx => {
       const world = await ctx.fixture('coach-game')
       await savePlan(ctx, world, ERROR_PLAN)
-      const app = await openCoachApp(ctx, 'coach')
+      const app = await openCoachApp(ctx, 'coach', {
+        emulation: { beforeLoad: SHARE_AND_PRINTER }
+      })
       await app.openCoach(world.ids.game, world.ids.homeTeam)
       await openPlanTab(app)
-      if (app.web != null)
-        await app.m.evalBrowserScript({
-          script: `${SHARE_AND_PRINTER}; return 'ready'`
-        })
       const print = await scrollTo(app, 'Plan print')
       const share = await find(app, 'Plan share')
       const errors = await find(app, 'Plan position errors')

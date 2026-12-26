@@ -71,48 +71,6 @@ export function fieldTopPerFrame(all: Frame[], start: number): number[] {
 }
 
 /**
- * Where a thing that moves down the picture stands in each frame: the row,
- * from `from` to `to`, at which the frame looks most like `patch`, the thing
- * itself cut from a frame. Followed by its look and not by one edge, it is
- * found however far it goes from one frame to the next, as in a film of ten
- * frames a second. A frame it is not in, by `alike` levels of brightness a
- * pixel, has none.
- */
-export function patchTopPerFrame(
-  all: Frame[],
-  patch: Frame,
-  from: number,
-  to: number,
-  alike = 6
-): Array<number | undefined> {
-  return all.map(frame => {
-    let best: number | undefined
-    let least = alike * patch.data.length
-    const last = Math.min(to, frame.height - patch.height)
-    for (let y = Math.max(0, from); y <= last; y++) {
-      let apart = 0
-      const start = y * frame.width
-      for (let i = 0; i < patch.data.length && apart < least; i++)
-        apart += Math.abs(frame.data[start + i] - patch.data[i])
-      if (apart < least) {
-        least = apart
-        best = y
-      }
-    }
-    return best
-  })
-}
-
-/** The rows of `frame` from `top`, `height` of them, as a frame of their own. */
-export function patchOf(frame: Frame, top: number, height: number): Frame {
-  return {
-    width: frame.width,
-    height,
-    data: frame.data.subarray(top * frame.width, (top + height) * frame.width)
-  }
-}
-
-/**
  * The mean brightness of each line of a frame, across all but its sides'
  * twentieths: a line crossing most of the screen reads the same while its
  * page slides a little sideways.

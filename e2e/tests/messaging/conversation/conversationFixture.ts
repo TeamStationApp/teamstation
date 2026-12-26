@@ -57,12 +57,12 @@ import {
   i2Fixture,
   type I2Provider
 } from '../../../rigs/chat/identityFullWidth'
+import { postOwnNoteWithReply } from '../../../rigs/chat/ownNoteReply'
 import { stackFetch } from '../../../rigs/chat/stackFetch'
 import type {
   ConversationAccess,
   ConversationPeer
 } from './conversationScenarios'
-import { postOwnNoteWithReply } from './ownNoteReply'
 
 /** The conversation world's name, whose people the scenarios run as. */
 const CONVERSATION_WORLD = 'conversation'

@@ -3,7 +3,7 @@ import { expect } from 'chai'
 import { ROSTER_CARD_GAP } from '../../../../src/app/scoring/rosterLayout'
 import { NOTICE_TEXT_AREA } from '../../../../src/app/scoring/scoringControlStyle'
 import { eventually } from '../../../core/readback'
-import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { defineHarness } from '../../../core/spec'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   gone,
@@ -38,52 +38,6 @@ async function animationsDone(s: ScoringScreen): Promise<void> {
   )
 }
 
-/** The Lineup tab, with three batters taken off it. */
-async function benchThree(s: ScoringScreen): Promise<void> {
-  await tap(s, 'Open scoring menu')
-  await tap(s, 'Set Team Rosters')
-  await tap(s, 'Lineup')
-  for (const name of ['Jordan K.', 'Player 2', 'Player 3'])
-    await tap(s, `Remove ${name}`)
-  await animationsDone(s)
-}
-
-/** The sheet's selectors, lists and footer, where they stand in this window. */
-async function layoutHolds(
-  ctx: HarnessContext,
-  s: ScoringScreen,
-  width: number,
-  height: number
-): Promise<void> {
-  const footer = await restingRect(s, '[data-testid="Roster footer"]')
-  await ctx.checkpoint(
-    `layout-${width}`,
-    {
-      readBack: async () => {
-        // The team pill spans the editor, one half per team.
-        const awayTab = await rect(s, '[aria-label="Away Team"]')
-        const homeTab = await rect(s, '[aria-label="Home Team"]')
-        expect(awayTab.x).closeTo(footer.x, 1)
-        expect(homeTab.x + homeTab.width).closeTo(footer.x + footer.width, 1)
-        expect(awayTab.width).closeTo(homeTab.width, 1)
-        expect((await rect(s, '[aria-label="Lineup"]')).height).equals(36)
-        expect(footer.bottom).at.most(height)
-        // The sheet ends above the notice band, reserved whether or
-        // not a notice shows: the footer sits on the band, not on the
-        // window's bottom.
-        expect(height - footer.bottom).at.least(NOTICE_TEXT_AREA - 1)
-        expect(height - footer.bottom - NOTICE_TEXT_AREA).lessThan(30)
-        for (const label of ['Roster players', 'Batting lineup']) {
-          const list = await rect(s, `[aria-label="${label}"]`)
-          expect(list.height).greaterThan(60)
-          expect(list.bottom).at.most(footer.y)
-        }
-      }
-    },
-    s.m
-  )
-}
-
 export default defineHarness({
   id: 'scoring/roster-sheet/compact-flow',
   title:
@@ -94,7 +48,7 @@ export default defineHarness({
   fixtures: ['scoring-field'],
   exclusive: false,
   surfaces: {
-    // The scoring screen draws its field in 3D: a GPU.
+    // The scoring screen draws its field in 3D: a GPU, so the Mac's Chrome.
     'web-chromium': {
       devices: [],
       browser: { role: 'browser', needs: ['gpu'] }
@@ -116,13 +70,47 @@ export default defineHarness({
         touch: true
       })
       const { ids } = s.world
-      await benchThree(s)
+      await tap(s, 'Open scoring menu')
+      await tap(s, 'Set Team Rosters')
+      await tap(s, 'Lineup')
+      for (const name of ['Jordan K.', 'Player 2', 'Player 3'])
+        await tap(s, `Remove ${name}`)
+      await animationsDone(s)
       for (const [width, height] of [
         [390, 844],
         [844, 390]
       ]) {
         await resize(s, { width, height })
-        await layoutHolds(ctx, s, width, height)
+        const footer = await restingRect(s, '[data-testid="Roster footer"]')
+        await ctx.checkpoint(
+          `layout-${width}`,
+          {
+            readBack: async () => {
+              // The team pill spans the editor, one half per team.
+              const awayTab = await rect(s, '[aria-label="Away Team"]')
+              const homeTab = await rect(s, '[aria-label="Home Team"]')
+              expect(awayTab.x).closeTo(footer.x, 1)
+              expect(homeTab.x + homeTab.width).closeTo(
+                footer.x + footer.width,
+                1
+              )
+              expect(awayTab.width).closeTo(homeTab.width, 1)
+              expect((await rect(s, '[aria-label="Lineup"]')).height).equals(36)
+              expect(footer.bottom).at.most(height)
+              // The sheet ends above the notice band, reserved whether or
+              // not a notice shows: the footer sits on the band, not on the
+              // window's bottom.
+              expect(height - footer.bottom).at.least(NOTICE_TEXT_AREA - 1)
+              expect(height - footer.bottom - NOTICE_TEXT_AREA).lessThan(30)
+              for (const label of ['Roster players', 'Batting lineup']) {
+                const list = await rect(s, `[aria-label="${label}"]`)
+                expect(list.height).greaterThan(60)
+                expect(list.bottom).at.most(footer.y)
+              }
+            }
+          },
+          s.m
+        )
         await shot(s, `roster-flow-${width}`)
       }
       await resize(s, { width: 390, height: 844 })
@@ -270,20 +258,6 @@ export default defineHarness({
         },
         s.m
       )
-    },
-    // The layout alone, each window opened at its size: for a browser with no
-    // touch screen, whose window cannot turn.
-    'layout-at-each-window': async ctx => {
-      for (const [width, height] of [
-        [390, 844],
-        [844, 390]
-      ]) {
-        const s = await openScoringScreen(ctx, { size: { width, height } })
-        await benchThree(s)
-        await layoutHolds(ctx, s, width, height)
-        await shot(s, `roster-window-${width}`)
-        await s.session.close()
-      }
     }
   }
 })

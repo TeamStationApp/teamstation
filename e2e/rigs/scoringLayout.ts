@@ -13,7 +13,6 @@ import type { FixtureManifest } from '../core/fixtures'
 import { eventually, readJson } from '../core/readback'
 import type { E2eContext, WebSession } from '../core/spec'
 import { stackSql } from './coach/coachApp'
-import { withReader } from './readerSession'
 import type { LineupWorld } from './scoringBrowser'
 
 /**
@@ -89,7 +88,7 @@ export async function remotePitch(
   evidence: (name: string) => Promise<void>
   close: WebSession['close']
 }> {
-  const peer = withReader(await ctx.browser({ width: 390, height: 844 }))
+  const peer = await ctx.browser({ width: 390, height: 844 })
   try {
     const peerToken = await signInTestAccount(
       ctx.stack.origin + '/api/v1',

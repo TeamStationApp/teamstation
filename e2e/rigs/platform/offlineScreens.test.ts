@@ -8,10 +8,7 @@ import {
 } from './offlineScreens'
 
 /** A phone 393×852 whose one row sits at `ys[n]` after `n` swipes. */
-function phoneWith(
-  ys: Array<number | null>,
-  platform: 'ios' | 'android' = 'ios'
-): {
+function phoneWith(ys: Array<number | null>): {
   phone: OfflinePhone
   swipes: () => number
 } {
@@ -36,7 +33,7 @@ function phoneWith(
       swiped++
     }
   }
-  const phone = new OfflinePhone({} as any, m, 'app', platform, {} as any)
+  const phone = new OfflinePhone({} as any, m, 'app', 'ios', {} as any)
   return { phone, swipes: () => swiped }
 }
 
@@ -58,18 +55,6 @@ describe('the offline screens rig', function () {
       const { phone, swipes } = phoneWith([null])
       await phone.reveal(/^Create Player$/)
       expect(swipes()).equals(0)
-    })
-
-    it('swipes on Android for a row its tree lacks below the fold', async function () {
-      const { phone, swipes } = phoneWith([null, null, 500], 'android')
-      await phone.reveal(/^Create Player$/)
-      expect(swipes()).equals(2)
-    })
-
-    it('stops swiping on Android after five tries for a row never shown', async function () {
-      const { phone, swipes } = phoneWith([null], 'android')
-      await phone.reveal(/^Create Player$/)
-      expect(swipes()).equals(5)
     })
   })
 

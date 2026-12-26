@@ -39,14 +39,10 @@ import {
   setTrajectory
 } from '../../../rigs/fieldPointer'
 import { liveView, scenarioState } from '../../../rigs/scenarioState'
-import { setOfflineMode } from '../../../rigs/scoring/offlineMode'
-import { swapLastBatters } from '../../../rigs/scoring/rosterFooter'
-import { uncaughtErrors } from '../../../rigs/scoring/scoringPage'
 import {
   enabled,
   openWebScorer,
   pressControl,
-  type ScorerWatch,
   waitSaved as waitScorerSaved,
   type WebScorer
 } from '../../../rigs/scoring/webScorer'
@@ -189,11 +185,11 @@ class Page {
 
   /** Loads the page again, as the browser's reload does. */
   async reload(_options?: unknown): Promise<void> {
-    await this.scorer.go(await this.evaluate(() => location.pathname))
+    await this.m.openLink({ link: this.real.url() })
   }
 
   async setOfflineMode(offline: boolean): Promise<void> {
-    await setOfflineMode(this.m, this.scorer.session.web, offline)
+    await this.m.setNetworkConditions({ offline })
   }
 
   /** Each tab is a window of its own, which maestro-d drives directly. */
@@ -256,49 +252,23 @@ class Page {
     }
   }
 
-  /** Closes the tab, logging the errors its page left uncaught. */
   async close(): Promise<void> {
-    const errors = await uncaughtErrors(this.m).catch((error: unknown) => [
-      String(error)
-    ])
-    for (const error of errors) console.error('Browser error:', error)
     await this.scorer.session.close()
   }
 }
 
-/**
- * A tab signed in as the holder of `token` (the scorer's or the viewer's), on
- * `path`. `waitSaved` counts the writes still out: each is made on a page
- * already loaded, so a watch inside the page sees it, unless a scenario
- * needs more of the network than that.
- */
-async function openAs(
-  token: string,
-  path: string,
-  watch: ScorerWatch = { watchRequests: true }
-): Promise<Page> {
+/** A tab signed in as the holder of `token` (the scorer's or the viewer's), on `path`. */
+async function openAs(token: string, path: string): Promise<Page> {
   const scorerPage = await openWebScorer(
     ctx,
-    token === run.viewer ? 'viewer' : 'scorer',
-    undefined,
-    watch
+    token === run.viewer ? 'viewer' : 'scorer'
   )
+  scorerPage.page.on('pageerror', error => {
+    console.error('Browser error:', error)
+  })
   // A page holding its game's connection open may never fire load.
   await scorerPage.go(path)
   return new Page(scorerPage)
-}
-
-/**
- * Saves the rosters the game opened on, one edit made first (with none there
- * is nothing to save): the hosts' last two batters trade places, and neither
- * bats in these games.
- */
-async function saveTheLineups(page: Page): Promise<void> {
-  await click(page, 'Home Team')
-  await swapLastBatters(page, async label => {
-    await click(page, label)
-  })
-  await click(page, 'Save Rosters')
 }
 
 /**
@@ -313,9 +283,6 @@ async function click(page: Page, label: string): Promise<void> {
   await recorded(page, `press-${label.replace(/\W+/g, '-')}`, async () => {
     await pressControl(page.m, page, css, label)
   }).catch(async (error: unknown) => {
-    const out = await page.scorer
-      .openWrites()
-      .catch((caught: unknown) => [String(caught)])
     const why = await page
       .evaluate((name: string) => {
         const matches = Array.from(
@@ -341,7 +308,7 @@ async function click(page: Page, label: string): Promise<void> {
       }, label)
       .catch(() => 'the page did not answer')
     throw new Error(
-      `${String(error instanceof Error ? error.message : error)} (${why}; saves out: ${out.length === 0 ? 'none' : out.join(', ')}})`
+      `${String(error instanceof Error ? error.message : error)} (${why}; saves out: ${page.scorer.openWrites().length === 0 ? 'none' : page.scorer.openWrites().join(', ')}})`
     )
   })
 }
@@ -362,8 +329,6 @@ async function waitReady(page: Page): Promise<void> {
  */
 async function waitSaved(page: Page): Promise<void> {
   await waitScorerSaved(page.scorer)
-  const { sent } = await page.scorer.writeLog()
-  console.log(`      saved: ${sent} writes since the page loaded, all answered`)
 }
 /**
  * Presses Undo, whatever it would undo. With nothing to undo, or the game
@@ -575,7 +540,7 @@ export default defineHarness({
         await openScoring(page)
         await click(page, 'Open scoring menu')
         await click(page, 'Set Team Rosters')
-        await saveTheLineups(page)
+        await click(page, 'Save Rosters')
         for (let i = 0; i < 4; i++) await pitch(page, 'Ball')
         await waitReady(page)
         await pitch(page, 'Ball')
@@ -896,7 +861,7 @@ export default defineHarness({
         await openScoring(page)
         await click(page, 'Open scoring menu')
         await click(page, 'Set Team Rosters')
-        await saveTheLineups(page)
+        await click(page, 'Save Rosters')
         await pitch(page, 'Ball')
         await pitch(page, 'Ball')
         await waitReady(page)
@@ -1154,7 +1119,7 @@ export default defineHarness({
         await openScoring(page)
         await click(page, 'Open scoring menu')
         await click(page, 'Set Team Rosters')
-        await saveTheLineups(page)
+        await click(page, 'Save Rosters')
         // A single.
         await pitch(page, 'Ball')
         await hitTo(page, 'Single', 'CF', 15)
@@ -1274,7 +1239,7 @@ export default defineHarness({
         await openScoring(page)
         await click(page, 'Open scoring menu')
         await click(page, 'Set Team Rosters')
-        await saveTheLineups(page)
+        await click(page, 'Save Rosters')
         // A dropped third strike, and the batter makes first.
         await pitch(page, 'Called Strike')
         await pitch(page, 'Swing and Miss')
@@ -1413,10 +1378,7 @@ export default defineHarness({
     'substitutions-feed-actions': async ctx => {
       const fixture = await scoringGame()
       const gameId = fixture.games[0]
-      // Each created player is read from the server's answer.
-      const page = await openAs(run.scorer, `/games/${gameId}`, {
-        observeNetwork: true
-      })
+      const page = await openAs(run.scorer, `/games/${gameId}`)
       /** A persisted team player created on the side the roster sheet shows. */
       const createPlayer = async (
         first: string,
@@ -1453,7 +1415,7 @@ export default defineHarness({
         await openScoring(page)
         await click(page, 'Open scoring menu')
         await click(page, 'Set Team Rosters')
-        await saveTheLineups(page)
+        await click(page, 'Save Rosters')
         // One pitch to the leadoff man.
         await pitch(page, 'Ball')
         await waitReady(page)

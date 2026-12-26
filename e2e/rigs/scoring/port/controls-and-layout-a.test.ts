@@ -43,7 +43,6 @@ function fakePage(answers: unknown[] = []): any {
     setRects(next: Array<typeof BOX>) {
       rects = next
     },
-    async evaluateOnNewDocument() {},
     on(event: string, listener: (item: any) => void) {
       listeners.set(event, [...(listeners.get(event) ?? []), listener])
     },
@@ -154,9 +153,7 @@ function fieldOn(page = fakePage()): {
   const control = fakeControl()
   const { ctx } = fakeCtx(page, m, control)
   return {
-    field: new ScoringField(ctx, world, { m, page } as any, {
-      observeNetwork: true
-    }),
+    field: new ScoringField(ctx, world, { m, page } as any),
     steps,
     page,
     control
@@ -235,8 +232,7 @@ describe('controls-and-layout-a', function () {
       size: { width: 390, height: 844 },
       touch: true,
       bats: 'right',
-      refuse: 'game',
-      observeNetwork: true
+      refuse: 'game'
     })
     expect(calls[0]).deep.equals(['fixture', 'scoring-field'])
     expect(calls[1][2]).deep.include({
@@ -270,12 +266,7 @@ describe('controls-and-layout-a', function () {
     let ran = false
     await withField(
       ctx,
-      {
-        size: { width: 1, height: 1 },
-        refuse: 'rosters',
-        path: '',
-        observeNetwork: true
-      },
+      { size: { width: 1, height: 1 }, refuse: 'rosters', path: '' },
       async () => {
         ran = true
       }
@@ -299,7 +290,7 @@ describe('controls-and-layout-a', function () {
       }
     )
     expect(String(error)).includes('database')
-    const field = new ScoringField(ctx, world, { m } as any)
+    const field = new ScoringField(ctx, world, { m, page: fakePage() } as any)
     let refused: unknown
     await field.refuse(null).catch((caught: unknown) => {
       refused = caught

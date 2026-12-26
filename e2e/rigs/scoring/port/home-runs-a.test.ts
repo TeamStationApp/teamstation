@@ -116,9 +116,6 @@ function fakeScoring(
     },
     go: async (path: string) => {
       presses.push(`go ${path}`)
-    },
-    finished: async () => {
-      presses.push('finished')
     }
   }
   const resized: unknown[] = []
@@ -252,8 +249,7 @@ describe('home-runs-a rig', function () {
     }
     const s = await openScoring(ctx, {
       bats: 'left',
-      size: { width: 390, height: 844 },
-      observeNetwork: true
+      size: { width: 390, height: 844 }
     })
     expect(done).deep.equals([
       'fixture scoring-field',
@@ -482,7 +478,7 @@ describe('home-runs-a rig', function () {
       async () => passed
     )
     expect(worked).equals(true)
-    expect(passed.presses).deep.equals(['finished', 'closed'])
+    expect(passed.presses).deep.equals(['closed'])
     const failed = fakeScoring()
     let failure: unknown
     await withScoring(

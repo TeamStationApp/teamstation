@@ -31,23 +31,10 @@ export interface Found {
   type: string
   text: string
   rect: Rect
-  /** Inside the angle chips' strip, by its accessibility label. */
-  inStrip?: boolean
 }
 
-/** The accessibility label of the game page's angle chip strip. */
-export const CHIP_STRIP_LABEL = 'Camera angles'
-
-/**
- * Every node with text and bounds, depth first. A node under the angle chip
- * strip is marked `inStrip`, so a chip is told by where it sits in the tree
- * rather than by its shape.
- */
-export function flatten(
-  node: HierarchyNode,
-  into: Found[] = [],
-  inStrip = false
-): Found[] {
+/** Every node with text and bounds, depth first. */
+export function flatten(node: HierarchyNode, into: Found[] = []): Found[] {
   const text = node.text ?? ''
   if (node.bounds != null && text !== '') {
     into.push({
@@ -58,12 +45,10 @@ export function flatten(
         y: node.bounds.y,
         w: node.bounds.width,
         h: node.bounds.height
-      },
-      ...(inStrip ? { inStrip } : {})
+      }
     })
   }
-  const under = inStrip || text === CHIP_STRIP_LABEL
-  for (const child of node.children ?? []) flatten(child, into, under)
+  for (const child of node.children ?? []) flatten(child, into)
   return into
 }
 
@@ -113,85 +98,23 @@ export function passwordField(root: HierarchyNode, label: Rect): Rect | null {
   return focused?.rect ?? null
 }
 
-/**
- * Where the chips' row was: its centre and its height, in screen points, and
- * the strip's left and right edges when the strip itself was found.
- */
+/** Where the chips' row was: its centre and its height, in screen points. */
 export interface ChipRow {
   rowY: number
   rowH: number
-  left?: number
-  right?: number
 }
 
-/** The narrowest cut chip still tapped where it shows, in screen points. */
-const MIN_CHIP_TAP = 24
-
-/**
- * The angle chips' row, from the first of `labels` on the screen as a chip
- * (a pill, wider than tall). The glass tab strip keeps the selected chip in
- * view, but `Primary` itself can be scrolled off it, so any angle anchors it.
- */
-export function chipRowOf(
-  nodes: Found[],
-  labels: readonly string[] = ['Primary']
-): ChipRow | null {
-  // The strip, by its accessibility label: its edges are where chips are
-  // cut, which is inset from the screen's.
-  const strip = nodes.find(
-    node => node.text === CHIP_STRIP_LABEL && node.rect.w > 0 && node.rect.h > 0
-  )
-  if (strip != null) {
-    return {
-      rowY: strip.rect.y + strip.rect.h / 2,
-      rowH: strip.rect.h,
-      left: strip.rect.x,
-      right: strip.rect.x + strip.rect.w
-    }
-  }
-  for (const label of labels) {
-    const chip = nodes.find(
-      node =>
-        node.text === label && node.rect.h > 0 && node.rect.w > node.rect.h
-    )
-    if (chip != null) {
-      return { rowY: chip.rect.y + chip.rect.h / 2, rowH: chip.rect.h }
-    }
-  }
-  return null
+/** The `Primary` chip's row, read before the row is swiped sideways. */
+export function chipRowOf(nodes: Found[]): ChipRow | null {
+  const primary = nodes.find(node => node.text === 'Primary' && node.rect.h > 0)
+  if (primary == null) return null
+  return { rowY: primary.rect.y + primary.rect.h / 2, rowH: primary.rect.h }
 }
 
 /**
- * Which ends of the chip row run off the screen: a chip of `labels` in the
- * row that touches the left or the right edge is cut by it, so more of the
- * row lies that way. A cut chip can be a sliver narrower than it is tall,
- * so the pill shape is not asked for here: the row's height alone keeps
- * the floating navigation's Home out.
- */
-export function chipRowClip(
-  nodes: Found[],
-  row: ChipRow,
-  labels: readonly string[],
-  screenWidth: number
-): { left: boolean; right: boolean } {
-  const inRow = nodes.filter(
-    node =>
-      labels.includes(node.text) &&
-      Math.abs(node.rect.y + node.rect.h / 2 - row.rowY) <= row.rowH / 2
-  )
-  const left = row.left ?? 0
-  const right = row.right ?? screenWidth
-  return {
-    left: inRow.some(node => node.rect.x <= left + 2),
-    right: inRow.some(node => node.rect.x + node.rect.w >= right - 2)
-  }
-}
-
-/**
- * An angle chip on the game page: the node with this exact text under the
- * `Camera angles` strip, or, where the tree does not nest it there, in the
- * same row as the `Primary` chip — never the navigation bar's `Home` — and
- * the largest of them, which is the control rather than its label.
+ * An angle chip on the game page: the node with this exact text in the same
+ * row as the `Primary` chip — never the navigation bar's `Home` — and the
+ * largest of them, which is the control rather than its label.
  *
  * With `row` given, the row recorded before a sideways swipe is used instead
  * of looking for `Primary`: the swipe can carry `Primary` off the screen,
@@ -204,38 +127,17 @@ export function chipFor(
 ): Found | null {
   const at = row ?? chipRowOf(nodes)
   if (at == null) return null
-  const level = nodes.filter(
+  // A chip is a pill, wider than tall: the floating navigation's square Home
+  // button can sit level with the chips, and is not one.
+  const inRow = nodes.filter(
     node =>
       node.text === label &&
+      node.rect.w > node.rect.h &&
       Math.abs(node.rect.y + node.rect.h / 2 - at.rowY) <= at.rowH / 2
   )
-  // Under the strip in the tree, any shape is a chip: a short label makes a
-  // square one, and one the strip's edge cuts is a sliver, tapped where it
-  // shows unless too thin to hit. Only the part inside the strip's edges
-  // counts and is tapped: Android's tree trims a cut node to what shows, but
-  // iOS's and Safari's keep a scrolled-off chip's whole frame. Elsewhere a
-  // chip is a pill, wider than tall: the floating navigation's square Home
-  // button can sit level with the chips, and is not one.
-  const strip = level.filter(node => node.inStrip === true)
-  const inRow =
-    strip.length > 0
-      ? strip
-          .map(node => shownIn(node, at))
-          .filter(node => node.rect.w >= MIN_CHIP_TAP && node.rect.h > 0)
-      : level.filter(node => node.rect.w > node.rect.h)
   return (
     inRow.sort((a, b) => b.rect.w * b.rect.h - a.rect.w * a.rect.h)[0] ?? null
   )
-}
-
-/** A node cut to the strip's left and right edges, where the row has them. */
-function shownIn(node: Found, row: ChipRow): Found {
-  const left = Math.max(node.rect.x, row.left ?? -Infinity)
-  const right = Math.min(node.rect.x + node.rect.w, row.right ?? Infinity)
-  return {
-    ...node,
-    rect: { ...node.rect, x: left, w: Math.max(0, right - left) }
-  }
 }
 
 /** The rig's rectangle for a tree node's bounds. */
@@ -380,67 +282,18 @@ export function pngWidth(png: Uint8Array): number {
   return ((png[16] << 24) | (png[17] << 16) | (png[18] << 8) | png[19]) >>> 0
 }
 
-/**
- * A screenshot's width, from its header: a PNG's IHDR, or a JPEG's frame
- * (SOF) marker, since the Android RPC backend can answer JPEG.
- */
-export function screenshotWidth(image: Uint8Array): number {
-  if (image.length < 4 || image[0] !== 0xff || image[1] !== 0xd8)
-    return pngWidth(image)
-  let i = 2
-  while (i + 3 < image.length) {
-    if (image[i] !== 0xff) break
-    const marker = image[i + 1]
-    if (marker === 0xff) {
-      i++
-      continue
-    }
-    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
-      i += 2
-      continue
-    }
-    const length = (image[i + 2] << 8) | image[i + 3]
-    const frame =
-      marker >= 0xc0 &&
-      marker <= 0xcf &&
-      marker !== 0xc4 &&
-      marker !== 0xc8 &&
-      marker !== 0xcc
-    if (frame) {
-      if (i + 8 >= image.length) break
-      return (image[i + 7] << 8) | image[i + 8]
-    }
-    i += 2 + length
-  }
-  throw new Error('not a PNG or a JPEG with a frame header')
-}
-
 export interface Shot {
-  /** The best guess at when the glass was read. */
   atMs: number
   file: string
-  /** When the screenshot was asked for and came back: the glass was read in between. */
-  askedMs?: number
-  returnedMs?: number
-  /** When the driver says the picture was captured, if it says. */
-  capturedMs?: number
-}
-
-/** A screenshot a driver returns with its own capture time. */
-export interface TimedScreenshot {
-  png: Uint8Array
-  capturedAtMs: number
 }
 
 /**
- * Screenshots into `dir` as a numbered sequence, each stamped with its
- * capture window (asked for, came back) and its middle, until `untilMs` on
- * this machine's clock; a driver that reports when it captured the picture
- * (`TimedScreenshot`) is taken at its word. Spaced at least `everyMs` apart;
- * a phone that is slower to answer simply gives fewer.
+ * Screenshots into `dir` as a numbered sequence, each stamped with when it
+ * came back, until `untilMs` on this machine's clock. Spaced at least
+ * `everyMs` apart; a phone that is slower to answer simply gives fewer.
  */
 export async function sampleScreens(
-  device: { screenshot: () => Promise<Uint8Array | TimedScreenshot> },
+  device: Pick<DeviceDriver, 'screenshot'>,
   dir: string,
   untilMs: number,
   everyMs: number,
@@ -455,31 +308,15 @@ export async function sampleScreens(
   const shots: Shot[] = []
   while (now() < untilMs) {
     const asked = now()
-    const answer = await device.screenshot()
-    const returned = now()
-    const timed = answer instanceof Uint8Array ? null : answer
+    const png = await device.screenshot()
+    // Halfway through the call is the best guess at when the glass was read.
+    const atMs = Math.round((asked + now()) / 2)
     const file = join(
       dir,
       `${String(first + shots.length).padStart(6, '0')}.png`
     )
-    writeFileSync(file, timed?.png ?? (answer as Uint8Array))
-    shots.push(
-      timed == null
-        ? {
-            // Halfway through the call is the best guess at when the glass was read.
-            atMs: Math.round((asked + returned) / 2),
-            file,
-            askedMs: asked,
-            returnedMs: returned
-          }
-        : {
-            atMs: timed.capturedAtMs,
-            file,
-            askedMs: asked,
-            returnedMs: returned,
-            capturedMs: timed.capturedAtMs
-          }
-    )
+    writeFileSync(file, png)
+    shots.push({ atMs, file })
     const wait = everyMs - (now() - asked)
     if (wait > 0) await sleep(wait)
   }

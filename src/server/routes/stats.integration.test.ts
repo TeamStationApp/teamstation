@@ -1004,6 +1004,70 @@ describe('one player’s figures', function () {
       }
     })
 
+    it('shows the home side’s lines and plays to a member of the visitors’ division, when the game counts in both', async function () {
+      const the = db!
+      const { teams } = world
+      const now = new Date()
+      for (const countsInBoth of [true, false]) {
+        const game = await addCrossover(the, world, {
+          home: 'c1',
+          away: 'b1',
+          countsInBoth
+        })
+        const play = `${game}_single`
+        try {
+          await the
+            .insertInto('game_player_stats')
+            .values({
+              id: makeId('gamePlayerStats'),
+              game_id: game,
+              gumbo_id: cPlayer,
+              team_id: teams.c1,
+              pa: 10,
+              ab: 10,
+              h: 1
+            })
+            .execute()
+          await the
+            .insertInto('events')
+            .values({
+              id: play,
+              gameId: game,
+              battingTeamId: teams.c1,
+              hidden: false,
+              startTime: new Date('2027-12-04T17:30:00Z'),
+              createdAt: now,
+              updatedAt: now,
+              gumbo: JSON.stringify({
+                about: { atBatIndex: 0, inning: 1, halfInning: 'bottom' },
+                result: { eventType: 'single' },
+                matchup: { batter: { id: cPlayer } }
+              })
+            })
+            .execute()
+          // A member of B alone: 4 at-bats are the game filed in B.
+          const all = await statsOf('', bMember)
+          expect(all.games).equals(countsInBoth ? 2 : 1)
+          expect(all.batting.ab).equals(countsInBoth ? 14 : 4)
+          const plays = (
+            await ask(`/players/${userIdOfGumbo(cPlayer)}/plays`, bMember)
+          ).body.map((each: any) => each.eventId)
+          expect(plays).to.have.members([
+            cbSingle,
+            cbDouble,
+            ...(countsInBoth ? [play] : [])
+          ])
+        } finally {
+          await the.deleteFrom('events').where('id', '=', play).execute()
+          await the
+            .deleteFrom('game_player_stats')
+            .where('game_id', '=', game)
+            .execute()
+          await the.deleteFrom('games').where('id', '=', game).execute()
+        }
+      }
+    })
+
     it('counts a crossover in each team’s own division’s table and standings, exhibitions only when asked for', async function () {
       const the = db!
       const { teams } = world

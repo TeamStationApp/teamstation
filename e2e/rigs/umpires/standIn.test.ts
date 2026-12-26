@@ -55,8 +55,6 @@ describe('the page API stand-in', function () {
     expect(await standInSeen(web, 'schedule')).equals(1)
     expect(await standInSeen(web, 'seen')).equals(1)
     expect(await standInSeen(web, 'none')).equals(0)
-    expect(web.calls.at(-1)?.[0]).equals('evalBrowserScript')
-    expect(String(web.calls.at(-1)?.[1])).contains('sessionStorage.getItem')
     // New rules keep the counts.
     await standIn(web, [])
     expect(await standInSeen(web, 'notes')).equals(1)

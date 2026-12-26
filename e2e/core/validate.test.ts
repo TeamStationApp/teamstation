@@ -5,12 +5,9 @@ import { dirname, join } from 'node:path'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { faultProblems } from '../faults/catalogue'
-import { excuseProblems } from '../faults/excuseProblems'
 import { loadSpec, ROOT, testFiles } from './manifest'
-import { filesReaching, MODULES } from './modules'
+import { filesReaching } from './modules'
 import {
-  catalogueProblems,
   infraProblems,
   needProblems,
   oldVocabularyProblems,
@@ -216,59 +213,5 @@ describe('the streaming tree under --strict', function () {
     )
     expect(streaming).includes('e2e/rigs/streaming/streamingSession.ts')
     expect(infraProblems(ROOT, streaming, new Set())).deep.equals([])
-  })
-})
-
-describe('catalogueProblems', function () {
-  /** A `named` reader that counts its calls. */
-  function counting(named: Record<string, string[]>): {
-    read: () => Record<string, string[]>
-    calls: () => number
-  } {
-    let calls = 0
-    return {
-      read: () => {
-        calls++
-        return named
-      },
-      calls: () => calls
-    }
-  }
-
-  it("reads each category's named faults once", function () {
-    const named = counting({})
-    expect(
-      catalogueProblems(named.read, { pendingCategories: [...MODULES] })
-    ).deep.equals([])
-    expect(named.calls()).equals(1)
-  })
-
-  it('gives both checks [] when pendingCategories is missing', function () {
-    const named = { people: ['api-500'] }
-    const problems = catalogueProblems(() => named, {})
-    expect(problems).deep.equals([
-      ...faultProblems(named, []),
-      ...excuseProblems(named, [])
-    ])
-    // `[]`, not `undefined`: the converted-category check ran.
-    expect(problems).includes(
-      'account: no spec names "api-500", and the catalogue excuses it nowhere'
-    )
-    expect(problems.length).greaterThan(
-      [...faultProblems(named, []), ...excuseProblems(named, undefined)].length
-    )
-  })
-
-  it('reports a spec id with an unknown category once', function () {
-    expect(
-      catalogueProblems(() => ({ peopel: ['api-500', 'no-audio'] }), {
-        pendingCategories: [...MODULES]
-      })
-    ).deep.equals(['a spec id names an unknown category "peopel"'])
-    expect(
-      catalogueProblems(() => ({ peopel: ['api-500'] }), {
-        pendingCategories: []
-      }).filter(problem => problem.includes('peopel'))
-    ).deep.equals(['a spec id names an unknown category "peopel"'])
   })
 })

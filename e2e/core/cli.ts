@@ -414,8 +414,7 @@ export async function main(
     }
 
     case 'dump': {
-      // Seeds the world's source on a pool stack, then dumps it there. The
-      // accounts `stack up` seeds go first; any other account refuses the stack.
+      // Seeds the world's source on a fresh pool stack, then dumps it there.
       // The stack is the handle file `npm run e2e -- stack up` writes.
       const world = subcommand
       const handleFile = values['stack-handle']

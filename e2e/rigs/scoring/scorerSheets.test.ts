@@ -18,7 +18,6 @@ import {
   offWindow,
   open,
   openScorer,
-  outOfList,
   PAGE_TEXT,
   safariChromeTop,
   scorerOn,
@@ -88,12 +87,6 @@ function device(
 const artifact = (name: string): string => `/run/${name}`
 
 const PLAYER_FIELDS = ['First Name', 'Last Name', 'Jersey Number']
-/** The id the app gives each player field, which names it on iOS in place of its label. */
-const PLAYER_IDS: Record<string, string> = {
-  'First Name': 'playerEntryFirstName',
-  'Last Name': 'playerEntryLastName',
-  'Jersey Number': 'playerEntryJersey'
-}
 
 /**
  * The player sheet's three fields on a device that moves focus late: the
@@ -116,14 +109,8 @@ function playerSheet({
   redraws = [] as string[],
   reportsFocus = false,
   focusLags = 0,
-  lifts = false,
-  ids = false,
-  labelKeyed = [] as string[]
+  lifts = false
 } = {}): { m: any; values: Record<string, string>; steps: unknown[][] } {
-  // With ids, a field's node has its id and no label, and XCUITest names
-  // it by its id, except the fields `labelKeyed` (an older build's).
-  const rawName = (name: string): string =>
-    ids && !labelKeyed.includes(name) ? PLAYER_IDS[name] : name
   const steps: unknown[][] = []
   const values: Record<string, string> = Object.fromEntries(
     PLAYER_FIELDS.map(name => [name, ''])
@@ -146,7 +133,7 @@ function playerSheet({
             ? []
             : [
                 {
-                  ...(ids ? { id: PLAYER_IDS[name] } : { text: name }),
+                  text: name,
                   type: reportsFocus ? 'EditText' : 'TextField',
                   bounds: box(10, y(index), 200, 40),
                   ...(reportsFocus && focused === name && lag === 0
@@ -167,7 +154,7 @@ function playerSheet({
           : PLAYER_FIELDS.map(
               name =>
                 `<XCUIElementTypeStaticText name="${name}" value="${name}"/>` +
-                `<XCUIElementTypeTextField name="${rawName(name)}"${
+                `<XCUIElementTypeTextField name="${name}"${
                   values[name] === '' ? '' : ` value="${values[name]}"`
                 }/>`
             ).join('')
@@ -419,63 +406,6 @@ describe('scorerSheets', function () {
     )
   })
 
-  it('scrolls to a roster row its list grew down under the footer, rather than press the microphone there', async function () {
-    // An iPhone's roster sheet, its Create Player row at `y`.
-    const roster = (y: number): Node => ({
-      type: 'Window',
-      bounds: box(0, 0, 393, 852),
-      children: [
-        {
-          id: 'Edit roster players',
-          bounds: box(16, 231, 361, 501),
-          children: [
-            {
-              text: 'Create Player',
-              type: 'Button',
-              bounds: box(24, y, 345, 79)
-            }
-          ]
-        },
-        { text: 'Dictation', type: 'Button', bounds: box(172, 740, 49, 48) },
-        { text: 'Save Rosters', type: 'Button', bounds: box(232, 746, 145, 36) }
-      ]
-    })
-    const on = (screens: Node[]): ReturnType<typeof device> & { s: any } => {
-      const made = device(screens)
-      return {
-        ...made,
-        s: scorerOn(made.m, 'ios-app', 'https://stack.example.test', artifact)
-      }
-    }
-    const taps = (steps: unknown[][]): unknown[] =>
-      steps.filter(([name]) => name === 'tapOn').map(([, options]) => options)
-    const swipes = (steps: unknown[][]): number =>
-      steps.filter(([name]) => name === 'swipe').length
-
-    const nodes = flat(roster(712))
-    expect(outOfList(nodes, named(nodes, 'Create Player')!)).equals(true)
-    expect(outOfList(nodes, named(nodes, 'Dictation')!)).equals(false)
-    expect(outOfList(nodes, named(nodes, 'Edit roster players')!)).equals(false)
-    const clear = flat(roster(559))
-    expect(outOfList(clear, named(clear, 'Create Player')!)).equals(false)
-
-    // Its middle, 197,752, is the microphone's: scrolled to, then pressed.
-    const grown = on([roster(712), roster(712), roster(559)])
-    await grown.s.tap('Create Player')
-    expect(swipes(grown.steps)).equals(1)
-    expect(taps(grown.steps)).deep.equals([{ point: '197,599' }])
-
-    // In its list, it is pressed where it is; so is the footer's own.
-    const still = on([roster(559)])
-    await still.s.tap('Create Player')
-    await still.s.tap('Dictation')
-    expect(swipes(still.steps)).equals(0)
-    expect(taps(still.steps)).deep.equals([
-      { point: '197,599' },
-      { point: '197,764' }
-    ])
-  })
-
   it("never presses Safari's own Back for a page's Back the page has not drawn", async function () {
     const page: Node = {
       type: 'WebView',
@@ -582,64 +512,6 @@ describe('scorerSheets', function () {
     // An empty value is not read back, and is typed once.
     await s.input('Jersey Number', '')
     expect(values['Jersey Number']).equals('')
-  })
-
-  it('finds a field by the id the app gives it, reads it back by id, and puts a stray back by id', async function () {
-    const { m, values, steps } = playerSheet({
-      ids: true,
-      redraws: ['Jersey Number']
-    })
-    const s = scorerOn(m, 'ios-app', 'https://stack.example.test', artifact)
-    // No node reads First Name: the field is found by playerEntryFirstName.
-    await s.input('First Name', 'Jose')
-    await m.pressKey('Enter')
-    await s.input('Last Name', 'Lopez')
-    await s.input('Jersey Number', '123')
-    expect(values).deep.equals({
-      'First Name': 'Jose',
-      'Last Name': 'Lopez',
-      'Jersey Number': '123'
-    })
-    const typed = steps.flatMap(row =>
-      row[0] === 'inputText' ? [(row[1] as { text: string }).text] : []
-    )
-    // Lopez strays into playerEntryFirstName, which is put back by its id;
-    // Lopez is then read back by id as short and retyped a key at a time.
-    // 123 drops its middle key on the redraw, which only a read by id sees
-    // (XCUITest names no text field Jersey Number), and is typed again.
-    expect(typed).deep.equals([
-      'Jose',
-      'Lopez',
-      'Jose',
-      'L',
-      'o',
-      'p',
-      'e',
-      'z',
-      '123',
-      '1',
-      '2',
-      '3'
-    ])
-  })
-
-  it('does not put back the typed field where the tree keys it by its label', async function () {
-    const { m, values, steps } = playerSheet({
-      ids: true,
-      labelKeyed: ['First Name']
-    })
-    const s = scorerOn(m, 'ios-app', 'https://stack.example.test', artifact)
-    await s.input('First Name', 'Jose')
-    await s.input('Last Name', 'Lopez')
-    expect(values).deep.equals({
-      'First Name': 'Jose',
-      'Last Name': 'Lopez',
-      'Jersey Number': ''
-    })
-    const typed = steps.flatMap(row =>
-      row[0] === 'inputText' ? [(row[1] as { text: string }).text] : []
-    )
-    expect(typed).deep.equals(['Jose', 'Lopez'])
   })
 
   it('fails naming the field and what it holds when the retype misses too', async function () {
@@ -816,7 +688,7 @@ describe('scorerSheets', function () {
   })
 
   it("keeps a phone browser's control clear of Safari's own bottom toolbar, wherever Safari 26 or 27 draws it", function () {
-    // iOS 27.2's Safari (an iPhone 15, 12-03): the address bar at the top and
+    // iOS 27.2's Safari (iPhone15Gray, 12-03): the address bar at the top and
     // a toolbar of its own at the foot, its buttons at y 776.
     const window = box(0, 0, 393, 852)!
     const placeholder: Node = {

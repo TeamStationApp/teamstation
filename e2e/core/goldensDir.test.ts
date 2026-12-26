@@ -10,26 +10,16 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { expect } from 'chai'
-import { after, afterEach, before, beforeEach, describe, it } from 'mocha'
+import { after, before, describe, it } from 'mocha'
 
-import { statusFromCheckpoints } from './checkpoint'
 import {
   browserClassOf,
   goldenKey,
   goldenPinPath,
-  olderChromiumGolden,
   readGoldenSuite
 } from './goldens'
 import { ROOT } from './manifest'
-import { BlockedError } from './result'
-import {
-  compareGoldenInDir,
-  type GoldenOptions,
-  goldensOf,
-  goldensOlderPath,
-  goldensOutPath,
-  MISSING_GOLDEN
-} from './visual'
+import { compareGoldenInDir, goldensOf, goldensOutPath } from './visual'
 
 const KEY =
   'app-shell/lists/list-screens#row/videos-list/web-chromium@chromium-1440x900-128'
@@ -137,34 +127,6 @@ describe('goldens from a folder', function () {
     }
   })
 
-  it("is Blocked with the runner's setup-gap reason for a key whose pin it could not fetch, and asks the device nothing; a key of another class still compares", async function () {
-    const broken = 'people/x#y/notice/ios-app@ios-device-393x852-26'
-    const used = 'people/x#y/notice/ios-app@ios-device-393x852-27'
-    const reason = `setup-gap:goldens-imported: golden ${broken} is pinned at abc, which no stage of paul_x > develop > master holds; import the pinned goldens into the testing Space`
-    const marker = join(goldensDir, `${broken}${MISSING_GOLDEN}`)
-    mkdirSync(dirname(marker), { recursive: true })
-    writeFileSync(marker, `${reason}\n`)
-    let thrown: unknown
-    const seen: any[] = []
-    try {
-      await compareGoldenInDir({
-        device: device('match', seen),
-        runDir: join(scratch, `run-${n++}`),
-        key: broken,
-        golden: {},
-        goldensDir
-      })
-    } catch (error) {
-      thrown = error
-    }
-    expect(thrown).instanceOf(BlockedError)
-    expect((thrown as Error).message).equals(reason)
-    expect(seen).deep.equals([])
-    // The phone the row actually ran on is of another class: its compare is untouched by the broken pin.
-    const { verdict } = await compare('missing', used)
-    expect(verdict.verdict).equals('unbaselined')
-  })
-
   it('is a harness error when the compare itself breaks', async function () {
     let message = ''
     try {
@@ -173,212 +135,6 @@ describe('goldens from a folder', function () {
       message = (error as Error).message
     }
     expect(message).equals('assertScreenshot: the daemon went away')
-  })
-})
-
-describe("an older Chrome's golden", function () {
-  const at = (
-    cls: string,
-    checkpoint = 'menu',
-    surface = 'web-chromium'
-  ): string => goldenKey('scoring/a#b', checkpoint, surface, cls)
-  const WANTED = at('chromium-412x915-159-mesh-gpu')
-  const OLDER = at('chromium-412x915-158-mesh-gpu')
-  let scratch: string
-  beforeEach(function () {
-    scratch = mkdtempSync(join(tmpdir(), 'goldens-older-test-'))
-  })
-  afterEach(function () {
-    rmSync(scratch, { recursive: true, force: true })
-  })
-  const compare = async (
-    reply: 'match' | 'mismatch',
-    held: string[],
-    key = WANTED,
-    golden: GoldenOptions = {}
-  ): Promise<{ verdict: any; runDir: string; seen: any[]; dir: string }> => {
-    const dir = join(scratch, 'goldens')
-    for (const one of held) {
-      mkdirSync(dirname(join(dir, `${one}.png`)), { recursive: true })
-      writeFileSync(join(dir, `${one}.png`), `golden ${one}`)
-    }
-    const runDir = join(scratch, 'run')
-    const seen: any[] = []
-    const verdict = await compareGoldenInDir({
-      device: device(reply, seen),
-      runDir,
-      key,
-      golden,
-      goldensDir: dir
-    })
-    return { verdict, runDir, seen, dir }
-  }
-
-  it('is never used while the exact class has one, whichever way that compares', async function () {
-    for (const [reply, expected] of [
-      ['match', 'pass'],
-      ['mismatch', 'fail']
-    ] as const) {
-      const { verdict, seen, dir } = await compare(reply, [OLDER, WANTED])
-      expect(verdict.verdict).equals(expected)
-      expect(seen[0].path).equals(join(dir, `${WANTED}.png`))
-      expect(verdict.olderGolden).equals(undefined)
-    }
-    // The older one was there to be used: with the exact one gone, it is.
-    rmSync(join(scratch, 'goldens', `${WANTED}.png`))
-    const { verdict } = await compare('match', [OLDER])
-    expect(verdict.olderGolden?.key).equals(OLDER)
-  })
-
-  it('is the nearest older major, never a newer one', async function () {
-    const { verdict, seen, dir } = await compare('match', [
-      at('chromium-412x915-99-mesh-gpu'),
-      OLDER,
-      at('chromium-412x915-157-mesh-gpu'),
-      at('chromium-412x915-160-mesh-gpu')
-    ])
-    expect(verdict.verdict).equals('pass')
-    expect(seen[0].path).equals(join(dir, `${OLDER}.png`))
-    const newer = await compare('match', [], at('chromium-412x915-98-mesh-gpu'))
-    expect(newer.verdict.verdict).equals('unbaselined')
-    expect(newer.verdict.olderGolden).equals(undefined)
-  })
-
-  it('is of the same checkpoint, surface, window size and marker only', async function () {
-    const markers = ['', '-mac', '-mesh', '-mesh-gpu']
-    const dir = join(scratch, 'goldens')
-    for (const own of markers) {
-      const key = at(`chromium-412x915-159${own}`)
-      const same = at(`chromium-412x915-158${own}`)
-      const others = [
-        ...markers
-          .filter(marker => marker !== own)
-          .map(marker => at(`chromium-412x915-158${marker}`)),
-        at(`chromium-390x844-158${own}`),
-        at(`chromium-412x915-158${own}`, 'pop-up'),
-        at(`chromium-412x915-158${own}`, 'menu', 'web-chrome-android')
-      ]
-      rmSync(dir, { recursive: true, force: true })
-      const without = await compare('match', others, key)
-      expect(without.verdict.verdict, own).equals('unbaselined')
-      expect(without.verdict.detail).equals(`no golden for ${key}`)
-      await compare('match', [same], key)
-      expect(olderChromiumGolden(dir, key), own).deep.equals({
-        key: same,
-        major: 158
-      })
-    }
-  })
-
-  it("is compared under the checkpoint's own masks and allowance", async function () {
-    const mask = [{ id: 'clock' }]
-    const usual = await compare('match', [OLDER], WANTED, { mask })
-    expect(usual.seen[0].path).equals(join(usual.dir, `${OLDER}.png`))
-    expect(usual.seen[0].mask).deep.equals(mask)
-    expect(usual.seen[0].thresholdPercentage).equals(99.9)
-    const wider = await compare('match', [OLDER], WANTED, {
-      maxDifferingPercent: 0.5,
-      reason: 'a gradient'
-    })
-    expect(wider.seen[0].path).equals(join(wider.dir, `${OLDER}.png`))
-    expect(wider.seen[0].thresholdPercentage).equals(99.5)
-  })
-
-  it('passes a screen inside the allowance and says which major it matched', async function () {
-    const { verdict, runDir } = await compare('match', [OLDER])
-    expect(verdict.verdict).equals('pass')
-    expect(verdict.key).equals(WANTED)
-    expect(verdict.olderGolden).deep.equals({ key: OLDER, major: 158 })
-    expect(verdict.detail).equals(`matched the Chrome 158 golden ${OLDER}`)
-    expect(goldensOf([{ visual: verdict }])).deep.equals({
-      differs: [],
-      missing: []
-    })
-    expect(existsSync(goldensOutPath(runDir, WANTED))).equals(false)
-  })
-
-  it('leaves a screen outside it unbaselined, with the difference and both pictures', async function () {
-    const { verdict, runDir, dir } = await compare('mismatch', [OLDER])
-    expect(verdict.verdict).equals('unbaselined')
-    expect(verdict.olderGolden).deep.equals({ key: OLDER, major: 158 })
-    expect(verdict.detail).equals(
-      `no golden for ${WANTED}; against the Chrome 158 golden ${OLDER}, 3% of pixels differ (30 of 1000), with 0.1% allowed`
-    )
-    expect(goldensOf([{ visual: verdict }])).deep.equals({
-      differs: [],
-      missing: [WANTED]
-    })
-    expect(readFileSync(goldensOutPath(runDir, WANTED), 'utf8')).equals(
-      'capture of mismatch'
-    )
-    expect(verdict.goldenPath).equals(goldensOlderPath(runDir, OLDER))
-    expect(readFileSync(verdict.goldenPath, 'utf8')).equals(`golden ${OLDER}`)
-    expect(readFileSync(join(dir, `${OLDER}.png`), 'utf8')).equals(
-      `golden ${OLDER}`
-    )
-    expect(existsSync(join(dir, `${WANTED}.png`))).equals(false)
-    const status = statusFromCheckpoints([
-      {
-        id: 'menu',
-        basis: 'MEASURED',
-        expect: 'pass',
-        readBack: 'not-run',
-        visual: verdict
-      }
-    ])
-    expect(status.status).equals('unbaselined')
-    expect(status.reason).equals(
-      `No golden for menu; Checkpoint "menu": ${verdict.detail}`
-    )
-  })
-
-  it('says how far it was from the share alone, or what the device answered without one', async function () {
-    const mismatch = async (data: Record<string, unknown>): Promise<string> => {
-      const error: any = new Error('sizes differ')
-      error.code = 'COMMAND_FAILED'
-      error.result = { data }
-      const dir = join(scratch, 'goldens')
-      mkdirSync(dirname(join(dir, `${OLDER}.png`)), { recursive: true })
-      writeFileSync(join(dir, `${OLDER}.png`), 'golden')
-      const verdict = await compareGoldenInDir({
-        device: {
-          assertScreenshot: async () => {
-            throw error
-          }
-        },
-        runDir: join(scratch, 'run'),
-        key: WANTED,
-        golden: {},
-        goldensDir: dir
-      })
-      expect(verdict.verdict).equals('unbaselined')
-      return verdict.detail ?? ''
-    }
-    expect(await mismatch({ matchPercentage: 98.75 })).contains(
-      ', 1.25% of pixels differ, with 0.1% allowed'
-    )
-    expect(await mismatch({})).contains(', sizes differ, with 0.1% allowed')
-  })
-
-  it('is never looked for on a phone, or for a Chrome whose version cannot be read', async function () {
-    for (const [older, key] of [
-      ['ios-device-393x852-26', 'ios-device-393x852-27'],
-      ['android-device-412x915-15', 'android-device-412x915-16'],
-      ['chromium-412x915-158', 'chromium-412x915-unknown']
-    ]) {
-      const { verdict, seen, dir } = await compare(
-        'match',
-        [at(older)],
-        at(key)
-      )
-      expect(verdict.verdict, key).equals('unbaselined')
-      expect(verdict.detail).equals(`no golden for ${at(key)}`)
-      expect(verdict.olderGolden).equals(undefined)
-      expect(seen[0].path).equals(join(dir, `${at(key)}.png`))
-    }
-    // The same folder answers a Chrome whose version it can read.
-    const { verdict } = await compare('match', [], at('chromium-412x915-159'))
-    expect(verdict.olderGolden?.key).equals(at('chromium-412x915-158'))
   })
 })
 

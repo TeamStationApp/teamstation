@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import { navTabId } from '../../../../src/app/components/tabBarModel'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
-  addressOf,
   apiCall,
   apiGet,
   bodyText,
@@ -141,7 +140,7 @@ async function announcements(ctx: HarnessContext): Promise<void> {
 async function safeSport(ctx: HarnessContext): Promise<void> {
   const world = await chatWorld(ctx, 'browser-chat-family')
   const { people, ids } = world
-  const steps = async (devices: Devices): Promise<void> => {
+  await withDevices(ctx, world, 'safesport', async devices => {
     const keeper = await devices.device('Ha')
     // Pat's team admin may read Pat in full, and is Pat's staff.
     await startDm(devices, keeper, 'Pat', 'Pat Player')
@@ -245,8 +244,7 @@ async function safeSport(ctx: HarnessContext): Promise<void> {
       { expect: [{ text: 'This chat is closed' }] },
       keeper.m
     )
-  }
-  await withDevices(ctx, world, 'safesport', steps, { hovers: false })
+  })
 }
 
 /**
@@ -294,8 +292,8 @@ async function fanFollows(ctx: HarnessContext): Promise<void> {
     await devices.shot(page, 'e17-2-following')
 
     await press(page, `Open ${hawks}`)
-    await until('the Hawks page', async () =>
-      (await addressOf(page)).includes(`/groups/team/${ids.hawks}`)
+    await until('the Hawks page', () =>
+      page.page.url().includes(`/groups/team/${ids.hawks}`)
     )
     const scheduleTab =
       '[aria-label="Team sections"] [role="tab"][aria-label="Schedule"]'

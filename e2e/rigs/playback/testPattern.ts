@@ -12,11 +12,8 @@ import type { Rect } from './motion'
 export const LAYOUT = {
   /** The angle's name, large. */
   label: { x: 0.04, y: 0.06, size: 0.1 },
-  /**
-   * Seven digits of frame number, white on black, centred in the box.
-   * `counterDigits.ts` takes the digits' size on its cut from `size`.
-   */
-  counter: { x: 0.3, y: 0.56, w: 0.4, h: 0.15, size: 0.12 },
+  /** Seven digits of frame number, white on black. */
+  counter: { x: 0.3, y: 0.56, w: 0.4, h: 0.15 },
   /** Media time and wall clock, for people and the webcam. */
   clock: { x: 0.04, y: 0.8, size: 0.05 }
 } as const
@@ -88,10 +85,7 @@ export interface EncodeOptions {
   durationSec: number
   /** A file, or an `rtmp://` URL to send the pattern to live. */
   out: string
-  /**
-   * The font drawn with; none takes FFmpeg's fontconfig default, as a droplet
-   * has. `readCounter` knows Menlo's digits: a font unlike it is left unread.
-   */
+  /** The font drawn with; none takes FFmpeg's fontconfig default, as a droplet has. */
   fontfile?: string
   /**
    * `hevc_videotoolbox` on a Mac, as the uploads were made; `libx265`
@@ -136,7 +130,7 @@ export function patternArgs(options: EncodeOptions): string[] {
   const filter = [
     'noise=alls=12:allf=t',
     `drawbox=x=iw*${counter.x}:y=ih*${counter.y}:w=iw*${counter.w}:h=ih*${counter.h}:color=black:t=fill`,
-    `drawtext=${font}:text='%{eif\\:n\\:d\\:7}':fontsize=h*${counter.size}:` +
+    `drawtext=${font}:text='%{eif\\:n\\:d\\:7}':fontsize=h*${(counter.h * 0.8).toFixed(3)}:` +
       `x=w*${counter.x}+(w*${counter.w}-tw)/2:y=h*${counter.y}+(h*${counter.h}-th)/2`,
     `drawtext=${font}:text='${drawText(options.label)}':fontsize=h*${label.size}:` +
       `x=w*${label.x}:y=h*${label.y}:box=1:boxcolor=black@0.6`,

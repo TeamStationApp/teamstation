@@ -12,7 +12,7 @@ const EDIT = labelIs('Time to edit play')
  * written.
  */
 async function flight(ctx: HarnessContext, outcome: string): Promise<void> {
-  await withFieldPlays(ctx, { observeNetwork: true }, async f => {
+  await withFieldPlays(ctx, {}, async f => {
     await f.chooseHit(outcome)
     const editAtOnce = await f.has(EDIT)
     await f.verify('no-edit-during-flight', () => {

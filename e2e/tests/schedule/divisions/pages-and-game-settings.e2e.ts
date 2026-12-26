@@ -209,7 +209,7 @@ async function openPublicProposal(
   await scrollTo(visitor, label)
   await tap(visitor, label)
   await contains(visitor, 'Accept invitation')
-  expect(await pathOf(visitor)).equals(`/notifications/${proposalId}`)
+  expect(pathOf(visitor)).equals(`/notifications/${proposalId}`)
 }
 
 /** One public game state, opened by a signed-out visitor. */
@@ -281,7 +281,7 @@ async function publicGame(
   const detail = await response.json()
   expect(detail.nonMemberView).equals(true)
   await contains(guest, s.names.Hawks)
-  expect(await pathOf(guest)).equals(`/games/${game}`)
+  expect(pathOf(guest)).equals(`/games/${game}`)
   if (state !== 'recorded') {
     await contains(guest, 'Demo Field')
     await contains(guest, 'Sign in to view event information.')
@@ -547,7 +547,7 @@ export default defineHarness({
       await admin.m.waitForAnimationToEnd()
       await tap(admin, pendingLabel)
       await contains(admin, 'Withdraw invitation')
-      expect(await pathOf(admin)).equals(`/notifications/${s.ids.pending}`)
+      expect(pathOf(admin)).equals(`/notifications/${s.ids.pending}`)
       await visit(ctx, admin, '/schedule?when=upcoming')
       await contains(admin, 'Pending approval')
       await visit(ctx, admin, `/teams/${s.ids.Hawks}?tab=schedule`)
@@ -1091,7 +1091,7 @@ export default defineHarness({
       await tap(admin, 'Save')
       await pathMatches(admin, /^\/notifications\//)
       await contains(admin, 'Pending')
-      const foreignId = (await pathOf(admin)).split('/').at(-1)!
+      const foreignId = pathOf(admin).split('/').at(-1)!
       const [foreign] = await rows(
         ctx,
         'select * from group_requests where id = $1',
@@ -1146,7 +1146,7 @@ export default defineHarness({
       await tap(admin, 'Save')
       await pathMatches(admin, /^\/notifications\//)
       await contains(admin, 'Pending')
-      const hostOnlyId = (await pathOf(admin)).split('/').at(-1)!
+      const hostOnlyId = pathOf(admin).split('/').at(-1)!
       const sides = await rows(
         ctx,
         'select scope_type, approved_by from group_request_sides where request_id = $1',

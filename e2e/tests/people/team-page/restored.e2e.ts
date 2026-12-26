@@ -3,7 +3,6 @@ import { expect } from 'chai'
 import type { FixtureAccount, FixtureManifest } from '../../../core/fixtures'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import type { HTTPRequest } from '../../../core/web'
-import { waitForCss } from '../../../core/webReads'
 import {
   absent,
   apiAs,
@@ -49,7 +48,7 @@ interface Restored {
 async function restored(ctx: HarnessContext, size = WIDE): Promise<Restored> {
   const world = await ctx.fixture(WORLD)
   const web = await openWeb(ctx, size, 'admin')
-  await contains(web, 'YOUR TEAMS')
+  await contains(web.page, 'YOUR TEAMS')
   const tokens = new Map<string, string>()
   const { ids } = world
   return {
@@ -71,7 +70,7 @@ async function restored(ctx: HarnessContext, size = WIDE): Promise<Restored> {
 
 /** The page's section tabs, in order. */
 async function tabsOf(web: WebPage): Promise<Array<string | null>> {
-  return await web.web.evaluate(() =>
+  return await web.page.evaluate(() =>
     [
       ...document.querySelectorAll('[aria-label="Team sections"] [role="tab"]')
     ].map(n => n.textContent)
@@ -83,21 +82,18 @@ async function tabsOf(web: WebPage): Promise<Array<string | null>> {
  * five tabs and no old shortcuts.
  */
 async function shell(web: WebPage, team: string): Promise<void> {
-  await waitForCss(web, '[aria-label="Team sections"]', {
+  await web.page.waitForSelector('[aria-label="Team sections"]', {
     timeout: 15000
   })
-  await contains(web, team)
-  await web.web.waitFor(
-    () => {
-      const text = document.body.textContent
-      if (text === null) return true
-      return !text.includes('Loading…')
-    },
-    { timeout: 30000 }
-  )
+  await contains(web.page, team)
+  await web.page.waitForFunction(() => {
+    const text = document.body.textContent
+    if (text === null) return true
+    return !text.includes('Loading…')
+  })
   expect(await tabsOf(web)).deep.equals(TABS)
-  await absent(web, 'Open team videos and stats')
-  await absent(web, 'Create Game')
+  await absent(web.page, 'Open team videos and stats')
+  await absent(web.page, 'Create Game')
 }
 
 /** Home's Watch and Box Score keep their whole labels at 360 and 375 pixels. */
@@ -129,9 +125,9 @@ async function homePills(ctx: HarnessContext): Promise<void> {
   for (const width of [360, 375]) {
     await web.session.resize({ width, height: 874 })
     await web.visit('/')
-    await contains(web, 'Box Score')
-    await web.web.evaluate(async () => await document.fonts.ready)
-    const labels = await web.web.evaluate(() =>
+    await contains(web.page, 'Box Score')
+    await web.page.evaluate(async () => await document.fonts.ready)
+    const labels = await web.page.evaluate(() =>
       [...document.querySelectorAll<HTMLElement>('[role="button"]')]
         .filter(
           node =>
@@ -180,7 +176,7 @@ async function homePills(ctx: HarnessContext): Promise<void> {
 async function tabsAndBack(ctx: HarnessContext): Promise<void> {
   const r = await restored(ctx)
   const { web, hawks } = r
-  const { m } = web
+  const { page, m } = web
   await ctx.checkpoint('home-nav-after', { expect: [{ text: r.homeRow }] }, m)
   await tap(web, r.homeRow)
   await shell(web, hawks)
@@ -191,36 +187,34 @@ async function tabsAndBack(ctx: HarnessContext): Promise<void> {
   }
   await tap(web, 'Schedule', 'tab')
   await tap(web, 'Manage')
-  await contains(web, 'TEAM MANAGEMENT')
+  await contains(page, 'TEAM MANAGEMENT')
   await ctx.checkpoint(
     'team-settings-after',
     { expect: [{ text: 'TEAM MANAGEMENT' }] },
     m
   )
   await m.back()
-  await contains(web, 'SCHEDULE')
+  await contains(page, 'SCHEDULE')
   // Maestro has Back but no Forward: the browser's own history goes forward.
   await m.evalBrowserScript({ script: 'window.history.forward(); return true' })
-  await contains(web, 'TEAM MANAGEMENT')
+  await contains(page, 'TEAM MANAGEMENT')
   await m.back()
   await shell(web, hawks)
-  expect(await web.web.url()).includes('tab=schedule')
-  await contains(web, 'SCHEDULE')
+  expect(page.url()).includes('tab=schedule')
+  await contains(page, 'SCHEDULE')
   await tap(web, 'Manage')
-  await contains(web, 'TEAM MANAGEMENT')
+  await contains(page, 'TEAM MANAGEMENT')
   for (const label of [
     'Add Person to Team',
     'Create Invite Link',
     'Demo City, Demo Region, US'
   ]) {
     await tap(web, label)
-    expect(await web.web.evaluate(() => document.body.textContent)).not.equals(
-      ''
-    )
+    expect(await page.evaluate(() => document.body.textContent)).not.equals('')
     // The child page has an address of its own, which opens it again.
-    await m.openLink({ link: await web.web.url() })
+    await m.openLink({ link: page.url() })
     await contains(
-      web,
+      page,
       label === 'Add Person to Team'
         ? 'Add people'
         : label === 'Create Invite Link'
@@ -228,14 +222,14 @@ async function tabsAndBack(ctx: HarnessContext): Promise<void> {
           : 'City'
     )
     await m.back()
-    await contains(web, 'TEAM MANAGEMENT')
+    await contains(page, 'TEAM MANAGEMENT')
   }
   // Back leaves a typed name unsaved.
   await fill(web, 'Name', 'Demo Canceled Edit')
   await m.back()
   await shell(web, hawks)
-  await contains(web, 'SCHEDULE')
-  await absent(web, 'Demo Canceled Edit')
+  await contains(page, 'SCHEDULE')
+  await absent(page, 'Demo Canceled Edit')
   await tap(web, 'Manage')
   await fill(web, 'Name', 'Demo Renamed Hawks')
   await m.tapOn({
@@ -244,13 +238,13 @@ async function tabsAndBack(ctx: HarnessContext): Promise<void> {
   await tap(web, 'Use initials')
   await tap(web, 'Save photo')
   await tap(web, 'Save name')
-  await contains(web, 'Name saved')
+  await contains(page, 'Name saved')
   await m.back()
-  await waitForCss(web, '[aria-label="Team sections"]', {
+  await page.waitForSelector('[aria-label="Team sections"]', {
     timeout: 15000
   })
-  await contains(web, 'Demo Renamed Hawks')
-  expect(await web.web.url()).includes('tab=schedule')
+  await contains(page, 'Demo Renamed Hawks')
+  expect(page.url()).includes('tab=schedule')
   await ctx.checkpoint('renamed', {
     expect: [{ text: 'Demo Renamed Hawks' }],
     readBack: async () => {
@@ -269,7 +263,7 @@ async function tabsAndBack(ctx: HarnessContext): Promise<void> {
   await tap(web, 'Manage')
   await fill(web, 'Name', hawks)
   await tap(web, 'Save name')
-  await contains(web, 'Name saved')
+  await contains(page, 'Name saved')
   await m.back()
   await shell(web, hawks)
 }
@@ -320,9 +314,10 @@ async function addresses(ctx: HarnessContext): Promise<void> {
 async function standingsKey(ctx: HarnessContext): Promise<void> {
   const r = await restored(ctx)
   const { web, ids } = r
+  const { page } = web
   const foxes = `[aria-label="Open ${ids.foxesName}"]`
   await web.visit(`/groups/division/${ids.divisionA}`)
-  await contains(web, 'PH means placeholder team.')
+  await contains(page, 'PH means placeholder team.')
   await ctx.checkpoint('division-tabs-after', {
     expect: [{ text: 'PH means placeholder team.' }]
   })
@@ -330,7 +325,7 @@ async function standingsKey(ctx: HarnessContext): Promise<void> {
     expect: [{ text: 'PH means placeholder team.' }],
     readBack: async () => {
       expect(
-        await web.web.evaluate(
+        await page.evaluate(
           () =>
             document.querySelectorAll('[aria-label="Placeholder team"]').length
         )
@@ -338,14 +333,13 @@ async function standingsKey(ctx: HarnessContext): Promise<void> {
     }
   })
   const columnX = async (): Promise<number> =>
-    await web.web.evaluate((css: string) => {
-      const column = document.querySelector(css)
-      if (column === null) throw new Error(`No element at ${css}`)
-      return column.getBoundingClientRect().x
-    }, foxes)
+    await page.evaluate(
+      (css: string) => document.querySelector(css)!.getBoundingClientRect().x,
+      foxes
+    )
   const frozen = await columnX()
   await tap(web, 'Include Exhibitions', 'tab')
-  await contains(web, '.625')
+  await contains(page, '.625')
   await ctx.checkpoint('standings-exhibitions', {
     expect: [{ text: '.625' }],
     readBack: async () => {
@@ -364,29 +358,27 @@ async function publicShell(ctx: HarnessContext): Promise<void> {
   const { ids } = world
   // Observed, so the page's requests reach `requests` below.
   const v = await openWeb(ctx, WIDE, undefined, { observeNetwork: true })
-  const { m } = v
+  const { page, m } = v
   const requests: string[] = []
-  v.session.page.on('request', (request: HTTPRequest) =>
-    requests.push(request.url())
-  )
+  page.on('request', (request: HTTPRequest) => requests.push(request.url()))
   await v.visit(`/groups/team/${ids.teamA}`)
-  await contains(v, 'GAME VIDEO LIBRARY')
+  await contains(page, 'GAME VIDEO LIBRARY')
   await ctx.checkpoint('public-team-after', {
     expect: [{ text: 'GAME VIDEO LIBRARY' }]
   })
   await tap(v, 'Schedule', 'tab')
-  await contains(v, 'SCHEDULE AND RESULTS')
+  await contains(page, 'SCHEDULE AND RESULTS')
   await ctx.checkpoint('public-team-schedule-after', {
     expect: [{ text: 'SCHEDULE AND RESULTS' }]
   })
   await tap(v, 'Team', 'tab')
-  await contains(v, 'TEAM INFORMATION')
-  await contains(v, 'ADMINS')
+  await contains(page, 'TEAM INFORMATION')
+  await contains(page, 'ADMINS')
   await ctx.checkpoint('public-team-directory-after', {
     expect: [{ text: 'TEAM INFORMATION' }, { text: 'ADMINS' }]
   })
   await tap(v, 'Stats', 'tab')
-  await contains(v, MEMBERS_ONLY)
+  await contains(page, MEMBERS_ONLY)
   await ctx.checkpoint('public-team-stats-after', {
     expect: [{ text: MEMBERS_ONLY }],
     readBack: async () => {
@@ -401,11 +393,11 @@ async function publicShell(ctx: HarnessContext): Promise<void> {
     }
   })
   await v.visit(`/teams/${ids.teamA}?tab=team`)
-  await contains(v, 'TEAM INFORMATION')
+  await contains(page, 'TEAM INFORMATION')
   await v.visit(`/groups/team/${ids.foxes}`)
   await tap(v, 'Stats', 'tab')
-  await contains(v, MEMBERS_ONLY)
-  await absent(v, 'Manage')
+  await contains(page, MEMBERS_ONLY)
+  await absent(page, 'Manage')
   await ctx.checkpoint(
     'placeholder-public',
     { expect: [{ text: MEMBERS_ONLY }, { text: 'Manage', absent: true }] },
@@ -418,9 +410,9 @@ async function narrow(ctx: HarnessContext): Promise<void> {
   const r = await restored(ctx, { width: 390, height: 844 })
   const { web } = r
   await tap(web, r.homeRow)
-  await contains(web, 'GAME VIDEO LIBRARY')
+  await contains(web.page, 'GAME VIDEO LIBRARY')
   await tap(web, 'Schedule', 'tab')
-  await contains(web, 'Pending approval')
+  await contains(web.page, 'Pending approval')
   await ctx.checkpoint('narrow-pending', {
     expect: [{ text: 'Pending approval' }]
   })
@@ -430,7 +422,7 @@ async function narrow(ctx: HarnessContext): Promise<void> {
 async function creationLands(ctx: HarnessContext): Promise<void> {
   const r = await restored(ctx)
   const { web } = r
-  const { m } = web
+  const { page, m } = web
   await web.visit('/')
   await tap(web, 'Create Team')
   await fill(web, 'Team name', 'Demo Created Team')
@@ -440,19 +432,19 @@ async function creationLands(ctx: HarnessContext): Promise<void> {
   // stand-in answers every city search with Springfield, Illinois.
   await fill(web, 'City', 'Springfield')
   await m.tapOn({ css: '[aria-label^="Choose Springfield,"]', timeout: 15000 })
-  await contains(web, 'Save to use Springfield')
+  await contains(page, 'Save to use Springfield')
   await tap(web, 'Save')
-  await contains(web, 'Springfield, Illinois')
+  await contains(page, 'Springfield, Illinois')
   await tap(web, 'Continue')
   await tap(web, 'Use initials')
   await tap(web, 'Continue')
   await tap(web, 'Create Team')
-  await contains(web, 'Demo Created Team')
-  await waitForCss(web, '[aria-label="Team sections"]')
+  await contains(page, 'Demo Created Team')
+  await page.waitForSelector('[aria-label="Team sections"]')
   // In no league and no division yet, it has no Orgs tab.
   expect(await tabsOf(web)).deep.equals(TABS.filter(tab => tab !== 'Orgs'))
-  await absent(web, 'Open team videos and stats')
-  await absent(web, 'Create Game')
+  await absent(page, 'Open team videos and stats')
+  await absent(page, 'Create Game')
   await ctx.checkpoint('created-team', {
     expect: [{ text: 'Demo Created Team' }]
   })
@@ -465,10 +457,10 @@ async function creationLands(ctx: HarnessContext): Promise<void> {
 async function declinedBehindGear(ctx: HarnessContext): Promise<void> {
   const r = await restored(ctx)
   const { web, hawks, ids } = r
-  const { m } = web
+  const { page, m } = web
   await web.visit(`/teams/${ids.teamA}?tab=schedule`)
   await shell(web, hawks)
-  await contains(web, 'Pending approval')
+  await contains(page, 'Pending approval')
   const declined = await r.api(
     r.world.accounts.visitorsAdmin,
     'POST',
@@ -480,33 +472,27 @@ async function declinedBehindGear(ctx: HarnessContext): Promise<void> {
   // the declined row gone.
   await web.visit(`/teams/${ids.teamA}?tab=schedule`)
   await shell(web, hawks)
-  await web.web.waitFor(
-    () => !document.body.innerText.includes('Pending approval'),
-    { timeout: 30000 }
+  await page.waitForFunction(
+    () => !document.body.innerText.includes('Pending approval')
   )
-  expect(await web.web.url()).includes('tab=schedule')
+  expect(page.url()).includes('tab=schedule')
   await tap(web, 'Manage')
-  await contains(web, 'Delete declined entry')
+  await contains(page, 'Delete declined entry')
   await tap(web, 'Open game proposal')
-  await web.web.waitFor(
+  await page.waitForFunction(
     (expected: string) => window.location.pathname === expected,
     { timeout: 15000 },
     `/notifications/${ids.pendingId}`
   )
-  expect(new URL(await web.web.url()).pathname).equals(
-    `/notifications/${ids.pendingId}`
-  )
-  await contains(web, 'Declined')
+  expect(new URL(page.url()).pathname).equals(`/notifications/${ids.pendingId}`)
+  await contains(page, 'Declined')
   await m.back()
-  await contains(web, 'Delete declined entry')
+  await contains(page, 'Delete declined entry')
   await tap(web, 'Delete declined entry')
-  await web.web.waitFor(
-    () => {
-      const text = document.body.textContent
-      return text !== null && !text.includes('Delete declined entry')
-    },
-    { timeout: 30000 }
-  )
+  await page.waitForFunction(() => {
+    const text = document.body.textContent
+    return text !== null && !text.includes('Delete declined entry')
+  })
   await ctx.checkpoint('declined-deleted', {
     expect: [{ text: 'Delete declined entry', absent: true }],
     readBack: async () => {

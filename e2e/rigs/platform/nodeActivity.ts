@@ -17,8 +17,8 @@ import { SEED_VARYING, seedGolden } from './seedMasks'
 
 /**
  * Node administration's User Management on the web: its navigation, as
- * Mason taps, scrolls and typing, the page read through the session's
- * `web`, and the node's activity read through the API as the people it seeds.
+ * maestro-d taps, scrolls and typing, the page read where maestro-d cannot,
+ * and the node's activity read through the API as the people it seeds.
  */
 
 /** A label as a quoted CSS attribute value: backslashes and quotes escaped. */
@@ -65,7 +65,7 @@ export async function signedInBrowser(
 export async function location(
   web: WebSession
 ): Promise<{ pathname: string; search: string }> {
-  return await web.web.evaluate(() => ({
+  return await web.page.evaluate(() => ({
     pathname: window.location.pathname,
     search: window.location.search
   }))
@@ -86,7 +86,7 @@ export async function waitForLocation(
 
 /** The text the page shows, as a person reads it. */
 export async function bodyText(web: WebSession): Promise<string> {
-  return await web.web.evaluate(() => document.body.innerText)
+  return await web.page.evaluate(() => document.body.innerText)
 }
 
 /** Waits until the page shows `text`. */
@@ -107,7 +107,7 @@ export async function waitForCss(
   timeoutMs = 30_000
 ): Promise<void> {
   await eventually(async () => {
-    const found = await web.web.evaluate(
+    const found = await web.page.evaluate(
       (selector: string) => document.querySelector(selector) != null,
       css
     )
@@ -152,24 +152,18 @@ async function tapFound(
 
 /**
  * Taps the button named `name` by its label or its text, the page's own
- * before the navigation sidebar's, which shares some names. Given several
- * names, the button may have any one of them, each matched whole: one whose
- * label the app changes with its state.
+ * before the navigation sidebar's, which shares some names.
  */
-export async function tapNamed(
-  web: WebSession,
-  name: string | readonly string[]
-): Promise<void> {
-  const names = typeof name === 'string' ? [name] : [...name]
+export async function tapNamed(web: WebSession, name: string): Promise<void> {
   await tapFound(
     web,
-    `const names = ${scriptLiteral(names)}
+    `const name = ${scriptLiteral(name)}
       const all = [...document.querySelectorAll('[role="button"], [role="tab"], button')]
-        .filter(n => names.includes(n.getAttribute('aria-label')) ||
-          names.includes(String(n.textContent).trim()))
+        .filter(n => n.getAttribute('aria-label') === name ||
+          String(n.textContent).trim() === name)
       const own = all.filter(n => n.closest('[data-testid="navigation-sidebar"]') == null)
       return own.length > 0 ? own[own.length - 1] : all[0]`,
-    names.join(' or ')
+    name
   )
 }
 
@@ -200,7 +194,7 @@ export async function fillField(
       return true`
   })
   await web.m.tapOn({ css, timeout: 15_000 })
-  const held = await web.web.evaluate(
+  const held = await web.page.evaluate(
     // No ?? or ?. in the page: sucrase turns them into helpers it lacks.
     (selector: string) => {
       const field = document.querySelector<HTMLInputElement>(selector)
@@ -217,7 +211,7 @@ export async function drawnLabels(
   web: WebSession,
   prefix: string
 ): Promise<string[]> {
-  return await web.web.evaluate(
+  return await web.page.evaluate(
     (css: string) =>
       [...document.querySelectorAll(css)].map(node =>
         String(node.getAttribute('aria-label'))
@@ -277,7 +271,7 @@ export async function titleInHeader(
   web: WebSession,
   title: string
 ): Promise<boolean> {
-  return await web.web.evaluate((text: string) => {
+  return await web.page.evaluate((text: string) => {
     return [...document.querySelectorAll<HTMLElement>('div')].some(node => {
       if (node.textContent !== text) return false
       const box = node.getBoundingClientRect()
@@ -291,11 +285,7 @@ export async function titleInHeader(
   }, title)
 }
 
-/**
- * The ids of every login the page read from the API, in order. It listens on
- * the puppeteer page, so its browser is opened with `observeNetwork`, which a
- * mesh browser refuses (mason#77).
- */
+/** The ids of every login the page read from the API, in order. */
 export function watchLogins(web: WebSession): string[] {
   const seen: string[] = []
   web.page.on('response', response => {
@@ -398,14 +388,12 @@ const GROUP_NAMES = [
  * A golden for the page as it is now, leaving out what differs from one
  * seed of `world` to the next (`seedGolden`): every text or field naming
  * its nonce, and the initials tiles of its people and groups, tinted from
- * their ids. `also` names other people drawn, such as a new name; `ids`,
- * the test ids of elements whose drawing other worlds on the stack decide.
+ * their ids. `also` names other people drawn, such as a new name.
  */
 export async function worldGolden(
   web: WebSession,
   world: FixtureManifest,
-  also: string[] = [],
-  ids: string[] = []
+  also: string[] = []
 ): Promise<GoldenOptions> {
   const people = [
     ...Object.values(world.accounts).map(account => account.displayName),
@@ -417,7 +405,7 @@ export async function worldGolden(
       ...GROUP_NAMES.map(initialsOf)
     ])
   ]
-  return await seedGolden(web.m, { nonce: world.nonce, texts, ids }, web)
+  return await seedGolden(web.m, { nonce: world.nonce, texts }, web)
 }
 
 /** The id of the overlay `maskNodeWide` lays over node-wide content. */

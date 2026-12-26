@@ -8,7 +8,6 @@ import {
   setTrajectory
 } from '../../fieldPointer'
 import { scriptLiteral } from '../../pageScript'
-import { requestList, type WatchOptions } from '../scoringPage'
 import { openWebScorer, type WebScorer } from '../webScorer'
 
 /**
@@ -71,7 +70,7 @@ export function styleScript(css: string): string {
 
 export type Base = 'First base' | 'Second base' | 'Third base'
 
-export interface FieldPlaysOptions extends WatchOptions {
+export interface FieldPlaysOptions {
   /** The browser's window; 1200 × 900 unless given. */
   size?: { width: number; height: number }
   /** How Jordan K., the first batter, bats; the world's switch otherwise. */
@@ -84,7 +83,7 @@ export interface FieldPlays {
   m: any
   page: WebScorer['page']
   field: FieldDriver
-  /** Writes the scorer never asked for, as `METHOD /path`; needs `observeNetwork`. */
+  /** Writes the scorer never asked for, as `METHOD /path`. */
   stray: string[]
   /** Presses the enabled control labelled `label`. */
   click: (label: string) => Promise<void>
@@ -125,23 +124,15 @@ export async function until(
   }
 }
 
-/**
- * Plays made on a scorer already open on the game's scoring screen; `stray`
- * is kept only with `observeNetwork`, on a scorer opened with it.
- */
-export function fieldPlays(
-  ctx: HarnessContext,
-  scorer: WebScorer,
-  asked: WatchOptions = {}
-): FieldPlays {
+/** Plays made on a scorer already open on the game's scoring screen. */
+export function fieldPlays(ctx: HarnessContext, scorer: WebScorer): FieldPlays {
   const { m, page } = scorer
-  const stray = requestList<string>(asked, '`stray`')
-  if (asked.observeNetwork === true)
-    page.on('request', request => {
-      const url = new URL(request.url())
-      if (strayWrite(request.method(), url.pathname))
-        stray.push(`${request.method()} ${url.pathname}`)
-    })
+  const stray: string[] = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (strayWrite(request.method(), url.pathname))
+      stray.push(`${request.method()} ${url.pathname}`)
+  })
   const field = scorer.field()
   const shown = async (css: string, timeout = 30000): Promise<void> => {
     await page.waitForSelector(css, { timeout })
@@ -272,14 +263,9 @@ export async function openFieldPlays(
   const scorer = await openWebScorer(
     ctx,
     'scorer',
-    options.size ?? { width: 1200, height: 900 },
-    {
-      observeNetwork: options.observeNetwork,
-      watchWrites: options.watchWrites,
-      world
-    }
+    options.size ?? { width: 1200, height: 900 }
   )
-  const plays = fieldPlays(ctx, scorer, options)
+  const plays = fieldPlays(ctx, scorer)
   await scorer.go(`/games/${world.ids.game}/score`)
   await plays.shown(FIELD_READY, 60000)
   await plays.ready()
@@ -294,7 +280,6 @@ export async function withFieldPlays(
 ): Promise<void> {
   const plays = await openFieldPlays(ctx, options)
   await body(plays)
-  await plays.scorer.finished()
   // A failed scenario's browser stays up for the harness's evidence.
   await plays.scorer.session.close()
 }

@@ -2,15 +2,14 @@ import { expect } from 'chai'
 
 import { eventually } from '../../core/readback'
 import type { HarnessContext, WebSession } from '../../core/spec'
-import { exists } from '../../core/webReads'
 import { scriptLiteral } from '../pageScript'
 import type { Box } from './geometry'
 import { byLabel, openPath, signedInBrowser, waitForText } from './nodeActivity'
 
 /**
  * The People sections of a league, a division and a team, and a person's
- * Affiliations on Account: where they are, and what the page shows of them,
- * read through the session's `web` (section counts, switches, boxes).
+ * Affiliations on Account: where they are, and what the page shows of them
+ * that maestro-d cannot read (section counts, switches, boxes).
  */
 
 export const DESKTOP = { width: 1280, height: 900 }
@@ -38,7 +37,7 @@ export async function leafCount(
   web: WebSession,
   text: string
 ): Promise<number> {
-  return await web.web.evaluate(
+  return await web.page.evaluate(
     (name: string) =>
       [...document.querySelectorAll('*')].filter(
         node => node.childElementCount === 0 && node.textContent === name
@@ -52,7 +51,10 @@ export async function hasLabel(
   web: WebSession,
   label: string
 ): Promise<boolean> {
-  return await exists(web, byLabel(label))
+  return await web.page.evaluate(
+    (css: string) => document.querySelector(css) != null,
+    byLabel(label)
+  )
 }
 
 /** The count beside the section holding `css`, as its header shows it. */
@@ -60,7 +62,7 @@ export async function sectionCount(
   web: WebSession,
   css: string
 ): Promise<string | null> {
-  return await web.web.evaluate((selector: string) => {
+  return await web.page.evaluate((selector: string) => {
     const button = document.querySelector(selector)
     let section = button === null ? null : button.parentElement
     while (
@@ -81,7 +83,7 @@ export async function pillAndCount(
   web: WebSession,
   label: string
 ): Promise<{ pill: Box; count: Box } | null> {
-  return await web.web.evaluate((css: string) => {
+  return await web.page.evaluate((css: string) => {
     const button = document.querySelector(css)
     let row = button === null ? null : button.parentElement
     while (
@@ -111,7 +113,7 @@ export async function pillAndCount(
 export async function switchesOf(
   web: WebSession
 ): Promise<Array<{ label: string | null; on: boolean; locked: boolean }>> {
-  return await web.web.evaluate(() =>
+  return await web.page.evaluate(() =>
     [...document.querySelectorAll('[role="switch"]')].map(node => ({
       label: node.getAttribute('aria-label'),
       on:
@@ -128,7 +130,7 @@ export async function switchesOf(
 export async function affiliationsText(web: WebSession): Promise<string> {
   let text = ''
   await eventually(async () => {
-    text = await web.web.evaluate(
+    text = await web.page.evaluate(
       // No ?? or ?. in the page: sucrase turns them into helpers it lacks.
       () => {
         const list = document.querySelector(
@@ -146,7 +148,7 @@ export async function affiliationsText(web: WebSession): Promise<string> {
 export async function affiliationsBelowAddEmail(
   web: WebSession
 ): Promise<boolean> {
-  return await web.web.evaluate(() => {
+  return await web.page.evaluate(() => {
     const add = [...document.querySelectorAll('[role="button"]')].find(
       node => node.textContent === 'Add email address'
     )
@@ -164,7 +166,7 @@ export async function playerRowLabel(
   web: WebSession,
   first: string
 ): Promise<string | null> {
-  return await web.web.evaluate(
+  return await web.page.evaluate(
     // No ?? or ?. in the page: sucrase turns them into helpers it lacks.
     (css: string) => {
       const row = document.querySelector(css)
@@ -203,7 +205,7 @@ export async function centreAffiliations(web: WebSession): Promise<void> {
  */
 export async function affiliationsInView(web: WebSession): Promise<boolean> {
   // No ?? or ?. in the page: sucrase turns them into helpers it lacks.
-  return await web.web.evaluate(() => {
+  return await web.page.evaluate(() => {
     const heading = [...document.querySelectorAll('*')].find(
       node =>
         node.childElementCount === 0 && node.textContent === 'AFFILIATIONS'

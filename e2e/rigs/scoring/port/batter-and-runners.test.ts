@@ -307,10 +307,7 @@ describe('batter-and-runners rig', function () {
         steps.push(`sign in ${role}`)
       }
     }
-    const game = await openFieldGame(ctx, {
-      bats: 'left',
-      observeNetwork: true
-    })
+    const game = await openFieldGame(ctx, { bats: 'left' })
     expect(sql).deep.equals([
       ['update users set bats = $1 where id = $2', ['left', 'U']]
     ])
@@ -328,7 +325,7 @@ describe('batter-and-runners rig', function () {
       ])
         listener({ method: () => method, url: () => url })
     expect(game.unexpected).deep.equals(['PATCH /api/v1/games/G'])
-    const plain = await openFieldGame(ctx, { observeNetwork: true })
+    const plain = await openFieldGame(ctx)
     expect(plain.world.ids.game).equals('G')
     expect((sql[1] as unknown[])[1]).deep.equals(['switch', 'U'])
     let failure: unknown
@@ -342,12 +339,8 @@ describe('batter-and-runners rig', function () {
 
   it('closes the browser after a passing scenario and keeps it after a failure', async function () {
     let closed = 0
-    let unsettled = false
     const game = {
       scorer: {
-        finished: async () => {
-          if (unsettled) throw new Error('never settled')
-        },
         session: {
           close: async () => {
             closed++
@@ -368,16 +361,7 @@ describe('batter-and-runners rig', function () {
     )
     expect(seen).equals(game)
     expect(closed).equals(1)
-    // Work that passed with its page's writes unsettled is a failure too.
-    unsettled = true
     let failure: unknown
-    await withFieldGame(ctx, {}, async () => undefined, open).catch(
-      (error: unknown) => {
-        failure = error
-      }
-    )
-    expect(String(failure)).contains('never settled')
-    expect(closed).equals(1)
     await withFieldGame(
       ctx,
       {},

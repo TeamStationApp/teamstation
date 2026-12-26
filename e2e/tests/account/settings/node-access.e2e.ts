@@ -3,15 +3,12 @@ import { expect } from 'chai'
 import { defineHarness } from '../../../core/spec'
 import {
   contains,
-  evaluate,
-  exists,
   expectCancel,
   fill,
   go,
   literal,
   openSettings,
-  tap,
-  waitForCss
+  tap
 } from './settingsScreens'
 
 /**
@@ -53,10 +50,7 @@ export default defineHarness({
       await ctx.checkpoint('node-access', {
         expect: [{ text: 'Node administration' }]
       })
-      const content = await evaluate(
-        web,
-        () => document.documentElement.outerHTML
-      )
+      const content = await web.page.content()
       expect(content).not.includes('Refresh accounts')
       expect(content).not.includes(
         `Suspend ${world.accounts.admin.displayName}`
@@ -68,7 +62,9 @@ export default defineHarness({
         expect: [{ text: literal(`Add ${member.displayName}`) }]
       })
       await tap(web, `Add ${member.displayName}`)
-      await waitForCss(web, `[aria-label="Revoke ${member.displayName}"]`)
+      await web.page.waitForSelector(
+        `[aria-label="Revoke ${member.displayName}"]`
+      )
       await tap(web, `Revoke ${member.displayName}`)
       await contains(web, `Revoke node access for ${member.displayName}?`)
       await expectCancel(web, true)
@@ -81,11 +77,11 @@ export default defineHarness({
       })
       await tap(web, 'Cancel')
       expect(
-        await exists(web, `[aria-label="Revoke ${member.displayName}"]`)
-      ).equals(true)
+        await web.page.$(`[aria-label="Revoke ${member.displayName}"]`)
+      ).not.equals(null)
       await tap(web, `Revoke ${member.displayName}`)
       await tap(web, 'Confirm revoke')
-      await waitForCss(web, `[aria-label="Add ${member.displayName}"]`)
+      await web.page.waitForSelector(`[aria-label="Add ${member.displayName}"]`)
       await ctx.checkpoint('node-revoked', {
         expect: [{ text: literal(`Add ${member.displayName}`) }]
       })

@@ -165,69 +165,22 @@ const tail = (logs, lines = 15) =>
     .slice(-lines)
     .join('\n')
 
-/** The address a droplet's link-local metadata service gives its public interface; each try is short. */
+/** The address DigitalOcean's metadata service gives a droplet's public interface. */
 export const PUBLIC_ADDRESS_COMMAND =
-  'curl -fsS --max-time 5 http://169.254.169.254/metadata/v1/interfaces/public/0/ipv4/address'
+  'curl -fsS --max-time 10 http://169.254.169.254/metadata/v1/interfaces/public/0/ipv4/address'
 
 /**
- * How long publicAddressOf reads the metadata service in all, tries and pauses
- * together; the longest one try may take through the relay; and the shortest
- * a try may be given (curl's 5 s and the relay's start), so none starts that
- * the bound would cut short.
+ * A machine's own public address, read on the machine: Mason's machine answer
+ * names none. `host` is the machine's remote() (ssh over Mason's relay).
  */
-export const PUBLIC_ADDRESS_WAIT_MS = 120_000
-export const PUBLIC_ADDRESS_TRY_MS = 30_000
-export const PUBLIC_ADDRESS_MIN_TRY_MS = 8000
-/** The pauses between its tries: doubling from the first, never past the last. */
-export const PUBLIC_ADDRESS_PAUSE_MS = [2000, 15_000]
-
-const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/
-
-/**
- * A machine's own public address. Mason's machine answer `machine` gives it
- * as `address` once the machine has one (a machine on a VM host has no
- * metadata service at all): that is taken without asking the machine.
- * Otherwise it is read on the machine through `host`, its remote() (ssh over
- * Mason's relay), from the metadata service, which may not answer a machine
- * just ready: a try that fails (connect, timeout, an error status, a relay
- * failure) or answers no address is asked again after a pause (doubling,
- * capped), for up to `waitMs` in all, and then fails with the last miss. The
- * bound holds the tries' time too: each try's timeout is cut to what is left,
- * and no pause is taken unless a try of PUBLIC_ADDRESS_MIN_TRY_MS still fits
- * after it. Only the first try runs whatever is left (`waitMs` 0 still asks
- * once).
- */
-export async function publicAddressOf(
-  host,
-  {
-    machine,
-    waitMs = PUBLIC_ADDRESS_WAIT_MS,
-    sleep = wait,
-    clock = () => Date.now()
-  } = {}
-) {
-  const recorded = String(machine?.address ?? '').trim()
-  if (IPV4.test(recorded)) return recorded
-  const until = clock() + waitMs
-  let [pause] = PUBLIC_ADDRESS_PAUSE_MS
-  for (let attempt = 1; ; attempt++) {
-    const read = await host.ssh(PUBLIC_ADDRESS_COMMAND, undefined, {
-      timeoutMs: Math.max(
-        PUBLIC_ADDRESS_MIN_TRY_MS,
-        Math.min(PUBLIC_ADDRESS_TRY_MS, until - clock())
-      )
-    })
-    const address = String(read.stdout ?? '').trim()
-    if (read.code === 0 && IPV4.test(address)) return address
-    const miss =
-      String(read.stderr ?? '').trim() || address || `exit ${read.code}`
-    if (clock() + pause + PUBLIC_ADDRESS_MIN_TRY_MS > until)
-      throw new Error(
-        `could not read ${host.machine ?? 'the machine'}'s public address in ${attempt} ${attempt === 1 ? 'try' : 'tries'} over ${Math.round(waitMs / 1000)} s: ${miss}`
-      )
-    await sleep(pause)
-    pause = Math.min(pause * 2, PUBLIC_ADDRESS_PAUSE_MS[1])
-  }
+export async function publicAddressOf(host) {
+  const read = await host.ssh(PUBLIC_ADDRESS_COMMAND)
+  const address = String(read.stdout ?? '').trim()
+  if (read.code !== 0 || !/^\d{1,3}(\.\d{1,3}){3}$/.test(address))
+    throw new Error(
+      `could not read ${host.machine ?? 'the machine'}'s public address: ${String(read.stderr ?? '').trim() || address || `exit ${read.code}`}`
+    )
+  return address
 }
 
 /**

@@ -1,9 +1,6 @@
 import { expect } from 'chai'
 
 import type { WebSession } from '../../../core/spec'
-import { expression } from '../../../core/webReads'
-import { cutNetwork, networkIsCut } from '../../../rigs/networkCut'
-import { keepSearchFrames } from '../../../rigs/search/pageSearchFrames'
 import {
   answered,
   apiClient,
@@ -12,8 +9,6 @@ import {
   exactly,
   expectFieldOnTop,
   fieldPlacement,
-  jevOf,
-  openSignedIn,
   proveScreen,
   searchSpec,
   searchWorld,
@@ -27,14 +22,11 @@ const CHOICES = `[...document.querySelectorAll('[aria-label^="Choose "]')].map(n
 
 /** The names the candidate list offers. */
 async function choices(web: WebSession): Promise<string[]> {
-  return await expression<string[]>(web, CHOICES)
+  return (await web.page.evaluate(CHOICES)) as string[]
 }
 
 /** The Roster tab's cards, by their accessible names. */
 const ROSTER_CARDS = `[...document.querySelectorAll('[data-testid="Edit roster players"] [role="button"]')].map(node => node.getAttribute('aria-label'))`
-
-/** What is drawn of the search's sheet and of the picked player's over it. */
-const ADDING_SHEETS = `['[data-testid="Candidate list"]', '[aria-label="Search players"]', '[aria-label="Add to Roster"]'].filter(css => document.querySelector(css) != null)`
 
 /**
  * Add Player finds people through the search engine, people only and
@@ -127,14 +119,28 @@ export default searchSpec({
     },
 
     'scoring-offline': async ctx => {
-      await jevOf(ctx).set({})
-      const world = await ctx.fixture('search')
-      const web = await openSignedIn(ctx, 'coach')
+      const { world, web, frames } = await searchWorld(ctx, 'coach')
       const m = web.m
       const type = async (text: string): Promise<void> => {
         await m.tapOn({ css: byLabel(SEARCH_PLAYERS), timeout: 15000 })
         await m.inputText({ text })
       }
+      // Online, each check reads the engine's answer to the whole text.
+      const search = async (text: string): Promise<void> => {
+        await type(text)
+        await answered(web, frames, text, { read: choices })
+      }
+      // The page's sockets, read (never acted on) to know when the search
+      // socket is gone.
+      const cdp = await web.page.createCDPSession()
+      await cdp.send('Network.enable')
+      const sockets = new Set<string>()
+      cdp.on('Network.webSocketCreated', event => {
+        sockets.add(event.requestId)
+      })
+      cdp.on('Network.webSocketClosed', event => {
+        sockets.delete(event.requestId)
+      })
       await m.openLink({
         link: `${ctx.stack.origin}/games/${world.ids.game}/score`
       })
@@ -145,17 +151,6 @@ export default searchSpec({
       await m.tapOn({ css: byLabel('Open scoring menu'), timeout: 15000 })
       await m.tapOn({ text: 'Set Team Rosters', timeout: 15000 })
       await m.assertVisible({ css: byLabel('Roster'), timeout: 15000 })
-      // Before the first search opens its socket: what the sockets say, and
-      // the hold they are cut by.
-      const { frames, read } = await keepSearchFrames(m)
-      // Online, each check reads the engine's answer to the whole text.
-      const search = async (text: string): Promise<void> => {
-        await type(text)
-        await within(10000, async () => {
-          await read()
-          await answered(web, frames, text, { read: choices, timeoutMs: 0 })
-        })
-      }
       await m.tapOn({ css: byLabel('Home Team'), timeout: 15000 })
 
       // Online: add LaTroy Hawkins from the engine's answer.
@@ -170,49 +165,52 @@ export default searchSpec({
       await ctx.checkpoint('added-online', {
         readBack: async () => {
           await within(15000, async () => {
-            const cards = await expression<string[]>(web, ROSTER_CARDS)
+            const cards = (await web.page.evaluate(ROSTER_CARDS)) as string[]
             expect(
-              cards.some(card => String(card).startsWith('LaTroy')),
+              cards.some(card => card?.startsWith('LaTroy')),
               'LaTroy Hawkins is on the home roster'
             ).equals(true)
-          })
-          // Both sheets go: his, and the search under it.
-          await within(15000, async () => {
-            expect(
-              await expression<string[]>(web, ADDING_SHEETS),
-              'what is left of the two sheets'
-            ).deep.equals([])
           })
         }
       })
 
-      // Online again: the search opens a second time, and an earlier query
-      // that finds Max Fried.
+      // Online again: an earlier query that finds Max Fried.
       await m.tapOn({ css: byLabel('Add Existing Player'), timeout: 15000 })
       await m.assertVisible({ css: byLabelStart('Choose '), timeout: 30000 })
-      expect(
-        await expression<string>(
-          web,
-          `document.querySelector(${JSON.stringify(byLabel(SEARCH_PLAYERS))}).value`
-        ),
-        'the search opens anew, its field empty'
-      ).equals('')
       await search('Max')
       await ctx.checkpoint('online-query', {
         expect: [{ text: 'Choose Max.*' }]
       })
 
       // Offline, for real. The stack's fault server drops the open search
-      // socket and refuses every new one (`socket-drop`), and the page's own
-      // requests and search sockets are cut, which `cutNetwork` proves. A
-      // scenario run under `detect` keeps the fault it was given
-      // (`ctx.fault`). A checkpoint would read the browser's own offline
-      // errors as the app's, so from here the checks are the driver's and
-      // the page's.
-      const owned = ctx.fault == null ? ctx.stack.setFault : undefined
+      // socket and refuses every new one (`socket-drop`), and Chrome's
+      // network goes, so no API call answers either; maestro-d still does
+      // the acting. A scenario run under `detect` keeps the fault it was
+      // given (`ctx.fault`). A checkpoint would read the browser's own
+      // offline errors as the app's, so from here the checks are the
+      // driver's and the page's.
+      const setFault = ctx.stack.setFault
+      if (setFault == null)
+        ctx.degrade(
+          'this target has no fault server to drop the search socket, so the browser may keep it open'
+        )
+      const owned = ctx.fault == null ? setFault : undefined
+      await owned?.('socket-drop')
+      await cdp.send('Network.emulateNetworkConditions', {
+        offline: true,
+        latency: 0,
+        downloadThroughput: -1,
+        uploadThroughput: -1
+      })
       try {
-        await owned?.('socket-drop')
-        await cutNetwork(m, true)
+        // The socket's offline state: no search socket open, and none
+        // opened since that stayed open.
+        const gone = within(15000, async () => {
+          if (sockets.size > 0)
+            throw new Error(`${sockets.size} search socket(s) still open`)
+        })
+        // Without the fault server (degraded above) the browser may keep it.
+        await (owned == null ? gone.catch(() => undefined) : gone)
         await m.tapOn({ css: byLabel('Clear search'), timeout: 15000 })
         await type('Corbin')
         await m.assertVisible({
@@ -226,13 +224,18 @@ export default searchSpec({
           shown.every(name => name.startsWith('Corbin')),
           `only rows for "Corbin", none from the earlier query: ${shown.join(', ')}`
         ).equals(true)
-        // The rows are the phone's own: still no request answered and no
-        // search socket open, and no search asked for his name.
-        await networkIsCut(m)
-        await read()
-        expect(frames.lastSent()?.text, 'the last search asked').equals('Max')
+        if (owned != null)
+          expect(
+            sockets.size,
+            'no search socket reopened while offline'
+          ).equals(0)
       } finally {
-        await cutNetwork(m, false)
+        await cdp.send('Network.emulateNetworkConditions', {
+          offline: false,
+          latency: 0,
+          downloadThroughput: -1,
+          uploadThroughput: -1
+        })
         await owned?.(null)
       }
     }

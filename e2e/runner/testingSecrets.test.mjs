@@ -98,14 +98,14 @@ describe('the testing secrets a scenario needs', () => {
     assert.equal(Object.keys(TESTING_SECRETS).length, 12)
   })
 
-  it("fetches no AI key for a browser row: a Mason mesh browser runs its AI checks on the hub's keys", () => {
+  it("the local browser's AI keys, as optional, unless required already", () => {
     assert.deepEqual(neededSecrets({ browser: { role: 'browser' } }), {
       names: ['testingSpace'],
-      optional: []
+      optional: ['jev', 'anthropic']
     })
     assert.deepEqual(neededSecrets({ secrets: ['anthropic'], browser: {} }), {
       names: ['testingSpace', 'anthropic'],
-      optional: []
+      optional: ['jev']
     })
   })
 })

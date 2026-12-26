@@ -9,14 +9,12 @@ import type { Shortfall } from './shortfalls'
  * nothing here is the process's. `env` is the run's environment (the
  * handover file, the Mason client's paths and daemon, the tools, the
  * target), `null` for a variable unset for this run; `live` its clients;
- * `shortfalls` what its scenario noted; `toolOutputDir` where its tools'
- * output files go (`cappedText.ts` toolOutputDir), set by the harness.
+ * `shortfalls` what its scenario noted.
  */
 export interface RunScope {
   env: Record<string, string | null>
   live?: HandedLive
   shortfalls: Shortfall[]
-  toolOutputDir?: string
 }
 
 const scopes = new AsyncLocalStorage<RunScope>()

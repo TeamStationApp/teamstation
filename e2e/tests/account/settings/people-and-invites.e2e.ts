@@ -6,7 +6,6 @@ import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   api,
   contains,
-  exists,
   expectCancel,
   go,
   labelled,
@@ -390,7 +389,7 @@ export default defineHarness({
       await eventually(async () => {
         expect(await labelled(web, 'Confirm removal')).equals(false)
       })
-      expect(await exists(web, '[role="switch"]')).equals(false)
+      expect(await web.page.$('[role="switch"]')).equals(null)
       await ctx.checkpoint('final-membership-removed', {
         expect: [{ text: '.*no longer available in this group.*' }],
         readBack: async () => {

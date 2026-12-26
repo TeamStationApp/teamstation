@@ -130,9 +130,11 @@ async function getAs(
   }
 }
 
-/** Gives the page 750 ms to take in what it was just sent. */
-async function settle(): Promise<void> {
-  await new Promise<void>(resolve => setTimeout(resolve, 750))
+/** Waits until the page's network has gone quiet. */
+async function settle(web: WebSession): Promise<void> {
+  await web.page
+    .waitForNetworkIdle({ idleTime: 750, timeout: 10000 })
+    .catch(() => undefined)
 }
 
 /** The page as one person, on this run's surface. */
@@ -166,7 +168,7 @@ function phoneOf(ctx: HarnessContext, m: any, web?: WebSession): Phone {
         return
       }
       await m.openLink({ link: origin + path })
-      await settle()
+      await settle(web)
     },
     press: async text => {
       if (web == null) {
@@ -218,7 +220,7 @@ async function member(ctx: HarnessContext, role: string): Promise<Phone> {
   const web = await ctx.browser(PHONE)
   await web.m.openLink({ link: `${originOf(ctx)}/sign-in` })
   await ctx.signIn(role, web.m)
-  await settle()
+  await settle(web)
   return phoneOf(ctx, web.m, web)
 }
 

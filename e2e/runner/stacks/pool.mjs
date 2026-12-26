@@ -73,11 +73,10 @@
 // brought up with `google-maps` (with the caller's `googleMaps` key) has
 // `googleMaps: { webApiKey }`, so the app draws Google's map rather than
 // Leaflet's, and reports `google-maps`. A stack may be brought up with both. Each key lives
-// only in that machine's serverConfig.json, and is gone with it. Three more
-// need no secret: `stream-publisher` (the publisher below, and its cameras),
-// `rtmp-bench` (the stack's RTMP ingest open to the bench's address,
-// for a phone that publishes; see below) and `viewport-probe` (the viewport
-// probe pages, staged in the stack's web build).
+// only in that machine's serverConfig.json, and is gone with it. Two more
+// need no secret: `stream-publisher` (the publisher below, and its cameras)
+// and `rtmp-bench` (the stack's RTMP ingest open to the bench's address,
+// for a phone that publishes; see below).
 // Caddy's certificates for the name and its pages site are kept together,
 // one archive per name, between stacks, in the testing Space
 // (`stack-certificates/<name>.tgz`; certStore.mjs, which alone reads and
@@ -136,10 +135,8 @@
 // pairs, each name free or held and by which machine, then the ledgers not
 // removed, the key's stack machines holding no name and its live Spaces.
 // `reap` takes down every ledger whose run is over without being up, and
-// every stack this machine brought up whose run has ended and whose machine
-// has carried no traffic for IDLE_MS (isIdle), and destroys the key's stack
-// and browser machines and Spaces no live ledger names once they are left
-// over. A ledger from before Mason (version 2, a
+// destroys the key's stack and browser machines and Spaces no live ledger
+// names once they are left over. A ledger from before Mason (version 2, a
 // DigitalOcean stack) is never acted on: it is named, to be taken down with
 // the old runner before this one is used. Nothing printed holds the Mason
 // key, a Space secret, the database password, the fault token or the
@@ -281,8 +278,6 @@ export const REAL_MODEL = 'real-model'
 export const STACK_BUILDS = 'stack-builds'
 /** A service a stack is brought up with: TeamStation's real log collector, in front of the ref's OpenSearch stand-in, and the stack's own DSN in its web build. */
 export const LOG_COLLECTOR = 'log-collector'
-/** A service a stack is brought up with: the viewport probe pages (e2e/fixtures/viewportProbe) in the stack's own web build, which a phone browser's layout is read through. */
-export const VIEWPORT_PROBE = 'viewport-probe'
 /** A service a stack is brought up with: push sent to Apple's APNs with the caller's `apns` key, beside the push capture. */
 export const REAL_PUSH = 'real-push'
 /** The fields of the `apns` testing secret's JSON text, each a non-empty string: TeamStation's push.apns. */
@@ -359,8 +354,7 @@ export const COLLECTOR = {
  *   - `prepare`: deploy text run after `npm run build.web`, before the API starts;
  *   - `start`: deploy text run, with the fault server, after the restarter:
  *     it starts the entry's unit, waits on its health, and only then adds
- *     its name to E2E_RUNNING, which the services line reads (viewport-probe
- *     has no unit: it looks for its pages instead);
+ *     its name to E2E_RUNNING, which the services line reads;
  *   - `webEnv`: variables on the deploy's own `npm run build.web` line;
  *   - `check(keys)`: run on the caller's keys before anything is made.
  */
@@ -427,12 +421,6 @@ export const BROUGHT_UP = {
       }),
     webEnv: ({ site }) => ({ TS_SENTRY_DSN: dsnOf(site) })
   },
-  // The probe pages beside the web build Caddy serves; no unit, no route.
-  [VIEWPORT_PROBE]: {
-    secrets: [],
-    prepare: () => VIEWPORT_PROBE_PREPARE,
-    start: () => VIEWPORT_PROBE_START
-  },
   // The publisher machine and its synthetic cameras; no secret, no section; a sweep's stack of its own (ownStack).
   [STREAM_PUBLISHER]: { secrets: [], ownStack: true, sections: () => ({}) },
   // RTMP from the bench's address (--bench-ip, else the caller's as the stack sees it); no secret, no section; a sweep's stack of its own.
@@ -455,8 +443,8 @@ export const broughtUpWith = services =>
  * real-model, real-push) and those that make a stack of their own
  * (`ownStack`: stream-publisher's publisher machine, rtmp-bench's RTMP rule).
  * A sweep brings one stack more up for each set of them. The rest
- * (stack-builds, log-collector, viewport-probe) go on every stack of a sweep
- * that declares them.
+ * (stack-builds, log-collector) go on every stack of a sweep that declares
+ * them.
  */
 export const keyedServices = services =>
   broughtUpWith(services).filter(
@@ -569,19 +557,6 @@ export const ORPHAN_MS = 24 * 60 * 60 * 1000
  * machine whose sweep no ledger here names waits ORPHAN_MS.
  */
 export const BROWSER_LEFTOVER_MS = 6 * 60 * 60 * 1000
-/** How long a stack that is up, with no run of this machine holding it, may carry no traffic before `reap` takes it down. */
-export const IDLE_MS = 2 * 60 * 60 * 1000
-/**
- * The most a stack's machine may send and receive together, in Mbps,
- * averaged between two of `reap`'s samples, and still count as carrying no
- * traffic.
- */
-export const IDLE_MBPS = 0.01
-/** Two traffic samples further apart than this say nothing of the time between them: the quiet is counted again from the later one. */
-export const IDLE_GAP_MS = 45 * 60 * 1000
-/** What a stack's machine answers for its traffic: its boot id, then the bytes every interface but loopback has sent and received. */
-export const TRAFFIC_COMMAND =
-  'cat /proc/sys/kernel/random/boot_id; t=0; for f in /sys/class/net/*/statistics/rx_bytes /sys/class/net/*/statistics/tx_bytes; do case $f in */lo/*) ;; *) t=$((t+$(cat $f)));; esac; done; echo $t'
 /**
  * A sweep ledger from before ledgers named their host and pid counts as
  * going on while its ledger, or its newest run's result, changed this
@@ -646,9 +621,7 @@ export function dirsOf(env = process.env) {
 export const filesOf = (dirs, id) => ({
   handle: join(dirs.stacks, `${id}.json`),
   ledger: join(dirs.ledgers, `${id}.json`),
-  logs: join(dirs.stackLogs ?? dirs.ledgers, id),
-  // reap's last traffic sample of the stack's machine (isIdle), beside the ledger and kept as it is.
-  traffic: join(dirs.ledgers, 'traffic', `${id}.json`)
+  logs: join(dirs.stackLogs ?? dirs.ledgers, id)
 })
 
 /** Written whole and renamed into place at mode 0600, so a crash leaves the last good one. */
@@ -755,94 +728,6 @@ export function isLive(ledger, ctx) {
   return (
     ctx.now().getTime() - new Date(ledger.createdAt).getTime() < LEFTOVER_MS
   )
-}
-
-/**
- * A ledger as it stands now when its stack is left over, or undefined. The
- * process that brings a stack up saves it `up` as its last act and ends, so
- * one read as `creating` whose process has since ended may be up: only the
- * ledger read again, after the process was found gone, can say.
- */
-function leftOver(ledger, ctx) {
-  if (isLive(ledger, ctx)) return undefined
-  const now = readLedger(ctx.dirs, ledger.id)
-  if (now == null || now.state === 'removed' || isLive(now, ctx))
-    return undefined
-  return now
-}
-
-/** A machine's answer to TRAFFIC_COMMAND as `{ boot, bytes }`, or undefined when it is not one. */
-export function trafficOf(stdout) {
-  const [boot, bytes] = String(stdout)
-    .split('\n')
-    .map(line => line.trim())
-    .filter(line => line !== '')
-  if (boot == null || !/^\d+$/.test(bytes ?? '')) return undefined
-  return { boot, bytes: Number(bytes) }
-}
-
-/**
- * Since when, in milliseconds, a stack's machine has carried no traffic,
- * given reap's last sample of it (`{ boot, bytes, at, quietSince }`, or
- * none) and this one taken at `now`. A first sample, a reboot, counters that
- * went back, a gap past IDLE_GAP_MS, or more than IDLE_MBPS between the two
- * starts the quiet again at `now`.
- */
-export function quietSinceOf(last, sample, now) {
-  if (
-    last == null ||
-    last.boot !== sample.boot ||
-    !Number.isFinite(last.bytes) ||
-    !Number.isFinite(last.quietSince) ||
-    sample.bytes < last.bytes ||
-    !(now > last.at) ||
-    now - last.at > IDLE_GAP_MS
-  )
-    return now
-  const mbps =
-    ((sample.bytes - last.bytes) * 8) / ((now - last.at) / 1000) / 1e6
-  return mbps > IDLE_MBPS ? now : last.quietSince
-}
-
-/** reap's last traffic sample of a stack, or undefined when there is none or it does not read. */
-function readTraffic(file) {
-  try {
-    return JSON.parse(readFileSync(file, 'utf8'))
-  } catch {
-    return undefined
-  }
-}
-
-/**
- * Whether a stack this machine brought up, which no run of this machine
- * holds and which is older than IDLE_MS, has carried no traffic for
- * IDLE_MS. Each call samples its machine's counters through mason ssh and
- * keeps the sample beside the ledger (filesOf `traffic`), so reap, every 15
- * minutes, follows it. A machine that does not answer stays.
- */
-export async function isIdle(ctx, ledger) {
-  const machine = ledger.resources?.machine?.id
-  if (ledger.state !== 'up' || machine == null || ledger.host !== ctx.host)
-    return false
-  // A run still going holds its stacks, whatever they carry: a sweep's are its own process's.
-  if (ledger.pid === ctx.pid ? ctx.ownLive === true : ctx.alive(ledger.pid))
-    return false
-  const now = ctx.now().getTime()
-  if (now - new Date(ledger.createdAt).getTime() < IDLE_MS) return false
-  const answer = await answered(() =>
-    withDeadline(ctx.remoteFor(machine)).ssh(TRAFFIC_COMMAND)
-  )
-  const sample = answer.code === 0 ? trafficOf(answer.stdout) : undefined
-  if (sample == null) {
-    ctx.say(
-      `could not read ${ledger.id}'s traffic, so it stays: ${answer.code === 0 ? `its machine answered ${JSON.stringify(answer.stdout.slice(0, 80))}` : failure('ssh', answer)}`
-    )
-    return false
-  }
-  const file = filesOf(ctx.dirs, ledger.id).traffic
-  const quietSince = quietSinceOf(readTraffic(file), sample, now)
-  writePrivate(file, { ...sample, at: now, quietSince })
-  return now - quietSince >= IDLE_MS
 }
 
 // ---- The Space ------------------------------------------------------------------
@@ -1244,16 +1129,6 @@ export const startText = ({ title, unit, health, name }) => `  step "${title}"
   E2E_RUNNING="\${E2E_RUNNING:-} ${name}"
 `
 
-/** viewport-probe's prepare: the probe pages written into the web build just made, before the deploy gives the checkout to the service user. */
-export const VIEWPORT_PROBE_PREPARE = `step "viewport-probe: the probe pages in the web build"
-node e2e/fixtures/viewportProbe/stage.mjs dist
-`
-/** viewport-probe's start: its scoring page must name the recorder, which the app's own index.html does not; only then is the service reported. */
-export const VIEWPORT_PROBE_START = `  step "the viewport probe pages"
-  grep -qs '/viewportProbe/surface\\.js' dist/viewportProbe/scoring.html || { echo "viewport-probe: dist/viewportProbe/scoring.html is not the probe's page" >&2; exit 1; }
-  E2E_RUNNING="\${E2E_RUNNING:-} ${VIEWPORT_PROBE}"
-`
-
 /** stack-builds' prepare: the served web root (the ref's dist until a serve moves it), the builds' directory, the builder and its unit. */
 export const stackBuildsPrepare = ({
   sha,
@@ -1406,7 +1281,7 @@ export function deployScript({
     .map(([name, value]) => ` ${name}=${shellQuote(value)}`)
     .join('')
   // The services the stack supplies: what the ref's fault server names (mail capture, push capture, …), dictation-model when its
-  // stand-ins answer dictation, each service the stack is brought up with, and each service whose start step saw it ready.
+  // stand-ins answer dictation, each service the stack is brought up with, and each brought-up unit a start step saw healthy.
   const servicesLine = `  # The services the stack supplies: what the ref's fault server names (mail capture, push capture, …), dictation-model when its stand-ins answer dictation, and each service the stack is brought up with.
   echo "services: $(curl -fsS --max-time 5 http://127.0.0.1:${FAULT_PORT}/__e2e/health | E2E_RUNNING="\${E2E_RUNNING:-}" node -e ${shellQuote(servicesProgram)})"
 `
@@ -1735,7 +1610,7 @@ async function makePublisher(ctx, { ledger, ttlMinutes, initScript }) {
   // A machine just `ready` may not answer the relay's first session yet.
   const host = ctx.remoteFor(machine.id)
   await host.waitForSsh()
-  const ip = await publicAddressOf(host, { machine })
+  const ip = await publicAddressOf(host)
   Object.assign(resources.publisher, { id: machine.id, ip })
   save(ctx, ledger)
   ctx.say(`publisher ${name} is up as ${machine.id}, at ${ip}`)
@@ -2060,8 +1935,7 @@ export async function up(ctx, options) {
   const benchIp = options.benchIp == null ? undefined : validIp(options.benchIp)
   const size = options.size ?? SIZE
   sizeOf(size)
-  // Not the idle stacks: sampling each one's machine would hold this up, and the reaper's job takes them.
-  const reaped = await reap(ctx, { idle: false })
+  const reaped = await reap(ctx)
   if (reaped.length > 0)
     ctx.say(`reaped what earlier runs left: ${reaped.join(', ')}`)
   const sha = await resolveRef(ctx.exec, options.ref)
@@ -2439,7 +2313,7 @@ async function build(
   const host = ctx.remoteFor(machine.id)
   // A machine just `ready` may not answer the relay's first session yet.
   await host.waitForSsh()
-  const ip = await publicAddressOf(host, { machine })
+  const ip = await publicAddressOf(host)
   resources.machine.ip = ip
   save(ctx, ledger)
   const site = siteOf(name)
@@ -2714,10 +2588,9 @@ export async function seedBaseline(ctx, handle) {
  * `googleMaps.webApiKey` is a key: a stack brought up with each.
  * `real-model` when Tess has a key and its URL is not the loopback's.
  * `real-push` when `push.apns` has a key and `push.logOnly` is false.
- * `stack-builds`, `log-collector` and `viewport-probe` when `running` (the
- * names the deploy's start steps added to E2E_RUNNING, each once its unit was
- * healthy or its pages were there) holds them. It runs on the machine, inside
- * the deploy script, so it stands alone.
+ * `stack-builds` and `log-collector` when `running` (the names the deploy's
+ * start steps added to E2E_RUNNING, each once its unit was healthy) holds
+ * them. It runs on the machine, inside the deploy script, so it stands alone.
  */
 export function stackServices(health, config, hasStandIns, running) {
   const named = Array.isArray(health?.services)
@@ -2744,8 +2617,8 @@ export function stackServices(health, config, hasStandIns, running) {
     !loopback(config.tess.baseUrl)
   const push = keyed(config?.push?.apns?.p8Key) && config.push.logOnly === false
   const ran = String(running ?? '').split(/\s+/)
-  const started = ['stack-builds', 'log-collector', 'viewport-probe'].filter(
-    name => ran.includes(name)
+  const units = ['stack-builds', 'log-collector'].filter(name =>
+    ran.includes(name)
   )
   return [
     ...new Set([
@@ -2755,12 +2628,12 @@ export function stackServices(health, config, hasStandIns, running) {
       ...(maps ? ['google-maps'] : []),
       ...(model ? ['real-model'] : []),
       ...(push ? ['real-push'] : []),
-      ...started
+      ...units
     ])
   ]
 }
 
-/** The deploy script's program for the services line: the health answer on stdin, the ref's serverConfig.json and stand-ins beside it, the started services in E2E_RUNNING. */
+/** The deploy script's program for the services line: the health answer on stdin, the ref's serverConfig.json and stand-ins beside it, the started units in E2E_RUNNING. */
 export const servicesProgram = `let t="";process.stdin.on("data",d=>t+=d).on("end",()=>{const fs=require("fs");let h={};try{h=JSON.parse(t)}catch{};let c={};try{c=JSON.parse(fs.readFileSync("serverConfig.json","utf8"))}catch{};process.stdout.write(JSON.stringify((${stackServices.toString()})(h,c,fs.existsSync("e2e/faults/standIns.ts"),process.env.E2E_RUNNING)))})`
 
 /** The services a deploy's log names (`services: [...]`), or none. */
@@ -3443,20 +3316,17 @@ export const browserStampOf = labels =>
     .find(stamp => stamp != null)
 
 /**
- * Takes down every ledger that is neither up nor going on, and every stack
- * that is up but idle (isIdle) unless `idle` is false, then destroys the
+ * Takes down every ledger that is neither up nor going on, then destroys the
  * key's stack machines and deletes its `e2e-stack-*` Spaces that no live
  * ledger names, once left over, and its sweeps' browser machines over
  * BROWSER_LEFTOVER_MS old whose sweep is not going on (isSweepLive). A
  * DigitalOcean stack's ledger is named and left. Answers what went.
  */
-export async function reap(ctx, { idle: probe = true } = {}) {
+export async function reap(ctx) {
   const { machines } = ctx
   const gone = []
-  for (const { id } of readLedgers(ctx.dirs)) {
-    // Read again at its turn: taking down the ones before it takes minutes.
-    const ledger = readLedger(ctx.dirs, id)
-    if (ledger == null || ledger.state === 'removed') continue
+  for (const ledger of readLedgers(ctx.dirs)) {
+    if (ledger.state === 'removed') continue
     if (isDigitalOceanLedger(ledger)) {
       ctx.say(digitalOceanLedgerLine(ledger))
       continue
@@ -3469,14 +3339,11 @@ export async function reap(ctx, { idle: probe = true } = {}) {
         (await machines.get(ledger.resources.machine.id).catch(() => undefined))
           ?.state
       )
-    const idle = probe && !ended && (await isIdle(ctx, ledger))
-    if (!ended && !idle && leftOver(ledger, ctx) == null) continue
+    if (!ended && isLive(ledger, ctx)) continue
     ctx.say(
       ended
         ? `${ledger.id}'s machine has ended; taking it down`
-        : idle
-          ? `${ledger.id} is up but has carried no traffic for ${IDLE_MS / 3600000} h; taking it down`
-          : `${ledger.id} was left ${ledger.state}; taking it down`
+        : `${ledger.id} was left ${ledger.state}; taking it down`
     )
     try {
       await down(ctx, ledger.id)
@@ -3489,11 +3356,7 @@ export async function reap(ctx, { idle: probe = true } = {}) {
     ledger => !isDigitalOceanLedger(ledger)
   )
   const liveIds = new Set(
-    ledgers
-      .filter(
-        ledger => ledger.state !== 'removed' && leftOver(ledger, ctx) == null
-      )
-      .map(ledger => ledger.id)
+    ledgers.filter(ledger => isLive(ledger, ctx)).map(ledger => ledger.id)
   )
   const known = new Set(ledgers.map(ledger => ledger.id))
   const now = ctx.now().getTime()

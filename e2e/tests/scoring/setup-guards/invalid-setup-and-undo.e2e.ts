@@ -101,9 +101,7 @@ export default defineHarness({
         },
         s.m
       )
-      // Cancel shows also over a draft that cannot be scored; Back closes.
       await tap(s, 'Cancel')
-      await tap(s, 'Back')
       await overrideBases(s, [['First base', 'Player 6']])
       await tap(s, 'Open scoring menu')
       await tap(s, 'Overrides')

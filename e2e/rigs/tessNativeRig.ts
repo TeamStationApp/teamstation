@@ -7,7 +7,6 @@ import { BlockedError } from '../core/result'
 import type { HarnessContext } from '../core/spec'
 import { toWire } from '../faults/standIns'
 import { pointAtStack } from './app/pointAtStack'
-import { nodePasswordKdf } from './passwordKdfStub'
 
 /**
  * Tess in the phone or tablet app, against the run's stack: the `tess` world
@@ -40,9 +39,12 @@ async function apiClient(
   account: FixtureAccount
 ): Promise<any> {
   const { TeamStationClient } = await import('../../src/common/api')
+  const { passwordBytes } = await import('../../src/common/passwordProtocol')
+  const { nativeArgon } = await import('../../src/server/auth/passwords')
   const client = new TeamStationClient({
     baseUrl: `${ctx.stack.origin.replace(/\/$/, '')}/api/v1`,
-    passwordKdf: nodePasswordKdf
+    passwordKdf: async (password: string, parameters: any) =>
+      await nativeArgon(passwordBytes(password), parameters)
   })
   await client.signInWithPassword(account.email, account.password)
   return client
@@ -299,8 +301,11 @@ export async function withTessNative(
       const size = await screen()
       const x = (100 * (node.bounds.x + node.bounds.width / 2)) / size.width
       const y = (100 * (node.bounds.y + node.bounds.height / 2)) / size.height
-      // A zero-distance swipe never reached the app as a hold on iOS.
-      await m.holdOn({ point: `${x}%,${y}%`, duration: ms })
+      await m.swipe({
+        start: `${x}%,${y}%`,
+        end: `${x}%,${y}%`,
+        duration: ms
+      })
     },
     headerOrder: async () =>
       (await nodes())

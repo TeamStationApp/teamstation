@@ -6,7 +6,6 @@ import {
   api,
   contains,
   control,
-  evaluate,
   expectCancel,
   fill,
   go,
@@ -15,8 +14,7 @@ import {
   type Opened,
   openSettings,
   PHONE,
-  tap,
-  waitForCss
+  tap
 } from './settingsScreens'
 
 /**
@@ -172,12 +170,12 @@ export default defineHarness({
       await web.m.openLink({
         link: `${opened.origin}/groups/team/${ids.teamA}/link?target=league&relationship=parent&direction=parents`
       })
-      await waitForCss(web, '[aria-label="Search by name or city"]')
+      await web.page.waitForSelector('[aria-label="Search by name or city"]')
       await fill(web, 'Search by name or city', other)
       // The list answers each typed prefix after a pause, so a card found
       // early moves once the whole name's answer lands; tap it once that
       // answer, the one group, is the list.
-      await web.web.waitFor(
+      await web.page.waitForFunction(
         (wanted: string) => {
           const cards = [
             ...document.querySelectorAll('[aria-label^="Choose "]')
@@ -307,14 +305,10 @@ export default defineHarness({
       )
       await ctx.checkpoint('location', { expect: [{ text: '.*Demo City.*' }] })
       // The footer's Cancel sits in the middle of the phone's width.
-      const x = await evaluate(
-        web,
-        (css: string) => {
-          const r = document.querySelector(css)!.getBoundingClientRect()
-          return r.x + r.width / 2
-        },
-        '[aria-label="Cancel"]'
-      )
+      const x = await web.page.$eval('[aria-label="Cancel"]', node => {
+        const r = node.getBoundingClientRect()
+        return r.x + r.width / 2
+      })
       expect(Math.abs(x - PHONE.width / 2), 'location Cancel centred').lessThan(
         2
       )

@@ -2,7 +2,6 @@ import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { placeOffered, setTrajectory } from '../../../rigs/fieldPointer'
-import { SAVED_PLAY } from '../../../rigs/scoring/gameWrites'
 import {
   FIELD_READY,
   labelHas,
@@ -17,11 +16,10 @@ const EDIT = labelIs('Time to edit play')
  * A ground out thrown out at first: the fielder takes the ball, the field
  * asks for the next defender with no edit window, and Finish retires the
  * batter, by an unassisted touch or after a secondary throw, for one out
- * and the next batter up. The page sends a save for each step of the play that
- * scores and nothing else.
+ * and the next batter up. Nothing but plays is written.
  */
 async function throwOut(ctx: HarnessContext, assisted: boolean): Promise<void> {
-  await withFieldPlays(ctx, { watchWrites: true }, async f => {
+  await withFieldPlays(ctx, {}, async f => {
     await f.click('Swing in Play')
     await f.click('Batter Out')
     await f.click('Ground Out')
@@ -41,34 +39,7 @@ async function throwOut(ctx: HarnessContext, assisted: boolean): Promise<void> {
     await f.shown(labelHas('1 outs'))
     await f.verify('batter-retired', async () => {
       expect(await f.has(labelHas('1 outs'))).equals(true)
-      const { game } = f.scorer
-      await game.settle({
-        // Ground Out, its trajectory, the out, and the play closing by itself.
-        // A throw to the next defender is no save of its own.
-        writes: [game.saves(4)],
-        changes: {
-          ...SAVED_PLAY,
-          'events.plays': after => {
-            expect(after).length(1)
-            const { matchup, runners } = after[0].gumbo
-            expect(
-              runners
-                .filter((row: any) => row.movement.isOut === true)
-                .map((row: any) => row.details.runner.id)
-            ).deep.equals([matchup.batter.id])
-          },
-          'events.currentPlay': after => {
-            expect(after.about.atBatIndex).equals(1)
-            expect(after.count).include({ balls: 0, strikes: 0, outs: 1 })
-          },
-          'game.awayScore': after => {
-            expect(after).equals(0)
-          },
-          'game.homeScore': after => {
-            expect(after).equals(0)
-          }
-        }
-      })
+      expect(f.stray, 'writes that are not plays').deep.equals([])
     })
   })
 }

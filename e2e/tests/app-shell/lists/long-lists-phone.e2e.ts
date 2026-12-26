@@ -742,19 +742,13 @@ async function umpireSchedule({ ctx, phone, world }: Run): Promise<void> {
 
   // Down past the first page's end, then sideways, header and all.
   const atSignup = await scrollTo(`${ROW}${gameId}`)
-  // Home team stands left of Away team, which a narrow phone has not on
-  // screen yet (Android lists only what is).
-  const headed = leftOf(atSignup, 'Home team')
+  const headed = leftOf(atSignup, 'Away team')
   await m.swipe({ start: '80%, 60%', end: '30%, 60%', duration: 600 })
   const across = await settled(m)
-  expect(leftOf(across, 'Away team'), 'Away team comes on screen').lessThan(
-    screenOf(across).x + screenOf(across).width
-  )
-  if (across.some(node => node.text === 'Home team' && node.bounds != null))
-    expect(
-      leftOf(across, 'Home team'),
-      'the header goes with the table'
-    ).lessThan(headed)
+  expect(
+    leftOf(across, 'Away team'),
+    'the header goes with the table'
+  ).lessThan(headed)
   await ctx.checkpoint('umpire-sideways', { expect: [{ text: 'Away team' }] })
 
   // Typed, and dragged away from: the drag takes the keyboard, which saves.
@@ -1047,33 +1041,15 @@ async function umpireSort({ ctx, phone, world }: Run): Promise<void> {
   ).equals(true)
   // The page now reads in a sort of its own: a league administrator is
   // offered to save it.
-  // A narrow phone's row runs past its right edge, so it is slid along to it.
-  const line = Math.round(middle(byId(chosen, 'umpire-sort-2')!))
-  const { x: left, width } = screenOf(chosen)
-  const slide = async (from: number, to: number): Promise<void> => {
-    await m.swipe({
-      start: `${Math.round(left + width * from)},${line}`,
-      end: `${Math.round(left + width * to)},${line}`,
-      duration: 600
-    })
-    await pause(800)
+  let save: ViewNode | undefined
+  for (let wait = 0; wait < 20 && save == null; wait++) {
+    save = byId(await all(m), 'umpire-save-sort')
+    if (save == null) await pause(500)
   }
-  let offered = false
-  let slid = false
-  for (let wait = 0; wait < 20; wait++) {
-    const save = byId(await all(m), 'umpire-save-sort')?.bounds
-    offered = save != null && save.x + save.width / 2 < left + width
-    if (offered) break
-    if (save != null || wait >= 6) {
-      await slide(0.8, 0.3)
-      slid = true
-    } else await pause(500)
-  }
-  expect(offered, 'the page reads Date, then Certification').equals(true)
+  expect(save, 'the page reads Date, then Certification').not.equals(undefined)
   await ctx.checkpoint('umpire-sort-chosen', {
     expect: [{ id: 'umpire-save-sort' }]
   })
-  if (slid) await slide(0.3, 0.9)
 
   // 4. Cancel changes nothing; Remove sort brings back + Sort.
   await tapId('umpire-sort-2')

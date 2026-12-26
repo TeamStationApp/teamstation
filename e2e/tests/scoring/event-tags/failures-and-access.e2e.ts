@@ -213,10 +213,8 @@ async function edges(ctx: HarnessContext): Promise<void> {
     await typeIntoField(m, NEW_TAG, value)
     // The keyboard's Done submits the field (the editor's onSubmitEditing);
     // hideKeyboard may swipe down instead, and the editor's sheet swipes to
-    // dismiss, unsaved. A Save tag still showing is pressed by the caller,
-    // once a saved editor has slid away.
+    // dismiss, unsaved. A Save tag still showing is pressed by the caller.
     await m.pressKey({ key: 'Enter' })
-    await m.waitForAnimationToEnd()
   }
   /** Whether the server holds `tag` on any event of the game. */
   const serverHas = async (tag: string): Promise<boolean> => {

@@ -1,5 +1,3 @@
-import { MODULES } from '../core/modules'
-
 /**
  * Every fault the suite proves it can catch. Each is applied from outside the app, so
  * production code gains no hooks.
@@ -53,12 +51,6 @@ export const EXCUSED: Record<string, Record<string, string>> = {
     'no-audio':
       'No app-shell screen plays sound of its own: the game hero pauses and shows video, whose sound belongs to the playback category.'
   },
-  league: {
-    'frozen-video':
-      'Assessment entry, draft picks and roster placement have no video player or live picture.',
-    'no-audio':
-      'League assessors enter ratings and notes and coaches confirm picks without an audio track.'
-  },
   // People, roles, privacy and the stats tables.
   people: {
     'frozen-video':
@@ -82,16 +74,11 @@ export const EXCUSED: Record<string, Record<string, string>> = {
   }
 }
 
-/**
- * The problems with a converted category's faults, for `validate`. A
- * category that is not a module is held to no faults here: `excuseProblems`
- * reports it once, so a typo in a spec id is one line, not one per fault.
- */
+/** The problems with a converted category's faults, for `validate`. */
 export function faultProblems(
   named: Record<string, string[]>,
   pending: string[],
-  excused: Record<string, Record<string, string>> = EXCUSED,
-  categories: readonly string[] = MODULES
+  excused: Record<string, Record<string, string>> = EXCUSED
 ): string[] {
   const problems: string[] = []
   for (const [category, faults] of Object.entries(named)) {
@@ -100,7 +87,7 @@ export function faultProblems(
         problems.push(`${category}: unknown fault "${fault}"`)
       }
     }
-    if (pending.includes(category) || !categories.includes(category)) continue
+    if (pending.includes(category)) continue
     for (const fault of Object.keys(FAULTS)) {
       if (!faults.includes(fault) && excused[category]?.[fault] == null) {
         problems.push(

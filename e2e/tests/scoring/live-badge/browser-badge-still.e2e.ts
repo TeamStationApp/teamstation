@@ -44,8 +44,7 @@ export default defineHarness({
         {
           size: { width: 1200, height: 900 },
           path: '',
-          liveVideo: makeId('video'),
-          observeNetwork: true
+          liveVideo: makeId('video')
         },
         async f => {
           // The camera is under the game's Videos.

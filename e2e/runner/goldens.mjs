@@ -25,7 +25,6 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  rmSync,
   writeFileSync
 } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
@@ -38,14 +37,6 @@ import { testingSpace } from './site.mjs'
 
 /** The setup gap a pinned golden no stage holds is Blocked by: the goldens were not imported (`goldens import`). */
 export const GOLDENS_GAP = 'setup-gap:goldens-imported'
-
-/**
- * The suffix of the marker prefetch writes in place of a pinned golden no
- * stage holds: `<dir>/<goldenKey>.missing`, holding the GOLDENS_GAP reason.
- * The harness's compare (core/visual.ts MISSING_GOLDEN) is Blocked by it
- * when, and only when, the row compares against that key.
- */
-export const MISSING_SUFFIX = '.missing'
 
 /** The stages every branch's chain ends in; a run never writes them, and `drop` never deletes them. */
 export const SHARED = ['develop', 'master']
@@ -145,97 +136,6 @@ export function writePin(checkout, suite, goldenKey, sha) {
 
 /** A scenario's prefix of golden keys. */
 export const scenarioPrefix = (specId, scenario) => `${specId}#${scenario}/`
-
-/** Whether a golden key is of a mesh browser's class (`…-mesh`, `…-mesh-gpu`), of any build. */
-export const isMeshPin = goldenKey => /-mesh(-gpu)?$/.test(goldenKey)
-
-/**
- * Whether a pin is one a row can compare against: its surface (the part of
- * the key's last segment before `@`) is the row's, and, for a row whose
- * browser the mesh serves (`meshBuild` given), a Chromium class is the
- * mesh's at that build (`chromium-<W>x<H>-<build>-mesh`), of the row's GPU
- * class: `-mesh-gpu` when `meshGpu` (meshBrowsers.mjs takesGpuBrowser), plain
- * `-mesh` when not, and either when `meshGpu` is not given. A pin of another
- * surface, of a Mac's or a droplet's class, of another build or of the other
- * GPU class is no capture of the row, so its object is not fetched. Device
- * classes (`ios-…`, `android-…`) are kept whole.
- */
-export function pinFitsRow(goldenKey, { surface, meshBuild, meshGpu } = {}) {
-  const leaf = goldenKey.split('/').at(-1)
-  const at = leaf.lastIndexOf('@')
-  if (at < 0) return surface == null
-  if (surface != null && leaf.slice(0, at) !== surface) return false
-  const browserClass = leaf.slice(at + 1)
-  if (meshBuild == null || !browserClass.startsWith('chromium-')) return true
-  return (
-    isMeshPin(browserClass) &&
-    /^chromium-\d+x\d+-(\d+)-/.exec(browserClass)?.[1] === String(meshBuild) &&
-    (meshGpu == null || browserClass.endsWith('-gpu') === meshGpu)
-  )
-}
-
-/** A mesh browser's golden key: what comes before the build, the build, the marker. */
-const MESH_KEY = /^(.*@chromium-\d+x\d+-)(\d+)(-mesh(?:-gpu)?)$/
-
-/**
- * Of a scenario's golden keys, those a row can compare against: each that
- * fits it (pinFitsRow), and, for a mesh browser's screen with no pin at
- * `meshBuild`, the one of the nearest older build of the same class, which
- * the harness falls back to (core/goldens.ts olderChromiumGolden). An older
- * pin beside one of the build itself is never compared, so it is not taken.
- */
-export function pinsForRow(goldenKeys, row = {}) {
-  const wanted = new Set(goldenKeys.filter(key => pinFitsRow(key, row)))
-  if (row.meshBuild == null) return wanted
-  const nearest = new Map()
-  for (const key of goldenKeys) {
-    const [, screen, build, marker] = MESH_KEY.exec(key) ?? []
-    if (screen == null || Number(build) >= Number(row.meshBuild)) continue
-    if (!pinFitsRow(key, { ...row, meshBuild: build })) continue
-    const exact = `${screen}${row.meshBuild}${marker}`
-    if (wanted.has(exact)) continue
-    const best = nearest.get(exact)
-    if (best == null || Number(build) > best.build)
-      nearest.set(exact, { key, build: Number(build) })
-  }
-  for (const { key } of nearest.values()) wanted.add(key)
-  return wanted
-}
-
-/**
- * Which rows of a checkout are golden rows, whose mesh browser runs the
- * pinned Chromium build (meshBrowsers.mjs goldenNeed): every row of a run or
- * sweep that accepts goldens, else a scenario (`<spec id>#<scenario>`) with
- * a pin of the mesh class in the checkout (isMeshPin). A pin of another
- * class (a Mac's `-mac`, say) no mesh browser can match, so it makes no
- * golden row. A checkout with no `e2e/goldens.json` pins nothing, so has
- * none. The suite is read once, on the first scenario asked.
- */
-export function goldenRows(checkout, { accept = [] } = {}) {
-  let suite
-  return scenarioId => {
-    if (accept.length > 0) return true
-    if (!existsSync(join(checkout, 'e2e', 'goldens.json'))) return false
-    suite ??= readSuite(checkout)
-    return pinsUnder(checkout, suite, `${scenarioId}/`).some(pin =>
-      isMeshPin(pin.goldenKey)
-    )
-  }
-}
-
-/**
- * For a mesh browser row that is no golden row, the note that its scenario
- * has pins but none of the mesh class, so it leases any Chromium build and
- * its captures are unbaselined; null when it has no pins at all.
- */
-export function noMeshPinNote(checkout, suite, scenarioId) {
-  const pins = pinsUnder(checkout, suite, `${scenarioId}/`)
-  if (pins.length === 0) return null
-  const classes = [
-    ...new Set(pins.map(pin => pin.goldenKey.split('@').at(-1)))
-  ].join(', ')
-  return `goldens: ${scenarioId} has no -mesh pin (only ${classes}), so it is no golden row: it leases any Chromium build and its captures are unbaselined`
-}
 
 // ---- The Space ------------------------------------------------------------------------
 
@@ -428,37 +328,20 @@ const unescapeXml = text =>
 // ---- Before and after a run ---------------------------------------------------------
 
 /**
- * Downloads every pin under the scenario's prefix that `keep` takes (all of
- * them when none is given; the run passes pinsForRow for the row's surface
- * and browser build), each from the first stage of the chain that has its
- * hash, checks its bytes, and writes it to `<dir>/<goldenKey>.png`. A kept
- * hash in no stage (the goldens were not imported: a setup gap) is written
- * as `<dir>/<goldenKey>.missing` holding the GOLDENS_GAP reason that names
- * the key and the hash, and the row goes on: the harness's compare is
- * Blocked by it only when the row compares against that key, so a broken
- * pin of a device class the row never runs on (a phone's iOS major, say)
- * blocks nothing (the run blocks a mesh row's own missing `-mesh` pin
- * itself, before any lease). The scenario's markers an earlier run into
- * `dir` left are removed first. Bytes that do not match their pin are
- * refused. A pin `keep` drops is never read at all.
+ * Downloads every pin under the scenario's prefix, each from the first stage
+ * of the chain that has its hash, checks its bytes, and writes it to
+ * `<dir>/<goldenKey>.png`. A hash in no stage is Blocked GOLDENS_GAP naming
+ * the key and the hash (the goldens were not imported: a setup gap); bytes
+ * that do not match their pin are refused.
  */
 export async function prefetch(
   client,
-  { checkout, suite, stage, prefix, dir, keep = () => true, say = () => {} }
+  { checkout, suite, stage, prefix, dir, say = () => {} }
 ) {
   const chain = chainOf(suite, stage)
-  const pins = pinsUnder(checkout, suite, prefix).filter(pin =>
-    keep(pin.goldenKey)
-  )
+  const pins = pinsUnder(checkout, suite, prefix)
   mkdirSync(dir, { recursive: true })
-  // A rerun into the same directory: the scenario's markers from an earlier run go first (a pin deleted to re-baseline it, or one `keep` no longer takes), so only this run's kept pins block a compare.
-  const scenarioDir = join(dir, prefix)
-  if (existsSync(scenarioDir))
-    for (const entry of readdirSync(scenarioDir, { recursive: true }))
-      if (String(entry).endsWith(MISSING_SUFFIX))
-        rmSync(join(scenarioDir, String(entry)), { force: true })
   const fetched = []
-  const missing = []
   for (const { goldenKey, sha } of pins) {
     let bytes
     let from
@@ -469,15 +352,11 @@ export async function prefetch(
         break
       }
     }
-    // A setup gap, not the harness's: the pinned goldens were never imported into the testing Space. It blocks only the compare that needs it.
-    if (bytes == null) {
-      const reason = `${GOLDENS_GAP}: golden ${goldenKey} is pinned at ${sha}, which no stage of ${chain.join(' > ')} holds; import the pinned goldens into the testing Space`
-      const marker = join(dir, `${goldenKey}${MISSING_SUFFIX}`)
-      mkdirSync(dirname(marker), { recursive: true })
-      writeFileSync(marker, `${reason}\n`)
-      missing.push({ goldenKey, sha, reason })
-      continue
-    }
+    // A setup gap, not the harness's: the pinned goldens were never imported into the testing Space.
+    if (bytes == null)
+      throw new Blocked(
+        `${GOLDENS_GAP}: golden ${goldenKey} is pinned at ${sha}, which no stage of ${chain.join(' > ')} holds; import the pinned goldens into the testing Space`
+      )
     if (sha256Of(bytes) !== sha)
       throw new HarnessFault(
         `the bytes of ${goldenKey} in ${from} do not match its pin ${sha}; refused`
@@ -487,17 +366,12 @@ export async function prefetch(
     writeFileSync(file, bytes)
     fetched.push({ goldenKey, sha, stage: from })
   }
-  const stages = [...new Set(fetched.map(row => row.stage))]
   say(
     pins.length === 0
       ? `no pinned goldens under ${prefix}`
-      : `goldens: ${fetched.length} under ${prefix}${stages.length === 0 ? '' : ` from ${stages.join(', ')}`}`
+      : `goldens: ${fetched.length} under ${prefix} from ${[...new Set(fetched.map(row => row.stage))].join(', ')}`
   )
-  for (const row of missing)
-    say(
-      `goldens: ${row.goldenKey} has no stored object in any stage; a compare against it is Blocked ${GOLDENS_GAP}`
-    )
-  return { dir, fetched, missing, chain }
+  return { dir, fetched, chain }
 }
 
 /** Refuses an accept into a shared stage. */

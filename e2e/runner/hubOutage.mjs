@@ -111,7 +111,7 @@ export async function rideOutHubOutage(
 /**
  * The hub client's calls that are safe to send again: they read, or they
  * take or let go of what the caller already asked for (an attach, a
- * release). A claim only reads a lease and its device. A lease is one unless it is a cloud lease, which
+ * release). A lease is one unless it is a cloud lease, which
  * launches a billed phone each time it is sent.
  */
 const RESENDABLE = new Set([
@@ -123,7 +123,6 @@ const RESENDABLE = new Set([
   'catalog',
   'attach',
   'lease',
-  'claim',
   'screenshot',
   'hierarchy',
   'hierarchyRaw',

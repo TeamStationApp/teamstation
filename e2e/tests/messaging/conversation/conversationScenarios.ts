@@ -32,7 +32,6 @@ import type { Chat2UI } from '../../../../src/test/chat2Ui'
 import {
   decodeRaster,
   GLASS_SHIMMER_LEVELS,
-  maxChannelDelta,
   type Raster,
   roundHalfEven
 } from '../../../../src/test/rasterImage'
@@ -61,7 +60,6 @@ import {
 } from '../../../rigs/chat2Maestro'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { tapPoint } from '../../../rigs/tapPoint'
-import { type FramingDragMeasure, framingDragSize } from './framingDrag'
 
 /** A chat engine acting for one fixture person, with that person's own API session. */
 export interface ConversationPeer {
@@ -824,10 +822,8 @@ export async function observeSpotlightCaptureReady(
 ): Promise<Json> {
   type Box = NonNullable<PublicNode['bounds']>
   const samples: Json[] = []
-  // One phone sample (a raw tree, a full screenshot and its decode) takes
-  // about 2 s, so the simulator budget leaves a phone four samples to see two
-  // with the same geometry and frames within GLASS_SHIMMER_LEVELS of the
-  // stable run's first frame.
+  // One phone sample (a raw tree and a full screenshot) takes about 2 s, so
+  // the simulator budget leaves a phone four samples to see two equal ones.
   const budget = ui.physical
     ? Math.max(timeout, PHYSICAL_SPOTLIGHT_MS)
     : timeout
@@ -835,7 +831,7 @@ export async function observeSpotlightCaptureReady(
     name: 'Settled spotlight capture readiness',
     outcome: 'failed',
     method: ui.native
-      ? 'Public bounds and raw screenshot pixels within GLASS_SHIMMER_LEVELS of the reference frame'
+      ? 'Public bounds and unchanged raw Maestro screenshot hashes'
       : 'Atomic public DOM geometry, computed opacity and transform',
     stableForMs: 200,
     timeoutMs: budget,
@@ -848,12 +844,6 @@ export async function observeSpotlightCaptureReady(
     await ui.present('chat-message-spotlight')
     const deadline = Date.now() + budget
     let reference: string | undefined
-    // A native stable run is measured against its first frame, never the
-    // previous sample, so slow drift cannot creep through the tolerance.
-    let referenceRaster: Raster | undefined
-    let referenceSha256: string | undefined
-    // The last decoder refusal, cleared by the next frame that decodes.
-    let lastDecodeError: string | undefined
     let stableSince = Date.now()
     for (;;) {
       const sample: Json = { startedAt: new Date().toISOString() }
@@ -861,8 +851,6 @@ export async function observeSpotlightCaptureReady(
       if (samples.length > 24) samples.splice(1, 1)
       let geometry: Record<string, Box>
       let opaque = true
-      let current: Raster | undefined
-      let currentSha256: string | undefined
       if (ui.native) {
         if (ui.surface === 'ios' && expected != null) {
           const api = ui.device as unknown as {
@@ -909,30 +897,16 @@ export async function observeSpotlightCaptureReady(
             : await ui.device.screenshot()
         )
         lastImage = bytes
-        currentSha256 = createHash('sha256').update(bytes).digest('hex')
-        sample.image = { sha256: currentSha256, bytes: bytes.length }
+        sample.image = {
+          sha256: createHash('sha256').update(bytes).digest('hex'),
+          bytes: bytes.length
+        }
         const raster = captureRaster(bytes)
         sample.image = { ...(sample.image as Json), ...raster }
         assert(
           raster.width > 0 && raster.height > 0,
           'Positive native screenshot dimensions required'
         )
-        // A frame with the reference's bytes is unchanged without being
-        // decoded, even if the decoder would refuse them, as identical hashes
-        // were before. A refused frame (cut short, say) that differs from the
-        // reference is an unstable sample.
-        if (currentSha256 !== referenceSha256)
-          try {
-            current = decodeRaster(bytes)
-            lastDecodeError = undefined
-          } catch (error) {
-            lastDecodeError =
-              error instanceof Error ? error.message : String(error)
-            sample.image = {
-              ...(sample.image as Json),
-              decodeError: lastDecodeError
-            }
-          }
       } else {
         const actual = await ui.dom(`
           const root=document.querySelector('[data-testid="chat-message-spotlight"]');
@@ -980,60 +954,17 @@ export async function observeSpotlightCaptureReady(
       sample.ready = finite && opaque
       const signature = JSON.stringify({
         geometry,
-        publicDOM: sample.publicDOM
+        publicDOM: sample.publicDOM,
+        image: sample.image
       })
-      // Native frames are the same still screen when every pixel keeps its
-      // alpha and moves at most GLASS_SHIMMER_LEVELS from the reference frame:
-      // iOS 27's keyboard glass shimmers a few levels while nothing moves.
-      let still = !ui.native
-      if (
-        ui.native &&
-        finite &&
-        opaque &&
-        signature === reference &&
-        currentSha256 === referenceSha256
-      ) {
-        sample.image = {
-          ...(sample.image as Json),
-          maxChannelDelta: 0,
-          referenceSha256
-        }
-        still = true
-      } else if (
-        ui.native &&
-        finite &&
-        opaque &&
-        signature === reference &&
-        current != null &&
-        referenceRaster != null
-      ) {
-        const delta = maxChannelDelta(referenceRaster, current)
-        sample.image = {
-          ...(sample.image as Json),
-          maxChannelDelta: delta,
-          referenceSha256
-        }
-        still = delta != null && delta <= GLASS_SHIMMER_LEVELS
-      }
-      const stable = finite && opaque && signature === reference && still
+      const stable = finite && opaque && signature === reference
       if (!stable) {
         reference = finite && opaque ? signature : undefined
-        // A frame with the reference's bytes was not decoded; the reference's
-        // raster is already the decode of those bytes, so it carries over.
-        referenceRaster =
-          finite && opaque
-            ? (current ??
-              (currentSha256 === referenceSha256 ? referenceRaster : undefined))
-            : undefined
-        referenceSha256 = finite && opaque ? currentSha256 : undefined
         stableSince = Date.now()
       }
       assert(
         Date.now() < deadline,
-        'Timed out waiting for settled spotlight presentation' +
-          (lastDecodeError == null
-            ? ''
-            : ' (last decode error: ' + lastDecodeError + ')')
+        'Timed out waiting for settled spotlight presentation'
       )
       if (stable && Date.now() - stableSince >= 200) {
         observation.outcome = 'passed'
@@ -3446,37 +3377,15 @@ export class Scenarios {
     // simulator), which a phone reads as 167 under 160. Its margin takes one
     // point of that rounding.
     const margin = ui.surface === 'ios' && ui.physical ? 6.5 : 7.5
-    // A bubble taller than the reader cannot fit between the pins and the
-    // composer; the rule below leaves it a window of a few points for its
-    // top, finer than eight drags can land with a phone's touch slop. A phone
-    // holds such a bubble at the centre of its part in the reader
-    // (`phoneHoldPoint`), so there it is framed once its top clears the
-    // header and pins and at least half the reader of it shows above the
-    // composer. Android's driver holds a frame's centre, so there it is
-    // framed once its top clears them and that centre is above the
-    // composer. Elsewhere (simulators, the web) the narrower rule stays.
-    const tallFramed = (): boolean =>
-      readerTall() &&
+    const safe = (): boolean =>
       intersects() &&
       current.box.y >= current.band.top + margin &&
-      (ui.surface === 'ios' && ui.physical
-        ? current.band.bottom - margin - current.box.y >=
-          (current.band.bottom - current.band.top) / 2
-        : // Android's driver holds the frame's centre, so that centre must
-          // lie in the reader above the composer.
-          ui.surface === 'android' &&
-          current.box.y + current.box.height / 2 <=
-            current.band.bottom - margin)
-    const safe = (): boolean =>
-      tallFramed() ||
-      (intersects() &&
-        current.box.y >= current.band.top + margin &&
-        current.box.y +
-          Math.min(
-            current.box.height,
-            current.band.bottom - current.band.top - 32
-          ) <=
-          current.band.bottom - margin)
+      current.box.y +
+        Math.min(
+          current.box.height,
+          current.band.bottom - current.band.top - 32
+        ) <=
+        current.band.bottom - margin
     // A target taller than the reader leaves only a narrow landing window.
     const readerTall = (): boolean =>
       current.box.height >= current.band.bottom - current.band.top - 32
@@ -3671,9 +3580,6 @@ export class Scenarios {
         )
       }
     }
-    let lastDrag: FramingDragMeasure | undefined
-    const framingDrags: Json[] = []
-    proof.framingDrags = framingDrags
     for (let step = 0; !safe(); step++) {
       assert(
         // A phone's slow, fling-free drags move a tall row a little at a
@@ -3701,17 +3607,9 @@ export class Scenarios {
       // 10 pt on iOS, 8 dp on the Pixel), so it can land in a 17 pt window; a
       // 48 pt minimum overshot it both ways for E10's reader-tall target.
       const slop = ui.surface === 'ios' ? 10 : 21
-      // A drag's reach differs by device: one iPhone's reader moved about
-      // 1.8 pt per point of a slow drag, so fixed-length drags overshot a
-      // 269 pt window both ways for ten drags. After the first, each drag is
-      // scaled by the movement the previous one measured.
-      const size = framingDragSize({
-        remaining: desired,
-        minimum: slow ? 20 : 48,
-        maximum: limit,
-        slop: slow ? slop : 0,
-        previous: lastDrag
-      })
+      const size = slow
+        ? Math.min(limit, Math.max(20, Math.abs(desired) + slop))
+        : Math.min(limit, Math.max(48, Math.abs(desired)))
       // An Android drag shorter than 48 px held for a second is still inside
       // the Pixel's 21 px touch slop when the long-press timeout ends, and
       // opens the message's actions; it moves in 300 ms instead, still far
@@ -3721,21 +3619,8 @@ export class Scenarios {
         : ui.surface === 'android' && size < 48
           ? ANDROID_SHORT_DRAG_MS
           : 1000
-      const from = current.box.y
       if (await swipe(Math.sign(desired) * size, duration)) return handoff()
-      lastDrag = {
-        size: Math.max(1, size - (slow ? slop : 0)),
-        moved: Math.abs(current.box.y - from)
-      }
-      framingDrags.push({
-        length: size,
-        effective: lastDrag.size,
-        moved: lastDrag.moved,
-        y: current.box.y
-      })
     }
-    if (tallFramed())
-      proof.tallTargetFramedByTop = { box: current.box, band: current.band }
     proof.outcome = 'passed'
     return current.nodes
   }

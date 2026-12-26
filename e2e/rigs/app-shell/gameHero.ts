@@ -1,18 +1,15 @@
-/* eslint-disable @typescript-eslint/prefer-nullish-coalescing, @typescript-eslint/strict-boolean-expressions -- Serialized browser callbacks cannot capture Sucrase's generated helper functions. */
 import { expect } from 'chai'
 
 import { BlockedError } from '../../core/result'
 import type { HarnessContext, WebSession } from '../../core/spec'
-import type { Web } from '../../core/webReads'
+import { scriptLiteral } from '../pageScript'
 import type { HeroCard, PillFit, RowMeasurement } from './gameHeroLogic'
 
 /**
  * Drives the game page's hero in a browser for the `game-hero` specs: a
  * window signed in as one of a world's people, and the page measured in
- * place. Every measurement is one read of the page through the session's
- * `web`, by a function that closes over nothing; what it must be is
- * `gameHeroLogic.ts`'s to say. Where the stack keeps covered scenes, the
- * topmost scene's copy of an element is the one measured.
+ * place. Every measurement is a read of the page; what it must be is
+ * `gameHeroLogic.ts`'s to say.
  */
 
 /** A window the hero is read in: a desktop, or a phone with touch. */
@@ -56,18 +53,13 @@ export async function clearSignInLimits(ctx: HarnessContext): Promise<void> {
 /**
  * A browser window of `window`'s size, in UTC so a date reads the same
  * everywhere, signed in as `role` of the world seeded last through the
- * real password form; or signed out, for `role` undefined. A spec that reads
- * no date passes `timeZone: undefined`, for a browser that cannot be set to one.
+ * real password form; or signed out, for `role` undefined.
  */
 export async function windowAs(
   ctx: HarnessContext,
   role: string | undefined,
   window: HeroWindow,
-  emulation: {
-    h264?: boolean
-    observeNetwork?: boolean
-    timeZone?: string
-  } = {}
+  emulation: { h264?: boolean; observeNetwork?: boolean } = {}
 ): Promise<WebSession> {
   const session = await ctx.browser(window.size, {
     timeZone: 'UTC',
@@ -87,9 +79,10 @@ export async function windowAs(
   }
 }
 
-const ACTIONS = '[data-testid="game-hero-actions"]'
-const HERO = '[data-testid="event-hero"]'
-const SECTIONS = '[aria-label="Game sections"]'
+/** The topmost scene's copy of `selector`, where the stack keeps covered scenes. */
+function topmost(selector: string): string {
+  return `(document.querySelector('[data-scene-role="top"] ${selector}') || document.querySelector('${selector}'))`
+}
 
 /**
  * The hero's action row: where it starts, its width, padding and gap,
@@ -97,41 +90,39 @@ const SECTIONS = '[aria-label="Game sections"]'
  * label width, pill padding and colour. Null while the page has no row
  * (nobody may act on the game).
  */
-export async function measureRow(web: Web): Promise<RowMeasurement | null> {
-  return await web.web.evaluate((css: string) => {
-    const row =
-      document.querySelector(`[data-scene-role="top"] ${css}`) ||
-      document.querySelector(css)
-    if (row === null) return null
-    const style = getComputedStyle(row)
+export async function measureRow(
+  page: WebSession['page']
+): Promise<RowMeasurement | null> {
+  return (await page.evaluate(`(() => {
+    const row = ${topmost('[data-testid="game-hero-actions"]')};
+    if (row === null) return null;
+    const style = getComputedStyle(row);
     const slots = Array.from(row.children).map(child => {
-      const box = child.getBoundingClientRect()
-      return { top: box.top, width: box.width }
-    })
-    const buttons = Array.from(row.querySelectorAll('[role="button"]')).map(
-      button => {
-        const shell = button.firstElementChild
-        const text = shell === null ? null : shell.firstElementChild
-        let textWidth = 0
-        if (text !== null) {
-          const range = document.createRange()
-          range.selectNodeContents(text)
-          textWidth = range.getBoundingClientRect().width
-        }
-        const shellStyle = shell === null ? null : getComputedStyle(shell)
-        const box = button.getBoundingClientRect()
-        return {
-          label: button.getAttribute('aria-label') || '',
-          left: box.left,
-          top: box.top,
-          width: box.width,
-          textWidth,
-          padding: shellStyle === null ? 0 : parseFloat(shellStyle.paddingLeft),
-          color: shellStyle === null ? '' : shellStyle.backgroundColor
-        }
+      const box = child.getBoundingClientRect();
+      return { top: box.top, width: box.width };
+    });
+    const buttons = Array.from(row.querySelectorAll('[role="button"]')).map(button => {
+      const shell = button.firstElementChild;
+      const text = shell === null ? null : shell.firstElementChild;
+      let textWidth = 0;
+      if (text !== null) {
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        textWidth = range.getBoundingClientRect().width;
       }
-    )
-    const rowBox = row.getBoundingClientRect()
+      const shellStyle = shell === null ? null : getComputedStyle(shell);
+      const box = button.getBoundingClientRect();
+      return {
+        label: button.getAttribute('aria-label') || '',
+        left: box.left,
+        top: box.top,
+        width: box.width,
+        textWidth,
+        padding: shellStyle === null ? 0 : parseFloat(shellStyle.paddingLeft),
+        color: shellStyle === null ? '' : shellStyle.backgroundColor
+      };
+    });
+    const rowBox = row.getBoundingClientRect();
     return {
       width: innerWidth,
       left: rowBox.left,
@@ -140,8 +131,8 @@ export async function measureRow(web: Web): Promise<RowMeasurement | null> {
       gap: parseFloat(style.columnGap) || parseFloat(style.gap) || 0,
       slots,
       buttons
-    }
-  }, ACTIONS)
+    };
+  })()`)) as RowMeasurement | null
 }
 
 /**
@@ -149,174 +140,116 @@ export async function measureRow(web: Web): Promise<RowMeasurement | null> {
  * its pill's height and padding, and its label's width in its own font.
  */
 export async function measurePills(
-  web: Web,
+  page: WebSession['page'],
   labels: readonly string[]
 ): Promise<{ innerWidth: number; pills: PillFit[] }> {
-  return await web.web.evaluate(
-    (css: string, names: readonly string[]) => {
-      const row =
-        document.querySelector(`[data-scene-role="top"] ${css}`) ||
-        document.querySelector(css)
-      const buttons =
-        row === null ? [] : Array.from(row.querySelectorAll('[role="button"]'))
-      const pills = []
-      for (const name of names) {
-        const button = buttons.find(
-          node => node.getAttribute('aria-label') === name
-        )
-        if (button === undefined) continue
-        const shell = button.firstElementChild
-        const label = shell === null ? null : shell.firstElementChild
-        if (shell === null || label === null) continue
-        const box = button.getBoundingClientRect()
-        const shellBox = shell.getBoundingClientRect()
-        const shellStyle = getComputedStyle(shell)
-        const context = document.createElement('canvas').getContext('2d')!
-        context.font = getComputedStyle(label).font
-        pills.push({
-          label: String(label.textContent),
-          name,
-          left: box.left,
-          right: box.right,
-          height: box.height,
-          shellHeight: shellBox.height,
-          padding: parseFloat(shellStyle.paddingLeft),
-          contentWidth:
-            shellBox.width -
-            parseFloat(shellStyle.paddingLeft) -
-            parseFloat(shellStyle.paddingRight),
-          textWidth: context.measureText(String(label.textContent)).width
-        })
-      }
-      return { innerWidth, pills }
-    },
-    ACTIONS,
-    labels
-  )
+  return (await page.evaluate(`(() => {
+    const row = ${topmost('[data-testid="game-hero-actions"]')};
+    const pills = [];
+    for (const name of ${scriptLiteral(labels)}) {
+      const button = row === null ? null : row.querySelector('[role="button"][aria-label="' + name + '"]');
+      if (button === null) continue;
+      const shell = button.firstElementChild;
+      const label = shell === null ? null : shell.firstElementChild;
+      if (shell === null || label === null) continue;
+      const box = button.getBoundingClientRect();
+      const shellBox = shell.getBoundingClientRect();
+      const shellStyle = getComputedStyle(shell);
+      const context = document.createElement('canvas').getContext('2d');
+      context.font = getComputedStyle(label).font;
+      pills.push({
+        label: String(label.textContent),
+        name,
+        left: box.left,
+        right: box.right,
+        height: box.height,
+        shellHeight: shellBox.height,
+        padding: parseFloat(shellStyle.paddingLeft),
+        contentWidth: shellBox.width - parseFloat(shellStyle.paddingLeft) - parseFloat(shellStyle.paddingRight),
+        textWidth: context.measureText(String(label.textContent)).width
+      });
+    }
+    return { innerWidth, pills };
+  })()`)) as { innerWidth: number; pills: PillFit[] }
 }
 
 /** The hero card, its box, everything it says, and each run of text in it. */
-export async function readHeroCard(web: Web): Promise<HeroCard | null> {
-  return await web.web.evaluate((css: string) => {
-    const card =
-      document.querySelector<HTMLElement>(`[data-scene-role="top"] ${css}`) ||
-      document.querySelector<HTMLElement>(css)
-    if (card === null) return null
-    const box = card.getBoundingClientRect()
+export async function readHeroCard(
+  page: WebSession['page']
+): Promise<HeroCard | null> {
+  return (await page.evaluate(`(() => {
+    const card = ${topmost('[data-testid="event-hero"]')};
+    if (card === null) return null;
+    const box = card.getBoundingClientRect();
     const texts = Array.from(card.querySelectorAll('div'))
-      .filter(
-        node =>
-          node.children.length === 0 &&
-          node.textContent !== null &&
-          node.textContent !== ''
-      )
+      .filter(node => node.children.length === 0 && node.textContent !== null && node.textContent !== '')
       .map(node => {
-        const rect = node.getBoundingClientRect()
-        return {
-          text: String(node.textContent),
-          x: rect.x,
-          y: rect.y,
-          right: rect.right,
-          bottom: rect.bottom
-        }
-      })
+        const rect = node.getBoundingClientRect();
+        return { text: String(node.textContent), x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom };
+      });
     return {
       box: { x: box.x, y: box.y, width: box.width, height: box.height },
       all: card.innerText,
       texts
-    }
-  }, HERO)
+    };
+  })()`)) as HeroCard | null
 }
 
 /** The game's section pills (Info, Box score, Videos), with where each is. */
 export async function sectionPills(
-  web: Web
+  page: WebSession['page']
 ): Promise<Array<{ label: string; left: number; top: number }>> {
-  return await web.web.evaluate((css: string) => {
-    const list =
-      document.querySelector(`[data-scene-role="top"] ${css}`) ||
-      document.querySelector(css)
-    if (list === null) return []
-    return Array.from(
-      list.querySelectorAll('[role="tab"], [role="button"]')
-    ).map(node => {
-      const box = node.getBoundingClientRect()
-      return {
-        label: node.getAttribute('aria-label') || String(node.textContent),
-        left: box.left,
-        top: box.top
-      }
-    })
-  }, SECTIONS)
+  return (await page.evaluate(`(() => {
+    const list = ${topmost('[aria-label="Game sections"]')};
+    if (list === null) return [];
+    return Array.from(list.querySelectorAll('[role="tab"], [role="button"]')).map(node => {
+      const box = node.getBoundingClientRect();
+      return { label: node.getAttribute('aria-label') || String(node.textContent), left: box.left, top: box.top };
+    });
+  })()`)) as Array<{ label: string; left: number; top: number }>
 }
 
 /** The top of the hero's `label` action, or undefined without one. */
 export async function actionTop(
-  web: Web,
+  page: WebSession['page'],
   label: string
 ): Promise<number | undefined> {
-  return await web.web.evaluate(
-    (css: string, name: string) => {
-      const row =
-        document.querySelector(`[data-scene-role="top"] ${css}`) ||
-        document.querySelector(css)
-      const button =
-        row === null
-          ? undefined
-          : Array.from(row.querySelectorAll('[role="button"]')).find(
-              node => node.getAttribute('aria-label') === name
-            )
-      return button === undefined
-        ? undefined
-        : button.getBoundingClientRect().top
-    },
-    ACTIONS,
-    label
-  )
+  return (await page.evaluate(`(() => {
+    const row = ${topmost('[data-testid="game-hero-actions"]')};
+    const button = row === null ? null : row.querySelector('[role="button"][aria-label="${label}"]');
+    return button === null ? undefined : button.getBoundingClientRect().top;
+  })()`)) as number | undefined
 }
 
 /** What the page shows, as a person reads it. */
-export async function shownText(web: Web): Promise<string> {
-  return await web.web.evaluate(() => document.body.innerText)
+export async function shownText(page: WebSession['page']): Promise<string> {
+  return (await page.evaluate('document.body.innerText')) as string
 }
 
 /** Waits until the page shows `text`. */
 export async function waitForText(
-  web: Web,
+  page: WebSession['page'],
   text: string,
   timeout = 20000
 ): Promise<void> {
-  await web.web.waitFor(
-    (wanted: string) => document.body.innerText.includes(wanted),
-    { timeout },
-    text
+  await page.waitForFunction(
+    `document.body.innerText.includes(${scriptLiteral(text)})`,
+    { timeout }
   )
 }
 
-/**
- * Waits until the page's address satisfies `test`, reading it every 200 ms.
- * A read that throws, as one may while the page navigates, counts as not
- * yet; when the last one threw, the wait ends on its error.
- */
+/** Waits until the page's address satisfies `test`. */
 export async function waitForPath(
-  web: Web,
+  page: WebSession['page'],
   test: (path: string) => boolean,
   what: string,
   timeout = 20000
 ): Promise<void> {
   const end = Date.now() + timeout
   for (;;) {
-    let url: string | undefined
-    try {
-      url = await web.web.url()
-    } catch (error) {
-      if (Date.now() > end) throw error
-    }
-    if (url !== undefined) {
-      if (test(new URL(url).pathname)) return
-      if (Date.now() > end)
-        expect.fail(`Timed out waiting for ${what}; at ${url}`)
-    }
+    if (test(new URL(page.url()).pathname)) return
+    if (Date.now() > end)
+      expect.fail(`Timed out waiting for ${what}; at ${page.url()}`)
     await new Promise(resolve => setTimeout(resolve, 200))
   }
 }

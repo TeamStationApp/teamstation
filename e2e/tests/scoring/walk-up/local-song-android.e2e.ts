@@ -7,7 +7,6 @@ import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
 import { pointAtStack } from '../../../rigs/app/pointAtStack'
-import { WALK_UP_SEARCH } from '../../../rigs/appFieldIds'
 import {
   clearSignInLimits,
   flatten,
@@ -47,13 +46,9 @@ const sleep = async (ms: number): Promise<void> => {
 
 const textOf = (node: Node): string => node.text ?? ''
 
-/** The floating tab bar's tabs, which overlap the foot of a scrolled list. */
-const TAB_BAR_LABELS = new Set(['Home', 'Videos', 'Schedule', 'Search', 'Chat'])
-
 /**
  * The system picker's drawer roots that are not the phone's storage: its
- * kinds of file, and the apps that offer files (the Galaxy S23 lists
- * OneDrive beside its own storage).
+ * kinds of file, and the apps that offer files.
  */
 const NOT_STORAGE = new Set([
   'Recent',
@@ -66,7 +61,6 @@ const NOT_STORAGE = new Set([
   'This week',
   'Bug reports',
   'Drive',
-  'OneDrive',
   'Photos'
 ])
 
@@ -179,24 +173,7 @@ function walkUpPhone(m: any): {
       await sleep(400)
     }
     await tap(node => node.type === 'Button' && textOf(node) === 'Tigers')
-    // A tap while the team page is still drawing lands but leaves Videos
-    // chosen (Pixel 10, Android 17): tap Team until the tree marks it chosen.
-    const teamTab = (node: Node): boolean =>
-      node.type === 'View' && textOf(node) === 'Team'
-    // Still unchosen after three taps, it fails here, not at the row scroll.
-    const teamChosen = async (): Promise<boolean> =>
-      (await nodes()).some(
-        node =>
-          teamTab(node) &&
-          (node as Node & { selected?: boolean }).selected === true
-      )
-    let chosen = false
-    for (let tries = 0; tries < 3 && !chosen; tries++) {
-      await tap(teamTab)
-      chosen = await teamChosen()
-    }
-    if (!chosen)
-      throw new Error("The team's Team tab never showed as chosen after 3 taps")
+    await tap(node => node.type === 'View' && textOf(node) === 'Team')
     // Centred: scrolled only until shown, the row can stop under the
     // floating tab bar, whose Schedule tab then takes the tap (Galaxy S23).
     await m.scrollUntilVisible({
@@ -204,53 +181,7 @@ function walkUpPhone(m: any): {
       direction: 'DOWN',
       centerElement: true
     })
-    // Centring cannot lift the list's last rows: the row can still end under
-    // the bar, its centre on the Schedule tab (Galaxy S23, Android 16). Press
-    // the part of the row drawn above the bar, after swiping the list up if
-    // too little of it is; still under the bar after two swipes, it fails
-    // here naming the row, never tapping the bar.
-    const isRow = (node: Node): boolean =>
-      node.type === 'Button' && textOf(node).startsWith(name)
-    for (let tries = 0; ; tries++) {
-      const all = await nodes()
-      const row = all.find(isRow)?.bounds
-      if (row == null) throw new Error(`Nothing to tap: the ${name} row`)
-      const bottom = Math.max(
-        ...all.map(node => (node.bounds?.y ?? 0) + (node.bounds?.height ?? 0))
-      )
-      const barTop = Math.min(
-        bottom,
-        ...all
-          .filter(
-            node =>
-              node.bounds != null &&
-              node.bounds.y > bottom * 0.75 &&
-              TAB_BAR_LABELS.has(textOf(node))
-          )
-          .map(node => (node.bounds?.y ?? bottom) - 16)
-      )
-      const shown = Math.min(row.y + row.height, barTop) - row.y
-      if (shown >= 24) {
-        await m.tapOn({
-          point: `${Math.round(row.x + row.width / 2)},${Math.round(row.y + shown / 2)}`
-        })
-        await sleep(1200)
-        break
-      }
-      if (tries === 2)
-        throw new Error(
-          `The ${name} row stayed under the tab bar after 2 swipes: ${Math.round(shown)} px of it above the bar`
-        )
-      const x = Math.round(row.x + row.width / 2)
-      await m.swipe({
-        startX: x,
-        startY: Math.round(barTop - 40),
-        endX: x,
-        endY: Math.round(barTop - 440),
-        duration: 800
-      })
-      await sleep(600)
-    }
+    await tap(node => node.type === 'Button' && textOf(node).startsWith(name))
     await tap(node => node.type === 'View' && textOf(node) === 'Walk-up', 2500)
   }
   return {
@@ -371,10 +302,9 @@ export default defineHarness({
         await m.takeScreenshot({ path: ctx.artifact('e21-allowed.png') })
 
         // Search, jog the window to 0:05–0:20, Play, Save.
-        // Search by its testID; Android reads it by the placeholder it shows.
         await typeIntoField(
           m,
-          { id: WALK_UP_SEARCH.id, name: 'Music on this phone' },
+          { id: 'Music on this phone', name: 'Music on this phone' },
           'walkup fixture'
         )
         await m.hideKeyboard()

@@ -1,25 +1,15 @@
-import { writeFileSync } from 'node:fs'
-
 import { expect } from 'chai'
 
-import { defineHarness } from '../../../core/spec'
-import {
-  MEDIA_COUNTERS_SCRIPT,
-  type MediaCounters,
-  untilPlayed
-} from '../../../core/video'
+import { defineHarness, type WebSession } from '../../../core/spec'
 import { stackMedia } from '../../../rigs/media/stackSpace'
 import {
   control,
   DESKTOP,
-  evaluate,
   EVENING_CLOCK,
-  expression,
   go,
   openSettings,
   PHONE,
-  tap,
-  type Web
+  tap
 } from './settingsScreens'
 
 /**
@@ -32,49 +22,17 @@ import {
  * The world's Owls–Eagles final gets two cameras' recordings on the stack
  * itself (`stackMedia`'s single-file programme, HEVC), with a play in each,
  * where the legacy run answered the page with a local HLS stream.
- *
- * Its playlists pass through the fault server, so the stream faults reach
- * it: under `frozen-video` the picture stops after the one segment served,
- * and under `no-audio` the tapped video decodes no sound. Both are
- * `VideoCheckError`s at the video layer, from `untilPlayed`.
  */
 
 const PLAYING_FOR = 3
 
-/** The stack's recordings' HLS target duration (`remuxToHlsArgs`' 6 s). */
-const TARGET_MS = 6000
-
-/** The page's video's counters, as `MEDIA_COUNTERS_SCRIPT` reads them. */
-async function counters(web: Web): Promise<MediaCounters> {
-  const read = await expression<MediaCounters | null>(
-    web,
-    MEDIA_COUNTERS_SCRIPT
-  )
-  if (read == null) throw new Error('No video')
-  return read
-}
-
-/**
- * The stream fault's pieces the page fetched, from its resource timing: the
- * maps and segments a rewritten playlist sent to `/__e2e/stream/`, none
- * without a stream fault.
- */
-async function streamPieces(web: Web): Promise<string[]> {
-  return await evaluate(web, () =>
-    performance
-      .getEntriesByType('resource')
-      .map(entry => entry.name)
-      .filter(name => name.includes('/__e2e/stream/'))
-  )
-}
-
-async function videoState(web: Web): Promise<{
+async function videoState(web: WebSession): Promise<{
   ready: number
   time: number
   paused: boolean
 }> {
-  return await evaluate(web, () => {
-    const video = document.querySelector('video')!
+  return await web.page.$eval('video', node => {
+    const video = node
     return {
       ready: video.readyState,
       time: video.currentTime,
@@ -84,7 +42,7 @@ async function videoState(web: Web): Promise<{
 }
 
 async function waitFor(
-  web: Web,
+  web: WebSession,
   check: (state: { ready: number; time: number; paused: boolean }) => boolean,
   what: string,
   timeoutMs = 30000
@@ -99,12 +57,12 @@ async function waitFor(
   }
 }
 
-async function tapVideo(web: Web, width: number): Promise<void> {
+async function tapVideo(web: WebSession, width: number): Promise<void> {
   // After a resize the page lays out again for the new width: the video's
   // centre is read once it has and stands still for two frames. The tap
   // goes to the window's own pixels, and the page is not scrolled, which
   // the pinned-pills check after the tap starts from.
-  await web.web.waitFor(
+  await web.page.waitForFunction(
     (wanted: number) => {
       const video = document.querySelector('video')
       return (
@@ -116,8 +74,7 @@ async function tapVideo(web: Web, width: number): Promise<void> {
     {},
     width
   )
-  const centre = await evaluate(web, async () => {
-    const node = document.querySelector('video')!
+  const centre = await web.page.$eval('video', async node => {
     let last = ''
     for (let i = 0; i < 60; i++) {
       await new Promise(resolve => requestAnimationFrame(resolve))
@@ -150,7 +107,7 @@ async function tapVideo(web: Web, width: number): Promise<void> {
  * own scroll container (the video's nearest scrolling ancestor, else the
  * document) is scrolled from inside it.
  */
-async function scrollPageDown(web: Web): Promise<void> {
+async function scrollPageDown(web: WebSession): Promise<void> {
   await web.m.evalBrowserScript({
     script: [
       "let box = document.querySelector('video')",
@@ -187,7 +144,7 @@ export default defineHarness({
   costUsd: 0.05,
   minutes: 6,
   guards: [],
-  faults: ['frozen-video', 'no-audio'],
+  faults: [],
   manual: false,
   scenarios: {
     'pinned-watch-through-rotation': async ctx => {
@@ -228,30 +185,13 @@ export default defineHarness({
         await waitFor(web, state => state.time > 0.5, 'started')
         await scrollPageDown(web)
         await web.m.waitForAnimationToEnd().catch(() => undefined)
-        // Written before the check, which a stream fault fails.
-        writeFileSync(
-          ctx.artifact('stream-pieces.json'),
-          JSON.stringify(await streamPieces(web))
+        const playingAt = (await videoState(web)).time
+        await waitFor(
+          web,
+          state => state.time >= playingAt + PLAYING_FOR,
+          'played on'
         )
-        // Its picture and sound keep moving for two target durations of play,
-        // which one served segment cannot cover: frames that stop are
-        // `frozen`, sound that never decodes is "no audio decoded", both
-        // caught at the video layer. A person's tap plays it heard; a driven
-        // tap can be refused unmuted play, and the app then plays it muted.
-        // Chrome decodes a muted track all the same, so the decoded audio is
-        // what is checked, not `muted`.
-        await untilPlayed(
-          'the video, scrolled',
-          async () => await counters(web),
-          {
-            seconds: (2 * TARGET_MS) / 1000,
-            spanMs: 2 * TARGET_MS,
-            targetMs: TARGET_MS,
-            expectAudio: true,
-            ms: 5 * TARGET_MS
-          }
-        )
-        const positions = await evaluate(web, () => {
+        const positions = await web.page.evaluate(() => {
           const tabs = document.querySelector('[aria-label="Game sections"]')
           const video = document.querySelector('video')
           if (tabs == null || video == null)
@@ -274,19 +214,18 @@ export default defineHarness({
             'A video is playing below a row of section pills (Info, Videos, Box score) pinned under the header.'
         })
         // The same element plays on through a turn of the phone.
-        await evaluate(web, () => {
+        await web.page.evaluate(() => {
           ;(window as unknown as { __e2eVideo: unknown }).__e2eVideo =
             document.querySelector('video')
-          return true
         })
         await web.resize({ width: PHONE.height, height: PHONE.width })
-        await web.web.waitFor(
+        await web.page.waitForFunction(
           (width: number) => innerWidth === width,
           {},
           PHONE.height
         )
         expect(
-          await evaluate(web, () => {
+          await web.page.evaluate(() => {
             const kept = (window as unknown as { __e2eVideo: Element | null })
               .__e2eVideo
             // No `?.` in the page: the test transform's helper is not there.

@@ -2,7 +2,6 @@ import { join } from 'node:path'
 
 import { expect } from 'chai'
 
-import { MOTION_FRAMES_GAP, pageFor } from '../core/masonGap'
 import { type Accepted, checkMotion, type MotionReport } from '../core/motion'
 import type { HarnessContext, WebSession } from '../core/spec'
 import { recordPage } from './schedule/autoScheduler'
@@ -18,8 +17,6 @@ export interface Session {
   web: WebSession
   reduced: boolean
   reports: MotionReport[]
-  /** Whether each change is checked, or only made; checked when not given. */
-  checked?: boolean
   /** Being filmed: its changes play and settle, and are not checked. */
   filming?: boolean
 }
@@ -27,8 +24,7 @@ export interface Session {
 /**
  * A browser of `size`, Reduce Motion on with `reduced`, taking touches with
  * `touch`, signed in as `role`. With `observeNetwork` the scenario can answer
- * the page's requests itself. The checks need the puppeteer page, so a mesh
- * browser's row is Blocked here, naming the gap, before any step is taken.
+ * the page's requests itself.
  */
 export async function session(
   ctx: HarnessContext,
@@ -44,7 +40,6 @@ export async function session(
     ...(touch ? { touch: size } : {}),
     ...(observeNetwork ? { observeNetwork } : {})
   })
-  pageFor(web, MOTION_FRAMES_GAP)
   await web.m.openLink({ link: ctx.stack.origin })
   await ctx.signIn(role, web.m)
   return { ctx, web, reduced, reports: [] }
@@ -117,7 +112,7 @@ async function checked(
   options: { settledOk?: boolean; settleMs?: number }
 ): Promise<MotionReport> {
   const report = await checkMotion(
-    pageFor(s.web, MOTION_FRAMES_GAP),
+    s.web.page,
     s.reduced ? `${label} (reduced)` : label,
     act,
     {

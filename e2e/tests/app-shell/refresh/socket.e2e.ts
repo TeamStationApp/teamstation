@@ -3,11 +3,6 @@ import { writeFileSync } from 'node:fs'
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../../src/server/dev/fixtures/accounts'
-import {
-  NETWORK_LOG_GAP,
-  pageFor,
-  REQUEST_HOLD_GAP
-} from '../../../core/masonGap'
 import { readJson } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import {
@@ -15,7 +10,6 @@ import {
   type E2eContext,
   type WebSession
 } from '../../../core/spec'
-import { exists } from '../../../core/webReads'
 import {
   clearSignInLimits,
   PHONE_WINDOW,
@@ -59,7 +53,7 @@ async function record(session: WebSession): Promise<Recorder> {
     since: at => reads.filter(read => read.at >= at),
     mark: () => Date.now()
   }
-  const cdp = await pageFor(session, NETWORK_LOG_GAP).createCDPSession()
+  const cdp = await session.page.createCDPSession()
   await cdp.send('Network.enable')
   // Through CDP: the page's own request events miss the app's reads here.
   cdp.on(
@@ -91,7 +85,7 @@ async function record(session: WebSession): Promise<Recorder> {
 
 /** Holds the bell's summary read for `ms` before it leaves the browser. */
 async function slowBell(session: WebSession, ms: number): Promise<void> {
-  const cdp = await pageFor(session, REQUEST_HOLD_GAP).createCDPSession()
+  const cdp = await session.page.createCDPSession()
   await cdp.send('Fetch.enable', {
     patterns: [{ urlPattern: '*/api/v1/me/notifications/summary*' }]
   })
@@ -106,7 +100,7 @@ async function slowBell(session: WebSession, ms: number): Promise<void> {
 
 /** Hides or shows the tab, as switching browser tabs does. */
 async function setHidden(session: WebSession, hidden: boolean): Promise<void> {
-  await session.web.evaluate((value: boolean) => {
+  await session.page.evaluate((value: boolean) => {
     Object.defineProperty(document, 'visibilityState', {
       configurable: true,
       get: () => (value ? 'hidden' : 'visible')
@@ -151,7 +145,9 @@ const SUMMARY = '/api/v1/me/notifications/summary'
 
 /** Whether the bell's dot is on show. */
 async function dotShown(session: WebSession): Promise<boolean> {
-  return await exists(session, '[data-testid="notification-pending-dot"]')
+  return (
+    (await session.page.$('[data-testid="notification-pending-dot"]')) != null
+  )
 }
 
 /** The inbox's Pending list and the summary, read by the person's own API session. */
@@ -198,7 +194,7 @@ async function go(
   session: WebSession,
   path: string
 ): Promise<void> {
-  await session.web.evaluate((to: string) => {
+  await session.page.evaluate((to: string) => {
     window.history.pushState({}, '', to)
     window.dispatchEvent(new PopStateEvent('popstate'))
   }, path)
@@ -327,10 +323,8 @@ export default defineHarness({
           [`e2e-${world.nonce}-slow`, world.accounts.spectator.userId]
         )
         await sleep(15_000)
-        const offline = await exists(
-          session,
-          '[data-testid="offlineBannerText"]'
-        )
+        const offline =
+          (await session.page.$('[data-testid="offlineBannerText"]')) != null
         const afterBell = reads.since(rung)
         lines.push(
           `$ the bell rung with its summary held 11 s: offline banner ${offline}, ${JSON.stringify(byPath(afterBell))}`
@@ -587,7 +581,7 @@ export default defineHarness({
         await sleep(3000)
         await ctx.signIn('scorer', session.m)
         await go(ctx, session, '/account')
-        const text = await session.web.evaluate(() => document.body.innerText)
+        const text = await session.page.evaluate(() => document.body.innerText)
         expect(text, 'no old-account data').not.to.contain('Sam Spectator')
         lines.push('$ signed in as the scorer: no spectator data on Account')
       } finally {

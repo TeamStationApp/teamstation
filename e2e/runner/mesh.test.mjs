@@ -1018,28 +1018,6 @@ describe('releasing leases by label on the Mason target', () => {
     )
   })
 
-  it('never deletes a lease in `keep`, whatever its label', async () => {
-    const fake = fakeLeases(leases())
-    const { released, refused } = await releaseLeasesByHolder({
-      target,
-      prefix: 'e2e-run 20261130-160346-m',
-      principal: PRINCIPAL,
-      keep: new Set(['l1']),
-      fetchFn: fake.fetchFn
-    })
-    assert.deepEqual(
-      released.map(row => row.device),
-      ['PIXEL1@node-k']
-    )
-    assert.deepEqual(refused, [])
-    assert.deepEqual(
-      fake.calls
-        .filter(call => call.method === 'DELETE')
-        .map(call => call.path),
-      ['/api/v2/test-devices/leases/l2']
-    )
-  })
-
   it('matches on the label prefix alone with no principal recorded, reporting a refusal and counting 404 as released', async () => {
     const fake = fakeLeases(leases(), { answers: { l1: 404, l2: 500 } })
     const { released, refused } = await releaseLeasesByHolder({

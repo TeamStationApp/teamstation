@@ -3,7 +3,6 @@ import { expect } from 'chai'
 import type { FixtureManifest } from '../../../core/fixtures'
 import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import type { Web } from '../../../core/webReads'
 import {
   type HeroWindow,
   originOf,
@@ -48,6 +47,30 @@ async function angles(
   return made
 }
 
+/**
+ * The watch page's pill band, and whether anything of the hero is drawn
+ * anywhere on the page.
+ */
+const BAND = `(() => {
+  const band = document.querySelector('[data-testid="event-pill-band"]');
+  const pills = document.querySelector('[aria-label="Game sections"]');
+  if (band === null || pills === null || !band.contains(pills)) return null;
+  const box = band.getBoundingClientRect();
+  const strip = pills.getBoundingClientRect();
+  return {
+    top: box.top,
+    height: box.height,
+    pillsTop: strip.top,
+    pillsHeight: strip.height,
+    text: band.textContent,
+    pillsText: pills.textContent,
+    videoTop: document.querySelector('[data-testid="gameVideoZones"]')?.getBoundingClientRect().top ?? null,
+    hero: document.querySelector('[data-testid="event-hero"]') !== null,
+    actions: document.querySelector('[data-testid="game-hero-actions"]') !== null,
+    replay: document.querySelector('[data-testid="game-hero-replay"]') !== null
+  };
+})()`
+
 interface Band {
   top: number
   height: number
@@ -61,50 +84,16 @@ interface Band {
   replay: boolean
 }
 
-/**
- * The watch page's pill band, and whether anything of the hero is drawn
- * anywhere on the page. Null while the band does not hold the pills.
- */
-async function readBand(web: Web): Promise<Band | null> {
-  return await web.web.evaluate(() => {
-    const band = document.querySelector('[data-testid="event-pill-band"]')
-    const pills = document.querySelector('[aria-label="Game sections"]')
-    if (band === null || pills === null || !band.contains(pills)) return null
-    const box = band.getBoundingClientRect()
-    const strip = pills.getBoundingClientRect()
-    const video = document.querySelector('[data-testid="gameVideoZones"]')
-    return {
-      top: box.top,
-      height: box.height,
-      pillsTop: strip.top,
-      pillsHeight: strip.height,
-      text: String(band.textContent),
-      pillsText: String(pills.textContent),
-      videoTop: video === null ? null : video.getBoundingClientRect().top,
-      hero: document.querySelector('[data-testid="event-hero"]') !== null,
-      actions:
-        document.querySelector('[data-testid="game-hero-actions"]') !== null,
-      replay:
-        document.querySelector('[data-testid="game-hero-replay"]') !== null
-    }
-  })
-}
-
 /** The hero's actions, by label, as drawn inside its card. */
-async function heroActions(web: Web): Promise<Array<string | null>> {
-  return await web.web.evaluate(() =>
-    Array.from(
-      document.querySelectorAll(
-        '[data-testid="event-hero"] [data-testid="game-hero-actions"] [role="button"]'
-      )
-    )
-      .filter(node => {
-        const box = node.getBoundingClientRect()
-        return box.width > 0 && box.height > 0
-      })
-      .map(node => node.getAttribute('aria-label'))
-  )
-}
+const HERO_ACTIONS = `Array.from(document.querySelectorAll('[data-testid="event-hero"] [data-testid="game-hero-actions"] [role="button"]'))
+  .filter(node => { const box = node.getBoundingClientRect(); return box.width > 0 && box.height > 0; })
+  .map(node => node.getAttribute('aria-label'))`
+
+/** The page's video: whether it plays, where it is, and how ready. */
+const VIDEO = `(() => {
+  const video = document.querySelector('video');
+  return video === null ? null : { paused: video.paused, time: video.currentTime, ready: video.readyState };
+})()`
 
 interface VideoState {
   paused: boolean
@@ -112,30 +101,22 @@ interface VideoState {
   ready: number
 }
 
-/** The page's video: whether it plays, where it is, and how ready. */
-async function videoState(web: Web): Promise<VideoState | null> {
-  return await web.web.evaluate(() => {
-    const video = document.querySelector('video')
-    return video === null
-      ? null
-      : {
-          paused: video.paused,
-          time: video.currentTime,
-          ready: video.readyState
-        }
-  })
+async function videoState(
+  page: Parameters<typeof waitForText>[0]
+): Promise<VideoState | null> {
+  return (await page.evaluate(VIDEO)) as VideoState | null
 }
 
 /** Waits until the video's state satisfies `test`. */
 async function videoUntil(
-  web: Web,
+  page: Parameters<typeof waitForText>[0],
   test: (state: VideoState) => boolean,
   what: string,
   timeout = 30000
 ): Promise<VideoState> {
   const end = Date.now() + timeout
   for (;;) {
-    const state = await videoState(web)
+    const state = await videoState(page)
     if (state != null && test(state)) return state
     if (Date.now() > end)
       expect.fail(`Timed out waiting for ${what}: ${JSON.stringify(state)}`)
@@ -186,18 +167,18 @@ export default defineHarness({
       const world = await ctx.fixture('ui-tweaks')
       const [video] = await angles(ctx, world, ['Demo recording'])
       const session = await windowAs(ctx, 'admin', PORTRAIT, { h264: true })
-      const { m } = session
+      const { m, page } = session
       await m.startRecording({ path: ctx.artifact('member-playback.mp4') })
       try {
         await m.openLink({
           link: `${originOf(ctx)}/games/${world.ids.liveGame}?tab=watch`
         })
-        await waitForText(session, 'Highlights')
-        await videoUntil(session, state => state.ready >= 2, 'a ready video')
-        if ((await videoState(session))?.paused === true)
+        await waitForText(page, 'Highlights')
+        await videoUntil(page, state => state.ready >= 2, 'a ready video')
+        if ((await videoState(page))?.paused === true)
           await m.tapOn({ css: '[data-testid="gameVideoZones"]' })
         await videoUntil(
-          session,
+          page,
           state => state.time > 2 && !state.paused,
           'the video playing past 2 s'
         )
@@ -208,21 +189,20 @@ export default defineHarness({
           { paused: true, browserBack: true }
         ]) {
           const how = `${paused ? 'paused' : 'playing'}-${browserBack ? 'browser-back' : 'back'}`
-          if ((await videoState(session))?.paused !== paused)
+          if ((await videoState(page))?.paused !== paused)
             await m.tapOn({ css: '[data-testid="gameVideoZones"]' })
           const { time } = await videoUntil(
-            session,
+            page,
             state => state.paused === paused,
             paused ? 'the video paused' : 'the video playing'
           )
           await m.tapOn({ text: 'Score', role: 'button' })
-          await waitForText(session, 'Full game scoring')
+          await waitForText(page, 'Full game scoring')
           // The game's own sections are hidden under the choices.
-          await session.web.waitFor(() => {
-            const tabs = document.querySelector('[aria-label="Game sections"]')
-            if (tabs === null) return true
-            return tabs.closest('[aria-hidden="true"]') !== null
-          })
+          await page.waitForFunction(`(() => {
+            const tabs = document.querySelector('[aria-label="Game sections"]');
+            return tabs === null || tabs.closest('[aria-hidden="true"]') !== null;
+          })()`)
           await ctx.checkpoint(`scoring-choices-${how}`, {
             expect: [{ text: 'Full game scoring' }]
           })
@@ -230,7 +210,7 @@ export default defineHarness({
             await m.evalBrowserScript({ script: 'history.back(); return true' })
           else await m.tapOn({ text: 'Back', role: 'button' })
           const back = await videoUntil(
-            session,
+            page,
             state =>
               state.ready >= 2 &&
               state.time >= time - 0.5 &&
@@ -265,16 +245,16 @@ export default defineHarness({
       const world = await ctx.fixture('ui-tweaks')
       await angles(ctx, world, ['Demo recording', 'Alternate camera'])
       const session = await windowAs(ctx, 'admin', LANDSCAPE, { h264: true })
-      const { m } = session
+      const { m, page } = session
       try {
         await m.openLink({
           link: `${originOf(ctx)}/games/${world.ids.liveGame}?tab=watch`
         })
-        await waitForText(session, 'Alternate camera')
+        await waitForText(page, 'Alternate camera')
         // Held sideways on Videos there is no hero, and nothing of it: the
         // strip is the section pills alone, pegged under the header.
         await eventually(async () => {
-          const band = await readBand(session)
+          const band = (await page.evaluate(BAND)) as Band | null
           expect(band, 'the pill band').not.equals(null)
           expect(band!.hero, 'no hero card').equals(false)
           expect(band!.actions, 'no hero actions anywhere').equals(false)
@@ -285,22 +265,16 @@ export default defineHarness({
         })
         // Frame by frame, not by the clock: the band neither moves nor
         // changes size while the page settles.
-        const frames = await session.web.evaluate(
-          async () =>
-            await new Promise<Array<[number, number]>>(resolve => {
-              const seen: Array<[number, number]> = []
-              const step = (): void => {
-                const box = document
-                  .querySelector('[data-testid="event-pill-band"]')!
-                  .getBoundingClientRect()
-                seen.push([box.top, box.height])
-                if (seen.length === 12) resolve(seen)
-                else requestAnimationFrame(step)
-              }
-              requestAnimationFrame(step)
-            })
-        )
-        const band = (await readBand(session))!
+        const frames = (await page.evaluate(`new Promise(resolve => {
+          const seen = [];
+          const step = () => {
+            const box = document.querySelector('[data-testid="event-pill-band"]').getBoundingClientRect();
+            seen.push([box.top, box.height]);
+            if (seen.length === 12) resolve(seen); else requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        })`)) as Array<[number, number]>
+        const band = ((await page.evaluate(BAND)) as Band | null)!
         await m.takeScreenshot(ctx.artifact('landscape-videos.png'))
         await ctx.checkpoint('landscape-pills-only', {
           expect: [
@@ -328,7 +302,7 @@ export default defineHarness({
           link: `${originOf(ctx)}/games/${world.ids.liveGame}?tab=info`
         })
         await eventually(async () => {
-          expect(await heroActions(session)).deep.include.members([
+          expect(await page.evaluate(HERO_ACTIONS)).deep.include.members([
             'Score',
             'Coach'
           ])
@@ -337,7 +311,7 @@ export default defineHarness({
           expect: [{ id: 'event-hero' }, { id: 'game-hero-actions' }]
         })
         await m.tapOn({ text: 'Score', role: 'button' })
-        await waitForText(session, 'Full game scoring')
+        await waitForText(page, 'Full game scoring')
         await ctx.checkpoint('landscape-choices', {
           expect: [{ text: 'Full game scoring' }]
         })

@@ -1,7 +1,6 @@
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
-import { pageFor, REQUEST_HOLD_GAP } from '../../../core/masonGap'
 import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import type { HTTPRequest } from '../../../core/web'
@@ -119,7 +118,7 @@ async function divisionGuestApproval(ctx: HarnessContext): Promise<void> {
     )
     await host.press('Save')
     await host.text('Pending')
-    const requestId = await host.pathId()
+    const requestId = host.pathId()
     await ctx.checkpoint(
       'proposal-pending',
       {
@@ -145,7 +144,7 @@ async function divisionGuestApproval(ctx: HarnessContext): Promise<void> {
     )
     await team.press(accept)
     await team.gone(`[aria-label="${accept}"]`)
-    expect(new URL(await team.url()).pathname).equals('/notifications')
+    expect(new URL(team.url()).pathname).equals('/notifications')
     await team.press('History')
     await team.text('Accepted')
     const published = (
@@ -283,7 +282,7 @@ async function teamExhibitionDecline(ctx: HarnessContext): Promise<void> {
     )
     await team.press('Save')
     await team.text('Pending')
-    const outside = await team.pathId()
+    const outside = team.pathId()
     await decline(outside)
     // Declined proposals are listed in the team's settings, to delete.
     await team.go(`/groups/team/${ids.teamA}/settings`)
@@ -320,7 +319,7 @@ async function teamExhibitionDecline(ctx: HarnessContext): Promise<void> {
     await team.fill('Venue name (optional)', 'Demo Team Division Field')
     await team.press('Save')
     await team.text('Pending')
-    const teamDivision = await team.pathId()
+    const teamDivision = team.pathId()
     expect(
       (
         await rows(
@@ -391,6 +390,7 @@ async function resendReplaces(ctx: HarnessContext): Promise<void> {
     clock: CREATION_CLOCK,
     observeNetwork: true
   })
+  const { page } = team.web
   const held: HTTPRequest[] = []
   let holding = true
   const intercept = (request: HTTPRequest): void => {
@@ -407,9 +407,8 @@ async function resendReplaces(ctx: HarnessContext): Promise<void> {
   try {
     await team.go(`/notifications/${stale}`)
     await team.text('Declined')
-    const hold = pageFor(team.web, REQUEST_HOLD_GAP)
-    await hold.setRequestInterception(true)
-    hold.on('request', intercept)
+    await page.setRequestInterception(true)
+    page.on('request', intercept)
     try {
       await team.press('Submit again')
       await team.waitPath(
@@ -432,11 +431,11 @@ async function resendReplaces(ctx: HarnessContext): Promise<void> {
       holding = false
       for (const request of held)
         await request.continue().catch(() => undefined)
-      hold.off('request', intercept)
-      await hold.setRequestInterception(false)
+      page.off('request', intercept)
+      await page.setRequestInterception(false)
     }
     await team.text('Pending')
-    const replacement = await team.pathId()
+    const replacement = team.pathId()
     // The team's settings list its proposals; the division's whole schedule
     // shows the pending game.
     for (const path of [

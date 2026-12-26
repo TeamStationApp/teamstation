@@ -1136,7 +1136,7 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
     { timeout: 15000 },
     leaguePath
   )
-  if ((await pathOf(web)) !== leaguePath)
+  if (pathOf(web) !== leaguePath)
     await press(web, { exact: ['Delete', 'Delete season'] })
   await pathMatches(web, exactly(leaguePath))
   await shows(web, SUMMER.name)
@@ -1200,7 +1200,7 @@ export default defineHarness({
   covers: [
     'src/server/routes/seasons.ts',
     'src/server/seasons/**',
-    'src/migrate/migrations/157thinSeasons.ts',
+    'src/migrate/migrations/144thinSeasons.ts',
     'src/app/screens/SeasonScreen.tsx',
     'src/app/screens/SeasonSettingsScreen.tsx',
     'src/app/screens/LeaguePage.tsx',

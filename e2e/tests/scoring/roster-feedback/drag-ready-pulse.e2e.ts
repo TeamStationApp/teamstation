@@ -5,6 +5,7 @@ import {
   type Box,
   centre,
   HAPTICS_RECORDER,
+  openOn,
   openRosters,
   type Rosters,
   WORLD
@@ -36,56 +37,6 @@ const vibrates = async (r: Rosters): Promise<boolean> =>
       (window as unknown as { gestureHapticsRecorded?: boolean })
         .gestureHapticsRecorded === true
   )
-
-/** Counts the page's haptics, which it asks its browser for as each comes. */
-async function recordHaptics(r: Rosters): Promise<void> {
-  await r.m.evalBrowserScript({
-    script: `${HAPTICS_RECORDER}; return 'recording'`
-  })
-}
-
-/**
- * Follows the dragged card from its first frame, keeping the most it is
- * drawn at as a share of `width`: a pulse lasts 200 ms, less than one
- * question put to the page can take.
- */
-async function watchPulse(r: Rosters, width: number): Promise<void> {
-  await r.read(
-    (css: string, base: number) => {
-      const seen = { largest: 0 }
-      ;(window as any).__pulse = seen
-      const look = (): void => {
-        if ((window as any).__pulse !== seen) return
-        const node = document.querySelector(css)
-        if (node != null)
-          seen.largest = Math.max(
-            seen.largest,
-            node.getBoundingClientRect().width / base
-          )
-        requestAnimationFrame(look)
-      }
-      look()
-    },
-    CARD,
-    width
-  )
-}
-
-/** Waits for the pulse `watchPulse` follows, and answers its largest scale. */
-async function pulsed(r: Rosters, what: string): Promise<number> {
-  await r.until(what, () => (window as any).__pulse.largest > 1.025, [], {
-    timeout: 3000
-  })
-  // The pulse is over in 200 ms: then its largest is known.
-  return await r.read(
-    async () =>
-      await new Promise<number>(resolve => {
-        setTimeout(() => {
-          resolve((window as any).__pulse.largest)
-        }, 250)
-      })
-  )
-}
 
 /**
  * Waits until the dragged card, whose left edge was `x`, has followed a
@@ -167,8 +118,7 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'phone-window': async ctx => {
-      const r = await openRosters(ctx, SIZE)
-      await recordHaptics(r)
+      const r = await openRosters(ctx, SIZE, { beforeLoad: HAPTICS_RECORDER })
       const supported = await vibrates(r)
       const jordan = r.player('away', 1)
       const source = `[data-roster-target="roster"] [data-roster-player="${jordan}"]`
@@ -176,10 +126,21 @@ export default defineHarness({
       await r.tap('Clear P')
       const card = await box(r, source)
       const from = centre(card)
-      await watchPulse(r, card.width)
       await r.down(from)
       try {
-        const scale = await pulsed(r, 'the card to pulse')
+        // The transient scale, read in the frame that met the threshold.
+        const peak = await r.until(
+          'the card to pulse',
+          (css: string, width: number) => {
+            const node = document.querySelector(css)
+            if (node == null) return false
+            const scale = node.getBoundingClientRect().width / width
+            return scale > 1.025 ? scale : false
+          },
+          [CARD, card.width],
+          { timeout: 3000, polling: 'raf' }
+        )
+        const scale = (await (peak as any).jsonValue()) as number
         await r.check('ready-pulse', async () => {
           expect(scale).within(1.025, 1.061)
           if (supported) expect(await calls(r)).equals(1)
@@ -266,18 +227,25 @@ export default defineHarness({
         ).equals(false)
       })
       await r.tap('Cancel')
-      await r.tap('Back')
-      await r.gone('[aria-label="Save Rosters"]')
       // A lineup row pulses and gives its haptic too.
       await r.rosters('Lineup')
       await r.idle()
       const lineupSource = '[data-roster-target^="lineup-"][data-roster-player]'
       const row = await box(r, lineupSource)
       const lineupBefore = await calls(r)
-      await watchPulse(r, row.width)
       await r.down(centre(row))
       try {
-        await pulsed(r, 'the lineup row to pulse')
+        await r.until(
+          'the lineup row to pulse',
+          (css: string, width: number) => {
+            const node = document.querySelector(css)
+            return (
+              node != null && node.getBoundingClientRect().width > width * 1.025
+            )
+          },
+          [CARD, row.width],
+          { timeout: 3000, polling: 'raf' }
+        )
         await r.check('lineup-ready-haptic', async () => {
           if (supported) expect(await calls(r)).equals(lineupBefore + 1)
         })
@@ -286,15 +254,12 @@ export default defineHarness({
         await r.up()
       }
       await r.gone(CARD)
-      // Dropped where it stood: nothing to cancel.
-      await r.tap('Back')
-    },
-    // Apart, so that a browser without Reduce Motion still judges the pulse.
-    'phone-window-reduced-motion': async ctx => {
-      const reduced = await openRosters(ctx, SIZE, { reducedMotion: true })
-      await recordHaptics(reduced)
-      const supported = await vibrates(reduced)
-      const source = `[data-roster-target="roster"] [data-roster-player="${reduced.player('away', 1)}"]`
+      await r.tap('Cancel')
+      // Reduce Motion: a browser that prefers it, on the same game.
+      const reduced = await openOn(ctx, r.world, SIZE, {
+        beforeLoad: HAPTICS_RECORDER,
+        reducedMotion: true
+      })
       await reduced.rosters('Defense')
       await reduced.tap('Clear P')
       const still = await box(reduced, source)

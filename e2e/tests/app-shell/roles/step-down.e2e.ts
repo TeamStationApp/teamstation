@@ -11,7 +11,6 @@ import {
   type StackControl,
   type WebSession
 } from '../../../core/spec'
-import { exists, waitForCss } from '../../../core/webReads'
 import { clearSignInLimits } from '../../../rigs/coach/coachApp'
 import { scriptLiteral } from '../../../rigs/pageScript'
 
@@ -32,14 +31,14 @@ const WINDOW = { width: 1280, height: 900 }
 const CONFIRM = '[aria-label="Confirm change"] [aria-label="Step Down"]'
 const TAPPED = '[data-e2e-tap="step-down"]'
 
+type Page = WebSession['page']
 type Level = 'league' | 'division' | 'team'
 type Api = (method: string, path: string, body?: unknown) => Promise<Response>
 
 /** One person's page, signed in. */
 interface PersonPage {
   m: any
-  /** The page's window, for a spec's own reads. */
-  session: WebSession
+  page: Page
   /** Opens `path` on the stack's web app. */
   visit: (path: string) => Promise<void>
   /** Waits until the page is at `path`. */
@@ -124,9 +123,9 @@ const UNMARK = `
   return true`
 
 function personPage(session: WebSession, origin: string): PersonPage {
-  const { m, web } = session
+  const { m, page } = session
   const tapCss = async (css: string): Promise<void> => {
-    await waitForCss(session, css, { timeout: 30000 })
+    await page.waitForSelector(css, { timeout: 30000 })
     await m.evalBrowserScript({
       script: `const target = document.querySelector(${scriptLiteral(css)})
         if (target != null) target.scrollIntoView({ block: 'center' })
@@ -136,27 +135,24 @@ function personPage(session: WebSession, origin: string): PersonPage {
   }
   const rowText = async (testId: string): Promise<string> => {
     const css = `[data-testid="${testId}"]`
-    await waitForCss(session, css, { timeout: 30000 })
-    return await web.evaluate(
-      (selector: string) => document.querySelector(selector)!.textContent || '',
-      css
-    )
+    await page.waitForSelector(css, { timeout: 30000 })
+    return await page.$eval(css, el => el.textContent || '')
   }
   return {
     m,
-    session,
+    page,
     visit: async path => {
       await m.openLink({ link: origin + path })
     },
     atPath: async path => {
-      await web.waitFor(
+      await page.waitForFunction(
         (wanted: string) => location.pathname === wanted,
         { timeout: 30000 },
         path
       )
     },
     tapNamed: async fragment => {
-      await web.waitFor(
+      await page.waitForFunction(
         (word: string) =>
           [...document.querySelectorAll('[role="button"],[role="tab"]')].some(
             el =>
@@ -179,7 +175,7 @@ function personPage(session: WebSession, origin: string): PersonPage {
     },
     rowText,
     show: async word => {
-      await web.waitFor(
+      await page.waitForFunction(
         (w: string) => document.body.innerText.includes(w),
         { timeout: 30000 },
         word
@@ -187,9 +183,9 @@ function personPage(session: WebSession, origin: string): PersonPage {
       await m.evalBrowserScript({ script: showScript(word) })
     },
     confirmStepDown: async () => {
-      await waitForCss(session, CONFIRM, { timeout: 30000 })
+      await page.waitForSelector(CONFIRM, { timeout: 30000 })
       await m.waitForAnimationToEnd()
-      const sent = session.page.waitForResponse(
+      const sent = page.waitForResponse(
         response =>
           response.url().includes('/me/groups/') &&
           response.request().method() === 'DELETE',
@@ -203,7 +199,7 @@ function personPage(session: WebSession, origin: string): PersonPage {
       ).lessThan(400)
     },
     rowSettled: async testId => {
-      await web.waitFor(
+      await page.waitForFunction(
         (id: string) => {
           const row = document.querySelector(`[data-testid="${id}"]`)
           return row != null && !(row.textContent || '').includes('Step Down')
@@ -329,9 +325,9 @@ async function scorekeeperCancelAndStepDown(
     const { ids } = sd
     const me = sd.world.accounts.scorekeeper
     const web = await sd.as('scorekeeper')
-    const { session } = web
+    const { page } = web
     await web.visit(`/teams/${ids.teamA}?tab=team`)
-    await session.web.waitFor(
+    await page.waitForFunction(
       () =>
         [...document.querySelectorAll('[data-testid="teamTabContent"]')].some(
           node =>
@@ -357,11 +353,11 @@ async function scorekeeperCancelAndStepDown(
       expect: [{ id: 'role-team-scorekeeper' }, { id: 'role-team-songkeeper' }]
     })
     await web.tapLabel('Step down as Scorekeeper')
-    await waitForCss(session, '[aria-label="Confirm change"]', {
+    await page.waitForSelector('[aria-label="Confirm change"]', {
       timeout: 30000
     })
     await new Promise(resolve => setTimeout(resolve, 400))
-    const box = await session.web.evaluate(() => {
+    const box = await page.evaluate(() => {
       const el = document.querySelector('[aria-label="Confirm change"]')
       if (el == null) return null
       const rect = el.getBoundingClientRect()
@@ -385,7 +381,7 @@ async function scorekeeperCancelAndStepDown(
     sd.log('scenario 1 cancel leaves scorekeeper')
     await web.tapLabel('Step down as Scorekeeper')
     await web.confirmStepDown()
-    await session.web.waitFor(
+    await page.waitForFunction(
       () => {
         const row = document.querySelector(
           '[data-testid="role-team-scorekeeper"]'
@@ -507,9 +503,9 @@ async function divisionProfile(ctx: HarnessContext): Promise<void> {
     await web.visit(`/divisions/${ids.divisionA}?tab=people`)
     await web.tapNamed('Kirby')
     await web.atPath(`/divisions/${ids.divisionA}/people/${me.userId}`)
-    expect(await web.session.web.url()).not.includes('/players/')
+    expect(web.page.url()).not.includes('/players/')
     await web.tapLabel('Step down as Member')
-    await web.session.web.waitFor(
+    await web.page.waitForFunction(
       (text: string) => document.body.innerText.includes(text),
       { timeout: 30000 },
       `Leave ${ids.divisionAName}?`
@@ -571,12 +567,12 @@ async function coachSwitch(ctx: HarnessContext): Promise<void> {
     const me = sd.world.accounts.coach
     await grantOnTeam(sd, 'coach', 'coach')
     const web = await sd.as('coach')
-    const { session } = web
+    const { page } = web
     await web.visit(`/teams/${ids.teamA}/people/${me.userId}`)
-    await waitForCss(session, '[data-testid="role-team-coach-switch"]', {
+    await page.waitForSelector('[data-testid="role-team-coach-switch"]', {
       timeout: 30000
     })
-    expect(await exists(session, '[aria-label^="Step down"]')).equals(false)
+    expect(await page.$('[aria-label^="Step down"]')).equals(null)
     await ctx.checkpoint('coach-switch', {
       expect: [{ id: 'role-team-coach-switch' }]
     })
@@ -584,11 +580,11 @@ async function coachSwitch(ctx: HarnessContext): Promise<void> {
       css: '[data-testid="role-team-coach-switch"]',
       timeout: 15000
     })
-    await waitForCss(session, '[aria-label="Confirm removal"]', {
+    await page.waitForSelector('[aria-label="Confirm removal"]', {
       timeout: 30000
     })
     await web.m.waitForAnimationToEnd()
-    const removed = session.page.waitForResponse(
+    const removed = page.waitForResponse(
       response =>
         response.url().includes('/roles/coach') &&
         response.request().method() === 'DELETE',
@@ -599,7 +595,7 @@ async function coachSwitch(ctx: HarnessContext): Promise<void> {
     const removalBody = await removal.text()
     sd.log(`DELETE coach ${removal.status()} ${removalBody}`)
     expect(removal.status()).equals(200)
-    await session.web.waitFor(
+    await page.waitForFunction(
       () =>
         document.querySelector('[data-testid="role-team-coach-switch"]') ==
         null,
@@ -641,7 +637,7 @@ async function playerSettings(ctx: HarnessContext): Promise<void> {
     await grantOnTeam(sd, 'playerScorekeeper', 'scorekeeper')
     const web = await sd.as('playerScorekeeper')
     await web.visit(`/players/${me.userId}?tab=settings&onTeam=${ids.teamA}`)
-    await waitForCss(web.session, '[aria-label="Step down as Scorekeeper"]', {
+    await web.page.waitForSelector('[aria-label="Step down as Scorekeeper"]', {
       timeout: 30000
     })
     expect(await web.rowText('role-team-member')).includes('Player')

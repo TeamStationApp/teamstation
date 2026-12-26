@@ -3,9 +3,7 @@ import { expect } from 'chai'
 import { NO_OVERRIDES } from '../../../../src/common/scoreboard'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { openEventWeb } from '../../../rigs/eventWeb'
-import { pageClockAhead } from '../../../rigs/pageClock'
 import { override, publish } from '../../../rigs/scoreboardPublish'
-import { swapLastBatters } from '../../../rigs/scoring/rosterFooter'
 import { type WebScorer, webScorer } from '../../../rigs/scoring/webScorer'
 import { getJson, latest, seedBoards, sleep, until, view } from './boardSockets'
 
@@ -17,7 +15,7 @@ import { getJson, latest, seedBoards, sleep, until, view } from './boardSockets'
  * the page is only read.
  */
 
-/** Presses a pitch button, and says when the press reached the page, on this machine's clock. */
+/** Presses a pitch button, and says when the press reached the page. */
 async function pitch(scorer: WebScorer, label: string): Promise<number> {
   await scorer.page.waitForFunction(
     () => {
@@ -29,17 +27,17 @@ async function pitch(scorer: WebScorer, label: string): Promise<number> {
   // Measured from the input the scorekeeper delivers, as the page sees it:
   // the first of the press's events, since a tap through maestro-d need not
   // end in a click. A press the page never sees fails here, not at CDP's
-  // protocol timeout. The setup answers nothing because evaluate awaits a
+  // protocol timeout. The setup ends in `undefined` because evaluate awaits a
   // promise it is handed, and this one settles only on the press below.
   await scorer.page.evaluate(
-    `(() => { window.__pressedAt = new Promise(resolve => { for (const type of ['pointerdown', 'touchstart', 'mousedown', 'click']) document.addEventListener(type, () => resolve(Date.now()), { capture: true, once: true }) }) })()`
+    `window.__pressedAt = new Promise(resolve => { for (const type of ['pointerdown', 'touchstart', 'mousedown', 'click']) document.addEventListener(type, () => resolve(Date.now()), { capture: true, once: true }) }); undefined`
   )
   await scorer.click(label)
   const at = (await scorer.page.evaluate(
     `Promise.race([window.__pressedAt, new Promise(resolve => setTimeout(() => resolve(null), 5000))])`
   )) as number | null
   if (at == null) throw new Error(`the page saw no press of ${label} in 5 s`)
-  return at - (await pageClockAhead(scorer.page))
+  return at
 }
 
 async function scoredBoard(ctx: HarnessContext): Promise<void> {
@@ -75,12 +73,6 @@ async function scoredBoard(ctx: HarnessContext): Promise<void> {
       await scorer.click('OK')
     await scorer.click('Open scoring menu')
     await scorer.click('Set Team Rosters')
-    // An edit first, or there is nothing to save: the hosts' last two trade
-    // places.
-    await scorer.click('Home Team')
-    await swapLastBatters(web.page, async label => {
-      await scorer.click(label)
-    })
     await scorer.click('Save Rosters')
 
     // 1. A ball, scored in the browser.

@@ -114,8 +114,8 @@ export default defineHarness({
       await tap(web, 'Demo Visitors')
       await contains(web, 'No games match this schedule.')
       // A switch opens the league in its own default view, unfiltered.
-      expect((await address(web)).searchParams.has('view')).equals(false)
-      expect((await address(web)).searchParams.has('levels')).equals(false)
+      expect(address(web).searchParams.has('view')).equals(false)
+      expect(address(web).searchParams.has('levels')).equals(false)
       await tap(web, 'Schedule filters')
       await chooseTime(web, 'Start time', '18:00')
       await chooseTime(web, 'End time', '17:00')

@@ -14,7 +14,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { goldenNeed } from '../meshBrowsers.mjs'
 import { Blocked } from '../secrets.mjs'
 import { dumpWorlds } from '../stacks/restore.mjs'
 
@@ -23,25 +22,6 @@ export const keyOf = item => `${item.id}@${item.surface}`
 
 /** The surfaces whose browser is the runner's own. */
 const OWN_BROWSER = new Set(['web-chromium'])
-
-/**
- * Whether an item's run leases a browser from the Mason mesh: one its
- * surface names (`browser`), or the browser of a `web-chromium` row, as the
- * runner does (run.mjs wantsBrowser). Device roles beside it do not change
- * that.
- */
-export const leasesBrowser = item =>
-  item.browser != null || item.surface === 'web-chromium'
-
-/**
- * The browser need an item's run leases by: its own, else a generic one,
- * held to the pinned Chromium build for a golden row (goldenNeed), as the
- * run's own lease is (run.mjs browserNeed).
- */
-export const browserNeedOf = item =>
-  item.golden === true
-    ? goldenNeed(item.browser)
-    : (item.browser ?? { role: 'browser', needs: [] })
 
 /** Where an item runs: `droplet` or `mac`. */
 export function placementOf(scenario, surface, { checkout } = {}) {
@@ -74,13 +54,8 @@ const named = (only, item) =>
  * Every item of the manifest a sweep runs: `category` keeps one category
  * (the id's first part), `only` the scenarios it names. A name in `only`
  * that matches nothing blocks, so a typo never runs an empty sweep.
- * `golden(id)` (goldens.mjs goldenRows) marks a browser item `golden`, whose
- * mesh browser runs the pinned Chromium build.
  */
-export function itemsOf(
-  scenarios,
-  { category, only = [], checkout, golden = () => false } = {}
-) {
+export function itemsOf(scenarios, { category, only = [], checkout } = {}) {
   const items = []
   for (const scenario of scenarios) {
     if (category != null && scenario.id.split('/')[0] !== category) continue
@@ -105,7 +80,6 @@ export function itemsOf(
         placement: placementOf(scenario, surface, { checkout })
       }
       if (only.length > 0 && !named(only, item)) continue
-      if (leasesBrowser(item) && golden(item.id)) item.golden = true
       items.push(item)
     }
   }

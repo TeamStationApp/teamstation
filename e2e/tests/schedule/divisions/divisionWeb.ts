@@ -4,9 +4,8 @@ import { AssertionError } from 'node:assert'
 import { expect } from 'chai'
 
 import type { FixtureAccount, FixtureManifest } from '../../../core/fixtures'
-import { isWaitTimeout } from '../../../core/masonPage'
+import { isPageWaitTimeout } from '../../../core/result'
 import type { HarnessContext, WebSession } from '../../../core/spec'
-import { waitForCss } from '../../../core/webReads'
 import { api, type Reply, sql } from '../../../rigs/eventWeb'
 import { scriptLiteral } from '../../../rigs/pageScript'
 
@@ -15,8 +14,7 @@ import { scriptLiteral } from '../../../rigs/pageScript'
  * specs: its names (each the legacy one with the world's nonce), its dates
  * (the legacy ones moved by whole days to the day it was seeded), signed-in
  * browsers, and the steps the legacy modules took, each a maestro-d command.
- * The page is only read, through the session's `web`: what it shows and where
- * it is. A function sent to it closes over nothing and uses no `?.` or `??`.
+ * The page is only read: what it shows, where it is, what it asked for.
  */
 
 export const WORLD = 'division-refinements'
@@ -204,16 +202,15 @@ export async function visit(
 /** Waits for `text` among what the page shows (its innerText). */
 export async function contains(web: WebSession, text: string): Promise<void> {
   try {
-    await web.web.waitFor(
+    await web.page.waitForFunction(
       (wanted: string) => document.body.innerText.includes(wanted),
       { timeout: 30000 },
       text
     )
   } catch (error) {
-    // Only the wait running out on a page that answered is a check that
-    // failed: a page that never answered, or a broken predicate, is the test
-    // breaking, as it came.
-    if (!isWaitTimeout(error) || error.lastError !== undefined) throw error
+    // Only the wait running out is a check that failed: a closed page, a
+    // protocol error or a broken predicate is the test breaking, as it came.
+    if (!isPageWaitTimeout(error)) throw error
     // Which text never came, and what the page showed instead.
     const shown = await pageText(web).catch(() => '')
     // Text that never showed is a check that failed, not the test breaking.
@@ -225,18 +222,18 @@ export async function contains(web: WebSession, text: string): Promise<void> {
 
 /** `text` is nowhere in the page, shown or not. */
 export async function absent(web: WebSession, text: string): Promise<void> {
-  const content = await web.web.evaluate(() => document.body.textContent)
+  const content = await web.page.evaluate(() => document.body.textContent)
   expect(String(content), `"${text}" on the page`).not.includes(text)
 }
 
 /** Everything the page shows, as text. */
 export async function pageText(web: WebSession): Promise<string> {
-  return await web.web.evaluate(() => document.body.innerText)
+  return await web.page.evaluate(() => document.body.innerText)
 }
 
 /** The page's path now. */
-export async function pathOf(web: WebSession): Promise<string> {
-  return new URL(await web.web.url()).pathname
+export function pathOf(web: WebSession): string {
+  return new URL(web.page.url()).pathname
 }
 
 /** Waits for the page's path to match `pattern`, or not to with `not`. */
@@ -245,7 +242,7 @@ export async function pathMatches(
   pattern: RegExp,
   not = false
 ): Promise<void> {
-  await web.web.waitFor(
+  await web.page.waitForFunction(
     (source: string, flags: string, negate: boolean) =>
       new RegExp(source, flags).test(location.pathname) !== negate,
     { timeout: 30000 },
@@ -261,7 +258,7 @@ export async function labelWhere(
   test: { startsWith?: string; includes?: string[] },
   role = 'button'
 ): Promise<string | undefined> {
-  const found = await web.web.evaluate(
+  const found = await web.page.evaluate(
     (kind: string, start: string, parts: string[]) => {
       for (const node of Array.from(
         document.querySelectorAll('[role="' + kind + '"]')
@@ -300,7 +297,7 @@ export async function tap(
   text: string,
   role = 'button'
 ): Promise<void> {
-  const both = await web.web.evaluate(
+  const both = await web.page.evaluate(
     (label: string, kind: string) => {
       const all = Array.from(
         document.querySelectorAll('[role="' + kind + '"]')
@@ -351,14 +348,15 @@ export async function fill(
 ): Promise<void> {
   const bare = `[aria-label="${label}"]:is(input, textarea)`
   const top = `[data-scene-role="top"] ${bare}`
-  const onTop = await waitForCss(web, top, { timeout: 10000 })
+  const onTop = await web.page
+    .waitForSelector(top, { timeout: 10000 })
     .then(() => true)
     .catch(() => false)
   const selector = onTop ? top : bare
   await web.m.tapOn({ css: selector, timeout: 10000 })
-  const current = await web.web.evaluate(
-    (css: string) => document.querySelector<HTMLInputElement>(css)!.value,
-    selector
+  const current = await web.page.$eval(
+    selector,
+    node => (node as HTMLInputElement).value
   )
   if (current !== '') {
     await web.m.tapOn({
@@ -366,7 +364,7 @@ export async function fill(
       css: `${onTop ? '[data-scene-role="top"] ' : ''}:is([aria-label="Clear ${label}"], [aria-label="Clear search"])`,
       timeout: 10000
     })
-    await web.web.waitFor(
+    await web.page.waitForFunction(
       (css: string) => {
         const input = document.querySelector<HTMLInputElement>(css)
         return input !== null && input.value === ''
@@ -377,7 +375,7 @@ export async function fill(
     await web.m.tapOn({ css: selector, timeout: 10000 })
   }
   await web.m.inputText({ text: value, css: selector })
-  await web.web.waitFor(
+  await web.page.waitForFunction(
     (css: string, wanted: string) => {
       const input = document.querySelector<HTMLInputElement>(css)
       return input !== null && input.value === wanted
@@ -393,7 +391,7 @@ export async function fieldValue(
   web: WebSession,
   label: string
 ): Promise<string | undefined> {
-  const value = await web.web.evaluate((name: string) => {
+  const value = await web.page.evaluate((name: string) => {
     const node = document.querySelector<HTMLInputElement>(
       'input[aria-label="' + name + '"]'
     )
@@ -449,11 +447,9 @@ export async function pickZone(web: WebSession, zone: string): Promise<void> {
 /** The value a game settings schedule row shows, from its label `<field>: <value>`. */
 async function scheduleValue(web: WebSession, field: string): Promise<string> {
   const css = `[data-scene-role="top"] [role="button"][aria-label^="${field}: "]`
-  await waitForCss(web, css, { timeout: 15000 })
-  const label = await web.web.evaluate(
-    (selector: string) =>
-      document.querySelector(selector)!.getAttribute('aria-label'),
-    css
+  await web.page.waitForSelector(css, { timeout: 15000 })
+  const label = await web.page.$eval(css, node =>
+    node.getAttribute('aria-label')
   )
   return String(label).slice(field.length + 2)
 }
@@ -464,8 +460,7 @@ async function rowShows(
   field: string,
   value: string
 ): Promise<void> {
-  await waitForCss(
-    web,
+  await web.page.waitForSelector(
     `[data-scene-role="top"] [role="button"][aria-label="${field}: ${value}"]`,
     { timeout: 15000 }
   )

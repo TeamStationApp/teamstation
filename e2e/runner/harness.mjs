@@ -19,7 +19,6 @@ import { DEFAULTS } from './config.mjs'
 import { HeldReleases } from './held.mjs'
 import { EXIT_CODES, runOne } from './run.mjs'
 import { Blocked } from './secrets.mjs'
-import { leasesBrowser } from './sweep/items.mjs'
 
 /** A run's floor, in minutes, however short its manifest says it is. */
 export const CEILING_FLOOR_MINUTES = 10
@@ -41,18 +40,17 @@ export const FAULT_CLEAR_TIMEOUT_MS = 15_000
 /**
  * A sweep run's wall-clock ceiling: max(10 min, 3 × its manifest minutes),
  * plus `waitMinutes`, the device waits its roles may sit through one after
- * another (`deviceWaitMinutes` once per role, and once for a browser row's
- * Mason browser), so a run still waiting for a busy device or browser ends
- * Blocked by that wait, never at the ceiling.
+ * another (`deviceWaitMinutes` once per role), so a run still waiting for a
+ * busy device ends Blocked by that wait, never at the ceiling.
  */
 export const runCeilingMs = (minutes, waitMinutes = 0) =>
   (Math.max(CEILING_FLOOR_MINUTES, CEILING_FACTOR * (minutes ?? 1)) +
     waitMinutes) *
   60_000
 
-/** The device wait an item's ceiling allows: `deviceWaitMinutes` once per device role, and once for the Mason browser its run leases. */
+/** The device wait an item's ceiling allows: `deviceWaitMinutes` once per device role. */
 export const deviceWaitOf = (item, config = {}) => ({
-  roles: (item.roles ?? []).length + (leasesBrowser(item) ? 1 : 0),
+  roles: (item.roles ?? []).length,
   minutes: config?.deviceWaitMinutes ?? DEFAULTS.deviceWaitMinutes
 })
 
@@ -226,10 +224,7 @@ export function runnerArgs(
 /**
  * One runner call in this process: the item on the stack whose handle is at
  * `stackHandle`, with the devices the scheduler set aside (`assigned`, role
- * to device id, or `simulator`), and the mesh browser it claimed for a
- * browser row (`preferBrowser`, tried first; `onBrowser(id)` hears the
- * browser the run's first lease took; `claimedElsewhere()` names the
- * browsers other rows claimed, which its fallback leaves alone), leaving alone those other runs hold
+ * to device id, or `simulator`), leaving alone those other runs hold
  * (`avoid`), never leasing one the sweep excludes (`excludeDevices`), and
  * within the sweep's per-class caps (`maxDevices`), with the sweep's
  * `fault` and `acceptGoldens` as `run --fault` and `--accept-goldens` take
@@ -259,9 +254,6 @@ export async function runItem(
     stackHandle,
     masonScratch,
     assigned,
-    preferBrowser,
-    onBrowser,
-    claimedElsewhere,
     avoid,
     maxDevices,
     excludeDevices,
@@ -311,9 +303,6 @@ export async function runItem(
       ...(fault == null ? {} : { fault }),
       ...(acceptGoldens.length === 0 ? {} : { acceptGoldens }),
       ...(assigned == null ? {} : { assigned }),
-      ...(preferBrowser == null ? {} : { preferBrowser }),
-      ...(onBrowser == null ? {} : { onBrowser }),
-      ...(claimedElsewhere == null ? {} : { claimedElsewhere }),
       ...(avoid == null || avoid.length === 0 ? {} : { avoid }),
       ...(maxDevices == null || Object.keys(maxDevices).length === 0
         ? {}

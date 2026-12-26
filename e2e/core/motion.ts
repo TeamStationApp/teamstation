@@ -420,8 +420,6 @@ export function analyzeMotion(
         if (a[4] <= GONE || b[4] <= GONE) continue
         const d = edgeOf(b, edge) - edgeOf(a, edge)
         if (Math.abs(d) <= jump) continue
-        // Transparent on either side, nobody saw it at both places.
-        if (a[4] <= GONE || b[4] <= GONE) continue
         const step = (k: number): number | undefined => {
           const p = series[k - 1]
           const q = series[k]

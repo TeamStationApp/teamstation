@@ -10,8 +10,7 @@ import {
   type Opened,
   openSettings,
   sql,
-  tap,
-  waitForCss
+  tap
 } from './settingsScreens'
 
 /**
@@ -95,9 +94,9 @@ async function torontoTeam(ctx: HarnessContext): Promise<Opened> {
 async function openLocation(opened: Opened): Promise<void> {
   const { web } = opened
   await tap(web, 'Toronto, Ontario, Canada')
-  await waitForCss(web, '[aria-label="City"]')
-  await web.m.openLink({ link: await web.web.url() })
-  await waitForCss(web, '[aria-label="City"]')
+  await web.page.waitForSelector('[aria-label="City"]')
+  await web.m.openLink({ link: web.page.url() })
+  await web.page.waitForSelector('[aria-label="City"]')
 }
 
 async function savedLocality(
@@ -143,15 +142,16 @@ async function createWithCity(
     await contains(web, 'Add Team to Division or League')
   }
   await tap(web, `Create ${noun}`)
-  await web.web.waitFor(() => !location.pathname.startsWith('/create/'), {
-    timeout: 20000
-  })
+  await web.page.waitForFunction(
+    () => !location.pathname.startsWith('/create/'),
+    { timeout: 20000 }
+  )
   const made = await savedLocality(ctx, kind === 'team' ? 'teams' : 'leagues', {
     name
   })
   const id = String(made.id)
   await go(opened, web, `/groups/${kind}/${id}/settings`, name)
-  await web.m.openLink({ link: await web.web.url() })
+  await web.m.openLink({ link: web.page.url() })
   await contains(web, name)
   return { opened, name, id }
 }
@@ -244,9 +244,9 @@ export default defineHarness({
       })
       try {
         await tap(web, 'Austin, Texas, United States')
-        await waitForCss(web, '[aria-label="City"]')
-        await web.m.openLink({ link: await web.web.url() })
-        await waitForCss(web, '[aria-label="City"]')
+        await web.page.waitForSelector('[aria-label="City"]')
+        await web.m.openLink({ link: web.page.url() })
+        await web.page.waitForSelector('[aria-label="City"]')
         await fill(web, 'City', 'aus')
         await contains(web, 'City lookup is unavailable. Try again.')
         await ctx.checkpoint('location-unavailable', {

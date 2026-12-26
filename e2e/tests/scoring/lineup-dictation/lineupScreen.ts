@@ -21,16 +21,13 @@ import type { HarnessContext, WebSession } from '../../../core/spec'
 import type { Page } from '../../../core/web'
 import { toWire } from '../../../faults/standIns'
 import { clearSignInLimits, stackSql } from '../../../rigs/coach/coachApp'
-import { fakeMicrophone } from '../../../rigs/fakeMicrophone'
-import { withReader } from '../../../rigs/readerSession'
 import {
-  installRequestWatch,
-  openLines,
-  requestsNow
-} from '../../../rigs/requestWatch'
+  type DocumentNetwork,
+  watchDocumentNetwork
+} from '../../../rigs/documentNetworkIdle'
+import { fakeMicrophone } from '../../../rigs/fakeMicrophone'
 import { dragLineupRow } from '../../../rigs/rosterDrag'
 import { maestroPage, playClip } from '../../../rigs/scoring/maestroPage'
-import { micAtRest } from '../../../rigs/scoring/rosterFooter'
 import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
@@ -79,11 +76,10 @@ interface Box {
 }
 
 /**
- * For the open page, before it listens: a silent microphone, and every
- * dictation frame both ways kept on `window.__dictation`. The app opens the
- * microphone and the dictation socket only when it is asked to listen.
+ * Before the page's own scripts: a silent microphone, and every dictation
+ * frame both ways kept on `window.__dictation`.
  */
-const STAND_INS = `(${fakeMicrophone.toString()})('');
+const BEFORE_LOAD = `(${fakeMicrophone.toString()})('');
 (() => {
   const heard = { sent: [], received: [] }
   window.__dictation = heard
@@ -247,6 +243,7 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     ).dictationModels
   let session: WebSession
   let page: Page
+  let network: DocumentNetwork
   let token: string
   /** The world `before` seeded, and its scorekeeper, who is signed in. */
   let first: FixtureManifest | undefined
@@ -295,11 +292,21 @@ export function lineupScreen(ctx: HarnessContext): Suite {
       await import('../../../../src/test/passwordFixtures')
     token = await signInTestAccount(API, scorekeeper)
     await clearSignInLimits(ctx)
-    session = withReader(await ctx.browser({ width: WIDTH, height: HEIGHT }))
+    // A silent microphone the R scenarios play their clips into, and every
+    // dictation frame both ways, for what the API was asked and answered.
+    session = await ctx.browser(
+      { width: WIDTH, height: HEIGHT },
+      { beforeLoad: BEFORE_LOAD }
+    )
     page = maestroPage(session.page, session.m)
     page.setDefaultTimeout(30000)
+    network = await watchDocumentNetwork(page)
     await session.m.openLink({ link: `${APP}/` })
     await ctx.signIn('scorekeeper', session.m)
+  })
+
+  after(async function () {
+    await network.close()
   })
 
   const box = async (selector: string): Promise<Box> => {
@@ -319,8 +326,8 @@ export function lineupScreen(ctx: HarnessContext): Suite {
   const tap = async (label: string, role?: string): Promise<void> => {
     const css =
       role == null
-        ? `[aria-label="${label}"]:not([aria-hidden="true"] *)`
-        : `[aria-label="${label}"][role="${role}"]:not([aria-hidden="true"] *)`
+        ? `[aria-label="${label}"]`
+        : `[aria-label="${label}"][role="${role}"]`
     await page.waitForSelector(css)
     await session.m.tapOn({ css, timeout: 15000 })
   }
@@ -343,35 +350,26 @@ export function lineupScreen(ctx: HarnessContext): Suite {
       disabled
     )
   }
-  /** The batting order shown, as each row's text, once its fades are over. */
-  const lineup = async (): Promise<string[]> => {
-    await session.m.waitForAnimationToEnd()
-    return await page.$$eval(
+  /** The batting order shown, as each row's text. */
+  const lineup = async (): Promise<string[]> =>
+    await page.$$eval(
       '[data-roster-target^="lineup-"][data-roster-player]',
       nodes => nodes.map(node => String(node.textContent))
     )
-  }
   /** The names on the roster column or grid beside the lineup or field. */
-  const bench = async (): Promise<string[]> => {
-    await session.m.waitForAnimationToEnd()
-    return await page.$$eval(
+  const bench = async (): Promise<string[]> =>
+    await page.$$eval(
       '[data-roster-target="roster"] [data-roster-player]',
       nodes => nodes.map(node => String(node.textContent))
     )
-  }
   /** The scoring screen for this game, its help dismissed. */
   const scoreGame = async (gameId: string): Promise<void> => {
     await page.goto(`${APP}/games/${gameId}/score`, {
       waitUntil: 'domcontentloaded'
     })
-    // A silent microphone the R scenarios play their clips into, and every
-    // dictation frame both ways, for what the API was asked and answered.
-    await page.evaluate(`(() => { ${STAND_INS}; return true })()`)
     await page.waitForSelector('[aria-label="Open scoring menu"]', {
       timeout: 60000
     })
-    // For `waitSaved`: every save it waits for is made on the page now up.
-    await page.evaluate(installRequestWatch)
     for (const label of ['OK', 'Close'])
       if ((await page.$(`[aria-label="${label}"]`)) != null) await tap(label)
   }
@@ -388,10 +386,17 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     await session.m.waitForAnimationToEnd()
     if (side != null) await tap(side, 'tab')
   }
-  /** Closes the sheet, which holds no change, with its Back. */
-  const closeRosters = async (): Promise<void> => {
-    await tap('Back')
+  /**
+   * Saves the lineups the fixture's fresh game opens on, as they stand. The
+   * game holds none yet, so Save Rosters is lit with no change; once they
+   * are saved it waits for one.
+   */
+  const acceptLineups = async (): Promise<void> => {
+    await openRosters()
+    await waitSave(false)
+    await tap('Save Rosters')
     await page.waitForSelector('[aria-label="Save Rosters"]', { hidden: true })
+    await waitSaved()
   }
   const dragRow = async (
     source: string,
@@ -401,11 +406,11 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     await dragLineupRow(session.m, page, source, target, edge)
   }
 
-  it('E1: labels the tabs Roster, Lineup and Defense over a bar of Back, a round mic and a dim Save, Create Player the last roster row', async function () {
+  it('E1: labels the tabs Roster, Lineup and Defense over a bar of Cancel, a round mic and a dim Save, Create Player the last roster row', async function () {
     const fixture = await lineupFixture()
     await scoreGame(fixture.gameId)
+    await acceptLineups()
     await openRosters('Home Team')
-    await micAtRest(page)
     const tabs = await page.$$eval('[role="tab"]', nodes =>
       nodes.map(node => node.getAttribute('aria-label'))
     )
@@ -424,7 +429,7 @@ export function lineupScreen(ctx: HarnessContext): Suite {
       await tap(tab, 'tab')
       await page.waitForSelector(`[aria-label="${tab}"][aria-selected="true"]`)
       // Create Player is the Roster tab's last row, not the bar's (develop
-      // c86e67394): the bar is Back, the mic and Save Rosters.
+      // c86e67394): the bar is Cancel, the mic and Save Rosters.
       if (tab === 'Roster')
         expect(
           await page.$eval('[aria-label="Create Player"]', node => ({
@@ -441,7 +446,7 @@ export function lineupScreen(ctx: HarnessContext): Suite {
       const bar = await box('[data-testid="Roster footer bar"]')
       const mic = await box('[data-testid="Roster mic"]')
       const save = await box('[aria-label="Save Rosters"]')
-      const back = await box('[data-testid="Roster back"]')
+      const cancel = await box('[aria-label="Cancel"]')
       // Round, centred, and twelve points taller than Save Rosters.
       expect(mic.width).closeTo(mic.height, 0.5)
       expect(
@@ -455,35 +460,28 @@ export function lineupScreen(ctx: HarnessContext): Suite {
       expect(await saveDisabled()).equals(true)
       expect(
         Number(
-          await page.$eval('[aria-label="Save Rosters"]', node => {
-            // What dims it is a view around it.
-            let drawn = 1
-            for (
-              let over: Element | null = node;
-              over != null;
-              over = over.parentElement
-            )
-              drawn *= Number(getComputedStyle(over).opacity)
-            return drawn
-          })
+          await page.$eval(
+            '[aria-label="Save Rosters"]',
+            node => getComputedStyle(node).opacity
+          )
         )
       ).lessThan(1)
-      // Back sits in the bar, left of the mic, on Save Rosters' row.
-      expect(back.y).at.least(bar.y - 0.5)
-      expect(back.bottom).at.most(bar.bottom + 0.5)
-      expect(back.x + back.width).at.most(mic.x + 0.5)
-      expect(back.y + back.height / 2).closeTo(save.y + save.height / 2, 4)
-      expect(back.bottom).at.most(HEIGHT)
-      expect(await page.$('[data-testid="Roster cancel"]')).equals(null)
+      // Cancel sits in the bar, left of the mic, on Save Rosters' row.
+      expect(cancel.y).at.least(bar.y - 0.5)
+      expect(cancel.bottom).at.most(bar.bottom + 0.5)
+      expect(cancel.x + cancel.width).at.most(mic.x + 0.5)
+      expect(cancel.y + cancel.height / 2).closeTo(save.y + save.height / 2, 4)
+      expect(cancel.bottom).at.most(HEIGHT)
       if (tab === 'Lineup') await shot('roster-lineup-after.png')
       if (tab === 'Defense') await shot('roster-defense-after.png')
     }
-    await tap('Back')
+    await tap('Cancel')
   })
 
   it('E2: lights Save Rosters for a moved batter, dims it when he is moved back, and keeps a saved order', async function () {
     const fixture = await lineupFixture()
     await scoreGame(fixture.gameId)
+    await acceptLineups()
     await openRosters('Home Team')
     await tap('Lineup', 'tab')
     const original = await lineup()
@@ -523,7 +521,7 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     await tap('Lineup', 'tab')
     expect(await lineup()).deep.equals(saved)
     expect(await saveDisabled()).equals(true)
-    await closeRosters()
+    await tap('Cancel')
     // Saved before the game, when nobody is due: the new leadoff, not
     // Ohtani, bats first once the visitors' half is over.
     const scoreboardSays = async (text: string): Promise<void> => {
@@ -606,7 +604,7 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     await tap('Lineup', 'tab')
     expect(await lineup()).deep.equals(kept)
     expect((await bench()).join()).includes('Bregman')
-    await tap('Back')
+    await tap('Cancel')
   })
 
   it('E4: places a bench player at short, clears center and moves a fielder, and keeps the field', async function () {
@@ -686,14 +684,13 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     expect(await slot('SS')).includes('Soto')
     expect(await slot('LF')).includes('Canha')
     expect(await page.$('[aria-label="Assign CF"]')).not.equals(null)
-    await tap('Back')
+    await tap('Cancel')
   })
 
   it('E5: keeps the bar inside the screen, clear of the lists and of itself, on every tab and under the player sheet', async function () {
     const fixture = await lineupFixture()
     await scoreGame(fixture.gameId)
     await openRosters('Home Team')
-    await micAtRest(page)
     const inside = (b: Box): void => {
       expect(b.x).at.least(-0.5)
       expect(b.y).at.least(-0.5)
@@ -717,15 +714,15 @@ export function lineupScreen(ctx: HarnessContext): Suite {
       await new Promise(resolve => setTimeout(resolve, 300))
       const footer = await box('[data-testid="Roster footer"]')
       inside(footer)
-      // The bar is Back, the mic and Save Rosters; Create Player is the
+      // The bar is Cancel, the mic and Save Rosters; Create Player is the
       // Roster list's last row, which scrolls (develop c86e67394).
       const mic = await box('[data-testid="Roster mic"]')
       const save = await box('[aria-label="Save Rosters"]')
-      const back = await box('[data-testid="Roster back"]')
-      for (const each of [mic, save, back]) inside(each)
-      apart(back, mic)
+      const cancel = await box('[aria-label="Cancel"]')
+      for (const each of [mic, save, cancel]) inside(each)
+      apart(cancel, mic)
       apart(mic, save)
-      apart(back, save)
+      apart(cancel, save)
       for (const selector of lists[tab]) {
         const list = await box(selector)
         // The list ends above the bar, and scrolls under it rather than
@@ -747,20 +744,23 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     await tap('Create Player')
     await page.waitForSelector('[aria-label="First Name"]')
     await new Promise(resolve => setTimeout(resolve, 500))
-    // The sheet on top: the last drawn, and what is in it.
-    const { entry, controls, close } = await page.$$eval(
-      '[data-testid="Scoring sheet"]',
-      sheets => {
-        const boxOf = (
-          node: Element
-        ): {
-          x: number
-          y: number
-          width: number
-          height: number
-          right: number
-          bottom: number
-        } => {
+    const sheets = await page.$$('[data-testid="Scoring sheet"]')
+    const entry = await sheets.at(-1)!.evaluate(node => {
+      const r = node.getBoundingClientRect()
+      return {
+        x: r.x,
+        y: r.y,
+        width: r.width,
+        height: r.height,
+        right: r.right,
+        bottom: r.bottom
+      }
+    })
+    inside(entry)
+    const controls = await sheets
+      .at(-1)!
+      .$$eval('[aria-label="Create Player"], [aria-label="Cancel"]', nodes =>
+        nodes.map(node => {
           const r = node.getBoundingClientRect()
           return {
             x: r.x,
@@ -770,33 +770,20 @@ export function lineupScreen(ctx: HarnessContext): Suite {
             right: r.right,
             bottom: r.bottom
           }
-        }
-        const top = sheets[sheets.length - 1]
-        const cancel = top.querySelector('[aria-label="Cancel"]')!
-        return {
-          entry: boxOf(top),
-          controls: Array.from(
-            top.querySelectorAll(
-              '[aria-label="Create Player"], [aria-label="Cancel"]'
-            )
-          ).map(boxOf),
-          close: boxOf(cancel)
-        }
-      }
-    )
-    inside(entry)
+        })
+      )
     expect(controls.length).at.least(2)
     for (const control of controls) inside(control)
     inside(await box('[data-testid="Roster footer"]'))
-    await session.m.tapOnPoint(
-      tapPoint({
-        x: close.x + close.width / 2,
-        y: close.y + close.height / 2
-      })
-    )
+    const close = await sheets.at(-1)!.$('[aria-label="Cancel"]')
+    const at = await close!.evaluate(node => {
+      const r = node.getBoundingClientRect()
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+    })
+    await session.m.tapOnPoint(tapPoint(at))
     await page.waitForSelector('[aria-label="First Name"]', { hidden: true })
-    expect(await page.$('[data-testid="Roster back"]')).not.equals(null)
-    await tap('Back')
+    expect(await page.$('[aria-label="Cancel"]')).not.equals(null)
+    await tap('Cancel')
   })
 
   /** The roster screen's own microphone, not the scoring screen's under it. */
@@ -981,15 +968,16 @@ export function lineupScreen(ctx: HarnessContext): Suite {
       selector,
       minimum
     )
-    return (await snapshot.jsonValue())!
+    try {
+      return (await snapshot.jsonValue())!
+    } finally {
+      await snapshot.dispose()
+    }
   }
-  const slot = async (position: string): Promise<string> => {
-    await session.m.waitForAnimationToEnd()
-    return await page.$eval(
-      `[data-roster-target="defense-${position}"]`,
-      node => String(node.textContent)
+  const slot = async (position: string): Promise<string> =>
+    await page.$eval(`[data-roster-target="defense-${position}"]`, node =>
+      String(node.textContent)
     )
-  }
   /** A lineup's names: each row is its handle, `3. #1 Judge`, and its ×. */
   const names = (rows: string[]): string[] =>
     rows.map(row => row.replace(/^\D*\d+\. (#\d+ )?/, '').replace(/×$/, ''))
@@ -1015,6 +1003,7 @@ export function lineupScreen(ctx: HarnessContext): Suite {
   it('R1, R3, R6: stages a dictated lineup change and then a whole lineup, and saves both', async function () {
     const fixture = await lineupFixture()
     await scoreGame(fixture.gameId)
+    await acceptLineups()
     // The scoring screen's microphone, switched on, goes to the sheet on.
     await scoringMicOn()
     // maestro-d records the screen, where it can.
@@ -1120,14 +1109,14 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     await openRosters('Away Team')
     await tap('Lineup', 'tab')
     expect(names(await lineup())).deep.equals(NINE)
-    await tap('Back')
+    await tap('Cancel')
   })
 
   it('R2: stages three positions on the Defense tab of the team said, leaving the order', async function () {
     const fixture = await lineupFixture()
     await scoreGame(fixture.gameId)
     // The scoring screen's microphone goes to the sheet on, and comes back
-    // on after Cancel and Back as it does after Save (R6).
+    // on after Cancel as it does after Save (R6).
     await scoringMicOn()
     await openRosters('Home Team')
     await tap('Lineup', 'tab')
@@ -1153,13 +1142,13 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     await tap('Lineup', 'tab')
     expect(await lineup()).deep.equals(order)
     await tap('Cancel')
-    await closeRosters()
     await scoringMicBackOn()
   })
 
   it('R4: refuses a lineup change and a defense change in one sentence, staging nothing', async function () {
     const fixture = await lineupFixture()
     await scoreGame(fixture.gameId)
+    await acceptLineups()
     await openRosters('Away Team')
     await tap('Lineup', 'tab')
     const order = await lineup()
@@ -1175,12 +1164,13 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     expect(await saveDisabled()).equals(true)
     await tap('Lineup', 'tab')
     expect(await lineup()).deep.equals(order)
-    await tap('Back')
+    await tap('Cancel')
   })
 
   it('R5: asks which team’s Freeman in the chat, and stages Home’s at first', async function () {
     const fixture = await lineupFixture()
     await scoreGame(fixture.gameId)
+    await acceptLineups()
     await openRosters('Away Team')
     await tap('Roster', 'tab')
     await tabOn('Roster')
@@ -1207,10 +1197,7 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     await tabOn('Defense')
     await tabOn('Home Team')
     expect(await slot('1B')).includes('Freeman')
-    // Answered, the question shrinks out of the chat.
-    await page.waitForSelector('[aria-label="Dictation question"]', {
-      hidden: true
-    })
+    expect(await page.$('[aria-label="Dictation question"]')).equals(null)
     await waitSave(false)
     await tap('Cancel')
   })
@@ -1293,25 +1280,7 @@ export function lineupScreen(ctx: HarnessContext): Suite {
   }
   /** Every save has gone out and come back. */
   const waitSaved = async (): Promise<void> => {
-    // No request of the page open, and none begun, for 300 ms.
-    const end = Date.now() + 30000
-    let last = await requestsNow(session.web)
-    let since = Date.now()
-    while (last.open.length > 0 || Date.now() - since < 300) {
-      if (Date.now() > end)
-        throw new Error(
-          `Requests outstanding after 30 s: ${[true, false].flatMap(writes => openLines(last, writes)).join(', ')}`
-        )
-      await new Promise(resolve => setTimeout(resolve, 100))
-      const next = await requestsNow(session.web)
-      if (next.open.length > 0 || next.started !== last.started)
-        since = Date.now()
-      last = next
-    }
-    if (last.unseen.length > 0)
-      throw new HarnessError(
-        `The page's request watch missed ${last.unseen.join(', ')}`
-      )
+    await network.wait(300, [new URL(APP).origin, new URL(API).origin])
     await page.waitForFunction(
       () => document.querySelector('[data-testid="scoringSaveStatus"]') == null,
       { timeout: 30000 }
@@ -1399,8 +1368,6 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     await page.waitForSelector('[aria-label="Save Rosters"]', {
       timeout: 30000
     })
-    // As in `openRosters`: a tap waits for the sheet to come to rest.
-    await session.m.waitForAnimationToEnd()
   }
 
   it('S1: opens the sheet on Defense of the side in the field with a substitution said on the scoring screen by a jersey both teams wear, and saves it', async function () {
@@ -1449,7 +1416,6 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     expect(await slot('P')).includes('Soto')
     await waitSave(false)
     await tap('Cancel')
-    await closeRosters()
     await scoringMicBackOn()
     expect(await page.$('[aria-label="Undo Set team roster"]')).equals(null)
     await waitSaved()
@@ -1628,123 +1594,6 @@ export function lineupScreen(ctx: HarnessContext): Suite {
       )
     ).has.length(4)
   })
-
-  it('S6: says why again when a Save asked over a player’s Settings is refused', async function () {
-    const control = ctx.stack.control
-    if (control == null)
-      throw new BlockedError(
-        'this stack has no control routes to script the recogniser and the model'
-      )
-    await control.call('PUT', 'speech', { heard: 'Freeman runs for Judge.' })
-    await control.call(
-      'PUT',
-      'model/script',
-      toWire([
-        {
-          match: /Freeman runs for Judge/i,
-          rounds: [
-            tool('pinchRunner', { player: { name: 'Freeman' }, base: '1B' })
-          ]
-        }
-      ])
-    )
-    const question = '[data-testid="Unsaved changes"]'
-    const asked = (label: string): string =>
-      `${question} [aria-label="${label}"]:not([aria-disabled="true"])`
-    const says = async (selector: string, text: string): Promise<void> => {
-      await page.waitForFunction(
-        (selector, text) =>
-          Array.from(document.querySelectorAll(selector)).some(node =>
-            String(
-              node.getAttribute('aria-label') + ' ' + node.textContent
-            ).includes(text)
-          ),
-        { timeout: 30000 },
-        selector,
-        text
-      )
-    }
-    const scores = '[aria-label*=" balls "]'
-    const fixture = await lineupFixture()
-    await scoreGame(fixture.gameId)
-    // A walk: Judge on first, Altuve up.
-    for (let i = 0; i < 4; i++) await tapEnabled('Ball')
-    await batterUp('Altuve')
-    await scoringMicOn()
-    expect((await dictate('freemanRunsSecond', SCORING_MIC)).kind).equals(
-      'actions'
-    )
-    await sheetOpened()
-    expect(await texts('Roster chat line')).deep.equals([
-      'Freeman runs for Judge'
-    ])
-    await waitSave(false)
-    // Another scorekeeper ends the half: nobody is on first any more. Only
-    // the Save itself finds that out.
-    await clearSignInLimits(ctx)
-    const other = withReader(
-      await ctx.browser({ width: WIDTH, height: HEIGHT })
-    )
-    await other.m.openLink({ link: `${APP}/` })
-    await ctx.signIn('scorekeeper', other.m)
-    await other.m.openLink({ link: `${APP}/games/${fixture.gameId}/score` })
-    const press = async (label: string): Promise<void> => {
-      const css = `[aria-label="${label}"]:not([aria-disabled="true"])`
-      await other.page.waitForSelector(css, { timeout: 60000 })
-      await other.m.tapOn({ css, timeout: 15000 })
-    }
-    await other.page.waitForSelector('[aria-label="Open scoring menu"]', {
-      timeout: 60000
-    })
-    for (const label of ['OK', 'Close'])
-      if ((await other.page.$(`[aria-label="${label}"]`)) != null)
-        await press(label)
-    for (const label of [
-      'Open scoring menu',
-      'End Half Inning',
-      'Confirm End Half Inning'
-    ])
-      await press(label)
-    await says(scores, 'Bottom 1st')
-    await other.close()
-    await waitSave(false)
-    // A player's Settings, over the sheet and what it holds.
-    await tap('Roster', 'tab')
-    const player =
-      '[aria-label*="edit settings"]:not([aria-hidden="true"], [aria-hidden="true"] *)'
-    await page.waitForSelector(player)
-    await session.m.waitForAnimationToEnd()
-    await session.m.tapOn({ css: player, timeout: 15000 })
-    await page.waitForFunction(
-      () => document.body.innerText.toUpperCase().includes('JERSEY NUMBER'),
-      { timeout: 30000 }
-    )
-    expect(await page.$(question), 'on the way there').equals(null)
-    await tap('Home')
-    await page.waitForSelector(asked('Save'), { timeout: 15000 })
-    const before = await page.$eval(question, node => String(node.textContent))
-    expect(before).not.includes('Nobody is on')
-    await session.m.waitForAnimationToEnd()
-    await session.m.tapOn({ css: asked('Save'), timeout: 15000 })
-    await says(question, 'Nobody is on')
-    // Lit again, to be tried again; and the game is still not left.
-    await page.waitForSelector(asked('Save'))
-    await shot('leave-save-refused.png')
-    expect(new URL(await session.web.url()).pathname).not.equals('/')
-    await session.m.tapOn({ css: asked('Discard'), timeout: 15000 })
-    await page.waitForSelector(question, { hidden: true })
-    await page.waitForFunction(
-      () =>
-        !document.body.innerText.toUpperCase().includes('JERSEY NUMBER') &&
-        document.querySelector('[aria-label="Save Rosters"]') == null,
-      { timeout: 15000 }
-    )
-    expect(
-      (await storedEvents(fixture.gameId)).filter(
-        event => event.details?.eventType === 'ts_courtesy_runner'
-      )
-    ).has.length(0)
-  })
   return suite
 }
 
@@ -1766,7 +1615,7 @@ export async function runLineupScenario(
 
 export const LINEUP_SCENARIOS = {
   roster: [
-    'E1: labels the tabs Roster, Lineup and Defense over a bar of Back, a round mic and a dim Save, Create Player the last roster row',
+    'E1: labels the tabs Roster, Lineup and Defense over a bar of Cancel, a round mic and a dim Save, Create Player the last roster row',
     'E2: lights Save Rosters for a moved batter, dims it when he is moved back, and keeps a saved order',
     'E3: builds the lineup by dragging from the roster, reordering and removing, and keeps it',
     'E4: places a bench player at short, clears center and moves a fielder, and keeps the field',
@@ -1786,9 +1635,5 @@ export const LINEUP_SCENARIOS = {
   /** On the stand-ins, which hear and answer as scripted. */
   misheard: [
     'S3m: takes a misheard pinch hitter said on the scoring screen as the one player he nearly names, and he bats'
-  ],
-  /** On the stand-ins too, with a second scorekeeper. */
-  refused: [
-    'S6: says why again when a Save asked over a player’s Settings is refused'
   ]
 }

@@ -1,44 +1,32 @@
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
+import { checkMotion, type MotionReport } from '../../../core/motion'
 import {
   defineHarness,
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import { webEdgeSteps } from '../../../rigs/league/edgeDrag'
 import {
   divisionPriority,
   requirements,
   schedule
 } from '../../../rigs/umpires/api'
-import { divisionList, seedDivisions } from '../../../rigs/umpires/divisionEdge'
-import { type StateChanges, stateChanges } from '../../../rigs/umpires/motion'
 import {
   addFallMinors,
   insert,
   newId,
   stackSql
 } from '../../../rigs/umpires/seed'
-import {
-  moved,
-  NARROW,
-  openPath,
-  signedIn,
-  WIDE
-} from '../../../rigs/umpires/session'
-import { evaluate, focus, tapCss, until } from '../../../rigs/umpires/web'
+import { moved, openPath, signedIn, WIDE } from '../../../rigs/umpires/session'
+import { focus, tapCss, until } from '../../../rigs/umpires/web'
 
 /**
  * The league's division order (#348) on the requirements screen: Sort at the
  * division list's upper right, a reorder mode with grips, a red Cancel and a
  * Save, a drag that Cancel undoes and Save keeps (stored as 1, 2, 3), the
  * schedule's Division 1→9 and 9→1 sorts following it, and the same order made
- * from the keyboard. `drag-cancel-motion` takes the steps of `drag-cancel` with
- * Sort and Cancel in `checkMotion`, and once more under Reduce Motion. At phone
- * width with touch, on sixteen divisions (E10): a swipe on a division scrolls
- * the page, a long press or the grip lifts it, the page holds still under it,
- * and scrolls slowly at its top and bottom edges.
+ * from the keyboard.
  */
 
 const READ_ORDER = ['Demo Regular', 'Fall Minors', 'Spring Majors']
@@ -75,7 +63,7 @@ async function openOrder(ctx: HarnessContext): Promise<Opened> {
   })
   const requirementsPage = `/groups/league/${world.ids.league}/umpire-requirements`
   const web = await signedIn(ctx, world, 'ada', WIDE, {
-    clock: false,
+    observeNetwork: true,
     path: requirementsPage
   })
   return {
@@ -87,44 +75,38 @@ async function openOrder(ctx: HarnessContext): Promise<Opened> {
   }
 }
 
-/**
- * The division list's names, top to bottom, as drawn once the rows are at
- * rest. A keyboard drop lays the new order out at once and then slides the
- * rows it passed from their old places (`RosterDrag`), so a row read while
- * it slides is not yet where it rests and may still sit above the row it
- * passed: read only once every row's box has stayed the same for five
- * frames running.
- */
+/** The division list's names, top to bottom. */
 async function divisionNames(web: WebSession): Promise<string[]> {
-  return await evaluate(web, async () => {
-    const rows = (): HTMLElement[] =>
-      Array.from(
-        document.querySelectorAll<HTMLElement>(
-          '[data-testid^="division-requirements-"]'
+  // Rows put in a new order slide there: read them once they rest.
+  // Only the rows' own motion counts: a spinner elsewhere never rests. No
+  // `??` or `?.` in here: this runs in the page, which has no helper for them.
+  await web.page.waitForFunction(
+    () =>
+      document.getAnimations().filter(a => {
+        const effect = a.effect as KeyframeEffect | null
+        const target = effect === null ? null : effect.target
+        return (
+          a.playState === 'running' &&
+          effect !== null &&
+          effect.getComputedTiming().endTime !== Infinity &&
+          target !== null &&
+          target.querySelector('[data-testid^="division-requirements-"]') !==
+            null
         )
+      }).length === 0,
+    { timeout: 10000 }
+  )
+  return await web.page.evaluate(() =>
+    Array.from(
+      document.querySelectorAll<HTMLElement>(
+        '[data-testid^="division-requirements-"]'
       )
-    const tops = (): string =>
-      rows()
-        .map(row => row.getBoundingClientRect().top)
-        .join(';')
-    const frame = async (): Promise<void> => {
-      await new Promise(resolve => requestAnimationFrame(resolve))
-    }
-    const deadline = Date.now() + 5000
-    let last = tops()
-    let alike = 0
-    while (alike < 5 && Date.now() < deadline) {
-      await frame()
-      const now = tops()
-      alike = now === last ? alike + 1 : 0
-      last = now
-    }
-    return rows()
+    )
       .sort(
         (a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top
       )
       .map(n => (n.parentElement!.firstElementChild as HTMLElement).innerText)
-  })
+  )
 }
 
 async function priorities(
@@ -139,46 +121,12 @@ const sortTap = async (web: WebSession): Promise<void> => {
   await tapCss(web, '[data-testid="division-priority-sort"]')
 }
 
-async function reorderMode(web: WebSession, divisions = 3): Promise<void> {
+async function reorderMode(web: WebSession): Promise<void> {
   await sortTap(web)
   await until(
     web,
-    (count: number) =>
-      document.querySelectorAll('[data-roster-grip]').length === count,
-    divisions
+    () => document.querySelectorAll('[data-roster-grip]').length === 3
   )
-  // Each grip slides in from no width once the rows can be dragged: press
-  // one only where it has come to rest, its box the same for a few frames.
-  await evaluate(web, async () => {
-    // The grip's own box, and the width of the slot it slides in with.
-    const grips = (): Element[] => [
-      ...document.querySelectorAll('[data-roster-grip]')
-    ]
-    const slot = (grip: Element): number =>
-      grip.parentElement === null
-        ? 0
-        : grip.parentElement.getBoundingClientRect().width
-    const boxes = (): string =>
-      grips()
-        .map(grip => {
-          const box = grip.getBoundingClientRect()
-          return [box.x, box.y, box.width, box.height, slot(grip)].join(',')
-        })
-        .join(';')
-    const open = (): boolean => grips().every(grip => slot(grip) > 10)
-    const frame = async (): Promise<void> => {
-      await new Promise(resolve => requestAnimationFrame(resolve))
-    }
-    const deadline = Date.now() + 5000
-    let last = boxes()
-    let alike = 0
-    while ((alike < 5 || !open()) && Date.now() < deadline) {
-      await frame()
-      const now = boxes()
-      alike = now === last ? alike + 1 : 0
-      last = now
-    }
-  })
 }
 
 async function readMode(web: WebSession): Promise<void> {
@@ -189,46 +137,73 @@ async function readMode(web: WebSession): Promise<void> {
 }
 
 /**
- * Sort and then Cancel, each one of `changes`: Sort grows the grips in,
- * collapses the checkboxes and grows Save in; Cancel slides the grips out
- * with the rows back, collapses Save, grows the checkboxes back and fades the
- * label from Cancel to Sort. Under `checkMotion` its strip is the proof
+ * Sort and then Cancel, each wrapped in `checkMotion`: Sort grows the grips
+ * in, collapses the checkboxes and grows Save in; Cancel slides the grips
+ * out with the rows back, collapses Save, grows the checkboxes back and
+ * fades the label from Cancel to Sort. Its strip is the proof
  * (`umpire-requirements-sort-strip.png`).
  */
-async function sortAndCancel(
+async function sortMotion(
+  ctx: HarnessContext,
   web: WebSession,
-  changes: StateChanges,
+  reduced: boolean,
   between: () => Promise<void>
-): Promise<void> {
+): Promise<MotionReport[]> {
+  const options = {
+    dir: ctx.artifact('motion'),
+    reducedMotion: reduced,
+    stripAlways: true
+  }
+  const suffix = reduced ? ' (reduced)' : ''
   // Sort and Cancel are one button with no fill or edge, held at its right:
   // its unseen box is as wide as its words, which are checked by themselves.
-  // Sorting names each row's drag wrapper ("Reorder …") around the row it
-  // already drew, a label arriving and not a box popping in, and Cancel takes
-  // the names away again.
-  const ignore = [/^Reorder /, /^division-priority-sort$/]
-  await changes.change(
+  const unseenBox = /^division-priority-sort$/
+  const sorted = await checkMotion(
+    web.page,
     // Named apart from Cancel's report, `umpire-requirements-sort`, by more
     // than its case: a Mac's disk would hold the two as one file.
-    'umpire requirements Sort grows the grips in',
+    `umpire requirements Sort grows the grips in${suffix}`,
     async () => {
       await reorderMode(web)
     },
-    ignore
+    // Sorting names each row's drag wrapper ("Reorder …") around the row it
+    // already drew: a label arriving, not a box popping in.
+    { ...options, ignore: [/^Reorder /, unseenBox] }
   )
   await between()
-  await changes.change(
-    'umpire-requirements-sort',
+  const cancelled = await checkMotion(
+    web.page,
+    `umpire-requirements-sort${reduced ? '-reduced' : ''}`,
     async () => {
       await sortTap(web)
       await readMode(web)
     },
-    ignore
+    // Cancel takes the drag wrappers' names away from the rows they hold.
+    { ...options, ignore: [/^Reorder /, unseenBox] }
   )
+  return [sorted, cancelled]
+}
+
+/** No check flagged anything, and each saw its change. */
+function motionClean(reports: MotionReport[]): void {
+  expect(
+    reports
+      .filter(report => report.flags.length > 0)
+      .map(
+        report =>
+          `${report.label}: ${report.flags.map(flag => flag.detail).join('; ')}`
+      ),
+    'motion flags'
+  ).deep.equals([])
+  expect(
+    reports.filter(report => !report.changed).map(report => report.label),
+    'motion checks that saw no change'
+  ).deep.equals([])
 }
 
 /** Fall Minors, by its grip, onto the top edge of the first row. */
 async function dragFallToTop(web: WebSession): Promise<void> {
-  const points = await evaluate(web, () => {
+  const points = await web.page.evaluate(() => {
     const grip = document
       .querySelector('[aria-label="Drag Fall Minors"]')!
       .closest('[data-roster-grip]')!
@@ -253,77 +228,16 @@ async function dragFallToTop(web: WebSession): Promise<void> {
   )
 }
 
-/**
- * Saves the order, and waits for its PUT to answer 200 and the list to
- * settle. Only the save asks for that address, and the page's own resource
- * timings say what it was answered.
- */
+/** Saves the order, and waits for its PUT to answer 200 and the list to settle. */
 async function saveOrder(web: WebSession): Promise<void> {
-  await evaluate(web, () => {
-    // Emptied, so the save's entry is the only one and always has room.
-    performance.clearResourceTimings()
-  })
+  const saved = web.page.waitForResponse(
+    r =>
+      r.request().method() === 'PUT' &&
+      r.url().endsWith('/umpire-division-priority')
+  )
   await tapCss(web, '[data-testid="division-priority-save"]')
-  const answered = await web.web.waitFor(
-    () => {
-      const saves = performance
-        .getEntriesByType('resource')
-        .filter(entry => entry.name.endsWith('/umpire-division-priority'))
-      return saves.length === 0
-        ? null
-        : saves.map(
-            entry => (entry as PerformanceResourceTiming).responseStatus
-          )
-    },
-    { timeout: 30000 }
-  )
-  expect(answered).deep.equals([200])
+  expect((await saved).status()).equals(200)
   await readMode(web)
-}
-
-/**
- * 3: a drag, then Cancel: the order read is back, nothing saved. With
- * `motion`, Sort and Cancel are checked, and again under Reduce Motion.
- */
-async function dragCancel(ctx: HarnessContext, motion: boolean): Promise<void> {
-  const opened = await openOrder(ctx)
-  const { web } = opened
-  const changes = stateChanges(ctx, web, motion ? 'normal' : 'off')
-  await until(web, () => document.body.innerText.includes('Spring Majors'))
-  await sortAndCancel(web, changes, async () => {
-    await dragFallToTop(web)
-    expect(await divisionNames(web)).deep.equals(MOVED)
-  })
-  expect(await divisionNames(web)).deep.equals(READ_ORDER)
-  if (motion) {
-    changes.clean()
-    // Once more under Reduce Motion, in a second browser on the same list:
-    // each change a cross-fade.
-    const reduced = await signedIn(ctx, opened.world, 'ada', WIDE, {
-      clock: false,
-      path: opened.requirementsPage,
-      reducedMotion: true
-    })
-    await until(reduced, () =>
-      document.body.innerText.includes('Spring Majors')
-    )
-    const still = stateChanges(ctx, reduced, 'reduced')
-    await sortAndCancel(reduced, still, async () => {})
-    still.clean()
-    expect(await divisionNames(reduced)).deep.equals(READ_ORDER)
-  }
-  await ctx.checkpoint(
-    'cancelled',
-    {
-      expect: [{ text: 'Sort' }],
-      readBack: async () => {
-        expect(await priorities(opened)).deep.equals(
-          READ_ORDER.map(n => [n, null])
-        )
-      }
-    },
-    web.m
-  )
 }
 
 export default defineHarness({
@@ -333,10 +247,6 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/umpires/UmpireRequirementsScreen.tsx',
-    'src/app/components/Screen.tsx',
-    'src/app/scoring/RosterDragContext.tsx',
-    'src/app/scoring/rosterGesture.ts',
-    'src/app/scoring/edgeScroll.ts',
     'src/server/umpires/scheduleOrder.ts',
     'src/server/umpires/admin.ts'
   ],
@@ -355,19 +265,6 @@ export default defineHarness({
   faults: [],
   manual: false,
   scenarios: {
-    // E10 on the web: sixteen divisions at phone width, by touch.
-    'hold-grip-and-edge-scroll': async ctx => {
-      const world = await ctx.fixture('umpire-league')
-      const order = await seedDivisions(ctx, world)
-      const web = await signedIn(ctx, world, 'ada', NARROW, {
-        touch: NARROW,
-        path: order.path
-      })
-      await until(web, () => document.body.innerText.includes('Winter Majors'))
-      await reorderMode(web, order.divisions.length)
-      await webEdgeSteps(ctx, web, divisionList(ctx, order), order.divisions)
-    },
-
     // 1 and 2: Sort at the list's upper right; its reorder mode.
     'sort-and-mode': async ctx => {
       const opened = await openOrder(ctx)
@@ -377,7 +274,7 @@ export default defineHarness({
       expect(await priorities(opened)).deep.equals(
         READ_ORDER.map(n => [n, null])
       )
-      const place = await evaluate(web, () => {
+      const place = await web.page.evaluate(() => {
         const sort = document
           .querySelector('[data-testid="division-priority-sort"]')!
           .getBoundingClientRect()
@@ -411,7 +308,7 @@ export default defineHarness({
             '[data-testid="division-priority-sort"]'
           )!.innerText === 'Cancel'
       )
-      const mode = await evaluate(web, () => {
+      const mode = await web.page.evaluate(() => {
         const sort = document.querySelector<HTMLElement>(
           '[data-testid="division-priority-sort"]'
         )!
@@ -449,11 +346,41 @@ export default defineHarness({
       )
     },
 
+    // 3: a drag, then Cancel: the order read is back, nothing saved.
     'drag-cancel': async ctx => {
-      await dragCancel(ctx, false)
-    },
-    'drag-cancel-motion': async ctx => {
-      await dragCancel(ctx, true)
+      const opened = await openOrder(ctx)
+      const { web } = opened
+      await until(web, () => document.body.innerText.includes('Spring Majors'))
+      const reports = await sortMotion(ctx, web, false, async () => {
+        await dragFallToTop(web)
+        expect(await divisionNames(web)).deep.equals(MOVED)
+      })
+      expect(await divisionNames(web)).deep.equals(READ_ORDER)
+      motionClean(reports)
+      // Once more under Reduce Motion, in a second browser on the same
+      // list: each change a cross-fade.
+      const reduced = await signedIn(ctx, opened.world, 'ada', WIDE, {
+        observeNetwork: true,
+        path: opened.requirementsPage,
+        reducedMotion: true
+      })
+      await until(reduced, () =>
+        document.body.innerText.includes('Spring Majors')
+      )
+      motionClean(await sortMotion(ctx, reduced, true, async () => {}))
+      expect(await divisionNames(reduced)).deep.equals(READ_ORDER)
+      await ctx.checkpoint(
+        'cancelled',
+        {
+          expect: [{ text: 'Sort' }],
+          readBack: async () => {
+            expect(await priorities(opened)).deep.equals(
+              READ_ORDER.map(n => [n, null])
+            )
+          }
+        },
+        web.m
+      )
     },
 
     // 4 and 5: a drag, then Save, stored as 1, 2, 3; Division 1→9 puts Fall
@@ -484,7 +411,7 @@ export default defineHarness({
           `[data-testid="umpire-game-${opened.fallGames[0]}"]`
         )
         return (
-          await evaluate(web, () =>
+          await web.page.evaluate(() =>
             Array.from(
               document.querySelectorAll<HTMLElement>(
                 '[data-testid^="umpire-game-"]'
@@ -537,7 +464,7 @@ export default defineHarness({
       await openPath(ctx, web, requirementsPage, 'Spring Majors')
       expect(await divisionNames(web)).deep.equals(MOVED)
       const held = async (): Promise<Array<string | null>> =>
-        await evaluate(web, () => {
+        await web.page.evaluate(() => {
           const row = document.querySelector<HTMLElement>(
             '[data-roster-target="division-0"]'
           )!
@@ -596,7 +523,7 @@ export default defineHarness({
       // focus still on it.
       const sort = '[data-testid="division-priority-sort"]'
       const focused = async (): Promise<string | null> =>
-        await evaluate(web, () =>
+        await web.page.evaluate(() =>
           document.activeElement === null
             ? null
             : document.activeElement.getAttribute('data-testid')

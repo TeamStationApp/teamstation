@@ -22,12 +22,12 @@ import {
 import { enabled } from '../../../rigs/scoring/webScorer'
 
 /**
- * A runner held on his base and let go on the Out target beside him, in a
- * phone's window, with the mouse and once with a finger: after a caught fly
- * his out is a return to the base, so the screen asks why (Did Not Tag Up
- * among the return reasons, never Picked Off), and Did Not Tag Up records
- * the double play as the runner doubled off; Cancel leaves him on first.
- * After a single, or between pitches, no tag-up is asked.
+ * A runner held on his base and let go on the Out target beside him, on a
+ * phone's touch screen: after a caught fly his out is a return to the base,
+ * so the screen asks why (Did Not Tag Up among the return reasons, never
+ * Picked Off), and Did Not Tag Up records the double play as the runner
+ * doubled off; Cancel leaves him on first. After a single, or between
+ * pitches, no tag-up is asked.
  */
 
 const PHONE = { width: 390, height: 844 }
@@ -42,11 +42,8 @@ const NEXT_DEFENDER = '[aria-label^="Tap or drag the next defender"]'
 const FIELD_READY = 'canvas[data-field-ready="true"]'
 
 /** The scoring screen on a phone, Player 6 on first. */
-async function runnerOnFirst(
-  ctx: HarnessContext,
-  touch = false
-): Promise<FieldScorer> {
-  const s = await openFieldScorer(ctx, { size: PHONE, touch })
+async function runnerOnFirst(ctx: HarnessContext): Promise<FieldScorer> {
+  const s = await openFieldScorer(ctx, { size: PHONE, touch: true })
   await overrideBases(s.scorer, [['First base', 'Player 6']])
   await visible(s.page, FIELD_READY)
   return s
@@ -93,19 +90,15 @@ async function runnerPoint(
 }
 
 /**
- * Holds the runner on `base` until the Out target shows beside him, moves
- * onto it and lets go.
+ * Holds the runner on `base` with a finger until the Out target shows beside
+ * him, moves onto it and lets go.
  */
-async function holdRunnerOut(
-  s: FieldScorer,
-  base: 1 | 2,
-  pointerType: 'mouse' | 'touch' = 'mouse'
-): Promise<void> {
+async function holdRunnerOut(s: FieldScorer, base: 1 | 2): Promise<void> {
   const [x, y] = await runnerPoint(s, base)
   await s.m.pointerDown({
     x: Math.round(x),
     y: Math.round(y),
-    pointerType
+    pointerType: 'touch'
   })
   try {
     await visible(s.page, labelled('Out drag target'))
@@ -122,61 +115,6 @@ interface SavedPlay {
     movement: { isOut: boolean }
     details: { movementReason?: string | null }
   }>
-}
-
-/** The runner put out returning after a caught fly, and the play saved for it. */
-async function doubledOff(
-  ctx: HarnessContext,
-  pointerType: 'mouse' | 'touch'
-): Promise<void> {
-  const s = await runnerOnFirst(ctx, pointerType === 'touch')
-  await caughtFly(s)
-  await holdRunnerOut(s, 1, pointerType)
-  for (const reason of RETURN_OUT_REASONS)
-    await visible(s.page, labelled(reason))
-  await ctx.checkpoint(
-    'return-out-reasons',
-    {
-      readBack: showing(s.page, [
-        ...RETURN_OUT_REASONS.map(reason => ({ css: labelled(reason) })),
-        { css: labelled('Picked Off'), absent: true }
-      ])
-    },
-    s.m
-  )
-  await s.scorer.click('Did Not Tag Up')
-  await visible(s.page, NEXT_DEFENDER)
-  await placeOffered(s.field, 1)
-  await s.scorer.click('Finish defensive play')
-  await visible(s.page, labelHolding('0 balls 0 strikes 2 outs'))
-  await visible(s.page, '[aria-label^="Undo Out by "]')
-  await visible(s.page, labelHolding('Batter Player 2'))
-  await ctx.checkpoint(
-    'doubled-off-recorded',
-    {
-      readBack: async () => {
-        await showing(s.page, [
-          { css: labelHolding('0 balls 0 strikes 2 outs') },
-          { css: '[aria-label^="Undo Out by "]' },
-          { css: labelHolding('Batter Player 2') }
-        ])()
-        // The outbox saves the closed play on its own schedule.
-        await eventually(async () => {
-          const stored = await (await s.api()).gameEvents(s.game)
-          const play = (stored.plays as unknown as SavedPlay[]).find(
-            row => row.result.eventType === 'double_play'
-          )
-          expect(play, 'saved double play').not.equals(undefined)
-          expect(
-            play!.runners
-              .filter(row => row.movement.isOut)
-              .map(row => row.details.movementReason)
-          ).includes('r_doubled_off')
-        }, 15000)
-      }
-    },
-    s.m
-  )
 }
 
 export default defineHarness({
@@ -206,12 +144,54 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'caught-fly-doubled-off': async ctx => {
-      await doubledOff(ctx, 'mouse')
-    },
-
-    // The same walk with a finger holding him, which needs a touch screen.
-    'caught-fly-doubled-off-by-finger': async ctx => {
-      await doubledOff(ctx, 'touch')
+      const s = await runnerOnFirst(ctx)
+      await caughtFly(s)
+      await holdRunnerOut(s, 1)
+      for (const reason of RETURN_OUT_REASONS)
+        await visible(s.page, labelled(reason))
+      await ctx.checkpoint(
+        'return-out-reasons',
+        {
+          readBack: showing(s.page, [
+            ...RETURN_OUT_REASONS.map(reason => ({ css: labelled(reason) })),
+            { css: labelled('Picked Off'), absent: true }
+          ])
+        },
+        s.m
+      )
+      await s.scorer.click('Did Not Tag Up')
+      await visible(s.page, NEXT_DEFENDER)
+      await placeOffered(s.field, 1)
+      await s.scorer.click('Finish defensive play')
+      await visible(s.page, labelHolding('0 balls 0 strikes 2 outs'))
+      await visible(s.page, '[aria-label^="Undo Out by "]')
+      await visible(s.page, labelHolding('Batter Player 2'))
+      await ctx.checkpoint(
+        'doubled-off-recorded',
+        {
+          readBack: async () => {
+            await showing(s.page, [
+              { css: labelHolding('0 balls 0 strikes 2 outs') },
+              { css: '[aria-label^="Undo Out by "]' },
+              { css: labelHolding('Batter Player 2') }
+            ])()
+            // The outbox saves the closed play on its own schedule.
+            await eventually(async () => {
+              const stored = await (await s.api()).gameEvents(s.game)
+              const play = (stored.plays as unknown as SavedPlay[]).find(
+                row => row.result.eventType === 'double_play'
+              )
+              expect(play, 'saved double play').not.equals(undefined)
+              expect(
+                play!.runners
+                  .filter(row => row.movement.isOut)
+                  .map(row => row.details.movementReason)
+              ).includes('r_doubled_off')
+            }, 15000)
+          }
+        },
+        s.m
+      )
     },
 
     'cancel-keeps-runner-on-first': async ctx => {

@@ -147,9 +147,6 @@ export default defineHarness({
         expect: [{ text: 'DIVISION PERFORMANCE' }]
       })
       await phone.reach('BATTING')
-      // The heading can be on screen with the table's header row still under
-      // the floating tab bar (Safari, 2026-12-10): bring that row up too.
-      await phone.reach('Player')
       const batting = await columnsTo(phone, 'Player', 'PIK', {
         wide: true,
         first: true

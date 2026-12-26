@@ -20,8 +20,7 @@ describe('playback probe: test pattern', function () {
     assert.match(text, /-c:v hevc_videotoolbox -profile:v main -tag:v hvc1/)
     assert.match(text, /-g 120 /)
     assert.match(text, /drawbox=x=iw\*0\.3:y=ih\*0\.56:w=iw\*0\.4:h=ih\*0\.15/)
-    // The size `counterDigits.ts` expects the digits at.
-    assert.match(text, /%\{eif\\:n\\:d\\:7\}':fontsize=h\*0\.12:/)
+    assert.match(text, /%\{eif\\:n\\:d\\:7\}/)
     assert.match(text, /gmtime\\:1793034930\.926\\:/)
     assert.match(text, /text='1st\\: o'clock'/)
     assert.equal(args[args.length - 1], 'out.mp4')

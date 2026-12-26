@@ -152,21 +152,6 @@ const wait = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
 }
 
-/**
- * Whether a forward has taken `child` as its own: it watches a child it took
- * for its exit, beside the listener its start reads the exit with.
- */
-const taken = (child: FakeChild): boolean => child.listenerCount('exit') >= 2
-
-/** Waits until `check` holds, asking every 10 ms; throws after 5 s. */
-async function until(check: () => boolean): Promise<void> {
-  for (let i = 0; i < 500; i++) {
-    if (check()) return
-    await wait(10)
-  }
-  throw new Error('waited 5 s for a condition that never held')
-}
-
 async function failure(promise: Promise<unknown>): Promise<Error> {
   return await promise.then(
     () => {
@@ -388,31 +373,6 @@ describe("a stack's Mason machine", function () {
       stdout: 'équipe é\n',
       stderr: 'équipe é\n'
     })
-  })
-
-  it('holds each stream to its cap: today’s text under it, head, marker and tail over it', async function () {
-    const under = fakes(answering('twelve bytes', 0, 'four'))
-    expect(
-      await machineRemote(MACHINE, { ...under.deps, cap: 16 }).ssh('ls')
-    ).deep.equals({ code: 0, stdout: 'twelve bytes', stderr: 'four' })
-    const chunks = 2000
-    const loud = fakes(child => {
-      setImmediate(() => {
-        for (let n = 0; n < chunks; n++) {
-          child.stdout.write(String(n % 10).repeat(4))
-        }
-        child.stdout.end()
-        child.stderr.end('err')
-        exit(child, 0)
-      })
-    })
-    const ran = await machineRemote(MACHINE, { ...loud.deps, cap: 16 }).ssh(
-      'journalctl'
-    )
-    expect(ran.stdout).equals(
-      `00001111\n[… ${chunks * 4 - 16} bytes in dropped …]\n88889999`
-    )
-    expect(ran.stderr).equals('err')
   })
 
   it('answers what run printed, and names the command and its last line when it fails', async function () {
@@ -718,24 +678,22 @@ describe("a forward to a stack's machine", function () {
 
   it('counts the drops in a row: a restart that stays up gives the forward all its restarts again', async function () {
     // Seven drops, each once the restart before it has stayed up past steadyMs: more than restarts, and never ended.
-    // Each child is dropped by the test once the forward has taken it, never on a timer of its own: under load a
-    // timed drop came before the forward took its child, and the first start failed or a restart counted as a drop.
-    const steadyMs = 40
-    const { deps, spawned } = fakes(listen)
+    const { deps, spawned } = fakes((child, args) => {
+      listen(child, args)
+      if (spawned.length <= 7)
+        setTimeout(() => {
+          exit(child, 255)
+        }, 80)
+    })
     const forward = await machineRemote(MACHINE, deps).forward(5432, {
       restartMs: 10,
       restarts: 2,
-      steadyMs
+      steadyMs: 40
     })
-    for (let drop = 1; drop <= 7; drop++) {
-      const current = spawned[drop - 1].child
-      await until(() => taken(current))
-      // Set after the forward's steady timer and due later, so it fires after that one: the restart has stayed up.
-      await wait(steadyMs * 2)
-      exit(current, 255)
-      await until(() => spawned.length > drop)
+    for (let i = 0; i < 200 && spawned.length < 8; i++) await wait(20)
+    for (let i = 0; i < 100 && !(await answers(forward.port)); i++) {
+      await wait(20)
     }
-    await until(() => taken(spawned[7].child))
     expect(spawned).has.length(8)
     expect(forward.ended()).equals(undefined)
     // Recovered, but a client refused during a drop failed for the forward: the drop is still answered.
@@ -743,18 +701,18 @@ describe("a forward to a stack's machine", function () {
     expect(await answers(forward.port)).equals(true)
     await forward.close()
     // Drops closer together than steadyMs are in a row: the third ends it.
-    const quick = fakes(listen)
+    const quick = fakes((child, args) => {
+      listen(child, args)
+      setTimeout(() => {
+        exit(child, 255)
+      }, 30)
+    })
     const flapping = await machineRemote(MACHINE, quick.deps).forward(5432, {
       restartMs: 10,
       restarts: 2,
       steadyMs: 5000
     })
-    for (let drop = 1; drop <= 3; drop++) {
-      const current = quick.spawned[drop - 1].child
-      await until(() => taken(current))
-      exit(current, 255)
-      if (drop < 3) await until(() => quick.spawned.length > drop)
-    }
+    for (let i = 0; i < 100 && flapping.ended() == null; i++) await wait(20)
     expect(quick.spawned).has.length(3)
     expect(flapping.ended()).equals(
       'mason ssh exited 255; restarted 2 times, not again'
