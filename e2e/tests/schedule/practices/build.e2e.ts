@@ -59,7 +59,7 @@ import {
 } from '../../../rigs/schedule/schedulerSteps'
 
 async function publishAndShortfalls(ctx: HarnessContext): Promise<void> {
-  const world = await openPracticeWorld(ctx)
+  const world = await openPracticeWorld(ctx, { observeNetwork: true })
   const { ids, manifest } = world
   await buildAndPublishGames(world)
   await selectDivisions(world, [ids.division, ids.playoffs])
@@ -232,7 +232,7 @@ async function verifyPublishedTeamCalendars(
 }
 
 async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
-  const world = await openPracticeWorld(ctx)
+  const world = await openPracticeWorld(ctx, { observeNetwork: true })
   const { on: calendarDate } = world
   const { web, ids, manifest, visit } = world
   const division = ids.playoffs
@@ -305,7 +305,7 @@ async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
   await visit(stagePaths(ids).division(division))
   await openPractices(web)
   await tapUncovered(web.m, labelCss('Prefer same day each week'))
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     async (route: string) => {
       const r = await fetch('/api/v1' + route)
       return r.ok && (await r.json()).blocks[0].sameSlot === false
@@ -354,7 +354,7 @@ async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
 }
 
 async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
-  const world = await openPracticeWorld(ctx)
+  const world = await openPracticeWorld(ctx, { observeNetwork: true })
   const { on: calendarDate } = world
   const { web, ids, manifest, visit } = world
   const paths = stagePaths(ids)
@@ -402,7 +402,7 @@ async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
       web.m,
       labelCss('Avoid manager/head coach double bookings')
     )
-    await web.page.waitForFunction(
+    await web.web.waitFor(
       async (route: string, wanted: boolean) => {
         const response = await fetch('/api/v1' + route)
         return (
@@ -550,7 +550,7 @@ async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
 }
 
 async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
-  const world = await openPracticeWorld(ctx)
+  const world = await openPracticeWorld(ctx, { observeNetwork: true })
   const { on: calendarDate } = world
   const { web, ids, manifest, visit } = world
   const name = 'Practice and game diamond'
@@ -699,7 +699,7 @@ async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
   await tapUncovered(web.m, labelCss(name + ', 50/70'))
   await pageHolds(web, name)
   await tapText(web, 'Save')
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (path: string) => location.pathname === path,
     { timeout: 30000 },
     '/games/' + ids.g1
@@ -786,7 +786,7 @@ async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
  * back to its own the week after; the other teams keep theirs.
  */
 async function sameDayFlexible(ctx: HarnessContext): Promise<void> {
-  const world = await openPracticeWorld(ctx)
+  const world = await openPracticeWorld(ctx, { observeNetwork: true })
   const { on: calendarDate, web, ids, manifest } = world
   const division = ids.playoffs
   const field = must(manifest.ids.practiceNorth, 'practiceNorth')
@@ -1032,7 +1032,7 @@ async function weekShot(
   after: number
 ): Promise<number> {
   const standing = async (): Promise<number> =>
-    await web.page.evaluate(() => {
+    await web.web.evaluate(() => {
       const box = document.querySelector('[data-testid="schedule-build-log"]')
       const line = Array.from(
         box == null ? [] : box.querySelectorAll<HTMLElement>('[dir="auto"]')
@@ -1066,11 +1066,11 @@ async function weekShot(
 }
 
 const previewOpen = async (web: WebSession): Promise<PracticePreview> => {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     () => location.pathname.includes('/practice-previews/'),
     { timeout: 240_000 }
   )
-  const id = await web.page.evaluate(() =>
+  const id = await web.web.evaluate(() =>
     location.pathname.slice(location.pathname.lastIndexOf('/') + 1)
   )
   return await api<PracticePreview>(web, 'GET', '/practice-previews/' + id)
@@ -1080,7 +1080,7 @@ const previewOpen = async (web: WebSession): Promise<PracticePreview> => {
 async function solvedWeeks(
   web: WebSession
 ): Promise<Array<{ week: number; solves: number }>> {
-  return await web.page.evaluate(() =>
+  return await web.web.evaluate(() =>
     (
       window as unknown as {
         __solvedWeeks: Array<{ week: number; solves: number }>
@@ -1169,7 +1169,7 @@ interface Reached {
 async function limitShown(web: WebSession): Promise<Reached> {
   let reached: Reached | undefined
   await eventually(async () => {
-    const said = await web.page.evaluate(() => {
+    const said = await web.web.evaluate(() => {
       const modal = document.querySelector<HTMLElement>(
         '[data-testid="schedule-build-modal"]'
       )
@@ -1275,7 +1275,7 @@ async function limitPause(ctx: HarnessContext): Promise<void> {
           (12 - last.week) * 40
         )
         const solved = await solvedWeeks(web)
-        const limits = await web.page.evaluate(
+        const limits = await web.web.evaluate(
           () =>
             (
               window as unknown as {
