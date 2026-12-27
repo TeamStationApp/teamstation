@@ -16,6 +16,20 @@ export function useSceneShown(): boolean {
   return useContext(SceneShownContext)
 }
 
+const SceneDrawnContext = createContext(true)
+
+/** Given by the stack navigator's scene slot, per scene. */
+export const SceneDrawnProvider = SceneDrawnContext.Provider
+
+/**
+ * Whether this screen is drawn at all: false only for one kept hidden under
+ * another. One sliding in or out is drawn, and so is one that a drag back
+ * reveals, though it is not yet the one on show (`useSceneShown`).
+ */
+export function useSceneDrawn(): boolean {
+  return useContext(SceneDrawnContext)
+}
+
 /**
  * How many times this screen has come back from under another: 0 until then.
  * A screen stays mounted beneath the one pushed over it, so a load that ought

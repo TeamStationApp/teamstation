@@ -31,6 +31,7 @@ import { GlassView } from './GlassView'
 import { useMoved } from './MovedView'
 import type { PillTabsProps } from './PillTabs'
 import { MOVE_IN, MOVE_OUT, useSnaps } from './presenceMotion'
+import { useSceneDrawn } from './sceneShown'
 import { useMotionPreference } from './useMotionPreference'
 import type { WebElement } from './webElement'
 
@@ -1047,18 +1048,42 @@ const GlassPill = React.memo(function GlassPill(props: {
       ]}
     >
       {isGlassPill() && (
-        <GlassView
-          interactive
+        <PillGlass
           tint={`${theme.pillActiveBackground}${
             lifted ? GLASS_TINT_LIFTED : GLASS_TINT_ALPHA
           }`}
           radius={props.radius}
-          style={styles.pillGlass}
         />
       )}
     </Animated.View>
   )
 })
+
+/**
+ * The pill's glass. A screen kept under another can be made there, hidden (the
+ * one beneath the screen that Back returns to), and glass that iOS makes under
+ * a transparent parent never draws, nor does it once the parent is seen. So
+ * glass made hidden is made once more, in the commit that first draws its
+ * screen. Glass made in sight is kept however often its screen is covered.
+ */
+function PillGlass(props: {
+  tint: string
+  radius: number
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const drawn = useSceneDrawn()
+  const [unseen, setUnseen] = React.useState(!drawn)
+  if (unseen && drawn) setUnseen(false)
+  return (
+    <GlassView
+      key={unseen ? 'unseen' : 'seen'}
+      interactive
+      tint={props.tint}
+      radius={props.radius}
+      style={styles.pillGlass}
+    />
+  )
+}
 
 /**
  * Where the strip of each `handover` key last placed its pill, so a strip

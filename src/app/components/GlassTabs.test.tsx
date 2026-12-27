@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo, Platform, StyleSheet } from 'react-native'
 
 import { movesOf } from '../../test/reanimatedMoves'
+import { type SceneRole, SceneSlot } from '../navigation/sceneSlot'
 import { pillPadding } from '../theme/pill'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
@@ -1518,5 +1519,54 @@ describe('the glass tab strip, whose tabs ease', function () {
     )
     await layOut(document, widths())
     expect(placed()).deep.equals(under(270, 60))
+  })
+})
+
+describe('the glass of a tab strip in a stacked screen', function () {
+  /** The strip in a scene of the stack, as `role` has it; its pill's glass. */
+  async function glassAs(role: SceneRole): Promise<Element> {
+    await (root == null ? render : rerender)(
+      <SceneSlot
+        role={role}
+        headerHeight={0}
+        onHandoff={() => undefined}
+        onBackOverride={() => undefined}
+      >
+        <PillTabs tabs={TABS} selected="past" onSelect={() => undefined} />
+      </SceneSlot>
+    )
+    const glass = pill().firstElementChild
+    expect(glassOf(pill())).not.equals(undefined)
+    return glass!
+  }
+
+  for (const [how, role] of [
+    ['a move begins', 'top'],
+    ['a drag back reveals it', 'beneath']
+  ] as const)
+    it(`is made again, once, if it was made hidden, as ${how}`, async function () {
+      onIos()
+      const hidden = await glassAs('covered')
+      expect(await glassAs('covered')).equals(hidden)
+      const drawn = await glassAs(role)
+      expect(drawn).not.equals(hidden)
+      expect(await glassAs('top')).equals(drawn)
+      expect(await glassAs('outgoing')).equals(drawn)
+      expect(await glassAs('covered')).equals(drawn)
+      expect(await glassAs(role)).equals(drawn)
+    })
+
+  it('is kept if it was made in sight, however often its screen is hidden', async function () {
+    onIos()
+    const made = await glassAs('top')
+    for (const role of [
+      'outgoing',
+      'covered',
+      'beneath',
+      'top',
+      'covered',
+      'top'
+    ] as const)
+      expect(await glassAs(role)).equals(made)
   })
 })

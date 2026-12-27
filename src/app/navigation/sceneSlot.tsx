@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useMemo, useRef } from 'react'
 
 import { HeaderSlotProvider } from '../components/headerSlot'
-import { SceneShownProvider } from '../components/sceneShown'
+import { SceneDrawnProvider, SceneShownProvider } from '../components/sceneShown'
 import { SceneTopProvider } from '../components/sceneTop'
 import {
   type ScreenScopeValue,
@@ -131,24 +131,28 @@ export function SceneSlot(props: SceneSlotProps): React.ReactElement {
   // On show: the top. The retained scorer stays live beneath its player's
   // settings, as it did before scenes slid.
   const shown = role === 'top' || role === 'retained'
+  // Drawn: every scene but one kept hidden, from the start of a move or drag.
+  const drawn = role !== 'covered' && role !== 'retained'
 
   return (
-    <SceneShownProvider value={shown}>
-      <SceneTopProvider value={active}>
-        <ScreenScopeValueProvider value={scope}>
-          <HeaderSlotProvider
-            headerHeight={headerHeight}
-            navigationHeight={props.navigationHeight}
-            bannerHeight={props.bannerHeight}
-            onHandoff={setHandoff}
-            onHandoffHeight={setHandoffHeight}
-            onBackOverride={setBackOverride}
-          >
-            {children}
-          </HeaderSlotProvider>
-        </ScreenScopeValueProvider>
-      </SceneTopProvider>
-    </SceneShownProvider>
+    <SceneDrawnProvider value={drawn}>
+      <SceneShownProvider value={shown}>
+        <SceneTopProvider value={active}>
+          <ScreenScopeValueProvider value={scope}>
+            <HeaderSlotProvider
+              headerHeight={headerHeight}
+              navigationHeight={props.navigationHeight}
+              bannerHeight={props.bannerHeight}
+              onHandoff={setHandoff}
+              onHandoffHeight={setHandoffHeight}
+              onBackOverride={setBackOverride}
+            >
+              {children}
+            </HeaderSlotProvider>
+          </ScreenScopeValueProvider>
+        </SceneTopProvider>
+      </SceneShownProvider>
+    </SceneDrawnProvider>
   )
 }
 

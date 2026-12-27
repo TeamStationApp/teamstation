@@ -6,7 +6,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import type { ScreenScope } from '../../common/gameSocket'
 import type { ScreenScopeSocket } from '../../common/screenScope'
 import { useBackOverride, useHeaderHandoff } from '../components/headerSlot'
-import { useSceneShown } from '../components/sceneShown'
+import { useSceneDrawn, useSceneShown } from '../components/sceneShown'
 import { useSceneTop } from '../components/sceneTop'
 import { useNoticedRead } from '../hooks/useNoticedRead'
 import {
@@ -217,11 +217,13 @@ describe('scene slot', function () {
 
   describe('scene slot on show', function () {
     const shown = new Map<string, boolean>()
+    const drawn = new Map<string, boolean>()
     const tops = new Map<string, boolean>()
     const mounts = new Map<string, number>()
     const reads = new Map<string, number>()
     function Showing(props: { name: string }): React.ReactElement {
       shown.set(props.name, useSceneShown())
+      drawn.set(props.name, useSceneDrawn())
       tops.set(props.name, useSceneTop())
       React.useEffect(() => {
         mounts.set(props.name, (mounts.get(props.name) ?? 0) + 1)
@@ -272,6 +274,23 @@ describe('scene slot', function () {
         outgoing: false,
         beneath: false,
         scorer: true
+      })
+    })
+
+    it('draws every scene but the covered and the retained one', async function () {
+      await place([
+        { name: 'top', role: 'top' },
+        { name: 'covered', role: 'covered' },
+        { name: 'outgoing', role: 'outgoing' },
+        { name: 'beneath', role: 'beneath' },
+        { name: 'scorer', role: 'retained' }
+      ])
+      expect(Object.fromEntries(drawn)).deep.equals({
+        top: true,
+        covered: false,
+        outgoing: true,
+        beneath: true,
+        scorer: false
       })
     })
 
