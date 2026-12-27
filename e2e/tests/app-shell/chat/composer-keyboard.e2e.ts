@@ -15,13 +15,15 @@ import {
 import { navTabId } from '../../../rigs/app/navTab'
 import { pointAtStack } from '../../../rigs/app/pointAtStack'
 
-/** The conversation's composer, where it rests. */
+/**
+ * The conversation's composer, where it rests: its field with the border.
+ * The text box inside is one plain colour, which the header's also matches.
+ */
 async function composerBox(device: any): Promise<Box> {
-  const box = boxOf(
-    flatten((await device.hierarchy()) as Node).find(
-      node => node.id === 'chat-composer'
-    )
-  )
+  const nodes = flatten((await device.hierarchy()) as Node)
+  const box =
+    boxOf(nodes.find(node => node.id === 'chat-composer-field')) ??
+    boxOf(nodes.find(node => node.id === 'chat-composer'))
   if (box == null) throw new Error('the composer is not on screen')
   return box
 }
@@ -133,9 +135,19 @@ export default defineHarness({
           await typeKeys(device, ios, 'keyboard')
           read = await composerOverKeyboard(device)
           await device.eraseText({ characters: 8 })
-          await device.hideKeyboard()
+          // On an iPhone Mason's hideKeyboard presses Return, which only adds a
+          // line to this field: a tap on the messages closes the keyboard.
+          const box = ios ? await composerBox(device) : undefined
+          if (box == null) await device.hideKeyboard()
+          else
+            await device.tapOnPoint({
+              point: `${Math.round(box.x + 8)},${Math.round(box.y - 80)}`,
+              retryTapIfNoChange: false
+            })
         },
-        composerBox
+        composerBox,
+        // Not by the strongest edge, which on an iPhone is the keyboard's own.
+        true
       )
       await ctx.checkpoint('composer-over-keyboard', {
         expect: [{ id: 'chat-composer' }],
