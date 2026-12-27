@@ -290,6 +290,7 @@
 - changed: On phones, Field Manager's search field floats at the bottom of the screen and rises with the keyboard
 - fixed: In League search, cards move smoothly when one above them changes height, and "Add" stays inside its card
 - fixed: On phones, turning a schedule preview back to Schedule slides at once, and the page no longer jumps as Publish goes
+- fixed: On phones, a group's name box grows and shrinks level with the rows beside it
 - changed: Clearing games leaves those with a league you do not administer, and the review says how many and which leagues. Waiting game requests your side sent or already accepted are withdrawn, those with such a league included, and the review says so.
 - fixed: The Auto-Scheduler publishes no game on a day its division has since left out of its dates, a day between two date windows included, and says which division is closed when a game falls on a closed day.
 - changed: In the Auto-Scheduler, Needs rescheduling lists only the games of the divisions it schedules, in the season it is on.

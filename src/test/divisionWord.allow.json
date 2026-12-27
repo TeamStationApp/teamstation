@@ -4916,12 +4916,6 @@
   "src/app/screens/GroupDivisionsScreen.test.tsx:98",
   "src/app/screens/GroupDivisionsScreen.test.tsx:99",
   "src/app/screens/GroupDivisionsScreen.test.tsx:138",
-  "src/app/screens/GroupDivisionsScreen.tsx:207",
-  "src/app/screens/GroupDivisionsScreen.tsx:212",
-  "src/app/screens/GroupDivisionsScreen.tsx:218",
-  "src/app/screens/GroupDivisionsScreen.tsx:241",
-  "src/app/screens/GroupDivisionsScreen.tsx:259",
-  "src/app/screens/GroupDivisionsScreen.tsx:393",
   "src/app/screens/GroupScreen.tsx:166",
   "src/app/screens/GroupScreen.tsx:167",
   "src/app/screens/GroupScreen.tsx:281",
@@ -6423,5 +6417,11 @@
   "e2e/tests/schedule/auto-scheduler/run-leagues.e2e.ts:414",
   "e2e/tests/schedule/auto-scheduler/run-leagues.e2e.ts:634",
   "src/app/screens/LeagueSearchScreen.test.tsx:423",
-  "src/app/screens/LeagueSearchScreen.tsx:60"
+  "src/app/screens/LeagueSearchScreen.tsx:60",
+  "src/app/screens/GroupDivisionsScreen.tsx:211",
+  "src/app/screens/GroupDivisionsScreen.tsx:216",
+  "src/app/screens/GroupDivisionsScreen.tsx:222",
+  "src/app/screens/GroupDivisionsScreen.tsx:245",
+  "src/app/screens/GroupDivisionsScreen.tsx:263",
+  "src/app/screens/GroupDivisionsScreen.tsx:397"
 ]

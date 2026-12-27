@@ -656,4 +656,62 @@ describe('the rows of the grid of a run’s divisions', () => {
       for (const id of ['W1', 'W2', 'E1'])
         expect(rowOf(id).paced, id).equals(paced)
     })
+
+  for (const platform of ['ios', 'android', 'web'] as const)
+    it(`${platform === 'web' ? 'grow a name’s box by the clock' : 'grow a name’s box in step with them, however late the frames'} on ${platform}`, async () => {
+      const back = preferMotion(false)
+      const undo = layOutEach(() => 56)
+      const clock = installFrameClock()
+      try {
+        Object.defineProperty(Platform, 'OS', { ...os, value: platform })
+        await show(server([group('G', ['W1', 'E1'])]).client)
+        await runFrames(clock, 400)
+        const box = (): number =>
+          parseFloat(
+            document.querySelector<HTMLElement>(
+              '[data-testid="group-name-cell-G"]'
+            )!.parentElement!.style.height
+          )
+        // Eastside's own second row in the group, which it has none for.
+        const names = (): Element[] => [
+          ...document.querySelector(`[data-testid="group-column-${EAST}"]`)!
+            .children
+        ]
+        const stood = names()
+        expect(box()).equals(56)
+        await tap('W1', 'W2')
+        await press('Group Divisions')
+        const late = async (ms: number): Promise<void> => {
+          await act(async () => {
+            clock.frame(ms)
+            await Promise.resolve()
+          })
+        }
+        const row = (): number =>
+          parseFloat(
+            (names().find(node => !stood.includes(node)) as HTMLElement).style
+              .height
+          )
+        const steps: Array<[number, number]> = []
+        for (const ms of [16, 16, 16, 90, 90, 16, 16]) {
+          await late(ms)
+          steps.push([box() - 56, row()])
+        }
+        if (platform === 'web') {
+          // Over, in 220 ms of the clock's.
+          expect(steps.at(-1)![0]).equals(56)
+        } else {
+          for (const [name, beside] of steps) expect(name).closeTo(beside, 2)
+          const [name] = steps.at(-1)!
+          expect(name).greaterThan(20)
+          expect(name).lessThan(56)
+        }
+        await runFrames(clock, 400)
+        expect(box()).equals(112)
+      } finally {
+        clock.restore()
+        undo()
+        back()
+      }
+    })
 })
