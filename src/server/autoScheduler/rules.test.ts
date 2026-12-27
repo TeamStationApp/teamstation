@@ -554,7 +554,7 @@ describe('the hard rules of a run of several divisions', () => {
   ])
 
   it('keeps a crossover to both divisions’ dates and open days, and names the one that is closed', () => {
-    const theirs = { ...crossover, crossDivisionId: 'sea_b' }
+    const theirs = { ...crossover, crossDivisionIds: ['sea_b'] }
     const day = '2027-03-06'
     for (const closed of [
       { blackouts: new Set([day]) },
@@ -591,6 +591,30 @@ describe('the hard rules of a run of several divisions', () => {
         windows: [{ from: day, until: day, hours: [] }]
       })
     expect(ruleProblem(theirs, rules)).equals(null)
+  })
+
+  it('keeps a crossover to the days of each visitors’ division, one filed out of the run too, whose games stay out of the limits', () => {
+    const day = '2027-03-06'
+    const filed = { ...crossover, crossDivisionIds: ['sea_b', 'sea_out'] }
+    const other = game('theirs', 'sea_out', '08:00', '09:00', ['hawks', 'rays'])
+    const rules = {
+      ...run([other]),
+      filedDivisions: new Map([
+        ['sea_out', { name: 'Northside Majors', blackouts: new Set([day]) }]
+      ])
+    }
+    expect(ruleProblem(filed, rules)).equals(
+      'Northside Majors, the visiting team’s division, is closed on this date.'
+    )
+    // Without the filing the day is open, and their game that morning counts
+    // toward no limit of the run's.
+    expect(
+      ruleProblem({ ...crossover, crossDivisionIds: ['sea_b'] }, rules)
+    ).equals(null)
+    // A division nothing is known of closes no day.
+    expect(
+      ruleProblem({ ...crossover, crossDivisionIds: ['sea_gone'] }, rules)
+    ).equals(null)
   })
 
   it('counts each team’s day by its own division’s doubleheaders, whichever division has the other game', () => {

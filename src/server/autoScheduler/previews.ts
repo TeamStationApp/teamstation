@@ -69,6 +69,7 @@ import { type Holding, managerConflict } from './rules'
 import { markSchedulesChanged } from './scheduleChanges'
 import {
   deviceInput,
+  filedDaysOf,
   headCoachesOf,
   type RescheduleRef,
   runDivisionOf,
@@ -999,13 +1000,16 @@ export async function currentHoldings(
       'blackouts',
       'timed_blackouts'
     ])
-    .where(
-      'division_id',
-      'in',
-      snap.engine.divisions.map(division => division.id)
-    )
+    .where('division_id', 'in', [
+      ...snap.engine.divisions.map(division => division.id),
+      ...Object.keys(snap.filedDivisions ?? {})
+    ])
     .execute()
   const settingsNow = new Map(settings.map(row => [row.division_id, row]))
+  for (const [id, filed] of Object.entries(snap.filedDivisions ?? {})) {
+    const current = settingsNow.get(id)
+    if (current != null) Object.assign(filed, filedDaysOf(current))
+  }
   const leagueIds = runLeagueIds(snap, leagueId)
   const users = new Map<string, Set<string>>()
   for (const division of snap.engine.divisions) {

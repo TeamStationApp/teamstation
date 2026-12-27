@@ -395,6 +395,7 @@
 - fixed: On phones, a group's name box grows and shrinks level with the rows beside it
 - fixed: On Android, the keyboard comes up when a table cell is opened for typing
 - fixed: On phones, the keyboard leaves the whole box of a table cell in view, not only its text
+- fixed: A game between two divisions that is placed again keeps off the closed days of the division it was filed with and of its visiting team's, for that game only
 - changed: Clearing games leaves those with a league you do not administer, and the review says how many and which leagues. Waiting game requests your side sent or already accepted are withdrawn, those with such a league included, and the review says so.
 - fixed: The Auto-Scheduler publishes no game on a day its division has since left out of its dates, a day between two date windows included, and says which division is closed when a game falls on a closed day.
 - changed: In the Auto-Scheduler, Needs rescheduling lists only the games of the divisions it schedules, in the season it is on.

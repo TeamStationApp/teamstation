@@ -1040,6 +1040,23 @@ TEST_CASE("required matchups: the most placed, each once, and the cause of the r
   CHECK(settled(nothing).settlement.matchups.empty());
 }
 
+TEST_CASE("required matchups alike but for their closed days are placed each off its own") {
+  Run run;
+  run.required = true;
+  run.closedDays = {{"2027-03-06", "2027-03-13", "2027-03-20"},
+                    {"2027-03-06", "2027-03-20", "2027-03-27"}};
+  run.matchups = {{"late", "sea_demo", "tem_hawks", "tem_owls", false, 0},
+                  {"early", "sea_demo", "tem_hawks", "tem_owls", false, 1}};
+  for (const double seed : {1, 7, 19}) {
+    run.seed = seed;
+    const Settled result = settled(run);
+    REQUIRE(result.settlement.slots[0] != nullptr);
+    REQUIRE(result.settlement.slots[1] != nullptr);
+    CHECK(result.settlement.slots[0]->point.day == parseDate("2027-03-27"));
+    CHECK(result.settlement.slots[1]->point.day == parseDate("2027-03-13"));
+  }
+}
+
 TEST_CASE("required matchups: the model's time starts with the settle, so the steps add up") {
   Run run;
   run.divisions[0].endsOn = "2027-04-30";

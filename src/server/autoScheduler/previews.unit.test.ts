@@ -21,6 +21,7 @@ import * as rights from '../groups/rights'
 import {
   currentHoldings,
   discardPreparation,
+  editPreview,
   latestPreview,
   lockGameClosures,
   lockLeaguesForWrite,
@@ -418,6 +419,117 @@ describe('a preview’s divisions as they are now', function () {
     const snap = snapshotFor()
     Reflect.deleteProperty(snap.engine.divisions[0].settings, 'windows')
     expect(await windowsNow([], snap)).equals(undefined)
+  })
+
+  it('are read with those of the divisions its games were filed with, in the same query', async function () {
+    const snap = snapshotFor()
+    snap.avoidHeadCoachConflicts = false
+    snap.filedDivisions = {
+      sea_out: { name: 'Northside Majors', blackouts: ['2027-03-06'] },
+      sea_unsaved: { name: 'Northside Minors' }
+    }
+    const asked: CompiledQuery[] = []
+    await withQueryReplies(
+      query => {
+        if (!query.sql.includes('from "division_schedule_settings"')) return []
+        asked.push(query)
+        return [
+          {
+            division_id: 'sea_out',
+            starts_on: '2027-03-01',
+            ends_on: '2027-07-31',
+            windows: [{ from: '2027-03-01', hours: weekend }],
+            blackouts: ['2027-03-13']
+          }
+        ]
+      },
+      async db => {
+        await currentHoldings(db, 'lea_west', snap, clock, [])
+      }
+    )
+    expect(asked).length(1)
+    expect(asked[0].parameters).include.members(['sea_out', 'sea_unsaved'])
+    expect(snap.filedDivisions).deep.equals({
+      sea_out: {
+        name: 'Northside Majors',
+        startsOn: '2027-03-01',
+        endsOn: '2027-07-31',
+        windows: [{ from: '2027-03-01', until: '2027-07-31', hours: weekend }],
+        blackouts: ['2027-03-13']
+      },
+      sea_unsaved: { name: 'Northside Minors' }
+    })
+  })
+
+  it('leave a day free to an added game that an older preview booked its team off for another', async function () {
+    administers('lea_west')
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    const snap = snapshotFor()
+    const [{ id, participants }] = snap.engine.divisions
+    const booking = (key: string): Snapshot['engine']['bookings'][number] => ({
+      key,
+      fieldId: null,
+      size: null,
+      teamIds: [participants[1]],
+      holdsManager: false,
+      start: Date.parse('2027-03-06T06:00:00Z'),
+      end: Date.parse('2027-03-07T06:00:00Z')
+    })
+    const adding = async (key: string): Promise<number> => {
+      const row = {
+        id: 'spv_1',
+        league_id: 'lea_west',
+        status: 'open',
+        created_at: new Date('2027-01-01'),
+        input: {
+          ...structuredClone(snap),
+          engine: { ...structuredClone(snap.engine), bookings: [booking(key)] }
+        },
+        options: [
+          { games: [], fairness: [], reasons: [], unmet: [], score: [] }
+        ],
+        edits: { option: 0, rejectedGameKeys: [], addedGames: [] }
+      }
+      let saved: { addedGames: unknown[] } | undefined
+      await withQueryReplies(
+        ({ sql, parameters }) => {
+          if (sql.startsWith('update "schedule_previews"'))
+            saved = JSON.parse(String(parameters[0]))
+          return sql.includes('from "schedule_previews"') ? [row] : []
+        },
+        async db => {
+          await editPreview(
+            db,
+            actor,
+            'spv_1',
+            {
+              option: 0,
+              rejectedGameKeys: [],
+              addedGames: [
+                {
+                  divisionId: id,
+                  homeTeamId: participants[0],
+                  awayTeamId: participants[1],
+                  exhibition: false,
+                  fieldId: snap.engine.fields[0].id,
+                  size: '50/70',
+                  startAt: '2027-03-06T16:00:00.000Z',
+                  endAt: '2027-03-06T17:30:00.000Z'
+                }
+              ]
+            },
+            clock
+          )
+        }
+      )
+      return saved!.addedGames.length
+    }
+    expect(await adding('closed:sea_out:America/Chicago:2027-03-06')).equals(1)
+    // Any other hold of the team's still stops it.
+    await assert.rejects(adding('gam_other'), {
+      message: 'A team already plays at this time.'
+    })
+    mock.restoreAll()
   })
 })
 

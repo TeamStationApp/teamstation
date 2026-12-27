@@ -1205,6 +1205,109 @@ TEST_CASE("a visitors' division with no date windows leaves the crossovers unmet
   CHECK(fixtures::text(alone.find("blocking")->find("teamId")) == "tem_eastmajors_1");
 }
 
+namespace {
+
+// The local day a placed game is on: no game here starts past midnight less
+// the zone's hour of daylight saving.
+std::string dayOf(const json::Value& game) {
+  const std::string start = fixtures::text(game.find("startAt"));
+  const int64_t local = fixtures::at(start) - 6 * 3'600'000;
+  for (int day = 1; day <= 31; ++day) {
+    const std::string date = std::string("2027-03-") + (day < 10 ? "0" : "") + std::to_string(day);
+    if (parseDate(date) == local / 86'400'000) return date;
+  }
+  return start;
+}
+
+const std::vector<std::string> kSaturdays{"2027-03-06", "2027-03-13", "2027-03-20", "2027-03-27"};
+
+}  // namespace
+
+TEST_CASE("a required game keeps off its closed days through the polish, and its teams' other game does not") {
+  // Saturdays score best, and are closed to one of the two games.
+  Run run;
+  run.divisions[0].windows = {
+      {"2027-03-01", "2027-03-31", {{{1, 2, 3, 4, 5}, "17:30", "21:00"}, {{6}, "08:00", "18:00"}}}};
+  run.required = true;
+  run.closedDays = {{"2027-03-02"}, kSaturdays};
+  run.matchups = {{"held", "sea_demo", "tem_hawks", "tem_owls", false, 1},
+                  {"free", "sea_demo", "tem_hawks", "tem_owls"},
+                  {"other", "sea_demo", "tem_foxes", "tem_bears"}};
+  for (const double seed : {1, 2, 7, 11, 23}) {
+    run.seed = seed;
+    const json::Value built = fixtures::build(run);
+    REQUIRE(!built.find("options")->array.empty());
+    for (const json::Value& option : built.find("options")->array) {
+      CHECK(option.find("unmet")->array.empty());
+      REQUIRE(option.find("games")->array.size() == 3);
+      for (const json::Value& game : option.find("games")->array) {
+        const std::string day = dayOf(game);
+        const bool saturday =
+            std::find(kSaturdays.begin(), kSaturdays.end(), day) != kSaturdays.end();
+        if (fixtures::text(game.find("key")) == "held") CHECK(!saturday);
+        if (fixtures::text(game.find("key")) == "free") CHECK(saturday);
+      }
+    }
+  }
+}
+
+TEST_CASE("placing from given slots: a closed day is refused to its game alone") {
+  Run run;
+  run.required = true;
+  run.closedDays = {{"2027-03-06"}};
+  run.matchups = {{"held", "sea_demo", "tem_hawks", "tem_owls", false, 0},
+                  {"free", "sea_demo", "tem_hawks", "tem_owls"}};
+  const auto context = fixtures::context(run);
+  const Slot* first = &context->divisions[0].slots.front();
+  REQUIRE(first->point.day == parseDate("2027-03-06"));
+  CHECK(!placeFrom(*context, {context->required[0]}, {first}, 5, kTrueOrder));
+  CHECK(placeFrom(*context, {context->required[1]}, {first}, 5, kTrueOrder));
+}
+
+TEST_CASE("a required game with no day left names its visiting team, and one a manager holds off the manager") {
+  Run run;
+  run.required = true;
+  run.closedDays = {kSaturdays};
+  run.matchups = {{"held", "sea_demo", "tem_hawks", "tem_owls", false, 0}};
+  auto blocking = [](const Run& each) {
+    const json::Value built = fixtures::build(each);
+    CHECK(built.find("options")->array.empty());
+    const json::Value* cause = built.find("blocking");
+    REQUIRE(cause != nullptr);
+    REQUIRE(!cause->isNull());
+    const json::Value* named = cause->find("teamId");
+    return fixtures::text(cause->find("rule")) + " " +
+           (named == nullptr || named->isNull() ? "" : named->string);
+  };
+  CHECK(blocking(run) == "teamOpenDates tem_owls");
+
+  // Beside a game that has a day, the same cause on its unmet line.
+  Run beside = run;
+  beside.matchups.push_back({"other", "sea_demo", "tem_foxes", "tem_bears"});
+  const json::Value built = fixtures::build(beside);
+  const auto unmet = unmetOf(firstOption(built), "required");
+  REQUIRE(unmet.size() == 1);
+  CHECK(fixtures::text(unmet[0]->find("cause")->find("rule")) == "teamOpenDates");
+  CHECK(fixtures::text(unmet[0]->find("cause")->find("teamId")) == "tem_owls");
+
+  // Each free on two Saturdays, not the same two: the closed days are the
+  // visitors'.
+  Run tie = run;
+  tie.closedDays = {{"2027-03-06", "2027-03-13"}};
+  tie.bookings = {{"", {"tem_hawks"}, false, fixtures::at("2027-03-15T00:00:00Z"),
+                   fixtures::at("2027-04-01T00:00:00Z")}};
+  CHECK(blocking(tie) == "teamOpenDates tem_owls");
+
+  // Its one open day is held by the home team's coach's other game; that a
+  // closed day is free does not hide it.
+  Run managed = run;
+  managed.closedDays = {{"2027-03-13", "2027-03-20", "2027-03-27"}};
+  managed.headCoaches = {{"tem_hawks", "coach"}, {"tem_outside", "coach"}};
+  managed.bookings = {{"", {"tem_outside"}, false, fixtures::at("2027-03-06T13:00:00Z"),
+                       fixtures::at("2027-03-07T01:00:00Z")}};
+  CHECK(blocking(managed).substr(0, 7) == "manager");
+}
+
 TEST_CASE("divisions of nothing but crossovers that never overlap are blocked, with the cause") {
   Run run = fixtures::twoLeagues(4, 2, 2);
   run.divisions = {run.divisions[0], run.divisions[2]};

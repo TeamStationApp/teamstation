@@ -296,6 +296,8 @@ void readInput(Input& input, const Value& value) {
   }
   input.notBefore = whole(member(value, "notBefore"), "notBefore");
   input.seed = number(member(value, "seed"), "seed");
+  if (const Value* sets = optional(value, "closedDays"))
+    for (const Value& days : list(*sets, "closedDays")) input.closedDays.push_back(readDates(days));
   if (const Value* required = optional(value, "required")) {
     input.hasRequired = true;
     for (const Value& entry : list(*required, "required")) {
@@ -305,6 +307,12 @@ void readInput(Input& input, const Value& value) {
       matchup.home = input.teams.intern(text(member(entry, "homeTeamId"), "homeTeamId"));
       matchup.away = input.teams.intern(text(member(entry, "awayTeamId"), "awayTeamId"));
       matchup.exhibition = flag(member(entry, "exhibition"), "exhibition");
+      if (const Value* closed = optional(entry, "closed")) {
+        const int64_t index = whole(*closed, "closed");
+        if (index < 0 || index >= static_cast<int64_t>(input.closedDays.size()))
+          bad("a game's closed days are not in the list");
+        matchup.closed = static_cast<int>(index);
+      }
       input.required.push_back(std::move(matchup));
     }
   }

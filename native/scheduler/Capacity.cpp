@@ -138,6 +138,7 @@ std::optional<int> blockedByManager(const RunContext& context,
     for (size_t i = 0; i < division.slots.size(); ++i) {
       const Slot& slot = division.slots[i];
       if (division.fieldFree[i] == 0 ||
+          !context.mayTake(division, matchup, static_cast<int>(i)) ||
           (occupied != nullptr && !occupied->fieldFits(division, slot)))
         continue;
       const uint8_t h = occupied != nullptr
@@ -242,17 +243,22 @@ Cause requiredCause(const RunContext& context, const DivisionContext& division,
     return {division.index, GameKind::Required, Rule::WeekParts, -1, count};
   int fieldOpen = 0;
   for (const uint8_t free : division.fieldFree) fieldOpen += free;
-  auto freeFor = [&](int team) {
+  // The slots a team is free on, less those on the game's closed days: they
+  // are the visitors'.
+  auto freeFor = [&](const Matchup& matchup, int team) {
     const std::vector<uint8_t>* free = division.freeOf(team);
     int open = 0;
     for (size_t i = 0; i < division.fieldFree.size(); ++i)
-      open += division.fieldFree[i] & (free == nullptr ? 0 : (*free)[i]);
+      if (team != matchup.away || context.mayTake(division, matchup, static_cast<int>(i)))
+        open += division.fieldFree[i] & (free == nullptr ? 0 : (*free)[i]);
     return open;
   };
   for (const Matchup& matchup : unplaced) {
-    if (fieldOpen == 0 || openSlots(division, matchup.home, matchup.away) > 0) continue;
-    const int team = freeFor(matchup.home) <= freeFor(matchup.away) ? matchup.home
-                                                                     : matchup.away;
+    if (fieldOpen == 0 || openSlots(context, division, matchup) > 0) continue;
+    const int home = freeFor(matchup, matchup.home);
+    const int away = freeFor(matchup, matchup.away);
+    const bool visitor = away < home || (away == home && matchup.closed >= 0);
+    const int team = visitor ? matchup.away : matchup.home;
     return {division.index, GameKind::Required, Rule::TeamOpenDates, team, count};
   }
   return fieldTime;
@@ -293,7 +299,7 @@ std::optional<Cause> blockingCause(const RunContext& context) {
     if (context.required.empty()) return std::nullopt;
     for (const Matchup& matchup : context.required) {
       const DivisionContext* division = context.divisionOf(matchup.divisionId);
-      if (division != nullptr && openSlots(*division, matchup.home, matchup.away) > 0)
+      if (division != nullptr && openSlots(context, *division, matchup) > 0)
         return std::nullopt;
     }
     for (const DivisionContext& division : context.divisions) {
@@ -308,7 +314,7 @@ std::optional<Cause> blockingCause(const RunContext& context) {
         context, division, requestedTargets(division), toUint32(context.input->seed));
     if (matchups.empty()) continue;
     for (const Matchup& game : matchups)
-      if (openSlots(division, game.home, game.away) > 0) return std::nullopt;
+      if (openSlots(context, division, game) > 0) return std::nullopt;
     if (blocked == nullptr) blocked = &division;
   }
   int requested = blocked == nullptr ? 0 : requestedTargets(*blocked).regular;
