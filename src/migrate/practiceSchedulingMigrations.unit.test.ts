@@ -156,11 +156,13 @@ it('undoes 164 to 156 newest first around SQL written for the season tables, and
     '161fieldRanks',
     '162crossSchedule',
     '163crossDivisionGames',
-    '164scheduleIndexes'
+    '164scheduleIndexes',
+    '165slugs'
   ].map(name => migrations.find(step => step.name === name)!)
   const ran: string[] = []
-  const run = async (sql: string): Promise<void> => {
+  const run = async (sql: string): Promise<{ rows: unknown[] }> => {
     ran.push(sql)
+    return { rows: [{ left: 0 }] }
   }
   await assert.rejects(
     withSeasonNames(run, async () => {
@@ -169,9 +171,13 @@ it('undoes 164 to 156 newest first around SQL written for the season tables, and
     }),
     /refused/
   )
-  expect(ran).deep.equals([
+  const steps = [
     ...undone.map(step => step.down).reverse(),
     'older SQL',
     ...undone.map(step => step.up)
-  ])
+  ]
+  expect(ran.slice(0, steps.length)).deep.equals(steps)
+  // Then every row gets its slug again, and the triggers that mint the next.
+  const slugs = ran.slice(steps.length).join('\n')
+  expect(slugs).includes('insert into slugs').and.includes('create trigger')
 })
