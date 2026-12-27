@@ -1025,11 +1025,11 @@ describe('the pinned head in a browser', function () {
         expect(named('pills').style.top).equals(`${HEADER + PIN_AT}px`)
         expect([...new Set(light)].sort()).deep.equals(['content', 'scroller'])
       }
-      // The card among them: everything is read again, with sticky lifted.
+      // The page among them: everything is read again, with sticky lifted.
       const full = await readsDuring(async () => {
         await resizes.fire([
           { target: named('content') },
-          { target: named('card') }
+          { target: named('scroller') }
         ])
       })
       expect(named('pills').style.top).equals(`${HEADER + PIN_AT + 40}px`)
@@ -1063,6 +1063,73 @@ describe('the pinned head in a browser', function () {
       expect(room()).equals(before + 30)
     } finally {
       Object.assign(LAYOUT.content, saved)
+      resizes.restore()
+    }
+  })
+
+  it('works out where the pills pin from the card’s own height as it eases, and lifts nothing, held on a row or not', async function () {
+    const resizes = watchResizes()
+    const saved = structuredClone(LAYOUT)
+    const grow = async (by: number): Promise<string[]> => {
+      LAYOUT.card.height += by
+      LAYOUT.pills.top += by
+      LAYOUT.content.top += by
+      LAYOUT.row.top += by
+      return await readsDuring(async () => {
+        await resizes.fire([{ target: named('card') }])
+      })
+    }
+    try {
+      await mount()
+      await select('schedule', true)
+      const at = named('scroller').scrollTop
+      let pin = PIN_AT
+      // Held on its row, the page need not move: the row comes down with the
+      // pills over it.
+      for (const by of [10, 15, -5]) {
+        const read = await grow(by)
+        pin += by
+        expect(named('pills').style.top).equals(`${HEADER + pin}px`)
+        expect(named('scroller').scrollTop).equals(at)
+        expect(read).not.includes('pills')
+        expect(read).not.includes('column')
+      }
+      // And with the page somebody's.
+      await setScroll(at - 200)
+      const read = await grow(20)
+      pin += 20
+      expect(named('pills').style.top).equals(`${HEADER + pin}px`)
+      expect(read).not.includes('pills')
+      expect(read).not.includes('column')
+      // A full read finds the same.
+      await resizes.fire([])
+      expect(named('pills').style.top).equals(`${HEADER + pin}px`)
+    } finally {
+      Object.assign(LAYOUT, saved)
+      resizes.restore()
+    }
+  })
+
+  it('keeps a row that the page’s end holds down at that end as the card eases', async function () {
+    const resizes = watchResizes()
+    const saved = structuredClone(LAYOUT)
+    try {
+      // Its row is near the end: the page stops short of it.
+      LAYOUT.row.top = LAYOUT.content.top + 900
+      await mount()
+      await select('schedule', true)
+      const end = (): number =>
+        LAYOUT.content.top + LAYOUT.content.height + TAIL - VIEWPORT
+      expect(named('scroller').scrollTop).equals(end())
+      LAYOUT.card.height += 30
+      LAYOUT.pills.top += 30
+      LAYOUT.content.top += 30
+      LAYOUT.row.top += 30
+      await resizes.fire([{ target: named('card') }])
+      expect(named('scroller').scrollTop).equals(end())
+      expect(named('spacer').style.height).equals('0px')
+    } finally {
+      Object.assign(LAYOUT, saved)
       resizes.restore()
     }
   })
