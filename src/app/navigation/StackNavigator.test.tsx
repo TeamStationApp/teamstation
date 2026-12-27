@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act, createRef, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo, Platform, Text } from 'react-native'
+import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { Easing } from 'react-native-reanimated'
 
 import {
@@ -65,7 +66,15 @@ async function show(
   props = { ...props, ...next }
   intent.current = said
   await act(async () => {
-    root!.render(<StackNavigator {...props} />)
+    const navigator = <StackNavigator {...props} />
+    root!.render(
+      // A phone's edge pan wants the app's gesture root round it.
+      Platform.OS === 'web' ? (
+        navigator
+      ) : (
+        <GestureHandlerRootView>{navigator}</GestureHandlerRootView>
+      )
+    )
   })
   intent.current = undefined
 }
