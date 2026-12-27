@@ -55,6 +55,9 @@ function files(labels = ['SynthA', 'SynthB']) {
     writeFileSync(join(dir, `${label}.flv`), `${label} bytes`)
 }
 
+/** An upload's staging directory of this test's own, under the only parent `put` takes. */
+const stagingDir = () => mkdtempSync('/tmp/e2e-fixtures-')
+
 const response = (status, body = '', headers = {}) => ({
   ok: status >= 200 && status < 300,
   status,
@@ -388,8 +391,7 @@ describe('the synthetic camera fixtures', () => {
   })
 
   it('puts each file public-read, signed, unless it is there already, and clears its staging', async () => {
-    const staging = join(tmpdir(), `e2e-fixtures-${Date.now()}`)
-    const ok = staging.replace(/^.*\/e2e-fixtures-/, '/tmp/e2e-fixtures-')
+    const ok = stagingDir()
     mkdirSync(join(ok, 'e2e/runner/fixtures'), { recursive: true })
     for (const label of ['SynthA', 'SynthB'])
       writeFileSync(join(ok, `${label}.flv`), `${label} bytes`)
@@ -454,12 +456,33 @@ describe('the synthetic camera fixtures', () => {
     assert.equal(existsSync(ok), false)
   })
 
+  it('stages two runs that start in the same millisecond in directories of their own', t => {
+    t.mock.timers.enable({ apis: ['Date'], now: 1000 })
+    const [one, two] = [stagingDir(), stagingDir()]
+    try {
+      assert.notEqual(one, two)
+      writeFileSync(join(one, 'SynthA.flv'), 'one')
+      assert.equal(existsSync(join(two, 'SynthA.flv')), false)
+    } finally {
+      rmSync(one, { recursive: true, force: true })
+      rmSync(two, { recursive: true, force: true })
+    }
+  })
+
   it('refuses a staging directory of any other name, a changed file and a refused put', async () => {
-    await assert.rejects(
-      put({ staging: '/home/runner', secrets: 'x' }),
-      /not an upload's staging directory/
-    )
-    const ok = `/tmp/e2e-fixtures-${Date.now() + 1}`
+    for (const staging of [
+      '/home/runner',
+      '/tmp/e2e-fixtures-',
+      '/tmp/e2e-fixtures-a/b',
+      '/tmp/e2e-fixtures-a.b',
+      '/tmp/e2e-fixtures-..',
+      '/tmp/other-a'
+    ])
+      await assert.rejects(
+        put({ staging, secrets: 'x' }),
+        /not an upload's staging directory/
+      )
+    const ok = stagingDir()
     const stage = (body, sha256) => {
       mkdirSync(join(ok, 'e2e/runner/fixtures'), { recursive: true })
       writeFileSync(join(ok, 'SynthA.flv'), body)
