@@ -337,6 +337,17 @@ export class MediaTilesChat {
     await delay(700)
   }
 
+  /** Goes up a phone's history by about `by` points, and reads nothing. */
+  async swipeUp(by: number): Promise<void> {
+    const [aside, from] = [this.window.width / 2, this.window.height * 0.3]
+    await this.m.swipe({
+      start: this.share(aside, from),
+      end: this.share(aside, from + this.points(by)),
+      duration: 500
+    })
+    await delay(300)
+  }
+
   /** Scrolls up until Go to latest shows. */
   async leaveLatest(): Promise<void> {
     for (let attempt = 0; attempt < 6; attempt++) {
@@ -510,6 +521,15 @@ export class MediaTilesChat {
       this.tap('Photos')
     ])
     await chooser.accept([path])
+  }
+
+  /** Presses what is named in a message. */
+  async pressWithin(within: string, name: string): Promise<void> {
+    await this.m.tapOn(
+      this.web == null
+        ? { text: exactText(name), childOf: { id: within } }
+        : { css: `[data-testid="${within}"] [aria-label="${name}"]` }
+    )
   }
 
   /** Holds a finger, or a browser's touch, on what is named in a message. */

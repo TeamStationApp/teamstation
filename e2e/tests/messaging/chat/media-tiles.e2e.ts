@@ -7,6 +7,7 @@ import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { withReduceMotion } from '../../../rigs/app/tabBarMotion'
 import { MediaTilesChat, platformOf } from '../../../rigs/chat/mediaTilesChat'
 import { attachmentMotion } from '../../../rigs/chat/mediaTilesMotion'
+import { videoPoster } from '../../../rigs/chat/mediaTilesPoster'
 import {
   postedTiles,
   tileSends,
@@ -57,7 +58,10 @@ async function captureAt(
     let staged = 0
     for (const file of [portrait, landscape, clip]) {
       await chat.pick(file)
-      await chat.stagedCount(++staged)
+      staged++
+      // Android's tree leaves out what the tray has scrolled away.
+      if (chat.platform === 'android') await chat.stagedOrMore(1)
+      else await chat.stagedCount(staged)
     }
     if (chat.web != null) {
       await chat.dragFile(
@@ -70,12 +74,26 @@ async function captureAt(
     await shot(`tray-${pass}`)
     for (; staged > 0; staged--) {
       await chat.removeFirst()
-      await chat.stagedCount(staged - 1)
+      if (chat.platform === 'android') await delay(1500)
+      else await chat.stagedCount(staged - 1)
     }
 
     const sent = await engine.attach(
       room,
-      [portrait, landscape, clip, textFile('practice-lineup.txt')],
+      [
+        portrait,
+        landscape,
+        {
+          ...clip,
+          poster: {
+            bytes: photo('poster.jpg', 480, 270, 40).bytes,
+            contentType: 'image/jpeg',
+            width: 480,
+            height: 270
+          }
+        },
+        textFile('practice-lineup.txt')
+      ],
       'Tiles for the season album: the far field, the dugout and the warm up.'
     )
     assert(sent != null, 'The posted files must be sent')
@@ -250,7 +268,9 @@ export default defineHarness({
     'src/app/chat/ChatVideo.native.tsx',
     'src/app/chat/HeldContent.tsx',
     'src/app/chat/chatHold.ts',
+    'src/app/chat/NativeChatVideoPoster.ts',
     'src/app/chat/engine/engine.ts',
+    'src/app/chat/engine/posterCache.ts',
     'src/common/chatContent.ts',
     'src/app/components/Reveal.tsx'
   ],
@@ -288,6 +308,7 @@ export default defineHarness({
     'tray-routes': everySize(trayRoutes),
     'tile-sends': everySize(tileSends),
     'tray-limits': everySize(trayLimits),
-    'posted-tiles': everySize(postedTiles)
+    'posted-tiles': everySize(postedTiles),
+    'video-poster': everySize(videoPoster)
   }
 })

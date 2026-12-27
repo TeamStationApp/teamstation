@@ -316,6 +316,43 @@ describe('the motion audit of a web page', () => {
     expect(found(true)).to.deep.equal([])
   })
 
+  it('lets a picture come under its tile’s whole grey, which must then fade', () => {
+    const tile = (grey: (frame: number) => number | undefined): string[] =>
+      judge(
+        trace(
+          {
+            ...page,
+            ...rows(() => 0),
+            grey: i => {
+              const opacity = grey(i)
+              return opacity == null
+                ? undefined
+                : [20, 310, 130, 130, opacity, 1]
+            },
+            poster: i => (i < 5 ? undefined : [20, 310, 130, 130, 1, 1])
+          },
+          {
+            grey: { label: 'chat-tile-backdrop' },
+            poster: { label: 'chat-video-poster' }
+          }
+        )
+      )
+    const fades = (from: number) => (i: number) =>
+      i < from ? 1 : i < from + 10 ? 1 - (i - from) / 10 : undefined
+    expect(tile(fades(8))).to.deep.equal([])
+    expect(tile(fades(2)), 'part way gone already').to.include(
+      'pop-in chat-video-poster'
+    )
+    expect(
+      tile(() => undefined),
+      'no grey at all'
+    ).to.include('pop-in chat-video-poster')
+    expect(
+      tile(i => (i < 8 ? 1 : undefined)),
+      'a grey that goes at once'
+    ).to.include('pop-out chat-tile-backdrop')
+  })
+
   it('takes what turns back in the composer band for no part of the row behind it', () => {
     const words = (y: number): number => {
       const all = trace({

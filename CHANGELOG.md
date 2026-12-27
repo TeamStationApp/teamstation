@@ -26,6 +26,7 @@
 - added: A chat's draft shows its photos, videos and files as square tiles in a row above the message, each with its name underneath and a control to remove it, and ends in a tile that adds more; the row scrolls sideways when it is wider than the screen, and is there again on coming back to the chat
 - added: A file being attached to a chat shows as a tile that can be cancelled, which lets the next one start at once, and one that could not be read offers Try again
 - added: In a browser, a photo or file pasted into a chat's message is attached; when words were copied with it, such as spreadsheet cells, the words are pasted
+- added: A video sent in a chat carries a still frame from about its first second, encrypted like the video, so the person it is sent to sees what it is before downloading it; the message is sent without one when it cannot be made or sent in time
 - changed: Photos and videos in a chat message are square tiles, two or more to a row, with the file's name underneath, at the same size whatever their shape
 - changed: Dragging a file over a chat says Drop to attach, in the theme's colours
 - fixed: On an Android phone, deleting the newest photo in a chat no longer moves the messages above it up and down
