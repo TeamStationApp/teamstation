@@ -819,7 +819,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   releaseRef.current = release
 
   /**
-   * A box in the content starts to ease its height by `change` over `ms`.
+   * A box in the card or the content starts to ease its height by `change`
+   * over `ms`.
    * A shrink gets its room now, so the page is not pulled up under the
    * viewer as the content goes; once the last ease ends, the room is sized
    * once for where everything came to rest.
@@ -862,8 +863,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
 
   /**
    * During an ease the page's end is kept up to date, frame by frame, on the
-   * UI thread alone, and a page that follows its end is kept at it: no room
-   * is sized and nothing is told.
+   * UI thread alone, and a page that follows its end is kept at it, or one
+   * held on its row on that row: no room is sized and nothing is told.
    */
   const followGrowth = useCallback((): void => {
     const anchor = lastAnchor.current
@@ -880,7 +881,27 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       contentEnd.value = to
       if (follow && !dragging.value) scrollTo(scrollRef, 0, to, false)
     })(end, followingEnd())
-  }, [contentEnd, dragging, scrollRef])
+    if (!holdRow.value || rowFrom.current == null) return
+    // A row the page's end keeps lower than the pills moves with that end.
+    const { sectionY = 0, rowY = 0 } = measured.current
+    const row = rowAnchored(
+      rowFrom.current,
+      sectionY + rowY,
+      pin,
+      contentBottom,
+      viewport
+    )
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- as above
+    runOnUI((to: number, held: number) => {
+      'worklet'
+      if (!holdRow.value || Math.abs(to - y.value) < 1) return
+      y.value = to
+      collapse.value = held
+      // The anchor's own jump, sent again while it settles, goes there too.
+      if (jumpTo.value >= 0) jumpTo.value = to
+      scrollTo(scrollRef, 0, to, false)
+    })(row.y, row.collapse)
+  }, [collapse, contentEnd, dragging, holdRow, jumpTo, scrollRef, y])
 
   const scrollToEnd = useCallback((animated: boolean): void => {
     if (pending.current != null) {
@@ -953,7 +974,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           tryAnchor()
         }
       },
-      cardBand: { ref: cardRef, style: cardStyle },
+      cardBand: { ref: cardRef, style: cardStyle, ease: easeContent },
       pillBand: {
         style: pillStyle,
         glassKey,
@@ -965,6 +986,9 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           const at = event.nativeEvent.layout.y
           measured.current.pinAt = at
           pinAt.value = at
+          // The card easing its height moves the pills on every frame: the
+          // page is sized once the ease is over, as for the content's own.
+          if (easingNow()) return
           tryAnchor()
           resizeRoom()
         }
