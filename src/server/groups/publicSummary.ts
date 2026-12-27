@@ -514,7 +514,7 @@ async function playingTimeRulesOf(
 
 /**
  * A division or a league alone, for a page that already has the rest or needs
- * none of it: its group, the league a division is in, and whether the viewer
+ * none of it: its group, its slug, the league a division is in, and whether the viewer
  * reads its people, each as `groupDetail` has it. Its divisions, teams and
  * games are not read, so its queries do not grow with them.
  */
@@ -527,6 +527,7 @@ export async function groupBrief(
   const group = await publicGroup(db, ref, space)
   return {
     group,
+    slug: await slugFor(db, ref),
     parents:
       group.leagueId == null
         ? []
@@ -793,10 +794,7 @@ export async function groupDetail(
           }
   return {
     group,
-    slug:
-      ref.kind === 'team'
-        ? await slugFor(db, { kind: 'team', id: ref.id })
-        : undefined,
+    slug: await slugFor(db, ref),
     canViewPrivate,
     nonMemberView,
     parents: await load(parentRefs),

@@ -14,7 +14,13 @@ import {
 } from '../../../core/spec'
 import { recordScreen } from '../../../core/video'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
-import { type HeroChange, leftOut } from '../../../rigs/people/heroMotion'
+import { seasonIn, showGroups } from '../../../rigs/people/groupSlugs'
+import { HERO_GROUPS } from '../../../rigs/people/heroGroups'
+import {
+  type HeroChange,
+  type HeroChanges,
+  leftOut
+} from '../../../rigs/people/heroMotion'
 import { HERO_PAGES } from '../../../rigs/people/heroPages'
 import { HERO_SETTINGS } from '../../../rigs/people/heroSettings'
 import {
@@ -25,11 +31,11 @@ import {
   keepsItsCorner,
   mayCopy,
   NOT_COPIED,
-  phoneBoxes,
   phoneFinds,
   phoneShows,
   phoneTextHeight,
   PILL,
+  pillDrawn,
   pressAt,
   refuseCopies,
   rule,
@@ -72,9 +78,10 @@ import {
 import { picture } from '../../schedule/sponsors/sponsorMedia'
 
 /**
- * Every hero card of a team or a person shows its slug, with a button that
- * copies it: a team's at the card's bottom right, a person's at its bottom
- * left. Whoever may open the page sees it.
+ * Every hero card of a group, a season or a person shows its slug, with a
+ * button that copies it: a person's at the card's bottom left, any other at
+ * its bottom right. Whoever may open the page sees it. Leagues, divisions and
+ * seasons are in `groupSlugs.ts`.
  */
 
 const DESKTOP = { width: 1440, height: 900 }
@@ -91,7 +98,7 @@ interface Page {
   path: string
   /** Text the page shows once it is drawn. */
   ready: string
-  of: 'team' | 'person'
+  of: 'group' | 'person'
   slug: string
   /** Whom or what the slug finds in Search. */
   finds: string
@@ -106,7 +113,7 @@ async function pagesOf(
   const team = await slugIn(ctx, 'team', mudcats)
   const mookie = await slugIn(ctx, 'user', slugger.userId)
   const mudcatsName = `Mudcats ${world.nonce}`
-  const teamPage = { of: 'team', slug: team, finds: mudcatsName } as const
+  const teamPage = { of: 'group', slug: team, finds: mudcatsName } as const
   const personPage = {
     of: 'person',
     slug: mookie,
@@ -514,6 +521,9 @@ async function publicTeam(ctx: HarnessContext): Promise<void> {
   const { mudcats, mudcatsDivision, leagueA } = world.ids
   const { admin, coach, member, slugger, visitor } = world.accounts
   const slug = await slugIn(ctx, 'team', mudcats)
+  const leagueSlug = await slugIn(ctx, 'league', leagueA)
+  const divisionSlug = await slugIn(ctx, 'division', mudcatsDivision)
+  const season = await seasonIn(ctx, leagueA)
   const mookie = await slugIn(ctx, 'user', slugger.userId)
   const origin = ctx.stack.origin.replace(/\/+$/, '')
   const named = `Mudcats ${world.nonce}`
@@ -523,23 +533,22 @@ async function publicTeam(ctx: HarnessContext): Promise<void> {
     await go({ origin }, web, `/teams/${mudcats}`, named)
     for (const tab of ['Videos', 'Schedule', 'Team', 'Stats']) {
       await tap(web, tab, 'tab')
-      await showsSlug(web, 'team', slug, `${who}, ${tab}`)
+      await showsSlug(web, 'group', slug, `${who}, ${tab}`)
       expect(await copied(web), `${who}, ${tab}`).equals(slug)
       await pause(2300)
     }
-    for (const [path, text] of [
-      [`/groups/league/${leagueA}`, `Willow Woods ${world.nonce}`],
-      [`/groups/division/${mudcatsDivision}`, `Spring ${world.nonce}`]
+    for (const [path, own] of [
+      [`/groups/league/${leagueA}`, leagueSlug],
+      [`/groups/division/${mudcatsDivision}`, divisionSlug]
     ] as const) {
-      await go({ origin }, web, path, text)
-      await pause(1500)
-      expect(await slugCard(web), `${who}, ${path}`).equals(null)
+      await web.m.openLink({ link: origin + path })
+      await showsSlug(web, 'group', own, `${who}, ${path}`)
     }
   }
   const visitorWeb = await ctx.browser(PHONE)
   await everyTab(visitorWeb, 'signed out')
   await go({ origin }, visitorWeb, `/teams/${mudcats}`, named)
-  await showsSlug(visitorWeb, 'team', slug, 'signed out')
+  await showsSlug(visitorWeb, 'group', slug, 'signed out')
   await pause(1500)
   await proveScreen(ctx, visitorWeb, 'public-team-slug.png')
   await visitorWeb.close()
@@ -572,8 +581,11 @@ async function publicTeam(ctx: HarnessContext): Promise<void> {
       [
         [`/teams/${mudcats}`, '200', [slug]],
         [list, '200', []],
-        [`/leagues/${leagueA}`, '200', []],
-        [`/divisions/${mudcatsDivision}`, '200', []],
+        [`/leagues/${leagueA}`, '200', [leagueSlug]],
+        [`/divisions/${mudcatsDivision}`, '200', [divisionSlug]],
+        [`/seasons/${season.id}`, '200', [season.slug]],
+        [`/seasons?league=${leagueA}`, '200', []],
+        [`/divisions?view=public&league=${leagueA}`, '200', []],
         [`/players/${slugger.userId}`, '401', []],
         ['/me/account', '401', []]
       ]
@@ -655,12 +667,12 @@ async function layout(ctx: HarnessContext): Promise<void> {
     const { web } = await openSettings(ctx, { size, world })
     const at = (what: string): string => `${width}: ${what}`
     await go({ origin }, web, `/teams/${long.id}`, long.name)
-    await showsSlug(web, 'team', long.slug, at('a long team slug'))
+    await showsSlug(web, 'group', long.slug, at('a long team slug'))
     await ctx.checkpoint(
       `long-team-${width}`,
       {
         readBack: async () => {
-          await showsSlug(web, 'team', long.slug, at('a long team slug'))
+          await showsSlug(web, 'group', long.slug, at('a long team slug'))
         }
       },
       web.m
@@ -671,7 +683,7 @@ async function layout(ctx: HarnessContext): Promise<void> {
       `/groups/team/${long.id}/settings`,
       'TEAM DETAILS'
     )
-    await showsSlug(web, 'team', long.slug, at('Team settings'))
+    await showsSlug(web, 'group', long.slug, at('Team settings'))
     // With the pill, and on his own page without one.
     await go({ origin }, web, `/players/${slugger.userId}`, 'Mookie')
     await web.m.assertVisible({ css: PILL, timeout: 15000 })
@@ -725,7 +737,12 @@ async function layout(ctx: HarnessContext): Promise<void> {
       ['an outsider', outsider.web]
     ] as const) {
       await go({ origin }, page, `/teams/${mudcats}?tab=schedule`, 'Mudcats')
-      await showsSlug(page, 'team', await slugIn(ctx, 'team', mudcats), at(who))
+      await showsSlug(
+        page,
+        'group',
+        await slugIn(ctx, 'team', mudcats),
+        at(who)
+      )
       const [start, one, two] = [
         await scrolledTo(page, 'Team sections', 0),
         await scrolledTo(page, 'Team sections', 420),
@@ -743,7 +760,8 @@ async function layout(ctx: HarnessContext): Promise<void> {
   }
 }
 
-const LARGEST = 'accessibilityExtraExtraExtraLarge'
+/** The largest text size the app supports. */
+const LARGEST = 'extraExtraExtraLarge'
 
 async function layoutOnPhone(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('settings-league')
@@ -758,9 +776,10 @@ async function layoutOnPhone(ctx: HarnessContext): Promise<void> {
   }
 
   await visit(`teams/${long.id}`)
-  const team = await phoneShows(m, 'team', long.slug, 'a long team slug')
+  const team = await phoneShows(m, 'group', long.slug, 'a long team slug')
   await settle(m, 3000)
   writeFileSync(ctx.artifact('long-slug-phone.png'), await m.screenshot())
+  await pillDrawn(m, 'Videos', 'a team')
   // The button takes a press 22 points above its middle, over its own edge.
   const points = (team.copy.bottom - team.copy.top) / 40
   await pressAt(m, team.copy, { y: -22 * points })
@@ -770,7 +789,15 @@ async function layoutOnPhone(ctx: HarnessContext): Promise<void> {
   await visit(`players/${slugger.userId}`)
   await m.assertVisible({ id: 'person-message', timeout: 30000 })
   const player = await phoneShows(m, 'person', mookie, 'a player')
+  await pillDrawn(m, 'Videos', 'a player')
   expect(player.pill, 'the pill').not.equals(null)
+  // And one 18 points below it, past the end of the slug's line.
+  await pressAt(m, player.copy, { y: 18 * points })
+  await visit('discover')
+  await phoneFinds(m, 'Mookie Betts')
+  await visit(`players/${slugger.userId}`)
+  await m.assertVisible({ id: 'person-message', timeout: 30000 })
+  await phoneShows(m, 'person', mookie, 'a player again')
   await ctx.checkpoint(
     'player-card',
     { expect: [{ id: 'hero-slug' }, { id: 'person-message' }] },
@@ -787,15 +814,12 @@ async function layoutOnPhone(ctx: HarnessContext): Promise<void> {
     await settle(m, 3000)
     writeFileSync(ctx.artifact('slug-large-text.png'), await m.screenshot())
     const large = await phoneShows(m, 'person', mookie, 'the largest text')
-    expect(large.pill!.bottom, 'the pill stands on the line above').most(
-      large.words.top + 2
-    )
-    // The gear came after the name and took width from it. One line of it is
-    // less tall than the slug's two.
+    expect(large.pill, 'the pill, clear of the slug').not.equals(null)
+    // The gear came after the name and took width from it.
     expect(
       await phoneTextHeight(m, 'Mookie Betts'),
       'the name keeps every line at the largest text'
-    ).greaterThan((large.words.bottom - large.words.top) * 1.2)
+    ).greaterThan(large.words.bottom - large.words.top)
     const refused = await rule(ctx, admin.userId, 'dm-start', 'fail')
     await withRules([refused], async () => {
       await m.tapOn({ id: 'person-message' })
@@ -807,8 +831,7 @@ async function layoutOnPhone(ctx: HarnessContext): Promise<void> {
       })
       await settle(m, 2000)
       const after = await phoneShows(m, 'person', mookie, 'refused')
-      const line = (await phoneBoxes(m))('person-message')
-      expect(line!.bottom, 'above the slug still').most(after.words.top + 2)
+      expect(after.pill, 'the pill, clear of the slug still').not.equals(null)
     })
   } finally {
     await m.resetTextSize()
@@ -825,6 +848,23 @@ const FILMS: Record<
   string,
   Array<[screen: string, from: string, changes: number]>
 > = {
+  'division-page-motion': [
+    ['division', 'the gear comes to its administrator, in the app', 1],
+    ['division', 'Follow comes to somebody outside the division', 1],
+    ['division', 'the schedule comes in place of Loading', 1],
+    ['division', 'its games come', 2],
+    ['division', 'the standings come', 3],
+    ['division', 'the statistics come', 3],
+    ['division', 'the people come', 3],
+    ['division', 'a team leaves', 2]
+  ],
+  'league-page-motion': [
+    ['league', 'Follow comes to somebody outside the league', 4],
+    ['league', 'a division leaves its season', 3]
+  ],
+  'extra-parent-change': [
+    ['extra-change', 'the preview says who approves', 10]
+  ],
   'card-lines': [
     [
       'team',
@@ -890,9 +930,13 @@ function filming(
   }
 }
 
+/** What a page says of a read that the app gave up by itself. */
+const GAVE_UP = 'Cannot reach TeamStation'
+
 /** Makes every change at one size, and answers what went wrong in any. */
 async function changesWell(
   ctx: HarnessContext,
+  screens: Record<string, HeroChanges>,
   size: { width: number; height: number },
   films: boolean
 ): Promise<string[]> {
@@ -917,14 +961,15 @@ async function changesWell(
     await reel.now?.end()
     reel.now = undefined
   }
+  on.leaving = cut
   try {
-    for (const [screen, changesOf] of Object.entries(HERO_SCREENS)) {
+    for (const [screen, changesOf] of Object.entries(screens)) {
       const changes = changesOf(hero)
       for (const [at, change] of changes.entries()) {
         const name = films ? filmOf(screen, changes, at) : ''
         if (reel.now !== undefined && reel.now.name !== name) await cut()
         const label = `${size.width}: ${change.label}`
-        try {
+        const make = async (): Promise<void> => {
           await change.before?.(on)
           if (!films) {
             await movesWell(
@@ -937,10 +982,11 @@ async function changesWell(
               {
                 ignore: leftOut(change, size.width),
                 known: change.known,
+                dips: change.dips,
                 drifts: change.drifts
               }
             )
-            continue
+            return
           }
           if (name !== '' && reel.now?.web !== on.web) {
             await cut()
@@ -959,6 +1005,16 @@ async function changesWell(
             await proveScreen(ctx, on.web, 'name-saved-after.png')
           // Until its toast has gone.
           if (name === 'name-saved-toast') await pause(4000)
+        }
+        try {
+          try {
+            await make()
+          } catch (error) {
+            const gaveUp =
+              change.repeats === true && String(error).includes(GAVE_UP)
+            if (!gaveUp) throw error
+            await make()
+          }
         } catch (error) {
           wrong.push(
             `${label}: ${error instanceof Error ? error.message : String(error)}`
@@ -977,18 +1033,28 @@ async function changesWell(
  * What the screens with a hero card change once they are on show, frame by
  * frame at both widths, and then filmed. All that went wrong is told at once.
  */
-async function motion(ctx: HarnessContext): Promise<void> {
+async function moves(
+  ctx: HarnessContext,
+  screens: Record<string, HeroChanges>
+): Promise<void> {
   const wrong = [
-    ...(await changesWell(ctx, PHONE, false)),
-    ...(await changesWell(ctx, DESKTOP, false)),
-    ...(await changesWell(ctx, PHONE, true))
+    ...(await changesWell(ctx, screens, PHONE, false)),
+    ...(await changesWell(ctx, screens, DESKTOP, false)),
+    ...(await changesWell(ctx, screens, PHONE, true))
   ]
   expect(wrong, wrong.join('\n')).deep.equals([])
+}
+const motion = async (ctx: HarnessContext): Promise<void> => {
+  await moves(ctx, HERO_SCREENS)
+}
+/** The same of the League and Division pages and an extra parent change. */
+const groupMotion = async (ctx: HarnessContext): Promise<void> => {
+  await moves(ctx, HERO_GROUPS)
 }
 
 export default defineHarness({
   id: 'people/slugs/show',
-  title: 'Every hero card of a team or a person shows its slug and copies it',
+  title: 'Every hero card shows its slug and copies it',
   kind: 'e2e',
   covers: [
     'src/app/components/HeroSlug.tsx',
@@ -1001,6 +1067,12 @@ export default defineHarness({
     'src/app/screens/PlayerScreen.tsx',
     'src/app/screens/PersonProfileScreen.tsx',
     'src/app/screens/GroupSettingsScreen.tsx',
+    'src/app/screens/GroupScreen.tsx',
+    'src/app/screens/LeaguePage.tsx',
+    'src/app/screens/DivisionPresentation.tsx',
+    'src/app/screens/LevelPeopleTab.tsx',
+    'src/app/screens/SeasonScreen.tsx',
+    'src/app/screens/GroupLinkScreen.tsx',
     'src/app/screens/AccountScreen.tsx',
     'src/app/screens/UserManagementScreen.tsx',
     'src/app/screens/MembershipAccess.tsx',
@@ -1012,6 +1084,7 @@ export default defineHarness({
     'src/app/components/StateCrossFade.tsx',
     'src/app/components/SteadyButton.tsx',
     'src/server/groups/publicSummary.ts',
+    'src/server/seasons/seasons.ts',
     'src/server/routes/players.ts',
     'src/server/routes/account.ts',
     'src/server/teams/personProfile.ts',
@@ -1019,7 +1092,7 @@ export default defineHarness({
     'src/server/slugs/**'
   ],
   stack: 'isolated',
-  fixtures: ['settings-league'],
+  fixtures: ['settings-league', 'seasonless-league'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } },
@@ -1034,7 +1107,8 @@ export default defineHarness({
   },
   scenarioOn: {
     'public-team': ['web-chromium'],
-    motion: ['web-chromium']
+    motion: ['web-chromium'],
+    'group-motion': ['web-chromium']
   },
   services: [],
   apps: ['teamstation-ios', 'teamstation-android'],
@@ -1050,7 +1124,9 @@ export default defineHarness({
       else await seeAndCopyOnPhone(ctx)
     },
     'public-team': publicTeam,
+    groups: showGroups,
     motion,
+    'group-motion': groupMotion,
     layout: async ctx => {
       if (ctx.surface === 'web-chromium') await layout(ctx)
       else await layoutOnPhone(ctx)

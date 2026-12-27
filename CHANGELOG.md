@@ -405,7 +405,7 @@
 - fixed: A player's settings ask again when the server is busy or the signal drops, and offer Try again when they still cannot load
 - fixed: On iPhone and Android, a message that comes onto a page moves what is below it smoothly, instead of all at once
 - fixed: Tests: the phone's full screen sheet test waits for its fade to end, so a slow machine no longer fails it
-- added: Every team and every person has a slug, a short unique code such as `sandiego-4f8m` or `moob-7k2q9xwd`, at the bottom of the card on their page, in Team settings, Account and User management, with a button that copies it. Pasted whole into any field that searches for teams or people, it finds that one team or person
+- added: Every team, league, division, season and person has a slug, a short unique code such as `sandiego-4f8m`, `spring2027-4f8m` or `moob-7k2q9xwd`, at the bottom of the card on their page, in Team, League and Division settings, Account and User management, with a button that copies it. Pasted whole into any field that searches for groups or people, it finds that one group or person; Search finds a season only by it
 - fixed: Tests: the tab strip's label fade is sampled on a held clock, so a slow machine no longer skips it
 - fixed: Tests: the test that opens every umpire screen has a minute to finish, instead of running out of time on a busy test machine
 - fixed: Tests: where a phone never answers a read of a long list's page, the test ends with the name of the read and how long it took, instead of waiting for hours without a word, and the umpire schedule's says in its log what it is doing and, on an iPhone, reads its long page once for each check, so it ends in about half an hour instead of over an hour

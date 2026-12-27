@@ -1044,7 +1044,7 @@ describe('search engine', function () {
     it('reads the follow state, the city line and the associations', async () => {
       const { results } = await searchOnce(db, reader, ask('falcons'), deps)
       expect(
-        results.map(result => result.kind !== 'person' && result.follow)
+        results.map(result => 'follow' in result && result.follow)
       ).deep.equals(['follow', 'following'])
       const own = (await searchOnce(db, reader, ask('tigers'), deps)).results
       expect(own[0]).deep.equals({
@@ -1059,7 +1059,7 @@ describe('search engine', function () {
       const signedOut = (await searchOnce(db, null, ask('falcons'), deps))
         .results
       expect(
-        signedOut.map(result => result.kind !== 'person' && result.follow)
+        signedOut.map(result => 'follow' in result && result.follow)
       ).deep.equals([null, null])
       const filter = (await searchOnce(db, null, ask('filter'), deps)).results
       const league = filter.find(result => result.kind === 'league')
