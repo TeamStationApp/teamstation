@@ -42,7 +42,9 @@ function middleOf(
     if (box.width === 0 || node.closest('[aria-hidden="true"]') !== null)
       continue
     if (scroll) {
-      node.scrollIntoView({ block: 'center', inline: 'center' })
+      // Sideways no further than it takes: centred, a button at the right of
+      // a row would drag the page over with it.
+      node.scrollIntoView({ block: 'center', inline: 'nearest' })
       return { x: 0, y: 0 }
     }
     const [x, y] = [box.left + box.width / 2, box.top + box.height / 2]
@@ -201,6 +203,15 @@ export abstract class HeroDriver implements HeroStage {
       return at != null
     })
     await this.press(at!)
+  }
+
+  async tapUnless(label: string, text: string): Promise<void> {
+    let at: Point | null = null
+    await this.until(`pressing "${label}"`, async () => {
+      at = await this.still(label)
+      return at != null || (await this.evaluate(shows, text))
+    })
+    if (at != null) await this.press(at)
   }
 
   async near(label: string, role?: string): Promise<void> {

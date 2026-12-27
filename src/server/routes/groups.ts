@@ -806,21 +806,13 @@ export function groupRoutes(
           const scopes = await adminScopes(db, actor.userId, actor.isAdmin)
           if (!scopes.isAdmin) allowedIds = [...scopes.leagueIds]
         }
-        // Anybody may find any team here, so a whole slug is its team alone.
-        const slug =
-          kind === 'team'
-            ? await findSlug(db, req.actor ?? null, query, ['team'])
-            : undefined
+        // Anybody may find any group here, so a whole slug is its group
+        // alone; the leagues to administer are only the reader's own.
+        const slug = await findSlug(db, req.actor ?? null, query, [kind])
         const groups =
-          slug == null
+          slug == null || allowedIds?.includes(slug.id) === false
             ? await discoverGroups(db, kind, query, media.space, allowedIds)
-            : [
-                await publicGroup(
-                  db,
-                  { kind: 'team', id: slug.id },
-                  media.space
-                )
-              ]
+            : [await publicGroup(db, { kind, id: slug.id }, media.space)]
         // A public team search shows each team's divisions and staff.
         res.json(
           kind === 'team' && req.query.view === 'public'

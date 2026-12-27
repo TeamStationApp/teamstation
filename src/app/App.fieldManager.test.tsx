@@ -67,7 +67,7 @@ function signedIn(canManage = true): void {
     })
   proto.leagueBrief = async id => {
     const { group, parents } = await proto.group({ kind: 'league', id })
-    return { group, parents, canSeePeople: canManage }
+    return { group, slug: undefined, parents, canSeePeople: canManage }
   }
   proto.practiceSettings = async () => ({
     fieldIds: [],
