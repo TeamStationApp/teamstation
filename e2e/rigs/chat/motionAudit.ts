@@ -854,6 +854,37 @@ export function coveredByItsLike(
 }
 
 /**
+ * Whether what appears lies under a tile's grey, whole in that frame and of its
+ * very box: a picture is drawn there, and the grey then fades off it. A grey
+ * that is not there, or already part way, hides nothing.
+ */
+export function comesUnderItsCover(
+  flag: MotionFlag,
+  samples: MotionSamples
+): boolean {
+  return (
+    flag.kind === 'pop-in' &&
+    eachOf(flag, id => {
+      const own = boxesOf(id, samples)
+      const came = own.findIndex(box => box != null)
+      const box = own[came]
+      return (
+        box != null &&
+        flag.frames.includes(came) &&
+        tracksOf('chat-tile-backdrop', samples).some(cover => {
+          const over = boxesOf(cover, samples)[came]
+          return (
+            over != null &&
+            over[4] >= 0.99 &&
+            box.slice(0, 4).every((n, i) => Math.abs(n - over[i]) < 1)
+          )
+        })
+      )
+    })
+  )
+}
+
+/**
  * The conversation's pane in each frame. In a wide window the chat list has a
  * viewport of its own, to the left.
  */
@@ -925,6 +956,7 @@ export function ownFlags(
       fadesFromMount(flag, samples) ||
       leavesAsACopy(flag, samples) ||
       coveredByItsLike(flag, samples) ||
+      comesUnderItsCover(flag, samples) ||
       carriesItsRows(flag, samples) ||
       wentBehindTheHeader(flag, samples) ||
       fadesAsItCloses(flag, samples) ||
