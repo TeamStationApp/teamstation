@@ -913,6 +913,16 @@ function SceneFrame(props: SceneFrameProps): React.ReactElement {
   })
   const inactive = role !== 'top'
   const hidden = place === 'hidden'
+  const [faint, setFaint] = useState(hidden && Platform.OS === 'ios')
+  useEffect(() => {
+    if (!faint) return
+    const drawn = setTimeout(() => {
+      setFaint(false)
+    }, 500)
+    return () => {
+      clearTimeout(drawn)
+    }
+  }, [faint])
   const frame = (
     <Animated.View
       dataSet={{ scene: props.sceneKey, sceneRole: sceneRoleOf(role, place) }}
@@ -922,7 +932,12 @@ function SceneFrame(props: SceneFrameProps): React.ReactElement {
         styles.scene,
         { zIndex: z, pointerEvents: inactive ? 'none' : 'auto' },
         place === 'upper' && presentation === 'push' && styles.edgeShadow,
-        hidden && (Platform.OS === 'web' ? styles.gone : styles.invisible),
+        hidden &&
+          (Platform.OS === 'web'
+            ? styles.gone
+            : faint
+              ? styles.faint
+              : styles.invisible),
         moving
       ]}
     >
@@ -975,6 +990,9 @@ const styles = StyleSheet.create({
   gone: { visibility: 'hidden' } as unknown as ViewStyle,
   invisible: {
     opacity: 0
+  },
+  faint: {
+    opacity: 0.02
   },
   dim: {
     ...StyleSheet.absoluteFill,
