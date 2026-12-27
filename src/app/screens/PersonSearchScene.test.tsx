@@ -49,7 +49,8 @@ describe('a scene that finds somebody', function () {
   })
   afterEach(async () => {
     await unmount()
-    for (const each of restore) each()
+    // The last put in goes first: one test sets Reduce Motion over the other.
+    for (const each of restore.reverse()) each()
   })
   const scene = (
     visible: boolean,
