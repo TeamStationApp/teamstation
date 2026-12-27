@@ -5,7 +5,13 @@ import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo, Keyboard, Platform, StyleSheet } from 'react-native'
 
 import type { WeekdayHours } from '../../common/weeklyHours'
-import { cssColor, eachFrame, expectEased, inkOf } from '../../test/easedColors'
+import {
+  borderInkOf,
+  cssColor,
+  eachFrame,
+  expectEased,
+  inkOf
+} from '../../test/easedColors'
 import { installFrameClock } from '../../test/frameClock'
 import { changeTheme, getTheme, ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
@@ -188,17 +194,9 @@ describe('the week of schedule blocks', () => {
       unknown
     >
   }
-  /** The opacity an ancestor of `node` (or `node` itself) draws it at. */
-  function dimmed(node: Element): number {
-    return pathTo(node)
-      .filter(fiber => typeof fiber.type !== 'string')
-      .map(fiber => {
-        const style = fiber.memoizedProps?.style
-        if (style == null || typeof style === 'function') return 1
-        const flat = StyleSheet.flatten(style) as { opacity?: number }
-        return flat?.opacity ?? 1
-      })
-      .reduce((a, b) => a * b, 1)
+  /** The opacity a field's wrapper draws it at now. */
+  function dimmed(input: HTMLInputElement): number {
+    return Number(getComputedStyle(input.parentElement!).opacity)
   }
   function track(key: string): {
     start: string
@@ -511,6 +509,7 @@ describe('the week of schedule blocks', () => {
     expect(start.readOnly).equals(true)
     expect(start.getAttribute('tabindex')).equals('-1')
     expect(start.value).equals('9:00 AM')
+    await wait(260)
     expect(dimmed(start)).equals(0.5)
     expect(styleOf(start).opacity).equals(undefined)
     expect(track('mon')).deep.include({
@@ -524,7 +523,43 @@ describe('the week of schedule blocks', () => {
     expect(field('start', 'mon').readOnly).equals(false)
     expect(field('end', 'mon').value).equals('5:00 PM')
     await wait(1600)
+    expect(dimmed(start)).equals(1)
     expect(calls.at(-1)).deep.equals([MONDAY, WEDNESDAY])
+  })
+
+  it('dims a day’s fields as it turns off and brightens them as it turns on, and draws one already off dimmed', async () => {
+    const clock = installFrameClock(performance.now())
+    try {
+      await mount()
+      const off = field('start', 'thu')
+      expect(dimmed(off)).equals(0.5)
+      expect(await eachFrame(clock, 20, () => dimmed(off))).deep.equals(
+        Array(20).fill(0.5)
+      )
+      const pair = [field('start', 'mon'), field('end', 'mon')]
+      const shades = (): number[] => pair.map(dimmed)
+      for (const [from, to] of [
+        [1, 0.5],
+        [0.5, 1]
+      ]) {
+        await press(el('week-day-mon'))
+        // Not in the frame that turned it.
+        expect(shades()).deep.equals([from, from])
+        const seen = await eachFrame(clock, 20, shades)
+        for (const index of [0, 1]) {
+          const path = seen.map(both => both[index])
+          expect(
+            path.filter(shade => shade > 0.5 && shade < 1).length,
+            path.join(' ')
+          ).greaterThan(2)
+          const sorted = [...path].sort((a, b) => (a - b) * (to - from))
+          expect(path, 'never turning back').deep.equals(sorted)
+          expect(path.at(-1)).equals(to)
+        }
+      }
+    } finally {
+      clock.restore()
+    }
   })
 
   it('shows a day that is off at 12:00 AM to 12:00 AM, greyed, on a fresh mount', async () => {
@@ -557,7 +592,10 @@ describe('the week of schedule blocks', () => {
     // The full form, selected a tick after focus lands.
     expect(start.value).equals('9:00 AM')
     expect([start.selectionStart, start.selectionEnd]).deep.equals([0, 7])
-    expect(styleOf(start).borderColor).equals(getTheme().inputFocusBorderColor)
+    await wait(260)
+    expect(borderInkOf(start)).equals(
+      cssColor(getTheme().inputFocusBorderColor)
+    )
     await fill(start, '4')
     expect(start.value).equals('4')
     expect(calls).deep.equals([])
@@ -1450,6 +1488,57 @@ describe('the week of schedule blocks', () => {
     await press(el('week-day-mon'))
     expect(el('week-day-mon').getAttribute('aria-checked')).equals('false')
     unchanged()
+  })
+
+  it('eases the borders of the two fields the focus moves between, and draws no other', async () => {
+    await mount()
+    const theme = getTheme()
+    const [plain, lit] = [
+      theme.inputBorderColor,
+      theme.inputFocusBorderColor
+    ].map(cssColor)
+    const fields = KEYS.flatMap(day => [field('start', day), field('end', day)])
+    const [start, end, ...others] = fields
+    /** The props React last committed to a field. */
+    const committed = (node: Element): unknown =>
+      (node as unknown as Record<string, unknown>)[
+        Object.keys(node).find(name => name.startsWith('__reactProps'))!
+      ]
+    await focus(start)
+    await wait(260)
+    expect(fields.map(borderInkOf)).deep.equals([
+      lit,
+      ...Array(fields.length - 1).fill(plain)
+    ])
+    const [startWas, endWas, ...othersWere] = fields.map(committed)
+    const clock = installFrameClock(performance.now())
+    try {
+      await focus(end)
+      expect(document.activeElement).equals(end)
+      // Not in the frame that moved it.
+      expect([start, end].map(borderInkOf)).deep.equals([lit, plain])
+      const seen = await eachFrame(clock, 20, () => fields.map(borderInkOf))
+      expectEased(
+        seen.map(colors => colors[0]),
+        lit,
+        plain
+      )
+      expectEased(
+        seen.map(colors => colors[1]),
+        plain,
+        lit
+      )
+      for (const colors of seen)
+        expect(colors.slice(2)).deep.equals(Array(others.length).fill(plain))
+    } finally {
+      clock.restore()
+    }
+    expect(getComputedStyle(end).borderTopWidth).equals('1px')
+    expect(committed(start)).not.equals(startWas)
+    expect(committed(end)).not.equals(endWas)
+    others.forEach((node, index) => {
+      expect(committed(node), node.dataset.testid).equals(othersWere[index])
+    })
   })
 
   it('passes the track its day, label, times and step', async () => {

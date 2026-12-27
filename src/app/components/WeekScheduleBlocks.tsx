@@ -25,7 +25,12 @@ import { startFrames } from './drawnStart'
 import { revealAboveKeyboard, selectAllAfterFocus } from './GridNumberCell'
 import { useHeaderSlot } from './headerSlot'
 import { FIELD_HEIGHT_REM } from './keyboardGap'
-import { LockableInput, type LockedInk, useLockedInk } from './LockableInput'
+import {
+  LockableInput,
+  type LockedInk,
+  useBorderInk,
+  useLockedInk
+} from './LockableInput'
 import { useEasedValue } from './presenceMotion'
 import {
   SharedMotionPreference,
@@ -815,7 +820,12 @@ export const WeekTimeField = React.memo(function WeekTimeField({
   onKeyPress,
   onSubmitEditing
 }: WeekTimeFieldProps): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const border = useBorderInk(
+    theme,
+    useEasedValue(focused ? 1 : 0, startFrames())
+  )
   const hold = useWideTableHold()
   const editable = !readOnly && !off
   return (
@@ -825,6 +835,7 @@ export const WeekTimeField = React.memo(function WeekTimeField({
         ref={inputRef}
         locked={readOnly}
         ink={ink}
+        border={border}
         testID={`week-${role}-${day.key}`}
         accessibilityLabel={`${label}: ${day.name} ${role === 'start' ? 'starts' : 'ends'}`}
         value={text}
@@ -847,7 +858,7 @@ export const WeekTimeField = React.memo(function WeekTimeField({
         onChangeText={onChangeText}
         onSubmitEditing={onSubmitEditing}
         {...(Platform.OS === 'web' ? { onKeyPress } : {})}
-        style={[styles.field, focused && styles.fieldFocused]}
+        style={styles.field}
       />
     </WeekDayDim>
   )
@@ -882,15 +893,13 @@ const getStyles = cacheStyles((theme: Theme) => ({
     minHeight: theme.rem(FIELD_HEIGHT_REM),
     paddingHorizontal: theme.rem(theme.spaceXsRem),
     borderRadius: theme.rem(theme.radiusRem),
+    // One point, focused or not, so the text does not shift.
     borderWidth: 1,
-    borderColor: theme.inputBorderColor,
     backgroundColor: theme.inputBackgroundColor,
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.875),
     textAlign: 'center' as const
   },
-  /** One point, as `ScoringTextInput`'s, so the text does not shift. */
-  fieldFocused: { borderColor: theme.inputFocusBorderColor },
   message: {
     padding: theme.rem(theme.spaceXsRem),
     borderRadius: theme.rem(theme.radiusRem),

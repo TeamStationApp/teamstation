@@ -3,10 +3,14 @@ import { Platform, Pressable, Text, type TextInput, View } from 'react-native'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ButtonIcon } from './ButtonIcon'
+import { startFrames } from './drawnStart'
 import { FadeSlot } from './FadeSlot'
 import type { IconName } from './Icon'
-import { LockableInput, useLockedInk } from './LockableInput'
+import { LockableInput, useBorderInk, useLockedInk } from './LockableInput'
+import { useEasedValue } from './presenceMotion'
+import { Reveal } from './Reveal'
 import { moveScreenReader, useScreenReaderWatch } from './screenReader'
+import { Swapped } from './Swapped'
 
 export interface TextFieldProps {
   label: string
@@ -79,6 +83,11 @@ export function TextField(props: TextFieldProps): React.ReactElement {
   const styles = getStyles(theme)
   const ink = useLockedInk(props.locked === true, theme)
   const [focused, setFocused] = useState(false)
+  const border = useBorderInk(
+    theme,
+    useEasedValue(focused ? 1 : 0, startFrames()),
+    useEasedValue(error != null ? 1 : 0, startFrames())
+  )
   const input = useRef<React.ComponentRef<typeof TextInput> | null>(null)
   const { inputRef } = props
   // The caller's ref is given the input here: the animated input reads the ref
@@ -200,6 +209,7 @@ export function TextField(props: TextFieldProps): React.ReactElement {
           ref={input}
           locked={props.locked === true}
           ink={ink}
+          border={border}
           testID={props.testID}
           accessibilityLabel={label}
           value={value}
@@ -255,8 +265,7 @@ export function TextField(props: TextFieldProps): React.ReactElement {
             // Room for the Clear disc whether or not it shows, so the field
             // keeps its size as the first key lands and when it is cleared.
             props.locked !== true && styles.inputWithClear,
-            focused && styles.inputFocused,
-            error != null && styles.inputError
+            focused && styles.inputFocused
           ]}
         />
         {/* A Clear disc there when the field is first drawn stands; one that
@@ -290,7 +299,11 @@ export function TextField(props: TextFieldProps): React.ReactElement {
           </Pressable>
         </FadeSlot>
       </View>
-      {error != null && <Text style={styles.error}>{error}</Text>}
+      <Reveal shown={error != null} gapBefore={theme.rem(theme.spaceSmRem)}>
+        <Swapped swapKey={error ?? ''}>
+          <Text style={styles.error}>{error}</Text>
+        </Swapped>
+      </Reveal>
     </View>
   )
 }
@@ -349,7 +362,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     paddingHorizontal: theme.rem(theme.spaceMdRem),
     borderRadius: theme.rem(theme.radiusRem),
     borderWidth: 1,
-    borderColor: theme.inputBorderColor,
     backgroundColor: theme.inputBackgroundColor,
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(1)
@@ -359,11 +371,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     paddingRight: theme.rem(2.5)
   },
   inputFocused: {
-    borderWidth: 2,
-    borderColor: theme.inputFocusBorderColor
-  },
-  inputError: {
-    borderColor: theme.dangerColor
+    borderWidth: 2
   },
   error: {
     fontFamily: theme.regularTextFont,

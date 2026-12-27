@@ -2,13 +2,25 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 
-import { cssColor, eachFrame, expectEased, inkOf } from '../../test/easedColors'
+import {
+  borderInkOf,
+  cssColor,
+  eachFrame,
+  expectEased,
+  inkOf
+} from '../../test/easedColors'
 import { type FrameClock, installFrameClock } from '../../test/frameClock'
 import { mount, redraw, unmount } from '../../test/gameFormDom'
 import { changeTheme, useTheme } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
-import { LockableInput, type LockedInk, useLockedInk } from './LockableInput'
+import {
+  LockableInput,
+  type LockedInk,
+  useBorderInk,
+  useLockedInk
+} from './LockableInput'
+import { useEasedValue } from './presenceMotion'
 
 const OPEN = cssColor(tsBallpark.inputTextColor)
 const SHUT = cssColor(tsBallpark.secondaryTextColor)
@@ -16,13 +28,37 @@ const SHUT = cssColor(tsBallpark.secondaryTextColor)
 /** Two inputs that lock together, and the ink each draw gave them. */
 let inks: LockedInk[] = []
 function Pair({ locked }: { locked: boolean }): React.ReactElement {
-  const ink = useLockedInk(locked, useTheme())
+  const theme = useTheme()
+  const ink = useLockedInk(locked, theme)
+  const border = useBorderInk(theme, useEasedValue(0))
   inks.push(ink)
   return (
     <>
-      <LockableInput value="Start" locked={locked} ink={ink} />
-      <LockableInput value="End" locked={locked} ink={ink} />
+      <LockableInput value="Start" locked={locked} ink={ink} border={border} />
+      <LockableInput value="End" locked={locked} ink={ink} border={border} />
     </>
+  )
+}
+
+/** An input whose border is lit or wrong as it is told. */
+function Bordered({
+  lit = false,
+  wrong
+}: {
+  lit?: boolean
+  /** Left out, it has no error border at all. */
+  wrong?: boolean
+}): React.ReactElement {
+  const theme = useTheme()
+  const ink = useLockedInk(false, theme)
+  const bad = useEasedValue(wrong === true ? 1 : 0)
+  const border = useBorderInk(
+    theme,
+    useEasedValue(lit ? 1 : 0),
+    wrong == null ? undefined : bad
+  )
+  return (
+    <LockableInput value="Start" locked={false} ink={ink} border={border} />
   )
 }
 
@@ -90,5 +126,41 @@ describe('an input that locks and unlocks', function () {
     const dark = cssColor(tsDark.secondaryTextColor)
     expect(dark).not.equals(SHUT)
     expect(colors()).deep.equals([dark, dark])
+    const edge = cssColor(tsDark.inputBorderColor)
+    expect(edge).not.equals(cssColor(tsBallpark.inputBorderColor))
+    expect(inputs().map(borderInkOf)).deep.equals([edge, edge])
+  })
+
+  const [plain, focus, danger] = [
+    tsBallpark.inputBorderColor,
+    tsBallpark.inputFocusBorderColor,
+    tsBallpark.dangerColor
+  ].map(cssColor)
+
+  for (const [name, props, color] of [
+    ['plain', {}, plain],
+    ['lit', { lit: true }, focus],
+    ['neither lit nor wrong', { wrong: false }, plain],
+    ['lit and not wrong', { lit: true, wrong: false }, focus],
+    ['wrong', { wrong: true }, danger],
+    ['lit and wrong', { lit: true, wrong: true }, danger]
+  ] as const)
+    it(`first draws a border that is ${name} in its settled colour`, async function () {
+      await mount(<Bordered {...props} />)
+      expect(borderInkOf(inputs()[0])).equals(color)
+      const seen = await eachFrame(clock, 20, () => borderInkOf(inputs()[0]))
+      for (const each of seen) expect(each).equals(color)
+    })
+
+  it('turns a border back from the colour it had reached', async function () {
+    await mount(<Bordered />)
+    await redraw(<Bordered lit />)
+    const read = (): string => borderInkOf(inputs()[0])
+    const reached = (await eachFrame(clock, 4, read)).at(-1)!
+    expect(reached).not.equals(plain)
+    expect(reached).not.equals(focus)
+    await redraw(<Bordered />)
+    expect(read()).equals(reached)
+    expectEased(await eachFrame(clock, 20, read), reached, plain)
   })
 })

@@ -2,6 +2,7 @@ import React from 'react'
 import { TextInput, type TextInputProps } from 'react-native'
 import Animated, {
   interpolateColor,
+  type SharedValue,
   useAnimatedStyle
 } from 'react-native-reanimated'
 
@@ -32,12 +33,44 @@ export function useLockedInk(locked: boolean, theme: Theme): LockedInk {
   )
 }
 
+/** The border colour `useBorderInk` eases, for one input. */
+export type BorderInk = ReturnType<
+  typeof useAnimatedStyle<{ borderColor: string }>
+>
+
+/**
+ * An input's border colour, eased to the focus colour as `lit` goes from 0 to
+ * 1, and from whichever that is to the error colour as `wrong` does.
+ */
+export function useBorderInk(
+  theme: Theme,
+  lit: SharedValue<number>,
+  wrong?: SharedValue<number>
+): BorderInk {
+  const {
+    inputBorderColor: plain,
+    inputFocusBorderColor: focus,
+    dangerColor: danger
+  } = theme
+  return useAnimatedStyle(() => {
+    const own = interpolateColor(lit.value, [0, 1], [plain, focus])
+    return {
+      borderColor:
+        wrong == null
+          ? own
+          : interpolateColor(wrong.value, [0, 1], [own, danger])
+    }
+  }, [plain, focus, danger, lit, wrong])
+}
+
 export interface LockableInputProps extends TextInputProps {
   ref?: React.Ref<React.ComponentRef<typeof TextInput>>
   /** Read-only because something else sets the value: a dashed border. */
   locked: boolean
   /** Its text colour, from `useLockedInk` given the same `locked`. */
   ink: LockedInk
+  /** Its border colour, from `useBorderInk`. */
+  border: BorderInk
 }
 
 /**
@@ -47,10 +80,14 @@ export interface LockableInputProps extends TextInputProps {
 export function LockableInput({
   locked,
   ink,
+  border,
   style,
   ...input
 }: LockableInputProps): React.ReactElement {
   return (
-    <AnimatedInput {...input} style={[style, locked ? DASHED : SOLID, ink]} />
+    <AnimatedInput
+      {...input}
+      style={[style, locked ? DASHED : SOLID, ink, border]}
+    />
   )
 }

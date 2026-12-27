@@ -13,6 +13,10 @@ export function cssColor(hex: string): string {
 /** The text colour `node` is drawn in. */
 export const inkOf = (node: Element): string => getComputedStyle(node).color
 
+/** The colour `node`'s border is drawn in. */
+export const borderInkOf = (node: Element): string =>
+  cssColor(getComputedStyle(node).borderTopColor)
+
 /** Turns `frames` frames of the clock, and gives what `read` saw after each. */
 export async function eachFrame<T>(
   clock: FrameClock,

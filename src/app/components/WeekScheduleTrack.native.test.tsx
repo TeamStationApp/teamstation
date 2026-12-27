@@ -1,13 +1,15 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
-import { type AccessibilityActionEvent, View } from 'react-native'
+import { type AccessibilityActionEvent, Platform, View } from 'react-native'
 import { PointerType } from 'react-native-gesture-handler'
 import Animated from 'react-native-reanimated'
 
+import { eachFrame } from '../../test/easedColors'
+import { installFrameClock } from '../../test/frameClock'
 import { byTestId, render, rerender, unmount } from '../../test/tessTestKit'
 import { SharedMotionPreference } from './useMotionPreference'
-import { WeekDayDim } from './WeekDayDim.native'
+import { WeekDayDim } from './WeekDayDim'
 import { WEEK_COLUMNS } from './weekScheduleDays'
 import type { BlockSpan } from './weekScheduleGeometry'
 import {
@@ -603,9 +605,6 @@ describe('the week’s track on a phone', () => {
           onDragCancel={() => {}}
           onAdjust={() => {}}
         />
-        <WeekDayDim off={off}>
-          <View testID="field" />
-        </WeekDayDim>
       </SharedMotionPreference.Provider>
     )
     const block = (): CSSStyleDeclaration =>
@@ -672,22 +671,56 @@ describe('the week’s track on a phone', () => {
       })
     })
 
-    it('dims the track and the fields as the day turns off, and brightens them', async () => {
-      const shades = (): number[] => [
-        Number(getComputedStyle(byTestId('week-track-mon')!).opacity),
-        Number(getComputedStyle(byTestId('field')!.parentElement!).opacity)
-      ]
+    it('dims the track as the day turns off, and brightens it', async () => {
+      const shade = (): number =>
+        Number(getComputedStyle(byTestId('week-track-mon')!).opacity)
       await render(column('09:00'))
-      expect(shades()).deep.equals([1, 1])
+      expect(shade()).equals(1)
       await rerender(column('09:00', { off: true }))
       // Not in the frame that turned it off.
-      for (const shade of shades()) expect(shade).greaterThan(0.5)
+      expect(shade()).greaterThan(0.5)
       await frames(600)
-      expect(shades()).deep.equals([0.5, 0.5])
+      expect(shade()).equals(0.5)
       await rerender(column('09:00'))
-      for (const shade of shades()) expect(shade).lessThan(1)
+      expect(shade()).lessThan(1)
       await frames(600)
-      expect(shades()).deep.equals([1, 1])
+      expect(shade()).equals(1)
+    })
+
+    it('dims and brightens a day’s fields after the four frames its track waits', async () => {
+      const field = (off: boolean): React.ReactElement => (
+        <WeekDayDim off={off}>
+          <View testID="field" />
+        </WeekDayDim>
+      )
+      const shade = (): number =>
+        Number(getComputedStyle(byTestId('field')!.parentElement!).opacity)
+      const was = Platform.OS
+      const clock = installFrameClock(performance.now())
+      try {
+        Platform.OS = 'ios'
+        await render(field(false))
+        expect(shade()).equals(1)
+        for (const [off, from, to] of [
+          [true, 1, 0.5],
+          [false, 0.5, 1]
+        ] as const) {
+          await rerender(field(off))
+          expect(shade()).equals(from)
+          expect(await eachFrame(clock, 4, shade)).deep.equals(
+            Array(4).fill(from)
+          )
+          const seen = await eachFrame(clock, 30, shade)
+          expect(
+            seen.filter(each => each > 0.5 && each < 1).length,
+            seen.join(' ')
+          ).greaterThan(2)
+          expect(seen.at(-1)).equals(to)
+        }
+      } finally {
+        Platform.OS = was
+        clock.restore()
+      }
     })
 
     function Block({
