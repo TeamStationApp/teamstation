@@ -30,7 +30,7 @@ type Web = Parameters<typeof api>[0]
 
 /** Waits until the run-field row with this label is unchecked. */
 async function unchecked(web: Web, label: string): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (wanted: string) => {
       const row = document.querySelector(`[aria-label="${wanted}"]`)
       return row !== null && !String(row.textContent).startsWith('✓')
@@ -59,7 +59,7 @@ async function unclaimedField(ctx: HarnessContext): Promise<void> {
   await pageHolds(web, 'Choose field')
   await fillLabel(web, 'Search venues', names.harbor)
   await tapLabel(web, `${names.harbor}, ${HARBOR_ADDRESS}`)
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     () => document.querySelector('[data-testid="field-picker"]') === null,
     { timeout: 15000 }
   )

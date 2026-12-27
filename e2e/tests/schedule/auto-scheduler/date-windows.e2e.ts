@@ -19,6 +19,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { waitForCss } from '../../../core/webReads'
 import {
   api,
   fieldsRowCss,
@@ -39,6 +40,7 @@ import {
 import {
   chooseRange,
   DESKTOP,
+  readerOf,
   scrollTo,
   tapUncovered
 } from '../../../rigs/schedule/schedulerSteps'
@@ -92,7 +94,7 @@ async function rowGeometry(
   split: boolean
 }> {
   const [title, range] = label.split(': ')
-  return await web.page.evaluate(
+  return await web.web.evaluate(
     (css: string, titleText: string, rangeText: string) => {
       const named = document.querySelector<HTMLElement>(css)
       if (named == null) throw new Error(`no row ${css}`)
@@ -136,7 +138,7 @@ async function rowGeometry(
 
 /** Whether a button with this text is on the page now, outside a hidden scene. */
 async function offered(web: WebSession, text: string): Promise<boolean> {
-  return await web.page.evaluate(
+  return await web.web.evaluate(
     (wanted: string) =>
       [...document.querySelectorAll('[role="button"]')].some(
         node =>
@@ -158,7 +160,7 @@ interface Part {
 
 /** Every button the page shows whose label or text is kept by `pattern`, top down. */
 async function buttons(web: WebSession, pattern: string): Promise<Part[]> {
-  return await web.page.evaluate((source: string) => {
+  return await web.web.evaluate((source: string) => {
     const wanted = new RegExp(source)
     return [...document.querySelectorAll('[role="button"]')]
       .filter(node => node.closest('[aria-hidden="true"]') === null)
@@ -231,7 +233,7 @@ async function sameSections(
 
 /** The open calendar's weeks start on Monday; `prefix` is before a day's name. */
 async function mondayFirst(web: WebSession, prefix: string): Promise<void> {
-  const grid = await web.page.evaluate((before: string) => {
+  const grid = await web.web.evaluate((before: string) => {
     const days = [...document.querySelectorAll('[aria-label]')]
       .map(node => ({
         label: String(node.getAttribute('aria-label')),
@@ -309,13 +311,13 @@ async function addAndRemove(ctx: HarnessContext): Promise<void> {
   })
 
   await tapText(web, 'Add date window')
-  await chooseRange(web.m, web.page, `${year}-03-01`, `${year}-06-30`)
+  await chooseRange(web.m, readerOf(web), `${year}-03-01`, `${year}-06-30`)
   const label = `Default hours from ${longDay(`${year}-03-01`)}`
   const dates = `Mar 1, ${year} – Jun 30, ${year}`
   await labelled(web, `Dates of ${label}: ${dates}`)
   await labelled(web, `${label}: Monday, 12:00 AM to 12:00 AM`)
   await tapText(web, 'Add blackout dates')
-  await chooseRange(web.m, web.page, `${year}-04-10`, `${year}-04-12`)
+  await chooseRange(web.m, readerOf(web), `${year}-04-10`, `${year}-04-12`)
   await pageHolds(web, 'Apr 10 – Apr 12 · 3 days')
   await shot(ctx, web, 'venue-dates', labelCss(`Remove ${label}`), async () => {
     await eventually(async () => {
@@ -404,7 +406,7 @@ async function datesEverywhere(stage: StageWeb): Promise<void> {
  */
 async function openLeagueTimes(web: WebSession, league: string): Promise<void> {
   const row = `[role="button"][aria-label^=${JSON.stringify(league + ', ')}]:not([aria-hidden="true"] *)`
-  await web.page.waitForSelector(row, { timeout: 15000 })
+  await waitForCss(web, row, { timeout: 15000 })
   await tapUncovered(web.m, row)
 }
 
@@ -540,7 +542,7 @@ async function sameEverywhere(ctx: HarnessContext): Promise<void> {
     { windows: null }
   )
   await visit(paths.field)
-  await web.page.waitForSelector('[aria-label^="Remove Field hours"]', {
+  await waitForCss(web, '[aria-label^="Remove Field hours"]', {
     timeout: 15000
   })
   await shot(
@@ -591,7 +593,7 @@ async function dateRows(ctx: HarnessContext): Promise<void> {
     }
   })
   await web.m.takeScreenshot(ctx.artifact('range-calendar-after.png'))
-  await chooseRange(web.m, web.page, '2027-03-01', '2027-10-31')
+  await chooseRange(web.m, readerOf(web), '2027-03-01', '2027-10-31')
   await labelled(web, 'Dates: Mar 1, 2027 – Oct 31, 2027')
   await eventually(async () => {
     expect(await fieldDates()).deep.equals(['2027-03-01', '2027-10-31'])
@@ -621,7 +623,7 @@ async function dateRows(ctx: HarnessContext): Promise<void> {
   await eventually(async () => {
     expect(await pageText(web)).not.includes('Review clearing')
   })
-  await chooseRange(web.m, web.page, '2027-04-01', '2027-04-30')
+  await chooseRange(web.m, readerOf(web), '2027-04-01', '2027-04-30')
   await pageHolds(web, 'Review clearing')
   await pageHolds(web, 'Apr 1')
 
@@ -677,7 +679,7 @@ async function dateRows(ctx: HarnessContext): Promise<void> {
         await labelled(web, `${division} 2027`)
       // The season the dates are reads as the calendar's checked row, and
       // only it.
-      const chosen = await web.page.evaluate(() =>
+      const chosen = await web.web.evaluate(() =>
         [...document.querySelectorAll('[aria-modal="true"] [role="radio"]')]
           .filter(row => row.getAttribute('aria-checked') === 'true')
           .map(row => row.getAttribute('aria-label'))
@@ -698,7 +700,7 @@ async function dateRows(ctx: HarnessContext): Promise<void> {
     expect(await divisionDates()).deep.equals(['2027-06-01', '2027-08-31'])
   })
   await tapLabel(web, 'Time frame: Summer 2027')
-  await chooseRange(web.m, web.page, '2027-06-05', '2027-08-15')
+  await chooseRange(web.m, readerOf(web), '2027-06-05', '2027-08-15')
   await labelled(web, 'Time frame: Jun 5, 2027 – Aug 15, 2027')
   await eventually(async () => {
     expect(await divisionDates()).deep.equals(['2027-06-05', '2027-08-15'])
@@ -709,6 +711,9 @@ async function dateRows(ctx: HarnessContext): Promise<void> {
   await labelled(web, custom)
   // At a phone's width the row keeps its title whole and its range and
   // chevron inside it; a range too long for one line breaks after its dash.
+  // Sized here first: a browser that cannot be resized is a Mason gap, which
+  // inside the checkpoint would read as a failed check.
+  await web.resize({ width: 320, height: DESKTOP.height })
   await ctx.checkpoint('time-frame-phone-widths', {
     readBack: async () => {
       try {
@@ -779,7 +784,7 @@ async function topHolds(
   text: string,
   timeout = 15000
 ): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (wanted: string) => {
       // No `??` or `?.` in here: this runs in the page, which has no helper
       // for them.
@@ -800,7 +805,7 @@ async function topHolds(
  * over another keeps the one beneath mounted, with texts of its own.
  */
 async function toTop(web: WebSession, text: string): Promise<void> {
-  const found = await web.page.evaluate((wanted: string) => {
+  const found = await web.web.evaluate((wanted: string) => {
     let root: Element = document.body
     const scene = document.querySelector('[data-scene-role="top"]')
     if (scene !== null) root = scene
@@ -834,7 +839,7 @@ async function drawnAlike(
   line: string,
   beneath: string
 ): Promise<void> {
-  const styles = await web.page.evaluate(
+  const styles = await web.web.evaluate(
     (texts: string[]) => {
       let root: Element = document.body
       const scene = document.querySelector('[data-scene-role="top"]')
@@ -1091,14 +1096,14 @@ async function openByDefault(ctx: HarnessContext): Promise<void> {
   })
   await visit(stagePaths(ids).scheduler)
   await tapText(web, 'Build schedule')
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     () =>
       location.pathname.includes('/scheduler/previews/') ||
       document.body.innerText.includes('Work around them'),
     { timeout: 120000 }
   )
   if (
-    await web.page.evaluate(
+    await web.web.evaluate(
       () => !location.pathname.includes('/scheduler/previews/')
     )
   )

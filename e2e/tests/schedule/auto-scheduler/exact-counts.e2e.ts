@@ -1,5 +1,4 @@
 import { writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 
 import { expect } from 'chai'
 
@@ -8,6 +7,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { recordPage } from '../../../core/video'
 import {
   bodyText,
   BUILDING,
@@ -22,7 +22,6 @@ import {
   phaseTimingsText,
   PREVIEW_OPEN,
   previewRequested,
-  recordPage,
   requested,
   RESULT,
   RUNNING_LINE,
@@ -30,6 +29,7 @@ import {
   warnings,
   WORKER
 } from '../../../rigs/schedule/autoScheduler'
+import { polled } from '../../../rigs/schedule/schedulerSteps'
 
 /**
  * The Auto-Scheduler on the web builds the packed league (the `packed-league`
@@ -123,8 +123,7 @@ export default defineHarness({
       // The page's own recording of the build, where the browser can make one.
       const recording = await recordPage(
         web,
-        ctx.artifact('web-build.mp4'),
-        join(ctx.runDir, 'scratch')
+        ctx.artifact('web-build.mp4')
       ).catch((error: unknown) => {
         writeFileSync(
           ctx.artifact('web-build-recording.log'),
@@ -140,6 +139,15 @@ export default defineHarness({
       // all: one that can't be put together is noted, as one that can't
       // start is.
       try {
+        // What a read of the page costs with nothing to build, so a slow
+        // link to its browser is not taken for a page that stopped answering:
+        // the quickest of five, as one slow read would hide a page that did.
+        let idleMs = Infinity
+        for (let read = 0; read < 5; read++) {
+          const asked = Date.now()
+          await bodyText(web)
+          idleMs = Math.min(idleMs, Date.now() - asked)
+        }
         await web.m.tapOn({ text: 'Build schedule' })
         tapped = Date.now()
         // The worker solves off the page's thread, so the page still answers
@@ -150,7 +158,7 @@ export default defineHarness({
             const started = Date.now()
             const text = await bodyText(web)
             expect(text).includes(BUILDING)
-            expect(Date.now() - started).lessThan(1_000)
+            expect(Date.now() - started - idleMs).lessThan(1_000)
           }
         })
         // The box, four lines high from the start, logs like a terminal: the
@@ -163,8 +171,19 @@ export default defineHarness({
         // limit) fails here, with the last box read.
         const deadline = tapped + 180_000
         for (;;) {
-          const box = await logBox(web)
-          if (box == null) break
+          // No box is a closed modal; a read that failed is neither.
+          const { value: box, failed } = await polled(
+            async () => await logBox(web)
+          )
+          if (box === null) break
+          if (box === undefined) {
+            if (Date.now() > deadline)
+              throw new Error(
+                `The build modal could not be read after 3 minutes${failed}`
+              )
+            await new Promise(resolve => setTimeout(resolve, 200))
+            continue
+          }
           reads.push(box)
           const stopped =
             box.heading != null &&

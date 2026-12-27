@@ -8,6 +8,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { expression } from '../../../core/webReads'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   at,
@@ -31,6 +32,7 @@ import {
   pageText,
   pickTime,
   pillChosen,
+  readerOf,
   scrollTo,
   shown,
   signedIn,
@@ -43,6 +45,7 @@ import {
   tapText,
   visit,
   wheel,
+  wheelTo,
   WORLD,
   worldNames
 } from '../../../rigs/schedule/schedulerSteps'
@@ -81,15 +84,16 @@ async function buildFromScheduler(
 ): Promise<string> {
   await visit(ctx, web, `/groups/league/${league}/scheduler`)
   await tapText(web.m, 'Build schedule')
-  if (prompt != null) await shown(web.page, prompt)
+  if (prompt != null) await shown(readerOf(web), prompt)
   await tapTarget(web.m, { css: byLabel(existing) })
   return await openPreview(web)
 }
 
 /** The preview the address bar names, once it is open. */
 async function openPreview(web: WebSession): Promise<string> {
-  const path = await at(web.page, /\/scheduler\/previews\/[^/]+$/, BUILD_MS)
-  await shown(web.page, 'Publish this option')
+  const page = readerOf(web)
+  const path = await at(page, /\/scheduler\/previews\/[^/]+$/, BUILD_MS)
+  await shown(page, 'Publish this option')
   return lastSegment(path)
 }
 
@@ -105,7 +109,9 @@ async function pinnedLayout(web: WebSession): Promise<{
   recalculateBottom: number
   titleInHeader: number
 }> {
-  return (await web.page.evaluate(`(() => {
+  return await expression<Awaited<ReturnType<typeof pinnedLayout>>>(
+    web,
+    `(() => {
     const band = document.querySelector('[data-testid="previewPinnedRows"]')
     const slot = document.getElementById('headerHandoff')
     let header = slot
@@ -123,18 +129,22 @@ async function pinnedLayout(web: WebSession): Promise<{
       recalculateBottom: recalculate.getBoundingClientRect().bottom,
       titleInHeader: slot.textContent === '' ? 0 : shown
     }
-  })()`)) as Awaited<ReturnType<typeof pinnedLayout>>
+  })()`
+  )
 }
 
 /** The title of the week whose head sits at the pinned rows' bottom, if any. */
 async function stuckWeek(web: WebSession): Promise<string | null> {
-  return (await web.page.evaluate(`(() => {
+  return await expression<string | null>(
+    web,
+    `(() => {
     const bottom = document.querySelector('[data-testid="previewPinnedRows"]').getBoundingClientRect().bottom
     const head = [...document.querySelectorAll('[data-testid="preview-week-head"]')].find(
       node => Math.abs(node.getBoundingClientRect().top - bottom) <= 1)
     const title = head === undefined ? null : head.querySelector('[data-testid="preview-week-title"]')
     return title == null ? null : title.innerText
-  })()`)) as string | null
+  })()`
+  )
 }
 
 /**
@@ -216,7 +226,8 @@ export default defineHarness({
       const { ids } = world
       const sql = sqlOf(ctx)
       const admin = await signedIn(ctx, 'setupAdmin')
-      const { m, page } = admin
+      const { m } = admin
+      const page = readerOf(admin)
       const previewId = await buildFromScheduler(
         ctx,
         admin,
@@ -386,6 +397,7 @@ export default defineHarness({
       }
       // At 1280 wide the seven columns fill the pane without scrolling sideways.
       const desktop = await signedIn(ctx, 'setupAdmin', DESKTOP)
+      const desktopPage = readerOf(desktop)
       await visit(
         ctx,
         desktop,
@@ -395,8 +407,8 @@ export default defineHarness({
         'desktop-week-fits',
         {
           readBack: async () => {
-            await shown(desktop.page, 'All divisions')
-            const fits = (await desktop.page.evaluate(`(() => {
+            await shown(desktopPage, 'All divisions')
+            const fits = (await desktopPage.evaluate(`(() => {
               const week = document.querySelector('[data-testid="preview-week"]')
               const row = document.querySelector('[data-testid="preview-week-row"]')
               if (week === null || row === null) return null
@@ -428,6 +440,7 @@ export default defineHarness({
       const { ids } = world
       const sql = sqlOf(ctx)
       const admin = await signedIn(ctx, 'setupAdmin')
+      const page = readerOf(admin)
       const previewId = await buildFromScheduler(
         ctx,
         admin,
@@ -441,7 +454,7 @@ export default defineHarness({
         {
           readBack: async () => {
             await shown(
-              admin.page,
+              page,
               `${stored.options[0].games.length} games scheduled`
             )
             const { rows: games } = await sql(
@@ -482,7 +495,7 @@ export default defineHarness({
         admin,
         `/groups/league/${ids.setupLeague}/scheduler/previews/${previewId}`
       )
-      await shown(admin.page, 'Published schedule')
+      await shown(page, 'Published schedule')
       await visit(
         ctx,
         admin,
@@ -497,7 +510,7 @@ export default defineHarness({
         'division-schedule',
         {
           readBack: async () => {
-            await shown(admin.page, named.team('Visitors'))
+            await shown(page, named.team('Visitors'))
           }
         },
         admin.m
@@ -517,21 +530,17 @@ export default defineHarness({
         await notices(ctx, 'schedulePublished', 'divisionId', ids.setupDivision)
       ).equals(9)
       const outside = await signedIn(ctx, 'outsideAdmin')
+      const outsidePage = readerOf(outside)
       await visit(ctx, outside, '/notifications')
       await tapText(outside.m, 'History')
       const told = `Schedule for ${named.team('Visitors')}`
-      // History lists oldest first and draws only the rows near the window:
-      // the publication's game invitations come before its notice, so the
-      // notice is at the end, where a person scrolls to it.
-      for (let turn = 0; turn < 15; turn++) {
-        if (await holds(outside.page, told)) break
-        await wheel(outside.m, 1500)
-      }
+      // The publication's game invitations come before its notice.
+      await wheelTo(outside.m, outsidePage, told)
       await ctx.checkpoint(
         'outside-team-told',
         {
           readBack: async () => {
-            await shown(outside.page, told)
+            await shown(outsidePage, told)
           }
         },
         outside.m
@@ -546,7 +555,8 @@ export default defineHarness({
       const { ids } = world
       const sql = sqlOf(ctx)
       const admin = await signedIn(ctx, 'setupAdmin')
-      const { m, page } = admin
+      const { m } = admin
+      const page = readerOf(admin)
       const previewId = await buildFromScheduler(
         ctx,
         admin,
@@ -731,7 +741,8 @@ export default defineHarness({
       const { ids } = world
       const sql = sqlOf(ctx)
       const admin = await signedIn(ctx, 'setupAdmin')
-      const { m, page } = admin
+      const { m } = admin
+      const page = readerOf(admin)
       const field = `/venues/${ids.setupVenue}/fields/${ids.setupField}`
       await pageApiOk(m, 'PUT', field, {
         hours: [{ weekday: 6, start: '08:00', end: '18:00' }]
@@ -804,10 +815,9 @@ export default defineHarness({
         },
         m
       )
-      // maestro-d never answers a screenshot of this short, still page (no
-      // animation, request or DOM change runs on it), so the browser takes it.
+      // This short page is still: a moment for its last draw, then its picture.
       await new Promise(resolve => setTimeout(resolve, 700))
-      await page.screenshot({ path: ctx.artifact('preview-blocked.png') })
+      await m.takeScreenshot(ctx.artifact('preview-blocked.png'))
     },
 
     // Legacy E10, its API log: a search, a claim, settings, a build, an
@@ -938,7 +948,8 @@ export default defineHarness({
       const { ids } = world
       const sql = sqlOf(ctx)
       const admin = await signedIn(ctx, 'setupAdmin')
-      const { m, page } = admin
+      const { m } = admin
+      const page = readerOf(admin)
       const builtId = await buildFromScheduler(
         ctx,
         admin,

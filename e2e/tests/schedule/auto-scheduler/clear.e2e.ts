@@ -21,7 +21,7 @@ import {
 import { DESKTOP } from '../../../rigs/schedule/schedulerSteps'
 
 async function gamesAndPractices(ctx: HarnessContext): Promise<void> {
-  const world = await openPracticeWorld(ctx)
+  const world = await openPracticeWorld(ctx, { observeNetwork: true })
   const { on } = world
   const { web, ids, manifest } = world
   const divisions = [ids.division, ids.playoffs]

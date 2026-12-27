@@ -15,6 +15,7 @@ import {
   element,
   gone,
   pageApiOk,
+  readerOf,
   scrollTo,
   setDay,
   setNumber,
@@ -100,7 +101,8 @@ export default defineHarness({
       const playoffs = named.playoffs
       const scheduler = `/groups/league/${ids.gamesLeague}/scheduler`
       const admin = await signedIn(ctx, 'gamesAdmin')
-      const { m, page } = admin
+      const { m } = admin
+      const page = readerOf(admin)
       await visit(ctx, admin, scheduler)
       await shown(page, 'Step 6: Select division schedule constraints')
       await tapLabel(m, `Auto-schedule ${regular}`)

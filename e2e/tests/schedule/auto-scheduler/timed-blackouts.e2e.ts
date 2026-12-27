@@ -20,16 +20,21 @@ import {
   tapText
 } from '../../../rigs/schedule/divisionStages'
 import { openPracticeWorld } from '../../../rigs/schedule/practiceRuns'
-import { calendarOpen, calendarTo } from '../../../rigs/schedule/schedulerSteps'
+import {
+  calendarOpen,
+  calendarTo,
+  readerOf
+} from '../../../rigs/schedule/schedulerSteps'
 
 async function selectDay(web: WebSession, date: string): Promise<void> {
-  await calendarOpen(web.page)
-  const first = await web.page.evaluate(() =>
+  const page = readerOf(web)
+  await calendarOpen(page)
+  const first = await web.web.evaluate(() =>
     Array.from(document.querySelectorAll('[aria-label]'))
       .map(node => String(node.getAttribute('aria-label')))
       .find(label => /^\d{4}-\d{2}-\d{2}$/.test(label))
   )
-  await calendarTo(web.m, web.page, date, first != null && first > date)
+  await calendarTo(web.m, page, date, first != null && first > date)
   await tapLabel(web, date)
   await tapLabel(web, date)
 }

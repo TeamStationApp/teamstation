@@ -15,6 +15,7 @@ import {
   pageApi,
   pageApiOk,
   prepareAndBuild,
+  readerOf,
   shown,
   signedIn,
   sqlOf,
@@ -76,7 +77,8 @@ export default defineHarness({
       const named = worldNames(world.nonce)
       const { ids } = world
       const admin = await signedIn(ctx, 'gamesAdmin')
-      const { m, page } = admin
+      const { m } = admin
+      const page = readerOf(admin)
       const screen = `/groups/league/${ids.gamesLeague}/scheduler`
       const path = `/divisions/${ids.gamesDivision}/schedule-settings`
       const read = async (): Promise<Record<string, unknown>> =>
@@ -235,7 +237,7 @@ export default defineHarness({
         admin,
         `/groups/league/${ids.gamesLeague}/scheduler/previews/${preview.id}`
       )
-      await shown(admin.page, 'Publish this option')
+      await shown(readerOf(admin), 'Publish this option')
       const first = games[0]
       const date = gameCalendarDay(first.startAt, ZONE)
       expect(

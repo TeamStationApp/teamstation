@@ -11,6 +11,7 @@ import {
   holds,
   lastSegment,
   pageApiOk,
+  readerOf,
   shown,
   signedIn,
   sqlOf,
@@ -153,45 +154,47 @@ export default defineHarness({
         { decision: 'approve' }
       )
       const admin = await signedIn(ctx, 'baseAdmin')
-      await admin.m.grantPermissions({ permissions: ['geolocation'] })
+      const page = readerOf(admin)
+      // Grants the page its position too; a leased browser refuses the grant
+      // on its own.
       await admin.m.setLocation(NEAR)
       // The Auto-Scheduler is on the page of the league's season.
       await visit(ctx, admin, `/seasons/${world.ids.baseSeason}`)
       await admin.m.tapOn({ text: 'Auto-Scheduler', timeout: STEP_MS })
-      await at(admin.page, /\/scheduler$/)
+      await at(page, /\/scheduler$/)
       await tapUncovered(admin.m, fieldsRowCss(league))
-      await at(admin.page, /\/scheduler\/fields$/)
+      await at(page, /\/scheduler\/fields$/)
       // Another league's claimed venue is listed only for a search.
-      await shown(admin.page, 'No claimed venues yet.')
-      expect(await holds(admin.page, named.harbor)).equals(false)
-      await fill(admin.m, admin.page, 'Search venues', named.harbor)
+      await shown(page, 'No claimed venues yet.')
+      expect(await holds(page, named.harbor)).equals(false)
+      await fill(admin.m, page, 'Search venues', named.harbor)
       await ctx.checkpoint(
         'claimed-by-search',
         {
           readBack: async () => {
-            await shown(admin.page, 'CLAIMED VENUES')
-            await shown(admin.page, named.harbor)
+            await shown(page, 'CLAIMED VENUES')
+            await shown(page, named.harbor)
           }
         },
         admin.m
       )
       // The last search's cards go before the next one's come.
-      await fill(admin.m, admin.page, 'Search venues', '')
-      await gone(admin.page, named.harbor)
-      await fill(admin.m, admin.page, 'Search venues', STUB_PLACE.name)
-      await shown(admin.page, 'UNCLAIMED VENUES')
+      await fill(admin.m, page, 'Search venues', '')
+      await gone(page, named.harbor)
+      await fill(admin.m, page, 'Search venues', STUB_PLACE.name)
+      await shown(page, 'UNCLAIMED VENUES')
       await admin.m.takeScreenshot(ctx.artifact('field-manager-search.png'))
       await tapLabel(admin.m, `Open ${STUB_PLACE.name}`)
-      await at(admin.page, new RegExp(`^/venues/place/${STUB_PLACE.id}$`))
-      await shown(admin.page, 'Claim this venue')
+      await at(page, new RegExp(`^/venues/place/${STUB_PLACE.id}$`))
+      await shown(page, 'Claim this venue')
       await admin.m.tapOn({ text: 'Claim', role: 'button', timeout: STEP_MS })
-      const venueId = lastSegment(await at(admin.page, /^\/venues\/ven_/))
+      const venueId = lastSegment(await at(page, /^\/venues\/ven_/))
       await ctx.checkpoint(
         'claim-pending',
         {
           readBack: async () => {
-            await shown(admin.page, 'Claim pending')
-            await shown(admin.page, 'approved automatically on')
+            await shown(page, 'Claim pending')
+            await shown(page, 'approved automatically on')
             // A claim is History from the start: it lights no bell on its
             // own, so it is nowhere in the site administrator's Pending.
             expect(
@@ -217,8 +220,8 @@ export default defineHarness({
         'claim-approved',
         {
           readBack: async () => {
-            await shown(admin.page, leagueName)
-            expect(await holds(admin.page, 'Claim pending')).equals(false)
+            await shown(page, leagueName)
+            expect(await holds(page, 'Claim pending')).equals(false)
           }
         },
         admin.m
@@ -228,8 +231,8 @@ export default defineHarness({
         'own-and-nearby',
         {
           readBack: async () => {
-            await shown(admin.page, `${leagueName} venues`.toUpperCase())
-            expect(await holds(admin.page, 'CLAIMED VENUES')).equals(false)
+            await shown(page, `${leagueName} venues`.toUpperCase())
+            expect(await holds(page, 'CLAIMED VENUES')).equals(false)
           }
         },
         admin.m
@@ -252,19 +255,20 @@ export default defineHarness({
           timeout: STEP_MS
         })
         await shown(
-          neighbour.page,
+          readerOf(neighbour),
           'Your request to co-own this venue was sent.'
         )
       }
       await requestToCoOwn()
       const admin = await signedIn(ctx, 'fieldsAdmin')
+      const page = readerOf(admin)
       await visit(ctx, admin, `/venues/${venueId}`)
-      await shown(admin.page, 'Request to co-own ·')
+      await shown(page, 'Request to co-own ·')
       await admin.m.takeScreenshot(ctx.artifact('venue-requests.png'))
       await tapLabel(admin.m, `Decline ${named.neighbour}`)
       // The notice shows in the toast over the page while it lasts: it is
       // read as it comes, not after the checkpoint's own reads.
-      await shown(admin.page, `${named.neighbour}: declined.`)
+      await shown(page, `${named.neighbour}: declined.`)
       await ctx.checkpoint(
         'declined',
         {
@@ -279,18 +283,15 @@ export default defineHarness({
       )
       await requestToCoOwn()
       const site = await signedIn(ctx, 'siteAdmin')
+      const sitePage = readerOf(site)
       await visit(ctx, site, `/venues/${venueId}`)
       await tapLabel(site.m, `Approve ${named.neighbour}`)
-      await shown(site.page, `${named.neighbour}: approved.`)
+      await shown(sitePage, `${named.neighbour}: approved.`)
       await ctx.checkpoint(
         'approved',
         {
           readBack: async () => {
-            await element(
-              site.page,
-              byLabel(`Approve ${named.neighbour}`),
-              true
-            )
+            await element(sitePage, byLabel(`Approve ${named.neighbour}`), true)
           }
         },
         site.m
@@ -298,7 +299,7 @@ export default defineHarness({
       await visit(ctx, admin, `/venues/${venueId}`)
       await tapLabel(admin.m, `Leave ${leagueName}`)
       await tapLast(admin.m, 'Leave')
-      await element(admin.page, byLabel(`Leave ${leagueName}`), true)
+      await element(page, byLabel(`Leave ${leagueName}`), true)
       await visit(ctx, site, `/venues/${venueId}`)
       await tapLabel(site.m, `Remove ${named.neighbour}`)
       await tapLast(site.m, 'Remove')
@@ -306,8 +307,8 @@ export default defineHarness({
         'unclaimed-with-fields',
         {
           readBack: async () => {
-            await shown(site.page, 'Unclaimed')
-            await shown(site.page, 'Field 1')
+            await shown(sitePage, 'Unclaimed')
+            await shown(sitePage, 'Field 1')
           }
         },
         site.m
@@ -315,16 +316,16 @@ export default defineHarness({
       // The league claims it again, and owns it a week later with the same fields.
       await visit(ctx, admin, `/venues/${venueId}`)
       await admin.m.tapOn({ text: 'Claim', role: 'button', timeout: STEP_MS })
-      await shown(admin.page, 'Claim pending')
+      await shown(page, 'Claim pending')
       await claimsPassAWeek(ctx, venueId)
       await visit(ctx, admin, `/venues/${venueId}`)
       await ctx.checkpoint(
         'reclaimed',
         {
           readBack: async () => {
-            await shown(admin.page, leagueName)
-            await shown(admin.page, 'Field 1')
-            expect(await holds(admin.page, 'Claim pending')).equals(false)
+            await shown(page, leagueName)
+            await shown(page, 'Field 1')
+            expect(await holds(page, 'Claim pending')).equals(false)
           }
         },
         admin.m

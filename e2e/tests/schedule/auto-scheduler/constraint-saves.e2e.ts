@@ -12,6 +12,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { waitForCss } from '../../../core/webReads'
 import {
   api,
   labelCss,
@@ -23,7 +24,7 @@ import {
   storedSettings,
   tapText
 } from '../../../rigs/schedule/divisionStages'
-import { chooseRange } from '../../../rigs/schedule/schedulerSteps'
+import { chooseRange, readerOf } from '../../../rigs/schedule/schedulerSteps'
 
 /**
  * How the Auto-Scheduler's constraints are saved and used (legacy
@@ -36,7 +37,7 @@ import { chooseRange } from '../../../rigs/schedule/schedulerSteps'
 
 /** Waits for a grid cell to be open with all of its number selected. */
 async function numberSelected(web: WebSession, label: string): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (selector: string) => {
       const input = document.querySelector(selector)
       return (
@@ -79,7 +80,7 @@ async function failedSaveRetries(ctx: HarnessContext): Promise<void> {
     await numberSelected(web, weekend)
     await web.m.inputText({ text: '3' })
     await web.m.pressKey({ key: 'ENTER' })
-    await web.page.waitForSelector('[role="alert"]', { timeout: 15000 })
+    await waitForCss(web, '[role="alert"]', { timeout: 15000 })
     expect((await storedSettings(ctx, ids.division))?.maxGamesOnWeekend).equals(
       200
     )
@@ -112,7 +113,7 @@ async function venueAndFieldWindows(ctx: HarnessContext): Promise<void> {
   await visit(paths.venue)
   await pageHolds(web, 'Step 2: Date windows')
   await tapText(web, 'Add date window')
-  await chooseRange(web.m, web.page, '2027-06-01')
+  await chooseRange(web.m, readerOf(web), '2027-06-01')
   await tapText(web, 'No end date')
   await pageHolds(web, 'Hours saved.')
   let venueWindows: VenueDetail['defaultWindows']

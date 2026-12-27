@@ -56,7 +56,7 @@ async function webCells(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint('row-under-divisions', {
     expect: [{ text: literal(names.playoffs) }],
     readBack: async () => {
-      const placement = await web.page.evaluate(
+      const placement = await web.web.evaluate(
         (label: string, divisions: string[]) => {
           const row = document.querySelector(`[aria-label="${label}"]`)!
           const cards = [...document.querySelectorAll('[aria-label]')].filter(
@@ -100,10 +100,9 @@ async function webCells(ctx: HarnessContext): Promise<void> {
     }
   })
   await web.m.tapOn({ css: labelCss(AUTO_SCHEDULER), timeout: 15000 })
-  await web.page.waitForFunction(
-    () => location.pathname.endsWith('/scheduler'),
-    { timeout: 15000 }
-  )
+  await web.web.waitFor(() => location.pathname.endsWith('/scheduler'), {
+    timeout: 15000
+  })
   await pageHolds(web, SELECT_DIVISIONS)
   // Each tap selects the whole number; typing replaces it; Tab saves and
   // opens the next cell.
@@ -181,7 +180,7 @@ async function webCells(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint('grid-after-reload', {
     expect: [{ text: 'Game length, in minutes', absent: true }],
     readBack: async () => {
-      const grid = await web.page.evaluate(
+      const grid = await web.web.evaluate(
         (divisionId: string, division: string) => {
           const table = document.querySelector<HTMLElement>(
             '[data-testid="division-schedule-grid"]'
@@ -283,7 +282,7 @@ async function webCells(ctx: HarnessContext): Promise<void> {
   await labelled(web, `${regular} Size: 46/60 MP`)
   await ctx.checkpoint('longest-size-one-line', {
     readBack: async () => {
-      const size = await web.page.evaluate((division: string) => {
+      const size = await web.web.evaluate((division: string) => {
         const line = (label: string): { lines: number; width: number } => {
           const node = document.querySelector(`[aria-label="${label}"]`)!
           const range = document.createRange()

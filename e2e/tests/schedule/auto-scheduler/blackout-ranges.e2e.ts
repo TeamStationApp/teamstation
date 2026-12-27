@@ -13,7 +13,7 @@ import {
   tapLabel,
   tapText
 } from '../../../rigs/schedule/divisionStages'
-import { calendarOpen } from '../../../rigs/schedule/schedulerSteps'
+import { calendarOpen, readerOf } from '../../../rigs/schedule/schedulerSteps'
 
 /**
  * Blackouts are entered as ranges, as many as needed, for a division, a venue
@@ -29,10 +29,10 @@ type Web = Parameters<typeof api>[0]
  * to each end, and uses it. The same day twice is one day.
  */
 async function chooseRange(web: Web, from: string, to: string): Promise<void> {
-  await calendarOpen(web.page)
+  await calendarOpen(readerOf(web))
   for (const day of [from, to]) {
     for (let month = 0; month < 36; month++) {
-      const shown = await web.page.evaluate(() =>
+      const shown = await web.web.evaluate(() =>
         [...document.querySelectorAll('[aria-label^="20"]')]
           .map(node => String(node.getAttribute('aria-label')))
           .filter(label => /^\d{4}-\d{2}-\d{2}$/.test(label))
@@ -50,7 +50,7 @@ async function chooseRange(web: Web, from: string, to: string): Promise<void> {
 
 /** The ranges' rows on the screen, title and year, in order. */
 async function rangeRows(web: Web): Promise<string[]> {
-  return await web.page.evaluate(() =>
+  return await web.web.evaluate(() =>
     [...document.querySelectorAll('[data-testid="relationship-action-row"]')]
       .filter(row => row.closest('[aria-hidden="true"]') === null)
       .map(row =>
