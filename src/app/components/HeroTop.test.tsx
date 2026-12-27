@@ -133,7 +133,8 @@ describe('HeroTop', function () {
       ['Ann Smith', 'beside'],
       // A line may end after any of these.
       ['東京野球少年団連盟', 'beside'],
-      ['レッドソックスジュニア', 'beside']
+      ['レッドソックスジュニア', 'beside'],
+      ['서울특별시야구연맹', 'beside']
     ] as const) {
       await mount(top({ name }))
       expect(place(name), name).equals(where)
