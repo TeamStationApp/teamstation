@@ -78,12 +78,16 @@ describe('the native division layout', () => {
       carried = usePinned()
       return null
     }
-    const draw = async (top: boolean, layout = true): Promise<void> => {
+    const draw = async (
+      top: boolean,
+      layout = true,
+      header = HEADER
+    ): Promise<void> => {
       await act(async () => {
         root!.render(
           <ThemeProvider>
             <HeaderSlotProvider
-              headerHeight={HEADER}
+              headerHeight={header}
               onHandoff={() => undefined}
             >
               <Header />
@@ -157,7 +161,6 @@ describe('the native division layout', () => {
       document.body.append(host)
       root = createRoot(host)
       await draw(top)
-      // `sectionTop` is the header's padding plus the section's own y.
       await layOut(SECTION_TOP - HEADER, SECTION)
     }
 
@@ -194,6 +197,37 @@ describe('the native division layout', () => {
         top: `${-(HEADER + 100)}px`,
         height: `${HEADER}px`
       })
+    })
+
+    it('follows a header that grows once the section has laid out', async () => {
+      await mount()
+      // The status bar's inset arrives: the content's padding grows, and the
+      // section, where it was in the content, hears no new layout.
+      const grown = HEADER + 32
+      await draw(true, true, grown)
+      await frames()
+      await scroll(PIN_AT - SECTION)
+      expect(pane()).deep.equals({
+        top: `${-(grown + SECTION)}px`,
+        height: `${grown}px`
+      })
+      await scroll(PIN_AT + 20)
+      expect(pane()).deep.equals({
+        top: `${-grown}px`,
+        height: `${grown + SECTION}px`
+      })
+      // Under a page long enough to hold it, it stays pinned.
+      const resize = props(
+        byId('sticky-division-sections'),
+        'onContentSizeChange'
+      )[0] as (width: number, height: number) => void
+      await act(async () => {
+        resize(390, 3000)
+      })
+      await scroll(PIN_AT + 21)
+      expect(byId('sticky-division-sections').style.transform).contains(
+        'translateY(21px)'
+      )
     })
 
     it('stays joined to the header near the end of short content', async () => {
