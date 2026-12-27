@@ -1621,7 +1621,7 @@ if [ "$FAULTS" = yes ]; then
     sleep 4
   done
 fi
-(cd /var/lib/caddy/.local/share/caddy && tar -czf /root/caddy-certs.tgz $(ls -d certificates acme 2>/dev/null))
+${PACK_CERTIFICATES}
 chmod 0600 /root/caddy-certs.tgz
 step "deployed ${sha.slice(0, 7)}"
 `
@@ -2941,6 +2941,14 @@ export async function openRtmpBench(ctx, { host, faults, benchIp }) {
 export const CERTIFICATE_ARCHIVE = '/root/caddy-certs.tgz'
 
 /**
+ * Packs Caddy's certificate store. Caddy may still be writing it, a
+ * certificate just issued or a lock coming and going, and tar fails on a file
+ * that changes or goes while it is read: so up to five tries, two seconds
+ * apart.
+ */
+export const PACK_CERTIFICATES = `(cd /var/lib/caddy/.local/share/caddy && for try in 1 2 3 4 5; do tar -czf ${CERTIFICATE_ARCHIVE} $(ls -d certificates acme 2>/dev/null) && exit 0; sleep 2; done; exit 1)`
+
+/**
  * Copies the name's kept certificate archive (certStore.mjs) to the
  * machine, as base64 on mason ssh's stdin, mode 0600. None kept, or a store
  * that cannot be read, is said: Caddy then asks Let's Encrypt, as for a new
@@ -2984,7 +2992,7 @@ async function sendCertificate(ctx, host, name) {
 async function keepCertificate(ctx, host, name) {
   const store = ctx.certificates
   const packed = await host.ssh(
-    `(cd /var/lib/caddy/.local/share/caddy && tar -czf ${CERTIFICATE_ARCHIVE} $(ls -d certificates acme 2>/dev/null)) && chmod 0600 ${CERTIFICATE_ARCHIVE} && sha256sum ${CERTIFICATE_ARCHIVE} && base64 -w0 ${CERTIFICATE_ARCHIVE}`
+    `${PACK_CERTIFICATES} && chmod 0600 ${CERTIFICATE_ARCHIVE} && sha256sum ${CERTIFICATE_ARCHIVE} && base64 -w0 ${CERTIFICATE_ARCHIVE}`
   )
   const read = packed.code === 0 ? readArchive(packed.stdout) : undefined
   if (read == null || read.bytes.length === 0) {
