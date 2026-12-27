@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import { tsBallpark } from '../../../../src/app/theme/tsBallpark'
 import { tsDark } from '../../../../src/app/theme/tsDark'
+import { WEB_HOST } from '../../../../src/common/primaryUrl'
 import {
   formatDateRange,
   seasonTimeFrames
@@ -242,7 +243,8 @@ async function tvOtherServer(ctx: HarnessContext): Promise<void> {
   await ctx.fixture(WORLD)
   const page = await openPage(ctx, 'leagueAdmin')
   const token = 'a'.repeat(43)
-  const server = 'https://web.teamstation.app'
+  // The app offers the browser only for a server of its own.
+  const server = `https://${WEB_HOST}`
   try {
     await page.go(
       `/account/tv?token=${token}&server=${encodeURIComponent(server)}`

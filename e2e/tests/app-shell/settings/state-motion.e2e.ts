@@ -2,6 +2,7 @@ import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
+import { WEB_HOST } from '../../../../src/common/primaryUrl'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { expression } from '../../../core/webReads'
 import {
@@ -831,7 +832,8 @@ async function participation(
 /** TV login: another server's link, then a code approved in the page. */
 async function tvLogin(ctx: HarnessContext): Promise<void> {
   await ctx.fixture(WORLD)
-  const server = encodeURIComponent('https://web.teamstation.app')
+  // The app offers the browser only for a server of its own.
+  const server = encodeURIComponent(`https://${WEB_HOST}`)
   for (const reduced of [false, true]) {
     const page = await openPage(ctx, 'leagueAdmin', { reducedMotion: reduced })
     const { m, web } = page
