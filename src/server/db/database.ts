@@ -29,14 +29,18 @@ export interface FollowsTable {
 }
 
 /**
- * One slug for each team and each person who is not deleted (160slugs). Its
+ * One slug for each team, league, division and season, and each person who is
+ * not deleted (160slugs). Its
  * triggers write it; nothing else does.
  */
 export interface SlugsTable {
   slug: string
-  /** Exactly one of `user_id` and `team_id` is set. */
+  /** Exactly one of these five is set. */
   user_id: string | null
   team_id: string | null
+  league_id: string | null
+  division_id: string | null
+  season_id: string | null
   created_at: Generated<Date>
 }
 
