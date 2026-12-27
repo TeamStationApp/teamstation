@@ -38,6 +38,7 @@ import {
   COVER_MS,
   type Direction,
   EDGE_WIDTH,
+  FAINT_MS,
   PARALLAX,
   type Presentation,
   PUSH_MS,
@@ -913,6 +914,18 @@ function SceneFrame(props: SceneFrameProps): React.ReactElement {
   })
   const inactive = role !== 'top'
   const hidden = place === 'hidden'
+  // Made hidden on iOS, never seen yet: drawn faintly first (`styles.faint`),
+  // then hidden as any other.
+  const [faint, setFaint] = useState(hidden && Platform.OS === 'ios')
+  useEffect(() => {
+    if (!faint) return
+    const drawn = setTimeout(() => {
+      setFaint(false)
+    }, FAINT_MS)
+    return () => {
+      clearTimeout(drawn)
+    }
+  }, [faint])
   const frame = (
     <Animated.View
       dataSet={{ scene: props.sceneKey, sceneRole: sceneRoleOf(role, place) }}
@@ -922,7 +935,12 @@ function SceneFrame(props: SceneFrameProps): React.ReactElement {
         styles.scene,
         { zIndex: z, pointerEvents: inactive ? 'none' : 'auto' },
         place === 'upper' && presentation === 'push' && styles.edgeShadow,
-        hidden && (Platform.OS === 'web' ? styles.gone : styles.invisible),
+        hidden &&
+          (Platform.OS === 'web'
+            ? styles.gone
+            : faint
+              ? styles.faint
+              : styles.invisible),
         moving
       ]}
     >
@@ -975,6 +993,12 @@ const styles = StyleSheet.create({
   gone: { visibility: 'hidden' } as unknown as ViewStyle,
   invisible: {
     opacity: 0
+  },
+  // No glass is ever drawn on iOS in a screen that was made at an opacity of
+  // 0, not even glass made there once the screen is seen. Beneath the screen
+  // on top nobody sees this; iOS takes anything under 0.01 for 0.
+  faint: {
+    opacity: 0.02
   },
   dim: {
     ...StyleSheet.absoluteFill,

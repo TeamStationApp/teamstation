@@ -36,6 +36,8 @@ export const PARALLAX = 0.3
 export const EDGE_WIDTH = 16
 export const PUSH_MS = 350
 export const COVER_MS = 400
+/** How long a scene made hidden on iOS is drawn faintly, then not at all. */
+export const FAINT_MS = 500
 
 /**
  * The move from the scene on show to the next one.
