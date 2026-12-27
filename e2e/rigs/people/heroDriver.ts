@@ -1,3 +1,4 @@
+import { REQUEST_DEADLINE_MS } from '../../../src/common/api'
 import type { HeroReader, HeroStage } from './heroMotion'
 
 /**
@@ -42,7 +43,9 @@ function middleOf(
     if (box.width === 0 || node.closest('[aria-hidden="true"]') !== null)
       continue
     if (scroll) {
-      node.scrollIntoView({ block: 'center', inline: 'center' })
+      // Sideways no further than it takes: centred, a button at the right of
+      // a row would drag the page over with it.
+      node.scrollIntoView({ block: 'center', inline: 'nearest' })
       return { x: 0, y: 0 }
     }
     const [x, y] = [box.left + box.width / 2, box.top + box.height / 2]
@@ -97,8 +100,17 @@ function unasked(): void {
 }
 
 export abstract class HeroDriver implements HeroStage {
-  /** The rule each kind of request is under, and whether it will fail. */
-  private readonly held = new Map<string, { id: string; fails: boolean }>()
+  /** The rule each kind of request is under, whether it will fail, and since when. */
+  private readonly held = new Map<
+    string,
+    { id: string; fails: boolean; since: number }
+  >()
+
+  /**
+   * The last hold let go had lasted as long as the app waits for a read, so
+   * the app may have given it up and be showing the copy it had kept.
+   */
+  heldTooLong = false
 
   /** `waitMs` is how long a step waits for what it names. */
   constructor(private readonly waitMs: number) {}
@@ -142,9 +154,11 @@ export abstract class HeroDriver implements HeroStage {
     action: 'defer' | 'fail' | 'hold-then-fail'
   ): Promise<void> {
     await this.release(kind)
+    this.heldTooLong = false
     this.held.set(kind, {
       id: await this.install(kind, action),
-      fails: action === 'hold-then-fail'
+      fails: action === 'hold-then-fail',
+      since: Date.now()
     })
   }
 
@@ -172,6 +186,7 @@ export abstract class HeroDriver implements HeroStage {
     // What a held read asks again fails too, until it is released once more.
     if (rule.fails) await this.refuse(kind)
     await this.clearRule(rule.id)
+    this.heldTooLong = Date.now() - rule.since >= REQUEST_DEADLINE_MS
   }
 
   /** Lets every request go. */
@@ -201,6 +216,15 @@ export abstract class HeroDriver implements HeroStage {
       return at != null
     })
     await this.press(at!)
+  }
+
+  async tapUnless(label: string, text: string): Promise<void> {
+    let at: Point | null = null
+    await this.until(`pressing "${label}"`, async () => {
+      at = await this.still(label)
+      return at != null || (await this.evaluate(shows, text))
+    })
+    if (at != null) await this.press(at)
   }
 
   async near(label: string, role?: string): Promise<void> {

@@ -161,6 +161,7 @@ export function currentSeason<
  */
 export const asSeasonDetail = asObject({
   ...asSeasonSummary.shape,
+  slug: asOptional(asString),
   league: asObject({
     id: asString,
     name: asString,
