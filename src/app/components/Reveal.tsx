@@ -46,8 +46,8 @@ const AUTO = -1
 
 /**
  * On the phones, the room a box that stands at its children's height leaves
- * around them, for a card's elevation or a pill's shadow, which it would
- * otherwise cut.
+ * around them unless told otherwise (`room`), for a card's elevation or a
+ * pill's shadow, which it would otherwise cut.
  */
 const ROOM = 8
 
@@ -326,6 +326,11 @@ export interface RevealProps {
    */
   resizes?: boolean
   /**
+   * With `resizes`, the room it leaves around its children on the phones, for
+   * a shadow that reaches further than most.
+   */
+  room?: number
+  /**
    * On the phones, comes and goes easing in and out, on a clock slow frames
    * cannot skip (`steadyTiming`): for a tall block and what it takes the place
    * of. Easing out alone, a week's grid is past the foot of the screen in its
@@ -357,6 +362,13 @@ export interface RevealProps {
    * shrinks, rather than jumping as the shorter one is laid out.
    */
   swaps?: boolean
+  /**
+   * It gives height to another `Reveal` near it, or takes some, in one render,
+   * so that the page grows and shrinks by little. On the web each is held as
+   * it stood while the other is measured: with one grown not yet and the other
+   * shrunk already, a page at its end would be cut to that height, and jump.
+   */
+  trades?: boolean
   /** Once it has gone, after `shown` turned off. */
   onGone?: () => void
   /** Given a function that answers how much of its height it has still to lose. */
@@ -411,10 +423,12 @@ function MovingReveal({
   still = false,
   eases = false,
   resizes = false,
+  room: roomAsked = ROOM,
   gentle = false,
   waits = false,
   leavesAtOnce = false,
   swaps = false,
+  trades = false,
   gapBefore = 0,
   gapAfter = 0,
   layout,
@@ -438,7 +452,7 @@ function MovingReveal({
   // comes only after.
   const autoAtRest = Platform.OS === 'web' || !resizes
   const steady = gentle && Platform.OS !== 'web'
-  const room = autoAtRest ? 0 : ROOM
+  const room = autoAtRest ? 0 : roomAsked
   // As short as it gets: its margins take its room off the page, above and
   // below, so at this height it adds nothing, and at none it would pull what
   // is below it up.
@@ -669,14 +683,15 @@ function MovingReveal({
     [ease, least]
   )
 
-  // With `swaps`, on the web, the box is held at the height it stands at
-  // before anything in it is measured: laid out at its new card's own height
-  // even for that reading, a page now shorter would lose its place at once.
+  // With `swaps` or `trades`, on the web, the box is held at the height it
+  // stands at before anything in it is measured: laid out at its new card's own
+  // height even for that reading, a page now shorter would lose its place at
+  // once.
   const heldBox = useRef<HTMLElement | null>(null)
   useInsertionEffect(() => {
     if (
       Platform.OS !== 'web' ||
-      !swaps ||
+      !(swaps || trades) ||
       !shown ||
       !moving ||
       last.current?.shown !== true ||
