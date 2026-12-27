@@ -816,7 +816,7 @@ export const userManagement: HeroChanges = ({ people }) => {
       ignore: BAND
     },
     // The list goes on saying what failed until Retry's own read answers.
-    answered('and come', kind, 'No older activity.', async on => {
+    answered('and come', kind, 'Last active', async on => {
       await on.hold(kind)
       await on.tap('Retry')
     })
