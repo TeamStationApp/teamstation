@@ -417,10 +417,11 @@ describe('a league’s seasons', function () {
     const full: number[] = []
     for (const user of readers) full.push(await cost(user))
     expect(full).deep.equals(empty)
-    // A guest's: the division, its league and season, its place, the league.
-    expect(full[2]).equals(4)
-    // A league's is the league.
-    expect(await cost(null, `${league}?view=brief`)).equals(1)
+    // A guest's: the division, its league and season, its place, the league,
+    // and its slug.
+    expect(full[2]).equals(5)
+    // A league's is the league and its slug.
+    expect(await cost(null, `${league}?view=brief`)).equals(2)
     // The same words the whole answer has, and no more.
     for (const user of readers) {
       const brief = await answered(asked, user)
@@ -428,10 +429,12 @@ describe('a league’s seasons', function () {
       expect(whole.competingTeams).length(12)
       expect(brief, String(user)).deep.equals({
         group: whole.group,
+        slug: whole.slug,
         parents: whole.parents,
         canSeePeople: whole.canSeePeople
       })
       expect(brief.canSeePeople, String(user)).equals(user === 101)
+      expect(brief.slug, String(user)).match(/^demobrief-/)
     }
     // A division of no league names none.
     expect(
@@ -447,15 +450,15 @@ describe('a league’s seasons', function () {
     expect(brief.group.season?.name).equals('Demo Brief')
     expect(brief.parents.map(parent => parent.id)).deep.equals([f.leagueA])
     expect(brief.canSeePeople).equals(true)
-    // A league answers the same three, with no parents, and as the whole
+    // A league answers the same four, with no parents, and as the whole
     // answer has them, for a reader who may not read its people too.
     for (const user of readers) {
       const whole = await answered(league, user)
-      const { group, canSeePeople } = whole
+      const { group, slug, canSeePeople } = whole
       expect(
         await answered(`${league}?view=brief`, user),
         String(user)
-      ).deep.equals({ group, parents: [], canSeePeople })
+      ).deep.equals({ group, slug, parents: [], canSeePeople })
       expect(whole.parents).deep.equals([])
     }
     expect((await client.leagueBrief(f.leagueA)).group.id).equals(f.leagueA)

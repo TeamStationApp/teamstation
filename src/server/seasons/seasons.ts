@@ -27,6 +27,7 @@ import { servedLocality } from '../groups/publicSummary'
 import { canAdminister } from '../groups/rights'
 import { imageUrl, PROFILE_SIZE } from '../media/imageUrls'
 import type { SpaceSettings } from '../media/spacesHls'
+import { slugFor } from '../slugs/slugs'
 import { groupScopeIds, noteScopeChange } from '../socket/syncRevision'
 import { supersedeDatedRequests, supersedeSeasonRequests } from './dates'
 import { orderDivisions, reorderDivisions } from './order'
@@ -294,6 +295,7 @@ export async function seasonDetail(
     (await canAdminister(db, person, { kind: 'league', id: season.leagueId }))
   return {
     ...summary,
+    slug: await slugFor(db, { kind: 'season', id: seasonId }),
     league: {
       id: season.leagueId,
       name: leagueName,

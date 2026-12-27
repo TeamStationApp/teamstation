@@ -4,7 +4,11 @@ import { Client } from 'pg'
 
 import { asGroupDetail } from '../../common/publicGroups'
 import { asPersonAdministration } from '../../common/userManagement'
-import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
+import {
+  type GroupFixture,
+  groupFixture,
+  seasonOfLeagueA
+} from '../../test/groupFixtures'
 import {
   fixtureUserId,
   insertFixtureUsers
@@ -12,9 +16,10 @@ import {
 import { hashToken, makeToken } from '../auth/tokens'
 import { TESS_HEADER } from '../middleware/withAuth'
 import { slugFor } from '../slugs/slugs'
+import { seasonRoutes } from './seasons'
 
 /**
- * Each read behind a page with a hero card carries the slug of the one team
+ * Each read behind a page with a hero card carries the slug of the one group
  * or person the page is about, to whoever it answers, and nothing else does.
  *
  * 101 administers Demo League A and its Demo Hawks, 103 has no tie to either,
@@ -82,7 +87,9 @@ describe('the slug a page’s read carries', function () {
   }
 
   before(async () => {
-    f = await groupFixture()
+    f = await groupFixture(undefined, undefined, (app, { db, media }) => {
+      app.use('/api/v1', seasonRoutes(db, media))
+    })
     const { db } = f.h
     await insertFixtureUsers(
       db,
@@ -163,13 +170,40 @@ describe('the slug a page’s read carries', function () {
     )
   })
 
-  it('has none for a league or a division, nor for the teams they list', async () => {
-    for (const path of [`/leagues/${f.leagueA}`, `/divisions/${f.divisionA}`])
-      for (const as of [null, COACH]) {
-        const { status, text } = await read(path, as)
+  it('gives a league’s, a division’s and a season’s to everybody, and none of what they list', async () => {
+    const { db } = f.h
+    const season = await seasonOfLeagueA(f)
+    for (const [kind, id, path, first] of [
+      ['league', f.leagueA, `/leagues/${f.leagueA}`, /^demo/],
+      ['division', f.divisionA, `/divisions/${f.divisionA}`, /-/],
+      ['division', f.divisionA, `/divisions/${f.divisionA}?view=brief`, /-/],
+      ['season', season, `/seasons/${season}`, /-/]
+    ] as const) {
+      const slug = await slugFor(db, { kind, id })
+      expect(slug, path).matches(first)
+      for (const [as, headers] of [
+        [null, {}],
+        [OUTSIDER, {}],
+        [COACH, {}],
+        [COACH, tess],
+        [machine, {}]
+      ] as const) {
+        const { status, body, text } = await read(path, as, headers)
         expect(status, path).equals(200)
-        expect(text, path).not.includes('"slug"')
+        expect(body.slug, path).equals(slug)
+        expect(text.match(/"slug"/g), path).length(1)
       }
+    }
+    for (const [path, listed] of [
+      [`/seasons?league=${f.leagueA}`, season],
+      [`/divisions?view=public&league=${f.leagueA}`, f.divisionA],
+      ['/leagues?view=public', f.leagueA]
+    ]) {
+      const { status, text } = await read(path, COACH)
+      expect(status, path).equals(200)
+      expect(text, path).includes(listed)
+      expect(text, path).not.includes('"slug"')
+    }
   })
 
   it('gives a player’s to whoever may open their page, short name or whole', async () => {
@@ -287,7 +321,9 @@ describe('the slug a page’s read carries', function () {
     for (const [path, as, wanted] of [
       [`/teams/${f.teamA}`, null, 1],
       [`/teams/${f.teamA}`, COACH, 1],
-      [`/leagues/${f.leagueA}`, COACH, 0],
+      [`/leagues/${f.leagueA}`, COACH, 1],
+      [`/divisions/${f.divisionA}`, COACH, 1],
+      [`/divisions/${f.divisionA}?view=brief`, COACH, 1],
       [`/players/${mookie}`, COACH, 1],
       [`/teams/${f.teamA}/people/${mookie}`, COACH, 1],
       ['/me/account', COACH, 1],
