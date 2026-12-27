@@ -1,4 +1,4 @@
-import React, { useLayoutEffect } from 'react'
+import React, { useLayoutEffect, useSyncExternalStore } from 'react'
 import { type LayoutChangeEvent, useWindowDimensions, View } from 'react-native'
 import Animated from 'react-native-reanimated'
 
@@ -58,7 +58,7 @@ export function CardBand(props: {
         // measures against the band's padded content box, not its edge.
         style={[styles.backdrop, { top: -headerHeight, height: headerHeight }]}
       />
-      {children}
+      <ContentEase.Provider value={part.ease}>{children}</ContentEase.Provider>
     </Band>
   )
 }
@@ -228,16 +228,25 @@ export function PinnedSpacer(props: {
   part: PinnedHead['spacer']
 }): React.ReactElement {
   const { part } = props
+  const { room } = part
   const styles = getStyles(useTheme())
+  const height = useSyncExternalStore(
+    room?.subscribe ?? hearsNothing,
+    room?.height ?? noHeight,
+    room?.height ?? noHeight
+  )
   return (
     <View
       ref={useActiveRef(part.ref)}
       onLayout={useActiveRef(part.handleLayout)}
       testID="pinnedSpacer"
-      style={[styles.spacer, part.style]}
+      style={[styles.spacer, part.style, height != null && { height }]}
     />
   )
 }
+
+const hearsNothing = () => () => undefined
+const noHeight = (): number | undefined => undefined
 
 /** How much of the header's lower edge the pill band paints behind. */
 const GLASS_EDGE = 4
