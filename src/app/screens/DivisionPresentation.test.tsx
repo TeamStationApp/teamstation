@@ -1,5 +1,5 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Text } from 'react-native'
@@ -18,6 +18,7 @@ import {
   type GroupDetail
 } from '../../common/publicGroups'
 import { COALESCE_MS } from '../../common/screenScope'
+import { seasonPeriodLabel } from '../../common/seasonTimeFrames'
 import type { SponsoredRow } from '../../common/sponsors/types'
 import {
   chatAgeSheet,
@@ -25,13 +26,27 @@ import {
   pressChatAge,
   TestChatAge
 } from '../../test/chatAgeTesting'
-import { leaves, standing, standingText } from '../../test/fadingCopy'
+import {
+  copyOf,
+  leaves,
+  standing,
+  standingText,
+  wordsOf
+} from '../../test/fadingCopy'
 import { FakeScopeSocket } from '../../test/fakeScreenScope'
+import { propsAbove, propsOf } from '../../test/fiberProps'
+import { type FrameClock, installFrameClock } from '../../test/frameClock'
+import { preferMotion } from '../../test/gameFormDom'
 import { heroRow } from '../../test/heroRow'
 import { expectSpacedRows } from '../../test/listGaps'
+import { heightOf, layOutInside } from '../../test/miniLayout'
 import { movedViews, movingEverything, standStill } from '../../test/movedViews'
 import { pageOfGames } from '../../test/pageOf'
+import { layOutEach } from '../../test/revealDom'
+import { InPlaceFade } from '../components/InPlaceFade'
+import { Reveal, type RevealProps } from '../components/Reveal'
 import { SceneShownProvider } from '../components/sceneShown'
+import { StatGrid } from '../components/StatGrid'
 import { ScreenScopeProvider } from '../hooks/useScreenScope'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
@@ -233,6 +248,8 @@ describe('U34 a division’s sponsored rows', function () {
     }
   ]
 
+  /** Draws the division's schedule again, with these actions. */
+  let redraw: (scheduleActions?: React.ReactNode) => Promise<void>
   /** The division's Schedule on `when`, its reads recorded. */
   async function schedule(
     when: 'upcoming' | 'all',
@@ -271,23 +288,26 @@ describe('U34 a division’s sponsored rows', function () {
     const host = document.createElement('div')
     document.body.appendChild(host)
     root = createRoot(host)
-    await act(async () => {
-      root!.render(
-        <ThemeProvider>
-          <DivisionPresentation
-            client={divisionClient}
-            division={division}
-            publicDetail={publicDetail}
-            initialTab="schedule"
-            initialWhen={when}
-            onOpenGame={() => undefined}
-            onOpenTeam={() => undefined}
-            scheduleActions={scheduleActions}
-          />
-        </ThemeProvider>
-      )
-      await delay(30)
-    })
+    redraw = async actions => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <DivisionPresentation
+              client={divisionClient}
+              division={division}
+              publicDetail={publicDetail}
+              initialTab="schedule"
+              initialWhen={when}
+              onOpenGame={() => undefined}
+              onOpenTeam={() => undefined}
+              scheduleActions={actions}
+            />
+          </ThemeProvider>
+        )
+        await delay(30)
+      })
+    }
+    await redraw(scheduleActions)
     return asked
   }
   const order = (...texts: string[]): number[] => {
@@ -313,6 +333,33 @@ describe('U34 a division’s sponsored rows', function () {
       ],
       tsBallpark.spaceLgRem
     )
+  })
+
+  it('eases a manager’s actions out as the role is taken and in as it is given, holding the page at its end', async function () {
+    const motion = preferMotion(false)
+    const layout = layOutEach(() => 40)
+    try {
+      await schedule('all', undefined, <Text>Add a game</Text>)
+      const box = (): Array<boolean | undefined> =>
+        propsOf<RevealProps>(Reveal)
+          .filter(({ holdsPage }) => holdsPage === true)
+          .map(({ shown }) => shown)
+      expect(box()).deep.equals([true])
+      await redraw(false)
+      // Still drawn as it goes.
+      expect(document.body.textContent).includes('Add a game')
+      expect(wordsOf(document.body)).not.includes('Add a game')
+      expect(box()).deep.equals([false])
+      await act(async () => {
+        await delay(700)
+      })
+      expect(document.body.textContent).not.includes('Add a game')
+      await redraw(<Text>Add a game</Text>)
+      expect(wordsOf(document.body)).includes('Add a game')
+    } finally {
+      layout()
+      motion()
+    }
   })
 
   it('ends a member’s schedule at its last card, and keeps a manager’s actions a gap below it', async function () {
@@ -413,6 +460,192 @@ describe("a division's settings gear", function () {
     expect(kind).equals('Division')
     expect(gear()).equals(null)
     expect(parseFloat(slot.style.width)).equals(0)
+  })
+})
+
+describe("a division's card, read again", function () {
+  let restoreMotion: () => void
+  let laid: ReturnType<typeof layOutInside> | undefined
+  let clock: FrameClock | undefined
+  beforeEach(() => {
+    restoreMotion = preferMotion(false)
+    videos = 0
+  })
+  afterEach(() => {
+    clock?.restore()
+    laid?.restore()
+    clock = laid = undefined
+    restoreMotion()
+  })
+  const detail = (
+    canViewPrivate: boolean,
+    group: { name?: string; startsOn?: string } = {}
+  ): GroupDetail =>
+    asGroupDetail({
+      group: asPublicGroup({
+        id: 'sea_spring',
+        kind: 'division',
+        name: 'Demo Spring',
+        imageUrl: null,
+        locality: null,
+        startsOn: '2027-03-01',
+        endsOn: '2027-05-31',
+        ...group
+      }),
+      parents: [],
+      children: [],
+      participatingDivisions: [],
+      competingTeams: [],
+      staff: [],
+      games: [],
+      nonMemberView: false,
+      canManage: false,
+      canViewPrivate
+    })
+  let shown: GroupDetail
+  let videos = 0
+  async function draw(next: GroupDetail): Promise<void> {
+    if (root == null) {
+      const host = document.createElement('div')
+      document.body.appendChild(host)
+      root = createRoot(host)
+    }
+    shown = next
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <DivisionPresentation
+            client={client}
+            division={{ ...division, name: shown.group.name, videos }}
+            publicDetail={shown}
+            onOpenGame={() => undefined}
+            onOpenTeam={() => undefined}
+          />
+        </ThemeProvider>
+      )
+    })
+  }
+  const leaf = (words: string): HTMLElement | undefined =>
+    [...document.querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+      node => node.textContent === words
+    )
+  /** The box of the figures: there while they are on show, or going. */
+  const figures = (): RevealProps | undefined => {
+    const label = leaf('VIDEOS')
+    return label == null ? undefined : propsAbove<RevealProps>(label, Reveal)[0]
+  }
+
+  it('grows its figures in as a role gives them, and shrinks them away as it takes them', async function () {
+    laid = layOutInside(() => document.body)
+    await draw(detail(false))
+    expect(figures()).equals(undefined)
+    // The viewer's motion setting is known only once it has answered.
+    await act(async () => {
+      await delay(20)
+    })
+    clock = installFrameClock(performance.now())
+    await draw(detail(true))
+    expect(figures()).include({ shown: true, gapBefore: 14 })
+    const label = leaf('VIDEOS')!
+    let box = label
+    while (!box.style.height.endsWith('px')) box = box.parentElement!
+    /** The box's height and opacity now and on every frame until it rests. */
+    const moves = async (): Promise<{
+      heights: number[]
+      opacities: number[]
+    }> => {
+      const heights: number[] = []
+      const opacities: number[] = []
+      for (let frame = 0; frame < 20 && box.isConnected; frame++) {
+        heights.push(heightOf(box))
+        opacities.push(Number(box.style.opacity))
+        await act(async () => {
+          clock!.advance(16)
+        })
+      }
+      return { heights, opacities }
+    }
+    const partly = (opacities: number[]): number =>
+      opacities.filter(at => at > 0 && at < 1).length
+    const came = await moves()
+    expect(came.heights[0]).lessThan(1)
+    expect(came.opacities[0]).equals(0)
+    expect(came.heights).deep.equals([...came.heights].sort((a, b) => a - b))
+    expect(partly(came.opacities)).greaterThan(3)
+    expect(came.opacities.at(-1)).equals(1)
+    await draw(detail(false))
+    // Still drawn as it goes, out of reach.
+    expect(figures()?.shown).equals(false)
+    expect(label.closest('[aria-hidden="true"]')).not.equals(null)
+    const went = await moves()
+    expect(went.heights).deep.equals([...went.heights].sort((a, b) => b - a))
+    expect(partly(went.opacities)).greaterThan(3)
+    expect(figures()).equals(undefined)
+  })
+
+  it('stands with its figures at the first draw, and fades in a number that changes', async function () {
+    videos = 3
+    await draw(detail(true))
+    const label = leaf('VIDEOS')!
+    const value = (): Element => label.nextElementSibling!
+    expect(value().textContent).equals('3')
+    const old = leaf('3')!
+    expect(copyOf(old).opacity).equals(1)
+    videos = 4
+    await draw(detail(true))
+    expect(leaf('VIDEOS')).equals(label)
+    expect(copyOf(old).leaving).equals(true)
+    expect(copyOf(leaf('4')!).opacity).lessThan(1)
+    await act(async () => {
+      await delay(300)
+    })
+    expect(value().textContent).equals('4')
+  })
+
+  it('fades a new name, tile and dates in where the old ones were', async function () {
+    await draw(detail(true))
+    const dates = (startsOn: string): string =>
+      seasonPeriodLabel(startsOn, '2027-05-31')
+    const was = ['Demo Spring', 'DS', dates('2027-03-01')].map(words =>
+      leaf(words)!
+    )
+    await draw(detail(true, { name: 'Visitors Fall', startsOn: '2027-02-01' }))
+    const now = ['Visitors Fall', 'VF', dates('2027-02-01')].map(words =>
+      leaf(words)!
+    )
+    for (const old of was) expect(copyOf(old).leaving).equals(true)
+    for (const drawn of now) expect(copyOf(drawn).opacity).lessThan(1)
+    expect(propsAbove<RevealProps>(now[0], Reveal)[0].resizes).equals(true)
+    await act(async () => {
+      await delay(300)
+    })
+    for (const old of was) expect(old.isConnected).equals(false)
+    for (const drawn of now) expect(copyOf(drawn).opacity).equals(1)
+  })
+})
+
+describe('StatGrid', function () {
+  it('draws its values bare, unless they are to fade', async function () {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    for (const [fadeValues, copies] of [
+      [undefined, 0],
+      [true, 1]
+    ] as const) {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <StatGrid
+              stats={[{ label: 'Videos', value: '3' }]}
+              fadeValues={fadeValues}
+            />
+          </ThemeProvider>
+        )
+      })
+      expect(propsOf(InPlaceFade)).length(copies)
+      expect(host.textContent).equals('VIDEOS3')
+    }
   })
 })
 
