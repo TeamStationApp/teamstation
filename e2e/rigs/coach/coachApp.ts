@@ -166,8 +166,11 @@ export async function find(
  * Reads the page's test ids, which the web's accessibility tree does not
  * carry. No `??` or `?.` inside: the page has no sucrase helpers.
  */
-async function pageFindAll(web: WebSession, pattern: RegExp): Promise<Found[]> {
-  return await web.page.evaluate(
+async function pageFindAll(
+  session: WebSession,
+  pattern: RegExp
+): Promise<Found[]> {
+  return await session.web.evaluate(
     (source: string, flags: string) => {
       const match = new RegExp(source, flags)
       return Array.from(document.querySelectorAll('[data-testid]'))
@@ -290,7 +293,7 @@ export async function openCoachApp(
       nodes,
       findAll: async pattern => await pageFindAll(session, pattern),
       heroActions: async () =>
-        await session.page.evaluate(() =>
+        await session.web.evaluate(() =>
           Array.from(
             document.querySelectorAll(
               '[data-testid="game-hero-actions"] [role="button"]'
@@ -306,7 +309,11 @@ export async function openCoachApp(
         await closeRsvp(
           m,
           async () =>
-            (await session.page.$('[data-testid="event-rsvp-modal"]')) != null
+            await session.web.evaluate(
+              () =>
+                document.querySelector('[data-testid="event-rsvp-modal"]') !=
+                null
+            )
         )
       },
       openCoach: async (gameId, teamId) => {
