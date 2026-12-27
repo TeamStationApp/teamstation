@@ -26,6 +26,7 @@
         "CueSounds": "RCTCueSounds",
         "NativeChatCrypto": "ChatCryptoProvider",
         "NativeChatPreview": "ChatPreviewProvider",
+        "NativeChatVideoPoster": "ChatVideoPosterProvider",
         "TSPush": "RCTPush",
         "NativeScheduler": "SchedulerProvider"
       },
