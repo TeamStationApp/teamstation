@@ -200,6 +200,7 @@ function Line({
   role,
   below = false,
   waits,
+  paced = false,
   style
 }: {
   /** Empty for none. */
@@ -209,6 +210,8 @@ function Line({
   below?: boolean
   /** Comes once the calendar it says something of has faded. */
   waits?: boolean
+  /** On the phones, moves by the frames drawn, as what it takes over from. */
+  paced?: boolean
   style: StyleProp<TextStyle>
 }): React.ReactElement {
   const gap = useTheme().rem(1)
@@ -216,6 +219,7 @@ function Line({
     <Reveal
       resizes
       waitsForSwap={waits}
+      paced={paced && Platform.OS !== 'web'}
       shown={text !== ''}
       gapBefore={below ? gap : undefined}
       gapAfter={below ? undefined : gap}
@@ -1095,7 +1099,12 @@ export function SchedulePreviewScreen({
             >
               <View style={styles.page}>
                 <Line text={error} role="alert" style={styles.error} />
-                <Line text={notice} waits={!publishes} style={styles.notice} />
+                <Line
+                  text={notice}
+                  waits={!publishes}
+                  paced={publishes}
+                  style={styles.notice}
+                />
                 {preview.blocking != null ? (
                   <View style={warning.card} testID="preview-blocking">
                     <Text style={warning.text}>
@@ -1104,7 +1113,15 @@ export function SchedulePreviewScreen({
                   </View>
                 ) : (
                   <>
-                    <Reveal shown={offers} holdsPage gapAfter={gap} glass>
+                    {/* These and Publish go in a render that draws the whole
+                      calendar again, which holds up a phone's ease. */}
+                    <Reveal
+                      shown={offers}
+                      holdsPage
+                      paced={Platform.OS !== 'web'}
+                      gapAfter={gap}
+                      glass
+                    >
                       <PillTabs
                         accessibilityLabel="Options"
                         tabs={preview.options.map((_, index) => ({
@@ -1261,6 +1278,7 @@ export function SchedulePreviewScreen({
                             <Reveal
                               shown={open && shownOption != null}
                               holdsPage
+                              paced={Platform.OS !== 'web'}
                               gapBefore={gap}
                             >
                               <Button

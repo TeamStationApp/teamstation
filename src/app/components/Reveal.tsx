@@ -414,7 +414,8 @@ export interface RevealProps {
   holdsPage?: boolean
   /**
    * One of many a heavy render moves at once, as a table's rows: on the web,
-   * its ease waits for the page to draw it (`withPacedTiming`).
+   * its ease waits for the page to draw it (`withPacedTiming`), and on the
+   * phones it comes and goes paced by the frames drawn, starting at once.
    */
   paced?: boolean
   /**
@@ -610,6 +611,13 @@ function MovingReveal({
   }, [])
   const tell = useContext(ContentEase)
   const held = waits && Platform.OS !== 'web'
+  // On the phones, plays no more than a frame's time in each frame drawn, for
+  // one that comes in a render which holds up the thread that draws it.
+  const framed = (waits || paced) && Platform.OS !== 'web'
+  const pace = useCallback(
+    (given: number): number => (framed ? byFrames(given, ONE_FRAME) : given),
+    [framed]
+  )
   const start = useDrawnStart()
   // Whether a move of its own still waits to start.
   const waiting = useRef(false)
@@ -690,15 +698,17 @@ function MovingReveal({
         const sized = gently
           ? steadyTiming(end, GENTLE, done)
           : timed(end, size, done)
-        const easing = held ? byFrames(sized, ONE_FRAME) : sized
+        const easing = pace(sized)
         height.value =
           wait > 0 ? withDelay(wait, easing, ReduceMotion.Never) : easing
         if (!shows) return
-        const show = held
-          ? byFrames(withTiming(1, SIZE), ONE_FRAME)
-          : steady
-            ? steadyTiming(1, SHOW)
-            : timing(1, SHOW)
+        const show = pace(
+          held
+            ? withTiming(1, SIZE)
+            : steady
+              ? steadyTiming(1, SHOW)
+              : timing(1, SHOW)
+        )
         opacity.value =
           waitsForSwap && wait > 0
             ? withDelay(wait, show, ReduceMotion.Never)
@@ -713,6 +723,7 @@ function MovingReveal({
       autoAtRest,
       held,
       move,
+      pace,
       paced,
       resizes,
       steady,
@@ -978,11 +989,16 @@ function MovingReveal({
     const sized = steady
       ? steadyTiming(least, GENTLE, done)
       : timing(least, SIZE, done)
-    height.value = held ? byFrames(sized, ONE_FRAME) : sized
+    height.value = pace(sized)
     // Gently, it fades for as long as it shrinks: gone sooner, it would leave
     // its place empty until what is below came up.
-    if (held) opacity.value = byFrames(withTiming(0, SIZE), ONE_FRAME)
-    else opacity.value = steady ? steadyTiming(0, GENTLE) : timing(0, HIDE)
+    opacity.value = pace(
+      held
+        ? withTiming(0, SIZE)
+        : steady
+          ? steadyTiming(0, GENTLE)
+          : timing(0, HIDE)
+    )
   })
 
   // Its children's height as they are laid out: on the web as each frame lays

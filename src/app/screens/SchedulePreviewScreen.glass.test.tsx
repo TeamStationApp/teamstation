@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React from 'react'
+import { Platform } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type { ScheduleOption } from '../../common/autoScheduler/types'
@@ -83,13 +84,17 @@ const previewOf = (options: ScheduleOption[]): SchedulePreview => ({
   ]
 })
 
-async function show(options: ScheduleOption[]): Promise<void> {
+async function show(
+  options: ScheduleOption[],
+  answers: Partial<TeamStationClient> = {}
+): Promise<void> {
   const preview = previewOf(options)
   await mount(
     <SchedulePreviewScreen
       client={
         {
-          schedulePreview: async () => preview
+          schedulePreview: async () => preview,
+          ...answers
         } as unknown as TeamStationClient
       }
       leagueId="lea_a"
@@ -210,4 +215,56 @@ describe('the pinned rows of a schedule preview', () => {
     await settle(500)
     expect(band()?.waits).equals(true)
   })
+})
+
+describe('what comes and goes as a schedule preview is published', () => {
+  const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+  afterEach(async () => {
+    await unmount()
+    Object.defineProperty(Platform, 'OS', os)
+  })
+
+  for (const platform of ['ios', 'android', 'web'] as const)
+    it(`${platform === 'web' ? 'keeps to the page’s own time' : 'keeps time by the frames drawn, all of it alike,'} on ${platform}`, async () => {
+      Object.defineProperty(Platform, 'OS', { ...os, value: platform })
+      const options = [option(), option(['Demo Hawks plays Saturdays'])]
+      await show(options, {
+        publishSchedulePreview: async () => ({
+          preview: {
+            ...previewOf(options),
+            status: 'published',
+            publishedOption: 0,
+            publishedAt: '2026-10-22T13:00:00.000Z',
+            published: [{ gameKey: 'g1', gameId: 'gam_1', state: 'scheduled' }]
+          },
+          scheduled: 1,
+          awaiting: 0,
+          removed: 0
+        })
+      })
+      /** What the view that shows or hides `node` was given. */
+      const around = (node: Element | null | undefined): RevealProps => {
+        expect(node).not.equals(undefined)
+        expect(node).not.equals(null)
+        return propsAbove<RevealProps>(node!, Reveal).find(
+          ({ shown }) => shown != null
+        )!
+      }
+      const strip = around(firstStanding('[aria-label="Options"]'))
+      const publish = around(
+        standing('[role="button"]').find(
+          node => node.textContent === 'Publish this option'
+        )
+      )
+      await tapText('Publish this option')
+      await settle(50)
+      const notice = around(
+        standing('[dir="auto"]').find(
+          node => node.textContent?.startsWith('1 game scheduled') === true
+        )
+      )
+      expect([strip.holdsPage, publish.holdsPage]).deep.equals([true, true])
+      for (const { paced } of [strip, publish, notice])
+        expect(paced).equals(platform !== 'web')
+    })
 })

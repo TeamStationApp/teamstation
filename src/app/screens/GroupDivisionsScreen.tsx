@@ -493,6 +493,8 @@ function GroupGrid({
                 // With Reduce Motion on, the whole grid fades instead.
                 appear={fresh && !reduced}
                 fadesOut={false}
+                // A phone draws them all on the thread that eases them.
+                paced={Platform.OS !== 'web'}
                 testID={item.span > 0 ? `group-name-${key}` : undefined}
                 onGone={() => {
                   names.gone(key)
@@ -755,6 +757,8 @@ function LeagueColumn({
           shown={shown}
           appear={fresh && !reduced}
           fadesOut={false}
+          // As the names beside them.
+          paced={Platform.OS !== 'web'}
           layout={shown && !reduced ? reordered : undefined}
           onGone={() => {
             gone(key)

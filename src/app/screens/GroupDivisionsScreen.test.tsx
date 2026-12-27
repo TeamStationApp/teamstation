@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
-import { Pressable, Text } from 'react-native'
+import { Platform, Pressable, Text } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type {
@@ -638,4 +638,22 @@ describe('grouping divisions for scheduling', () => {
         side
       ).equals('2px')
   })
+})
+
+describe('the rows of the grid of a run’s divisions', () => {
+  const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+  afterEach(async () => {
+    await unmount()
+    Object.defineProperty(Platform, 'OS', os)
+  })
+
+  for (const platform of ['ios', 'android', 'web'] as const)
+    it(`${platform === 'web' ? 'keep to the page’s own time' : 'keep time by the frames drawn, names and divisions alike,'} on ${platform}`, async () => {
+      Object.defineProperty(Platform, 'OS', { ...os, value: platform })
+      await show(server([group('G', ['W1', 'E1'])]).client)
+      const paced = platform !== 'web'
+      expect(nameOf('G')?.paced).equals(paced)
+      for (const id of ['W1', 'W2', 'E1'])
+        expect(rowOf(id).paced, id).equals(paced)
+    })
 })

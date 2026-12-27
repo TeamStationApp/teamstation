@@ -1,9 +1,11 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
-import { ScrollView } from 'react-native'
+import { Platform, ScrollView } from 'react-native'
+import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import type { SetupDivision } from '../../common/divisionScheduling'
+import { propsAbove } from '../../test/fiberProps'
 import {
   fill,
   find,
@@ -18,6 +20,7 @@ import { changeTextSize, rowHeights } from '../../test/textSize'
 import { hasLabel, tapLabel } from '../../test/venueDom'
 import { fakeWindowSize } from '../../test/windowSize'
 import { ControlsBusy } from '../components/RemoveText'
+import { Reveal, type RevealProps } from '../components/Reveal'
 import {
   DivisionScheduleGrid,
   type DivisionScheduleGridHandle,
@@ -370,6 +373,39 @@ describe('the division schedule grid', () => {
       stop()
     }
   })
+
+  for (const platform of ['ios', 'android', 'web'] as const)
+    it(`${platform === 'web' ? 'keeps its rows to the page’s own time' : 'has both halves of a row keep time by the frames drawn'} on ${platform}`, async () => {
+      const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+      Object.defineProperty(Platform, 'OS', { ...os, value: platform })
+      try {
+        await mount(
+          <GestureHandlerRootView>
+            <DivisionScheduleGrid
+              divisions={[DIVISION]}
+              onEdit={() => undefined}
+              onSaveNumber={async () => null}
+              onOpenDivision={() => undefined}
+              onOpenDivisionPage={() => undefined}
+              onChooseDays={() => undefined}
+            />
+          </GestureHandlerRootView>
+        )
+        for (const half of [
+          '[aria-label="Open Demo Regular"]',
+          '[data-testid="grid-constraints-sea_a"]'
+        ]) {
+          const [row] = propsAbove<RevealProps>(
+            document.querySelector(half)!,
+            Reveal
+          )
+          expect(row.paced, half).equals(platform !== 'web')
+        }
+      } finally {
+        await unmount()
+        Object.defineProperty(Platform, 'OS', os)
+      }
+    })
 
   it('lets a tap on another cell through while one has the keyboard', async () => {
     await mount(

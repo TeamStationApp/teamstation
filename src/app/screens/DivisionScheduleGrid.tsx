@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useImperativeHandle } from 'react'
-import { Pressable, Text, type TextInput, View } from 'react-native'
+import { Platform, Pressable, Text, type TextInput, View } from 'react-native'
 import Animated, {
   ReduceMotion,
   useAnimatedStyle,
@@ -283,6 +283,8 @@ export function DivisionScheduleGrid({
         key={key}
         shown={shown}
         appear={fresh}
+        // A phone draws them all on the thread that eases them.
+        paced={Platform.OS !== 'web'}
         onGone={() => {
           onGone?.(key)
         }}

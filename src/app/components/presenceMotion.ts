@@ -161,9 +161,9 @@ const PACE_MS = 24
  * page up, such as a whole table's. On the web the ease shares its thread with
  * that render, so by the first frame drawn after it a short ease timed by the
  * clock is over, and is seen as a jump. This one plays no more than a short
- * step in each frame, taking longer on a page that is slow to draw. The phones
- * ease on a thread of their own, by the clock. `firstSteps` are the most its
- * first frames may play, where they may play less.
+ * step in each frame, taking longer on a page that is slow to draw. On the
+ * phones it is timed by the clock, and `Reveal` paces it (`byFrames`).
+ * `firstSteps` are the most its first frames may play, on the web.
  */
 export function withPacedTiming(
   to: number,

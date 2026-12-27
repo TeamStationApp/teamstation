@@ -1568,6 +1568,62 @@ describe('Reveal, on the phones', () => {
     expect(gone).equals(1)
   })
 
+  it('paced, shows no more than a frame’s share of the way after a frame that was held up, taking longer instead, two given together keeping together', async () => {
+    await prefer(false)
+    restore = onPhone()
+    holdTime()
+    const view = (shown: boolean): React.ReactElement => (
+      <>
+        {['r', 'half', 'clock'].map(id => (
+          <Reveal key={id} testID={id} shown={shown} paced={id !== 'clock'}>
+            <Text>{id}</Text>
+          </Reveal>
+        ))}
+      </>
+    )
+    /** How much of it is drawn, out of 1, and how solid. */
+    const look = (id: string): [number, number] => {
+      const height = outer(id)?.style.height
+      if (height == null) return [0, 0]
+      return [height === 'auto' ? 1 : parseFloat(height) / 100, opacityOf(id)]
+    }
+    /**
+     * How far each frame takes its height and its opacity, with nothing drawn
+     * for longer than the whole ease once the first has begun it.
+     */
+    const steps = async (shown: boolean): Promise<Array<[number, number]>> => {
+      const seen: Array<[number, number]> = []
+      let last = look('r')
+      for (let n = 0; n < 40; n++) {
+        await pass(16)
+        if (n === 0) frames!.stall(400)
+        const now = look('r')
+        expect(look('half'), `frame ${n}`).deep.equals(now)
+        // One not paced is there by the first frame after that.
+        if (n === 1)
+          expect(look('clock')[0]).within(shown ? 1 : 0, shown ? 1 : 0.01)
+        const way = shown ? 1 : -1
+        seen.push([(now[0] - last[0]) * way, (now[1] - last[1]) * way])
+        last = now
+      }
+      return seen
+    }
+    await render(view(false))
+    await render(view(true))
+    for (const id of ['r', 'half', 'clock']) await layOut(100, id)
+    for (const shown of [true, false]) {
+      if (!shown) await render(view(false))
+      const seen = await steps(shown)
+      for (const each of [0, 1]) {
+        const moved = seen.map(step => step[each])
+        expect(Math.max(...moved)).lessThan(0.3)
+        expect(Math.min(...moved)).greaterThanOrEqual(0)
+        expect(moved.filter(step => step > 0).length).greaterThan(5)
+      }
+      expect(look('r')).deep.equals(shown ? [1, 1] : [0, 0])
+    }
+  })
+
   it('at rest, takes each height something in it eases to as it is, beginning no ease of its own', async () => {
     await prefer(false)
     const heights: Record<string, number> = { r: 40 }
