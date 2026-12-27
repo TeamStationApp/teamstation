@@ -342,14 +342,25 @@ export function scoringBand(colour: string): ViewStyle {
   }
 }
 
+export interface FieldSurface {
+  ref: RefObject<HostInstance | null>
+  root: ViewStyle
+  place: ViewStyle
+  fill: ViewStyle
+  safe: ViewStyle
+}
+
 /**
  * Cover only this route; restore the rest of the app's viewport policy on
- * exit. In the scoring mode `ref` goes on the view that has the `root` style.
+ * exit. `root` is the surface's whole style; `place` is where it stands and
+ * `fill` how it is drawn there, for a scorer whose views fill one place and
+ * fade over each other. In the scoring mode `ref` goes on the view that has
+ * `root` or `place`.
  */
 export function useFieldSurface(
   mode: 'field' | 'scoring' | 'contained' = 'field',
   active = true
-): { ref: RefObject<HostInstance | null>; root: ViewStyle; safe: ViewStyle } {
+): FieldSurface {
   const ref = useRef<HostInstance>(null)
   const owns = useRef(active)
   const follower = useRef<ReturnType<typeof followScroll>>(null)
@@ -403,36 +414,39 @@ export function useFieldSurface(
       following.stop()
     }
   }, [mode])
-  // The loading view and the scorer are two elements. One may take the other's
-  // place while it is carried.
+  // The scorer's element may be another one now, which takes the place of the
+  // one that is carried.
   useLayoutEffect(() => {
     follower.current?.rehome()
   })
   const height =
     mode === 'scoring' ? 'var(--scoring-viewport-height, 100svh)' : '100dvh'
+  const place = {
+    // Safari derives its native toolbar tint differently for a viewport-fixed
+    // overlay. The scoring app shell ends where this root does.
+    position: mode === 'field' ? 'fixed' : 'absolute',
+    ...(mode === 'scoring'
+      ? { top: `var(${OFFSET}, 0px)`, left: 0, right: 0 }
+      : { inset: 0 }),
+    width: '100%',
+    height: mode === 'contained' ? '100%' : height
+  }
+  const drawn = {
+    ...(mode === 'scoring' && {
+      backgroundColor: fieldPalette.grass,
+      ...scoringBand(fieldPalette.grass),
+      // The menus are fixed: this lays them out from the scorer's box,
+      // wherever the scroll has put it.
+      contain: 'paint'
+    }),
+    overflow: 'hidden',
+    touchAction: 'none'
+  }
   return {
     ref,
-    root: {
-      // Safari derives its native toolbar tint differently for a viewport-fixed
-      // overlay. The scoring app shell ends where this root does.
-      position: mode === 'field' ? 'fixed' : 'absolute',
-      ...(mode === 'scoring'
-        ? {
-            backgroundColor: fieldPalette.grass,
-            ...scoringBand(fieldPalette.grass),
-            top: `var(${OFFSET}, 0px)`,
-            left: 0,
-            right: 0,
-            // The menus are fixed: this lays them out from the scorer's box,
-            // wherever the scroll has put it.
-            contain: 'paint'
-          }
-        : { inset: 0 }),
-      width: '100%',
-      height: mode === 'contained' ? '100%' : height,
-      overflow: 'hidden',
-      touchAction: 'none'
-    } as unknown as ViewStyle,
+    root: { ...place, ...drawn } as unknown as ViewStyle,
+    place: place as unknown as ViewStyle,
+    fill: { position: 'absolute', inset: 0, ...drawn } as unknown as ViewStyle,
     safe: {
       paddingTop: `max(8px, ${inset('top')})`,
       // The gap sits beyond the home indicator's inset, as on a phone
