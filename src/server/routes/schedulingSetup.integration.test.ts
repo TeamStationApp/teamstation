@@ -258,6 +258,31 @@ describe('scheduling setup routes', function () {
     const own = { practiceMinutes: 120, sameSlot: false, shareTeams: 3 }
     const tuesday = [{ weekday: 2, on: true, start: '16:30', end: '19:00' }]
     await activeTeam('tem_prefers', f.divisionA)
+    // One under the division, and the placeholder of a game scored against
+    // TBD, which is under it for the division's roles alone.
+    await f.h.db
+      .insertInto('teams')
+      .values([
+        { id: 'tem_under', name: 'Demo Under', league_id: f.leagueA },
+        {
+          id: 'tem_tbd',
+          name: 'TBD',
+          kind: 'external',
+          created_from: 'openSide',
+          custodian_type: 'division',
+          custodian_id: f.divisionA
+        }
+      ])
+      .execute()
+    await f.h.db
+      .insertInto('division_team_parents')
+      .values(
+        ['tem_under', 'tem_tbd'].map(id => ({
+          division_id: f.divisionA,
+          team_id: id
+        }))
+      )
+      .execute()
     const saved = await json<PracticeSettings>(
       await f.h.request(
         'PUT',
@@ -265,13 +290,21 @@ describe('scheduling setup routes', function () {
         {
           fieldIds: [],
           blocks: [{ ...sent, ...own }],
-          teamPreferences: { tem_prefers: tuesday, tem_elsewhere: tuesday }
+          teamPreferences: {
+            tem_prefers: tuesday,
+            tem_under: tuesday,
+            tem_tbd: tuesday,
+            tem_elsewhere: tuesday
+          }
         },
         101
       )
     )
     // Only the division's own teams have preferred times.
-    expect(saved.teamPreferences).deep.equals({ tem_prefers: tuesday })
+    expect(saved.teamPreferences).deep.equals({
+      tem_prefers: tuesday,
+      tem_under: tuesday
+    })
     const older = await json<PracticeSettings>(
       await f.h.request(
         'PUT',

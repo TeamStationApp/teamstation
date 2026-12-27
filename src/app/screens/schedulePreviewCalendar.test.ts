@@ -196,6 +196,31 @@ describe('the schedule preview calendar', () => {
     ])
   })
 
+  it('offers no TBD placeholder, and any other placeholder a game that stays has', () => {
+    const preview = {
+      ...PREVIEW,
+      teams: [
+        ...PREVIEW.teams,
+        { id: 'tem_open_one', name: 'TBD', tbd: true },
+        { id: 'tem_open_two', name: 'TBD', tbd: true },
+        // Renamed since, and one a person named so.
+        { id: 'tem_renamed', name: 'Demo Terns' },
+        { id: 'tem_made', name: 'TBD' }
+      ]
+    }
+    const { teams } = filterChoices(preview, [], null)
+    expect(teams.map(({ id }) => id)).deep.equals([
+      ...filterChoices(PREVIEW, [], null).teams.map(({ id }) => id),
+      'tem_renamed',
+      'tem_made'
+    ])
+    // One chosen in an answer from before goes back to every team.
+    expect(
+      normalizeFilter({ ...ALL_GAMES, teamId: 'tem_open_one' }, preview, [])
+        .filter
+    ).deep.equals(ALL_GAMES)
+  })
+
   it('names the league of a team whose name another of the run’s leagues has too, whichever division is chosen', () => {
     const [spring, summer] = PREVIEW.divisions
     const crossed = {

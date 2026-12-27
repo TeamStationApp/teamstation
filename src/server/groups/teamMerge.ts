@@ -3,14 +3,18 @@ import type { Kysely } from 'kysely'
 import { conflict, notFound } from '../../common/errors'
 import { makeId } from '../../common/ids'
 import type { Database } from '../db/database'
+import { requestedSides } from '../schedule/supersedeGameRequests'
 
-/** Identity merging cannot silently choose a different management lineage. */
+/**
+ * Identity merging cannot silently choose a different management lineage.
+ * Answers the sides of the game requests it closed (`requestedSides`).
+ */
 export async function mergeParents(
   db: Kysely<Database>,
   fromId: string,
   intoId: string,
   apply = false
-): Promise<void> {
+): Promise<Array<string | null>> {
   const teams = await db
     .selectFrom('teams')
     .select(['id', 'kind', 'league_id', 'merged_into'])
@@ -48,17 +52,19 @@ export async function mergeParents(
     throw conflict(
       'Resolve conflicting management parents before merging these teams'
     )
+  // A placeholder's parent goes with it: only a full team's move to the
+  // destination, and count there.
   const edges = await db
     .selectFrom('division_team_parents')
     .select(['division_id', 'team_id'])
-    .where('team_id', 'in', [fromId, intoId])
+    .where('team_id', 'in', from.kind === 'full' ? [fromId, intoId] : [intoId])
     .execute()
   const divisions = [...new Set(edges.map(row => row.division_id))]
   if (divisions.length > 1 && into.league_id == null)
     throw conflict(
       'Multiple parent divisions require one common non-null league'
     )
-  if (!apply) return
+  if (!apply) return []
   await db
     .deleteFrom('division_team_parents')
     .where('team_id', '=', fromId)
@@ -119,7 +125,7 @@ export async function mergeParents(
     .where('custodian_type', '=', 'team')
     .where('custodian_id', '=', fromId)
     .execute()
-  await db
+  const closed = await db
     .updateTable('group_requests')
     .set({ status: 'superseded', resolved_at: new Date() })
     .where('status', '=', 'pending')
@@ -132,5 +138,7 @@ export async function mergeParents(
         .where('scope_type', '=', 'team')
         .where('scope_id', '=', fromId)
     )
+    .returning(['kind', 'terms'])
     .execute()
+  return requestedSides(closed)
 }
