@@ -14,6 +14,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 
+import { standsAtOnce } from './InPlaceFade'
 import {
   easeOutCubic,
   ENTER_MS,
@@ -62,7 +63,11 @@ export function StateCrossFade({
 }: {
   /** What it shows, as one key: a change of it cross-fades. */
   id: string
-  /** Its layers fill it, for a `flex: 1` body; else they take their height. */
+  /**
+   * Its layers fill it, for a `flex: 1` body; else they take their height. On
+   * iOS a new one stands at once, under the old one fading out: it is a page,
+   * and may hold glass (`standsAtOnce`).
+   */
   fill?: boolean
   style?: StyleProp<ViewStyle>
   testID?: string
@@ -148,7 +153,10 @@ export function StateCrossFade({
     }
   }, [sequential, id, exitMs])
   return (
-    <View testID={testID} style={[fill && { flex: 1 }, style]}>
+    <View
+      testID={testID}
+      style={[fill && { flex: 1 }, (fill || stands) && OWN_STACK, style]}
+    >
       {[...nodes.current].map(([key, node]) => (
         <Layer
           key={key}
@@ -156,7 +164,7 @@ export function StateCrossFade({
           holds={sequential ? held.current : key}
           leaving={(sequential ? held.current : key) !== id}
           over={!sequential}
-          appear={drawn.current && !stands}
+          appear={drawn.current && !stands && !standsAtOnce(fill)}
           onTop={stands}
           fill={fill}
           enterMs={enterMs}
@@ -229,7 +237,16 @@ export function FadeTogether({
 
 /** The leaving layer: over the new one, from the wrapper's top. */
 const over = { position: 'absolute', top: 0, left: 0, right: 0 } as const
-const overAll = { ...over, bottom: 0 } as const
+/** On top on a phone too, which draws the new layer after it. */
+const overAll = { ...over, bottom: 0, zIndex: 1 } as const
+
+/**
+ * Keeps the leaving layer's place in the drawing order inside the wrapper. On
+ * a phone it is otherwise sorted among all that is drawn on the page: what
+ * comes after the fade, a search field's dock say, is taken out and put back
+ * as the layer passes it, and a field in that loses its focus and keyboard.
+ */
+const OWN_STACK = { zIndex: 0 } as const
 
 /** How long a new layer's layout must hold still before it fades in. */
 const SETTLE_MS = 50

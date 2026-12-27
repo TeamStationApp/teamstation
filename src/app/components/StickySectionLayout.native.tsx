@@ -58,7 +58,12 @@ export function StickySectionLayout({
   const scrollY = useSharedValue(0)
   /** Where the keyboard takes the page next (`usePageKeyboard`). */
   const lead = useSharedValue<number | undefined>(undefined)
-  const sectionTop = useSharedValue(0)
+  /**
+   * The section's top below the header, which is how far the page scrolls
+   * before it pins. Without the header's height, which can still grow by the
+   * status bar's inset once the section has laid out.
+   */
+  const pinAt = useSharedValue(0)
   const sectionHeight = useSharedValue(0)
   const contentHeight = useSharedValue(0)
   const margin = theme.rem(edgeMarginRem(theme, breakpoint))
@@ -84,13 +89,13 @@ export function StickySectionLayout({
     transform: [
       {
         translateY: Math.min(
+          Math.max(0, (lead.value ?? scrollY.value) - pinAt.value),
           Math.max(
             0,
-            (lead.value ?? scrollY.value) + headerHeight - sectionTop.value
-          ),
-          Math.max(
-            0,
-            contentHeight.value - sectionTop.value - sectionHeight.value
+            contentHeight.value -
+              headerHeight -
+              pinAt.value -
+              sectionHeight.value
           )
         )
       }
@@ -139,11 +144,8 @@ export function StickySectionLayout({
   useAnimatedReaction(
     () =>
       glassCarried(
-        {
-          y: lead.value ?? scrollY.value,
-          collapse: sectionTop.value - headerHeight
-        },
-        sectionTop.value - headerHeight,
+        { y: lead.value ?? scrollY.value, collapse: pinAt.value },
+        pinAt.value,
         sectionHeight.value
       ),
     (now, before) => {
@@ -153,11 +155,10 @@ export function StickySectionLayout({
   // The pane of the header's glass, frame by frame with the page, as the
   // section itself (`pegStyle`).
   const glassStyle = useAnimatedStyle(() => {
-    const pinAt = sectionTop.value - headerHeight
     const height = sectionHeight.value
     const { reach, progress } = glassGrowth(
-      { y: lead.value ?? scrollY.value, collapse: pinAt },
-      pinAt,
+      { y: lead.value ?? scrollY.value, collapse: pinAt.value },
+      pinAt.value,
       height
     )
     return {
@@ -211,7 +212,7 @@ export function StickySectionLayout({
               testID="sticky-division-sections"
               ref={pinnedBandRef}
               onLayout={event => {
-                sectionTop.value = headerHeight + event.nativeEvent.layout.y
+                pinAt.value = event.nativeEvent.layout.y
                 sectionHeight.value = event.nativeEvent.layout.height
               }}
               style={[

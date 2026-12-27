@@ -193,7 +193,7 @@ export type SearchMode = (typeof SEARCH_MODES)[number]
 
 /**
  * Whether a search's rows draw their kind pill (Person, Team, Division,
- * League): only where the search can answer more than one kind, as the
+ * League, Season): only where the search can answer more than one kind, as the
  * Search screen's general search (`all`) can. A one-kind search, such as a
  * league pool's people search, draws none.
  */
@@ -259,6 +259,19 @@ export interface SearchGroupResult {
   hasSeason?: boolean
 }
 
+/** A season, which only its slug finds; an app that knows no such row drops it. */
+export interface SearchSeasonResult {
+  kind: 'season'
+  id: string
+  name: string
+  /** The league it is drawn with. */
+  league: { id: string; name: string }
+  /** That league's picture. */
+  imageUrl: string | null
+  /** That league's name. */
+  associations: string
+}
+
 /** How near a person found for Add Existing Player is, nearest first. */
 export type SearchPersonTier = 'mine' | 'division' | 'league'
 
@@ -312,7 +325,8 @@ export interface SearchPersonResult {
 }
 
 /** One row of a search's answer. */
-export type SearchResult = SearchGroupResult | SearchPersonResult
+export type SearchResult =
+  SearchGroupResult | SearchPersonResult | SearchSeasonResult
 
 const asNullable = <T>(cleaner: Cleaner<T>): Cleaner<T | null> =>
   asEither(asNull, cleaner)
@@ -342,6 +356,15 @@ export const asSearchGroupResult: Cleaner<SearchGroupResult> = raw => {
   if (hasSeason != null) result.hasSeason = hasSeason
   return result
 }
+
+export const asSearchSeasonResult: Cleaner<SearchSeasonResult> = asObject({
+  kind: asLiteral('season'),
+  id: asWord(ID_MAX),
+  name: asText(TEXT_MAX),
+  league: asSearchSeason,
+  imageUrl: asNullable(asText(2048)),
+  associations: asText(1024)
+})
 
 const asSearchRosterShape = asObject({
   gumboId: asNullable(asNumber),
@@ -405,7 +428,9 @@ export const asSearchResult: Cleaner<SearchResult> = raw => {
   const kind = asObject({ kind: asString })(raw).kind
   return kind === 'person'
     ? asSearchPersonResult(raw)
-    : asSearchGroupResult(raw)
+    : kind === 'season'
+      ? asSearchSeasonResult(raw)
+      : asSearchGroupResult(raw)
 }
 
 /** The client's frame: one search, sent on every change. */

@@ -6,9 +6,9 @@ import {
   type HeroStage,
   inSheet,
   named,
-  pressed,
-  TAB_BAR
+  pressed
 } from './heroMotion'
+import { TAB_BAR } from './slugMotion'
 
 /** What the settings, Account and User management change once on show. */
 
@@ -149,17 +149,24 @@ const givenUp = (
  * The place, chosen on a screen of its own: back from it the settings read
  * themselves again, and that answer is watched.
  */
-const place = (was: string): HeroChange =>
-  answered('the location is saved', 'group-read', 'Willow Woods', async on => {
-    await on.near(was)
-    await on.tap(was)
-    await on.fill('City', 'Willow Woods')
-    await on.tap('Choose Willow Woods, Demo Region, US')
-    await on.sees('Save to use')
-    await on.hold('group-read')
-    await on.tap('Save')
-    await on.gone('Save to use')
-  })
+const place = (was: string): HeroChange => ({
+  ...answered(
+    'the location is saved',
+    'group-read',
+    'Willow Woods',
+    async on => {
+      await on.near(was)
+      await on.tap(was)
+      await on.fill('City', 'Willow Woods')
+      await on.tap('Choose Willow Woods, Demo Region, US')
+      await on.sees('Save to use')
+      await on.hold('group-read')
+      await on.tap('Save')
+      await on.gone('Save to use')
+    }
+  ),
+  repeats: true
+})
 
 /** How the players' names show, chosen on a wheel in a dialog. */
 const privacy = (was: string): HeroChange => ({
@@ -830,7 +837,7 @@ export const userManagement: HeroChanges = ({ people }) => {
       ignore: BAND
     },
     // The list goes on saying what failed until Retry's own read answers.
-    answered('and come', kind, 'No older activity.', async on => {
+    answered('and come', kind, 'Last active', async on => {
       await on.hold(kind)
       await on.tap('Retry')
     })
