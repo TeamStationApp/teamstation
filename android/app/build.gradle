@@ -18,6 +18,9 @@ def pushCoverage = System.getenv('TS_PUSH_COVERAGE') == '1'
 // Sponsor media coverage (scripts/sponsor-coverage-native.mjs): the
 // instrumented run of a debug build is measured.
 def sponsorCoverage = System.getenv('TS_SPONSOR_COVERAGE') == '1'
+// The chat's video posters (chatVideoPosterCoverage): Robolectric tests, measured.
+def chatVideoPosterCoverage =
+    gradle.startParameter.taskNames.any { it.endsWith('chatVideoPosterCoverage') }
 jacoco { toolVersion = '0.8.13' }
 
 /**
@@ -217,7 +220,7 @@ android {
 
 // Robolectric loads the application classes through an in-memory class loader.
 tasks.withType(Test).configureEach {
-    if (name == 'testDebugUnitTest' && pushCoverage) {
+    if (name == 'testDebugUnitTest' && (pushCoverage || chatVideoPosterCoverage)) {
         jacoco.includeNoLocationClasses = true
         jacoco.excludes += ['jdk.internal.*']
     }
@@ -257,6 +260,21 @@ tasks.register('chatBrowserCoverage', JacocoReport) {
     reports {
         xml.required = true
         xml.outputLocation = layout.buildDirectory.file('reports/chatBrowser/report.xml')
+    }
+}
+
+// The chat's video posters, from their JVM tests.
+tasks.register('chatVideoPosterCoverage', JacocoReport) {
+    dependsOn 'testDebugUnitTest'
+    executionData.from(layout.buildDirectory.file('outputs/unit_test_code_coverage/debugUnitTest/testDebugUnitTest.exec'))
+    executionData.from(layout.buildDirectory.file('jacoco/testDebugUnitTest.exec'))
+    sourceDirectories.from(file('src/main/java'))
+    classDirectories.from(fileTree(layout.buildDirectory.dir('tmp/kotlin-classes/debug')) {
+        include 'app/teamstation/app/chat/ChatVideoPoster*'
+    })
+    reports {
+        xml.required = true
+        xml.outputLocation = layout.buildDirectory.file('reports/jacoco/chatVideoPosterCoverage/poster.xml')
     }
 }
 

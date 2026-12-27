@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { expect } from 'chai'
+import jpeg from 'jpeg-js'
 import { after, before, describe, it } from 'mocha'
 
 import {
@@ -47,7 +48,11 @@ import {
   type ChatUserKeys,
   TeamStationClient
 } from '../../common/api'
-import { asChatContent, MAX_ATTACHMENT_SIZE } from '../../common/chatContent'
+import {
+  asChatContent,
+  type AttachmentRef,
+  MAX_ATTACHMENT_SIZE
+} from '../../common/chatContent'
 import { utf8 } from '../../common/chatCrypto/bytes'
 import { epochAad, hpkeOpen } from '../../common/chatCrypto/hpke'
 import { newMessageId } from '../../common/chatCrypto/messageIds'
@@ -63,6 +68,11 @@ import { encodePng } from '../../test/rasterImage'
 import { closeInto } from '../admin/people'
 import { listen } from '../dev/fakeSpace'
 import type { SpaceSettings } from '../media/spacesHls'
+import {
+  ORPHAN_AFTER_MS,
+  purgeChatAttachments,
+  spaceObjectStore
+} from './attachments'
 import { type ChatFixture, openChatFixture } from './chatTestFixture'
 
 /**
@@ -2137,6 +2147,88 @@ describe('the chat engine (U12)', function () {
       }
     })
   }
+  it('sends a video with its poster, to old and new apps, and by an old server', async function () {
+    const a = await device('A')
+    const b = await device('B')
+    const chatOf = await dm('A', ['B'])
+    const frame = new Uint8Array(
+      jpeg.encode({ width: 48, height: 27, data: randomBytes(48 * 27 * 4) }, 70)
+        .data
+    )
+    const video = {
+      bytes: new Uint8Array(randomBytes(70000)),
+      contentType: 'video/mp4',
+      fileName: 'clip.mp4',
+      poster: { bytes: frame, contentType: 'image/jpeg', width: 48, height: 27 }
+    }
+    const received = async (id: string): Promise<AttachmentRef> =>
+      (await b.engine.open(chatOf)).messages.find(message => message.id === id)!
+        .attachments[0]
+    const sent = await a.engine.attach(chatOf, [video])
+    const got = await received(sent!.id)
+    expect(got.poster).deep.equals(sent!.attachments[0].poster)
+    expect(await b.engine.openPoster(got.poster!)).deep.equals(frame)
+    const links = await f()
+      .db.selectFrom('chat_message_attachments')
+      .select('attachment_id')
+      .where('message_id', '=', sent!.id)
+      .execute()
+    expect(links.map(link => link.attachment_id).sort()).deep.equals(
+      [got.id, got.poster!.id].sort()
+    )
+    // What the server and the Space hold of it is sealed.
+    const held = await b.client.chatAttachment(got.poster!.id)
+    const url = held.completed ? held.url : undefined
+    const stored = Buffer.from(await (await fetch(url!)).arrayBuffer())
+    expect(stored.includes(Buffer.from(frame))).equals(false)
+
+    // An app from before posters neither sends nor names one.
+    const { poster: _, ...plain } = video
+    const old = await a.engine.attach(chatOf, [plain])
+    const bare = await received(old!.id)
+    expect(bare).not.has.property('poster')
+    expect(await b.engine.openAttachment(bare)).deep.equals(video.bytes)
+
+    // A server from before them takes no notice of the field. It lets the
+    // poster go as an upload no message names, and the video stays.
+    const post = a.client.postChatMessage.bind(a.client)
+    a.client.postChatMessage = async (id, envelope) => {
+      expect(envelope.posterAttachmentIds).has.length(1)
+      const { posterAttachmentIds: __, ...known } = envelope
+      return await post(id, known)
+    }
+    try {
+      const passed = await a.engine.attach(chatOf, [video])
+      const ref = await received(passed!.id)
+      expect(ref.poster).not.equals(undefined)
+      const objects = spaceObjectStore(space)
+      const purged = await purgeChatAttachments({
+        db: f().db,
+        objects,
+        uploadsDir: f().uploadsDir,
+        now: new Date(f().now.getTime() + 2 * ORPHAN_AFTER_MS)
+      })
+      expect(purged).includes(ref.poster!.id)
+      expect(purged).not.includes(ref.id)
+      expect(purged).not.includes(got.poster!.id)
+      const later = deviceOn('B', 'B', { store: b.store.copy() })
+      await later.engine.start()
+      expect(
+        await later.engine
+          .openPoster(ref.poster!)
+          .catch((error: unknown) => error)
+      ).includes({ code: 'notFound' })
+      expect(await later.engine.openAttachment(ref)).deep.equals(video.bytes)
+      later.engine.stop()
+    } finally {
+      a.client.postChatMessage = post
+    }
+
+    // Deleted, it goes with its post.
+    await a.engine.deleteMessage(chatOf, sent!.id)
+    expect((await fetch(url!)).status).equals(404)
+  })
+
   it('seals, uploads, sends and opens attachments', async function () {
     const a = await device('A')
     const b = await device('B')
