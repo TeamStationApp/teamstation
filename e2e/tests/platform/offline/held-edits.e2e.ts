@@ -7,6 +7,7 @@ import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
 import { navTabId } from '../../../rigs/app/navTab'
 import { appLink } from '../../../rigs/app/pointAtStack'
+import { tapTeamTab } from '../../../rigs/app/teamTab'
 import { PLAYER_ENTRY } from '../../../rigs/appFieldIds'
 import {
   COACH_APP,
@@ -219,7 +220,7 @@ async function openRoster(app: CoachApp, world: World): Promise<void> {
     visible: { id: 'team-hero-words' },
     timeout: 30000
   })
-  await app.m.tapOn({ text: 'Team' })
+  await tapTeamTab(app.m)
   // Read: the roster's players section is drawn.
   await app.m.extendedWaitUntil({
     visible: { text: 'PLAYERS|Players' },

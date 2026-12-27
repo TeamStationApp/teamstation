@@ -8,6 +8,7 @@ import type { HarnessContext } from '../../core/spec'
 import { decodeFirstFrame } from '../../core/video'
 import { navTab } from '../app/navTab'
 import { appLink, openInApp } from '../app/pointAtStack'
+import { tapTeamTab } from '../app/teamTab'
 import { darkAt, flatten, topOf, type ViewNode } from './stackMotionLogic'
 
 /**
@@ -139,7 +140,8 @@ export async function navigationPhone(
     },
     openPlayer: async () => {
       await phone.openTeam()
-      await tap('Team')
+      await tapTeamTab(m)
+      await sleep(700)
       await visible(ids.playerName)
       await phone.open(ids.playerName, 'Player sections')
     },
