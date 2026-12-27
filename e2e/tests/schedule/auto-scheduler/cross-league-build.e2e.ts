@@ -3,9 +3,11 @@ import { expect } from 'chai'
 import type { PlannedGame } from '../../../../src/common/autoScheduler/types'
 import type { ScheduleSetup } from '../../../../src/common/divisionScheduling'
 import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
+import { pageFor, REQUEST_HOLD_GAP } from '../../../core/masonGap'
 import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import type { HTTPRequest } from '../../../core/web'
+import { waitForCss } from '../../../core/webReads'
 import {
   filmed,
   motion,
@@ -50,6 +52,7 @@ import {
   at,
   chooseDate,
   pickTime,
+  readerOf,
   scrollTo,
   tapLastLabel,
   tapUncovered
@@ -196,7 +199,7 @@ async function openPreview(s: Session, id: string): Promise<void> {
 
 /** The words of a row of filter pills, in order. */
 const pillsOf = async (s: Session, row: string): Promise<string[]> =>
-  await s.web.page.evaluate(
+  await s.web.web.evaluate(
     (css: string) =>
       Array.from(document.querySelectorAll(css)).map(node =>
         String(node.textContent)
@@ -214,7 +217,7 @@ const NO_MATCH = 'No games match these filters.'
 
 /** Whether the calendar gave way to `NO_MATCH`, the leaving copy aside. */
 async function noMatch(s: Session, there: boolean): Promise<void> {
-  await s.web.page.waitForFunction(
+  await s.web.web.waitFor(
     (words: string, wanted: boolean) =>
       Array.from(document.querySelectorAll('div')).some(
         node =>
@@ -310,7 +313,8 @@ async function twoLeagues(ctx: HarnessContext): Promise<void> {
   const letIn = await unreadOpened(s, world, 'eastside')
   await letIn()
   await waitForBuild(s)
-  await s.web.page.waitForSelector(
+  await waitForCss(
+    s.web,
     '[data-testid="group-cell-grp_majors-interleagueGames"]:not([aria-disabled="true"])',
     { timeout: 10_000 }
   )
@@ -374,14 +378,15 @@ async function twoLeagues(ctx: HarnessContext): Promise<void> {
     const hawks = found.options[0].fairness.find(
       row => row.teamId === world.ids[`${key}TeamHawks`]
     )!
-    await s.web.page.waitForSelector(
+    await waitForCss(
+      s.web,
       `[aria-label^="${league} Hawks: "][aria-label$=" · 3 interleague · ${hawks.crossHome} home / ${hawks.crossAway} away"]`,
       { timeout: 10_000 }
     )
   }
   await optionsMotion(ctx, world, found.id)
   // Eastside's own administrator list keeps a stranger out of the same run.
-  const refused = await s.web.page.evaluate(
+  const refused = await s.web.web.evaluate(
     async (path: string, body: string) =>
       (
         await fetch(`/api/v1${path}`, {
@@ -548,7 +553,7 @@ async function rejectedAndAdded(
     timeZone: 'America/Los_Angeles'
   })
   await tapUncovered(web.m, labelCss('Date: Choose'))
-  await chooseDate(web.m, web.page, local.slice(0, 10))
+  await chooseDate(web.m, readerOf(web), local.slice(0, 10))
   await tapUncovered(web.m, labelCss('Start: Choose'))
   await pickTime(web.m, local.slice(11, 16))
   await web.m.waitForAnimationToEnd()
@@ -599,7 +604,7 @@ async function rejectAndRecalculate(ctx: HarnessContext): Promise<void> {
   await tapText(web, 'Reject')
   await pageHolds(web, '1 game rejected. Recalculate to place')
   await tapText(web, 'Recalculate')
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (id: string) =>
       /\/scheduler\/previews\/[^/]+$/.test(location.pathname) &&
       !location.pathname.endsWith(id),
@@ -641,7 +646,7 @@ async function rejectAndRecalculate(ctx: HarnessContext): Promise<void> {
 
 /** The page's warnings, as the early-warnings card lists them. */
 async function warned(s: Session, words: string, there = true): Promise<void> {
-  await s.web.page.waitForFunction(
+  await s.web.web.waitFor(
     (wanted: string, present: boolean) => {
       const card = document.querySelector('[data-testid="early-warnings"]')
       const said =
@@ -666,7 +671,7 @@ const totalCss = (division: string): string =>
 /** Types a table's number cell, and waits for it to be saved. */
 async function typed(s: Session, css: string, text: string): Promise<void> {
   await tapUncovered(s.web.m, css)
-  await s.web.page.waitForFunction(
+  await s.web.web.waitFor(
     () =>
       document.activeElement !== null &&
       document.activeElement.tagName === 'INPUT',
@@ -674,8 +679,8 @@ async function typed(s: Session, css: string, text: string): Promise<void> {
   )
   await new Promise(resolve => setTimeout(resolve, 60))
   await s.web.m.inputText({ text })
-  await s.web.page.keyboard.press('Enter')
-  await s.web.page.waitForFunction(
+  await s.web.m.pressKey({ key: 'ENTER' })
+  await s.web.web.waitFor(
     (cell: string, wanted: string) => {
       const node = document.querySelector(cell)
       return node !== null && node.textContent === wanted
@@ -699,9 +704,10 @@ const total = async (
  * what lets it through. Its session observes the network.
  */
 async function setupHeld(
-  { web: { page } }: Session,
+  { web }: Session,
   path: string
 ): Promise<() => Promise<void>> {
+  const page = pageFor(web, REQUEST_HOLD_GAP)
   const held: HTTPRequest[] = []
   const intercept = (request: HTTPRequest): void => {
     if (
@@ -733,7 +739,8 @@ async function unreadOpened(
 ): Promise<() => Promise<void>> {
   const letIn = await setupHeld(s, setupPath(leagueOf(world, league)))
   await visit(s, schedulerPath(world))
-  await s.web.page.waitForSelector(
+  await waitForCss(
+    s.web,
     '[data-testid="group-cell-grp_majors-interleagueGames"][aria-disabled="true"]',
     { timeout: 30_000 }
   )
@@ -767,7 +774,7 @@ async function eastsideAlone(s: Session, world: World): Promise<void> {
 }
 
 const checkedSwitch = async (s: Session, label: string): Promise<string> =>
-  await s.web.page.evaluate(
+  await s.web.web.evaluate(
     (words: string) =>
       String(
         Array.from(document.querySelectorAll('[role="switch"]'))
@@ -821,7 +828,7 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
       await waitForBuild(s)
       // Found on the search screen, it is in every step on the way back.
       await tapUncovered(web.m, '[data-testid="search-leagues"]')
-      await at(web.page, /\/scheduler\/leagues$/)
+      await at(readerOf(web), /\/scheduler\/leagues$/)
       // With Reduce Motion on, what was in the run fades out where it was as
       // the leagues found come in over it, and in below them: its heading,
       // held where it can't be seen, lies over the first league found. Put in
@@ -832,13 +839,18 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
       if (reduced) {
         await holdUnseen(web, 'In this schedule')
         // The screen puts the cursor in its field as it opens.
-        await web.page.waitForFunction(
+        await web.web.waitFor(
           () =>
             document.activeElement !== null &&
             document.activeElement.tagName === 'INPUT',
           { timeout: 15000 }
         )
-        await web.page.keyboard.sendCharacter(name)
+        // Given its field, Mason puts the text in whole; without one it
+        // presses a key for each letter.
+        await web.m.inputText({
+          text: name,
+          css: `input${labelCss('Search leagues you’re an admin of')}`
+        })
       } else await web.m.inputText({ text: name })
       const add = labelCss(`Add Northside ${world.nonce}`)
       await labelled(web, `Add Northside ${world.nonce}`)
@@ -855,8 +867,8 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
       } else await tapUncovered(web.m, add)
       await labelled(web, `Remove Northside ${world.nonce}`)
       if (reduced) await letGo(web)
-      await web.page.goBack()
-      await at(web.page, /\/scheduler$/)
+      await web.m.back()
+      await at(readerOf(web), /\/scheduler$/)
       if (letIn !== undefined) {
         await web.m.waitForAnimationToEnd()
         await motion(s, 'grid added', async () => {
@@ -972,7 +984,7 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
     expect(await checkedSwitch(s, label)).equals('true')
     for (const next of ['false', 'true']) {
       await tapUncovered(web.m, `[role="switch"][aria-label^="${label}"]`)
-      await web.page.waitForFunction(
+      await web.web.waitFor(
         (words: string, wanted: string) =>
           Array.from(document.querySelectorAll('[role="switch"]')).some(
             node =>

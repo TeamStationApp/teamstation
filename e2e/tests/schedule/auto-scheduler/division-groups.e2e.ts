@@ -4,6 +4,7 @@ import { expect } from 'chai'
 
 import type { MotionReport, MotionSamples } from '../../../core/motion'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { waitForCss } from '../../../core/webReads'
 import {
   filmed,
   motion,
@@ -32,7 +33,12 @@ import {
   WORLD,
   type World
 } from '../../../rigs/schedule/runWorld'
-import { at, tapUncovered } from '../../../rigs/schedule/schedulerSteps'
+import {
+  at,
+  readerOf,
+  scrollTo,
+  tapUncovered
+} from '../../../rigs/schedule/schedulerSteps'
 
 /**
  * The division groups of a run of Westside, Eastside and Northside, on the
@@ -75,7 +81,7 @@ async function placeOf(
   s: Session,
   id: string
 ): Promise<{ top: number; label: string; selected: boolean }> {
-  return await s.web.page.evaluate((css: string) => {
+  return await s.web.web.evaluate((css: string) => {
     const cell = document.querySelector(css)!
     return {
       top: Math.round(cell.getBoundingClientRect().top),
@@ -87,7 +93,7 @@ async function placeOf(
 
 /** The names' and each league's rows' tops and heights, which are one grid. */
 async function rowsOf(s: Session): Promise<number[][]> {
-  return await s.web.page.evaluate(() =>
+  return await s.web.web.evaluate(() =>
     Array.from(document.querySelectorAll('[data-testid^="group-column-"]')).map(
       column =>
         Array.from(column.children)
@@ -98,7 +104,7 @@ async function rowsOf(s: Session): Promise<number[][]> {
 }
 
 async function buttonShown(s: Session, words: string): Promise<void> {
-  await s.web.page.waitForFunction(
+  await s.web.web.waitFor(
     (wanted: string) =>
       Array.from(document.querySelectorAll('[role="button"]')).some(
         node =>
@@ -154,13 +160,13 @@ async function groupAndUngroup(ctx: HarnessContext): Promise<void> {
       await pageHolds(web, 'Step 4: Group divisions for cross-scheduling')
       await labelled(web, 'Group divisions, No groups')
       await tapUncovered(web.m, labelCss('Group divisions, No groups'))
-      await at(web.page, /\/scheduler\/groups$/)
+      await at(readerOf(web), /\/scheduler\/groups$/)
       for (const id of [west, east, north])
-        await web.page.waitForSelector(cellCss(id), { timeout: 20_000 })
-      await web.page.waitForSelector(`[aria-label="Westside ${world.nonce}"]`, {
+        await waitForCss(web, cellCss(id), { timeout: 20_000 })
+      await waitForCss(web, `[aria-label="Westside ${world.nonce}"]`, {
         timeout: 10_000
       })
-      const heads = await web.page.evaluate(() =>
+      const heads = await web.web.evaluate(() =>
         Array.from(
           document.querySelectorAll('[data-testid^="group-column-"]')
         ).map(column =>
@@ -185,7 +191,7 @@ async function groupAndUngroup(ctx: HarnessContext): Promise<void> {
       })
       const grouped = await motion(s, 'divisions grouped', async () => {
         await pressed(s, 'Group Divisions')
-        await web.page.waitForFunction(
+        await web.web.waitFor(
           (css: string) =>
             String(
               document.querySelector(css)!.getAttribute('aria-label')
@@ -233,7 +239,7 @@ async function groupAndUngroup(ctx: HarnessContext): Promise<void> {
           expect(column).deep.equals([56, 56, 56, 56])
       await motion(s, 'group renamed', async () => {
         await pressed(s, 'Division group name: Group 1')
-        await web.page.waitForFunction(
+        await web.web.waitFor(
           () => {
             const field = document.activeElement
             return (
@@ -246,7 +252,7 @@ async function groupAndUngroup(ctx: HarnessContext): Promise<void> {
           { timeout: 5000 }
         )
         await web.m.inputText({ text: 'Majors' })
-        await web.page.keyboard.press('Enter')
+        await web.m.pressKey({ key: 'ENTER' })
         await labelled(web, 'Division group name: Majors')
       })
       if (!reduced && s.filming !== true) {
@@ -298,7 +304,7 @@ async function groupAndUngroup(ctx: HarnessContext): Promise<void> {
 /** Types a table's cell and saves it with Enter. */
 async function typeCell(s: Session, css: string, text: string): Promise<void> {
   await tapUncovered(s.web.m, css)
-  await s.web.page.waitForFunction(
+  await s.web.web.waitFor(
     () =>
       document.activeElement !== null &&
       document.activeElement.tagName === 'INPUT',
@@ -307,7 +313,7 @@ async function typeCell(s: Session, css: string, text: string): Promise<void> {
   // The number is selected a tick after the field has the focus.
   await new Promise(resolve => setTimeout(resolve, 60))
   await s.web.m.inputText({ text })
-  await s.web.page.keyboard.press('Enter')
+  await s.web.m.pressKey({ key: 'ENTER' })
 }
 
 async function tables(ctx: HarnessContext): Promise<void> {
@@ -335,13 +341,13 @@ async function tables(ctx: HarnessContext): Promise<void> {
         }
       )
       await visit(s, schedulerPath(world))
-      await web.page.waitForSelector(interleague, { timeout: 20_000 })
+      await waitForCss(web, interleague, { timeout: 20_000 })
       for (const key of LEAGUES)
         await labelled(
           web,
           `${key[0].toUpperCase()}${key.slice(1)} ${world.nonce} divisions`
         )
-      const heads = await web.page.evaluate(() =>
+      const heads = await web.web.evaluate(() =>
         String(
           document.querySelector('[data-testid="group-schedule-table"]')!
             .textContent
@@ -366,12 +372,12 @@ async function tables(ctx: HarnessContext): Promise<void> {
       })
       await pageHolds(web, 'plays 2.')
       expect(
-        await web.page.evaluate(
+        await web.web.evaluate(
           (css: string) => String(document.querySelector(css)!.textContent),
           `[data-testid="grid-interleague-${west}"]`
         )
       ).equals('3')
-      const greyed = await web.page.evaluate(
+      const greyed = await web.web.evaluate(
         (id: string) =>
           ['Size', 'Game length in minutes', 'Time between games in minutes']
             .map(name =>
@@ -396,21 +402,19 @@ async function tables(ctx: HarnessContext): Promise<void> {
       ])
       if (!reduced && s.filming !== true) {
         await web.m.waitForAnimationToEnd()
-        const top = await web.page.evaluate(
-          () =>
-            Array.from(document.querySelectorAll('*'))
-              .find(
-                node =>
-                  node.children.length === 0 &&
-                  String(node.textContent).startsWith('Step 5: ')
-              )!
-              .getBoundingClientRect().top
+        const heading = await web.web.evaluate(() =>
+          String(
+            Array.from(document.querySelectorAll('*')).find(
+              node =>
+                node.children.length === 0 &&
+                String(node.textContent).startsWith('Step 5: ')
+            )!.textContent
+          )
         )
-        await web.page.screenshot({
-          path: ctx.artifact('group-tables.png'),
-          clip: { x: 0, y: top, ...SIZE },
-          captureBeyondViewport: false
-        })
+        await scrollTo(web.m, { text: heading }, 'start')
+        await web.m.takeScreenshot(ctx.artifact('group-tables.png'))
+        // The box the next change taps.
+        await scrollTo(web.m, { css: labelCss('Auto-schedule Minors') })
       }
       const days = labelCss('Minors Preferred days: Weekend')
       await motion(s, 'grid box ticked', async () => {
@@ -431,7 +435,7 @@ async function tables(ctx: HarnessContext): Promise<void> {
       )
       // More interleague games than games in all: named, and not built.
       await typeCell(s, total, '2')
-      await web.page.waitForFunction(
+      await web.web.waitFor(
         (css: string) => {
           const cell = document.querySelector(css)
           return cell !== null && cell.textContent === '2'
@@ -445,7 +449,7 @@ async function tables(ctx: HarnessContext): Promise<void> {
         `Majors · Westside ${world.nonce}: # Interleague is 3, more than its # Total of 2.`
       )
       expect(
-        await web.page.evaluate(
+        await web.web.evaluate(
           () =>
             document.querySelector('[data-testid="schedule-build-modal"]') ===
             null
@@ -456,7 +460,7 @@ async function tables(ctx: HarnessContext): Promise<void> {
       await scrolledTo(s, interleague)
       await motion(s, 'yellow card gone', async () => {
         await typeCell(s, interleague, '2')
-        await web.page.waitForFunction(
+        await web.web.waitFor(
           () =>
             !String(document.body.innerText).includes('Majors can’t pair up'),
           { timeout: 5000 }
