@@ -21,6 +21,7 @@
 - changed: At the end of a long list, the spinner and "Could not load more" fade into each other, and Retry moves nothing on the page
 - fixed: Adding or removing a group's parent no longer fails now and then when somebody makes a team at the same moment
 - fixed: In an assessment's results on the web, moving through the headings with the keyboard brings their columns along
+- fixed: Tests: the tests of the end-to-end runner's `exec` command stop every command they start, and a runner test that never ends fails with its name, instead of holding the run until GitHub cancels it
 - fixed: Tests: the test of a gentle fade waits for the fade itself, instead of failing on a busy test machine
 - fixed: Tests: the roster editor's lineup scan test waits for the closing sheet to go before it looks for it, and its height test sees every frame of an ease, instead of failing on GitHub or on a busy test machine
 - fixed: In a week of hours, the message for a time that is refused shows directly under its row of fields instead of on a line under the week, and fades in and out; in the phone app it stands above the keyboard instead of behind it

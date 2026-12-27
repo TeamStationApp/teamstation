@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { EventEmitter } from 'node:events'
+import { spawn } from 'node:child_process'
+import { EventEmitter, once } from 'node:events'
 import {
   existsSync,
   mkdirSync,
@@ -44,9 +45,12 @@ describe('npm run e2e -- exec (U21)', () => {
   let dir
   let said
   let env
+  /** The real commands the test's `deps` started. */
+  let started
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'e2e-exec-'))
     said = []
+    started = []
     // A stand-in for the installed mason, its drivers/ beside its bin/ (mason.mjs masonCliBin).
     const bin = fakeInstalledMason(join(dir, 'mason'))
     env = {
@@ -56,7 +60,35 @@ describe('npm run e2e -- exec (U21)', () => {
       MASON_CONFIG: join(dir, 'no-config.json')
     }
   })
-  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+  // A test that fails before its signal leaves its command running, and the command would hold this file's process open.
+  afterEach(async () => {
+    for (const child of started) {
+      if (child.pid == null) continue
+      const ended =
+        child.exitCode != null || child.signalCode != null
+          ? undefined
+          : once(child, 'exit')
+      try {
+        // Its whole group: what the command started goes with it, though the command itself has ended.
+        process.kill(-child.pid, 'SIGKILL')
+      } catch (error) {
+        // Nothing of the group is left; macOS says EPERM while its last process has ended but is not yet reaped.
+        if (!['ESRCH', 'EPERM'].includes(error.code)) throw error
+      }
+      await ended
+    }
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  /** What a command wrote to `file`, once it holds something: a file exists before it is filled. */
+  const written = async file => {
+    for (let i = 0; i < 400; i++) {
+      const text = existsSync(file) ? readFileSync(file, 'utf8') : ''
+      if (text !== '') return text
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    return assert.fail(`nothing was written to ${file}`)
+  }
 
   /** A node command that writes what it sees (its environment's names of note and the handover) to `out`, then exits `code`. */
   const probe = (out, code = 0) => [
@@ -73,6 +105,11 @@ describe('npm run e2e -- exec (U21)', () => {
       root: '/runner/node_modules/@edge.app/mason',
       version: '2.8.0'
     }),
+    spawn: (...args) => {
+      const child = spawn(...args)
+      started.push(child)
+      return child
+    },
     ...extra
   })
 
@@ -303,13 +340,12 @@ describe('npm run e2e -- exec (U21)', () => {
         '--',
         process.execPath,
         '-e',
-        `require('fs').writeFileSync(${JSON.stringify(ready)}, process.env.TS_E2E_HANDOVER); setInterval(() => {}, 1000)`
+        // The file exists, empty, for 60 ms before it is filled.
+        `const fs = require('fs'); const ready = ${JSON.stringify(ready)}; fs.writeFileSync(ready, ''); setTimeout(() => fs.writeFileSync(ready, process.env.TS_E2E_HANDOVER), 60); setInterval(() => {}, 1000)`
       ],
       deps({ signals })
     )
-    for (let i = 0; i < 400 && !existsSync(ready); i++)
-      await new Promise(resolve => setTimeout(resolve, 10))
-    const file = readFileSync(ready, 'utf8')
+    const file = await written(ready)
     assert.ok(existsSync(file))
     assert.equal(signals.listenerCount('SIGTERM'), 1)
     signals.emit('SIGTERM', 'SIGTERM')
@@ -362,8 +398,7 @@ describe('npm run e2e -- exec (U21)', () => {
       ],
       deps({ signals })
     )
-    for (let i = 0; i < 400 && !existsSync(again); i++)
-      await new Promise(resolve => setTimeout(resolve, 10))
+    await written(again)
     signals.emit('SIGINT', 'SIGINT')
     assert.equal(await interrupted, 130)
     // What stays in the run directory is its Mason homes, never the handover.
@@ -451,14 +486,10 @@ describe('npm run e2e -- exec (U21)', () => {
       ],
       deps({ signals })
     )
-    for (let i = 0; i < 400 && !existsSync(ready); i++)
-      await new Promise(resolve => setTimeout(resolve, 10))
-    assert.ok(existsSync(ready))
+    await written(ready)
     signals.emit('SIGTERM', 'SIGTERM')
     assert.equal(await waiting, 143)
-    for (let i = 0; i < 400 && !existsSync(stopped); i++)
-      await new Promise(resolve => setTimeout(resolve, 10))
-    assert.equal(readFileSync(stopped, 'utf8'), 'SIGTERM')
+    assert.equal(await written(stopped), 'SIGTERM')
     // A group already gone is nothing to stop; any other refusal is thrown.
     const sent = []
     let child
