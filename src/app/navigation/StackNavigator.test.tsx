@@ -3,7 +3,8 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act, createRef, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { AccessibilityInfo, Text } from 'react-native'
+import { AccessibilityInfo, Platform, Text } from 'react-native'
+import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { Easing } from 'react-native-reanimated'
 
 import {
@@ -65,7 +66,15 @@ async function show(
   props = { ...props, ...next }
   intent.current = said
   await act(async () => {
-    root!.render(<StackNavigator {...props} />)
+    const navigator = <StackNavigator {...props} />
+    root!.render(
+      // A phone's edge pan wants the app's gesture root round it.
+      Platform.OS === 'web' ? (
+        navigator
+      ) : (
+        <GestureHandlerRootView>{navigator}</GestureHandlerRootView>
+      )
+    )
   })
   intent.current = undefined
 }
@@ -550,6 +559,91 @@ describe('stack navigator', function () {
       expect(sceneKeys()).deep.equals(['team'])
       expect(mounts.get('team')).equals(1)
       expect(unmounts.get('team') ?? 0).equals(0)
+    })
+  })
+
+  describe('stack navigator scene made hidden', function () {
+    const originalOS = Platform.OS
+    const on = (os: string): void => {
+      Object.defineProperty(Platform, 'OS', { value: os, configurable: true })
+    }
+    afterEach(() => {
+      on(originalOS)
+    })
+    /** The scorer over a game page that is made only now, beneath it. */
+    async function madeUnderScorer(): Promise<HTMLElement> {
+      await start(scene('settings'))
+      await show(
+        {
+          top: scene('score', {
+            depth: 2,
+            presentation: 'cover',
+            immersive: true
+          }),
+          renderBelow: () => scene('game')
+        },
+        { direction: 'forward' }
+      )
+      await advance(COVER_MS + 32)
+      expect(covered()).deep.equals(['game'])
+      return host.querySelector<HTMLElement>('[data-scene="game"]')!
+    }
+    const opacity = (element: HTMLElement): string =>
+      getComputedStyle(element).opacity
+
+    it('draws it faintly on iOS, enough for its glass, until it is in sight', async function () {
+      on('ios')
+      const made = await madeUnderScorer()
+      // iOS takes less than 0.01 for hidden.
+      expect(Number(opacity(made))).within(0.01, 0.05)
+      // Out of reach of a touch and of the screen reader all the while.
+      expect(made.getAttribute('aria-hidden')).equals('true')
+      expect(getComputedStyle(made).pointerEvents).equals('none')
+      expect(getComputedStyle(made.parentElement!).pointerEvents).equals('none')
+      expect(mounts.get('game')).equals(1)
+    })
+
+    it('shows it whole on the way back, and hides it at once when it is covered again', async function () {
+      on('ios')
+      const made = await madeUnderScorer()
+      await show(
+        { top: scene('game'), renderBelow: () => scene('home') },
+        { direction: 'back' }
+      )
+      expect(wrapper('game')).equals(made)
+      expect(opacity(made)).equals('1')
+      await advance(COVER_MS + 32)
+      expect(opacity(made)).equals('1')
+      await show(
+        { top: scene('team', { depth: 2 }), renderBelow: () => scene('game') },
+        { direction: 'forward' }
+      )
+      await advance(PUSH_MS + 32)
+      expect(covered()).deep.equals(['game'])
+      expect(opacity(made)).equals('0')
+      expect(mounts.get('game')).equals(1)
+    })
+
+    it('never draws it on Android or the web, nor a seen screen on iOS', async function () {
+      on('android')
+      expect(opacity(await madeUnderScorer())).equals('0')
+      on('web')
+      const made = await madeUnderScorer()
+      expect(getComputedStyle(made).visibility).equals('hidden')
+      expect(opacity(made)).not.equals('0.02')
+      on('ios')
+      await start(scene('team'))
+      await show(
+        {
+          top: scene('player', { depth: 2 }),
+          renderBelow: () => scene('team')
+        },
+        { direction: 'forward' }
+      )
+      await advance(PUSH_MS + 32)
+      const seen = host.querySelector<HTMLElement>('[data-scene="team"]')!
+      expect(covered()).deep.equals(['team'])
+      expect(opacity(seen)).equals('0')
     })
   })
 
