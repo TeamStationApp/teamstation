@@ -43,6 +43,7 @@ const summary = {
   ]
 }
 const detail = {
+  slug: 'spring2027-4f8m',
   ...summary,
   league: { id: 'lea_metro', name: 'Metro', logoUrl: null },
   canManage: true,
