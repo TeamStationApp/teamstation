@@ -22,6 +22,7 @@ import {
   type PickSource,
   safeFileName
 } from './chatFileTypes'
+import NativeChatVideoPoster from './NativeChatVideoPoster'
 
 /**
  * Attachments on a phone: photos and videos from the library through
@@ -49,6 +50,47 @@ async function readBytes(uri: string, fileName: string): Promise<Uint8Array> {
     'base64'
   )) as string
   return toByteArray(base64)
+}
+
+/** How long a picked video waits for its poster. */
+export const POSTER_WAIT_MS = 3000
+
+/** The poster of a picked video, if the phone makes one in time. */
+async function withPoster(
+  uri: string,
+  contentType: string,
+  signal: AbortSignal | undefined
+): Promise<Pick<PickedFile, 'poster'>> {
+  if (!contentType.startsWith('video/') || NativeChatVideoPoster == null)
+    return {}
+  let over = false
+  const made = NativeChatVideoPoster.make(uri)
+    .then(async ({ uri: file, width, height }) => {
+      try {
+        if (over) return undefined
+        const bytes = await readBytes(file, 'poster.jpg')
+        return { bytes, contentType: 'image/jpeg', width, height }
+      } finally {
+        await releaseUri(file)
+      }
+    })
+    .catch(() => undefined)
+  let end = (): void => {}
+  const timeOut = new Promise<undefined>(resolve => {
+    end = () => {
+      over = true
+      resolve(undefined)
+    }
+  })
+  const timer = setTimeout(end, POSTER_WAIT_MS)
+  signal?.addEventListener('abort', end)
+  try {
+    const poster = await Promise.race([made, timeOut])
+    return poster == null ? {} : { poster }
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', end)
+  }
 }
 
 /**
@@ -96,15 +138,17 @@ async function pickedMedia(
     if (asset.uri.trim() === '')
       throw new Error(lstrings.chat_attachment_failed)
     const fileName = nameOf(asset)
+    const contentType = contentTypeOf(fileName, asset.type)
     picked.push({
       bytes: await readBytes(asset.uri, fileName),
-      contentType: contentTypeOf(fileName, asset.type),
+      contentType,
       fileName,
       ...(asset.width == null ? {} : { width: asset.width }),
       ...(asset.height == null ? {} : { height: asset.height }),
       ...(asset.duration == null
         ? {}
-        : { durationMs: Math.round(asset.duration * 1000) })
+        : { durationMs: Math.round(asset.duration * 1000) }),
+      ...(await withPoster(asset.uri, contentType, signal))
     })
   }
   return picked
@@ -139,11 +183,13 @@ async function fromFiles(
       destination: 'cachesDirectory'
     })
     if (copy.status !== 'success') throw new Error(copy.copyError)
+    const contentType = contentTypeOf(fileName, document.type)
     try {
       picked.push({
         bytes: await readBytes(copy.localUri, fileName),
-        contentType: contentTypeOf(fileName, document.type),
-        fileName
+        contentType,
+        fileName,
+        ...(await withPoster(copy.localUri, contentType, signal))
       })
     } finally {
       await ReactNativeBlobUtil.fs.unlink(pathOf(copy.localUri)).catch(() => {})

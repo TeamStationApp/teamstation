@@ -4,7 +4,8 @@ import {
   type ChatContent,
   encodeContent,
   MAX_ATTACHMENT_SIZE,
-  MAX_CIPHERTEXT
+  MAX_CIPHERTEXT,
+  type PosterRef
 } from '../../../common/chatContent'
 import { newMessageId } from '../../../common/chatCrypto/messageIds'
 import { type EnvelopeKind, sealMessage } from '../../../common/chatCrypto/seal'
@@ -45,6 +46,7 @@ export interface PostAttempt {
 interface PostOptions {
   targetIds?: string[]
   attachmentIds?: string[]
+  posterAttachmentIds?: string[]
   preview?: ChatLinkPreview
   /**
    * The id of an earlier post that may have been stored, which this one takes
@@ -99,6 +101,9 @@ async function preparePost(
     ...(options.attachmentIds == null
       ? {}
       : { attachmentIds: options.attachmentIds }),
+    ...(options.posterAttachmentIds == null
+      ? {}
+      : { posterAttachmentIds: options.posterAttachmentIds }),
     ...(preview?.thumbnail == null
       ? {}
       : { previewAttachmentId: preview.thumbnail.id }),
@@ -185,6 +190,15 @@ export interface OutgoingFile {
   width?: number
   height?: number
   durationMs?: number
+  /** A frame of a video, small enough to be loaded with its message. */
+  poster?: OutgoingPoster
+}
+
+export interface OutgoingPoster {
+  bytes: Uint8Array
+  contentType: string
+  width: number
+  height: number
 }
 
 /**
@@ -237,6 +251,27 @@ export async function uploadAttachment(
     ...(file.height == null ? {} : { height: file.height }),
     ...(file.durationMs == null ? {} : { durationMs: file.durationMs })
   }
+}
+
+/**
+ * Sends up a video's poster, sealed under a key of its own, as an attachment
+ * beside the video's. Answers the reference the video's own then carries.
+ */
+export async function uploadPoster(
+  ctx: EngineContext,
+  conversationId: string,
+  poster: OutgoingPoster
+): Promise<PosterRef> {
+  const { width, height } = poster
+  const {
+    fileName: _,
+    durationMs: __,
+    ...ref
+  } = await uploadAttachment(ctx, conversationId, {
+    ...poster,
+    fileName: 'poster.jpg'
+  })
+  return { ...ref, width, height }
 }
 
 /** Fetches a blob by URL. */

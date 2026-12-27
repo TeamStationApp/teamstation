@@ -22,6 +22,7 @@ import { asUserId } from '../../../src/common/userId'
 import type { SeedTablePerson } from '../../../src/test/chatSeedTable'
 import type { HarnessContext } from '../../core/spec'
 import { encode, runFfmpeg } from '../../core/video'
+import { glyph } from '../streaming/syntheticFrames'
 import {
   authenticatedActor,
   type ChatLinkFixture,
@@ -264,6 +265,64 @@ export async function practiceClip(ctx: HarnessContext): Promise<OutgoingFile> {
     width: 640,
     height: 360,
     bytes: new Uint8Array(readFileSync(clip))
+  }
+}
+
+/** Its running time to the tenth, white in a dark band across a frame. */
+function burnTime(data: Buffer, width: number, tenths: number): void {
+  const words = `00:00:${String(Math.floor(tenths / 10)).padStart(2, '0')}.${tenths % 10}`
+  const scale = 9
+  const [left, top] = [40, 140]
+  const paint = (x: number, y: number, value: number): void => {
+    data.fill(value, (y * width + x) * 4, (y * width + x) * 4 + 3)
+  }
+  for (let y = top - 30; y < top + 7 * scale + 30; y++)
+    for (let x = 0; x < width; x++) paint(x, y, 16)
+  Array.from(words).forEach((char, index) => {
+    const bits = glyph(char)
+    for (let y = 0; y < 7 * scale; y++)
+      for (let x = 0; x < 5 * scale; x++)
+        if (bits[Math.floor(y / scale) * 5 + Math.floor(x / scale)] === '1')
+          paint(left + index * 6 * scale + x, top + y, 255)
+  })
+}
+
+/**
+ * Six seconds whose frames say their time, with a tone and one key frame, at 0.
+ * Padded to some 1.5 MB: a poster is told from it by its size.
+ */
+export async function timedClip(ctx: HarnessContext): Promise<OutgoingFile> {
+  const [width, height] = [640, 360]
+  const silent = ctx.artifact('timed-silent.mp4')
+  const path = ctx.artifact('timed-clip.mp4')
+  encode(
+    Array.from({ length: 60 }, (_, tenths) => {
+      const data = Buffer.from(
+        jpeg.decode(photo('frame.jpg', width, height, tenths * 4).bytes).data
+      )
+      burnTime(data, width, tenths)
+      return {
+        image: new Uint8Array(jpeg.encode({ data, width, height }, 92).data),
+        at: tenths / 10
+      }
+    }),
+    silent,
+    ctx.artifact('timed-frames')
+  )
+  await runFfmpeg([
+    ...['-y', '-loglevel', 'error', '-i', silent],
+    ...['-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000'],
+    ...['-c:v', 'libx264', '-pix_fmt', 'yuv420p'],
+    ...['-b:v', '2M', '-minrate', '2M', '-maxrate', '2M', '-bufsize', '2M'],
+    ...['-x264-params', 'nal-hrd=cbr', '-g', '300', '-sc_threshold', '0'],
+    ...['-c:a', 'aac', '-b:a', '64k', '-shortest', path]
+  ])
+  return {
+    fileName: 'practice-clip.mp4',
+    contentType: 'video/mp4',
+    width,
+    height,
+    bytes: new Uint8Array(readFileSync(path))
   }
 }
 
