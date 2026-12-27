@@ -249,4 +249,101 @@ describe('independent creation relations', function () {
         .executeTakeFirstOrThrow()
     ).deep.equals({ status: 'cancelled', withdrawn_by_team_id: 'tem_account' })
   })
+
+  it('compares leagues for the changed full teams only, so a TBD placeholder follows its division', async () => {
+    const code = async (work: Promise<unknown>): Promise<unknown> =>
+      await work.then(
+        () => null,
+        (error: unknown) => (error as { code?: string }).code
+      )
+    const under = async (teamId: string, divisionId: string): Promise<void> => {
+      await h.db
+        .insertInto('division_team_parents')
+        .values({ team_id: teamId, division_id: divisionId })
+        .execute()
+    }
+    await h.db
+      .insertInto('leagues')
+      .values({ id: 'l2', name: 'Demo Other League' })
+      .execute()
+    await h.db
+      .insertInto('divisions')
+      .values({
+        id: 'moving',
+        name: 'Moving',
+        year: 2027,
+        starts_on: '2027-03-01',
+        ends_on: '2027-05-31',
+        league_id: 'l'
+      })
+      .execute()
+    await h.db
+      .insertInto('teams')
+      .values([
+        {
+          id: 'tbdSide',
+          name: 'TBD',
+          kind: 'external',
+          created_from: 'openSide'
+        },
+        { id: 'noLeague', name: 'Demo Bears' },
+        { id: 'inLeague', name: 'Demo Owls', league_id: 'l' }
+      ])
+      .execute()
+    // A parent row: the placeholder's names no league, a full team's must.
+    await under('tbdSide', 'moving')
+    expect(await code(under('noLeague', 'moving'))).equals('23514')
+    // The division moves to another league and takes its placeholder along.
+    await h.db
+      .updateTable('divisions')
+      .set({ league_id: 'l2' })
+      .where('id', '=', 'moving')
+      .execute()
+    expect(
+      await h.db
+        .selectFrom('division_team_parents')
+        .innerJoin('teams', 'teams.id', 'division_team_parents.team_id')
+        .select(['division_id', 'league_id'])
+        .where('team_id', '=', 'tbdSide')
+        .execute()
+    ).deep.equals([{ division_id: 'moving', league_id: null }])
+    // With a full team under it, a division or that team's league cannot
+    // change alone.
+    await h.db
+      .updateTable('divisions')
+      .set({ league_id: 'l' })
+      .where('id', '=', 'moving')
+      .execute()
+    await under('inLeague', 'moving')
+    expect(
+      await code(
+        h.db
+          .updateTable('divisions')
+          .set({ league_id: 'l2' })
+          .where('id', '=', 'moving')
+          .execute()
+      )
+    ).equals('23514')
+    expect(
+      await code(
+        h.db
+          .updateTable('teams')
+          .set({ league_id: 'l2' })
+          .where('id', '=', 'inLeague')
+          .execute()
+      )
+    ).equals('23514')
+    // A second parent division with no league is refused for either.
+    expect(await code(under('tbdSide', 's2'))).equals('23514')
+    // Promoted under its division, it is a full team, which needs the league.
+    expect(
+      await code(
+        h.db
+          .updateTable('teams')
+          .set({ kind: 'full', league_id: 'l2' })
+          .where('id', '=', 'tbdSide')
+          .execute()
+      )
+    ).equals('23514')
+  })
 })

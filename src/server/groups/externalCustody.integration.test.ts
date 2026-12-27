@@ -1,6 +1,8 @@
 import { expect } from 'chai'
 import { after, before, describe, it } from 'mocha'
 
+import { makeId } from '../../common/ids'
+import { SCORING_FEATURES } from '../../common/scoring/actions'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   actor,
@@ -8,6 +10,7 @@ import {
   type GroupFixture,
   groupFixture
 } from '../../test/groupFixtures'
+import { fillOpenSides } from '../games/openSides'
 import { setScopeRoles } from '../invites/people'
 import { createRelationshipRequest } from './requests'
 import { canAdminister } from './rights'
@@ -292,5 +295,82 @@ describe('explicit external custody and verified promotion', function () {
         )
       ).status
     ).equals(409)
+  })
+
+  it('makes a promoted TBD placeholder a team of no division, and lets the division take another team after', async () => {
+    const gameId = makeId('game')
+    await f.h.db
+      .insertInto('games')
+      .values({
+        id: gameId,
+        home_team_id: f.teamB,
+        away_team_id: null,
+        division_id: f.divisionB,
+        start_at: new Date(Date.now() + 86_400_000)
+      })
+      .execute()
+    const filled = await fillOpenSides(
+      f.h.db,
+      gameId,
+      actor(102),
+      undefined,
+      SCORING_FEATURES
+    )
+    const placeholder = filled!.after.away
+    const parents = async (): Promise<string[]> =>
+      (
+        await f.h.db
+          .selectFrom('division_team_parents')
+          .select('division_id')
+          .where('team_id', '=', placeholder)
+          .execute()
+      ).map(row => row.division_id)
+    expect(await parents()).deep.equals([f.divisionB])
+    const sent = await f.h.request(
+      'POST',
+      '/relationship-requests',
+      {
+        kind: 'promotion',
+        teamId: placeholder,
+        recipientUserId: userIdOfGumbo(103),
+        sender: { kind: 'team', id: placeholder },
+        idempotencyKey: 'promote-open-side'
+      },
+      102
+    )
+    expect(sent.status).equals(201)
+    const { id } = (await sent.json()) as { id: string }
+    const accepted = await f.h.request(
+      'POST',
+      `/relationship-requests/${id}/accept`,
+      {},
+      103
+    )
+    expect(accepted.status).equals(200)
+    expect(
+      await f.h.db
+        .selectFrom('teams')
+        .select(['kind', 'league_id', 'custodian_type', 'custodian_id'])
+        .where('id', '=', placeholder)
+        .executeTakeFirstOrThrow()
+    ).deep.equals({
+      kind: 'full',
+      league_id: null,
+      custodian_type: null,
+      custodian_id: null
+    })
+    expect(await parents()).deep.equals([])
+    const created = await f.h.request(
+      'POST',
+      '/teams',
+      {
+        name: 'Demo Owls',
+        parent: { kind: 'division', id: f.divisionB },
+        locality: demoLocality,
+        idempotencyKey: 'team-after-promotion'
+      },
+      102
+    )
+    expect(created.status).equals(201)
   })
 })

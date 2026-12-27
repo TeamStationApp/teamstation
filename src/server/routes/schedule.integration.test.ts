@@ -2824,7 +2824,10 @@ describe('scheduling a team’s games over HTTP', function () {
         sender_id: sender,
         sender_scope_type: 'team',
         sender_scope_id: teamA,
-        terms: JSON.stringify({ gameId: game }),
+        terms: JSON.stringify({
+          gameId: game,
+          game: { homeTeamId: teamA, awayTeamId: teamB }
+        }),
         sent_at: new Date(),
         expires_at: new Date(Date.now() + 86_400_000),
         game_id: game,

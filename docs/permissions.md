@@ -447,7 +447,7 @@ flowchart LR
 | League           | —                         | A league never has a parent.                                                                                                                                                                                   |
 | Division         | A league                  | At most **one**. To move a division, break the old link first.                                                                                                                                                 |
 | Team             | A league and/or divisions | At most **one league**. Any number of divisions, as long as they're **all in that league** (for example, a regular-season division and its playoffs). A team with no league can have only one parent division. |
-| Placeholder team | —                         | Never has a parent. It has a custodian instead ([section 9](#9-placeholder-teams-and-their-custodians)).                                                                                                       |
+| Placeholder team | —                         | Never has a parent, but for a TBD placeholder. It has a custodian instead ([section 9](#9-placeholder-teams-and-their-custodians)).                                                                            |
 
 A team can never be a parent, so links can't form a loop.
 
@@ -536,6 +536,18 @@ In the app: "A stand-in for a team without its own administrator, kept by ‹nam
 - invite members or give anyone roles on it
 - join it to a division as a competing team
 - give it a parent link
+
+### A TBD placeholder
+
+Scoring a game whose team is still TBD creates a placeholder named **TBD** for each open side, kept by the game's division, or by its named team when the game has no division (when that team is itself a placeholder, by whoever keeps it). It is the one placeholder with a parent: the division the game was scored in. That link is for the division's roles alone. The division's and its league's scorekeepers score the game, and its players' names follow the division's setting.
+
+From then on the placeholder answers for its side as any other does: a change of the game's settings needs the approval of an administrator of whoever keeps it. A coach of the named team, who until then changed the game alone, now asks one. A change of the game that was still waiting for approval, such as another team asked to take the open side, is closed as superseded when the placeholder is made: the side it would have filled is taken.
+
+It is in no list until it is renamed: not among the division's or league's teams, in the standings, in a team picker, in a search or in a count. Renaming it says who the opponent was, and from then on it is listed as any other placeholder the division's games are played against, and may be chosen for other games.
+
+Moving the game it was made for to another division (**Counts in**) moves the placeholder's keeper and its parent there with the game, and with them who scores that side and who approves for it. It stays where it is while it plays another game of the division being left that is not canceled, or while a request still waiting for approval, for a new game or a change of another one, names it as a team: whoever keeps it sent or approves that request. Once the last such game or request lets it go, the placeholder goes to the division of the game it was made for. A game lets it go when it moves to another division, is canceled, withdrawn from, cleared or replaced by the Auto-Scheduler or by hand, is given another team, or is folded into a duplicate by a team merge. A request lets it go when it is accepted, declined, withdrawn or closed. One that runs out holds nothing from then on, though nothing happens at that moment: the placeholder goes when somebody next answers or withdraws the request, or when one of its other games or requests lets it go. The order these happen in makes no difference. A change of the game it was made for that still waits when the placeholder goes is closed as superseded, since it was sent to, or by, the division that kept it: it holds nothing itself, and may be sent again. A canceled game that is restored does not call the placeholder back: it stays with the game it was made for, whose division's administrators then approve the restoring. Restored before that game moves, it holds the placeholder as before. Its promotion ends the link with the division as well as the custodian's: the new team has no parent until its admin agrees to one.
+
+A game with a TBD side is never a game between two divisions, which only the Auto-Scheduler makes, of two teams it knows ([section 11](#11-who-approves-a-game)). It counts in the one division it is filed in, on both its sides: that division's and its league's scorekeepers score it, and its placeholder is kept there. A team of another division may be named for the open side. That needs the approval of an administrator of each team the sender does not administer, as any game entered by hand between teams of two divisions does, and leaves an ordinary game, filed where it was, that counts in each team's own division. A named side is never opened again, so a game between two divisions never gets a TBD side.
 
 ### Custodian vs parent
 

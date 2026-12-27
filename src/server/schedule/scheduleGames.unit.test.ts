@@ -111,6 +111,9 @@ describe('a batch row’s game, when its administrator’s consent is asked', ()
     await withQueryReplies(
       ({ sql, parameters }) => {
         if (sql.startsWith('select pg_advisory')) return []
+        // No change of the game waits, and neither team is a placeholder.
+        if (sql.startsWith('update "group_requests"')) return []
+        if (sql.startsWith('\n    with freed as (')) return []
         if (sql.includes('from "external_ids" inner join "games"'))
           return games.held == null ? [] : [games.held]
         if (sql.includes('from "external_ids" left join "teams"')) return []

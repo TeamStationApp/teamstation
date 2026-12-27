@@ -4,9 +4,15 @@ import { after, before, beforeEach, describe, it } from 'mocha'
 import { makeId } from '../../common/ids'
 import { PLAYER_NAME_PRIVACY } from '../../common/playerNamePrivacy'
 import { asGroupDetail } from '../../common/publicGroups'
+import { SCORING_FEATURES } from '../../common/scoring/actions'
 import { userIdOfGumbo } from '../../common/userId'
-import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
+import {
+  actor,
+  type GroupFixture,
+  groupFixture
+} from '../../test/groupFixtures'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
+import { fillOpenSides } from '../games/openSides'
 import { withdrawnKey } from '../games/withdrawn'
 import { runSpoken } from '../users/readerNames'
 import {
@@ -359,5 +365,54 @@ describe('player name privacy from the database', function () {
         [baerga, 'Carlos B']
       ])
     )
+  })
+
+  it('tightens the names of a TBD side with its division’s, whenever that is set', async function () {
+    await insertFixtureUsers(f.h.db, {
+      id: 421,
+      legacyId: 'usr_privacy_open_side',
+      display_name: 'Satchel Paige',
+      first_name: 'Satchel',
+      last_name: 'Paige'
+    })
+    const gameId = makeId('game')
+    await f.h.db
+      .insertInto('games')
+      .values({
+        id: gameId,
+        home_team_id: f.teamA,
+        away_team_id: null,
+        division_id: f.divisionA,
+        start_at: new Date(Date.now() + 86_400_000)
+      })
+      .execute()
+    const filled = await fillOpenSides(
+      f.h.db,
+      gameId,
+      actor(101),
+      undefined,
+      SCORING_FEATURES
+    )
+    const placeholder = filled!.after.away
+    await f.h.db
+      .insertInto('memberships')
+      .values({
+        id: makeId('membership'),
+        user_id: userIdOfGumbo(421),
+        team_id: placeholder,
+        role: 'member',
+        is_player: true
+      })
+      .execute()
+    const format = async (): Promise<unknown[]> => [
+      (await teamFormats(f.h.db, [placeholder])).get(placeholder),
+      (await currentFormats(f.h.db, [userIdOfGumbo(421)])).get(
+        userIdOfGumbo(421)
+      )
+    ]
+    await set('divisions', f.divisionA, 'full')
+    expect(await format()).deep.equals(['full', 'full'])
+    await set('divisions', f.divisionA, 'firstLastInitial')
+    expect(await format()).deep.equals(['firstLastInitial', 'firstLastInitial'])
   })
 })

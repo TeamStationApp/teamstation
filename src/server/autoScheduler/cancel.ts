@@ -2,7 +2,9 @@ import type { Kysely } from 'kysely'
 
 import { namedTeamIds } from '../../common/openSides'
 import type { Database } from '../db/database'
+import { settlePlaceholders } from '../games/openSides'
 import type { Clock } from '../groups/requests'
+import { requestedSides } from '../schedule/supersedeGameRequests'
 import { notifyGameChanges } from '../socket/gameChanges'
 import { noteScopeChange } from '../socket/syncRevision'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
@@ -73,19 +75,31 @@ export async function cancelAsRescheduled(
     .execute()
   if (cancelled.length === 0) return []
   const ids = cancelled.map(game => game.id)
-  // A clearing supersedes only the request IDs bound to its confirmation.
-  if (reason !== 'cleared')
-    await trx
-      .updateTable('group_requests')
-      .set({
-        status: 'superseded',
-        resolved_at: clock.now(),
-        resolved_by: actorId
-      })
-      .where('kind', 'in', ['game', 'gameChange'])
-      .where('game_id', 'in', ids)
-      .where('status', '=', 'pending')
-      .execute()
+  // A clearing supersedes only the request IDs bound to its confirmation,
+  // and settles what those held itself.
+  const closed =
+    reason === 'cleared'
+      ? []
+      : await trx
+          .updateTable('group_requests')
+          .set({
+            status: 'superseded',
+            resolved_at: clock.now(),
+            resolved_by: actorId
+          })
+          .where('kind', 'in', ['game', 'gameChange'])
+          .where('game_id', 'in', ids)
+          .where('status', '=', 'pending')
+          .returning(['kind', 'terms'])
+          .execute()
+  await settlePlaceholders(
+    trx,
+    [
+      ...cancelled.flatMap(game => [game.home_team_id, game.away_team_id]),
+      ...requestedSides(closed)
+    ],
+    clock
+  )
   for (const game of cancelled) {
     const teams = namedTeamIds(game.home_team_id, game.away_team_id)
     for (const teamId of teams)
