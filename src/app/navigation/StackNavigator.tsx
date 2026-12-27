@@ -31,6 +31,7 @@ import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 import { REVERSE_HOLD_MS, useMountOrder } from '../components/mountOrder'
 import { readNow } from '../components/readNow'
 import { useMotionPreference } from '../components/useMotionPreference'
+import { useTheme } from '../theme/ThemeContext'
 import { usePredictiveBack } from './predictiveBack'
 import type { PredictiveBackHandlers } from './predictiveBackTypes'
 import { type SceneRole, SceneSlot } from './sceneSlot'
@@ -916,6 +917,12 @@ function SceneFrame(props: SceneFrameProps): React.ReactElement {
   // Whether it has been in sight since it was made.
   const [seen, setSeen] = useState(!hidden)
   if (!hidden && !seen) setSeen(true)
+  // iOS never draws any glass in a scene made at an opacity of 0, not even
+  // glass made there once the scene is in sight. One made hidden is behind a
+  // veil of the page's color instead, until it is first in sight: the screen
+  // on top may be clear while it loads.
+  const veiled = Platform.OS === 'ios' && hidden && !seen
+  const theme = useTheme()
   const frame = (
     <Animated.View
       dataSet={{ scene: props.sceneKey, sceneRole: sceneRoleOf(role, place) }}
@@ -926,11 +933,8 @@ function SceneFrame(props: SceneFrameProps): React.ReactElement {
         { zIndex: z, pointerEvents: inactive ? 'none' : 'auto' },
         place === 'upper' && presentation === 'push' && styles.edgeShadow,
         hidden &&
-          (Platform.OS === 'web'
-            ? styles.gone
-            : Platform.OS === 'ios' && !seen
-              ? styles.faint
-              : styles.invisible),
+          !veiled &&
+          (Platform.OS === 'web' ? styles.gone : styles.invisible),
         moving
       ]}
     >
@@ -950,6 +954,15 @@ function SceneFrame(props: SceneFrameProps): React.ReactElement {
         frame
       ) : (
         <GestureDetector gesture={pan}>{frame}</GestureDetector>
+      )}
+      {veiled && (
+        <View
+          dataSet={{ sceneVeil: props.sceneKey }}
+          style={[
+            StyleSheet.absoluteFill,
+            { backgroundColor: theme.backgroundColor }
+          ]}
+        />
       )}
     </View>
   )
@@ -983,13 +996,6 @@ const styles = StyleSheet.create({
   gone: { visibility: 'hidden' } as unknown as ViewStyle,
   invisible: {
     opacity: 0
-  },
-  // For a scene made hidden, until it is first in sight: in one made at an
-  // opacity of 0, iOS never draws any glass, not even glass made there once
-  // the scene is in sight. It lies under the screen on top, so nobody sees
-  // it. iOS takes an opacity under 0.01 for 0.
-  faint: {
-    opacity: 0.02
   },
   dim: {
     ...StyleSheet.absoluteFill,

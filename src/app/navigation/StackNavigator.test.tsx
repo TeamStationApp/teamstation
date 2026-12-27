@@ -13,6 +13,7 @@ import {
   translationOf
 } from '../../test/frameClock'
 import { useHeaderHandoff } from '../components/headerSlot'
+import { tsBallpark } from '../theme/tsBallpark'
 import {
   backGestureHandlers,
   type StackDragControls,
@@ -590,12 +591,30 @@ describe('stack navigator', function () {
     }
     const opacity = (element: HTMLElement): string =>
       getComputedStyle(element).opacity
+    const veil = (key: string): HTMLElement | null =>
+      host.querySelector<HTMLElement>(`[data-scene-veil="${key}"]`)
 
-    it('draws it faintly on iOS, enough for its glass, until it is in sight', async function () {
+    it('draws it behind a veil on iOS, for its glass, until it is in sight', async function () {
       on('ios')
       const made = await madeUnderScorer()
-      // iOS takes less than 0.01 for hidden.
-      expect(Number(opacity(made))).within(0.01, 0.05)
+      expect(opacity(made)).equals('1')
+      // Before the whole of it, in the page's color, with nothing let through.
+      const front = veil('game')
+      expect(
+        made.compareDocumentPosition(front!) & Node.DOCUMENT_POSITION_FOLLOWING
+      ).not.equals(0)
+      const { position, top, right, bottom, left, backgroundColor } =
+        getComputedStyle(front!)
+      expect([position, top, right, bottom, left]).deep.equals([
+        'absolute',
+        '0px',
+        '0px',
+        '0px',
+        '0px'
+      ])
+      const page = document.createElement('div')
+      page.style.backgroundColor = tsBallpark.backgroundColor
+      expect(backgroundColor).equals(page.style.backgroundColor)
       // Out of reach of a touch and of the screen reader all the while.
       expect(made.getAttribute('aria-hidden')).equals('true')
       expect(getComputedStyle(made).pointerEvents).equals('none')
@@ -612,6 +631,7 @@ describe('stack navigator', function () {
       )
       expect(wrapper('game')).equals(made)
       expect(opacity(made)).equals('1')
+      expect(veil('game')).equals(null)
       await advance(COVER_MS + 32)
       expect(opacity(made)).equals('1')
       await show(
@@ -621,16 +641,19 @@ describe('stack navigator', function () {
       await advance(PUSH_MS + 32)
       expect(covered()).deep.equals(['game'])
       expect(opacity(made)).equals('0')
+      expect(veil('game')).equals(null)
       expect(mounts.get('game')).equals(1)
     })
 
     it('never draws it on Android or the web, nor a seen screen on iOS', async function () {
       on('android')
-      expect(opacity(await madeUnderScorer())).equals('0')
+      const kept = await madeUnderScorer()
+      expect(opacity(kept)).equals('0')
+      expect(veil('game')).equals(null)
       on('web')
       const made = await madeUnderScorer()
       expect(getComputedStyle(made).visibility).equals('hidden')
-      expect(opacity(made)).not.equals('0.02')
+      expect(veil('game')).equals(null)
       on('ios')
       await start(scene('team'))
       await show(
@@ -644,6 +667,7 @@ describe('stack navigator', function () {
       const seen = host.querySelector<HTMLElement>('[data-scene="team"]')!
       expect(covered()).deep.equals(['team'])
       expect(opacity(seen)).equals('0')
+      expect(veil('team')).equals(null)
     })
   })
 
