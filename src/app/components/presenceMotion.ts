@@ -405,6 +405,51 @@ export function useGoneRow(drop: (key: string) => void): (key: string) => void {
   )
 }
 
+/** A fade under way: when it began, and the strength it began from. */
+export interface FadeBegun {
+  at: number
+  from: number
+}
+
+/** How far through a fade `FADE_EASE` has done `done` of it: its inverse. */
+const progressAt = (done: number): number => 1 - Math.sqrt(1 - within(done))
+
+/** How strong a view fading in (`begun`; undefined for one that stood) is drawn now. */
+export const strengthComing = (
+  begun: FadeBegun | undefined,
+  now: number
+): number =>
+  begun == null
+    ? 1
+    : FADE_EASE(progressAt(begun.from) + (now - begun.at) / FADE_IN_MS)
+
+/** How strong a view fading out is drawn now. */
+export const strengthGoing = (begun: FadeBegun, now: number): number =>
+  1 - FADE_EASE(progressAt(1 - begun.from) + (now - begun.at) / FADE_OUT_MS)
+
+/**
+ * The two fades taken up part-way, from the strength (0 to 1) a view is drawn
+ * at: what comes back while it was going, and what goes while it was coming.
+ * For the web alone, where an animation with a delay below zero starts as far
+ * in; a phone would play it from its start.
+ */
+export const fadeInFrom = (strength: number): typeof FADE_IN =>
+  strength <= 0
+    ? FADE_IN
+    : eased(
+        FadeIn.duration(FADE_IN_MS)
+          .delay(-progressAt(strength) * FADE_IN_MS)
+          .reduceMotion(ReduceMotion.Never)
+      )
+export const fadeOutFrom = (strength: number): typeof FADE_OUT =>
+  strength >= 1
+    ? FADE_OUT
+    : eased(
+        FadeOut.duration(FADE_OUT_MS)
+          .delay(-progressAt(1 - strength) * FADE_OUT_MS)
+          .reduceMotion(ReduceMotion.Never)
+      )
+
 /**
  * On the web, before `box` goes by `FADE_OUT`: Reanimated then moves what it
  * holds into a stand-in, where each `FADE_IN` or cross-fade to a new place

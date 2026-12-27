@@ -16,12 +16,20 @@ export function scoringBand(_colour: string): ViewStyle {
 export function useFieldSurface(
   _mode?: 'field' | 'scoring' | 'contained',
   _active?: boolean
-): { ref: RefObject<HostInstance | null>; root: ViewStyle; safe: ViewStyle } {
+): {
+  ref: RefObject<HostInstance | null>
+  root: ViewStyle
+  place: ViewStyle
+  fill: ViewStyle
+  safe: ViewStyle
+} {
   const ref = useRef<HostInstance>(null)
   const insets = useInsets()
   return {
     ref,
     root: { flex: 1, overflow: 'hidden' },
+    place: { flex: 1, overflow: 'hidden' },
+    fill: { position: 'absolute', inset: 0, overflow: 'hidden' },
     safe: fieldSafePadding(insets)
   }
 }

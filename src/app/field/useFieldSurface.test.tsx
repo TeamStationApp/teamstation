@@ -485,6 +485,25 @@ describe('the scorer on a page Safari has scrolled', function () {
     }
   })
 
+  it('gives where the scorer stands and how it is filled apart, for views that fade over each other there', async function () {
+    let surface: ReturnType<typeof useFieldSurface>
+    function Read(): null {
+      surface = useFieldSurface('scoring')
+      return null
+    }
+    await render(<Read />)
+    const { root: whole, place, fill } = surface!
+    // Only the place follows the scroll, so what fills it is moved once.
+    expect(place).includes({ top: `var(${OFFSET}, 0px)` })
+    expect(fill).includes({ position: 'absolute', inset: 0 })
+    expect(fill).not.has.property('top')
+    // The place clips nothing: the strip above belongs to what fills it.
+    expect(place).not.has.any.keys('contain', 'overflow', 'boxShadow')
+    const { position, inset, ...drawn } = fill as Record<string, unknown>
+    expect(drawn).has.any.keys('boxShadow')
+    expect({ ...place, ...drawn }).deep.equals(whole)
+  })
+
   describe('as the toolbar slides', function () {
     interface Carried {
       element: HTMLElement

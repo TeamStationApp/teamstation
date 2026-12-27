@@ -8,7 +8,6 @@ import React, {
   useState
 } from 'react'
 import {
-  type HostInstance,
   Platform,
   Pressable,
   type StyleProp,
@@ -291,7 +290,6 @@ const KeptFieldContext = createContext<Relay<KeptFieldDraw | undefined> | null>(
  * the props of the screen drawn last and keeps them while none is drawn.
  */
 export function FieldKeeper(props: {
-  rootRef?: React.Ref<HostInstance>
   rootStyle?: ViewStyle
   children: React.ReactNode
 }): React.ReactElement {
@@ -302,8 +300,6 @@ export function FieldKeeper(props: {
   return (
     <KeptFieldContext.Provider value={relay}>
       <View
-        ref={props.rootRef}
-        testID="scoring-viewport"
         style={[
           { backgroundColor: theme.backgroundColor },
           props.rootStyle ?? { flex: 1 }
