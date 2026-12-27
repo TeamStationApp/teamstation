@@ -312,7 +312,17 @@ describe('division teams and standings without the division game rows', function
       const home = await table(world.c)
       expect(home[teams.c1]).equals(1)
       expect(home).not.have.property(teams.d1)
-      expect((await table(world.d))[teams.d1]).equals(countsInBoth ? 1 : 0)
+      const away = await table(world.d)
+      expect(away[teams.d1]).equals(countsInBoth ? 1 : 0)
+      // D lists c1, a visitor in a game entered by hand there, whose crossover
+      // counts in C alone.
+      expect(away[teams.c1]).equals(0)
+      const sideIn = async (divisionId: string): Promise<unknown[]> =>
+        (await divisionResults(db, divisionId))
+          .filter(({ id }) => id === game)
+          .map(({ side }) => side)
+      expect(await sideIn(world.c)).deep.equals([countsInBoth ? 'home' : null])
+      expect(await sideIn(world.d)).deep.equals(countsInBoth ? ['away'] : [])
       // Its cards count the game where its schedule lists it.
       const cards = await divisionGameCounts(db, [world.c, world.d])
       expect(cards.get(world.c)!.games).equals(earlier.get(world.c)!.games + 1)

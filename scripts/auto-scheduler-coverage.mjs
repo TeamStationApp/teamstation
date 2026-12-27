@@ -166,6 +166,8 @@ const tsSuites = [
   // Fixes M2: a division is dates, scheduled in each field’s local time.
   'src/common/eventTime.test.ts',
   'src/common/divisionScheduling.test.ts',
+  // A division's standings, with its crossovers' sides.
+  'src/common/divisionStandings.test.ts',
   'src/server/groups/authority.integration.test.ts',
   'src/server/groups/parentTerms.integration.test.ts',
   // Fixes M5: T-ball as a size of its own, and the add icon in the phone font.
@@ -365,6 +367,7 @@ const appSuites = [
   // Their sections' motion, and the shell's toast.
   'src/app/components/ChoiceSheet.test.tsx',
   'src/app/components/Reveal.test.tsx',
+  'src/app/components/usePinnedHead.native.test.tsx',
   'src/app/components/Moved.test.tsx',
   'src/app/components/presenceMotion.test.tsx',
   'src/app/components/modalPresence.test.tsx',

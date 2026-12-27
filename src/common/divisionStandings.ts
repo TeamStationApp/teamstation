@@ -15,9 +15,19 @@ export interface DivisionResult {
   homeScore: number | null
   awayScore: number | null
   exhibition: boolean
+  /**
+   * Which of its teams plays in the division whose standings these are, for a
+   * crossover that counts in both teams' divisions; null for any other game,
+   * which counts for both of its teams.
+   */
+  side: 'home' | 'away' | null
 }
 
-/** Published results alone determine records; scheduled teams still have a zero row. */
+/**
+ * Published results alone determine records; scheduled teams still have a zero
+ * row. A crossover counts only for the division's own side, though the other
+ * team is listed here too, by a game of theirs entered by hand.
+ */
 export function divisionStandings(
   teams: DivisionTeam[],
   games: DivisionResult[],
@@ -56,6 +66,7 @@ export function divisionStandings(
     )
       continue
     for (const side of ['home', 'away'] as const) {
+      if (game.side != null && game.side !== side) continue
       const row = byId.get(side === 'home' ? game.homeTeamId : game.awayTeamId)
       if (row == null) continue
       const own: number = side === 'home' ? game.homeScore : game.awayScore
