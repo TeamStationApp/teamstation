@@ -271,6 +271,7 @@
 - fixed: On the phone app, a notice such as "Created Walker Buehler" stands above the keyboard instead of behind it; it eases up and down as the offline banner comes and goes
 - fixed: On the phone app, turning on Use league hours opens the week into place instead of showing it all at once
 - fixed: Division and season settings: the words under Time frame line up with its title, and a time frame or season that could not be saved is explained right under its own row, with no line drawn between them.
+- fixed: An API key that can edit schedules can have a league it edits use a Google place nobody has claimed for scheduling, as the person it acts for can, instead of being refused
 - fixed: Add game in a schedule preview: choosing another division clears the field and size when that division does not play on the field
 - fixed: On the web, a tap on a tab strip slides the pill and fades the tabs' names on a page that is slow to draw too, instead of changing them all at once
 - changed: Seasons are now divisions. A season groups divisions that play at the same time (TeamStation 2.0, API breaking change).
