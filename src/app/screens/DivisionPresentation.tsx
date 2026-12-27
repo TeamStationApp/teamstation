@@ -54,7 +54,7 @@ import { ActionList } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { useFollowing } from '../components/FollowButton'
 import { HeroControls } from '../components/HeroControls'
-import { HeroTop } from '../components/HeroTop'
+import { heroTileId, HeroTop } from '../components/HeroTop'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { AfterRows, listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
@@ -285,22 +285,6 @@ export function DivisionPresentation(
   const styles = getStyles(theme)
   const width = usePaneWidth()
   const mayView = publicDetail?.canViewPrivate ?? true
-  // A visitor who neither runs this division nor belongs to it can follow it
-  // where an administrator has the gear.
-  const follow = useFollowing(
-    client,
-    { kind: 'division', id: division.id },
-    division.name,
-    props.onSettings == null &&
-      publicDetail != null &&
-      !publicDetail.canViewPrivate
-  )
-  const mayManage = useMayManage(
-    client,
-    'division',
-    division.id,
-    props.onSettings != null && publicDetail == null
-  )
   const management = props.management
   // Its members and role holders read the division's people, as the server
   // says on the group's page. Opened from anywhere else, such as Home, the
@@ -830,39 +814,14 @@ export function DivisionPresentation(
       hero={
         <Card style={styles.identity} ref={handoff.ref}>
           <View style={styles.identityHead}>
-            <HeroTop
-              tile={
-                <InPlaceFade
-                  id={`${division.name}\n${mark ?? leagueMark ?? ''}`}
-                  hold
-                >
-                  <GroupEmblem
-                    kind="division"
-                    id={division.id}
-                    leagueId={leagueId}
-                    name={division.name}
-                    uri={mark}
-                    leagueUri={leagueMark}
-                    size={2.25}
-                  />
-                </InPlaceFade>
-              }
-              name={division.name}
-              nameStyle={styles.divisionName}
-              gapRem={theme.spaceSmRem}
-              controls={
-                <HeroControls
-                  kind="Division"
-                  follow={follow}
-                  gear={{
-                    shown:
-                      props.onSettings != null &&
-                      (publicDetail != null || mayManage),
-                    label: 'Division settings',
-                    onPress: props.onSettings
-                  }}
-                />
-              }
+            <DivisionHero
+              client={client}
+              division={division}
+              publicDetail={publicDetail}
+              leagueId={leagueId}
+              uri={mark}
+              leagueUri={leagueMark}
+              onSettings={props.onSettings}
             />
             {/* A re-read that gives or takes the season grows it in or
               collapses it, the card's lines below moving with it. */}
@@ -1541,6 +1500,76 @@ const DivisionGameCard = memo(function DivisionGameCard(props: {
     </Card>
   )
 })
+
+/**
+ * The top of the division's card. It asks by itself whether this person
+ * follows or manages the division, so an answer or a press draws the card
+ * again and not the page's lists.
+ */
+function DivisionHero({
+  client,
+  division,
+  publicDetail,
+  leagueId,
+  uri,
+  leagueUri,
+  onSettings
+}: Pick<
+  DivisionPresentationProps,
+  'client' | 'division' | 'publicDetail' | 'onSettings'
+> &
+  Pick<
+    React.ComponentProps<typeof GroupEmblem>,
+    'leagueId' | 'uri' | 'leagueUri'
+  >): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  // A visitor who neither runs this division nor belongs to it can follow it
+  // where an administrator has the gear.
+  const follow = useFollowing(
+    client,
+    { kind: 'division', id: division.id },
+    division.name,
+    onSettings == null && publicDetail != null && !publicDetail.canViewPrivate
+  )
+  const mayManage = useMayManage(
+    client,
+    'division',
+    division.id,
+    onSettings != null && publicDetail == null
+  )
+  return (
+    <HeroTop
+      tile={
+        <InPlaceFade id={heroTileId(division.name, uri ?? leagueUri)} hold>
+          <GroupEmblem
+            kind="division"
+            id={division.id}
+            leagueId={leagueId}
+            name={division.name}
+            uri={uri}
+            leagueUri={leagueUri}
+            size={2.25}
+          />
+        </InPlaceFade>
+      }
+      name={division.name}
+      nameStyle={styles.divisionName}
+      gapRem={theme.spaceSmRem}
+      controls={
+        <HeroControls
+          kind="Division"
+          follow={follow}
+          gear={{
+            shown: onSettings != null && (publicDetail != null || mayManage),
+            label: 'Division settings',
+            onPress: onSettings
+          }}
+        />
+      }
+    />
+  )
+}
 
 const getStyles = cacheStyles((theme: Theme) => ({
   // One pill's sections, spaced as the screen spaces them.

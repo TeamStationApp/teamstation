@@ -37,7 +37,7 @@ import { ActionList, CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { useFollowing } from '../components/FollowButton'
 import { HeroControls } from '../components/HeroControls'
-import { HeroTop } from '../components/HeroTop'
+import { heroTileId, HeroTop } from '../components/HeroTop'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { PillButton } from '../components/PillTabs'
 import { useMovedTransition } from '../components/presenceMotion'
@@ -1046,7 +1046,7 @@ function LeagueHeroContent({
     <>
       <HeroTop
         tile={
-          <InPlaceFade id={`${group.name}\n${group.imageUrl ?? ''}`} hold>
+          <InPlaceFade id={heroTileId(group.name, group.imageUrl)} hold>
             <GroupEmblem
               kind="league"
               id={group.id}

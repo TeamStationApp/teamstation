@@ -61,7 +61,7 @@ import { AddEventCard } from '../components/AddEventCard'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { useFollowing } from '../components/FollowButton'
 import { HeroControls } from '../components/HeroControls'
-import { HeroTop } from '../components/HeroTop'
+import { heroTileId, HeroTop } from '../components/HeroTop'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { AfterRows, listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
@@ -281,7 +281,6 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
       onSignIn={() => props.onSignIn?.()}
     />
   )
-  const { fontScale } = useWindowDimensions()
 
   // The team's name slides up into the header as its card goes under, and
   // comes back down when it returns. The header carries no title for this
@@ -526,19 +525,6 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
     reloads
   ])
 
-  const follows = onManage == null && (publicDetail != null || nonMemberView)
-  const follow = useFollowing(
-    client,
-    { kind: 'team', id: team.id },
-    team.name,
-    follows
-  )
-  const mayManage = useMayManage(
-    client,
-    'team',
-    team.id,
-    onManage != null && publicDetail == null
-  )
   // The whole list's, whichever of its rows are loaded.
   const counts = schedule.counts ?? videos.counts
 
@@ -595,55 +581,14 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
     <Screen {...pinned.screen} pagedList>
       <CardBand part={pinned.cardBand}>
         <Card style={styles.identity}>
-          <HeroTop
-            testID="team-hero-words"
-            tile={
-              <InPlaceFade id={`${team.name}\n${team.logoUrl ?? ''}`} hold>
-                <TeamEmblem
-                  teamId={team.id}
-                  uri={team.logoUrl}
-                  name={team.name}
-                  size={3.5}
-                />
-              </InPlaceFade>
-            }
-            name={team.name}
-            nameStyle={styles.teamName}
-            second={{
-              words:
-                standing == null
-                  ? undefined
-                  : `${standing.w}–${standing.l}${standing.t > 0 ? `–${standing.t}` : ''} · ${standing.played} played`,
-              style: styles.teamMeta
-            }}
-            gapRem={theme.spaceMdRem}
-            goesBelow={cardWidth =>
-              nameGoesBelowControls(
-                place != null,
-                onManage != null || follows,
-                cardWidth,
-                theme.rem(24) * fontScale
-              )
-            }
-            controls={
-              <HeroControls
-                testID="team-card-end"
-                kind="Team"
-                place={place == null ? undefined : placeLabel(place)}
-                placeBeside={onManage != null}
-                follow={follow}
-                gear={{
-                  shown:
-                    onManage != null && (publicDetail != null || mayManage),
-                  label:
-                    publicDetail == null
-                      ? lstrings.manage_open
-                      : 'Team settings',
-                  onPress: onManage,
-                  testID: 'team-card-gear'
-                }}
-              />
-            }
+          <TeamHero
+            client={client}
+            team={team}
+            isPublic={publicDetail != null}
+            nonMemberView={nonMemberView}
+            standing={standing}
+            place={place}
+            onManage={onManage}
           />
         </Card>
       </CardBand>
@@ -1114,6 +1059,95 @@ function VideoRows(props: {
 /** The line under a roster name; see `peopleSubtitle`. */
 export const rosterSubtitle = peopleSubtitle
 export { inheritedPill }
+
+/**
+ * The top of the team's card. It asks by itself whether this person follows
+ * or manages the team, so an answer or a press draws the card again and not
+ * the screen's lists.
+ */
+function TeamHero({
+  client,
+  team,
+  isPublic,
+  nonMemberView,
+  standing,
+  place,
+  onManage
+}: {
+  client: TeamStationClient
+  team: TeamSummary
+  /** Shown from the public projection. */
+  isPublic: boolean
+  nonMemberView: boolean
+  standing?: StandingsRow
+  place?: number
+  onManage?: () => void
+}): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const { fontScale } = useWindowDimensions()
+  const follows = onManage == null && (isPublic || nonMemberView)
+  const follow = useFollowing(
+    client,
+    { kind: 'team', id: team.id },
+    team.name,
+    follows
+  )
+  const mayManage = useMayManage(
+    client,
+    'team',
+    team.id,
+    onManage != null && !isPublic
+  )
+  return (
+    <HeroTop
+      testID="team-hero-words"
+      tile={
+        <InPlaceFade id={heroTileId(team.name, team.logoUrl)} hold>
+          <TeamEmblem
+            teamId={team.id}
+            uri={team.logoUrl}
+            name={team.name}
+            size={3.5}
+          />
+        </InPlaceFade>
+      }
+      name={team.name}
+      nameStyle={styles.teamName}
+      second={{
+        words:
+          standing == null
+            ? undefined
+            : `${standing.w}–${standing.l}${standing.t > 0 ? `–${standing.t}` : ''} · ${standing.played} played`,
+        style: styles.teamMeta
+      }}
+      gapRem={theme.spaceMdRem}
+      goesBelow={cardWidth =>
+        nameGoesBelowControls(
+          place != null,
+          onManage != null || follows,
+          cardWidth,
+          theme.rem(24) * fontScale
+        )
+      }
+      controls={
+        <HeroControls
+          testID="team-card-end"
+          kind="Team"
+          place={place == null ? undefined : placeLabel(place)}
+          placeBeside={onManage != null}
+          follow={follow}
+          gear={{
+            shown: onManage != null && (isPublic || mayManage),
+            label: isPublic ? 'Team settings' : lstrings.manage_open,
+            onPress: onManage,
+            testID: 'team-card-gear'
+          }}
+        />
+      }
+    />
+  )
+}
 
 /** `1st Place`, `2nd Place`, `11th Place`. */
 function placeLabel(place: number): string {
