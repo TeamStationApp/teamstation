@@ -8,6 +8,7 @@ import {
   type WebSession
 } from '../../../core/spec'
 import { exists, waitForCss } from '../../../core/webReads'
+import { overlayScrollbars } from '../../../rigs/motionSession'
 import { addedNotice, missingPeople } from '../../../rigs/people/addPeopleLogic'
 
 /**
@@ -217,52 +218,56 @@ export default defineHarness({
           if (field === null) throw new Error(`No element at ${selector}`)
           return field.getBoundingClientRect().top
         }, '[aria-label="E-mail addresses"]')
-      const before = await emailTop()
-      await fill(web, 'Search users', sheet.search)
-      await web.m.assertVisible({ text: `Select ${name(0)}`, timeout: 10000 })
-      const shown = await web.web.evaluate(
-        (rows: string) => document.querySelectorAll(rows).length,
-        `${RESULTS} [role="button"]`
-      )
-      const top = await emailTop()
-      const identity = await web.web.evaluate(
-        (row: string) => {
-          const found = document.querySelector(row)
-          if (found === null) throw new Error(`No row at ${row}`)
-          return found.textContent
-        },
-        `[aria-label="Select ${name(0)}"]`
-      )
-      await ctx.checkpoint('account-results', {
-        expect: [
-          { text: `Select ${name(0)}` },
-          { id: 'account-search-results' }
-        ],
-        // The sheet's form and the overlay around the rows. Everything that
-        // carries this run's names is masked: the search, each result row,
-        // every control labelled with a name (the account row and its
-        // emblem, whose colour follows the account), and every drawn text
-        // that names the world's team or people.
-        golden: {
-          mask: [
-            { css: '[aria-label="Search users"]' },
-            { css: `${RESULTS} [role="button"]`, every: true },
-            {
-              css: `[aria-label*="${nonceOf(sheet.search)}"]`,
-              every: true
-            },
-            ...(await nonceMasks(web, nonceOf(sheet.search)))
-          ]
-        },
-        readBack: async () => {
-          // Five of the six, over the form: the address field stays put.
-          expect(shown, 'results').equals(5)
-          expect(top, 'the address field').equals(before)
-          // The row's initials, and an affiliation line that names only
-          // teams the searcher may see: not Demo Eagles, in league B.
-          expect(identity).includes('MB')
-          expect(identity).not.includes('Demo Eagles')
-        }
+      // Browsers differ in whether a scrollbar takes width, and one that does
+      // moves the whole form; the results keep the place measured as they open.
+      await overlayScrollbars(web, async () => {
+        const before = await emailTop()
+        await fill(web, 'Search users', sheet.search)
+        await web.m.assertVisible({ text: `Select ${name(0)}`, timeout: 10000 })
+        const shown = await web.web.evaluate(
+          (rows: string) => document.querySelectorAll(rows).length,
+          `${RESULTS} [role="button"]`
+        )
+        const top = await emailTop()
+        const identity = await web.web.evaluate(
+          (row: string) => {
+            const found = document.querySelector(row)
+            if (found === null) throw new Error(`No row at ${row}`)
+            return found.textContent
+          },
+          `[aria-label="Select ${name(0)}"]`
+        )
+        await ctx.checkpoint('account-results', {
+          expect: [
+            { text: `Select ${name(0)}` },
+            { id: 'account-search-results' }
+          ],
+          // The sheet's form and the overlay around the rows. Everything that
+          // carries this run's names is masked: the search, each result row,
+          // every control labelled with a name (the account row and its
+          // emblem, whose colour follows the account), and every drawn text
+          // that names the world's team or people.
+          golden: {
+            mask: [
+              { css: '[aria-label="Search users"]' },
+              { css: `${RESULTS} [role="button"]`, every: true },
+              {
+                css: `[aria-label*="${nonceOf(sheet.search)}"]`,
+                every: true
+              },
+              ...(await nonceMasks(web, nonceOf(sheet.search)))
+            ]
+          },
+          readBack: async () => {
+            // Five of the six, over the form: the address field stays put.
+            expect(shown, 'results').equals(5)
+            expect(top, 'the address field').equals(before)
+            // The row's initials, and an affiliation line that names only
+            // teams the searcher may see: not Demo Eagles, in league B.
+            expect(identity).includes('MB')
+            expect(identity).not.includes('Demo Eagles')
+          }
+        })
       })
       await tap(web, `Select ${name(0)}`)
       expect(await valueOf(web, '[aria-label="Search users"]')).equals('')
