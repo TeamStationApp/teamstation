@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React from 'react'
+import React, { act, useState } from 'react'
 
 import { TeamStationClient } from '../../common/api'
 import {
@@ -10,16 +10,32 @@ import {
   type PublicGroup,
   type SearchRow
 } from '../../common/publicGroups'
+import { propsAround } from '../../test/drawnProps'
 import {
   fill,
   find,
+  layOutAll,
   mount,
+  preferMotion,
   press,
   settle,
   text,
   unmount
 } from '../../test/gameFormDom'
+import {
+  byId,
+  cameIn,
+  endModalMotion,
+  fadesOut,
+  frame,
+  modalMotion,
+  modalUp,
+  onPlatform,
+  shrinksAway,
+  tap
+} from '../../test/motionDom'
 import { Button } from '../components'
+import { Reveal } from '../components/Reveal'
 import { type SideChoice, TBD } from './gameDraft'
 import { orderCustodians, type TeamChoice } from './PlaceholderTeamForm'
 import { teamRowContext, TeamSelectorScene } from './TeamSelectorScene'
@@ -208,14 +224,18 @@ describe('team selector scene', () => {
       search: async query => (query === 'zz' ? [] : [visitors])
     })
     await open(client)
+    await fill('Search all teams', 'V')
+    await settle(200)
     await fill('Search all teams', 'Vis')
+    await settle(300)
     expect(asked.searched).deep.equals([])
-    await settle()
+    await settle(350)
+    // Once, half a second after the last keystroke.
     expect(asked.searched).deep.equals(['Vis'])
     expect(text()).not.includes('Suggested')
     expect(text()).includes('Placeholder')
     await fill('Search all teams', 'zz')
-    await settle()
+    await settle(600)
     expect(text()).includes('No teams match “zz”.')
     const labels = [
       ...document.querySelectorAll<HTMLElement>('[role="button"]')
@@ -430,5 +450,457 @@ describe('team selector scene', () => {
     expect(getComputedStyle(find('Withdraw Demo Hawks')!).minHeight).equals(
       '48px'
     )
+  })
+})
+
+describe('the team selector as it changes', () => {
+  let still: (() => void) | undefined
+  let web: (() => void) | undefined
+  /** Gives the window back jsdom's own height. */
+  let unsized: (() => void) | undefined
+  afterEach(async () => {
+    await unmount()
+    still?.()
+    web?.()
+    unsized?.()
+    still = undefined
+    web = undefined
+    unsized = undefined
+  })
+
+  type SceneProps = React.ComponentProps<typeof TeamSelectorScene>
+  /** Opens the scene; `give` then changes what it is given. */
+  async function opened(
+    client: TeamStationClient,
+    first: Partial<SceneProps> = {}
+  ): Promise<{
+    picks: SideChoice[]
+    give: (props: Partial<SceneProps>) => Promise<void>
+  }> {
+    const picks: SideChoice[] = []
+    let change!: (props: Partial<SceneProps>) => void
+    const excluded: string[] = []
+    function Opener(): React.ReactElement {
+      const [props, setProps] = useState(first)
+      change = next => {
+        setProps(held => ({ ...held, ...next }))
+      }
+      return (
+        <TeamSelectorScene
+          client={client}
+          title="Choose Away Team"
+          anchor={{ teamId: 'tem_hawks' }}
+          excludeIds={excluded}
+          custodians={[custodian]}
+          onChoose={choice => picks.push(choice)}
+          onClose={() => undefined}
+          {...props}
+        />
+      )
+    }
+    await mount(<Opener />)
+    return {
+      picks,
+      give: async props => {
+        await act(async () => {
+          change(props)
+        })
+      }
+    }
+  }
+  const search = async (words: string): Promise<void> => {
+    await fill('Search all teams', words)
+    await settle(600)
+  }
+
+  it('marks TBD as chosen only while the side is TBD', async () => {
+    const { give } = await opened(api().client, { allowTbd: true })
+    const selected = (): string | null =>
+      byId('team-tbd')!.getAttribute('aria-selected')
+    expect(selected()).not.equals('true')
+    await give({ currentIsTbd: true })
+    expect(selected()).equals('true')
+  })
+
+  it('is closed once hidden: it loads, searches and chooses nothing', async () => {
+    let answer!: (group: PublicGroup) => void
+    const { client, asked } = api({
+      group: async () =>
+        await new Promise(resolve => {
+          answer = resolve
+        })
+    })
+    const { picks, give } = await opened(client, { allowTbd: true })
+    await press('Choose Demo Herons')
+    await give({ visible: false })
+    expect(modalUp(byId('team-selector'))).equals(false)
+    await act(async () => {
+      answer(asPublicGroup({ ...herons }))
+    })
+    expect(picks).deep.equals([])
+    // Drawn while it leaves, its rows answer no tap.
+    byId('team-tbd')!.click()
+    find('Choose Demo Owls')!.click()
+    await search('Vis')
+    expect(picks).deep.equals([])
+    expect(asked.searched).deep.equals([])
+    expect(asked.related).length(1)
+    await unmount()
+
+    const hidden = api()
+    await opened(hidden.client, { visible: false })
+    expect(hidden.asked.related).deep.equals([])
+  })
+
+  it('says nothing of a team that could not load once it is hidden', async () => {
+    let fail!: (error: Error) => void
+    const { client } = api({
+      group: async () =>
+        await new Promise((_resolve, reject) => {
+          fail = reject
+        })
+    })
+    const { give } = await opened(client)
+    await press('Choose Demo Herons')
+    await give({ visible: false })
+    await act(async () => {
+      fail(new Error('Team gone'))
+    })
+    expect(text()).not.includes('Team gone')
+  })
+
+  it('has its search under the title in a browser and docked on a phone', async () => {
+    await opened(api().client)
+    const field = (): Element =>
+      document.querySelector('[aria-label="Search all teams"]')!
+    expect(byId('search-dock')).equals(null)
+    expect(
+      field().compareDocumentPosition(byId('team-create-placeholder')!) &
+        window.Node.DOCUMENT_POSITION_FOLLOWING
+    ).not.equals(0)
+    await unmount()
+
+    web = onPlatform('ios')
+    await opened(api().client)
+    expect(byId('search-dock')!.contains(field())).equals(true)
+    expect(
+      field().compareDocumentPosition(byId('team-create-placeholder')!) &
+        window.Node.DOCUMENT_POSITION_PRECEDING
+    ).not.equals(0)
+  })
+
+  it('keeps the rows on show until the next answer', async () => {
+    let answer!: (rows: SearchRow[]) => void
+    const { client } = api({
+      search: async () =>
+        await new Promise(resolve => {
+          answer = resolve
+        })
+    })
+    await opened(client)
+    await search('Vis')
+    expect(text()).includes('Suggested')
+    expect(find('Choose Demo Owls')).not.equals(undefined)
+    expect(byId('team-loading')).equals(null)
+    await act(async () => {
+      answer([visitors])
+    })
+    expect(text()).not.includes('Suggested')
+    expect(find('Choose Demo Owls')).equals(undefined)
+    expect(find('Choose Demo Visitors')).not.equals(undefined)
+  })
+
+  it('grows and shrinks its lines and rows', async () => {
+    still = preferMotion(false)
+    let answer!: (rows: SearchRow[]) => void
+    const { client } = api({
+      related: async () =>
+        await new Promise(resolve => {
+          answer = resolve
+        }),
+      search: async query => {
+        if (query === 'down') throw new Error('down')
+        return query === 'zz' ? [] : [owls]
+      }
+    })
+    await opened(client)
+    await shrinksAway('team-loading', async () => {
+      await act(async () => {
+        answer([owls, herons])
+      })
+    })
+    expect(byId('team-results')).not.equals(null)
+    await shrinksAway('team-suggested', async () => {
+      await search('Demo')
+    })
+    await shrinksAway('team-results', async () => {
+      await search('zz')
+    })
+    await shrinksAway('team-unmatched', async () => {
+      await search('Owls')
+    })
+    await search('down')
+    await shrinksAway('team-error', async () => {
+      await search('Owls')
+    })
+  })
+
+  it('takes no tap on a row that arrives or is pushed until it stands, then takes it again', async () => {
+    still = preferMotion(false)
+    let answer!: (rows: SearchRow[]) => void
+    const { client } = api({
+      related: async () =>
+        await new Promise(resolve => {
+          answer = resolve
+        }),
+      search: async () => [owls]
+    })
+    const { picks } = await opened(client, { allowTbd: true })
+    await settle(400)
+    await act(async () => {
+      answer([owls, herons])
+    })
+    await layOutAll()
+    const arriving = byId('team-results')!
+    expect(await tap(find('Choose Demo Owls'))).equals(false)
+    expect(await tap(byId('team-create-placeholder'))).equals(false)
+    await settle(100)
+    expect(parseFloat(arriving.style.height)).greaterThan(0)
+    expect(await tap(find('Choose Demo Owls'))).equals(false)
+    expect(picks).deep.equals([])
+    expect(byId('team-selector-form')).equals(null)
+    await settle(300)
+    expect(arriving.style.height).equals('auto')
+    expect(await tap(find('Choose Demo Owls'))).equals(true)
+    await settle(20)
+    expect(picks).length(1)
+    // One leaves: what it pulls up waits, and what stands above it does not.
+    await search('Owls')
+    expect(find('Choose Demo Owls')).not.equals(undefined)
+    expect(await tap(find('Choose Demo Owls'))).equals(false)
+    expect(await tap(byId('team-tbd'))).equals(true)
+    expect(picks).length(2)
+    await settle(300)
+    expect(await tap(byId('team-create-placeholder'))).equals(true)
+    expect(byId('team-selector-form')).not.equals(null)
+  })
+
+  it('draws each team in a card of its own, with its divisions, its staff and what it opens', async () => {
+    await opened(api().client, { allowTbd: true })
+    const cards = [
+      ...document.querySelectorAll<HTMLElement>(
+        '[data-testid="group-search-card"]'
+      )
+    ]
+    const ids = ['tem_owls', 'tem_hawks', 'tem_herons']
+    expect(cards).length(ids.length)
+    for (const [index, id] of ids.entries())
+      expect(cards[index].contains(byId(`team-result-${id}`))).equals(true)
+    const [first] = cards
+    expect(first.textContent).includes(
+      'Demo Regular · Demo Fall · Demo League A'
+    )
+    expect(first.textContent).includes('Ichiro, Mike T.')
+    expect(first.textContent).not.includes('Parents:')
+    // The row says what its label leaves out.
+    const row = byId('team-result-tem_owls')!
+    const said = row.getAttribute('aria-describedby')!
+    expect(document.getElementById(said)!.textContent).equals(
+      'Demo Regular · Demo Fall · Demo League A'
+    )
+    // TBD and Create Placeholder Team are no results.
+    for (const id of ['team-tbd', 'team-create-placeholder'])
+      expect(byId(id)!.closest('[data-testid="group-search-card"]')).equals(
+        null
+      )
+  })
+
+  it('grows in only the rows that can be on screen', async () => {
+    still = preferMotion(false)
+    // A row is its tile and its padding tall at the least: 72 points, ten of
+    // them on this window.
+    const page = document.documentElement
+    Object.defineProperty(page, 'clientHeight', {
+      configurable: true,
+      value: 720
+    })
+    unsized = () => {
+      delete (page as { clientHeight?: number }).clientHeight
+      window.dispatchEvent(new window.Event('resize'))
+    }
+    window.dispatchEvent(new window.Event('resize'))
+    const many = (name: string): SearchRow[] =>
+      Array.from({ length: 50 }, (_, index) =>
+        row({ id: `tem_${name}_${index}`, name: `${name} ${index}` })
+      )
+    const { client } = api({
+      related: async () => many('Old'),
+      search: async () => many('New')
+    })
+    await opened(client)
+    await settle(400)
+    await search('New')
+    const grows = (index: number): boolean =>
+      propsAround(find(`Choose New ${index}`)!, Reveal)!.appear === true
+    expect(grows(0)).equals(true)
+    expect(grows(9)).equals(true)
+    expect(grows(10)).equals(false)
+  })
+
+  it('names the search that was answered until the next answer', async () => {
+    const { client } = api({ search: async () => [] })
+    await opened(client)
+    await search('zz')
+    await fill('Search all teams', 'zy')
+    await settle(100)
+    expect(text()).includes('No teams match “zz”.')
+    const line = byId('team-unmatched')!.querySelector('[dir]')
+    await fadesOut(line, async () => {
+      await settle(600)
+    })
+    expect(text()).includes('No teams match “zy”.')
+    expect(cameIn(byId('team-unmatched')!.querySelector('[dir]'))).equals(true)
+  })
+
+  it('gives its search, list and dock up to the placeholder form as one, and takes them back', async () => {
+    await opened(api().client)
+    await search('Vis')
+    const field = document.querySelector<HTMLInputElement>(
+      '[aria-label="Search all teams"]'
+    )!
+    await act(async () => {
+      field.focus()
+    })
+    const list = byId('team-selector-list')!
+    expect(getComputedStyle(list).flexGrow).equals('1')
+    expect(cameIn(list)).equals(false)
+    await fadesOut(list, async () => {
+      await press('Create Placeholder Team')
+    })
+    expect(document.activeElement).not.equals(field)
+    const form = byId('team-selector-form')!
+    expect(getComputedStyle(form).flexGrow).equals('1')
+    expect(cameIn(form)).equals(true)
+    await fadesOut(form, async () => {
+      await press('Cancel')
+    })
+    expect(
+      document.querySelector<HTMLInputElement>(
+        '[aria-label="Search all teams"]'
+      )!.value
+    ).equals('Vis')
+    expect(find('Choose Demo Visitors')).not.equals(undefined)
+  })
+
+  it('fades in who may keep a placeholder on the same row', async () => {
+    const waiting = 'Finding who may keep a placeholder…'
+    const { give } = await opened(api().client, { custodianNote: waiting })
+    const row = byId('team-create-placeholder')!
+    expect(row.getAttribute('role')).equals(null)
+    const note = [...row.querySelectorAll('[dir]')].find(
+      node => node.textContent === waiting
+    )!
+    await fadesOut(note, async () => {
+      await give({ custodianNote: undefined })
+    })
+    expect(byId('team-create-placeholder')).equals(row)
+    expect(row.getAttribute('role')).equals('button')
+    const words = [...row.querySelectorAll('[dir]')].find(
+      node => node.textContent === 'A team that is not on TeamStation yet'
+    )!
+    expect(cameIn(words)).equals(true)
+    // The chevron comes last in the row.
+    expect((row.lastElementChild as HTMLElement).style.animationName).equals(
+      'FadeIn'
+    )
+  })
+
+  it('swaps the placeholder form’s steps in place and keeps what was entered', async () => {
+    await opened(api().client)
+    await press('Create Placeholder Team')
+    await fill('Team name', 'Riverside Owls')
+    const card = byId('placeholder-step')!
+    await fadesOut(find('Continue')!.parentElement, async () => {
+      await press('Continue')
+    })
+    expect(byId('placeholder-step')).equals(card)
+    expect(cameIn(find('Previous step')!.parentElement)).equals(true)
+    await fadesOut(find('Previous step')!.parentElement, async () => {
+      await press('Skip')
+    })
+    await fadesOut(find('Previous step')!.parentElement, async () => {
+      await press('Previous step')
+    })
+    await press('Previous step')
+    expect(
+      document.querySelector<HTMLInputElement>('[aria-label="Team name"]')!
+        .value
+    ).equals('Riverside Owls')
+  })
+
+  it('draws none of its rows again for a key typed in the search', async () => {
+    // Each row reads its team's name as it is drawn.
+    let drawn = 0
+    const teams = Array.from({ length: 12 }, (_, index) =>
+      Object.defineProperty(row({ id: `tem_${index}`, name: 'Demo' }), 'name', {
+        get: () => {
+          drawn++
+          return `Demo ${index}`
+        }
+      })
+    )
+    await opened(api({ related: async () => teams }).client)
+    expect(text()).includes('Demo 11')
+    drawn = 0
+    // Nor as the list that brought them settles.
+    await settle(350)
+    expect(drawn).equals(0)
+    await fill('Search all teams', 'D')
+    drawn = 0
+    await fill('Search all teams', 'De')
+    await fill('Search all teams', 'Dem')
+    expect(drawn).equals(0)
+  })
+
+  it('keeps the location scene drawn until it has gone, after Save and after Cancel', async () => {
+    await opened(api().client)
+    await press('Create Placeholder Team')
+    await fill('Team name', 'Riverside Owls')
+    await press('Continue')
+    const city = (): Element | null =>
+      document.querySelector('[aria-label="City"]')
+    await press('Location not set')
+    expect(modalUp(city())).equals(true)
+    // The form's own Cancel is not on this step: this one is the scene's.
+    await press('Cancel')
+    expect(modalUp(city())).equals(false)
+    await endModalMotion()
+    expect(city()).equals(null)
+    await press('Location not set')
+    await fill('City', 'Spring')
+    await settle()
+    await press('Choose Springfield, Demo Region, US')
+    await press('Save')
+    expect(modalUp(city())).equals(false)
+    await endModalMotion()
+    expect(city()).equals(null)
+    expect(text()).includes('Springfield')
+  })
+
+  it('slides with its location scene, and fades with Reduce Motion on', async () => {
+    const motions = async (): Promise<unknown[]> => {
+      await opened(api().client)
+      await frame()
+      const scene = modalMotion(byId('team-selector'))
+      await press('Create Placeholder Team')
+      await fill('Team name', 'Riverside Owls')
+      await press('Continue')
+      await press('Location not set')
+      return [scene, modalMotion(document.querySelector('[aria-label="City"]'))]
+    }
+    expect(await motions()).deep.equals(['fade', 'fade'])
+    await unmount()
+    still = preferMotion(false)
+    expect(await motions()).deep.equals(['slide', 'slide'])
   })
 })
