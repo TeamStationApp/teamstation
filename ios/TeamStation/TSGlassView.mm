@@ -53,6 +53,8 @@ static UIColor *TSColorFromHex(NSString *hex)
 @implementation TSGlassView {
   UIVisualEffectView *_effectView;
   UIViewPropertyAnimator *_blurAnimator;
+  NSTimer *_probe;
+  NSString *_born;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame
@@ -115,9 +117,40 @@ static UIColor *TSColorFromHex(NSString *hex)
   _effectView.layer.cornerCurve = curve;
 }
 
+/** Scratch only: every opacity above this view that is not 1, by its distance. */
+- (NSString *)probeChain
+{
+  NSMutableString *out = [NSMutableString new];
+  int depth = 0;
+  for (UIView *v = self; v != nil; v = v.superview, depth++) {
+    CALayer *drawn = v.layer.presentationLayer;
+    CGFloat now = drawn == nil ? -1 : drawn.opacity;
+    if (v.layer.opacity != 1 || now != 1 || v.hidden)
+      [out appendFormat:@"%d:%.3f/%.3f%@;", depth, v.layer.opacity, now, v.hidden ? @"H" : @""];
+  }
+  return out.length == 0 ? @"all1" : out;
+}
+
+- (void)probeNow
+{
+  self.accessibilityIdentifier = [NSString stringWithFormat:@"probe %@ size=%.1fx%.1f pane=%.1fx%.1f effect=%@ parts=%lu above=%@ born=%@",
+      _glassTint ?: @"plain", self.bounds.size.width, self.bounds.size.height,
+      _effectView.bounds.size.width, _effectView.bounds.size.height,
+      _effectView.effect == nil ? @"none" : NSStringFromClass(_effectView.effect.class),
+      (unsigned long)_effectView.subviews.count, [self probeChain], _born];
+}
+
 - (void)didMoveToWindow
 {
   [super didMoveToWindow];
+  if (self.window != nil && _probe == nil) {
+    _born = [self probeChain];
+    __weak TSGlassView *weak = self;
+    _probe = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer) {
+      if (weak == nil) [timer invalidate];
+      else [weak probeNow];
+    }];
+  }
   [self applyEffect];
 }
 
