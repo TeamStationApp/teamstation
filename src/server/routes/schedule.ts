@@ -27,6 +27,7 @@ import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { gameHasPlays, resolvedFenceDistance } from '../games/fenceDistance'
+import { settlePlaceholders } from '../games/openSides'
 import { maySwapSides } from '../games/swapSides'
 import { canAdminister, canScheduleFor, currentActor } from '../groups/rights'
 import { cleanBody } from '../jsonBody'
@@ -39,6 +40,7 @@ import {
   type ScheduleRights,
   scheduleRights
 } from '../schedule/scheduleGames'
+import { requestedSides } from '../schedule/supersedeGameRequests'
 import { teamDivisionForGame } from '../seasons/teamDivision'
 import { notifyGameChange } from '../socket/gameChanges'
 import { noteGameFigures, noteScopeChange } from '../socket/syncRevision'
@@ -339,7 +341,7 @@ export function scheduleRoutes(
         // A pending proposal for the game kept it in the division it left:
         // its terms no longer say what accepting would agree to, so it
         // closes, as a withdrawal's or a replacement's do.
-        await trx
+        const closed = await trx
           .updateTable('group_requests')
           .set({
             status: 'superseded',
@@ -349,7 +351,14 @@ export function scheduleRoutes(
           .where('kind', '=', 'game')
           .where('game_id', '=', gameId)
           .where('status', '=', 'pending')
+          .returning(['kind', 'terms'])
           .execute()
+        await settlePlaceholders(
+          trx,
+          [locked.home_team_id, locked.away_team_id, ...requestedSides(closed)],
+          undefined,
+          gameId
+        )
         await dropUnheldUmpireSlots(trx, gameId)
         await noteGameFigures(trx, gameId, locked)
         await notifyGameChange(trx, { game: gameId, kind: 'game' })

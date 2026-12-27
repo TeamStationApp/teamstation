@@ -56,8 +56,8 @@ import { nameOnce, readOnce, withRolesRead } from '../db/readOnce'
 import { runsOf } from '../db/runs'
 import { atBatOf } from '../events/atBatInProgress'
 import { playsDigest, readPlays } from '../events/postPlays'
-import { hasNamedSides } from '../games/namedSides'
-import { mayScoreOpenSide } from '../games/openSides'
+import { hasNamedSides, sideWasFilled } from '../games/namedSides'
+import { mayScoreOpenSide, settlePlaceholders } from '../games/openSides'
 import { gameSwapEffect } from '../games/swapEffect'
 import { maySwapSides, SWAP_REFUSED, swapGameSides } from '../games/swapSides'
 import {
@@ -103,6 +103,7 @@ import { divisionGameConsent } from './divisionGameConsent'
 import { proposalDivisions } from './pendingProjection'
 import {
   noteProposalScheduleScopes,
+  requestedSides,
   supersedeGameRequests
 } from './supersedeGameRequests'
 
@@ -422,7 +423,8 @@ async function scorerSwap(
 /**
  * Home and away may swap until the first pitch. Another team may replace
  * one, or be given an open side, only while nothing has been scored: no
- * play, no at-bat open, not under way. A named side never becomes open.
+ * play, no at-bat open, not under way, and no side filled by a first scoring
+ * write of any kind. A named side never becomes open.
  */
 async function requireEditableTeams(
   db: Kysely<Database>,
@@ -453,7 +455,8 @@ async function requireEditableTeams(
     old.currentPlay != null ||
     old.pregame != null ||
     old.status === 'inProgress' ||
-    old.status === 'final'
+    old.status === 'final' ||
+    (await sideWasFilled(db, old.id))
   )
     throw conflict(
       'Keep played games on their original teams; use an administrative identity correction when necessary'
@@ -1044,7 +1047,21 @@ export async function finishGameRequest(
     .where('id', '=', id)
     .execute()
   // Accepted above, it is not among those still waiting.
-  if (terms.gameId != null) await supersedeGameRequests(trx, gameId, clock)
+  const letGo =
+    terms.gameId == null
+      ? []
+      : await supersedeGameRequests(trx, [gameId], clock)
+  // Once this request and those are over, and the game is as it leaves it.
+  await settlePlaceholders(
+    trx,
+    [
+      before?.home_team_id ?? null,
+      before?.away_team_id ?? null,
+      ...requestedSides([request]),
+      ...letGo
+    ],
+    clock
+  )
   // A scheduler game's row is known once it exists.
   await trx
     .updateTable('schedule_preview_games')
@@ -1495,6 +1512,8 @@ export async function proposeGame(
     const { game, terms, replacement, originalIds } = proposal
     const id = makeId('invite')
     const sent = clock.now()
+    // The sides of the requests a replacement closes.
+    let letGo: Array<string | null> = []
     if (replacement && old != null) {
       const recipients = await schedulingRecipients(
         trx,
@@ -1509,7 +1528,7 @@ export async function proposeGame(
         })
         .where('id', '=', old.id)
         .execute()
-      await trx
+      const closed = await trx
         .updateTable('group_requests')
         .set({
           status: 'superseded',
@@ -1519,7 +1538,9 @@ export async function proposeGame(
         .where('kind', '=', 'game')
         .where('game_id', '=', old.id)
         .where('status', '=', 'pending')
+        .returning(['kind', 'terms'])
         .execute()
+      letGo = requestedSides(closed)
       await trx
         .insertInto('notification_events')
         .values({
@@ -1570,6 +1591,14 @@ export async function proposeGame(
       .execute()
     if ((await finishGameRequest(trx, id, clock)) && terms.gameId != null)
       acceptedGame = terms.gameId
+    // Once the game in its place, or the request for it that still waits, is
+    // there to hold them.
+    if (replacement && old != null)
+      await settlePlaceholders(
+        trx,
+        [old.home_team_id, old.away_team_id, ...letGo],
+        clock
+      )
     // A proposal left pending holds its field too. The game it places or
     // moves is named, so a game it lands on was there first.
     await refreshFieldWarnings(
@@ -1881,12 +1910,14 @@ export async function decideGameRequest(
     if (permitted.length === 0) throw forbidden()
     const status = requestStatus(request, clock)
     if (status !== 'pending') {
-      if (request.status === 'pending')
+      if (request.status === 'pending') {
         await trx
           .updateTable('group_requests')
           .set({ status: 'expired', resolved_at: clock.now() })
           .where('id', '=', id)
           .execute()
+        await settlePlaceholders(trx, requestedSides([request]), clock)
+      }
       await notifyProposalChange(trx, terms)
       return await requestById(trx, id)
     }
@@ -1903,6 +1934,7 @@ export async function decideGameRequest(
         .execute()
       await refreshFieldWarnings(trx, [terms.game.fieldId], clock)
       await requestNeedsAttention(trx, request, 'declined', fresh.userId)
+      await settlePlaceholders(trx, requestedSides([request]), clock)
     } else {
       for (const side of permitted)
         await trx
@@ -1966,7 +1998,7 @@ export async function withdrawFromGame(
       .where('id', '=', gameId)
       .returningAll()
       .executeTakeFirstOrThrow()
-    await trx
+    const closed = await trx
       .updateTable('group_requests')
       .set({
         status: 'cancelled',
@@ -1976,7 +2008,13 @@ export async function withdrawFromGame(
       .where('kind', '=', 'game')
       .where('game_id', '=', gameId)
       .where('status', '=', 'pending')
+      .returning(['kind', 'terms'])
       .execute()
+    await settlePlaceholders(
+      trx,
+      [game.home_team_id, game.away_team_id, ...requestedSides(closed)],
+      clock
+    )
     const team = await trx
       .selectFrom('teams')
       .select('name')
@@ -2143,6 +2181,10 @@ export async function withdrawGameRequest(
         .executeTakeFirst()
       if (!request.held && options.resending !== true && rejected == null)
         await requestNeedsAttention(trx, request, 'withdrawn', fresh.userId)
+      // The request a resend sends in its place names the same sides, and
+      // holds what this one held.
+      if (options.resending !== true)
+        await settlePlaceholders(trx, requestedSides([request]), clock)
     }
     await refreshFieldWarnings(
       trx,

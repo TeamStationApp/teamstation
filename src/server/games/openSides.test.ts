@@ -3,13 +3,16 @@ import type { Kysely } from 'kysely'
 import { describe, it } from 'mocha'
 
 import { type Role, ROLES } from '../../common/roles'
+import { withQueryReplies } from '../../test/queryReplies'
 import { canCoach, type RoleScopes } from '../access'
+import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import {
   mayScoreOpenSide,
   NAMED_GAMES_KEPT,
   namedSideMay,
-  seenOpen
+  seenOpen,
+  settlePlaceholders
 } from './openSides'
 
 /** Roles holding nothing, but `held` on the teams and divisions named. */
@@ -157,5 +160,107 @@ describe('whether a game read without a lock has an open side', () => {
     expect(reads).length(NAMED_GAMES_KEPT + 1)
     await seenOpen(db, `${prefix}0`)
     expect(reads).length(NAMED_GAMES_KEPT + 2)
+  })
+})
+
+describe('settling the placeholders of games let go', () => {
+  interface Moved {
+    team_id: string
+    own_id: string
+    playing: string[]
+  }
+  /**
+   * The statements, and what is told, as `moved` placeholders answer the
+   * first, and `closed` requests of their own games the closing of those.
+   */
+  const settle = async (
+    teamIds: Array<string | null>,
+    moved: Moved[] = [],
+    closed: object[] = []
+  ): Promise<{
+    rules: unknown[][]
+    told: string[]
+    renamed: unknown[][]
+    closing: unknown[][]
+    statements: number
+  }> => {
+    const rules: unknown[][] = []
+    const told: string[] = []
+    const renamed: unknown[][] = []
+    const closing: unknown[][] = []
+    let statements = 0
+    await withQueryReplies(
+      query => {
+        if (!/^(begin|commit)/.test(query.sql)) statements++
+        if (query.sql.includes('with freed as')) {
+          rules.push([...query.parameters])
+          return rules.length === 1 ? moved : []
+        }
+        if (query.sql.startsWith('update "group_requests"')) {
+          closing.push([...query.parameters])
+          return closed
+        }
+        if (query.sql.includes("'playEdits'"))
+          renamed.push([...query.parameters])
+        else if (query.parameters[0] === 'game_changes')
+          told.push(...(query.parameters[1] as string[]))
+        return []
+      },
+      async db => {
+        await atomic(db, async trx => {
+          await settlePlaceholders(trx, teamIds)
+        })
+      }
+    )
+    return { rules, told, renamed, closing, statements }
+  }
+
+  it('asks nothing for a game with both sides open', async () => {
+    expect((await settle([null, null])).statements).equals(0)
+  })
+
+  it('settles any number of teams in one statement, each named once', async () => {
+    const teams = Array.from({ length: 40 }, (_, at) => `tem_${at}`)
+    const { rules, told, statements } = await settle([...teams, null, ...teams])
+    expect(statements).equals(1)
+    expect(rules).length(1)
+    expect(rules[0]).deep.include(teams)
+    expect(told).deep.equals([])
+  })
+
+  const moved = [
+    { team_id: 'tem_a', own_id: 'gam_1', playing: ['gam_1', 'gam_3'] },
+    { team_id: 'tem_b', own_id: 'gam_2', playing: ['gam_3'] }
+  ]
+
+  it('tells the game each moved placeholder was made for and those it plays, each once', async () => {
+    const { told, renamed } = await settle(['tem_a', 'tem_b'], moved)
+    expect(told.map(each => JSON.parse(each))).deep.equals([
+      { game: 'gam_1', kind: 'game' },
+      { game: 'gam_2', kind: 'game' },
+      { game: 'gam_3', kind: 'game' }
+    ])
+    expect(renamed).length(1)
+    expect(renamed[0]).deep.include(['tem_a', 'tem_b'])
+  })
+
+  it('closes the waiting changes of those games, and settles the teams they named', async () => {
+    const { closing, rules } = await settle(['tem_a', 'tem_b'], moved, [
+      {
+        kind: 'game',
+        terms: {
+          game: {
+            homeTeamId: 'tem_c',
+            awayTeamId: null,
+            divisionId: null,
+            fieldId: null
+          }
+        }
+      }
+    ])
+    expect(closing).length(1)
+    expect(closing[0]).deep.include(['gam_1', 'gam_2'])
+    expect(rules).length(2)
+    expect(rules[1]).deep.include(['tem_c'])
   })
 })

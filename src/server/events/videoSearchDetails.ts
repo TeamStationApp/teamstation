@@ -3,6 +3,7 @@ import type { Kysely } from 'kysely'
 import { namedTeamIds } from '../../common/openSides'
 import { survivorsOf } from '../admin/people'
 import type { Database } from '../db/database'
+import { isTbdPlaceholder } from '../games/namedSides'
 import { gameLineups } from './teamLineups'
 import { lineupParticipantIds } from './videoCollections'
 
@@ -70,6 +71,8 @@ export async function videoSearchDetails(
           .selectFrom('teams')
           .select(['id', 'name'])
           .where('id', 'in', sideTeams)
+          // Nobody's team, so it takes no place among a player's.
+          .where(eb => eb.not(isTbdPlaceholder()))
           .execute()
   const names = new Map(identities.map(t => [t.id, t.name]))
   const appearances: Array<{ gumboId: number; teamId: string | null }> = []

@@ -13,6 +13,7 @@ import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { withRolesRead } from '../db/readOnce'
 import { runsOf } from '../db/runs'
+import { settlePlaceholders } from '../games/openSides'
 import { type Clock, realClock } from '../groups/requests'
 import { canScheduleFor } from '../groups/rights'
 import { divisionGameConsent } from '../schedule/divisionGameConsent'
@@ -20,7 +21,10 @@ import {
   approvingTeams,
   canWithdrawGameRequest
 } from '../schedule/gameApprovals'
-import { noteProposalScheduleScopes } from '../schedule/supersedeGameRequests'
+import {
+  noteProposalScheduleScopes,
+  requestedSides
+} from '../schedule/supersedeGameRequests'
 import { divisionRows } from '../scheduler/setup'
 import { noteScopeChange } from '../socket/syncRevision'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
@@ -455,6 +459,7 @@ export async function clearSchedule(
           .where('id', '=', anyOf(requestIds))
           .where('status', '=', 'pending')
           .execute()
+      await settlePlaceholders(trx, requestedSides(requests), clock)
       if (removed.length > 0 || requestIds.length > 0) {
         const listed = await trx
           .selectFrom('schedule_preview_games')
