@@ -25,6 +25,7 @@ import {
   chooseRange,
   datesRow,
   gone,
+  readerOf,
   tapUncovered
 } from '../../../rigs/schedule/schedulerSteps'
 
@@ -68,7 +69,7 @@ async function webPeriods(ctx: HarnessContext): Promise<void> {
   await pageHolds(web, 'Mar 1 – May 31')
   await pageHolds(web, 'Jun 1 – Jul 31')
   await tapUncovered(web.m, datesRow('Windows from Monday, March 1, 2027'))
-  await chooseRange(web.m, web.page, '2027-03-01', '2027-05-20')
+  await chooseRange(web.m, readerOf(web), '2027-03-01', '2027-05-20')
   await pageHolds(web, 'Time windows saved.')
   await visit(paths.division(ids.division))
   await pageHolds(web, 'Mar 1 – May 20')
@@ -81,7 +82,7 @@ async function webPeriods(ctx: HarnessContext): Promise<void> {
       // period's heading sits below the header and clear of the floating
       // nav bar, framed with its dates and the top of its week; the second
       // period's heading, a card further down, is read by its text above.
-      const frame = await web.page.evaluate(() => {
+      const frame = await web.web.evaluate(() => {
         const box = (text: string): DOMRect =>
           [...document.querySelectorAll('div, span')]
             .find(
@@ -107,7 +108,7 @@ async function webPeriods(ctx: HarnessContext): Promise<void> {
   await pageHolds(web, gap)
   await ctx.checkpoint('gap-warning', {
     readBack: async () => {
-      const warning = await web.page.evaluate((text: string) => {
+      const warning = await web.web.evaluate((text: string) => {
         const list = document.querySelector('[data-testid="early-warnings"]')
         return list !== null && String(list.textContent).includes(text)
       }, gap)
@@ -159,12 +160,12 @@ async function webPeriods(ctx: HarnessContext): Promise<void> {
   // A second copy asks before it replaces them. The first copy's notice
   // fades from the toast over the page first, so the one read after the
   // second copy is the second's.
-  await gone(web.page, `Game windows copied from ${names.regular}.`)
+  await gone(readerOf(web), `Game windows copied from ${names.regular}.`)
   await tapText(web, 'Copy from another division')
   await tapLabel(web, names.regular)
   await pageHolds(web, REPLACE)
   await tapLabel(web, 'Replace game windows')
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (question: string) => !String(document.body.textContent).includes(question),
     { timeout: 15000 },
     REPLACE

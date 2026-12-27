@@ -4,6 +4,7 @@ import { expect } from 'chai'
 import { makeId } from '../../../../src/common/ids'
 import { BlockedError } from '../../../core/result'
 import { defineHarness } from '../../../core/spec'
+import { exists } from '../../../core/webReads'
 import {
   contrast,
   go,
@@ -37,7 +38,7 @@ async function referenceCard(
     `/groups/team/${ids.teamA}/settings`,
     'PARENT ORGANIZATIONS'
   )
-  return await web.page.evaluate((label: string) => {
+  return await web.web.evaluate((label: string) => {
     const leave = document.querySelector(`[aria-label="${label}"]`)
     const row =
       leave == null
@@ -88,8 +89,8 @@ export default defineHarness({
         `/groups/league/${ids.leagueA}?tab=teams`,
         opened.team
       )
-      await web.page.evaluate(async () => await document.fonts.ready)
-      const geometry = await web.page.evaluate(
+      await web.web.evaluate(async () => await document.fonts.ready)
+      const geometry = await web.web.evaluate(
         (team: string, division: string) => {
           const card = document.querySelector<HTMLElement>(
             '[data-testid="league-teams-card"]'
@@ -171,7 +172,7 @@ export default defineHarness({
       ).equals(true)
       for (const height of geometry.targets) expect(height, shown).at.least(48)
       // Two lines: the team's name, then its divisions starting under the name.
-      const shape = await web.page.evaluate(
+      const shape = await web.web.evaluate(
         (team: string, division: string, kept: string) => {
           const node = (text: string, within: ParentNode): HTMLElement => {
             const found = [...within.querySelectorAll<HTMLElement>('*')].find(
@@ -244,9 +245,12 @@ export default defineHarness({
         opened.kept
       )
       // Division Settings' participating teams share the same card.
-      const participants = await web.page.$eval(
-        '[data-testid="participating-teams-list"]',
-        card => ({
+      const participants = await web.web.evaluate(() => {
+        const card = document.querySelector(
+          '[data-testid="participating-teams-list"]'
+        )
+        if (card === null) throw new Error('No participating teams list')
+        return {
           surface: getComputedStyle(card).backgroundColor,
           radius: getComputedStyle(card).borderTopLeftRadius,
           rows: card.querySelectorAll('[data-testid="relationship-action-row"]')
@@ -254,8 +258,8 @@ export default defineHarness({
           // Rows and the dividers between them, flush to the card's edge.
           children: card.children.length,
           padding: getComputedStyle(card).padding
-        })
-      )
+        }
+      })
       expect(participants).deep.equals({
         ...reference,
         rows: 2,
@@ -278,10 +282,11 @@ export default defineHarness({
         opened.team
       )
       expect(
-        await visitor.page.$(
+        await exists(
+          visitor,
           `[aria-label="Leave ${opened.team} from ${opened.league}"]`
         )
-      ).equals(null)
+      ).equals(false)
       await ctx.checkpoint(
         'readonly',
         {
@@ -315,8 +320,10 @@ export default defineHarness({
         `/groups/league/${empty}?tab=teams`,
         'No teams in this league yet.'
       )
-      expect(await web.page.$('[data-testid="league-teams-card"]')).equals(null)
-      expect(await web.page.$('[aria-label^="Leave "]')).equals(null)
+      expect(await exists(web, '[data-testid="league-teams-card"]')).equals(
+        false
+      )
+      expect(await exists(web, '[aria-label^="Leave "]')).equals(false)
       // The admin's window: the visitor's, opened after it, is the default.
       await ctx.checkpoint(
         'empty',

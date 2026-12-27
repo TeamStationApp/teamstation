@@ -2,6 +2,11 @@ import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
+import {
+  FRAME_SCRIPT_GAP,
+  NETWORK_LOG_GAP,
+  pageFor
+} from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
@@ -145,7 +150,7 @@ async function webMap(ctx: HarnessContext): Promise<void> {
   const { web, ids, visit } = await openStageWeb(ctx, 'fields', {
     emulation: { observeNetwork: true, beforeLoad: PIN_MAP_WATCH }
   })
-  const timeline = recordTimeline(web.page)
+  const timeline = recordTimeline(pageFor(web, NETWORK_LOG_GAP))
   try {
     await dragAndReopen(ctx, web, ids, visit, timeline.mark)
   } finally {
@@ -167,7 +172,7 @@ async function dragAndReopen(
   const venueId = must(ids.venue, 'venue')
   const fieldId = must(ids.field, 'Field 1')
   const seen: Seen[] = []
-  const openRequests = openMapRequests(web.page)
+  const openRequests = openMapRequests(pageFor(web, NETWORK_LOG_GAP))
   web.page.on('request', request => {
     const url = request.url()
     const frame = request.frame()
@@ -186,11 +191,12 @@ async function dragAndReopen(
     element: { text: 'Step 1: Where it is' },
     timeout: 20000
   })
-  await waitInMapFrame(web.page, 'window.pinMarker != null')
+  const page = pageFor(web, FRAME_SCRIPT_GAP)
+  await waitInMapFrame(page, 'window.pinMarker != null')
   mark('google-map-with-pin')
   await ctx.checkpoint('google-map-with-pin', {
     readBack: async () => {
-      expect(await inMapFrame<Marker>(web.page, MARKER)).deep.equals({
+      expect(await inMapFrame<Marker>(page, MARKER)).deep.equals({
         lat: start.latitude,
         lng: start.longitude,
         draggable: true,
@@ -201,7 +207,7 @@ async function dragAndReopen(
   await web.m.takeScreenshot(ctx.artifact('field-map-web-after.png'))
   // Drag the pin up and to the right: north and east.
   mark('drag')
-  const pin = await pointInMapFrame(web.page, 'gmp-advanced-marker')
+  const pin = await pointInMapFrame(page, 'gmp-advanced-marker')
   await web.m.dragAndDrop({
     from: { point: `${Math.round(pin.x)},${Math.round(pin.y)}` },
     to: { point: `${Math.round(pin.x + 60)},${Math.round(pin.y - 60)}` },
@@ -218,8 +224,8 @@ async function dragAndReopen(
       // The saved pin is where the map starts now, and a new start is a new
       // document (PinMap's frame is keyed by it): its marker comes once
       // Google's script has drawn it again.
-      await waitInMapFrame(web.page, 'window.pinMarker != null')
-      const marker = await inMapFrame<Marker>(web.page, MARKER)
+      await waitInMapFrame(page, 'window.pinMarker != null')
+      const marker = await inMapFrame<Marker>(page, MARKER)
       expect({ lat: marker.lat, lng: marker.lng }).deep.equals({
         lat: dragged.latitude,
         lng: dragged.longitude
@@ -228,18 +234,18 @@ async function dragAndReopen(
   })
   // The saved pin's new frame is still loading Google's map: leaving the
   // page now cuts its loader off, and it throws into the console.
-  await pinMapSettled(web.page, openRequests)
+  await pinMapSettled(page, openRequests)
   mark('map-settled')
   // Reopened, the map opens on the dragged pin.
   mark('reopen')
   await visit(path)
   await pageHolds(web, 'Step 1: Where it is')
-  await waitInMapFrame(web.page, 'window.pinMarker != null')
-  await pinMapSettled(web.page, openRequests)
+  await waitInMapFrame(page, 'window.pinMarker != null')
+  await pinMapSettled(page, openRequests)
   mark('pin-reopens-there')
   await ctx.checkpoint('pin-reopens-there', {
     readBack: async () => {
-      expect(await inMapFrame<Marker>(web.page, MARKER)).deep.equals({
+      expect(await inMapFrame<Marker>(page, MARKER)).deep.equals({
         lat: dragged.latitude,
         lng: dragged.longitude,
         draggable: true,

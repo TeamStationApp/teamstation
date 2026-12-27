@@ -88,14 +88,14 @@ export function clip(
       jpeg.encode({ data: pixels(width, height, color), width, height }, 80)
         .data
   )
-  // A colour a second, each until the next; the encoder holds the last
-  // for half a second and repeats it once, which ends the clip at `seconds`.
-  const painted = Array.from({ length: seconds }, (_, at) => ({
+  // A colour a second, each until the next, and one past the end: the
+  // encoder cuts the clip at `seconds` exactly.
+  const painted = Array.from({ length: seconds + 1 }, (_, at) => ({
     image: new Uint8Array(images[at % images.length]),
     at
   }))
   mkdirSync(dirname(path), { recursive: true })
-  encode(painted, path, scratch)
+  encode(painted, path, scratch, undefined, seconds)
   return path
 }
 

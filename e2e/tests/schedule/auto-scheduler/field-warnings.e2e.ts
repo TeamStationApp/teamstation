@@ -11,6 +11,7 @@ import {
   leaveWeek,
   pageApiOk,
   pageText,
+  readerOf,
   scrollTo,
   shown,
   signedIn,
@@ -22,6 +23,7 @@ import {
   until,
   visit,
   weekSaved,
+  wheelTo,
   WORLD,
   worldNames
 } from '../../../rigs/schedule/schedulerSteps'
@@ -81,20 +83,21 @@ export default defineHarness({
       const fieldId = ids.fieldsField
       const sql = sqlOf(ctx)
       const admin = await signedIn(ctx, 'fieldsAdmin')
+      const page = readerOf(admin)
       await pageApiOk(admin.m, 'PUT', `/venues/${ids.fieldsVenue}`, {
         sizeSwitchMinutes: 30
       })
       await visit(ctx, admin, `/games/${g1}/settings`)
-      await shown(admin.page, 'Swap home and away')
+      await shown(page, 'Swap home and away')
       await tapLabel(admin.m, 'Field: none chosen')
-      await shown(admin.page, 'Choose field')
+      await shown(page, 'Choose field')
       // Example Park has one live field, so its venue goes straight to sizes.
       await admin.m.tapOn({ text: named.park, timeout: STEP_MS })
       await tapLabel(admin.m, 'Use 50/70')
-      await element(admin.page, byLabel(`Field: ${named.park}/Field 1, 50/70`))
+      await element(page, byLabel(`Field: ${named.park}/Field 1, 50/70`))
       // Game Settings scrolled to its venue fields, once the form has loaded.
       await until(
-        admin.page,
+        page,
         `(() => { const venue = document.querySelector('input[aria-label="Venue name (optional)"]'); return venue !== null && venue.value !== '' })()`
       )
       await scrollTo(admin.m, {
@@ -105,7 +108,7 @@ export default defineHarness({
       )
       await tapLast(admin.m, 'Save')
       await until(
-        admin.page,
+        page,
         `location.pathname === ${scriptLiteral(`/games/${g1}`)}`
       )
       await ctx.checkpoint(
@@ -150,9 +153,9 @@ export default defineHarness({
         'g1-warns',
         {
           readBack: async () => {
-            await shown(admin.page, SIZE_SWITCH)
+            await shown(page, SIZE_SWITCH)
             expect(
-              await admin.page.evaluate(`(() => {
+              await page.evaluate(`(() => {
                 const row = document.querySelector('[data-testid="event-directions"]')
                 return row === null ? '' : String(row.getAttribute('aria-label'))
               })()`)
@@ -168,7 +171,7 @@ export default defineHarness({
         'second-warns',
         {
           readBack: async () => {
-            await shown(admin.page, SIZE_SWITCH)
+            await shown(page, SIZE_SWITCH)
           }
         },
         admin.m
@@ -176,11 +179,12 @@ export default defineHarness({
       const told = `Field warning: ${named.team('Hawks')} at ${named.team('Owls')}`
       await visit(ctx, admin, '/notifications')
       await admin.m.tapOn({ text: 'History', role: 'button', timeout: STEP_MS })
+      await wheelTo(admin.m, page, told)
       await ctx.checkpoint(
         'staff-told',
         {
           readBack: async () => {
-            await shown(admin.page, told)
+            await shown(page, told)
             const inbox = (await pageApiOk(
               admin.m,
               'GET',
@@ -227,33 +231,34 @@ export default defineHarness({
         ]
       )
       const admin = await signedIn(ctx, 'gamesAdmin')
+      const page = readerOf(admin)
       await visit(
         ctx,
         admin,
         `/venues/${ids.gamesVenue}/fields/${ids.gamesField}`
       )
       const week = 'Field hours from Existing hours'
-      await typeTime(admin.m, admin.page, `${week}: Saturday ends`, '11am')
+      await typeTime(admin.m, page, `${week}: Saturday ends`, '11am')
       await leaveWeek(admin.m)
       await ctx.checkpoint(
         'saturday-cut',
         {
           readBack: async () => {
             await element(
-              admin.page,
+              page,
               `[data-testid="week-block-sat"]${byLabel(`${week}: Saturday, 8:00 AM to 11:00 AM`)}`
             )
           }
         },
         admin.m
       )
-      await weekSaved(admin.page)
+      await weekSaved(page)
       await visit(ctx, admin, `/games/${ids.gamesG1}?tab=info`)
       await ctx.checkpoint(
         'upcoming-warns',
         {
           readBack: async () => {
-            await shown(admin.page, NOT_OPEN)
+            await shown(page, NOT_OPEN)
           }
         },
         admin.m
@@ -267,8 +272,8 @@ export default defineHarness({
         'completed-warns-nothing',
         {
           readBack: async () => {
-            await shown(admin.page, named.park)
-            expect(await holds(admin.page, NOT_OPEN)).equals(false)
+            await shown(page, named.park)
+            expect(await holds(page, NOT_OPEN)).equals(false)
           }
         },
         admin.m
@@ -277,7 +282,7 @@ export default defineHarness({
       await admin.m.takeScreenshot(
         ctx.artifact('game-info-completed-no-warning.png')
       )
-      expect(await pageText(admin.page)).not.includes(NOT_OPEN)
+      expect(await pageText(page)).not.includes(NOT_OPEN)
     }
   }
 })

@@ -21,12 +21,14 @@ import {
 } from '../../../rigs/schedule/practiceRuns'
 import {
   DESKTOP,
+  readerOf,
   scrollTo,
-  tapUncovered
+  tapUncovered,
+  wheelTo
 } from '../../../rigs/schedule/schedulerSteps'
 
 async function summaryAndApprovals(ctx: HarnessContext): Promise<void> {
-  const world = await openPracticeWorld(ctx)
+  const world = await openPracticeWorld(ctx, { observeNetwork: true })
   const { web, ids, manifest, visit, names } = world
   const guest = await ctx.browser(DESKTOP)
   await guest.m.openLink({ link: ctx.stack.origin + '/' })
@@ -115,7 +117,7 @@ async function summaryAndApprovals(ctx: HarnessContext): Promise<void> {
     await tapText(web, 'Send notifications…')
     const selector =
       '[data-testid="schedule-send-sheet"] ' + labelCss(names.regular)
-    const checked = await web.page.evaluate((s: string) => {
+    const checked = await web.web.evaluate((s: string) => {
       const el = document.querySelector(s)
       return el === null ? null : el.getAttribute('aria-checked')
     }, selector)
@@ -191,6 +193,7 @@ async function summaryAndApprovals(ctx: HarnessContext): Promise<void> {
   await guest.m.openLink({ link: ctx.stack.origin + '/notifications' })
   await tapText(guest, 'History')
   const label = (external!.metadata as { title: string }).title
+  await wheelTo(guest.m, readerOf(guest), label)
   await pageHolds(guest, label)
   await guest.m.scrollUntilVisible({
     element: { text: label },

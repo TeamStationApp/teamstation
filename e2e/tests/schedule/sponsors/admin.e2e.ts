@@ -19,6 +19,7 @@ import {
   untilPicture,
   untilPlayed
 } from '../../../core/video'
+import { expression } from '../../../core/webReads'
 import { stackControl } from '../../../rigs/media/stackSpace'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { type League, league, LOGO_PREVIEW, REEL_PREVIEW } from './sponsorAdmin'
@@ -76,7 +77,7 @@ async function signInAsAdmin(
   await m.inputText({ text: account.password })
   await m.pressKey({ key: 'Enter' })
   await eventually(async () => {
-    const signedIn = await web.page.evaluate(
+    const signedIn = await web.web.evaluate(
       () => document.querySelector('input[aria-label="Password"]') == null
     )
     expect(signedIn, 'the password form has gone').equals(true)
@@ -105,7 +106,7 @@ async function tapButton(web: WebSession, label: string): Promise<void> {
 /** The value of the field at `css`, read from the page. */
 async function valueOf(web: WebSession, css: string): Promise<string> {
   // No optional chaining or `??` here: the page has no helpers for them.
-  return await web.page.evaluate((selector: string) => {
+  return await web.web.evaluate((selector: string) => {
     const field = document.querySelector<HTMLInputElement>(selector)
     return field == null ? '' : field.value
   }, css)
@@ -197,7 +198,7 @@ async function checkpoint(
 
 /** The sample video's playhead, or null before it has one. */
 async function sampleTime(web: WebSession): Promise<number | null> {
-  return await web.page.evaluate(() => {
+  return await web.web.evaluate(() => {
     const video = document.querySelector<HTMLVideoElement>(
       'video[aria-label="Sample game video"]'
     )
@@ -212,16 +213,15 @@ const TARGET_MS = 6000
 
 /** The sample's picture-start readings, as `pictureStateScript` reads them. */
 async function samplePicture(web: WebSession): Promise<PictureState | null> {
-  return (await web.page.evaluate(
-    pictureStateScript(SAMPLE)
-  )) as PictureState | null
+  return await expression<PictureState | null>(web, pictureStateScript(SAMPLE))
 }
 
 /** The sample's counters, as `mediaCountersScript` reads them. */
 async function sampleCounters(web: WebSession): Promise<MediaCounters> {
-  const counters = (await web.page.evaluate(
+  const counters = await expression<MediaCounters | null>(
+    web,
     mediaCountersScript(SAMPLE)
-  )) as MediaCounters | null
+  )
   if (counters == null) throw new Error('the sample: no video element')
   return counters
 }
@@ -262,7 +262,7 @@ async function sampleInWindow(web: WebSession): Promise<number> {
 
 /** How many credit rows the table lists. */
 async function rowCount(web: WebSession): Promise<number> {
-  return await web.page.evaluate(
+  return await web.web.evaluate(
     () => document.querySelectorAll('[data-testid^="sponsor-row-"]').length
   )
 }
@@ -392,7 +392,7 @@ async function reelsFlow(
     ],
     readBack: async () => {
       // In the scoreboard's place: a third of the frame, at its top-left.
-      const place = await web.page.evaluate(() => {
+      const place = await web.web.evaluate(() => {
         const preview = document.querySelector(
           '[data-testid="sponsor-reel-preview"]'
         )
@@ -448,7 +448,7 @@ async function reelsFlow(
 
 /** The page's widest element is no wider than its window. */
 async function fitsTheWindow(web: WebSession): Promise<void> {
-  const { scrollWidth, innerWidth } = await web.page.evaluate(() => ({
+  const { scrollWidth, innerWidth } = await web.web.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
     innerWidth: window.innerWidth
   }))
@@ -519,7 +519,7 @@ async function eventStreamFlow(
       }
     ],
     readBack: async () => {
-      const edit = await web.page.evaluate(
+      const edit = await web.web.evaluate(
         () =>
           document.querySelector('[aria-label="Edit Ridgeview Auto"]') != null
       )

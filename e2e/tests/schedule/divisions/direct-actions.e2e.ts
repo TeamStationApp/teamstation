@@ -9,6 +9,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { waitForCss } from '../../../core/webReads'
 import {
   apiAs,
   contains,
@@ -90,11 +91,11 @@ async function begin(ctx: HarnessContext): Promise<Direct> {
   }
 }
 
-/** Opens `path` and waits for `wanted` and the page's requests to settle. */
+/** Opens `path`, waits for `wanted`, and gives the page a moment to settle. */
 async function go(run: Direct, path: string, wanted: string): Promise<void> {
   await visit(run.ctx, run.web, path)
   await contains(run.web, wanted)
-  await run.web.page.waitForNetworkIdle({ idleTime: 150, timeout: 10000 })
+  await new Promise(resolve => setTimeout(resolve, 150))
 }
 
 /**
@@ -103,9 +104,9 @@ async function go(run: Direct, path: string, wanted: string): Promise<void> {
  * of the window and which visibility alone does not see.
  */
 async function act(run: Direct, label: string): Promise<void> {
-  const { m, page } = run.web
+  const { m, web } = run.web
   const where = async (): Promise<string | null> =>
-    await page.evaluate((name: string) => {
+    await web.evaluate((name: string) => {
       const node = Array.from(
         document.querySelectorAll<HTMLElement>('[role="button"]')
       ).find(each => {
@@ -281,7 +282,7 @@ export default defineHarness({
         }
       })
       // The detailed toast expires.
-      await run.web.page.waitForSelector('[role="alert"]', {
+      await waitForCss(run.web, '[role="alert"]', {
         hidden: true,
         timeout: 7000
       })
@@ -384,7 +385,7 @@ export default defineHarness({
       await fill(run.web, 'E-mail addresses', person(run.world, 'child').email)
       await act(run, 'Add people')
       await contains(run.web, 'Added')
-      await run.web.page.waitForFunction(
+      await run.web.web.waitFor(
         () =>
           !location.pathname.endsWith('/people') &&
           !location.pathname.includes('/notifications'),
@@ -422,7 +423,7 @@ export default defineHarness({
       await members(run, [ids.Eagles, ids.Visitors])
       await newGame(run, run.names.Visitors)
       expect(
-        await run.web.page.evaluate(() => String(document.body.textContent)),
+        await run.web.web.evaluate(() => String(document.body.textContent)),
         'no approval is asked'
       ).not.includes('must approve this game')
       await act(run, 'Save')
