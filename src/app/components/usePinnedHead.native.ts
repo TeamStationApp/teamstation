@@ -6,7 +6,7 @@ import {
   useRef,
   useState
 } from 'react'
-import type { LayoutChangeEvent } from 'react-native'
+import { type LayoutChangeEvent, Platform } from 'react-native'
 import type Animated from 'react-native-reanimated'
 import {
   runOnJS,
@@ -101,6 +101,32 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
    * in this window is sent back. -1 when no jump is being kept.
    */
   const jumpTo = useSharedValue(-1)
+  /** Where the page last said it is, wherever the head has it. */
+  const offset = useSharedValue(0)
+  const carriesHead = Platform.OS === 'android'
+  /**
+   * The page is not yet where `release` sent it: the content it was told of
+   * has been laid out and may not be on the screen. On Android the head then
+   * stays with the page, and the scroll that brings the page there carries
+   * it. Set ahead of the page, the head was right and its bands were drawn
+   * where they had been, until something moved the page again.
+   */
+  const awaitsPage = useCallback((): boolean => {
+    'worklet'
+    return (
+      carriesHead &&
+      jumpTo.value >= 0 &&
+      Math.abs(offset.value - jumpTo.value) > 1
+    )
+  }, [carriesHead, jumpTo, offset])
+  /**
+   * And it stands past that place, in content that got shorter: Android pulls
+   * the page back itself as it draws that content, and needs no sending.
+   */
+  const awaitsPull = useCallback((): boolean => {
+    'worklet'
+    return awaitsPage() && offset.value > jumpTo.value
+  }, [awaitsPage, jumpTo, offset])
   /** A finger is on the page. */
   const dragging = useSharedValue(false)
   // A finger has been on the page since its last jump, though it may have
@@ -344,6 +370,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     },
     onScroll: event => {
       const next = event.contentOffset.y
+      offset.value = next
       if (jumpTo.value >= 0 && Math.abs(next - jumpTo.value) > 1) {
         // A clamped native command can synchronously emit another scroll.
         // Retrying here recurses before Fabric can mount the landing room.
@@ -353,7 +380,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       // Pulled back to the new end of content that shrank under a page at
       // rest: not a scroll anybody made, so the head stays where it is and
       // the page is put back. The end itself moved, which a bounce at the
-      // end, springing back to the same place, never does.
+      // end, springing back to the same place, never does. A page that has
+      // come to where it was sent is there, however it came.
       const end = event.contentSize.height - event.layoutMeasurement.height
       const shrank = end < pageEnd.value - 1
       pageEnd.value = end
@@ -362,6 +390,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         releasing.value = false
       if (
         shrank &&
+        jumpTo.value < 0 &&
         !followEase.value &&
         !releasing.value &&
         !holding.value &&
@@ -764,10 +793,13 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           // Its own scrolls carry the head on, as a finger's would.
           jumpTo.value = -1
         } else {
-          const head = scrolled({ y: y.value, collapse: collapse.value }, to)
-          y.value = head.y
-          collapse.value = head.collapse
           jumpTo.value = dragging.value ? -1 : to
+          if (awaitsPull()) return
+          if (!awaitsPage()) {
+            const head = scrolled({ y: y.value, collapse: collapse.value }, to)
+            y.value = head.y
+            collapse.value = head.collapse
+          }
         }
         // A finger on the page keeps it: content growing under a drag up
         // does not pull it back to the end.
@@ -781,7 +813,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
             // eslint-disable-next-line @typescript-eslint/no-deprecated -- as above
             runOnUI(() => {
               'worklet'
-              if (jumpTo.value >= 0) scrollTo(scrollRef, 0, jumpTo.value, false)
+              if (jumpTo.value >= 0 && !awaitsPull())
+                scrollTo(scrollRef, 0, jumpTo.value, false)
             })()
           }, delay)
         )
@@ -800,6 +833,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       report(end, end)
     },
     [
+      awaitsPage,
+      awaitsPull,
       clearTimers,
       collapse,
       contentEnd,
