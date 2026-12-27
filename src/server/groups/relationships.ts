@@ -59,7 +59,9 @@ async function graph(db: Kysely<Database>): Promise<Graph> {
     .execute()
   const parents = await db
     .selectFrom('division_team_parents')
+    .innerJoin('teams', 'teams.id', 'division_team_parents.team_id')
     .select(['team_id', 'division_id'])
+    .where('teams.kind', '=', 'full')
     .execute()
   return {
     teams: new Map(

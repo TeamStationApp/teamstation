@@ -275,8 +275,10 @@ function changing(): Memory {
       sql.startsWith('update "notification_events" set "metadata" = metadata')
     )
       return proposing(query)
-    // No plays, no earlier answer, no newer request, and no preview's row.
+    // No plays, no side a scoring write filled, no earlier answer, no newer
+    // request, and no preview's row.
     const nothing = [
+      'select "id" from "teams" where "open_side_game_id" = $1',
       'select "id" from "events"',
       'select "response" from "creation_idempotency"',
       'select "id" from "group_requests"',

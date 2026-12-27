@@ -27,7 +27,7 @@ import { wireSideId } from '../../common/openSides'
 import type { ExistingGames, PreviewRun } from '../../common/schedulePreviews'
 import { asFieldSize, type FieldSize } from '../../common/venues'
 import type { Database } from '../db/database'
-import { hasNamedSides } from '../games/namedSides'
+import { hasNamedSides, isOpenSideTeam } from '../games/namedSides'
 import type { Clock } from '../groups/requests'
 import type { CrossoverFiling } from '../schedule/gameApprovals'
 import { scheduleSetup } from '../scheduler/setup'
@@ -101,7 +101,11 @@ export interface Snapshot {
   teams: Array<{ id: string; name: string }>
 }
 
-/** The teams these leagues have authority over: their own, and their divisions'. */
+/**
+ * The teams these leagues have authority over: their own, and their
+ * divisions'. Never the placeholder of a side that was open: its game stays
+ * when a build replaces the leagues' own games, as one with an open side does.
+ */
 export async function leagueTeamIds(
   db: Db,
   leagueIds: string[]
@@ -114,8 +118,10 @@ export async function leagueTeamIds(
   const managed = await db
     .selectFrom('division_team_parents')
     .innerJoin('divisions', 'divisions.id', 'division_team_parents.division_id')
+    .innerJoin('teams', 'teams.id', 'division_team_parents.team_id')
     .select('division_team_parents.team_id as id')
     .where('divisions.league_id', 'in', leagueIds)
+    .where(eb => eb.not(isOpenSideTeam()))
     .execute()
   return new Set([...own, ...managed].map(row => row.id))
 }
