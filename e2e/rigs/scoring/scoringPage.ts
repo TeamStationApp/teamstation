@@ -1,6 +1,5 @@
 import type { Emulation } from '../../core/browserCdp'
 import { type ConsoleEntry, parseConsoleLogs } from '../../core/invariants'
-import { masonGap } from '../../core/masonGap'
 import type { MasonPage } from '../../core/masonPage'
 import { emulationGap } from '../../core/meshSession'
 import { BlockedError } from '../../core/result'
@@ -18,8 +17,8 @@ import { scriptLiteral } from '../pageScript'
  * asks for nothing more reads through Mason (`session.web`), so it runs on
  * any Mason browser, a mesh browser among them. A row that asks for what
  * Mason cannot do yet (`emulationGap`: the request log, a script before the
- * page's own, reduced motion) reads the puppeteer page, as before, and a
- * mesh browser is Blocked before it is leased, naming the gap.
+ * page's own) reads the puppeteer page, as before, and a mesh browser is
+ * Blocked before it is leased, naming the gap.
  */
 
 /** What a row may ask of the scoring rigs' browser, on top of its window. */
@@ -142,12 +141,7 @@ const GAPS: Record<string, string | undefined> = {
   off: emulationGap({ observeNetwork: true }),
   waitForRequest: emulationGap({ observeNetwork: true }),
   waitForResponse: emulationGap({ observeNetwork: true }),
-  evaluateOnNewDocument: emulationGap({ beforeLoad: 'a script' }),
-  emulateMediaFeatures: emulationGap({ reducedMotion: true }),
-  createCDPSession: masonGap(
-    'browser-emulation',
-    'mason#79: no safe-area insets, nor another emulation set over CDP'
-  )
+  evaluateOnNewDocument: emulationGap({ beforeLoad: 'a script' })
 }
 
 /**

@@ -8,11 +8,11 @@ import {
   FRAME_SCRIPT_GAP,
   masonCommand,
   masonGap,
-  MEDIA_FEATURES_GAP,
   MOTION_FRAMES_GAP,
   NETWORK_LOG_GAP,
   pageFor,
   PUSH_DELIVERY_GAP,
+  REDUCED_TRANSPARENCY_GAP,
   REQUEST_HOLD_GAP,
   TAB_LOG_GAP
 } from './masonGap'
@@ -126,15 +126,18 @@ describe('pageFor: the page for a read Mason cannot serve yet', function () {
       [TAB_LOG_GAP, 'browser-network-log', 'mason#77'],
       [REQUEST_HOLD_GAP, 'browser-request-hold', 'mason#78'],
       [ACCESSIBILITY_GAP, 'browser-accessibility', 'mason#78'],
-      [MEDIA_FEATURES_GAP, 'browser-emulation', 'mason#79'],
       [FRAME_SCRIPT_GAP, 'browser-frame-script', 'mason#118'],
       [PUSH_DELIVERY_GAP, 'browser-push', 'mason#81'],
-      [COVERAGE_GAP, 'browser-coverage', 'mason#83']
+      [COVERAGE_GAP, 'browser-coverage', 'mason#83'],
+      [REDUCED_TRANSPARENCY_GAP, 'browser-emulation', 'mason#149']
     ]
     for (const [gap, capability, issue] of gaps)
       expect(gap.startsWith(`mason-gap:${capability}: ${issue}: `), gap).equals(
         true
       )
+    // Merged is not released: the reason says what the row waits for.
+    for (const gap of [NETWORK_LOG_GAP, TAB_LOG_GAP])
+      expect(gap).includes('it waits for the next Mason release')
     // Its capability has no Mason issue to name.
     expect(
       MOTION_FRAMES_GAP.startsWith('mason-gap:browser-screencast: ')

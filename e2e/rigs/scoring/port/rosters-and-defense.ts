@@ -1,5 +1,9 @@
 import type { Emulation } from '../../../core/browserCdp'
 import type { FixtureManifest } from '../../../core/fixtures'
+import {
+  emulateSafeArea as setSafeArea,
+  type SafeAreaInsets
+} from '../../../core/meshSession'
 import { BlockedError } from '../../../core/result'
 import type { HarnessContext, WebSession } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
@@ -500,27 +504,16 @@ export const HAPTICS_RECORDER = `(() => {
   })
 })()`
 
-/** The CDP session each page's safe-area override is held on. */
-const insetSessions = new WeakMap<object, unknown>()
-
 /**
- * Emulates a phone's safe-area insets on the browser, as it emulates the
- * window's size: Chromium's `Emulation.setSafeAreaInsetsOverride`, which no
- * Mason command sets. Nothing on the page is pressed or changed: the
- * page reads the insets through CSS `env()`, as on a phone. The session is
- * kept, since Chromium drops an override when its session detaches.
+ * Emulates a phone's safe-area insets on the browser, through Mason. Nothing
+ * on the page is pressed or changed: the page reads the insets through CSS
+ * `env()`, as on a phone.
  */
 export async function emulateSafeArea(
-  r: Pick<Rosters, 'page'>,
-  insets: { top?: number; bottom?: number; left?: number; right?: number }
+  r: Pick<Rosters, 'm'>,
+  insets: SafeAreaInsets
 ): Promise<void> {
-  const session = await r.page.createCDPSession()
-  insetSessions.set(r.page, session)
-  const send = session.send.bind(session) as (
-    method: string,
-    params: unknown
-  ) => Promise<unknown>
-  await send('Emulation.setSafeAreaInsetsOverride', { insets })
+  await setSafeArea(r.m, insets)
 }
 
 /** Runs one SQL statement on the stack's database, to set the world up. */

@@ -32,16 +32,20 @@ export async function masonCommand<T>(
   }
 }
 
+/** What the mason#77 gaps wait for: the fix is merged, and in no release. */
+export const NETWORK_LOG_WAITS =
+  'merged after Mason 2.14.0: it waits for the next Mason release'
+
 /** mason#77: the page's requests, responses and WebSocket frames. */
 export const NETWORK_LOG_GAP = masonGap(
   'browser-network-log',
-  "mason#77: no log of the page's requests, responses and WebSocket frames"
+  `mason#77: no log of the page's requests, responses and WebSocket frames (${NETWORK_LOG_WAITS})`
 )
 
 /** mason#77: a tab the page opens. */
 export const TAB_LOG_GAP = masonGap(
   'browser-network-log',
-  'mason#77: no log of the tabs a page opens'
+  `mason#77: no log of the tabs a page opens (${NETWORK_LOG_WAITS})`
 )
 
 /** mason#78: holding a request and releasing it (CDP `Fetch`). */
@@ -56,10 +60,10 @@ export const ACCESSIBILITY_GAP = masonGap(
   'mason#78: no read of the accessibility tree'
 )
 
-/** mason#79: media features beyond `prefers-color-scheme`, such as reduced motion. */
-export const MEDIA_FEATURES_GAP = masonGap(
+/** mason#149: reduced transparency, which is not one of the media features Mason's `setDeviceEmulation` takes. */
+export const REDUCED_TRANSPARENCY_GAP = masonGap(
   'browser-emulation',
-  'mason#79: no media feature emulation beyond the colour scheme'
+  'mason#149: setDeviceEmulation takes no prefers-reduced-transparency'
 )
 
 /** mason#118: a script inside a cross-origin (sandboxed) frame. */

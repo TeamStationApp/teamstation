@@ -46,6 +46,7 @@ import { freshAddresses } from './mail'
 import { ROOT } from './manifest'
 import { masonPage } from './masonPage'
 import {
+  emulateMedia,
   emulateTouch,
   emulateZone,
   emulationGap,
@@ -1387,6 +1388,10 @@ async function runScenarioInRun(
           console.error(
             `mesh browser ${leased.id}: touch on (maxTouchPoints ${read.maxTouchPoints}, pointer coarse)`
           )
+        }
+        if (emulation.reducedMotion === true) {
+          await emulateMedia(device, { 'prefers-reduced-motion': 'reduce' })
+          console.error(`mesh browser ${leased.id}: reduced motion on`)
         }
         const session: WebSession = {
           m: device,

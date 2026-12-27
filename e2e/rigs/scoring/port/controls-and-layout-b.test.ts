@@ -44,7 +44,6 @@ function fakePage(answer: (script: string) => unknown = () => null): any {
     listeners,
     evaluated: [] as string[],
     waited: [] as unknown[][],
-    emulated: [] as unknown[],
     nodes: new Set<string>(),
     on(event: string, listener: Listener) {
       listeners.set(event, [...(listeners.get(event) ?? []), listener])
@@ -76,9 +75,6 @@ function fakePage(answer: (script: string) => unknown = () => null): any {
           right: 4
         })
       })
-    },
-    async emulateMediaFeatures(features: unknown) {
-      this.emulated.push(features)
     },
     async evaluateOnNewDocument() {},
     setDefaultTimeout() {}
@@ -317,12 +313,18 @@ describe('controls-and-layout-b rig', function () {
 
   it('sets the motion setting', async function () {
     const page = fakePage()
-    const { m } = fakeDevice()
+    const set: unknown[] = []
+    const m = {
+      setDeviceEmulation: async (value: unknown) => {
+        set.push(value)
+      },
+      evalBrowserScript: async () => ({ data: '[]' })
+    }
     await reducedMotion({ m, page }, true)
     await reducedMotion({ m, page }, false)
-    expect(page.emulated).deep.equals([
-      [{ name: 'prefers-reduced-motion', value: 'reduce' }],
-      [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
+    expect(set).deep.equals([
+      { mediaFeatures: { 'prefers-reduced-motion': 'reduce' } },
+      { mediaFeatures: { 'prefers-reduced-motion': 'no-preference' } }
     ])
   })
 

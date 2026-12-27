@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 
+import { emulateSafeArea } from '../../../core/meshSession'
 import { defineHarness } from '../../../core/spec'
 import {
   countOf,
@@ -157,9 +158,11 @@ export default defineHarness({
           )
           // Scoring fills the screen on web, the browser's unsafe strips
           // included: the browser emulates a notched phone's insets.
-          const cdp = await f.page.createCDPSession()
-          await cdp.send('Emulation.setSafeAreaInsetsOverride', {
-            insets: { left: 44, right: 44, top: 30, bottom: 21 }
+          await emulateSafeArea(f.m, {
+            left: 44,
+            right: 44,
+            top: 30,
+            bottom: 21
           })
           await f.holdUndo()
           await newestIsVisible(f)
@@ -169,10 +172,7 @@ export default defineHarness({
             expect(safe.right).closeTo(800, 1)
             expect(safe.top).at.least(29)
           })
-          await cdp.send('Emulation.setSafeAreaInsetsOverride', {
-            insets: { left: 0, right: 0, top: 0, bottom: 0 }
-          })
-          await cdp.detach()
+          await emulateSafeArea(f.m, {})
           await f.m.pressKey({ key: 'Escape' })
           await f.gone(HISTORY)
           // Some modal hosts start at an offset while keeping the window's width.

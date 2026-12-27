@@ -199,6 +199,8 @@ async function checkWidth(
       web.m
     )
     if (!still) await proof(ctx, web, `search-result-lines-${width}.png`)
+    // One browser at a time: they are shared.
+    await web.close()
   }
 }
 

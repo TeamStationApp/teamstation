@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { expect } from 'chai'
+import { JSDOM } from 'jsdom'
 import { after, before, describe, it } from 'mocha'
 
 import { defineSplash, targetFor } from '../rigs/app/splash'
@@ -50,7 +51,12 @@ import type { MachineRemote } from './machine'
 import { handedLive } from './maestro'
 import { loadSpec, ROOT } from './manifest'
 import { withFakeMasonHomes } from './masonHomeFakes'
-import { type MasonBrowsers, masonPermissionBrowser } from './meshSession'
+import {
+  emulateMedia,
+  emulateSafeArea,
+  type MasonBrowsers,
+  masonPermissionBrowser
+} from './meshSession'
 import { BlockedError, HarnessError, type RunResult } from './result'
 import { runEnv } from './runScope'
 import { type HandedSettings, loadSettings, requireMasonBin } from './settings'
@@ -2975,12 +2981,112 @@ describe('the harness entry', function () {
       ])
     })
 
-    it('T6 touch: still refuses reduced motion, a clock, the widest window or a network log beside touch, and a touch at another size, before any lease', async function () {
-      const cases: Array<[Record<string, unknown>, RegExp]> = [
+    /** `touched`, with a page that answers `unmet` for the media features it was asked for. */
+    const reducing = (
+      calls: string[],
+      unmet: string | undefined,
+      set?: Error
+    ): Record<string, unknown> => {
+      const device = touched(calls, '[1,true]', set) as Record<string, any>
+      return {
+        ...device,
+        evalBrowserScript: async (step: { script: string }) => {
+          if (!step.script.includes('prefers-'))
+            return await device.evalBrowserScript(step)
+          calls.push('media')
+          return { data: unmet }
+        }
+      }
+    }
+    const REDUCE =
+      'command setDeviceEmulation {"mediaFeatures":{"prefers-reduced-motion":"reduce"}}'
+
+    it('U1 reduced motion: sets it after touch, reads it back, and says so', async function () {
+      for (const touch of [false, true]) {
+        const calls: string[] = []
+        const { result, stderr } = await withStderr(
+          async () =>
+            await runScenario(
+              webSpec(async ctx => {
+                await ctx.browser(SIZE, {
+                  reducedMotion: true,
+                  ...(touch ? { touch: SIZE } : {})
+                })
+              }),
+              'go',
+              meshHandoff(),
+              {
+                maestro: meshClient(calls, [], reducing(calls, '[]')),
+                browser: meshPool(calls, ['browser-generic-1@node-m'])
+              },
+              deps
+            )
+        )
+        expect(result.status).equals('passed', result.reason)
+        expect(calls).deep.equals([
+          'lease browser-generic-1@node-m',
+          'attach browser-generic-1@node-m',
+          'viewport',
+          ...(touch
+            ? [
+                'command setDeviceEmulation {"touch":{"enabled":true,"maxTouchPoints":1}}',
+                'touch'
+              ]
+            : []),
+          REDUCE,
+          'media',
+          'detach browser-generic-1@node-m',
+          'release browser-generic-1@node-m'
+        ])
+        expect(stderr).includes(
+          'mesh browser browser-generic-1@node-m: reduced motion on'
+        )
+      }
+    })
+
+    it('U1 reduced motion: blocks a page that does not take it, or a daemon without the step, and releases its lease', async function () {
+      const cases: Array<[string | undefined, Error | undefined, string]> = [
         [
-          { reducedMotion: true, touch: SIZE },
-          /^mason-gap:browser-emulation: mason#79: no reduced-motion emulation \(ctx\.browser reducedMotion\)$/
+          '["(prefers-reduced-motion: reduce)"]',
+          undefined,
+          'setDeviceEmulation did not set (prefers-reduced-motion: reduce)'
         ],
+        [
+          undefined,
+          undefined,
+          'setDeviceEmulation did not set (prefers-reduced-motion: reduce)'
+        ],
+        [
+          '[]',
+          new Error('unknown command: setDeviceEmulation'),
+          'Error: unknown command: setDeviceEmulation'
+        ]
+      ]
+      for (const [unmet, set, said] of cases) {
+        const calls: string[] = []
+        const result = await runScenario(
+          webSpec(async ctx => {
+            await ctx.browser(SIZE, { reducedMotion: true })
+          }),
+          'go',
+          meshHandoff(),
+          {
+            maestro: meshClient(calls, [], reducing(calls, unmet, set)),
+            browser: meshPool(calls, ['browser-generic-1@node-m'])
+          },
+          deps
+        )
+        expect(result.status, said).equals('blocked')
+        expect(result.reason).equals(`mason-gap:browser-emulation: ${said}`)
+        expect(calls.slice(-2), said).deep.equals([
+          'detach browser-generic-1@node-m',
+          'release browser-generic-1@node-m'
+        ])
+      }
+    })
+
+    it('T6 touch: still refuses a clock, the widest window or a network log beside touch, and a touch at another size, before any lease', async function () {
+      const cases: Array<[Record<string, unknown>, RegExp]> = [
         [
           { clock: '2026-06-01T17:00:00Z', touch: SIZE },
           /^mason-gap:browser-init-script: mason#80: no script runs before a page \(ctx\.browser clock\)$/
@@ -5209,5 +5315,84 @@ describe("the stack's builds", function () {
       expect(result.reason).contains('needs `exclusive: true`')
       expect(asked).deep.equals([])
     })
+  })
+})
+
+describe('emulation set on an open Mason browser, and read back', function () {
+  /** A device whose page is `window`, recording each value it is set to. */
+  const device = (window: Record<string, any>): { m: any; set: unknown[] } => {
+    const set: unknown[] = []
+    return {
+      set,
+      m: {
+        setDeviceEmulation: async (value: unknown) => {
+          set.push(value)
+        },
+        evalBrowserScript: async ({ script }: { script: string }) => ({
+          data: await window.eval(`(async () => { ${script} })()`)
+        })
+      }
+    }
+  }
+  const failure = async (run: Promise<void>): Promise<any> =>
+    await run.then(
+      () => undefined,
+      (error: unknown) => error
+    )
+
+  it('U2 emulateMedia: sets every feature asked, and is Blocked on those the page does not match', async function () {
+    const window = new JSDOM('', { runScripts: 'outside-only' })
+      .window as unknown as Record<string, any>
+    let refused: string[] = []
+    window.matchMedia = (query: string) => ({
+      matches: !refused.includes(query)
+    })
+    const { m, set } = device(window)
+    const features = {
+      'prefers-reduced-motion': 'reduce',
+      'prefers-contrast': 'more',
+      'prefers-color-scheme': 'dark',
+      'forced-colors': 'active'
+    } as const
+    await emulateMedia(m, features)
+    expect(set).deep.equals([{ mediaFeatures: features }])
+    refused = ['(prefers-contrast: more)', '(forced-colors: active)']
+    const error = await failure(emulateMedia(m, features))
+    expect(error).instanceOf(BlockedError)
+    expect(error.message).equals(
+      'mason-gap:browser-emulation: setDeviceEmulation did not set (prefers-contrast: more), (forced-colors: active)'
+    )
+  })
+
+  it('U2 emulateSafeArea: sets four sides, reads them from an element it removes, and is Blocked on others', async function () {
+    const window = new JSDOM('', { runScripts: 'outside-only' })
+      .window as unknown as Record<string, any>
+    let probed = 0
+    window.getComputedStyle = (element: { isConnected: boolean }) => {
+      expect(element.isConnected).equals(true)
+      probed++
+      return {
+        paddingTop: '30px',
+        paddingRight: '0px',
+        paddingBottom: '21px',
+        paddingLeft: '0px'
+      }
+    }
+    const { m, set } = device(window)
+    await emulateSafeArea(m, { top: 30, bottom: 21 })
+    expect(set).deep.equals([
+      { safeAreaInsets: { top: 30, right: 0, bottom: 21, left: 0 } }
+    ])
+    const error = await failure(emulateSafeArea(m, {}))
+    expect(error).instanceOf(BlockedError)
+    expect(error.message).equals(
+      'mason-gap:browser-emulation: setDeviceEmulation did not set the safe-area insets (top, right, bottom, left: asked [0,0,0,0], the page reads [30,0,21,0])'
+    )
+    expect(probed).equals(2)
+    expect(window.document.querySelectorAll('div').length).equals(0)
+    m.evalBrowserScript = async () => ({})
+    expect((await failure(emulateSafeArea(m, {}))).message).includes(
+      'the page reads nothing'
+    )
   })
 })
