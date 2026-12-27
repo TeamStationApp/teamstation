@@ -87,7 +87,10 @@ export async function refreshRadarSpeeds(
       if (isDeepStrictEqual(gumbo, row.gumbo)) continue
       await trx
         .updateTable('events')
-        .set({ gumbo, updatedAt: new Date() })
+        // Its speeds only: no scorer changed the play, so `updatedAt`,
+        // which tells a scorer's change since an import
+        // (`changedSinceImport`), stays as the play's post left it.
+        .set({ gumbo })
         .where('id', '=', row.id)
         .execute()
       changed = true

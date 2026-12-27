@@ -4,7 +4,6 @@ import { expect } from 'chai'
 import type { Kysely } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 
-import { asPostEventsBody } from '../../common/gumboPlay'
 import { makeId } from '../../common/ids'
 import {
   asTeamPlayersBody,
@@ -12,9 +11,14 @@ import {
   type TeamPlayersResponse
 } from '../../common/teamMembers'
 import { scratchDatabase } from '../../test/scoreboardKit'
+import {
+  importScored,
+  pickupLineups,
+  scoreLive,
+  STRIKEOUT
+} from '../../test/scoredPlays'
 import { mergeTeams } from '../admin/mergeTeams'
 import type { Database } from '../db/database'
-import { postGamePlays } from '../events/postPlays'
 import { insertUser } from '../users/insertUser'
 import { addPlayers } from './addPlayers'
 
@@ -27,20 +31,6 @@ async function within<T>(promise: Promise<T>, ms = 5000): Promise<T> {
     })
   ])
 }
-
-/** One outside scorer's play, naming nobody by id. */
-const onePlay = (batter: string): ReturnType<typeof asPostEventsBody> =>
-  asPostEventsBody({
-    mode: 'replace',
-    source: { system: 'acme' },
-    plays: [
-      {
-        about: { atBatIndex: 0, inning: 1, halfInning: 'top' },
-        result: { eventType: 'single', awayScore: 0, homeScore: 0 },
-        matchup: { batter: { fullName: batter } }
-      }
-    ]
-  })
 
 /**
  * A whole import of new players, as `POST /teams/:teamId/players` sends
@@ -174,6 +164,7 @@ describe('a team’s import of a full roster of new players', function () {
     const joining = await person('Joining C')
     await member(teamC, onC)
     const gameC = await game(teamC, await team('Import D'))
+    const lineupsC = await pickupLineups(db, gameC)
     // Every row in, the import's transaction still open.
     const held = heldImport(teamA, TEAM_MEMBERS_MAX)
     try {
@@ -205,7 +196,8 @@ describe('a team’s import of a full roster of new players', function () {
         )
       )
       expect(added.counts.created).equals(1)
-      await within(postGamePlays(db, gameC, onePlay('Batter C')))
+      // A play scored on C's game, as the scoring screen posts it.
+      await within(scoreLive(db, gameC, STRIKEOUT, { lineups: lineupsC }))
       held.release()
       created(await within(held.done, 60_000))
     } finally {
@@ -247,20 +239,14 @@ describe('a team’s import of a full roster of new players', function () {
     const teamA = await team('Import Beside Merge')
     const from = await team('Merge From')
     const into = await team('Merge Into')
+    const opponent = await team('Merge Opponent')
     await member(from, await person('On From'))
     await member(into, await person('On Into'))
-    const gameOfFrom = await game(from, await team('Merge Opponent'))
-    // A play for the merge to move, where it is held below.
-    await db
-      .insertInto('events')
-      .values({
-        id: makeId('event'),
-        gameId: gameOfFrom,
-        battingTeamId: from,
-        source: 'external',
-        gumbo: onePlay('Before').plays[0]
-      })
-      .execute()
+    await member(opponent, await person('On Opponent'))
+    // A play for the merge to move, where it is held below: From bats
+    // first, away, in a game imported before the merge.
+    const gameOfFrom = await game(opponent, from)
+    await importScored(db, gameOfFrom, STRIKEOUT)
     const imported = heldImport(teamA, TEAM_MEMBERS_MAX)
     let release = (): void => {}
     let reached = (): void => {}

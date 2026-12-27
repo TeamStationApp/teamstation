@@ -7,16 +7,16 @@ import type { Kysely } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 
 import { asLineScoreTimeline } from '../../common/api'
-import { asPostEventsBody } from '../../common/gumboPlay'
+import type { ScoringAction } from '../../common/scoring/actions'
 import {
   addGame,
   addPerson,
-  addTeam,
+  addScorableTeams,
   type Person,
   scratchDatabase
 } from '../../test/scoreboardKit'
+import { importScored, rosterSetup } from '../../test/scoredPlays'
 import type { Database } from '../db/database'
-import { postGamePlays } from '../events/postPlays'
 import { jsonBody } from '../jsonBody'
 import { withActor } from '../middleware/withAuth'
 import { errorHandler } from '../middleware/withErrors'
@@ -64,8 +64,10 @@ describe('the line score route (U3)', function () {
 
   before(async function () {
     ;({ db, drop } = await scratchDatabase('line_score_route'))
-    const home = await addTeam(db, 'Owls')
-    const away = await addTeam(db, 'Herons')
+    const lineups = await addScorableTeams(db, { home: 'Owls', away: 'Herons' })
+    await rosterSetup(db, lineups.setup)
+    const home = lineups.teams.home.id
+    const away = lineups.teams.away.id
     owner = await addPerson(db, 'owner', { owns: home })
     stranger = await addPerson(db, 'stranger')
     scored = await addGame(db, {
@@ -78,40 +80,30 @@ describe('the line score route (U3)', function () {
       awayTeamId: away,
       startAt: new Date(t0)
     })
-    const play = (
-      index: number,
-      inning: number,
-      half: 'top' | 'bottom',
-      second: number,
-      score: [number, number]
-    ): unknown => ({
-      about: {
-        atBatIndex: index,
-        inning,
-        halfInning: half,
-        startTime: new Date(t0 + (second - 1) * 1000).toISOString(),
-        endTime: new Date(t0 + second * 1000).toISOString()
-      },
-      count: { outs: 3 },
-      result: {
-        eventType: 'single',
-        awayScore: score[0],
-        homeScore: score[1]
+    // Imported, each half's actions at one moment: the top of the first
+    // ends 1-0 at 10 seconds, the bottom 1-2 at 20, and the top of the
+    // second 3-2 at 30.
+    const homeRun: ScoringAction[] = [
+      { type: 'ballInPlay', contact: 'swing' },
+      { type: 'result', eventType: 'home_run' },
+      { type: 'gameFlow', kind: 'closePlay' }
+    ]
+    const strike: ScoringAction = { type: 'pitch', call: 'C' }
+    const threeOuts = Array.from({ length: 9 }, () => strike)
+    const halves = [
+      [...homeRun, ...threeOuts],
+      [...homeRun, ...homeRun, ...threeOuts],
+      [...homeRun, ...homeRun]
+    ]
+    await importScored(db, scored, halves.flat(), {
+      lineups,
+      timeOf: i => {
+        let left = i
+        let half = 0
+        while (left >= halves[half].length) left -= halves[half++].length
+        return t0 + (half + 1) * 10_000
       }
     })
-    await postGamePlays(
-      db,
-      scored,
-      asPostEventsBody({
-        plays: [
-          play(0, 1, 'top', 10, [1, 0]),
-          play(1, 1, 'bottom', 20, [1, 2]),
-          play(2, 2, 'top', 30, [3, 2])
-        ],
-        mode: 'replace',
-        source: { system: 'external' }
-      })
-    )
     const app = express()
     app.use(withActor(db))
     app.use(jsonBody)

@@ -1,0 +1,54 @@
+{
+  "comment": "A v1 play as a tool sent it when v1 was offered. Never edit it: a v1 body must keep mapping to the engine's actions. Players are user ids of session ids 100-108 (away) and 200-208 (home).",
+  "play": {
+    "index": 3,
+    "actions": [
+      {
+        "type": "lineup",
+        "kind": "substitute",
+        "side": "away",
+        "player": { "userId": "usr_111111111111111111112s" },
+        "replaces": { "userId": "usr_111111111111111111112m" },
+        "nextBatter": { "userId": "usr_111111111111111111112s" }
+      },
+      {
+        "type": "lineup",
+        "kind": "battingOrder",
+        "side": "away",
+        "order": [
+          { "userId": "usr_111111111111111111112k" },
+          { "userId": "usr_111111111111111111112j" }
+        ]
+      },
+      {
+        "type": "gameFlow",
+        "kind": "override",
+        "outs": 2,
+        "bases": [{ "userId": "usr_111111111111111111112k" }, null, null]
+      },
+      { "type": "pitch", "call": "S" },
+      {
+        "type": "ballInPlay",
+        "contact": "swing",
+        "trajectory": "ground_ball",
+        "fielder": "SS"
+      },
+      {
+        "type": "fieldingPlay",
+        "fielders": ["SS", { "userId": "usr_111111111111111111114V" }]
+      },
+      { "type": "result", "eventType": "field_out", "outBy": "throw" },
+      { "type": "gameFlow", "kind": "closePlay" }
+    ],
+    "actionTimes": [
+      "2026-11-05T18:20:00.000Z",
+      "2026-11-05T18:20:05.000Z",
+      "2026-11-05T18:20:10.000Z",
+      "2026-11-05T18:21:00.000Z",
+      "2026-11-05T18:21:30.000Z",
+      "2026-11-05T18:21:31.000Z",
+      "2026-11-05T18:21:32.000Z",
+      "2026-11-05T18:21:40.000Z"
+    ]
+  }
+}
