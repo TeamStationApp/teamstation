@@ -4,6 +4,7 @@ import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { placeOffered, setTrajectory } from '../../../rigs/fieldPointer'
 import { THREE_STATE } from '../../../rigs/fieldScene.cjs'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { pageTaskResult, startPageTask } from '../../../rigs/pageTask'
 import {
   field,
   fieldReady,
@@ -59,7 +60,12 @@ async function swing(
   await shown(s, '[aria-label^="Ball trajectory:"]')
   // Every frame from the motion's start until the rig is put away, for
   // up to 12 s, read while the trajectory is accepted.
-  const sampling = s.page.evaluate(`(async () => {
+  // Sampled as the page's own task: Mason holds each step behind a running
+  // page script, so the trajectory is set while the sampler runs.
+  await startPageTask(
+    s.page,
+    'swing',
+    `(async () => {
     const samples = []
     const start = performance.now()
     let started = false
@@ -76,7 +82,8 @@ async function swing(
       }
     }
     return { samples, completed }
-  })()`) as Promise<{ samples: Direction[]; completed: boolean }>
+  })()`
+  )
   await setTrajectory(field(s))
   if (bunt) {
     await s.page.waitForFunction(
@@ -85,7 +92,10 @@ async function swing(
     )
     await shot(s, `bunt-contact-${bats}`)
   }
-  const { samples, completed } = await sampling
+  const { samples, completed } = await pageTaskResult<{
+    samples: Direction[]
+    completed: boolean
+  }>(s.page, 'swing', 20000)
   await ctx.checkpoint(
     'rendered-motion',
     {

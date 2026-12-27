@@ -39,9 +39,11 @@ import {
   playsOf,
   present,
   runnerNear,
+  runnerSettlesNear,
   scoreShown,
   shown,
   staysNear,
+  steadyPointsScript,
   tapEither,
   waitReady,
   waitRunnerNear,
@@ -182,6 +184,8 @@ beforeEach(() => {
     calls.push(`drop ${decision}`)
   }
   moves.groundPoint = async (_field, x, z, y) => [x + 100, z + 200 + (y ?? 0)]
+  moves.steadyGroundPoints = async (_field, points) =>
+    points.map(([x, y, z]) => [x + 100, z + 200 + y])
   calls.length = 0
 })
 afterEach(() => {
@@ -355,6 +359,8 @@ describe('ground outs rig', () => {
     await waitRunnerNear(f.g, 1)
     await staysNear(f.g, 1, 150)
     await nobodyNear(f.g, 2)
+    expect(await runnerSettlesNear(f.g, 1)).equals(true)
+    expect(await runnerSettlesNear(f.g, 2)).equals(false)
     let error = await waitRunnerNear(f.g, 2, 150).catch((e: unknown) => e)
     expect(String(error)).contains('No runner reached base 2')
     error = await staysNear(f.g, 3).catch((e: unknown) => e)
@@ -386,6 +392,77 @@ describe('ground outs rig', () => {
     })
     await holdRunnerOut(f.g)
     expect(calls).deep.equals(['drop Out'])
+  })
+
+  it('reads where the bases draw once the field holds still, in the page', async () => {
+    // A stand-in page: a field whose camera moves `drift` px a frame for
+    // `moving` frames, then stands; frames come every 20 ms.
+    const run = async (moving: number, timeoutMs = 2000): Promise<unknown> => {
+      let frame = 0
+      let now = 0
+      const camera: any = {
+        position: {
+          clone: () => ({
+            set: (x: number, _y: number, z: number) => ({
+              project: () => ({
+                x: (x + Math.min(frame, moving) * 3) / 100,
+                y: z / 100
+              })
+            })
+          })
+        }
+      }
+      const state = {
+        scene: {},
+        camera,
+        gl: {
+          domElement: {
+            getBoundingClientRect: () => ({
+              x: 0,
+              y: 0,
+              width: 200,
+              height: 200
+            })
+          }
+        }
+      }
+      const window = {
+        qaRoots: [
+          { current: { memoizedProps: { value: { getState: () => state } } } }
+        ]
+      }
+      // eslint-disable-next-line no-new-func, @typescript-eslint/no-implied-eval
+      return await new Function(
+        'window',
+        'requestAnimationFrame',
+        'performance',
+        `return ${steadyPointsScript(
+          [
+            [10, 0, 20],
+            [30, 6, 40]
+          ],
+          100,
+          timeoutMs
+        )}`
+      )(
+        window,
+        (done: () => void) => {
+          frame++
+          now += 20
+          setTimeout(done, 0)
+        },
+        { now: () => now }
+      )
+    }
+    // Projected onto the 200 px canvas once it stands: x drifted 15 to its rest.
+    expect(await run(5)).deep.equals([
+      [125, 80],
+      [145, 60]
+    ])
+    const error = await run(1000, 300).catch((e: unknown) => e)
+    expect(String(error)).contains(
+      'The field never held still: points [[10,0,20],[30,6,40]]'
+    )
   })
 
   it('keeps pictures and reads the Batter Out rows', async () => {

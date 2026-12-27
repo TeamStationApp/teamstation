@@ -2,6 +2,8 @@ import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { placeOffered } from '../../../rigs/fieldPointer'
+import { THREE_STATE } from '../../../rigs/fieldScene.cjs'
+import { pageTaskResult, startPageTask } from '../../../rigs/pageTask'
 import {
   FIELD_READY,
   TRAJECTORY_PROMPT,
@@ -33,6 +35,8 @@ async function highFly(
       if (outcome === 'Ball Caught') await f.click('Batter Out')
       await f.click(outcome)
       await f.shown(FIELD_READY)
+      // The first read finds the scene by nudging the canvas a pixel; read past it.
+      await f.scene('return 0')
       const before = await f.scene<Scene>(
         `return { player: three.scene.getObjectByName(${pitcher}).position.toArray(), camera: three.camera.position.toArray() }`
       )
@@ -71,8 +75,13 @@ async function highFly(
         )
         await f.shot(`high-fly-${outcome.replace(' ', '-')}`)
         // The pitcher's place, every frame from the release on.
-        const sampled = f.scene<number[][]>(
-          `return (async () => {
+        // Sampled as the page's own task: Mason holds each step behind a
+        // running page script, so the release comes while it samples.
+        await startPageTask(
+          f.page,
+          'pitcher',
+          `(async () => {
+            ${THREE_STATE}
             const samples = []
             const start = performance.now()
             while (performance.now() - start < 2300) {
@@ -84,7 +93,7 @@ async function highFly(
         )
         held = false
         await pointer.up()
-        positions = await sampled
+        positions = await pageTaskResult<number[][]>(f.page, 'pitcher', 10000)
       } finally {
         if (held) await pointer.up()
       }

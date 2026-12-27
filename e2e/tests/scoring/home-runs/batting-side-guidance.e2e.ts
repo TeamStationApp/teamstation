@@ -7,6 +7,7 @@ import {
   tapOffered
 } from '../../../rigs/fieldPointer'
 import { THREE_STATE } from '../../../rigs/fieldScene.cjs'
+import { pageTaskResult, startPageTask } from '../../../rigs/pageTask'
 import {
   afterFrames,
   type Guide,
@@ -75,9 +76,14 @@ async function side(s: Scoring, bats: 'right' | 'left'): Promise<void> {
   const start = await readGuide(s)
   const eased: number[][] = []
   for (const across of [toward, -toward]) {
-    const bearings = s.page.evaluate(BEARINGS) as Promise<number[]>
-    await step(x + across)
-    eased.push(await bearings)
+    // Sampled as the page's own task: Mason holds each step behind a running
+    // page script, so the step is taken while the bearings are sampled. Its
+    // point is read first: the 35 frames are not spent on that read.
+    x += across
+    const point = await groundPoint(s.field, x, guide.z)
+    await startPageTask(s.page, 'bearings', BEARINGS)
+    await moveTo(s, point, 3)
+    eased.push(await pageTaskResult<number[]>(s.page, 'bearings', 10000))
   }
   const final = await readGuide(s)
   await release(s)

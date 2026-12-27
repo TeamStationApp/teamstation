@@ -36,12 +36,56 @@ const pause = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
 }
 
+type Point = [number, number]
+
+/**
+ * The page script that answers where each `[x, y, z]` point draws once the
+ * field's camera has stopped moving: every point within a pixel of where it
+ * stood, frame after frame, for `stillMs`. Read in one script, frame by
+ * frame in the page: polled by Mason steps, the wait took longer than a
+ * play's correction time. Fails naming the points if they never hold still.
+ */
+export function steadyPointsScript(
+  points: Array<[number, number, number]>,
+  stillMs = 600,
+  timeoutMs = 6000
+): string {
+  return `(async () => {
+  ${THREE_STATE}
+  if (three == null) throw new Error('No field scene: install the scene probe')
+  const read = () => ${JSON.stringify(points)}.map(([x, y, z]) => project(x, y, z))
+  const start = performance.now()
+  let anchor = read()
+  let since = start
+  for (;;) {
+    await new Promise(requestAnimationFrame)
+    const now = performance.now()
+    const next = read()
+    if (next.some((p, i) => Math.abs(p[0] - anchor[i][0]) >= 1 || Math.abs(p[1] - anchor[i][1]) >= 1)) {
+      anchor = next
+      since = now
+    } else if (now - since >= ${stillMs}) return anchor
+    if (now - start > ${timeoutMs})
+      throw new Error('The field never held still: points ' + JSON.stringify(${JSON.stringify(points)}) + ' last drawn at ' + JSON.stringify(next))
+  }
+})()`
+}
+
+/** Where each point draws once the field holds still: see `steadyPointsScript`. */
+async function steadyGroundPoints(
+  field: FieldDriver,
+  points: Array<[number, number, number]>
+): Promise<Point[]> {
+  return await field.evaluate<Point[]>(steadyPointsScript(points))
+}
+
 /** The field moves the rig makes, replaceable in a unit test. */
 export const moves = {
   placeOffered,
   setTrajectory,
   dropOfferedRunner,
-  groundPoint
+  groundPoint,
+  steadyGroundPoints
 }
 
 /** One scenario's scoring screen, its world and what the server kept. */
@@ -339,7 +383,34 @@ export async function nobodyNear(g: Ground, base: number): Promise<void> {
     throw new Error(`A runner stands at base ${base}`)
 }
 
-type Point = [number, number]
+/**
+ * Whether a runner stands at base `base` within `ms`, read in one page
+ * script frame by frame: a single Mason step, for a play whose correction
+ * time has no room for polling.
+ */
+export async function runnerSettlesNear(
+  g: Ground,
+  base: number,
+  ms = 1500
+): Promise<boolean> {
+  const { x, z } = BASES[base]
+  return await g.field.evaluate<boolean>(`new Promise(done => {
+    ${THREE_STATE}
+    const end = performance.now() + ${ms}
+    const look = () => {
+      let best = Infinity
+      if (three != null)
+        three.scene.traverse(o => {
+          if (!o.name.startsWith('player-offense-')) return
+          best = Math.min(best, (o.position.x - ${x}) ** 2 + (o.position.z - ${z}) ** 2)
+        })
+      if (best < 36) done(true)
+      else if (performance.now() > end) done(false)
+      else requestAnimationFrame(look)
+    }
+    look()
+  })`)
+}
 
 /**
  * Where base `base` draws at height `y`, once the field's camera has stopped
@@ -369,15 +440,17 @@ export async function basePoint(
 
 /**
  * Presses the runner at base `from`, holds him, and lets him go over base
- * `to`: one Mason drag.
+ * `to`: one Mason drag, from where both bases draw once the field holds still.
  */
 export async function dragRunner(
   g: Ground,
   from: number,
   to: number
 ): Promise<void> {
-  const start = await basePoint(g, from, 6)
-  const end = await basePoint(g, to, 0)
+  const [start, end] = await moves.steadyGroundPoints(g.field, [
+    [BASES[from].x, 6, BASES[from].z],
+    [BASES[to].x, 0, BASES[to].z]
+  ])
   const at = ([x, y]: Point): string => `${Math.round(x)},${Math.round(y)}`
   await g.m.dragAndDrop({
     from: { point: at(start) },

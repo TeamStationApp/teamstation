@@ -6,6 +6,7 @@ import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { placeOffered, setTrajectory } from '../../../rigs/fieldPointer'
 import { THREE_STATE } from '../../../rigs/fieldScene.cjs'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { pageTaskResult, startPageTask } from '../../../rigs/pageTask'
 import {
   readGuide,
   tap,
@@ -67,11 +68,19 @@ async function arrives(ctx: HarnessContext, caught: boolean): Promise<void> {
     } else await tap(s, 'Single')
     await placeOffered(s.field, 0, 60)
     const target = await readGuide(s)
-    const flight = s.page.evaluate(
+    // Sampled as the page's own task: Mason holds each step behind a running
+    // page script, so the trajectory is set while the flight is sampled.
+    await startPageTask(
+      s.page,
+      'flight',
       flightSamples(`player-defense-${s.world.ids.home1}`)
-    ) as Promise<{ samples: Sample[]; ended: boolean; why?: string }>
+    )
     await setTrajectory(s.field)
-    const { samples, ended, why } = await flight
+    const { samples, ended, why } = await pageTaskResult<{
+      samples: Sample[]
+      ended: boolean
+      why?: string
+    }>(s.page, 'flight', 65000)
     // How often the page drew: these checks read one sample a frame.
     const gaps = samples
       .slice(1)
