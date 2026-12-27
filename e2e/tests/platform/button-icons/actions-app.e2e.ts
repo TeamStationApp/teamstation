@@ -47,7 +47,7 @@ export default defineHarness({
       await eachView(ctx, async view => {
         await ctx.checkpoint('controls', {
           expect: CONTROLS_SHOWN,
-          golden: {}
+          golden: { excludeIosStatusBar: true }
         })
         for (const [text, result] of controlsOn(view))
           await act(view, text, result)

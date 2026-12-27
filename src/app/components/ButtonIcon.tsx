@@ -75,6 +75,12 @@ const typographyKeys = new Set([
   'verticalAlign'
 ])
 
+/**
+ * The height of the phone icon font's line, in em: 1.1 above the baseline and
+ * 0.1 below. A phone draws no part of a Text outside its box.
+ */
+const FONT_LINE = 1.2
+
 export type ButtonIconProps =
   | {
       name: IconName | CustomName
@@ -274,8 +280,14 @@ function Artwork({
             fontFamily: fonts.materialSymbols,
             fontSize: points,
             includeFontPadding: false,
-            // Both native renderers retain the font's 0.1em descender below
-            // its visible artwork when centering the natural text frame.
+            // The slot is 1em tall, which would cut the line's end and the
+            // bottom of any icon that reaches it. The box holds the whole
+            // line and still takes up 1em, so nothing around it moves.
+            height: points * FONT_LINE,
+            marginBottom: points * (1 - FONT_LINE),
+            // The line starts 1.1em above the baseline, 0.1em more than the
+            // artwork's em square, so the artwork is drawn 0.1em low in the
+            // slot until it is lifted.
             transform: [
               { translateY: -points / 10 },
               // The bundled play outline spans x=320..760 in a 960-unit
