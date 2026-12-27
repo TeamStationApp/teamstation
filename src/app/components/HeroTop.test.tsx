@@ -128,6 +128,8 @@ describe('HeroTop', function () {
       // Held together, its two words are as one.
       ['Ann\u00a0Smith', 'below'],
       ['Ann\u202fSmith', 'below'],
+      ['2025-2026', 'below'],
+      ['2025–2026', 'beside'],
       ['Ann Smith', 'beside'],
       // A line may end after any of these.
       ['東京野球少年団連盟', 'beside'],

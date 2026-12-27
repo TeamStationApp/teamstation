@@ -73,9 +73,10 @@ export interface HeroControlsProps {
 /**
  * What a hero card holds at its top right: the place, the kind pill, then the
  * settings gear, their top edges level, with one gap between two pills and
- * between the last pill and the gear's disc. Under the kind pill go the place,
- * for somebody with no gear, and a visitor's Follow: beside it they would leave
- * a long name too little room on a phone.
+ * between the last pill and the gear's disc. Under the kind pill go a visitor's
+ * Follow and the place, for somebody with no gear or on a pane too narrow for
+ * it: beside the kind they would leave a long name too little room on a phone,
+ * or put the gear past the card's edge.
  *
  * The name beside it is laid out once for each change. The row takes its
  * settled width in the render that shows or hides the gear, and moves inside

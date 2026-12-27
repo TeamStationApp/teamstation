@@ -230,14 +230,17 @@ function webFonts():
 
 /**
  * A name with a line for each part that a line may end with: a space, but for
- * those that hold two words together, a hyphen or dash, and any character of
- * Chinese or Japanese.
+ * those that hold two words together, a dash, a hyphen but for one before a
+ * digit ("2025-2026"), and any character of Chinese or Japanese.
  */
 function wordLines(name: string): string {
   return `${name
     .trim()
     .replace(/[^\S\u00a0\u2007\u202f\ufeff]+/g, '\n')
-    .replace(/([-–—\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff])/g, '$1\n')}\n`
+    .replace(
+      /(-(?!\d)|[–—\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff])/g,
+      '$1\n'
+    )}\n`
 }
 
 /** A view's size as just laid out, read in the commit that drew it; none for one not laid out. */
