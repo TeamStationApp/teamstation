@@ -1,5 +1,10 @@
 import React, { useRef } from 'react'
-import { type StyleProp, View, type ViewStyle } from 'react-native'
+import {
+  type StyleProp,
+  useWindowDimensions,
+  View,
+  type ViewStyle
+} from 'react-native'
 import Animated, {
   type SharedValue,
   useAnimatedStyle,
@@ -23,6 +28,15 @@ const TARGET_REM = 3
 const DISC_REM = 2
 /** The place's height, as `Badge` draws it. */
 const PLACE_REM = 1.5
+/** The smallest tile a hero card has: its row is never lower. */
+const TILE_REM = 2.25
+/**
+ * From this text size on, past the largest that is not an accessibility size,
+ * the place, the kind pill and the gear are wider than a phone's card in one row.
+ */
+const LARGE_TEXT = 1.5
+/** The room Follow's shadow needs around it: twice its blur, and its offset. */
+const SHADOW_ROOM = 20
 /**
  * How much further left the boxes under the kind pill reach, over the name's
  * end: a pill leaving one may be wider than those that stay.
@@ -41,7 +55,10 @@ export interface HeroControlsProps {
   kind: React.ComponentProps<typeof KindPill>['label']
   /** Where it stands in its standings, as worded: "1st Place". */
   place?: string
-  /** The place goes before the kind pill, rather than under it. */
+  /**
+   * The place goes before the kind pill, rather than under it, but for text so
+   * large that the gear would leave the card.
+   */
   placeBeside?: boolean
   /** Follow, for a visitor (`useFollowing`). */
   follow?: Follow
@@ -68,13 +85,14 @@ export interface HeroControlsProps {
 export function HeroControls({
   kind,
   place,
-  placeBeside = false,
+  placeBeside: asksBeside = false,
   follow,
   gear,
   testID
 }: HeroControlsProps): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
+  const placeBeside = useWindowDimensions().fontScale < LARGE_TEXT && asksBeside
   const gap = theme.rem(theme.spaceSmRem)
   // What an open gear adds to the row: its disc and the gap before it.
   const room = theme.rem(DISC_REM) + gap
@@ -144,7 +162,12 @@ export function HeroControls({
           />
         </Reveal>
         {follow != null && (
-          <Reveal resizes boxStyle={styles.under} style={inner}>
+          <Reveal
+            resizes
+            room={SHADOW_ROOM}
+            boxStyle={styles.under}
+            style={inner}
+          >
             <FollowButton follow={follow} style={styles.gapAbove} />
           </Reveal>
         )}
@@ -210,6 +233,7 @@ function GearSlot({
       shown={gear.shown}
       width={target}
       height={target}
+      closedHeight={theme.rem(TILE_REM)}
       heldHeight={heldHeight}
       openMargin={gap - (target - theme.rem(DISC_REM))}
       alignSelf="flex-start"

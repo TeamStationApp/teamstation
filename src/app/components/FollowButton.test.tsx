@@ -133,8 +133,23 @@ describe('FollowButton', function () {
     pill().focus()
     expect(document.activeElement).equals(pill())
     await press()
-    expect(document.activeElement).equals(pill())
+    // The pill that waits is disabled, and no browser focuses that: the box
+    // around it has the focus meanwhile, for the next Tab to go on from here.
+    const held = document.activeElement as HTMLElement
+    expect(held.contains(pill())).equals(true)
+    expect(held.getAttribute('tabindex')).equals('-1')
+    expect(held.closest('[role="button"], [inert]')).equals(null)
     await answer()
+    expect(document.activeElement).equals(pill())
+    expect(pill().textContent).equals('Following')
+  })
+
+  it('gives the focus back to the pill when the request fails', async function () {
+    const { client, answer } = server(true)
+    await mount(<Card client={client} />)
+    pill().focus()
+    await press()
+    await answer(false)
     expect(document.activeElement).equals(pill())
     expect(pill().textContent).equals('Following')
   })

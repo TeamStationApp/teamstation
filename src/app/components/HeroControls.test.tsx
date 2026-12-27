@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
+import { Dimensions } from 'react-native'
 
 import { copyOf } from '../../test/fadingCopy'
 import {
@@ -143,10 +144,38 @@ describe('HeroControls', function () {
     }
   })
 
+  it('puts the place under the kind pill at the accessibility text sizes, for the gear to stay on the card', async function () {
+    const saved = Object.getOwnPropertyDescriptor(Dimensions, 'get')!
+    const get = Dimensions.get.bind(Dimensions)
+    try {
+      for (const [fontScale, beside] of [
+        [1.353, true],
+        [1.786, false]
+      ] as const) {
+        Object.defineProperty(Dimensions, 'get', {
+          configurable: true,
+          value: (key: Parameters<typeof Dimensions.get>[0]) => ({
+            ...get(key),
+            fontScale
+          })
+        })
+        await mount(controls({ place: '1st Place', placeBeside: true }))
+        expect(level().contains(leaf('1st Place')!)).equals(beside)
+        expect(words(stack())).deep.equals(
+          beside ? ['1st PlaceTeam'] : ['Team', '1st Place']
+        )
+        await unmount()
+      }
+    } finally {
+      Object.defineProperty(Dimensions, 'get', saved)
+    }
+  })
+
   it('takes no room for a gear nobody has, and draws none', async function () {
     await mount(controls({ shown: false }))
     expect(px(slot().style.width)).equals(0)
-    expect(px(slot().style.height)).equals(0)
+    // No taller than the tile, which its row has anyway.
+    expect(px(slot().style.height)).equals(36)
     expect(px(slot().style.marginLeft)).equals(0)
     expect(px(style(row()).paddingLeft)).equals(0)
     expect(px(row().style.marginLeft)).equals(0)
@@ -385,6 +414,30 @@ describe('HeroControls', function () {
       }
     })
 
+    it('takes the row to its tile’s height over the whole slide, with nothing in the gear’s place', async function () {
+      for (const shown of [false, true]) {
+        await mount(controls({ shown: !shown }))
+        await laid!.tell()
+        await act(realFramesDone)
+        clock = installFrameClock(performance.now())
+        await redraw(controls({ shown }))
+        const tall: number[] = []
+        for (let frame = 0; frame < 20; frame++) {
+          tall.push(heightOf(row()))
+          await act(async () => {
+            clock!.advance(16)
+          })
+        }
+        expect([tall[0], tall.at(-1)]).deep.equals(shown ? [36, 48] : [48, 36])
+        expect(midway(tall, 36.2, 47.8), `shown ${shown}`).greaterThan(3)
+        for (const [at, height] of tall.entries())
+          if (at > 0)
+            expect(Math.abs(height - tall[at - 1]), `frame ${at}`).lessThan(6)
+        clock.restore()
+        await unmount()
+      }
+    })
+
     it('goes to its settled height at once for a Follow still asked for, however late it comes', async function () {
       const asked = { ...follow, following: undefined, asking: true }
       const failed = { ...asked, asking: false }
@@ -408,9 +461,9 @@ describe('HeroControls', function () {
             clock!.advance(16)
           })
         }
-        // The gear's 48; the kind pill, the gap and Follow's 36; the pill alone.
+        // The gear's 48; the kind pill, the gap and Follow's 36; a card's tile, for the pill alone.
         expect(tall[0]).equals(48)
-        expect(tall.at(-1)).equals(answer === follow ? 60 : 20)
+        expect(tall.at(-1)).equals(answer === follow ? 60 : 36)
         // One way for a Follow that comes; for none, up and then down.
         const top =
           answer === follow
@@ -439,7 +492,7 @@ describe('HeroControls', function () {
         expect(px(row().style.paddingLeft)).equals(40 * open)
         expect(px(row().style.marginLeft)).equals(-40 * open)
         expect(px(slot().style.width)).equals(48 * open)
-        expect(px(slot().style.height)).equals(48 * open)
+        expect(px(slot().style.height)).equals(shown ? 48 : 36)
       }
     })
 

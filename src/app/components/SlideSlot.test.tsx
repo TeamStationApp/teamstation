@@ -294,6 +294,29 @@ describe('SlideSlot', function () {
       expect(height()).equals(40)
     })
 
+    it('closes to the height its row has anyway, no lower', async function () {
+      await prefer(false)
+      const slot = (shown: boolean): React.ReactElement => (
+        <SlideSlot shown={shown} width={48} height={40} closedHeight={30}>
+          <Text>box</Text>
+        </SlideSlot>
+      )
+      await render(slot(true))
+      await act(realFramesDone)
+      clock = installFrameClock(performance.now())
+      await render(slot(false))
+      await step(64)
+      expect(width()).greaterThan(0).and.lessThan(48)
+      expect(height()).closeTo(30 + (10 * width()) / 48, 0.01)
+      await step(128)
+      expect([width(), height()]).deep.equals([0, 30])
+      await render(slot(true))
+      await step(64)
+      expect(height()).greaterThan(30).and.lessThan(40)
+      await step(160)
+      expect([width(), height()]).deep.equals([48, 40])
+    })
+
     it('clips its child only while it moves, not once open', async function () {
       await prefer(false)
       await render(<Host shown={false} />)

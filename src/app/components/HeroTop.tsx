@@ -116,15 +116,14 @@ export function HeroTop({
   useLayoutEffect(measure)
 
   const nameAt = (here: boolean, gapAbove?: number): React.ReactElement => (
-    // Both lines in one, so that they leave a place as they stood in it.
-    <InPlaceFade id={here ? 'here' : ''} anchor="start">
+    // Both lines in one, so that they leave a place as they stood in it, and a
+    // new name with more lines takes the second along rather than moving it.
+    <InPlaceFade id={here ? name : ''} anchor="start">
       {here && (
         <>
-          <InPlaceFade id={name} hold anchor="start">
-            <View style={{ paddingTop: gapAbove }}>
-              <Text style={nameStyle}>{name}</Text>
-            </View>
-          </InPlaceFade>
+          <View style={{ paddingTop: gapAbove }}>
+            <Text style={nameStyle}>{name}</Text>
+          </View>
           {second != null && (
             <InPlaceFade id={second.words ?? ''} hold anchor="start">
               {second.words != null && (

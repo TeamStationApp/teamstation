@@ -627,10 +627,6 @@ describe('the team card as things arrive', function () {
     name: string
   }
 
-  /** The copy a name comes to and leaves its place in, around its own. */
-  const outerCopy = (name: Element): ReturnType<typeof copyOf> =>
-    copyOf(copyOf(name).view)
-
   let restoreMotion: () => void
   let laid: ReturnType<typeof layOutInside> | undefined
   let clock: FrameClock | undefined
@@ -746,7 +742,7 @@ describe('the team card as things arrive', function () {
         expect(to.contains(words()[0])).equals(true)
         expect(getComputedStyle(beside()).marginLeft).equals(marginLeft)
         if (old.isConnected) {
-          const copy = outerCopy(old)
+          const copy = copyOf(old)
           expect(copy.leaving).equals(true)
           expect(copy.view.style.width).equals('100px')
         }
@@ -754,8 +750,8 @@ describe('the team card as things arrive', function () {
         return {
           to: box(to),
           from: box(from),
-          name: outerCopy(name).opacity,
-          old: old.isConnected ? outerCopy(old).opacity : 0,
+          name: copyOf(name).opacity,
+          old: old.isConnected ? copyOf(old).opacity : 0,
           place: shown.isConnected ? copyOf(shown).opacity : 0
         }
       })

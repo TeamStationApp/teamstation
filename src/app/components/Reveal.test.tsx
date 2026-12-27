@@ -823,6 +823,33 @@ describe('Reveal, on the phones', () => {
   )
 
   it(
+    'leaves as much room around its children on the phones as it is told, and takes none for it',
+    steadily(async () => {
+      await prefer(false)
+      const drawn = laidOutAsDrawn({ r: 40 })
+      const web = onPhone()
+      restore = () => {
+        web()
+        drawn()
+      }
+      for (const room of [undefined, 20]) {
+        await render(
+          <Reveal testID="r" resizes room={room}>
+            <Text>Follow</Text>
+          </Reveal>
+        )
+        const box = getComputedStyle(outer()!)
+        const inside = getComputedStyle(outer()!.firstElementChild!)
+        const px = `${room ?? 8}px`
+        for (const side of ['Top', 'Right', 'Bottom', 'Left'] as const) {
+          expect(inside[`padding${side}`], side).equals(px)
+          expect(box[`margin${side}`], side).equals(`-${px}`)
+        }
+      }
+    })
+  )
+
+  it(
     'holds another, each growing to its own whole height',
     steadily(async () => {
       await prefer(false)

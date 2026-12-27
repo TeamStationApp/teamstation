@@ -492,7 +492,10 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
               </RosterDragGroup>
             </Reveal>
           </View>
-          {season.canManage && props.onPlayers != null && (
+          <Reveal
+            shown={season.canManage && props.onPlayers != null}
+            gapBefore={theme.rem(theme.spaceLgRem)}
+          >
             <View style={styles.tool}>
               <CardThemeScope>
                 <ListCard>
@@ -507,8 +510,11 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
                 </ListCard>
               </CardThemeScope>
             </View>
-          )}
-          {season.canManage && props.onAutoScheduler != null && (
+          </Reveal>
+          <Reveal
+            shown={season.canManage && props.onAutoScheduler != null}
+            gapBefore={theme.rem(theme.spaceLgRem)}
+          >
             <View style={styles.tool}>
               <CardThemeScope>
                 <ListCard>
@@ -523,7 +529,7 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
                 </ListCard>
               </CardThemeScope>
             </View>
-          )}
+          </Reveal>
           <Reveal shown={programs} gapBefore={theme.rem(theme.spaceLgRem)}>
             <View style={styles.tool}>
               <CardThemeScope>

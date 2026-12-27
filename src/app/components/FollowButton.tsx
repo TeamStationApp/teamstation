@@ -122,17 +122,20 @@ export function FollowButton({
   // The pill's own width, as last laid out with its label.
   const width = useRef<number | undefined>(undefined)
   // On the web, the pill that held the keyboard's focus hands it to the one
-  // that takes its place: leaving, it is out of the keyboard's reach.
+  // that takes its place: leaving, it is out of the keyboard's reach. A pill
+  // that waits is disabled, which no browser focuses: the box around it holds
+  // the focus until the next one comes.
   useLayoutEffect(() => {
     if (Platform.OS !== 'web') return
     const node = box.current as unknown as HTMLElement | null
     if (node?.contains(document.activeElement) !== true) return
-    node
-      .querySelector<HTMLElement>('[role="button"]')
-      ?.focus({ preventScroll: true })
-  }, [state])
+    const next = busy
+      ? node
+      : node.querySelector<HTMLElement>('[role="button"]')
+    next?.focus({ preventScroll: true })
+  }, [state, busy])
   return (
-    <View ref={box}>
+    <View ref={box} {...(Platform.OS === 'web' && { tabIndex: -1 })}>
       <InPlaceFade id={state} anchor="end" style={{ alignSelf: 'flex-end' }}>
         {label !== '' && (
           <View style={style}>

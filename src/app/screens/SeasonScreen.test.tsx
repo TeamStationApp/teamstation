@@ -19,6 +19,7 @@ import { copyOf, opacityThrough } from '../../test/fadingCopy'
 import { propsAbove, propsOf } from '../../test/fiberProps'
 import { preferMotion } from '../../test/gameFormDom'
 import { heroRow } from '../../test/heroRow'
+import { layOutInside } from '../../test/miniLayout'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { SceneShownProvider } from '../components/sceneShown'
 import { EXIT_MS } from '../components/stateMotion'
@@ -414,6 +415,31 @@ describe('the Season screen', () => {
     ])
       expect(button(gone), gone).equals(undefined)
     expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
+  })
+
+  it('eases Players and the Auto-Scheduler in and out as a re-read changes who may manage', async () => {
+    const restore = preferMotion(false)
+    const laid = layOutInside(() => document.body)
+    const f = fake(spring([division('sea_c', 'C')]))
+    await mount(f)
+    await settle(300)
+    const rows = [PLAYERS, AUTO_SCHEDULER].map(label => button(label)!)
+    f.shown = { ...f.shown, canManage: false }
+    await showAgain(f)
+    for (const row of rows) {
+      expect(row.isConnected).equals(true)
+      const [reveal] = revealsAbove(row)
+      expect([reveal.shown, reveal.still]).deep.equals([false, undefined])
+      expect(row.closest('[inert]')).not.equals(null)
+    }
+    await settle(400)
+    for (const row of rows) expect(row.isConnected).equals(false)
+    f.shown = { ...f.shown, canManage: true }
+    await showAgain(f)
+    for (const label of [PLAYERS, AUTO_SCHEDULER])
+      expect(revealsAbove(button(label)!)[0].shown).equals(true)
+    laid.restore()
+    restore()
   })
 
   it('ends with Player Assessments and Draft, each for whoever may open one', async () => {

@@ -40,6 +40,12 @@ export interface SlideSlotProps {
    */
   height?: number
   /**
+   * What its height goes to and from closed, 0 by default: the least its row
+   * has anyway. Going on below that, it would take the row there in its first
+   * frames, and move nothing in the rest.
+   */
+  closedHeight?: number
+  /**
    * The height it has while this is given, open or closed, and only its width
    * slides: for a row whose height something else keeps up, or soon will. At
    * least the child's own at once, it eases to any other, and left out again,
@@ -76,6 +82,7 @@ export function SlideSlot({
   width,
   gapBefore = 0,
   height,
+  closedHeight = 0,
   heldHeight,
   openMargin = 0,
   progress: hostProgress,
@@ -88,7 +95,7 @@ export function SlideSlot({
   const ownProgress = useSharedValue(shown ? 1 : 0)
   const progress = hostProgress ?? ownProgress
   const opacity = useSharedValue(shown ? 1 : 0)
-  const goal = heldHeight ?? (shown ? (height ?? 0) : 0)
+  const goal = heldHeight ?? (shown ? (height ?? 0) : closedHeight)
   const tall = useSharedValue(goal)
   const [drawn, setDrawn] = useState(shown)
   if (shown && !drawn) setDrawn(true)

@@ -42,7 +42,7 @@ const leaves = (words: string): HTMLElement[] =>
 /** The name's two places: beside the controls, and below them. */
 const beside = (): Element => byId('controls').previousElementSibling!
 const below = (): Element => byId('controls').parentElement!.nextElementSibling!
-/** The copy a line comes to and leaves a place in, around the line's own. */
+/** The copy of the name that the second line is in, around the line's own. */
 const outerCopy = (line: Element): ReturnType<typeof copyOf> =>
   copyOf(copyOf(line).view)
 /** Where the name in reach is. */
@@ -146,7 +146,7 @@ describe('HeroTop', function () {
     const opacities: number[] = []
     for (let frame = 0; frame < 20; frame++) {
       if (left.isConnected) {
-        const copy = outerCopy(left)
+        const copy = copyOf(left)
         expect(copy.leaving).equals(true)
         expect(copy.view.style.width).equals('100px')
         opacities.push(copy.opacity)
@@ -175,16 +175,49 @@ describe('HeroTop', function () {
     room = 40
     await redraw(top({ second }))
     // One copy leaves, with the second line still under the name in it.
-    const [name, record] = was.map(line => outerCopy(line))
+    const [name, record] = [copyOf(was[0]), outerCopy(was[1])]
     expect(name.leaving).equals(true)
     expect(record.view).equals(name.view)
     expect(heightOf(name.view)).equals(42)
-    for (const words of ['Demo Hawks', '2–0']) {
+    const [nameNow, recordNow] = ['Demo Hawks', '2–0'].map(words => {
       const [now] = leaves(words).filter(line => !was.includes(line))
       expect(below().contains(now)).equals(true)
-      expect(outerCopy(now).opacity).lessThan(1)
-      expect(copyOf(now).opacity).equals(1)
-    }
+      return now
+    })
+    expect(copyOf(nameNow).opacity).lessThan(1)
+    expect(outerCopy(recordNow).view).equals(copyOf(nameNow).view)
+    expect(copyOf(recordNow).opacity).equals(1)
+  })
+
+  it('fades a new name in with its second line, over both as they were', async function () {
+    layOut()
+    const second = { words: '2–0', style: NAME }
+    await mount(top({ second }))
+    await laid!.tell()
+    await act(realFramesDone)
+    clock = installFrameClock(performance.now())
+    const [name, record] = [leaves('Demo Hawks')[0], leaves('2–0')[0]]
+    await redraw(top({ second, name: 'Demo Night Hawks' }))
+    // The line that goes stays under the name it was under.
+    expect(copyOf(name).leaving).equals(true)
+    expect(outerCopy(record).view).equals(copyOf(name).view)
+    const now = leaves('Demo Night Hawks').find(line => {
+      try {
+        return copyOf(line).opacity < 1
+      } catch {
+        return false
+      }
+    })!
+    const [recordNow] = leaves('2–0').filter(line => line !== record)
+    expect(outerCopy(recordNow).view).equals(copyOf(now).view)
+    await act(async () => {
+      clock!.advance(320)
+    })
+    await act(async () => {
+      clock!.advance(16)
+    })
+    expect([name.isConnected, record.isConnected]).deep.equals([false, false])
+    expect(copyOf(now).opacity).equals(1)
   })
 
   it('moves what is under it one way while the name goes below, and back', async function () {
