@@ -105,6 +105,8 @@ export interface ClassedRequest {
   conversation: string | null
   /** Each query parameter: `before`, `after` and `limit` as numbers when integers, any other as its string. */
   query: Record<string, string | number>
+  /** What its body says it holds (`content-length`), where it says so. */
+  bytes?: number
 }
 
 /** The query parameters a history page reads as numbers. */
@@ -158,6 +160,8 @@ export interface RuleSpec {
   person?: string
   conversation?: string
   beforeAtMost?: number
+  /** Only a file's part of at most this many bytes. */
+  bytesAtMost?: number
   times?: number
   holdMs?: number
   status?: number
@@ -183,6 +187,7 @@ const RULE_KEYS = new Set([
   'person',
   'conversation',
   'beforeAtMost',
+  'bytesAtMost',
   'times',
   'holdMs',
   'status',
@@ -226,6 +231,12 @@ export function ruleProblem(
       return 'beforeAtMost is a whole number'
     if (row.name !== 'history-page' && row.name !== 'history')
       return 'beforeAtMost narrows only a history or history-page rule'
+  }
+  if (rule.bytesAtMost !== undefined) {
+    if (!isInteger(rule.bytesAtMost, 0, Number.MAX_SAFE_INTEGER))
+      return 'bytesAtMost is a whole number'
+    if (row.name !== 'attachment-part')
+      return 'bytesAtMost narrows only an attachment-part rule'
   }
   if (rule.times !== undefined && !isInteger(rule.times, 1, 100))
     return 'times is from 1 to 100'
@@ -577,6 +588,8 @@ export class RequestRules {
       const before = request.query.before
       if (typeof before !== 'number' || before > rule.beforeAtMost) return false
     }
+    if (rule.bytesAtMost != null)
+      return request.bytes != null && request.bytes <= rule.bytesAtMost
     return true
   }
 

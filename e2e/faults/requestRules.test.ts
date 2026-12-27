@@ -236,6 +236,8 @@ describe('a rule', function () {
       { class: 'history-page', action: 'fail', beforeAtMost: 1.5 },
       { class: 'history-page', action: 'fail', beforeAtMost: '412' },
       { class: 'send', action: 'fail', beforeAtMost: 412 },
+      { class: 'attachment-part', action: 'fail', bytesAtMost: -1 },
+      { class: 'attachment', action: 'fail', bytesAtMost: 1 },
       { ...ok, person: '' },
       { ...ok, conversation: 7 }
     ]
@@ -269,6 +271,21 @@ describe('a rule', function () {
     ).equals('r3')
     expect(rules.match(classed('GET', `${C}/messages`), null)).equals(undefined)
     expect(rules.candidates(send).map(rule => rule.id)).deep.equals(['r1'])
+  })
+
+  it('matches a file’s part by the bytes it says it holds', function () {
+    const { rules } = rulesWith()
+    const rule = {
+      class: 'attachment-part',
+      action: 'fail',
+      bytesAtMost: 100
+    } as const
+    expect(ruleProblem(rule)).equals(null)
+    rules.install(rule)
+    const part = classed('PUT', '/api/v1/chat/attachments/a/parts/0')
+    expect(rules.match({ ...part, bytes: 100 }, null)?.id).equals('r1')
+    expect(rules.match({ ...part, bytes: 101 }, null)).equals(undefined)
+    expect(rules.match(part, null), 'one that does not say').equals(undefined)
   })
 
   it('claims one of two concurrent requests with times 1, and every request without times', function () {

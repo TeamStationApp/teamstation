@@ -36,6 +36,7 @@ export type ChatScreenEngine = Pick<
       | 'loadPreview'
       | 'uploadPreviewThumbnail'
       | 'openPreviewThumbnail'
+      | 'openPoster'
       | 'setBlocked'
       | 'isBlocked'
       /** An engine without these two never holds a conversation back. */

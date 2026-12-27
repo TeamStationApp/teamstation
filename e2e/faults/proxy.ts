@@ -245,12 +245,18 @@ export async function startFaultProxy(
             recording?.personLookupFailed(failure, asker)
           }
         }))
-  const classOf = (req: IncomingMessage): ClassedRequest | null =>
-    rules != null
-      ? rules.classOf(req.method ?? 'GET', req.url ?? '/')
-      : recording != null
-        ? requestClass(req.method ?? 'GET', req.url ?? '/', REQUEST_CLASSES)
-        : null
+  const classOf = (req: IncomingMessage): ClassedRequest | null => {
+    const request =
+      rules != null
+        ? rules.classOf(req.method ?? 'GET', req.url ?? '/')
+        : recording != null
+          ? requestClass(req.method ?? 'GET', req.url ?? '/', REQUEST_CLASSES)
+          : null
+    const bytes = req.headers['content-length']
+    return request == null || bytes == null
+      ? request
+      : { ...request, bytes: Number(bytes) }
+  }
   /** The history requests whose replies are recorded, until they are forwarded. */
   const taps = new WeakMap<IncomingMessage, HistoryTap>()
 
