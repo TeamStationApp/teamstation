@@ -29,7 +29,25 @@ export interface HeroWorld {
   team: Group
   opponent: Group
   division: Group
+  /** It has one season more than its page shows at first. */
   league: Group
+  /**
+   * Another league the manager runs, whose one season holds two divisions,
+   * the first with two teams under it, and the coach and the assistant on its
+   * staff; and one
+   * with a division and no season.
+   */
+  groups: Record<
+    | 'harbor'
+    | 'season'
+    | 'morning'
+    | 'evening'
+    | 'gulls'
+    | 'terns'
+    | 'cove'
+    | 'lone',
+    { id: string; name: string }
+  >
   comingGame: string
   /** A game that has been played, with a video. */
   finishedGame: string
@@ -43,7 +61,11 @@ export interface HeroWorld {
     teammate: Person
     /** A guardian of the player. */
     relative: Person
+    /** Coaches the division named first in `groups`, and nothing else. */
+    assistant: Person
   }
+  /** The one its league's page shows last, after See more. */
+  firstSeason: string
   /** Who has been invited to the team and has not answered. */
   invited: string
   /** A division in which the player has no game. */
@@ -57,7 +79,7 @@ export interface HeroWorld {
   /** An address the manager has yet to add. */
   newAddress: string
 }
-export type HeroReader = keyof HeroWorld['people']
+export type HeroReader = Exclude<keyof HeroWorld['people'], 'assistant'>
 
 /** How a step drives a page, whichever server is behind it. */
 export interface HeroStage {
@@ -75,6 +97,8 @@ export interface HeroStage {
   release: (kind: string) => Promise<void>
   /** Presses the control that says `label`. */
   tap: (label: string, role?: string) => Promise<void>
+  /** The same, unless `text` comes first with no press. */
+  tapUnless: (label: string, text: string) => Promise<void>
   /** Puts text in place of what a field holds. */
   fill: (label: string, text: string) => Promise<void>
   /** Brings what says `label` to the middle of the screen, at once. */
@@ -105,10 +129,21 @@ export interface HeroChange {
    */
   known?: true
   /**
+   * Two changes, one after the other: what is below follows a line or a step
+   * that closes up, and then goes down as the rows its read answers open.
+   */
+  dips?: true
+  /**
    * A line too long for its row goes on scrolling sideways on the page it
    * starts or ends on, so that page may never rest.
    */
   drifts?: true
+  /**
+   * It opens its page itself, so it can be made again. The app gives a read
+   * up after ten seconds, and one held while a slow step opened the page and
+   * began to record has then failed by itself.
+   */
+  repeats?: true
   /**
    * The part that cuts or snaps in it with Reduce Motion on, by a rule of its
    * own that this screen only uses: the job names it beside the step.
@@ -139,21 +174,17 @@ export type HeroChanges = (world: HeroWorld) => HeroChange[]
 /**
  * Boxes that draw nothing, so what they do is not seen: the room the pinned
  * pills leave under a short tab, the box around a tab's content, and the one
- * around the header's copy of a name, which fades by itself. Every step
- * leaves them out.
+ * around the header's copy of a name, which fades by itself. And the picture
+ * behind a sponsored row, whose box has the row's shape until the picture's
+ * own size has come over the network. Every step leaves them out.
  */
 export const UNDRAWN = [
   'pinnedSpacer',
   'teamTabContent',
   'playerTabContent',
-  'headerHandoff'
+  'headerHandoff',
+  'sponsored-row-background'
 ]
-
-/**
- * The tab bar and its words, which shrink and grow by themselves as a page
- * scrolls, by the app or because it became shorter.
- */
-export const TAB_BAR = [/^tab-/, 'Home', 'Videos', 'Schedule', 'Search', 'Chat']
 
 /** What the fault server says when it fails a request. */
 export const FAILED = 'The fault server failed this request'
@@ -163,7 +194,8 @@ export const answered = (
   label: string,
   kind: string,
   text: string,
-  before?: HeroChange['before']
+  before?: HeroChange['before'],
+  gone?: string
 ): HeroChange => ({
   label,
   before: async on => {
@@ -172,6 +204,7 @@ export const answered = (
   },
   act: async on => {
     await on.release(kind)
+    if (gone !== undefined) await on.gone(gone)
     await on.sees(text)
   }
 })

@@ -4,9 +4,9 @@ import {
   type HeroChanges,
   inSheet,
   named,
-  pressed,
-  TAB_BAR
+  pressed
 } from './heroMotion'
+import { TAB_BAR } from './slugMotion'
 
 /** What the Team, Player and person pages change once they are on show. */
 
@@ -408,16 +408,19 @@ export const playerPage: HeroChanges = ({ team, people, noGames }) => {
     }),
     answered('and is sent', 'relationship-request', 'Guardian request sent'),
     // Settings, whose late parts come under the form.
-    answered(
-      'the roles come under the form',
-      'person-page',
-      'Songkeeper',
-      async on => {
-        await on.hold('person-page')
-        await on.open(settings, 'manager')
-        await on.sees('Jersey number')
-      }
-    ),
+    {
+      ...answered(
+        'the roles come under the form',
+        'person-page',
+        'Songkeeper',
+        async on => {
+          await on.hold('person-page')
+          await on.open(settings, 'manager')
+          await on.sees('Jersey number')
+        }
+      ),
+      filmed: `Remove from ${team.name}`
+    },
     answered(
       'the guardian invitation comes with the player',
       'player',
