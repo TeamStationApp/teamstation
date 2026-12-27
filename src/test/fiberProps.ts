@@ -48,10 +48,10 @@ function fibers(parents?: Map<Fiber, Fiber | null>): Fiber[] {
   return found
 }
 
-/** The props each mounted instance of `type` was last drawn with, in page order. */
-export function propsOf<P>(type: unknown): P[] {
+/** The props each mounted instance of `types` was last drawn with, in page order. */
+export function propsOf<P>(...types: unknown[]): P[] {
   return fibers()
-    .filter(fiber => fiber.elementType === type)
+    .filter(fiber => types.includes(fiber.elementType))
     .map(fiber => fiber.memoizedProps as P)
 }
 
