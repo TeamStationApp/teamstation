@@ -3,9 +3,11 @@
 ## Unreleased
 
 - added: Test infrastructure: an end-to-end test leaves the phone app while a live game, a recording, the full-screen angles and the home card play, comes back, and checks the picture plays on from where it stopped, or stays paused if it was
+- added: Every team, league, division, season and person has a slug, a short unique code such as `sandiego-4f8m`, `spring2027-4f8m` or `moob-7k2q9xwd`, at the bottom of the card on their page, in Team, League and Division settings, Account and User management, with a button that copies it. Pasted whole into any field that searches for groups or people, it finds that one group or person; Search finds a season only by it
 - changed: Test infrastructure: the runner uses Mason's 2.15.0 client and resizes a shared browser's page, so tests that change the window's size run there instead of being skipped
 - changed: Test infrastructure: the tests of the sidebar's width, chat approval, the people picker, the roster and the scoring screen's framing run on shared browsers
 - changed: Test infrastructure: the runner uses Mason's 2.14.1 client, and a browser test reads what the page asked for, what it was answered and what its sockets carried from Mason's network log, so the tests that were waiting for that log run on the shared mesh browsers
+- changed: On a team's, a player's and a person's page, in the settings of teams, leagues and divisions, and in Account and User management, everything that appears, leaves or changes now eases into place instead of jumping, a button that saves keeps its width while it waits, "Saved" notices show at the bottom of the screen, and the invitations waiting in those settings stand in one card, as the players below them do
 - changed: Add People eases what changes as you use it: the accounts found, those chosen, the messages, the roles Admin turns on and the buttons under them
 - changed: While scoring, the prompt over the field fades in and out, and eases to its new words and size
 - changed: While scoring, Done eases between dim and lit; on the phones so do the pitch, More and Ball in Play buttons
@@ -408,7 +410,6 @@
 - fixed: A player's settings ask again when the server is busy or the signal drops, and offer Try again when they still cannot load
 - fixed: On iPhone and Android, a message that comes onto a page moves what is below it smoothly, instead of all at once
 - fixed: Tests: the phone's full screen sheet test waits for its fade to end, so a slow machine no longer fails it
-- added: Every team and every person has a slug, a short unique code such as `sandiego-4f8m` or `moob-7k2q9xwd`, at the bottom of the card on their page, in Team settings, Account and User management, with a button that copies it. Pasted whole into any field that searches for teams or people, it finds that one team or person
 - fixed: Tests: the tab strip's label fade is sampled on a held clock, so a slow machine no longer skips it
 - fixed: Tests: the test that opens every umpire screen has a minute to finish, instead of running out of time on a busy test machine
 - fixed: Tests: where a phone never answers a read of a long list's page, the test ends with the name of the read and how long it took, instead of waiting for hours without a word, and the umpire schedule's says in its log what it is doing and, on an iPhone, reads its long page once for each check, so it ends in about half an hour instead of over an hour
@@ -466,7 +467,6 @@
 - changed: With no signal, a league's divisions, a season's page and a season's lists of assessments and drafts show at once what the phone last read. The phone keeps no season's players, and no assessment or draft itself: with no signal those say so
 - changed: An open draft board and an assessment's open results ask only whether anything changed, and read themselves again when something did, so a draft that many coaches watch and an assessment of a whole season stay quick
 - changed: Tests: nothing checks what the app does with Reduce Motion on any more; the tests that only use the setting to hold a page still are kept
-- changed: On a team's, a player's and a person's page, in the settings of teams, leagues and divisions, and in Account and User management, everything that appears, leaves or changes now eases into place instead of jumping, a button that saves keeps its width while it waits, and "Saved" notices show at the bottom of the screen
 - added: A game between teams of two divisions of a season counts in either team's division. Schedule admins choose it in Game Settings until the first pitch, a home/away swap offers to move it to the new home team's division, and a new away game goes in the home team's division.
 - fixed: On the web, switching tabs on Set Team Rosters in a short window no longer shifts the team and tab pills sideways as the header's scroll bar comes and goes; the header shows no scroll bar
 - fixed: On the web, in a browser whose scroll bar takes room, a player's settings opened from a game's rosters no longer narrow as "Saved." makes them long enough to scroll; the sheet keeps the bar's room from the start

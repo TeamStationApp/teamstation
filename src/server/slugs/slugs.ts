@@ -1,5 +1,6 @@
 import { type Kysely, sql } from 'kysely'
 
+import type { GroupKind } from '../../common/groupCreation'
 import { slugOf } from '../../common/slug'
 import type { LimitRule } from '../auth/rateLimit'
 import { attemptsLeft, recordAttempts } from '../auth/rateLimit'
@@ -11,35 +12,50 @@ import { survivorsOf } from '../users/survivors'
 
 /** What a slug names. */
 export interface SlugRef {
-  kind: 'team' | 'user'
+  kind: SlugKind
   id: string
 }
+
+type SlugKind = GroupKind | 'season' | 'user'
+
+/** The column of `slugs` that holds each kind of group's id. */
+const GROUP_COLUMN = {
+  team: 'team_id',
+  league: 'league_id',
+  division: 'division_id',
+  season: 'season_id'
+} as const
+const GROUPS = ['team', 'league', 'division', 'season'] as const
 
 export interface SlugMatch extends SlugRef {
   /**
    * A person found by an account that has used up its misses: the caller
    * offers them only when its ordinary search already reaches them. Always
-   * false for a team, which anybody finds by its name.
+   * false for a group, which anybody may read.
    */
   pastLimit: boolean
 }
 
 /**
- * How many slugs that name nothing one account may look up. Without it an
- * account could try suffixes until a stranger's child appeared.
+ * How many slugs that name nothing its field looks for one account may look
+ * up. Without it an account could try suffixes until a stranger's child
+ * appeared. A slug of another kind counts like one that names nothing: were it
+ * free, a field for teams would tell, by what is left, which guesses name a
+ * person. The limit is read before a lookup and a miss written after it, so
+ * lookups sent together can pass it by as many as are under way.
  */
 export function slugMissLimit(userId: string): LimitRule {
   return { scope: 'slug.miss', key: userId, limit: 60, windowSec: 600 }
 }
 
 /**
- * The team or person of one of `kinds` whose slug `text` is, whole, and who
+ * The group or person of one of `kinds` whose slug `text` is, whole, and who
  * they are now when they were merged. Whether the reader's field may offer
  * them is the caller's test.
  *
  * Text without a slug's shape runs no query. Nobody signed out is told of a
- * person. A slug that names nothing is counted against the account, which is
- * a write: call this on the pool, before opening any read transaction.
+ * person. A slug that names nothing of `kinds` is counted against the account,
+ * which is a write: call this on the pool, before opening any read transaction.
  */
 export async function findSlug(
   db: Kysely<Database>,
@@ -50,23 +66,26 @@ export async function findSlug(
   const slug = slugOf(text)
   if (slug == null) return undefined
   const people = actor != null && kinds.includes('user')
-  const teams = kinds.includes('team')
-  if (!people && !teams) return undefined
+  const groups = GROUPS.filter(kind => kinds.includes(kind))
+  if (!people && groups.length === 0) return undefined
 
   const rules = actor == null ? [] : [slugMissLimit(actor.userId)]
   const pastLimit = rules.length > 0 && (await attemptsLeft(db, rules)) === 0
 
   const row = await db
     .selectFrom('slugs')
-    .select(['user_id', 'team_id'])
+    .select(['user_id', 'team_id', 'league_id', 'division_id', 'season_id'])
     .where('slug', '=', slug)
     .executeTakeFirst()
-  if (teams && row?.team_id != null)
-    return {
-      kind: 'team',
-      id: await followMerges(db, row.team_id),
-      pastLimit: false
-    }
+  for (const kind of groups) {
+    const id = row?.[GROUP_COLUMN[kind]]
+    if (id != null)
+      return {
+        kind,
+        id: kind === 'team' ? await followMerges(db, id) : id,
+        pastLimit: false
+      }
+  }
   if (people && row?.user_id != null) {
     const id = (await survivorsOf(db, [row.user_id])).get(row.user_id)!
     if (id === row.user_id || !(await isDeleted(db, id)))
@@ -77,13 +96,21 @@ export async function findSlug(
 }
 
 /**
- * The slug of one team or person, the survivor's when they were merged, or
+ * The slug of one group or person, the survivor's when they were merged, or
  * undefined for a deleted person and for nobody. One query.
  */
 export async function slugFor(
   db: Kysely<Database>,
   ref: SlugRef
 ): Promise<string | undefined> {
+  if (ref.kind !== 'team' && ref.kind !== 'user') {
+    const row = await db
+      .selectFrom('slugs')
+      .select('slug')
+      .where(GROUP_COLUMN[ref.kind], '=', ref.id)
+      .executeTakeFirst()
+    return row?.slug
+  }
   const { rows } =
     ref.kind === 'team'
       ? await sql<{ slug: string }>`
