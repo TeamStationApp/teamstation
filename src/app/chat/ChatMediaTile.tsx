@@ -34,7 +34,7 @@ export interface ChatMediaTileProps {
   sent?: boolean
   /** Its file's name. The line for it is there from the start. */
   name?: string
-  /** The picture: the photo itself. */
+  /** The picture: the photo itself, or a video's poster. */
   uri?: string
   /** A document's size in bytes. */
   bytes?: number
@@ -72,6 +72,7 @@ export function ChatMediaTile(props: ChatMediaTileProps): React.ReactElement {
   const failed = props.failed === true
   const label = props.label ?? name
   const square = { width: side, height: side }
+  const disc = Math.round(side * DISC_PART)
   const says =
     label == null || kind == null
       ? {}
@@ -91,6 +92,7 @@ export function ChatMediaTile(props: ChatMediaTileProps): React.ReactElement {
         uri={uri}
         side={side}
         fill={props.sent === true ? styles.sentFill : styles.fill}
+        covered={failed}
         says={inside}
         testID={props.pictureID}
         onDrawn={props.onPicture}
@@ -126,11 +128,18 @@ export function ChatMediaTile(props: ChatMediaTileProps): React.ReactElement {
         style={styles.layer}
       >
         <View {...inside} style={styles.layer}>
-          <PlayDisc size={Math.round(side * DISC_PART)} />
+          <PlayDisc size={disc} />
         </View>
       </ChatScale>
       <ChatScale plain shown={busy} from={1} fadesIn style={styles.layer}>
-        <ActivityIndicator color={theme.secondaryTextColor} />
+        {kind === 'video' ? (
+          // Over any frame, as the mark it takes the place of.
+          <View style={[styles.disc, { width: disc, height: disc }]}>
+            <ActivityIndicator color="#ffffff" />
+          </View>
+        ) : (
+          <ActivityIndicator color={theme.secondaryTextColor} />
+        )}
       </ChatScale>
       <ChatScale
         plain
@@ -186,7 +195,7 @@ export function ChatMediaTile(props: ChatMediaTileProps): React.ReactElement {
           }}
           style={({ pressed }) => [styles.remove, pressed && styles.pressed]}
         >
-          <View style={styles.removeDisc}>
+          <View style={[styles.disc, styles.removeDisc]}>
             <ButtonIcon
               name="close"
               size={1}
@@ -262,6 +271,8 @@ function Backdrop(props: {
   uri: string | undefined
   side: number
   fill: StyleProp<ViewStyle & ImageStyle>
+  /** The grey is over the picture, for words to be read on. */
+  covered: boolean
   says: object
   testID: string | undefined
   onDrawn: ((drawn: boolean) => void) | undefined
@@ -293,7 +304,7 @@ function Backdrop(props: {
       <ChatScale
         plain
         testID="chat-tile-backdrop"
-        shown={uri == null || drawn !== uri}
+        shown={props.covered || uri == null || drawn !== uri}
         from={1}
         fadesIn
         goesIn={180}
@@ -350,9 +361,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     alignItems: 'flex-end',
     padding: theme.rem(theme.spaceXsRem)
   },
-  removeDisc: {
-    width: theme.rem(1.5),
-    height: theme.rem(1.5),
+  removeDisc: { width: theme.rem(1.5), height: theme.rem(1.5) },
+  disc: {
     borderRadius: theme.radiusPill,
     backgroundColor: 'rgba(0,0,0,0.55)',
     alignItems: 'center',

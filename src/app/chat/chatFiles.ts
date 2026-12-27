@@ -1,10 +1,15 @@
-import { MAX_ATTACHMENTS } from '../../common/chatContent'
+import {
+  MAX_ATTACHMENTS,
+  MAX_POSTER_BYTES,
+  MAX_POSTER_SIDE
+} from '../../common/chatContent'
 import { attachmentProblem } from './chatComposeModel'
 import {
   contentTypeOf,
   type PickedFile,
   type PickSource
 } from './chatFileTypes'
+import type { OutgoingPoster } from './engine/send'
 
 /**
  * Attachments in a browser: picking through an `<input type="file">`, and
@@ -30,53 +35,104 @@ async function imageSize(
   }
 }
 
-/** How long a video's size and length are waited for before going on. */
+/** How long a video's size, its length and its poster are waited for, together. */
 export const VIDEO_META_MS = 3000
 
-/** A video's pixel size and length, where the browser can read them. */
-async function videoMeta(
+/** How a poster is encoded, the next way when the one before is too large. */
+const POSTER_WAYS = [
+  { side: MAX_POSTER_SIDE, quality: 0.7 },
+  { side: MAX_POSTER_SIDE, quality: 0.5 },
+  { side: 360, quality: 0.5 }
+]
+
+/** The frame a video stands at, as a small JPEG. */
+async function drawPoster(
+  video: HTMLVideoElement,
+  canvas: HTMLCanvasElement
+): Promise<OutgoingPoster | undefined> {
+  const { videoWidth, videoHeight } = video
+  for (const { side, quality } of POSTER_WAYS) {
+    const scale = Math.min(1, side / Math.max(videoWidth, videoHeight))
+    const width = Math.max(1, Math.round(videoWidth * scale))
+    const height = Math.max(1, Math.round(videoHeight * scale))
+    canvas.width = width
+    canvas.height = height
+    const context = canvas.getContext('2d')
+    if (context == null) return undefined
+    context.drawImage(video, 0, 0, width, height)
+    const blob = await new Promise<Blob | null>(resolve => {
+      canvas.toBlob(resolve, 'image/jpeg', quality)
+    })
+    if (blob?.type !== 'image/jpeg') return undefined
+    if (blob.size <= MAX_POSTER_BYTES)
+      return {
+        bytes: new Uint8Array(await blob.arrayBuffer()),
+        contentType: blob.type,
+        width,
+        height
+      }
+  }
+  return undefined
+}
+
+type VideoMeta = Pick<PickedFile, 'width' | 'height' | 'durationMs' | 'poster'>
+
+/**
+ * A video's pixel size, its length and a frame of it for its poster, as far as
+ * the browser has read them within `waitMs`.
+ */
+async function readVideo(
   file: Blob,
   waitMs: number,
   signal?: AbortSignal
-): Promise<{ width: number; height: number; durationMs: number } | undefined> {
+): Promise<VideoMeta | undefined> {
   const doc = typeof document === 'undefined' ? undefined : document
   if (doc == null || typeof URL.createObjectURL !== 'function') return undefined
   const url = URL.createObjectURL(file)
   const video = doc.createElement('video')
-  video.preload = 'metadata'
+  video.preload = 'auto'
   video.muted = true
+  video.playsInline = true
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let meta: VideoMeta | undefined
   try {
-    return await new Promise(resolve => {
-      const timer = setTimeout(() => {
-        resolve(undefined)
-      }, waitMs)
-      video.addEventListener('loadedmetadata', () => {
-        clearTimeout(timer)
-        resolve(
-          video.videoWidth > 0
-            ? {
-                width: video.videoWidth,
-                height: video.videoHeight,
-                durationMs: Number.isFinite(video.duration)
-                  ? Math.round(video.duration * 1000)
-                  : 0
-              }
-            : undefined
-        )
-      })
+    await new Promise<void>(resolve => {
       const stop = (): void => {
-        clearTimeout(timer)
-        resolve(undefined)
+        resolve()
       }
+      timer = setTimeout(stop, waitMs)
       video.addEventListener('error', stop)
       signal?.addEventListener('abort', stop)
+      video.addEventListener('loadedmetadata', () => {
+        if (video.videoWidth === 0) {
+          stop()
+          return
+        }
+        const seconds = Number.isFinite(video.duration) ? video.duration : 0
+        meta = {
+          width: video.videoWidth,
+          height: video.videoHeight,
+          durationMs: Math.round(seconds * 1000)
+        }
+        // Its first frame is often black.
+        video.currentTime = seconds > 0 ? Math.min(1, seconds / 2) : 1
+      })
+      video.addEventListener('seeked', () => {
+        drawPoster(video, doc.createElement('canvas'))
+          .then(poster => {
+            if (poster != null) meta = { ...meta, poster }
+          })
+          .catch(() => undefined)
+          .finally(stop)
+      })
       video.src = url
     })
+    return meta
   } finally {
-    if (signal?.aborted === true) {
-      video.removeAttribute('src')
-      video.load()
-    }
+    clearTimeout(timer)
+    // What it still reads or decodes is of no more use.
+    video.removeAttribute('src')
+    video.load()
     URL.revokeObjectURL(url)
   }
 }
@@ -130,7 +186,7 @@ async function readOne(
   const size = contentType.startsWith('image/')
     ? await imageSize(file)
     : contentType.startsWith('video/')
-      ? await videoMeta(file, waitMs, signal)
+      ? await readVideo(file, waitMs, signal)
       : undefined
   return { bytes, contentType, fileName: file.name, ...(size ?? {}) }
 }
