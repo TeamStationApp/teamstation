@@ -1,6 +1,12 @@
 import { expect } from 'chai'
 
-import { FULL_LOG, FULL_LOG_BREAK } from '../../../src/app/scheduling/buildLog'
+import {
+  CONTINUING,
+  FINISHING,
+  FULL_LOG,
+  FULL_LOG_BREAK,
+  USING_FIRST
+} from '../../../src/app/scheduling/buildLog'
 import { eventually } from '../../core/readback'
 import type { E2eContext, WebSession } from '../../core/spec'
 import { polled } from './schedulerSteps'
@@ -60,6 +66,9 @@ export const LOG_LINE = /^\d+:\d\d {2}\S/
  * which loads no React Native.
  */
 export { FULL_LOG, FULL_LOG_BREAK }
+
+/** The log's line for each answer to a time limit, as the modal words it. */
+export { CONTINUING, FINISHING, USING_FIRST }
 
 const FULL_LOG_LINES = new RegExp(`\n|${FULL_LOG_BREAK}`)
 
@@ -256,6 +265,116 @@ export async function logBox(web: WebSession): Promise<{
           : first.getBoundingClientRect().top - box.getBoundingClientRect().top
     }
   })
+}
+
+/** The log's last line as one frame laid it out. */
+export interface LastLine {
+  /** When, in milliseconds of the page's own clock. */
+  at: number
+  /** The whole line: `0:04  Finding a schedule…`. */
+  line: string
+  /** Its top and bottom, from the top of the log's box. */
+  top: number
+  bottom: number
+  /** The box's height. */
+  height: number
+  /** The lines above it. */
+  above: string[]
+}
+
+/**
+ * Reads the log's last line at each frame the page draws, until the function
+ * it answers is called, which answers what each frame showed.
+ */
+export async function watchLastLine(
+  web: WebSession
+): Promise<() => Promise<LastLine[]>> {
+  // Runs in the page from its source text, as `logBox` does.
+  await web.web.evaluate(() => {
+    const page = window as unknown as {
+      __lastLines: unknown[]
+      __lastLinesOn: boolean
+    }
+    page.__lastLines = []
+    page.__lastLinesOn = true
+    const read = (): void => {
+      if (!page.__lastLinesOn) return
+      const box = document.querySelector<HTMLElement>(
+        '[data-testid="schedule-build-log"]'
+      )
+      const rows =
+        box == null
+          ? []
+          : Array.from(
+              box.querySelectorAll<HTMLElement>('[dir="auto"]')
+            ).filter(row => row.closest('[aria-hidden="true"]') == null)
+      if (box != null && rows.length > 0) {
+        const last = rows[rows.length - 1].getBoundingClientRect()
+        const from = box.getBoundingClientRect().top
+        page.__lastLines.push({
+          at: performance.now(),
+          line: rows[rows.length - 1].innerText,
+          top: last.top - from,
+          bottom: last.bottom - from,
+          height: box.clientHeight,
+          above: rows.slice(0, -1).map(row => row.innerText)
+        })
+      }
+      requestAnimationFrame(read)
+    }
+    read()
+  })
+  return async () =>
+    (await web.web.evaluate(() => {
+      const page = window as unknown as {
+        __lastLines: unknown[]
+        __lastLinesOn: boolean
+      }
+      page.__lastLinesOn = false
+      return page.__lastLines
+    })) as LastLine[]
+}
+
+/** How long after an answer its own line has surely grown in. */
+const ANSWER_GROWN_MS = 600
+
+/**
+ * Checks that the log goes on in sight once a time limit is answered: the
+ * answer's line comes in above the running step's, which stays the last, whole
+ * in the box, its clock moving on; and which stands still in the box as the
+ * answer's line comes in.
+ */
+export function expectGoesOn(
+  frames: readonly LastLine[],
+  answer: string
+): void {
+  const came = frames.findIndex(frame =>
+    frame.above.some(line => line.endsWith(answer))
+  )
+  expect(came, `a frame with “${answer}” above the last line`).at.least(0)
+  const wordsOf = ({ line }: LastLine): string => line.replace(/^\S+\s+/, '')
+  const step = wordsOf(frames[came])
+  const after = frames.slice(came)
+  const clocks = new Set(
+    after.flatMap(({ line }) => {
+      const match = RUNNING_LINE.exec(line)
+      return match == null ? [] : [Number(match[1]) * 60 + Number(match[2])]
+    })
+  )
+  expect(clocks.size, 'the clocks the last line showed').at.least(2)
+  // The frame before the answer's line came, then those as it grows in.
+  const next = after.findIndex(
+    frame =>
+      wordsOf(frame) !== step || frame.at > frames[came].at + ANSWER_GROWN_MS
+  )
+  const still = after.slice(0, next < 0 ? undefined : next)
+  if (came > 0 && wordsOf(frames[came - 1]) === step)
+    still.unshift(frames[came - 1])
+  for (const { top, bottom, height } of still) {
+    expect(top, 'the running line’s top in the box').closeTo(still[0].top, 1)
+    expect(top, 'its top, in sight').at.least(-1)
+    expect(bottom, 'its foot, in sight').at.most(height + 1)
+  }
 }
 
 /**

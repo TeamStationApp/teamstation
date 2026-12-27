@@ -2,6 +2,7 @@ import React, {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -44,6 +45,7 @@ import {
   logReducer,
   type PracticeReached,
   reachedAt,
+  runs,
   startLog,
   ticking
 } from '../scheduling/buildLog'
@@ -53,6 +55,7 @@ import { CardSwap } from './CardSwap'
 import { InPlaceFade } from './InPlaceFade'
 import { Modal } from './Modal'
 import { Reveal } from './Reveal'
+import { useMotionPreference } from './useMotionPreference'
 
 /** Where a build stands, as the modal shows it. */
 export type ScheduleBuildState =
@@ -77,9 +80,6 @@ export type ScheduleBuildState =
 export const AWAITING_FIRST =
   'Waiting for the solver’s first schedule, which will be used as soon as it is found. If none is found within another time limit, the build stops.'
 
-/** The log's line for the same choice. */
-export const USING_FIRST = 'Using the first schedule found'
-
 /** How many lines of the log the modal shows at once. */
 export const LOG_ROWS = 4
 
@@ -90,18 +90,16 @@ const FOOT_TRIES = 5
 /**
  * A build of the league's schedule, in a card in the middle of the screen:
  * its log in a box four lines high, as a terminal shows it (the first line
- * on the bottom row, each new one pushing the others up, scrolled smoothly),
- * with each running step's time ticking each second; Cancel while it runs;
+ * on the bottom row, each new one pushing the others up), the running step's
+ * line last, its time ticking each second (`LogBox`); Cancel while it runs;
  * and, at the time limit, whether to go on. What the card says under its
  * title and the question's buttons grow into it and shrink out of it, and a
  * title, a step's line or a button that takes another's place fades into it.
  * With Reduce Motion on the card neither grows nor moves: as it was, it fades
- * out where it stood, and as it is now, it fades in at its own size. A new
- * line, or a line that grows while the box is at its foot, scrolls back to the
- * foot; scrolled up, the admin can read earlier lines until the next one
- * comes. The whole log, every step's start and end, is also in the modal for
- * tests and timing logs to read, hidden from screen readers: on the web
- * always, and on a phone only in a develop build, `driverLog`.
+ * out where it stood, and as it is now, it fades in at its own size. The whole
+ * log, every step's start and end, is also in the modal for tests and timing
+ * logs to read, hidden from screen readers: on the web always, and on a phone
+ * only in a develop build, `driverLog`.
  */
 export function ScheduleBuildModal({
   visible = true,
@@ -191,8 +189,7 @@ function BuildCard({
 }: BuildCardProps): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
-  const box = useRef<React.ComponentRef<typeof ScrollView>>(null)
-  const lines = log.lines
+  const reduced = useMotionPreference(true)
   // The whole log, built again only when a line is logged.
   const web = Platform.OS === 'web'
   const carried = web || driverLog
@@ -205,55 +202,6 @@ function BuildCard({
         : '',
     [log.transcript, web, carried]
   )
-  // Whether the box is at its foot, or on its way there; how many lines it
-  // last scrolled to; and where the last scroll left it.
-  const atFoot = useRef(true)
-  const scrolledTo = useRef(0)
-  const scrolledY = useRef(0)
-  // Whether the box has been laid out, and stands at its lines' foot.
-  const placed = useRef(false)
-  const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>): void => {
-    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
-    const up = contentOffset.y < scrolledY.current
-    scrolledY.current = contentOffset.y
-    // Within half a line of the foot is at it. Only a scroll up leaves it:
-    // the box's own smooth scroll to a new line passes through offsets short
-    // of the foot on its way down, and is still at its foot.
-    if (
-      contentOffset.y + layoutMeasurement.height >=
-      contentSize.height - theme.rem(LINE_REM) / 2
-    )
-      atFoot.current = true
-    else if (up) atFoot.current = false
-  }
-  // A browser drops a smooth scroll when what it scrolls changes under it, as
-  // a line whose words are swapped does: one that stopped short goes on.
-  const contentHeight = useRef(0)
-  const finishing = useRef<ReturnType<typeof setTimeout>>(undefined)
-  const toFoot = (tries: number, animated = true): void => {
-    box.current?.scrollToEnd({ animated })
-    clearTimeout(finishing.current)
-    finishing.current = setTimeout(() => {
-      const foot = contentHeight.current - theme.rem(LINE_REM * LOG_ROWS)
-      if (tries > 0 && atFoot.current && scrolledY.current < foot - 1)
-        toFoot(tries - 1)
-    }, FOOT_MS)
-  }
-  useEffect(
-    () => () => {
-      clearTimeout(finishing.current)
-    },
-    []
-  )
-  const onContentSizeChange = (_width: number, height: number): void => {
-    contentHeight.current = height
-    if (lines.length === scrolledTo.current && !atFoot.current) return
-    scrolledTo.current = lines.length
-    atFoot.current = true
-    // A card first drawn with lines in its log starts at their foot.
-    toFoot(FOOT_TRIES, placed.current)
-    placed.current = true
-  }
   const title = titleOf(state)
   const message = messageOf(state)
   const ended = endedIn(state)
@@ -278,19 +226,9 @@ function BuildCard({
           </InPlaceFade>
         )}
       </Reveal>
-      <ScrollView
-        ref={box}
-        style={styles.log}
-        testID="schedule-build-log"
-        scrollEventThrottle={50}
-        onScroll={onScroll}
-        onContentSizeChange={onContentSizeChange}
-      >
-        {/* A box of space above the lines: the first sits on the bottom row,
-            and each new one scrolls the rest up. */}
-        <View style={styles.logRoom} />
-        <LogLines log={log} style={styles.line} />
-      </ScrollView>
+      <InPlaceFade id={reduced ? String(log.lines.length) : 'moving'}>
+        <LogBox log={log} reduced={reduced} />
+      </InPlaceFade>
       {/* The whole log, for the drivers, never for a screen reader. The web's
           drivers read the page's text content, so there it is a text the page
           never lays out: find in page, a selection, a copy and a screen reader
@@ -334,20 +272,193 @@ function BuildCard({
 }
 
 /**
- * The box's lines, each running step's time ticking each second: only these
+ * The log's box, at its lines' foot. A step's own line comes in at the end, and
+ * the box scrolls smoothly to it. One that comes in above the running step's
+ * grows there while the box holds the running line still, so only the lines
+ * above it rise. Scrolled up, the admin can read earlier lines until the next
+ * one comes, wherever it goes: the box scrolls smoothly back to its foot, as it
+ * does for a line that grows while it is there. With Reduce Motion on, each new
+ * line has a box of its own, which starts at its foot and never scrolls
+ * smoothly (`BuildCard` fades it in over the last). It draws the lines above
+ * those in sight as one text, so that a line costs no more in a long log.
+ */
+function LogBox({
+  log,
+  reduced
+}: {
+  log: BuildLog
+  reduced: boolean
+}): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const { lines } = log
+  const box = useRef<React.ComponentRef<typeof ScrollView>>(null)
+  // Whether the box is at its foot, or on its way there; how many lines it
+  // last scrolled to; and where the last scroll left it.
+  const atFoot = useRef(true)
+  const scrolledTo = useRef(0)
+  const scrolledY = useRef(0)
+  // Whether the box has been laid out, and stands at its lines' foot.
+  const placed = useRef(false)
+  // Whether it is on its way to its foot, by a smooth scroll of its own.
+  const travelling = useRef(false)
+  // Whether a line grows in above the running one, which stands still.
+  const holding = useRef(false)
+  // On the phones, whether the running line is the one held in its place.
+  const [held, setHeld] = useState(true)
+  const stand = (foot: boolean): void => {
+    atFoot.current = foot
+    setHeld(foot)
+  }
+  const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>): void => {
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
+    const up = contentOffset.y < scrolledY.current
+    scrolledY.current = contentOffset.y
+    const short =
+      contentSize.height - contentOffset.y - layoutMeasurement.height
+    if (short <= 1) travelling.current = false
+    // Within half a line of the foot is at it. Only a scroll up leaves it:
+    // the box's own smooth scroll to a new line passes through offsets short
+    // of the foot on its way down, and is still at its foot.
+    if (short <= theme.rem(LINE_REM) / 2) stand(true)
+    else if (up) {
+      travelling.current = false
+      holding.current = false
+      stand(false)
+    }
+  }
+  // A browser drops a smooth scroll when what it scrolls changes under it, as
+  // a line whose words are swapped does: one that stopped short goes on.
+  const contentHeight = useRef(0)
+  const finishing = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const toFoot = (tries: number, animated: boolean): void => {
+    travelling.current = animated
+    box.current?.scrollToEnd({ animated })
+    clearTimeout(finishing.current)
+    finishing.current = setTimeout(() => {
+      const foot = contentHeight.current - theme.rem(LINE_REM * LOG_ROWS)
+      if (tries > 0 && atFoot.current && scrolledY.current < foot - 1)
+        toFoot(tries - 1, animated)
+      else travelling.current = false
+    }, FOOT_MS)
+  }
+  // Once the growing line has its height, the box is put at its foot: iOS
+  // holds the running line but for steps of under half a pixel.
+  const settle = useCallback(() => {
+    clearTimeout(finishing.current)
+    finishing.current = setTimeout(() => {
+      if (!holding.current) return
+      holding.current = false
+      box.current?.scrollToEnd({ animated: false })
+    }, FOOT_MS)
+  }, [])
+  useEffect(
+    () => () => {
+      clearTimeout(finishing.current)
+    },
+    []
+  )
+  // The lines as last drawn: how many, and which was last.
+  const drawn = useRef<{ count: number; last?: number }>({ count: 0 })
+  const last = lines.at(-1)
+  // Whether this render brings a line in above the last, for it to grow there.
+  // Scrolled up, or on the way to its foot, the box has a scroll to make: the
+  // line is there whole at once, so that the scroll has one end to go to.
+  const grows =
+    !reduced &&
+    placed.current &&
+    atFoot.current &&
+    !travelling.current &&
+    lines.length > drawn.current.count &&
+    last?.id === drawn.current.last
+  // The lines that came in so, which stay as they were first drawn.
+  const grown = useRef(new Set<number>()).current
+  if (grows)
+    for (const { id } of lines) if (id >= drawn.current.count) grown.add(id)
+  const count = lines.length
+  const lastId = last?.id
+  const joined = reduced ? Math.max(0, count - LOG_ROWS - 1) : 0
+  const rows = joined === 0 ? count : count - joined + 1
+  useLayoutEffect(() => {
+    if (count === drawn.current.count) return
+    drawn.current = { count, last: lastId }
+    holding.current = grows
+    if (!grows) return
+    scrolledTo.current = count
+    settle()
+  }, [count, lastId, grows, settle])
+  // In a browser, the running line is held as each frame lays the box out,
+  // before it is painted; and the box is at its foot in the first.
+  useLayoutEffect(() => {
+    if (Platform.OS !== 'web' || typeof ResizeObserver === 'undefined') return
+    const node = box.current as unknown as HTMLElement
+    const observer = new ResizeObserver(() => {
+      if (holding.current || !placed.current) node.scrollTop = node.scrollHeight
+    })
+    observer.observe(node.firstElementChild!)
+    return () => {
+      observer.disconnect()
+    }
+  }, [])
+  const onContentSizeChange = (_width: number, height: number): void => {
+    contentHeight.current = height
+    if (holding.current) {
+      settle()
+      return
+    }
+    if (count === scrolledTo.current && !atFoot.current) return
+    scrolledTo.current = count
+    stand(true)
+    // A box first drawn with lines in it starts at their foot.
+    toFoot(FOOT_TRIES, placed.current && !reduced)
+    placed.current = true
+  }
+  return (
+    <ScrollView
+      ref={box}
+      style={styles.log}
+      testID="schedule-build-log"
+      scrollEventThrottle={50}
+      onScroll={onScroll}
+      onContentSizeChange={onContentSizeChange}
+      {...(Platform.OS !== 'web' && {
+        // The running line, after the room and the lines above it; or else the
+        // first in sight. Never without: iOS would then hold the next against
+        // where this one last stood.
+        maintainVisibleContentPosition: {
+          minIndexForVisible: held && last != null && runs(last) ? rows : 0
+        }
+      })}
+    >
+      {/* A box of space above the lines: the first sits on the bottom row,
+          and each new one scrolls the rest up. */}
+      <View collapsable={false} style={styles.logRoom} />
+      <LogLines log={log} joined={joined} grown={grown} style={styles.line} />
+    </ScrollView>
+  )
+}
+
+/**
+ * The box's lines, the running one's time ticking each second: only these
  * re-render on the clock, not the modal around them.
  */
 function LogLines({
   log,
+  joined,
+  grown,
   style
 }: {
   log: BuildLog
+  /** How many of the first lines are drawn as one text. */
+  joined: number
+  /** The lines that grow in as they are first drawn, by id. */
+  grown: ReadonlySet<number>
   style: ReturnType<typeof getStyles>['line']
 }): React.ReactElement {
   const [now, setNow] = useState(() => Date.now())
-  const runs = ticking(log)
+  const ticks = ticking(log)
   useEffect(() => {
-    if (!runs) return
+    if (!ticks) return
     const timer = setTimeout(
       () => {
         setNow(Date.now())
@@ -357,15 +468,21 @@ function LogLines({
     return () => {
       clearTimeout(timer)
     }
-  }, [log, now, runs])
+  }, [log, now, ticks])
   const { lines } = logReducer(log, { type: 'tick', at: now })
   return (
     <>
-      {lines.map((line, i) => (
-        <LogLineText
-          key={i}
+      {joined > 0 && (
+        <Text selectable style={style}>
+          {lines.slice(0, joined).map(lineText).join('\n')}
+        </Text>
+      )}
+      {lines.slice(joined).map(line => (
+        <LogLineRow
+          key={line.id}
           words={line.text}
           text={lineText(line)}
+          grows={grown.has(line.id)}
           style={style}
         />
       ))}
@@ -374,25 +491,40 @@ function LogLines({
 }
 
 /**
- * One line of the box. Its new words (a step's end, a practice build's next
+ * One line of the box, always a view of its own on the phones, which hold one
+ * by its place among them. Its new words (a step's end, a practice build's next
  * week) fade in where its old ones stood; its clock ticks in place.
  */
-const LogLineText = memo(function LogLineText({
+const LogLineRow = memo(function LogLineRow({
   words,
   text,
+  grows,
   style
 }: {
   /** What the line says without its time. */
   words: string
   text: string
+  /** Grows from no height as it is first drawn, fading in. */
+  grows: boolean
   style: ReturnType<typeof getStyles>['line']
 }): React.ReactElement {
-  return (
+  const line = (
     <InPlaceFade id={words}>
       <Text selectable style={style}>
         {text}
       </Text>
     </InPlaceFade>
+  )
+  return (
+    <View collapsable={false}>
+      {grows ? (
+        <Reveal appear fadesOut={false}>
+          {line}
+        </Reveal>
+      ) : (
+        line
+      )}
+    </View>
   )
 })
 
@@ -677,25 +809,26 @@ export function useScheduleBuild(
         }}
         onContinue={() => {
           answer('continue')
-          record.log({ type: 'resume', at: Date.now() }, () => ({
-            kind: 'building'
-          }))
+          record.log(
+            { type: 'resume', choice: 'continue', at: Date.now() },
+            () => ({ kind: 'building' })
+          )
         }}
         onUse={() => {
           answer('use')
-          const at = Date.now()
           const state = record.read()?.state
           // With no schedule found yet, the engine waits for its first.
           const waits =
             state?.kind === 'limit' &&
             'bestGames' in state &&
             state.bestGames == null
-          record.log({ type: 'resume', at }, () =>
-            waits
-              ? { kind: 'building', awaitingFirst: true }
-              : { kind: 'building' }
+          record.log(
+            { type: 'resume', choice: 'use', first: waits, at: Date.now() },
+            () =>
+              waits
+                ? { kind: 'building', awaitingFirst: true }
+                : { kind: 'building' }
           )
-          if (waits) record.log({ type: 'note', text: USING_FIRST, at })
         }}
         onClose={() => {
           record.close()

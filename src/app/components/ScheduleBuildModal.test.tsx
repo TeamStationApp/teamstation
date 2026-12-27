@@ -20,18 +20,20 @@ import { standing, standingText } from '../../test/fadingCopy'
 import { preferMotion } from '../../test/gameFormDom'
 import {
   type BuildLog,
+  CONTINUING,
+  FINISHING,
   FULL_LOG,
   FULL_LOG_BREAK,
   logReducer,
-  startLog
+  startLog,
+  USING_FIRST
 } from '../scheduling/buildLog'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
   AWAITING_FIRST,
   ScheduleBuildModal,
   type ScheduleBuildState,
-  useScheduleBuild,
-  USING_FIRST
+  useScheduleBuild
 } from './ScheduleBuildModal'
 
 let root: Root | undefined
@@ -417,8 +419,8 @@ describe('ScheduleBuildModal', function () {
       '0:19  Games per team settled (18.9 s)'
     ])
     expect(boxLines()).deep.equals([
-      '0:19  Games per team settled (18.9 s)',
-      '0:09  Found a schedule with 330 games — at most 341 possible (2.4%)'
+      '0:09  Found a schedule with 330 games — at most 341 possible (2.4%)',
+      '0:19  Games per team settled (18.9 s)'
     ])
     const full = document.querySelector(
       '[data-testid="schedule-build-log-full"]'
@@ -919,6 +921,15 @@ describe('ScheduleBuildModal', function () {
           Reflect.deleteProperty(HTMLElement.prototype, 'scroll')
         else Object.defineProperty(HTMLElement.prototype, 'scroll', scroll)
       })
+      /** Runs a test with the viewer's motion on. */
+      const moving = (run: () => Promise<void>) => async (): Promise<void> => {
+        const undo = preferMotion(false)
+        try {
+          await run()
+        } finally {
+          undo()
+        }
+      }
       const tick = async (ms: number): Promise<void> => {
         await act(async () => {
           mock.timers.tick(ms)
@@ -965,7 +976,7 @@ describe('ScheduleBuildModal', function () {
         await tick(1000)
         expect(boxLines()[2]).equals('0:02  Finding a schedule…')
         await tick(7000)
-        // A better schedule adds a line below; the step's line ticks on above.
+        // A better schedule adds a line above; the step's line ticks on below.
         await hear({
           kind: 'progress',
           incumbentGames: 330,
@@ -976,20 +987,20 @@ describe('ScheduleBuildModal', function () {
         expect(boxLines()).deep.equals([
           '0:00  Prepared (0.4 s)',
           '0:00  Fields and dates read (0.0 s)',
-          '0:10  Finding a schedule…',
-          '0:09  Found a schedule with 330 games — at most 341 possible (2.4%)'
+          '0:09  Found a schedule with 330 games — at most 341 possible (2.4%)',
+          '0:10  Finding a schedule…'
         ])
         await tick(9300)
         await hear({ kind: 'phase', phase: 'targets', ms: 18_900 })
         expect(boxLines()).deep.equals([
           '0:00  Prepared (0.4 s)',
           '0:00  Fields and dates read (0.0 s)',
-          '0:19  Games per team settled (18.9 s)',
-          '0:09  Found a schedule with 330 games — at most 341 possible (2.4%)'
+          '0:09  Found a schedule with 330 games — at most 341 possible (2.4%)',
+          '0:19  Games per team settled (18.9 s)'
         ])
         // Nothing runs, so nothing ticks.
         await tick(5000)
-        expect(boxLines()[2]).equals('0:19  Games per team settled (18.9 s)')
+        expect(boxLines()[3]).equals('0:19  Games per team settled (18.9 s)')
         expect(fullLog()).deep.equals([
           FULL_LOG,
           '0:00  Preparing…',
@@ -1023,20 +1034,23 @@ describe('ScheduleBuildModal', function () {
         })
         expect(shown()).includes('Time limit reached')
         expect(boxLines()).deep.equals([
-          '0:03  Finding a schedule…',
-          '0:03  Time limit reached: best 330 games; at most 338 possible'
+          '0:03  Time limit reached: best 330 games; at most 338 possible',
+          '0:03  Finding a schedule…'
         ])
         // A minute's wait: the clock stays.
         await tick(60_000)
-        expect(boxLines()[0]).equals('0:03  Finding a schedule…')
+        expect(boxLines()[1]).equals('0:03  Finding a schedule…')
         await act(async () => {
           press('Continue processing')
         })
         await tick(1000)
-        expect(boxLines()[0]).equals('0:04  Finding a schedule…')
+        expect(boxLines().slice(1)).deep.equals([
+          `0:03  ${CONTINUING}`,
+          '0:04  Finding a schedule…'
+        ])
         await tick(2000)
         await hear({ kind: 'phase', phase: 'targets', ms: 6000 })
-        expect(boxLines()[0]).equals('0:06  Games per team settled (6.0 s)')
+        expect(boxLines()[2]).equals('0:06  Games per team settled (6.0 s)')
       })
 
       it('leaves no line ticking after a failure, and says the running step stopped', async function () {
@@ -1095,79 +1109,85 @@ describe('ScheduleBuildModal', function () {
         await tick(60)
       }
 
-      it('scrolls smoothly to each new line, and lets the admin read back until the next', async function () {
-        await start()
-        const room = px(box(), 'height')
-        await laidOut(room)
-        scrolls = []
-        await hear({ kind: 'phase-start', phase: 'targets' })
-        await laidOut(room + 20)
-        expect(scrolls.length).greaterThan(0)
-        for (const each of scrolls) expect(each.behavior).equals('smooth')
-        // The box's own scroll reaches the foot, then the admin scrolls up
-        // to read back.
-        const node = box()
-        Object.defineProperty(node, 'scrollHeight', {
-          configurable: true,
-          value: room + 200
+      it(
+        'scrolls smoothly to each new line, and lets the admin read back until the next',
+        moving(async () => {
+          await start()
+          const room = px(box(), 'height')
+          await laidOut(room)
+          scrolls = []
+          await hear({ kind: 'phase-start', phase: 'targets' })
+          await laidOut(room + 20)
+          expect(scrolls.length).greaterThan(0)
+          for (const each of scrolls) expect(each.behavior).equals('smooth')
+          // The box's own scroll reaches the foot, then the admin scrolls up
+          // to read back.
+          const node = box()
+          Object.defineProperty(node, 'scrollHeight', {
+            configurable: true,
+            value: room + 200
+          })
+          Object.defineProperty(node, 'clientHeight', {
+            configurable: true,
+            value: room
+          })
+          await scrolledTo(node, 200)
+          await scrolledTo(node, 40)
+          // A line that grows in place leaves the admin where they are.
+          scrolls = []
+          await tick(1000)
+          await laidOut(room + 40)
+          expect(scrolls).deep.equals([])
+          // A new line brings the box back to its foot, smoothly.
+          await hear({
+            kind: 'progress',
+            incumbentGames: 330,
+            boundGames: 341,
+            gap: 0.024
+          })
+          await laidOut(room + 60)
+          expect(scrolls.length).greaterThan(0)
+          for (const each of scrolls) expect(each.behavior).equals('smooth')
         })
-        Object.defineProperty(node, 'clientHeight', {
-          configurable: true,
-          value: room
-        })
-        await scrolledTo(node, 200)
-        await scrolledTo(node, 40)
-        // A line that grows in place leaves the admin where they are.
-        scrolls = []
-        await tick(1000)
-        await laidOut(room + 40)
-        expect(scrolls).deep.equals([])
-        // A new line brings the box back to its foot, smoothly.
-        await hear({
-          kind: 'progress',
-          incumbentGames: 330,
-          boundGames: 341,
-          gap: 0.024
-        })
-        await laidOut(room + 60)
-        expect(scrolls.length).greaterThan(0)
-        for (const each of scrolls) expect(each.behavior).equals('smooth')
-      })
+      )
 
-      it('goes on to its foot when its smooth scroll is dropped on the way, but not under an admin reading back', async function () {
-        await start()
-        const room = px(box(), 'height')
-        await laidOut(room)
-        await hear({ kind: 'phase-start', phase: 'practices' })
-        await laidOut(room + 40)
-        const node = box()
-        Object.defineProperty(node, 'scrollHeight', {
-          configurable: true,
-          value: room + 40
+      it(
+        'goes on to its foot when its smooth scroll is dropped on the way, but not under an admin reading back',
+        moving(async () => {
+          await start()
+          const room = px(box(), 'height')
+          await laidOut(room)
+          await hear({ kind: 'phase-start', phase: 'practices' })
+          await laidOut(room + 40)
+          const node = box()
+          Object.defineProperty(node, 'scrollHeight', {
+            configurable: true,
+            value: room + 40
+          })
+          Object.defineProperty(node, 'clientHeight', {
+            configurable: true,
+            value: room
+          })
+          // A line's words were swapped mid-scroll, and the browser left it here.
+          await scrolledTo(node, 26)
+          scrolls = []
+          await tick(400)
+          expect(scrolls).deep.equals([
+            { top: room + 40, left: 0, behavior: 'smooth' }
+          ])
+          // There, it scrolls no more.
+          await scrolledTo(node, 40)
+          await tick(400)
+          expect(scrolls).lengthOf(1)
+          // The admin scrolls up before the next scroll would have gone on.
+          await hear({ kind: 'phase', phase: 'practices', ms: 900 })
+          await laidOut(room + 60)
+          await scrolledTo(node, 10)
+          scrolls = []
+          await tick(3000)
+          expect(scrolls).deep.equals([])
         })
-        Object.defineProperty(node, 'clientHeight', {
-          configurable: true,
-          value: room
-        })
-        // A line's words were swapped mid-scroll, and the browser left it here.
-        await scrolledTo(node, 26)
-        scrolls = []
-        await tick(400)
-        expect(scrolls).deep.equals([
-          { top: room + 40, left: 0, behavior: 'smooth' }
-        ])
-        // There, it scrolls no more.
-        await scrolledTo(node, 40)
-        await tick(400)
-        expect(scrolls).lengthOf(1)
-        // The admin scrolls up before the next scroll would have gone on.
-        await hear({ kind: 'phase', phase: 'practices', ms: 900 })
-        await laidOut(room + 60)
-        await scrolledTo(node, 10)
-        scrolls = []
-        await tick(3000)
-        expect(scrolls).deep.equals([])
-      })
+      )
 
       it('with Reduce Motion on, the new card’s log starts at its foot, with no scroll to be seen', async function () {
         const undo = preferMotion(true)
@@ -1191,39 +1211,312 @@ describe('ScheduleBuildModal', function () {
         }
       })
 
-      it('stays at its foot through its own smooth scroll, so a line that grows there is followed', async function () {
-        await start()
+      /** The box laid out at its foot, a step running as its last line. */
+      const atFoot = async (
+        phase: 'targets' | 'practices' = 'targets'
+      ): Promise<{ room: number; node: HTMLElement }> => {
         const room = px(box(), 'height')
         await laidOut(room)
-        await hear({ kind: 'phase-start', phase: 'targets' })
+        await hear({ kind: 'phase-start', phase })
         await laidOut(room + 20)
         const node = box()
-        Object.defineProperty(node, 'scrollHeight', {
-          configurable: true,
-          value: room + 200
-        })
-        Object.defineProperty(node, 'clientHeight', {
-          configurable: true,
-          value: room
-        })
-        // The smooth scroll down, short of the foot, as its scroll events
-        // come in.
-        await scrolledTo(node, 50)
-        await scrolledTo(node, 120)
-        // The step's line ends in place, longer, and wraps: the same lines,
-        // taller.
+        for (const [name, value] of [
+          ['scrollHeight', room + 20],
+          ['clientHeight', room],
+          ['offsetHeight', room]
+        ] as const)
+          Object.defineProperty(node, name, { configurable: true, value })
+        await scrolledTo(node, 20)
         scrolls = []
-        await hear({ kind: 'phase', phase: 'targets', ms: 900 })
-        await laidOut(room + 40)
-        expect(scrolls.length).greaterThan(0)
-        for (const each of scrolls) expect(each.behavior).equals('smooth')
-        // Scrolled up from there, it is left alone.
-        await scrolledTo(node, 200)
-        await scrolledTo(node, 150)
-        scrolls = []
-        await laidOut(room + 60)
-        expect(scrolls).deep.equals([])
+        return { room, node }
+      }
+      const limitOf = (
+        practices: boolean
+      ): Parameters<NonNullable<BuildSession['onLimit']>>[0] =>
+        practices
+          ? {
+              kind: 'limit',
+              stage: 'practices',
+              placed: 160,
+              week: 2,
+              weeks: 9,
+              solvedMs: 3000
+            }
+          : {
+              kind: 'limit',
+              stage: 'targets',
+              bestGames: 330,
+              boundGames: 338,
+              solvedMs: 3000
+            }
+      const reach = async (practices = false): Promise<void> => {
+        const limit = limitOf(practices)
+        await hear(limit)
+        await act(async () => {
+          session?.onLimit?.(limit).catch(() => undefined)
+        })
+      }
+      const PROGRESS: BuildEvent = {
+        kind: 'progress',
+        incumbentGames: 336,
+        boundGames: 338,
+        gap: 0.006
+      }
+      /** The last line's own element. */
+      const lastRow = (): HTMLElement => standing('[dir="auto"]', box()).at(-1)!
+      const smooth = (): unknown[] =>
+        scrolls.filter(({ behavior }) => behavior === 'smooth')
+
+      for (const practices of [false, true])
+        for (const [button, words] of [
+          ['Continue processing', CONTINUING],
+          ['Use this schedule', FINISHING]
+        ])
+          it(`goes on in sight after ${button} of a ${practices ? 'practice' : 'game'} build: the running step stays the last line, the same row, ticking`, async function () {
+            const undo = preferMotion(false)
+            try {
+              await start(practices ? ['sea_1'] : { mode: 'full' })
+              await atFoot(practices ? 'practices' : 'targets')
+              const step = practices
+                ? 'Placing practices…'
+                : 'Finding a schedule…'
+              await tick(3000 - 60)
+              const row = lastRow()
+              await reach(practices)
+              expect(lastRow()).equals(row)
+              await act(async () => {
+                press(button)
+              })
+              expect(boxLines().slice(1)).deep.equals([
+                `0:03  ${words}`,
+                `0:03  ${step}`
+              ])
+              await tick(1000)
+              expect(boxLines().at(-1)).equals(`0:04  ${step}`)
+              expect(lastRow()).equals(row)
+              // The new lines came in with no smooth scroll.
+              expect(smooth()).deep.equals([])
+            } finally {
+              undo()
+            }
+          })
+
+      it('ticks the answer’s own line between two steps, until the next one starts', async function () {
+        await start()
+        await reach()
+        await act(async () => {
+          press('Continue processing')
+        })
+        await tick(2000)
+        expect(boxLines().at(-1)).equals(`0:02  ${CONTINUING}`)
+        await hear({ kind: 'phase-start', phase: 'placement' })
+        await tick(1000)
+        expect(boxLines().slice(-2)).deep.equals([
+          `0:02  ${CONTINUING}`,
+          '0:03  Placing games…'
+        ])
       })
+
+      it('grows a line in above the running one, putting the box at its foot unseen, and scrolls smoothly to a step’s own', async function () {
+        const undo = preferMotion(false)
+        try {
+          await start()
+          const { room } = await atFoot()
+          await hear(PROGRESS)
+          const above = standing('[dir="auto"]', box())[0]
+          // It comes from no height: its box is a `Reveal`'s, which cuts it.
+          let cut: HTMLElement | null = above
+          while (cut?.style.height === '') cut = cut.parentElement
+          expect(cut != null && box().contains(cut)).equals(true)
+          await laidOut(room + 30)
+          await laidOut(room + 40)
+          expect(scrolls).deep.equals([])
+          // Grown, the box is put at its foot, with nothing to be seen.
+          await tick(400)
+          expect(scrolls).lengthOf(1)
+          expect(smooth()).deep.equals([])
+          // The next step's line is added at the end.
+          scrolls = []
+          await hear({ kind: 'phase', phase: 'targets', ms: 900 })
+          await hear({ kind: 'phase-start', phase: 'placement' })
+          await laidOut(room + 60)
+          expect(scrolls).lengthOf(1)
+          expect(smooth()).lengthOf(1)
+          // On its way there, a line above has its whole height at once, and
+          // the box goes on smoothly.
+          await hear(PROGRESS)
+          await laidOut(room + 80)
+          expect(scrolls).lengthOf(2)
+          expect(smooth()).lengthOf(2)
+        } finally {
+          undo()
+        }
+      })
+
+      it('holds the running line in a browser as each frame lays the box out, unless scrolled up', async function () {
+        const undo = preferMotion(false)
+        const was = globalThis.ResizeObserver
+        const heard: Array<{ node: Element; hear: () => void }> = []
+        class Observer {
+          constructor(private readonly hear: () => void) {}
+          observe(node: Element): void {
+            heard.push({ node, hear: this.hear })
+          }
+
+          unobserve(): void {}
+          disconnect(): void {}
+        }
+        globalThis.ResizeObserver =
+          Observer as unknown as typeof globalThis.ResizeObserver
+        try {
+          await start()
+          const own = heard.filter(
+            ({ node }) => node === box().firstElementChild
+          )
+          const layOut = (): void => {
+            for (const { hear } of own) hear()
+          }
+          expect(own.length).greaterThan(0)
+          const { node, room } = await atFoot()
+          const grow = (height: number): void => {
+            Object.defineProperty(node, 'scrollHeight', {
+              configurable: true,
+              value: height
+            })
+          }
+          // A line that grows in place is left to the smooth scroll.
+          grow(room + 25)
+          layOut()
+          expect(node.scrollTop).equals(20)
+          await hear(PROGRESS)
+          grow(room + 30)
+          layOut()
+          expect(node.scrollTop).equals(room + 30)
+          expect(scrolls).deep.equals([])
+          // The admin scrolls up as it grows: the box lets go.
+          await scrolledTo(node, 30)
+          await scrolledTo(node, 0)
+          layOut()
+          expect(node.scrollTop).equals(0)
+          await tick(1000)
+          expect(scrolls).deep.equals([])
+          // Scrolled up, the next is whole at once, and scrolled to.
+          await hear(PROGRESS)
+          layOut()
+          expect(node.scrollTop).equals(0)
+          await laidOut(room + 60)
+          expect(smooth()).lengthOf(1)
+        } finally {
+          globalThis.ResizeObserver = was
+          undo()
+        }
+      })
+
+      for (const platform of ['ios', 'android'] as const)
+        it(`holds the running row on ${platform} by its place, and none once scrolled up`, async function () {
+          const undo = preferMotion(false)
+          const os = Object.getOwnPropertyDescriptor(Platform, 'OS')
+          Object.defineProperty(Platform, 'OS', {
+            configurable: true,
+            value: platform
+          })
+          try {
+            await start()
+            /** The place of the row the scroll view is told to hold. */
+            const heldAt = (): number | undefined => {
+              interface Fiber {
+                memoizedProps?: {
+                  maintainVisibleContentPosition?: {
+                    minIndexForVisible: number
+                  }
+                } | null
+                stateNode: { current?: Fiber } | null
+                return: Fiber | null
+                child: Fiber | null
+                sibling: Fiber | null
+              }
+              const node = box() as unknown as Record<string, Fiber>
+              let top =
+                node[
+                  Object.keys(node).find(name =>
+                    name.startsWith('__reactFiber$')
+                  )!
+                ]
+              while (top.return != null) top = top.return
+              // As drawn now, not a render ago.
+              const look = (at: Fiber | null): number | undefined =>
+                at == null
+                  ? undefined
+                  : (at.memoizedProps?.maintainVisibleContentPosition
+                      ?.minIndexForVisible ??
+                    look(at.child) ??
+                    look(at.sibling))
+              return look(top.stateNode?.current ?? null)
+            }
+            /** Which of the content's own children the running line is in. */
+            const runningAt = (): number =>
+              [...box().firstElementChild!.children].findIndex(row =>
+                row.contains(lastRow())
+              )
+            expect(heldAt()).equals(0)
+            const { node } = await atFoot()
+            expect(heldAt()).equals(1)
+            await hear(PROGRESS)
+            expect(heldAt()).equals(2)
+            expect(runningAt()).equals(2)
+            expect(smooth()).deep.equals([])
+            await scrolledTo(node, 0)
+            expect(heldAt()).equals(0)
+            await hear(PROGRESS)
+            expect(heldAt()).equals(0)
+            // Back at the foot, it holds again.
+            await scrolledTo(node, 20)
+            expect(heldAt()).equals(3)
+            // A step that ended is held no more.
+            await hear({ kind: 'phase', phase: 'targets', ms: 900 })
+            expect(heldAt()).equals(0)
+          } finally {
+            if (os != null) Object.defineProperty(Platform, 'OS', os)
+            undo()
+          }
+        })
+
+      it(
+        'stays at its foot through its own smooth scroll, so a line that grows there is followed',
+        moving(async () => {
+          await start()
+          const room = px(box(), 'height')
+          await laidOut(room)
+          await hear({ kind: 'phase-start', phase: 'targets' })
+          await laidOut(room + 20)
+          const node = box()
+          Object.defineProperty(node, 'scrollHeight', {
+            configurable: true,
+            value: room + 200
+          })
+          Object.defineProperty(node, 'clientHeight', {
+            configurable: true,
+            value: room
+          })
+          // The smooth scroll down, short of the foot, as its scroll events
+          // come in.
+          await scrolledTo(node, 50)
+          await scrolledTo(node, 120)
+          // The step's line ends in place, longer, and wraps: the same lines,
+          // taller.
+          scrolls = []
+          await hear({ kind: 'phase', phase: 'targets', ms: 900 })
+          await laidOut(room + 40)
+          expect(scrolls.length).greaterThan(0)
+          for (const each of scrolls) expect(each.behavior).equals('smooth')
+          // Scrolled up from there, it is left alone.
+          await scrolledTo(node, 200)
+          await scrolledTo(node, 150)
+          scrolls = []
+          await laidOut(room + 60)
+          expect(scrolls).deep.equals([])
+        })
+      )
     })
 
     it('closes on Cancel while building', async function () {

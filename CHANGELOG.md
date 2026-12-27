@@ -382,6 +382,7 @@
 - changed: Game and practice builds have one time limit, sized to what is scheduled, from one to ten minutes; the build window names each step as it runs, and at the limit asks whether to go on or use the best schedule so far, or, with every game placed, says what it has not finished.
 - changed: The schedule preview names each division's league in a run of several, says how many interleague games a team plays and where, and fades from one option, filter or edit to the next.
 - changed: Each division of a division group has its own number of interleague games. The API takes one number for the whole group or one for each division, and always answers one for each.
+- changed: The schedule build window keeps the running step and its clock on the log's last line, and says when it continues or finishes with the schedule so far
 - fixed: Tests: the date windows browser test waits for the calendar it reads, instead of failing on a slow page
 - changed: Clearing games leaves those with a league you do not administer, and the review says how many and which leagues. Waiting game requests your side sent or already accepted are withdrawn, those with such a league included, and the review says so.
 - fixed: The Auto-Scheduler publishes no game on a day its division has since left out of its dates, a day between two date windows included, and says which division is closed when a game falls on a closed day.

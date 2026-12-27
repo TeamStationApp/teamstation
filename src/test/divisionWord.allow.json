@@ -5917,8 +5917,6 @@
   "src/app/screens/SeasonPickScreen.test.tsx",
   "src/app/screens/SeasonPickScreen.tsx",
   "src/common/observability/serverCodeFiles.ts",
-  "e2e/rigs/schedule/autoScheduler.ts:31",
-  "e2e/rigs/schedule/autoScheduler.ts:33",
   "e2e/rigs/schedule/divisionStages.test.ts:61",
   "e2e/rigs/schedule/divisionStages.test.ts:139",
   "e2e/rigs/schedule/divisionStages.ts:68",
@@ -6861,5 +6859,7 @@
   "src/server/scheduler/setup.unit.test.ts:545",
   "src/server/scheduler/setup.unit.test.ts:546",
   "src/server/scheduler/setup.unit.test.ts:554",
-  "src/test/leagueRunWorld.ts:107"
+  "src/test/leagueRunWorld.ts:107",
+  "e2e/rigs/schedule/autoScheduler.ts:37",
+  "e2e/rigs/schedule/autoScheduler.ts:39"
 ]
