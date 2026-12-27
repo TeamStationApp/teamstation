@@ -13,6 +13,7 @@ import {
   Text,
   View
 } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type {
   BoxScore as BoxScoreData,
@@ -55,7 +56,9 @@ import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { useModalPresence } from '../components/modalPresence'
 import { noticeCovers } from '../components/noticeCovers'
+import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
 import { Reveal, type ToLose } from '../components/Reveal'
+import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { type SuccessNotice, SuccessToast } from '../components/SuccessToast'
 import { Swapped } from '../components/Swapped'
 import { UnsavedChangesModal } from '../components/UnsavedChangesModal'
@@ -219,7 +222,9 @@ export function lineupsBody(
  * lineup only with every available roster player and game guest of it, so
  * this, not an empty lineup, is the write that fills a game's open side for
  * a coach who does not score. The open side has no roster and fields
- * nobody.
+ * nobody. It is saved with no look at it first, so a default lineup that
+ * cannot be read rejects: only the server's answer that there is none leaves
+ * the roster's order.
  */
 export async function firstLineupBody(
   client: TeamStationClient,
@@ -233,10 +238,7 @@ export async function firstLineupBody(
       ? [[], null]
       : await Promise.all([
           client.roster(teamId),
-          client
-            .defaultLineup(teamId)
-            .then(found => found.lineup)
-            .catch(() => null)
+          client.defaultLineup(teamId).then(found => found.lineup)
         ])
   const setup = startingSetup(
     {
@@ -376,6 +378,18 @@ interface Leaving {
   settle: (leave: boolean) => void
 }
 
+/** The side of the game a team plays on; none when it is not in it. */
+function sideOf(
+  game: Pick<GameDetail, 'homeTeamId' | 'awayTeamId'>,
+  teamId: string
+): Side | undefined {
+  return teamId === game.homeTeamId
+    ? 'home'
+    : teamId === game.awayTeamId
+      ? 'away'
+      : undefined
+}
+
 interface Opened {
   game: NamedGameDetail
   side: Side
@@ -463,8 +477,8 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     teamId: string
   }>()
   const [failed, setFailed] = useState<string>()
-  /** The game read, when one of its sides is open, with the coach's side. */
-  const [openSide, setOpenSide] = useState<{ game: GameDetail; side: Side }>()
+  /** The game read, when one of its sides is open: no lineup of it yet. */
+  const [openSide, setOpenSide] = useState<GameDetail>()
   const [state, setState] = useState<ScoringState>()
   // The editor is drawn again from the game when the game's lineups change
   // under a clean draft, after a save, and after Cancel takes another
@@ -889,6 +903,16 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   })
   const { start: startLive, stop: stopLive } = live
 
+  // Back from Game Settings, opened over a game whose team is TBD: the game
+  // is read again as it was first. A lineup that is open is left alone.
+  const reveals = useSceneReveals()
+  const revealsRead = useRef(reveals)
+  useEffect(() => {
+    if (revealsRead.current === reveals) return
+    revealsRead.current = reveals
+    if (openedNow.current == null) setReopened(value => value + 1)
+  }, [reveals])
+
   // The game, both rosters and the lineups, read once as the screen opens.
   useEffect(() => {
     let current = true
@@ -903,12 +927,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       // With no signal known, each read answers what the phone stored at
       // once, rather than after its deadline.
       const read = await client.game(gameId, OFFLINE_FIRST)
-      const of: Side | undefined =
-        teamId === read.homeTeamId
-          ? 'home'
-          : teamId === read.awayTeamId
-            ? 'away'
-            : undefined
+      const of = sideOf(read, teamId)
       if (of == null || !read.coachSides.includes(of)) {
         if (current) setFailed(lstrings.coach_not_coach)
         return
@@ -916,7 +935,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       // A game with an open side has no lineup to coach yet: the gate
       // shows, and no roster is read (an open side has none).
       if (!namedSides(read)) {
-        if (current) setOpenSide({ game: read, side: of })
+        if (current) setOpenSide(read)
         return
       }
       const game = read
@@ -1138,12 +1157,14 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     () => ({ name: 'game', gameId, tab: 'boxScore' }),
     [gameId]
   )
+  // Under Game Settings, the browser's Back is that screen's: it lands here.
+  const shown = useSceneShown()
   const exit = useScoringExit(
     gameId,
     unsaved,
     onExit,
     confirm,
-    true,
+    shown,
     undefined,
     undefined,
     returnTo
@@ -1463,7 +1484,10 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
             color={theme.primaryTextColor}
           />
         </Pressable>
-        <Text
+        <Animated.Text
+          key={team}
+          entering={FADE_IN}
+          exiting={FADE_OUT}
           accessibilityRole="header"
           numberOfLines={1}
           style={{
@@ -1475,7 +1499,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
           }}
         >
           {team}
-        </Text>
+        </Animated.Text>
       </View>
       <EasedMessage message={problem} gapBefore={8} toLose={problemToLose} />
       <Reveal shown={replaced != null} gapBefore={8} toLose={replacedToLose}>
@@ -1526,8 +1550,8 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
           {OFFLINE_BANNER}
         </Text>
       </Reveal>
-      {/* The game read again takes the editor away: the three fade into each
-          other in one place. */}
+      {/* The game read again takes the editor away: they fade into each other
+          in one place, and give way to the sheet over nothing. */}
       <HeldLayers
         layerKey={
           failed != null
@@ -1545,19 +1569,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
             {failed}
           </Text>
         ) : openSide != null ? (
-          <OpenSideGate
-            client={client}
-            game={openSide.game}
-            purpose="lineup"
-            lineup={async base =>
-              await firstLineupBody(client, openSide.game, openSide.side, base)
-            }
-            onChooseTeam={props.onOpenGameSettings}
-            onFilled={() => {
-              setReopened(value => value + 1)
-            }}
-            onCancel={onExit}
-          />
+          <></>
         ) : opened == null || state == null || side == null ? (
           <ActivityIndicator
             accessibilityLabel="Loading game"
@@ -1565,6 +1577,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
           />
         ) : (
           <View
+            testID="Coach editor"
             style={{ flex: 1, minHeight: 0 }}
             onLayout={event => {
               // A notice above eases it: kept as it changes the editor.
@@ -1739,6 +1752,26 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
           </View>
         )}
       </HeldLayers>
+      {openSide != null && (
+        <OpenSideGate
+          client={client}
+          game={openSide}
+          purpose="lineup"
+          socket={socket}
+          lineup={async (base, game) => {
+            // The side his team plays on now: it may have been swapped.
+            const of = sideOf(game, teamId)
+            return of == null
+              ? undefined
+              : await firstLineupBody(client, game, of, base)
+          }}
+          onChooseTeam={props.onOpenGameSettings}
+          onFilled={() => {
+            setReopened(value => value + 1)
+          }}
+          onCancel={onExit}
+        />
+      )}
       <HeldSheet>
         {editingPlayer != null && (
           <ScoringSheet
