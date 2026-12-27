@@ -2702,7 +2702,7 @@ async function checkEach(
         if (drew === undefined || reduced) return
         try {
           // Slowed by its film, such a run samples a fade once or twice.
-          drew(samples, process.env.MOTION_FILM === '1' ? 1 : 3)
+          drew(samples, report.filmed === true ? 1 : 3)
         } catch (error) {
           undrawn.push(`${report.label}: ${String(error)}`)
         }
