@@ -544,7 +544,22 @@ const overPicture = {
  * The player does not scroll. It is pegged above a list that does, so reading
  * to the bottom of a long game does not take the video off the screen.
  */
+/** Scratch only: the page made hidden is still loading for a while. */
 export function GameScreen(props: GameScreenProps): React.ReactElement {
+  const inSight = useSceneShown()
+  const [held, setHeld] = useState(!inSight)
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setHeld(false)
+    }, 14000)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [])
+  return held ? <ActivityIndicator /> : <GameScreenNow {...props} />
+}
+
+function GameScreenNow(props: GameScreenProps): React.ReactElement {
   const sectionsHandover = React.useId()
   const {
     client,
