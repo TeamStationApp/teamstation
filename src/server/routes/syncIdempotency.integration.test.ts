@@ -14,6 +14,8 @@ import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from '../../common/gameSocket'
 import { makeId } from '../../common/ids'
 import { userIdOfGumbo } from '../../common/userId'
 import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
+import { importScored, rosterSetup, scoredPlays } from '../../test/importV1Seed'
+import { addGame, addScorableTeams } from '../../test/scoreboardKit'
 import { seedSettingsCleanup3 } from '../../test/settingsCleanup3Fixture'
 import {
   answerOnce,
@@ -41,11 +43,29 @@ const livePlay = (atBatIndex: number, homeScore = 0): unknown => ({
   playEvents: [{ isPitch: true }]
 })
 
-const livePost = (atBatIndex: number, homeScore = 0): unknown => ({
-  mode: 'live',
-  source: { system: 'manual' },
-  plays: [livePlay(atBatIndex, homeScore)]
-})
+/**
+ * A live TeamStation post of one play with no scoring record, on the
+ * scoring the game holds now, as a scorer who has read it posts. Sent again
+ * from a queue, it is the same body.
+ */
+async function livePost(
+  f: GroupFixture,
+  gameId: string,
+  atBatIndex: number,
+  homeScore = 0
+): Promise<unknown> {
+  const game = await f.h.db
+    .selectFrom('games')
+    .select('scoring_mutation')
+    .where('id', '=', gameId)
+    .executeTakeFirstOrThrow()
+  return {
+    mode: 'live',
+    source: { system: 'teamstation' },
+    scoringBase: game.scoring_mutation ?? null,
+    plays: [livePlay(atBatIndex, homeScore)]
+  }
+}
 
 const newPlayer = {
   firstName: 'Mookie',
@@ -172,16 +192,17 @@ describe('Idempotency-Key on the writes a phone queues', function () {
 
   it('answers a repeated live post as the first, and stores one play (Idempotent replay)', async function () {
     const gameId = await insertGame(f)
-    const first = await send(f, `/games/${gameId}/events`, livePost(0), 'k-1')
+    const body = await livePost(f, gameId, 0)
+    const first = await send(f, `/games/${gameId}/events`, body, 'k-1')
     expect(first.status).equals(200)
-    const again = await send(f, `/games/${gameId}/events`, livePost(0), 'k-1')
+    const again = await send(f, `/games/${gameId}/events`, body, 'k-1')
     expect(again).deep.equals(first)
     expect(await playCount(f, gameId)).equals(1)
     // The key is the sender's own: another person's same key is another post.
     const theirs = await send(
       f,
       `/games/${gameId}/events`,
-      livePost(1),
+      await livePost(f, gameId, 1),
       'k-1',
       102
     )
@@ -191,9 +212,21 @@ describe('Idempotency-Key on the writes a phone queues', function () {
   it('refuses the same key with another body, and writes nothing (Key mismatch)', async function () {
     const gameId = await insertGame(f)
     expect(
-      (await send(f, `/games/${gameId}/events`, livePost(0), 'k-2')).status
+      (
+        await send(
+          f,
+          `/games/${gameId}/events`,
+          await livePost(f, gameId, 0),
+          'k-2'
+        )
+      ).status
     ).equals(200)
-    const refused = await send(f, `/games/${gameId}/events`, livePost(1), 'k-2')
+    const refused = await send(
+      f,
+      `/games/${gameId}/events`,
+      await livePost(f, gameId, 1),
+      'k-2'
+    )
     expect(refused).deep.equals({
       status: 409,
       // Its own code, apart from a refusal of the change itself.
@@ -218,15 +251,23 @@ describe('Idempotency-Key on the writes a phone queues', function () {
   it('writes every post that names no key, as today (Absent key)', async function () {
     const gameId = await insertGame(f)
     expect(
-      (await send(f, `/games/${gameId}/events`, livePost(0))).status
+      (await send(f, `/games/${gameId}/events`, await livePost(f, gameId, 0)))
+        .status
     ).equals(200)
     expect(
-      (await send(f, `/games/${gameId}/events`, livePost(1))).status
+      (await send(f, `/games/${gameId}/events`, await livePost(f, gameId, 1)))
+        .status
     ).equals(200)
     expect(await playCount(f, gameId)).equals(2)
     // The same body again, with no key, is a second post.
     expect(
-      (await send(f, `/games/${gameId}/events`, livePost(1, 1))).status
+      (
+        await send(
+          f,
+          `/games/${gameId}/events`,
+          await livePost(f, gameId, 1, 1)
+        )
+      ).status
     ).equals(200)
     const rows = await f.h.db
       .selectFrom('sync_idempotency')
@@ -238,7 +279,7 @@ describe('Idempotency-Key on the writes a phone queues', function () {
     const replaced = await send(
       f,
       `/games/${gameId}/events`,
-      { source: { system: 'manual' }, plays: [livePlay(0)] },
+      { source: { system: 'teamstation' }, plays: [livePlay(0)] },
       'k-replace'
     )
     expect(replaced.status).equals(200)
@@ -255,7 +296,14 @@ describe('Idempotency-Key on the writes a phone queues', function () {
     const gameId = await insertGame(f)
     for (const key of [' ', 'x'.repeat(201), 'naïve'])
       expect(
-        (await send(f, `/games/${gameId}/events`, livePost(0), key)).status
+        (
+          await send(
+            f,
+            `/games/${gameId}/events`,
+            await livePost(f, gameId, 0),
+            key
+          )
+        ).status
       ).equals(400)
     expect(await playCount(f, gameId)).equals(0)
   })
@@ -418,12 +466,51 @@ describe('Idempotency-Key on the writes a phone queues', function () {
   })
 
   it('writes nothing for a late copy of a tag change, after a newer one (Tag once)', async function () {
-    const gameId = await insertGame(f)
-    const posted = await send(f, `/games/${gameId}/events`, livePost(0))
-    expect(posted.status, JSON.stringify(posted.body)).equals(200)
-    const target = tagTargets(
-      (posted.body as { plays: Array<{ gumbo: TagDocument }> }).plays[0].gumbo
-    )[0]
+    // A walk, imported through import API v1 onto a game of two full nines,
+    // the home one run by the tagger.
+    const nines = await addScorableTeams(f.h.db, {
+      home: 'Demo Larks',
+      away: 'Demo Wrens'
+    })
+    await rosterSetup(f.h.db, nines.setup)
+    await f.h.db
+      .insertInto('memberships')
+      .values({
+        id: makeId('membership'),
+        user_id: userIdOfGumbo(101),
+        team_id: nines.teams.home.id,
+        role: 'owner'
+      })
+      .execute()
+    const gameId = await addGame(f.h.db, {
+      homeTeamId: nines.teams.home.id,
+      awayTeamId: nines.teams.away.id,
+      startAt: new Date(Date.now() + 3_600_000)
+    })
+    const context = { gamePk: gameId, ...nines }
+    await importScored(
+      f.h.db,
+      gameId,
+      await scoredPlays(
+        context,
+        [
+          { type: 'pitch', call: 'B' },
+          { type: 'pitch', call: 'B' },
+          { type: 'pitch', call: 'B' },
+          { type: 'pitch', call: 'B' },
+          { type: 'gameFlow', kind: 'closePlay' }
+        ],
+        i => new Date(Date.UTC(2026, 9, 4, 19, 0, i)).toISOString()
+      ),
+      context.teams
+    )
+    const play = await f.h.db
+      .selectFrom('events')
+      .select('gumbo')
+      .where('gameId', '=', gameId)
+      .where('atBatIndex', '=', 0)
+      .executeTakeFirstOrThrow()
+    const target = tagTargets(play.gumbo as TagDocument)[0]
     const path = `/games/${gameId}/tags/${target.id}`
     const tagged = async (): Promise<string | undefined> =>
       (
@@ -513,13 +600,13 @@ describe('Idempotency-Key on the writes a phone queues', function () {
     const gameId = await insertGame(f)
     const path = `/games/${gameId}/events`
     const edits = `${path}?answer=edits`
-    const first = await send(f, edits, livePost(0), 'k-live')
+    const sent = await livePost(f, gameId, 0)
+    const first = await send(f, edits, sent, 'k-live')
     expect(first.status).equals(200)
     const answered = first.body as {
       priorPlaysDigest: string | null
       lineupsDigest: string | null
       playsDigest: string
-      imported?: unknown
     }
     const row = async (): Promise<Record<string, unknown>> =>
       await f.h.db
@@ -527,23 +614,23 @@ describe('Idempotency-Key on the writes a phone queues', function () {
         .select(['status', 'body', 'result_id'])
         .where('key', '=', 'k-live')
         .executeTakeFirstOrThrow()
-    // Not every play of the game: the status, the post's two digests, and
-    // what an outside post's plays hold.
+    // Not every play of the game: the status and the post's two digests.
     expect(await row()).deep.equals({
       status: 200,
       body: null,
       result_id: JSON.stringify({
         priorPlaysDigest: answered.priorPlaysDigest,
-        lineupsDigest: answered.lineupsDigest,
-        ...(answered.imported == null ? {} : { imported: answered.imported })
+        lineupsDigest: answered.lineupsDigest
       })
     })
     // Sent again at once, the answer is the first one.
-    expect(await send(f, edits, livePost(0), 'k-live')).deep.equals(first)
+    expect(await send(f, edits, sent, 'k-live')).deep.equals(first)
     // After another post, it is the game as it stands, with this post's
     // digests: the queue's next post is still checked against them.
-    expect((await send(f, edits, livePost(1))).status).equals(200)
-    const again = await send(f, edits, livePost(0), 'k-live')
+    expect((await send(f, edits, await livePost(f, gameId, 1))).status).equals(
+      200
+    )
+    const again = await send(f, edits, sent, 'k-live')
     const read = (await (
       await f.h.request('GET', path, undefined, 101)
     ).json()) as { playsDigest: string; plays: unknown[] }
@@ -563,10 +650,13 @@ describe('Idempotency-Key on the writes a phone queues', function () {
     expect((await row()).body).equals(null)
 
     // One that asked for no answer is answered every play, as a read is.
-    const kept = await send(f, path, livePost(2), 'k-live-all')
+    const third = await livePost(f, gameId, 2)
+    const kept = await send(f, path, third, 'k-live-all')
     expect(kept.status).equals(200)
-    expect((await send(f, path, livePost(3))).status).equals(200)
-    const replayed = await send(f, path, livePost(2), 'k-live-all')
+    expect((await send(f, path, await livePost(f, gameId, 3))).status).equals(
+      200
+    )
+    const replayed = await send(f, path, third, 'k-live-all')
     const now = (await (
       await f.h.request('GET', path, undefined, 101)
     ).json()) as { plays: unknown[] }
@@ -607,7 +697,12 @@ describe('Idempotency-Key on the writes a phone queues', function () {
           .execute()
       ).map(row => row.key)
     const post = async (key: string): Promise<Sent> =>
-      await send(f, `/games/${gameId}/events`, livePost(0), key)
+      await send(
+        f,
+        `/games/${gameId}/events`,
+        await livePost(f, gameId, 0),
+        key
+      )
     // A keyed request deletes nothing: until the sweep, an expired key is
     // still held.
     expect((await post('k-expired')).status).equals(409)
@@ -699,9 +794,10 @@ describe('Idempotency-Key on the writes a phone queues', function () {
 
   it('answers two posts sent at once with one key as one, and stores one play', async function () {
     const gameId = await insertGame(f)
+    const body = await livePost(f, gameId, 0)
     const [one, two] = await Promise.all([
-      send(f, `/games/${gameId}/events`, livePost(0), 'k-race'),
-      send(f, `/games/${gameId}/events`, livePost(0), 'k-race')
+      send(f, `/games/${gameId}/events`, body, 'k-race'),
+      send(f, `/games/${gameId}/events`, body, 'k-race')
     ])
     expect(one.status).equals(200)
     expect(two).deep.equals(one)
@@ -729,7 +825,8 @@ describe('S4: a live play posted twice with one key is stored once', function ()
     const gameId = await insertGame(f)
     const path = `/games/${gameId}/events?answer=edits`
     note(`→ POST ${path.replace(gameId, ':gameId')} Idempotency-Key: s4-play`)
-    const first = await send(f, path, livePost(0, 1), 's4-play')
+    const body = await livePost(f, gameId, 0, 1)
+    const first = await send(f, path, body, 's4-play')
     note(
       `← ${first.status} edits ${JSON.stringify(
         (first.body as { edits: unknown[] }).edits.length
@@ -738,7 +835,7 @@ describe('S4: a live play posted twice with one key is stored once', function ()
     note(
       `→ POST ${path.replace(gameId, ':gameId')} Idempotency-Key: s4-play (again)`
     )
-    const second = await send(f, path, livePost(0, 1), 's4-play')
+    const second = await send(f, path, body, 's4-play')
     note(
       `← ${second.status} edits ${JSON.stringify(
         (second.body as { edits: unknown[] }).edits.length

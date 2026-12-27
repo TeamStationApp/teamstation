@@ -404,17 +404,10 @@ export default defineHarness({
         (await app.pitchRows(third!)).length > 0 ? true : undefined
       )
 
-      // A game stored wholly as imported plays keeps the pill (the server
-      // records each play's ball in play), and none of its lines opens.
+      // A game stored wholly as imported plays before import API v1, with
+      // no pitches, is one nobody has pitched in: it has no Plays pill.
       await openGame(app, games.imported)
-      expect(await app.pills()).includes('Plays')
-      await openPlays(app)
-      const whole = await lineIndexes(app)
-      expect(whole.length).greaterThan(0)
-      for (const index of whole) expect(await opens(app, index)).equals(false)
-      await app.m.tapOn({ css: `[data-testid="plays-line-${whole[0]}"]` })
-      await app.m.waitForAnimationToEnd()
-      expect(await app.pitchRows(whole[0])).deep.equals([])
+      expect(await app.pills()).not.includes('Plays')
     },
 
     'members-only': async ctx => {

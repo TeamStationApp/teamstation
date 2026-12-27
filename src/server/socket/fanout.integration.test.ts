@@ -489,7 +489,7 @@ describe('the game socket fan-out (U15)', function () {
         id,
         asPostEventsBody({
           mode: 'live',
-          source: { system: 'manual' },
+          source: { system: 'teamstation' },
           plays: [play(0, first, second)]
         })
       )
@@ -511,7 +511,7 @@ describe('the game socket fan-out (U15)', function () {
           id,
           asPostEventsBody({
             mode: 'live',
-            source: { system: 'manual' },
+            source: { system: 'teamstation' },
             ...body
           }),
           undefined,
@@ -747,7 +747,7 @@ describe('the game socket fan-out (U15)', function () {
           db!,
           replaced,
           asPostEventsBody({
-            source: { system: 'manual' },
+            source: { system: 'teamstation' },
             plays: [play(0, first, second)]
           })
         )
@@ -780,7 +780,7 @@ describe('the game socket fan-out (U15)', function () {
           pregame,
           asPostEventsBody({
             mode: 'live',
-            source: { system: 'manual' },
+            source: { system: 'teamstation' },
             plays: [],
             remove: [3]
           }),
