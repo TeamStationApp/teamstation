@@ -156,7 +156,9 @@ export function SlideSlot({
         reduced && {
           width: width == null ? undefined : shown ? width : 0,
           height: height == null ? undefined : goal,
-          marginLeft: shown ? openMargin : -gapBefore
+          marginLeft: shown ? openMargin : -gapBefore,
+          // Closed, it clips in that frame too.
+          ...(!shown && !fadesInPlace && { overflow: 'hidden' as const })
         }
       ]}
     >

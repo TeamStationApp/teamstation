@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/unbound-method -- Retain accessibility functions for restoration. */
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, useLayoutEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo, Text } from 'react-native'
 import { type SharedValue, useSharedValue } from 'react-native-reanimated'
@@ -136,6 +136,27 @@ describe('SlideSlot', function () {
     await wait(300)
     expect(outer().style.opacity).equals('0')
     expect(child()).equals(false)
+  })
+
+  it('clips its child in the very render that closes it under Reduce Motion', async function () {
+    await prefer(true)
+    await render(slot(true))
+    await wait(20)
+    expect(outer().style.overflowX).equals('visible')
+    const drawn: string[] = []
+    function Seen(): null {
+      useLayoutEffect(() => {
+        drawn.push(`${outer().style.width} ${outer().style.overflowX}`)
+      })
+      return null
+    }
+    await render(
+      <SlideSlot shown={false} width={48} gapBefore={14}>
+        <Text>box</Text>
+        <Seen />
+      </SlideSlot>
+    )
+    expect(drawn[0]).equals('0px hidden')
   })
 
   it('with no width is as wide as its child, then slides closed from the width given', async function () {
