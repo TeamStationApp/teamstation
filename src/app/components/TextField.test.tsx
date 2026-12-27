@@ -3,8 +3,18 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { AccessibilityInfo, Platform } from 'react-native'
 
+import { cssColor, eachFrame, expectEased, inkOf } from '../../test/easedColors'
 import { copyOf } from '../../test/fadingCopy'
-import { fill, find, mount, settle, unmount } from '../../test/gameFormDom'
+import { installFrameClock } from '../../test/frameClock'
+import {
+  fill,
+  find,
+  mount,
+  redraw,
+  settle,
+  unmount
+} from '../../test/gameFormDom'
+import { getTheme } from '../theme/ThemeContext'
 import { TextField } from './TextField'
 
 const input = (): HTMLInputElement => document.querySelector('input')!
@@ -203,6 +213,62 @@ describe('the text field while it is typed into', function () {
       />
     )
     expect(find('Clear E-mail address')).equals(undefined)
+  })
+})
+
+describe('the text field as it locks and unlocks', function () {
+  afterEach(unmount)
+
+  it('goes dashed and names a solid border again, its text colour eased, on the same input', async function () {
+    const field = (locked: boolean): React.ReactElement => (
+      <TextField
+        label="Venue"
+        value="Riverside Park"
+        locked={locked}
+        onChangeText={() => {}}
+      />
+    )
+    const theme = getTheme()
+    const [open, shut] = [theme.inputTextColor, theme.secondaryTextColor].map(
+      cssColor
+    )
+    const editable = {
+      border: 'solid',
+      width: '1px',
+      padding: `${theme.rem(2.5)}px`
+    }
+    const readOnly = {
+      border: 'dashed',
+      width: '1px',
+      padding: `${theme.rem(theme.spaceMdRem)}px`
+    }
+    /** The border style is the one the field names itself. */
+    const look = (): typeof editable => ({
+      border: input().style.borderTopStyle,
+      width: getComputedStyle(input()).borderTopWidth,
+      padding: getComputedStyle(input()).paddingRight
+    })
+    await mount(field(false))
+    const node = input()
+    expect(look()).deep.equals(editable)
+    expect(inkOf(node)).equals(open)
+    const clock = installFrameClock(performance.now())
+    try {
+      for (const [locked, looks, from, to] of [
+        [true, readOnly, open, shut],
+        [false, editable, shut, open]
+      ] as const) {
+        await redraw(field(locked))
+        expect(look()).deep.equals(looks)
+        // Not in the frame that turned it.
+        expect(inkOf(node)).equals(from)
+        expectEased(await eachFrame(clock, 20, () => inkOf(node)), from, to)
+        expect(look()).deep.equals(looks)
+        expect(input()).equals(node)
+      }
+    } finally {
+      clock.restore()
+    }
   })
 })
 
@@ -559,5 +625,34 @@ describe("the text field's input ref", function () {
     expect(held.current).equals(input())
     await unmount()
     expect(held.current).equals(null)
+  })
+
+  it('gives the input to a ref that takes another’s place, and lets go of the one before', async function () {
+    const field = (inputRef: React.Ref<never>): React.ReactElement => (
+      <TextField
+        label="E-mail address"
+        value=""
+        onChangeText={() => {}}
+        inputRef={inputRef}
+      />
+    )
+    const calls: unknown[] = []
+    const plain = (node: unknown): void => {
+      calls.push(node)
+    }
+    const held: { current: unknown } = { current: undefined }
+    await mount(field(plain))
+    const node = input()
+    expect(calls).deep.equals([node])
+    // Drawn again with the same ref, it is told nothing.
+    await redraw(field(plain))
+    expect(calls).deep.equals([node])
+    await redraw(field(held as React.RefObject<never>))
+    expect(calls).deep.equals([node, null])
+    expect(held.current).equals(node)
+    await redraw(field(plain))
+    expect(held.current).equals(null)
+    expect(calls).deep.equals([node, null, node])
+    expect(input()).equals(node)
   })
 })

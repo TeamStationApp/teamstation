@@ -5,8 +5,12 @@ import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo, Keyboard, Platform, StyleSheet } from 'react-native'
 
 import type { WeekdayHours } from '../../common/weeklyHours'
+import { cssColor, eachFrame, expectEased, inkOf } from '../../test/easedColors'
 import { installFrameClock } from '../../test/frameClock'
-import { getTheme, ThemeProvider } from '../theme/ThemeContext'
+import { changeTheme, getTheme, ThemeProvider } from '../theme/ThemeContext'
+import { tsBallpark } from '../theme/tsBallpark'
+import { tsDark } from '../theme/tsDark'
+import { CardThemeScope } from './ActionRow'
 import { KEYBOARD_GAP } from './keyboardGap'
 import {
   WeekScheduleBlocks,
@@ -1198,10 +1202,10 @@ describe('the week of schedule blocks', () => {
     expect(start.readOnly).equals(true)
     expect(start.getAttribute('tabindex')).equals('-1')
     expect(styleOf(start)).deep.include({
-      color: theme.secondaryTextColor,
       borderStyle: 'dashed',
       borderWidth: 1
     })
+    expect(inkOf(start)).equals(cssColor(theme.secondaryTextColor))
     expect(dimmed(start)).equals(1)
     expect(dimmed(field('start', 'tue'))).equals(0.5)
     expect(track('mon')).deep.include({ readOnly: true, off: false })
@@ -1210,6 +1214,133 @@ describe('the week of schedule blocks', () => {
     await wait(1600)
     expect(calls).deep.equals([])
   })
+
+  /** The fields of the days that are on. */
+  function onFields(): HTMLInputElement[] {
+    return ['mon', 'wed'].flatMap(day => [
+      field('start', day),
+      field('end', day)
+    ])
+  }
+  const [open, shut] = [
+    tsBallpark.inputTextColor,
+    tsBallpark.secondaryTextColor
+  ].map(cssColor)
+
+  for (const reduced of [false, true])
+    it(`draws its fields dashed as it turns read-only and names them solid again after, their text colour eased${reduced ? ', with Reduce Motion on' : ''}`, async () => {
+      prefer(reduced)
+      await mount()
+      const nodes = onFields()
+      const borders = (): unknown[] =>
+        onFields().map(node => styleOf(node).borderStyle)
+      expect(borders()).deep.equals(Array(4).fill('solid'))
+      expect(nodes.map(inkOf)).deep.equals(Array(4).fill(open))
+      const clock = installFrameClock(performance.now())
+      try {
+        for (const [readOnly, border, from, to] of [
+          [true, 'dashed', open, shut],
+          [false, 'solid', shut, open]
+        ] as const) {
+          await act(async () => {
+            set({ readOnly })
+          })
+          expect(borders()).deep.equals(Array(4).fill(border))
+          // Not in the frame that turned it.
+          expect(nodes.map(inkOf)).deep.equals(Array(4).fill(from))
+          const seen = await eachFrame(clock, 20, () => nodes.map(inkOf))
+          nodes.forEach((_, index) => {
+            expectEased(
+              seen.map(frame => frame[index]),
+              from,
+              to
+            )
+          })
+        }
+        expect(onFields()).deep.equals(nodes)
+      } finally {
+        clock.restore()
+      }
+    })
+
+  it('on Android, waits four frames before its fields’ text colour eases', async () => {
+    const was = Platform.OS
+    try {
+      Platform.OS = 'android'
+      await mount()
+      const start = field('start', 'mon')
+      const clock = installFrameClock(performance.now())
+      try {
+        await act(async () => {
+          set({ readOnly: true })
+        })
+        expect(styleOf(start).borderStyle).equals('dashed')
+        expect(await eachFrame(clock, 4, () => inkOf(start))).deep.equals(
+          Array(4).fill(open)
+        )
+        expectEased(await eachFrame(clock, 30, () => inkOf(start)), open, shut)
+      } finally {
+        clock.restore()
+      }
+    } finally {
+      Platform.OS = was
+    }
+  })
+
+  it('turns its fields’ text colour back from where it was when unlocked part way', async () => {
+    await mount()
+    const start = field('start', 'mon')
+    const clock = installFrameClock(performance.now())
+    try {
+      await act(async () => {
+        set({ readOnly: true })
+      })
+      const going = await eachFrame(clock, 4, () => inkOf(start))
+      const reached = going.at(-1)!
+      expect(reached).not.equals(open)
+      expect(reached).not.equals(shut)
+      await act(async () => {
+        set({ readOnly: false })
+      })
+      expect(inkOf(start)).equals(reached)
+      const back = await eachFrame(clock, 20, () => inkOf(start))
+      expectEased(back, reached, open)
+      expect(styleOf(start).borderStyle).equals('solid')
+    } finally {
+      clock.restore()
+    }
+  })
+
+  for (const inCard of [true, false])
+    it(`in the dark theme, eases a week in ${inCard ? 'its host’s' : 'its own'} card between the card’s colours`, async () => {
+      changeTheme(tsDark)
+      try {
+        const week = <Host value={[MONDAY, WEDNESDAY]} inCard={inCard} />
+        await render(inCard ? <CardThemeScope>{week}</CardThemeScope> : week)
+        const start = field('start', 'mon')
+        const [text, detail] = [
+          tsDark.inputTextColor,
+          tsDark.cardDetailColor
+        ].map(cssColor)
+        expect(inkOf(start)).equals(text)
+        const clock = installFrameClock(performance.now())
+        try {
+          await act(async () => {
+            set({ readOnly: true })
+          })
+          expectEased(
+            await eachFrame(clock, 20, () => inkOf(start)),
+            text,
+            detail
+          )
+        } finally {
+          clock.restore()
+        }
+      } finally {
+        await unmount()
+        changeTheme(tsBallpark)
+      }
+    })
 
   it('mounts a read-only week in one render', async () => {
     let commits = 0

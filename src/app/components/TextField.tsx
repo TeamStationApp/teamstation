@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Platform, Pressable, Text, TextInput, View } from 'react-native'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Platform, Pressable, Text, type TextInput, View } from 'react-native'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ButtonIcon } from './ButtonIcon'
 import { FadeSlot } from './FadeSlot'
 import type { IconName } from './Icon'
+import { LockableInput, useLockedInk } from './LockableInput'
 import { moveScreenReader, useScreenReaderWatch } from './screenReader'
 
 export interface TextFieldProps {
@@ -76,33 +77,28 @@ export function TextField(props: TextFieldProps): React.ReactElement {
   } = props
   const theme = useTheme()
   const styles = getStyles(theme)
+  const ink = useLockedInk(props.locked === true, theme)
   const [focused, setFocused] = useState(false)
   const input = useRef<React.ComponentRef<typeof TextInput> | null>(null)
   const { inputRef } = props
-  // The input, kept here and given to the caller's ref. A callback ref's own
-  // cleanup runs when the input goes, as it would given the ref itself: the
-  // input's own ref merging calls this with null rather than running a
-  // returned cleanup.
-  const refCleanup = useRef<(() => void) | null>(null)
-  const setInput = useCallback(
-    (node: React.ComponentRef<typeof TextInput> | null) => {
-      input.current = node
-      if (typeof inputRef !== 'function') {
-        if (inputRef != null) inputRef.current = node
-        return
+  // The caller's ref is given the input here: the animated input reads the ref
+  // it was given only as it comes and goes, and would miss one that changes.
+  useLayoutEffect(() => {
+    const node = input.current
+    if (inputRef == null) return
+    if (typeof inputRef !== 'function') {
+      inputRef.current = node
+      return () => {
+        inputRef.current = null
       }
-      if (node == null) {
-        const cleanup = refCleanup.current
-        refCleanup.current = null
-        if (cleanup != null) cleanup()
-        else inputRef(null)
-        return
-      }
-      const cleanup = inputRef(node)
-      refCleanup.current = typeof cleanup === 'function' ? cleanup : null
-    },
-    [inputRef]
-  )
+    }
+    const cleanup = inputRef(node)
+    return typeof cleanup === 'function'
+      ? cleanup
+      : () => {
+          inputRef(null)
+        }
+  }, [inputRef])
   // The input and its Clear are one place for focus. The caller's onFocus
   // hears focus reach the input from outside them, once, even by way of the
   // Clear (Shift+Tab from the next control), and never focus moving between
@@ -200,8 +196,10 @@ export function TextField(props: TextFieldProps): React.ReactElement {
             <ButtonIcon name={props.leadingIcon} size={1.25} />
           </View>
         )}
-        <TextInput
-          ref={setInput}
+        <LockableInput
+          ref={input}
+          locked={props.locked === true}
+          ink={ink}
           testID={props.testID}
           accessibilityLabel={label}
           value={value}
@@ -258,8 +256,7 @@ export function TextField(props: TextFieldProps): React.ReactElement {
             // keeps its size as the first key lands and when it is cleared.
             props.locked !== true && styles.inputWithClear,
             focused && styles.inputFocused,
-            error != null && styles.inputError,
-            props.locked === true && styles.inputLocked
+            error != null && styles.inputError
           ]}
         />
         {/* A Clear disc there when the field is first drawn stands; one that
@@ -354,7 +351,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     borderWidth: 1,
     borderColor: theme.inputBorderColor,
     backgroundColor: theme.inputBackgroundColor,
-    color: theme.inputTextColor,
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(1)
   },
@@ -368,10 +364,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   inputError: {
     borderColor: theme.dangerColor
-  },
-  inputLocked: {
-    color: theme.secondaryTextColor,
-    borderStyle: 'dashed' as const
   },
   error: {
     fontFamily: theme.regularTextFont,

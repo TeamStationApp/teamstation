@@ -297,6 +297,9 @@ const appSuites = [
   'src/app/components/DateWindowsEditor.test.tsx',
   // Practice Scheduling 2: the week of schedule blocks.
   'src/app/components/WeekScheduleBlocks.test.tsx',
+  // The input its fields and the text fields draw, which locks and unlocks.
+  'src/app/components/LockableInput.test.tsx',
+  'src/app/components/TextField.test.tsx',
   'src/app/platform/currentPosition.native.test.tsx',
   // M4: the game form's Field row and the Info tab's warnings.
   'src/app/screens/GameFormScreen.fieldPicker.test.tsx',
