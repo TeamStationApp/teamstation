@@ -41,7 +41,7 @@ async function page(
   await withQueryReplies(
     ({ sql }) => {
       statements.push(sql)
-      if (sql.includes('from "games" inner join')) return GAMES
+      if (sql.includes('from "games" left join')) return GAMES
       if (sql.includes('from "videos"')) return [{ game_id: 'gam_2', count: 2 }]
       if (sql.includes('from "group_requests"')) return []
       if (sql.includes('as "counted"')) return [{ counted: 'sea_south' }]

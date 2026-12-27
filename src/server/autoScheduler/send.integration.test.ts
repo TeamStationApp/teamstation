@@ -156,6 +156,8 @@ describe('sending a run of two leagues', function () {
       .where('division_id', '=', w.ids.westsideCurrentMajors)
       .where('away_team_id', '=', team)
       .orderBy('id')
+      // The Auto-Scheduler names both sides of its games.
+      .$narrowType<{ home_team_id: string }>()
       .executeTakeFirstOrThrow()
     // One more of the kind, which waits for a team's approval.
     const terms: GameRequestTerms = {

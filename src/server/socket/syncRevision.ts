@@ -1,5 +1,6 @@
 import { type Kysely, sql } from 'kysely'
 
+import { namedTeamIds } from '../../common/openSides'
 import type { Database } from '../db/database'
 import {
   countedIn,
@@ -118,7 +119,7 @@ export function noteScopeChange(
   else list.push(ids)
 }
 
-/** A game's teams and divisions, as a row names them. */
+/** A game's teams and divisions, as a row names them; a null side is open. */
 export type GameFigureIds = GameTeamsRow
 
 /**
@@ -162,8 +163,8 @@ export async function noteGameFigures(
       [now.division_id, now.homeDivisionId, now.awayDivisionId]
     ])
   for (const [row, divisions] of counted) {
-    noteScopeChange(trx, { teamId: row.home_team_id })
-    noteScopeChange(trx, { teamId: row.away_team_id })
+    for (const teamId of namedTeamIds(row.home_team_id, row.away_team_id))
+      noteScopeChange(trx, { teamId })
     for (const divisionId of new Set(divisions))
       if (divisionId != null)
         noteScopeChange(trx, { divisionId, ofGames: true })

@@ -4,6 +4,7 @@ import { type Kysely, type Selectable, sql } from 'kysely'
 
 import { badRequest, conflict } from '../../common/errors'
 import type { GameRequestTerms } from '../../common/gameApprovals'
+import { namedTeamIds, wireSideId } from '../../common/openSides'
 import type { ClearReview, ClearSelection } from '../../common/scheduleClearing'
 import { adminScopes } from '../access'
 import type { Actor } from '../auth/sessions'
@@ -29,6 +30,17 @@ import { resolveListed } from './publish'
 import { markSchedulesChanged } from './scheduleChanges'
 
 type Db = Kysely<Database>
+
+/** Whether the actor schedules for a named team of the game; an open side has none. */
+async function schedulesNamedTeam(
+  trx: Db,
+  actor: Actor,
+  game: { home_team_id: string | null; away_team_id: string | null }
+): Promise<boolean> {
+  for (const id of namedTeamIds(game.home_team_id, game.away_team_id))
+    if (await canScheduleFor(trx, actor, { kind: 'team', id })) return true
+  return false
+}
 
 /** A crossover that is not this person's to clear, and the other league. */
 interface Left {
@@ -128,19 +140,12 @@ async function selectedGames(
       const sides = {
         divisionId: game.division_id,
         crossDivisionId: game.cross_division_id,
-        homeTeamId: game.home_team_id,
-        awayTeamId: game.away_team_id
+        homeTeamId: wireSideId(game.home_team_id),
+        awayTeamId: wireSideId(game.away_team_id)
       }
       if (
         (await divisionGameConsent(trx, actor, sides)) ||
-        (await canScheduleFor(trx, actor, {
-          kind: 'team',
-          id: sides.homeTeamId
-        })) ||
-        (await canScheduleFor(trx, actor, {
-          kind: 'team',
-          id: sides.awayTeamId
-        }))
+        (await schedulesNamedTeam(trx, actor, game))
       )
         ids.push(game.id)
     }

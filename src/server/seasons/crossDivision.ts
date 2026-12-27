@@ -27,7 +27,8 @@ import type { Database } from '../db/database'
 
 /** The game columns that say where a crossover counts. */
 export interface CrossoverRow {
-  away_team_id: string
+  /** Null for an open side. */
+  away_team_id: string | null
   division_id: string | null
   cross_division_id: string | null
   counts_in_both: boolean
@@ -35,12 +36,16 @@ export interface CrossoverRow {
 
 /**
  * The division a crossover's row says `teamId` counts it in: the one it is
- * filed in, or its away team's where it counts in both. Null for any other
- * game, of which the row says nothing.
+ * filed in, or its away team's where it counts in both. An open side (null)
+ * has no team to count it elsewhere, so it is in the one it is filed in. Null
+ * for any other game, of which the row says nothing.
  */
-export function crossFor(game: CrossoverRow, teamId: string): string | null {
+export function crossFor(
+  game: CrossoverRow,
+  teamId: string | null
+): string | null {
   if (game.cross_division_id == null) return null
-  return game.counts_in_both && teamId === game.away_team_id
+  return game.counts_in_both && teamId != null && teamId === game.away_team_id
     ? game.cross_division_id
     : game.division_id
 }
@@ -395,16 +400,20 @@ export async function listedInDivision(
 
 /** A game's teams and the divisions it is filed in, as its row names them. */
 export interface GameTeamsRow extends CrossoverRow {
-  home_team_id: string
+  /** Null for an open side, which counts in the game's own division. */
+  home_team_id: string | null
 }
 
-/** The division each team of a game counts it in (`statDivision`). */
+/**
+ * The division each team of a game counts it in (`statDivision`), and for an
+ * open side the one it is filed in.
+ */
 export async function gameTeamDivisions(
   db: Kysely<Database>,
   game: GameTeamsRow
 ): Promise<{ home: string | null; away: string | null }> {
   const division = sql.val<string | null>(game.division_id)
-  const of = (teamId: string): RawBuilder<string | null> =>
+  const of = (teamId: string | null): RawBuilder<string | null> =>
     statDivision(
       sql.val(teamId),
       division,

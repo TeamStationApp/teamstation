@@ -27,8 +27,9 @@ export interface ViewerAssociation {
 /** What the pick reads of a game: its teams', division's and leagues' ids. */
 export interface SponsorGame {
   id: string
-  homeTeamId: string
-  awayTeamId: string
+  /** Null for an open side: no team, so no league sponsors it. */
+  homeTeamId: string | null
+  awayTeamId: string | null
   divisionId: string | null
   /** Who may see the game reads it (`GameScope`); the pick does not. */
   crossDivisionId?: string | null
@@ -68,7 +69,7 @@ export function associatedSides(
     ['away', game.awayTeamId, game.awayLeagueId]
   ] as const)
     if (
-      viewer.teamIds.has(teamId) ||
+      (teamId != null && viewer.teamIds.has(teamId)) ||
       inDivision ||
       (inLeague && leagueId === game.divisionLeagueId)
     )
