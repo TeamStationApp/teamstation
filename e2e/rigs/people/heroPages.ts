@@ -4,9 +4,9 @@ import {
   type HeroChanges,
   inSheet,
   named,
-  pressed,
-  TAB_BAR
+  pressed
 } from './heroMotion'
+import { TAB_BAR } from './slugMotion'
 
 /** What the Team, Player and person pages change once they are on show. */
 

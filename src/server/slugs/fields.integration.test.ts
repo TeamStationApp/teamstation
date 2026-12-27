@@ -17,7 +17,7 @@ import { type ChatFixture, openChatFixture } from '../chat/chatTestFixture'
 import type { Database } from '../db/database'
 import { followRoutes } from '../routes/follows'
 import { umpireRoutes } from '../routes/umpires'
-import { slugFor, slugMissLimit } from './slugs'
+import { slugFor, slugMissLimit, type SlugRef } from './slugs'
 
 /**
  * Every field that looks for teams or people outside the search engine takes
@@ -36,7 +36,7 @@ const NOBODY = 'zzzz-zzzzzzzz'
 
 const slugIn = async (
   db: Kysely<Database>,
-  kind: 'team' | 'user',
+  kind: SlugRef['kind'],
   id: string
 ): Promise<string> => {
   const slug = await slugFor(db, { kind, id })
@@ -166,7 +166,42 @@ describe('a slug in every other field', function () {
       expect(
         await ids(`/leagues?view=public&query=${await team(FALCONS)}`)
       ).deep.equals([])
-      expect(await misses(db), 'a league has no slug to miss').equals(1)
+      expect(await misses(db)).equals(2)
+    })
+
+    it('finds a league or a division as its name does, signed out too, and only of its kind', async () => {
+      for (const [kind, id, path] of [
+        ['league', f.leagueA, '/leagues'],
+        ['division', f.divisionA, '/divisions']
+      ] as const) {
+        const typed = await slugIn(db, kind, id)
+        const { name } = (await list(`${path}?view=public&query=`, null)).find(
+          row => idOf(row) === id
+        ) as unknown as { name: string }
+        for (const as of [READER, null]) {
+          const bySlug = await list(`${path}?view=public&query=${typed}`, as)
+          expect(bySlug.map(idOf), kind).deep.equals([id])
+          expect(
+            await list(
+              `${path}?view=public&query=${encodeURIComponent(name)}`,
+              as
+            )
+          ).deep.include(bySlug[0])
+        }
+        for (const other of ['/leagues', '/divisions', '/teams'])
+          if (other !== path)
+            expect(
+              await ids(`${other}?view=public&query=${typed}`)
+            ).deep.equals([])
+      }
+    })
+
+    it('finds only a league the reader administers among their own', async () => {
+      const own = async (id: string, as: number): Promise<string[]> =>
+        await ids(`/leagues?query=${await slugIn(db, 'league', id)}`, as)
+      expect(await own(f.leagueA, READER)).deep.equals([f.leagueA])
+      expect(await own(f.leagueB, READER)).deep.equals([])
+      expect(await own(f.leagueB, ADMIN)).deep.equals([f.leagueB])
     })
   })
 
