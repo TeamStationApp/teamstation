@@ -22,9 +22,21 @@ let documents: unknown = []
 let camera: Record<string, unknown> = {}
 let permission = 'granted'
 let os = 'ios'
+/** What the phone answers when it is asked for a video's poster. */
+let make: (uri: string) => Promise<unknown> = async () => {
+  throw new Error('No frame')
+}
 
 const standIns: Record<string, unknown> = {
   'react-native': {
+    TurboModuleRegistry: {
+      get: () => ({
+        make: async (uri: string) => {
+          log.push(`poster ${uri}`)
+          return await make(uri)
+        }
+      })
+    },
     PermissionsAndroid: {
       PERMISSIONS: { CAMERA: 'camera' },
       RESULTS: { GRANTED: 'granted' },
@@ -219,6 +231,102 @@ describe('attachments on a phone', function () {
       os = previous
       permission = 'granted'
       camera = {}
+    }
+  })
+
+  it('takes a picked video’s poster from the phone, and deletes its file', async () => {
+    files.set('/tmp/clip.mov', b64([4]))
+    files.set('/cache/chat-poster.jpg', b64([7, 7]))
+    const video = {
+      uri: 'file:///tmp/clip.mov',
+      type: 'video/quicktime',
+      fileName: 'IMG_1.mov',
+      width: 1080,
+      height: 1920
+    }
+    library = { assets: [video] }
+    make = async () => ({
+      uri: 'file:///cache/chat-poster.jpg',
+      width: 270,
+      height: 480
+    })
+    try {
+      log.length = 0
+      const [picked] = await twin.pickFiles('photos')
+      expect(picked).deep.includes({ width: 1080, height: 1920 })
+      expect(picked.poster).deep.equals({
+        bytes: new Uint8Array([7, 7]),
+        contentType: 'image/jpeg',
+        width: 270,
+        height: 480
+      })
+      expect(log).includes('poster file:///tmp/clip.mov')
+      expect(log).includes('unlink /cache/chat-poster.jpg')
+
+      // A video picked as a file has one too, and a photo asks for none.
+      documents = [
+        {
+          uri: 'file:///tmp/clip.mov',
+          name: 'game.mov',
+          type: 'video/quicktime'
+        }
+      ]
+      files.set('file:///tmp/clip.mov', b64([4]))
+      files.set('/cache/chat-poster.jpg', b64([7, 7]))
+      const [file] = await twin.pickFiles('files')
+      expect(file.poster).includes({ width: 270 })
+      log.length = 0
+      library = { assets: [{ ...video, type: 'image/jpeg' }] }
+      expect((await twin.pickFiles('photos'))[0]).not.has.property('poster')
+      expect(log.some(line => line.startsWith('poster'))).equals(false)
+
+      library = { assets: [video] }
+      make = async () => {
+        throw new Error('No frame')
+      }
+      const [without] = await twin.pickFiles('photos')
+      expect(without).not.has.property('poster')
+      expect(without.bytes).deep.equals(new Uint8Array([4]))
+    } finally {
+      documents = []
+      library = {}
+    }
+  })
+
+  it('waits for a poster no longer than its time or the person, and deletes one that comes late', async function () {
+    this.timeout(twin.POSTER_WAIT_MS * 3)
+    files.set('/tmp/clip.mov', b64([4]))
+    library = {
+      assets: [
+        {
+          uri: 'file:///tmp/clip.mov',
+          type: 'video/quicktime',
+          fileName: 'IMG_1.mov'
+        }
+      ]
+    }
+    try {
+      for (const cancels of [true, false]) {
+        let answer = (_: unknown): void => {}
+        make = async () =>
+          await new Promise(resolve => {
+            answer = resolve
+          })
+        const stop = new AbortController()
+        const picking = twin.pickFiles('photos', 10, stop.signal)
+        await new Promise(resolve => setTimeout(resolve, 20))
+        if (cancels) stop.abort()
+        const began = Date.now()
+        expect((await picking)[0]).not.has.property('poster')
+        if (cancels) expect(Date.now() - began).lessThan(500)
+        files.set('/cache/late.jpg', b64([7]))
+        log.length = 0
+        answer({ uri: 'file:///cache/late.jpg', width: 1, height: 1 })
+        await new Promise(resolve => setTimeout(resolve, 20))
+        expect(log).deep.equals(['unlink /cache/late.jpg'])
+      }
+    } finally {
+      library = {}
     }
   })
 
