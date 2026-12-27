@@ -6,6 +6,7 @@
 - changed: In a week of hours, a day's button eases between its on and off colours; in the phone app the day's column dims and brightens smoothly too, and a typed time eases the day's block to its new size
 - fixed: In the phone apps, with Reduce Motion turned on while a screen is open, a message or panel that comes again on it stays, instead of fading in and then vanishing
 - fixed: In the iPhone app, a schedule block's edge held and dragged in a week of hours stays under the finger, instead of ending up to an hour short of it
+- fixed: On a phone, a play, a lineup change, a half-inning and a half's closing figures that arrive while a game's Plays tab is open are shown as they come, instead of staying missing until the page is opened again
 - changed: In a chat, deleting your own message removes it at once instead of after the server answers; if the delete fails, the message comes back and the chat says it did not go through
 - fixed: In a chat, holding a message while the keyboard is open shows every action, Delete included, on phones with a tall keyboard; when the actions still do not fit, their list scrolls and shows its scroll bar
 - added: Test infrastructure: `npm run e2e -- stack up --services viewport-probe` puts the viewport probe pages in the stack's web build, for the tests that read a phone browser's layout through them
