@@ -2561,6 +2561,13 @@ function dimmed(samples: MotionSamples, label: string, between: number): void {
   expect(lowest, `${label} held`).lessThan(0.55)
 }
 
+/** This stood at its full strength in every frame, a write out or not. */
+function lit(samples: MotionSamples, label: string): void {
+  const strengths = placesOf(samples, label).map(box => box[4])
+  expect(strengths.length, `${label} sampled`).greaterThan(0)
+  expect(Math.min(...strengths), `${label} at its faintest`).equals(1)
+}
+
 /** One crossed to the other in one place, wherever that moved to. */
 function together(samples: MotionSamples, old: string, next: string): void {
   const apart = samples.frames.flatMap(frame => {
@@ -3440,8 +3447,9 @@ async function venueMotion(ctx: HarnessContext): Promise<void> {
       (samples, between) => {
         stood(samples, [place.name])
         for (const label of [ADDED, VENUE]) eased(samples, label, between)
-        for (const label of ['Add Photo', 'Add date window'])
-          dimmed(samples, label, between)
+        dimmed(samples, 'Add Photo', between)
+        // The date editors' own can't be pressed meanwhile, and look as they did.
+        lit(samples, 'Add date window')
       }
     )
     expect(await fields()).deep.equals([ADDED, 'Main field'])
@@ -3666,13 +3674,21 @@ async function venueMotion(ctx: HarnessContext): Promise<void> {
     await step(
       'venue-request-declined',
       async () => {
-        await tapLabel(web, `Decline ${first}`)
-        await labelled(web, `Decline ${first}`, false)
+        // Answered once what it holds has gone all the way faint.
+        await holding(
+          web,
+          500,
+          async () => {
+            await tapLabel(web, `Decline ${first}`)
+            await labelled(web, `Decline ${first}`, false)
+          },
+          'POST'
+        )
       },
       (samples, between) => {
         eased(samples, `Decline ${first}`)
-        for (const label of [`Decline ${next}`, 'Add blackout dates'])
-          dimmed(samples, label, between)
+        dimmed(samples, `Decline ${next}`, between)
+        lit(samples, 'Add blackout dates')
       }
     )
     await labelled(web, `Decline ${next}`)
