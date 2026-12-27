@@ -11,6 +11,7 @@ import type {
 import { splitLabels, type StatSplit } from '../../common/playerStatSplits'
 import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
 import { FrozenNameTable } from '../components/FrozenNameTable'
+import { HeldThroughSwap } from '../components/HeldThroughSwap'
 import { FADE_IN } from '../components/presenceMotion'
 import { useFadeOut } from '../components/ReducedCrossFade'
 import { Reveal } from '../components/Reveal'
@@ -71,14 +72,19 @@ function Redrawn({
   }, [])
   const fadeOut = useFadeOut()
   const hiding = useContext(Hiding)
+  // Held at its height while the old drawing leaves and the new comes in:
+  // on the web the old one's exit would otherwise lay out a page with
+  // neither, and the browser would pull the page's scroll back.
   return (
-    <Animated.View
-      key={shows}
-      entering={drawn.current ? FADE_IN : undefined}
-      exiting={hiding ? undefined : fadeOut}
-    >
-      {children}
-    </Animated.View>
+    <HeldThroughSwap shows={shows}>
+      <Animated.View
+        key={shows}
+        entering={drawn.current ? FADE_IN : undefined}
+        exiting={hiding ? undefined : fadeOut}
+      >
+        {children}
+      </Animated.View>
+    </HeldThroughSwap>
   )
 }
 
