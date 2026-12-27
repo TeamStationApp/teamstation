@@ -75,6 +75,27 @@ describe('ListRow', () => {
     expect(opened).equals(1)
   })
 
+  it('stays a switch when a toggle row fades its words', async () => {
+    let turned = 0
+    const row = (on: boolean): React.ReactElement =>
+      toggleRow(
+        {
+          fadesText: true,
+          onPress: () => {
+            turned++
+          }
+        },
+        on
+      )
+    await render(row(false))
+    const toggle = (): HTMLElement => document.querySelector('[role="switch"]')!
+    expect(toggle().getAttribute('aria-checked')).equals('false')
+    await rerender(row(true))
+    expect(toggle().getAttribute('aria-checked')).equals('true')
+    await click(toggle())
+    expect(turned).equals(1)
+  })
+
   it('fades its words and chevron between muted and full colour when asked to', async () => {
     const row = (muted: boolean, fadeMuted: boolean): React.ReactElement => (
       <ListRow
