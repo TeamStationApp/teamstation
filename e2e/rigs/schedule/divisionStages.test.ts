@@ -1,8 +1,14 @@
 import { expect } from 'chai'
-import { JSDOM } from 'jsdom'
 import { describe, it } from 'mocha'
 
+import { isWaitTimeout } from '../../core/masonPage'
 import { BlockedError } from '../../core/result'
+import {
+  fakeWeb,
+  here,
+  type MeshSession,
+  meshSession
+} from '../umpires/web.test'
 import {
   api,
   apiCall,
@@ -12,6 +18,7 @@ import {
   cssString,
   EXAMPLE_PARK_POINT,
   FIELD_ONE_PIN,
+  fieldsRowCss,
   fieldValue,
   fillLabel,
   flatten,
@@ -37,7 +44,8 @@ import {
   TAP_MARK,
   tapLabel,
   tapLast,
-  tapText
+  tapText,
+  topText
 } from './divisionStages'
 
 const noSleep = async (): Promise<void> => {}
@@ -62,81 +70,14 @@ function manifest(): any {
   }
 }
 
-/**
- * A page on a JSDOM document: `evaluate` and `waitForFunction` run their
- * callbacks with the document, window and location as globals, as a page
- * would, and `waitForFunction` tries a few times before it gives up.
- */
-function pageOn(html: string, url = 'https://e2e.example.test/'): any {
-  const dom = new JSDOM(`<!doctype html><body>${html}</body>`, { url })
-  Object.defineProperty(dom.window.HTMLElement.prototype, 'innerText', {
-    get(this: HTMLElement) {
-      return this.textContent
-    }
-  })
-  const run = async (fn: any, args: unknown[]): Promise<any> => {
-    // The unit runner's DOM setup defines these globals read-only (but
-    // configurable), so each is redefined and its descriptor put back.
-    const keys = ['document', 'window', 'location', 'HTMLInputElement']
-    const saved = keys.map(key =>
-      Object.getOwnPropertyDescriptor(globalThis, key)
-    )
-    const values: Record<string, unknown> = {
-      document: dom.window.document,
-      window: dom.window,
-      location: dom.window.location,
-      HTMLInputElement: dom.window.HTMLInputElement
-    }
-    for (const key of keys)
-      Object.defineProperty(globalThis, key, {
-        configurable: true,
-        writable: true,
-        value: values[key]
-      })
-    try {
-      return await fn(...args)
-    } finally {
-      keys.forEach((key, i) => {
-        const descriptor = saved[i]
-        if (descriptor == null) Reflect.deleteProperty(globalThis, key)
-        else Object.defineProperty(globalThis, key, descriptor)
-      })
-    }
-  }
-  return {
-    dom,
-    evaluate: async (fn: any, ...args: unknown[]) => await run(fn, args),
-    waitForFunction: async (fn: any, _options: unknown, ...args: unknown[]) => {
-      for (let attempt = 0; attempt < 3; attempt++)
-        if ((await run(fn, args)) === true) return true
-      throw new Error('waitForFunction timed out')
-    }
-  }
+/** A mesh browser's session on a page made of `html`: it has no puppeteer page. */
+function webOn(html: string, url?: string): MeshSession {
+  return meshSession(fakeWeb(html, url), 'schedule/fake/spec')
 }
 
-/** A web session on a page, whose maestro-d calls are recorded. */
-function webOn(page: any): { web: any; calls: Array<[string, unknown]> } {
-  const calls: Array<[string, unknown]> = []
-  const record =
-    (name: string) =>
-    async (value: unknown): Promise<void> => {
-      calls.push([name, value])
-    }
-  return {
-    web: {
-      page,
-      m: {
-        openLink: record('openLink'),
-        tapOn: record('tapOn'),
-        inputText: async (value: { text: string; css: string }) => {
-          calls.push(['inputText', value])
-          const input = page.dom.window.document.querySelector('input')
-          if (input != null) input.value = value.text
-        }
-      }
-    },
-    calls
-  }
+/** The Mason steps `web` took but for its reads of the page. */
+function steps(web: MeshSession): Array<[string, unknown]> {
+  return web.calls.filter(([name]) => name !== 'evalBrowserScript')
 }
 
 describe('divisionStages', () => {
@@ -187,6 +128,9 @@ describe('divisionStages', () => {
     expect(cssString('say "hi" \\')).equals('"say \\"hi\\" \\\\"')
     expect(labelCss('Add field')).equals(
       '[aria-label="Add field"]:not([aria-hidden="true"] *)'
+    )
+    expect(fieldsRowCss('lea_1')).equals(
+      '[data-testid="run-fields-lea_1"] [role="button"]'
     )
   })
 
@@ -241,33 +185,29 @@ describe('divisionStages', () => {
   })
 
   it('calls the API from the signed-in page', async () => {
-    const page = pageOn('')
+    const web = webOn('')
     const sent: unknown[] = []
-    const g = globalThis as any
-    const fetchBefore = g.fetch
-    g.fetch = async (url: string, init: any) => {
-      sent.push([url, init])
-      const fail = url.endsWith('/fail')
-      return {
-        status: fail ? 500 : 200,
-        text: async () => (url.endsWith('/empty') ? '' : '{"ok":true}')
+    Object.assign(web.dom.window, {
+      fetch: async (url: string, init: unknown) => {
+        // The page's own object, copied into this realm.
+        sent.push([url, JSON.parse(JSON.stringify(init))])
+        const fail = url.endsWith('/fail')
+        return {
+          status: fail ? 500 : 200,
+          text: async () => (url.endsWith('/empty') ? '' : '{"ok":true}')
+        }
       }
-    }
-    try {
-      const { web } = webOn(page)
-      expect(await apiCall(web, 'GET', '/empty')).deep.equals({
-        status: 200,
-        body: null
-      })
-      expect(await api(web, 'PUT', '/x', { a: 1 })).deep.equals({ ok: true })
-      let error: Error | undefined
-      await api(web, 'GET', '/fail').catch((thrown: unknown) => {
-        error = thrown as Error
-      })
-      expect(error?.message).equals('GET /fail: 500 {"ok":true}')
-    } finally {
-      g.fetch = fetchBefore
-    }
+    })
+    expect(await apiCall(web, 'GET', '/empty')).deep.equals({
+      status: 200,
+      body: null
+    })
+    expect(await api(web, 'PUT', '/x', { a: 1 })).deep.equals({ ok: true })
+    let error: Error | undefined
+    await api(web, 'GET', '/fail').catch((thrown: unknown) => {
+      error = thrown as Error
+    })
+    expect(error?.message).equals('GET /fail: 500 {"ok":true}')
     expect(sent[0]).deep.equals([
       '/api/v1/empty',
       { method: 'GET', credentials: 'include' }
@@ -305,13 +245,12 @@ describe('divisionStages', () => {
   })
 
   it('reads text, labels and open cells off the page', async () => {
-    const page = pageOn(
+    const web = webOn(
       '<div aria-label="Row A">Row A text</div>' +
         '<div aria-hidden="true"><div aria-label="Hidden">x</div></div>' +
         '<input aria-label="Edit Division Game" value="90">' +
         '<input aria-label="Name" value="">'
     )
-    const { web } = webOn(page)
     expect(await pageText(web)).includes('Row A text')
     await pageHolds(web, 'Row A')
     await labelled(web, 'Row A')
@@ -320,38 +259,113 @@ describe('divisionStages', () => {
     expect(await labelText(web, 'Hidden')).equals(null)
     expect(await fieldValue(web, 'Edit Division Game')).equals('90')
     expect(await fieldValue(web, 'Nothing')).equals(null)
-    const input = page.dom.window.document.querySelector('input')
+    const input = web.dom.window.document.querySelector('input')!
     input.focus()
     input.setSelectionRange(0, 2)
     await cellSelected(web, 'Division Game', '90')
     await cellTyped(web, 'Division Game', '90')
-    let error: Error | undefined
-    await cellSelected(web, 'Division Game', '100').catch((thrown: unknown) => {
-      error = thrown as Error
+  })
+
+  it('reads the text of the page on top, and none of a hidden scene, script or style', async () => {
+    const web = fakeWeb(
+      '<p>Step 5</p><style>p { color: red }</style><script>1</script>' +
+        '<div aria-hidden="true"><p>Behind</p></div><p>Done</p>'
+    )
+    expect(await topText(meshSession(web))).equals('Step 5\nDone')
+    // `here` runs the read in Node, which has no `NodeFilter`.
+    const before = Object.getOwnPropertyDescriptor(globalThis, 'NodeFilter')
+    Object.defineProperty(globalThis, 'NodeFilter', {
+      value: web.dom.window.NodeFilter,
+      configurable: true
     })
-    expect(error?.message).equals('waitForFunction timed out')
+    try {
+      expect(await topText(meshSession(here(web)))).equals('Step 5\nDone')
+    } finally {
+      if (before === undefined) Reflect.deleteProperty(globalThis, 'NodeFilter')
+      else Object.defineProperty(globalThis, 'NodeFilter', before)
+    }
+  })
+
+  it('fails a wait whose condition is still false at its deadline', async () => {
+    const waits: Array<[string, (web: MeshSession) => Promise<void>]> = [
+      [
+        'pageHolds',
+        async web => {
+          await pageHolds(web, 'Row B', 1000)
+        }
+      ],
+      [
+        'labelled',
+        async web => {
+          await labelled(web, 'Row B', true, 1000)
+        }
+      ],
+      [
+        'labelled gone',
+        async web => {
+          await labelled(web, 'Row A', false, 1000)
+        }
+      ],
+      [
+        'cellSelected',
+        async web => {
+          await cellSelected(web, 'Game', '9', 1000)
+        }
+      ],
+      [
+        'cellTyped',
+        async web => {
+          await cellTyped(web, 'Game', '9', 1000)
+        }
+      ],
+      [
+        'openedPreview',
+        async web => {
+          await openedPreview(web, 1000)
+        }
+      ],
+      [
+        'fillLabel',
+        async web => {
+          // The field drops what is typed into it.
+          web.m.inputText = async () => undefined
+          await fillLabel(web, 'Year', '2027', 1000)
+        }
+      ]
+    ]
+    for (const [name, wait] of waits) {
+      const web = webOn(
+        '<div aria-label="Row A">Row A text</div><input aria-label="Year" value="">'
+      )
+      let error: unknown
+      await wait(web).catch((thrown: unknown) => {
+        error = thrown
+      })
+      expect(isWaitTimeout(error), name).equals(true)
+      expect(error, name).to.have.property('lastError', undefined)
+      expect(String(error), name).contains('was not true within 1000 ms')
+      expect(web.clock.now, name).equals(1000)
+    }
   })
 
   it('taps the last match outside a hidden scene', async () => {
-    const page = pageOn(
+    const web = webOn(
       '<div role="button" aria-label="Add field">addAdd field</div>' +
         '<div aria-hidden="true"><div role="button">Add field</div></div>' +
         '<div role="button" aria-disabled="true">Add field</div>' +
         '<div role="button" id="last">Add field</div>' +
         '<div role="tab" id="tab">Venue hours</div>'
     )
-    const { web, calls } = webOn(page)
-    const document = page.dom.window.document
+    const document = web.dom.window.document
+    const marked = (): Element => document.querySelector(`[${TAP_MARK}]`)!
     await tapText(web, 'Add field')
-    expect(document.querySelector(`[${TAP_MARK}]`).id).equals('last')
+    expect(marked().id).equals('last')
     await tapLabel(web, 'Add field')
     expect(document.querySelectorAll(`[${TAP_MARK}]`)).length(1)
-    expect(
-      document.querySelector(`[${TAP_MARK}]`).getAttribute('aria-label')
-    ).equals('Add field')
+    expect(marked().getAttribute('aria-label')).equals('Add field')
     expect(await markLast(web, '[role="tab"]')).equals(true)
-    expect(document.querySelector(`[${TAP_MARK}]`).id).equals('tab')
-    expect(calls).deep.equals([
+    expect(marked().id).equals('tab')
+    expect(steps(web)).deep.equals([
       ['tapOn', { css: `[${TAP_MARK}="tap"]`, timeout: 15000 }],
       ['tapOn', { css: `[${TAP_MARK}="tap"]`, timeout: 15000 }]
     ])
@@ -374,31 +388,48 @@ describe('divisionStages', () => {
     expect((error as Error | undefined)?.message).equals(
       'Nothing to tap: [role="link"] named (any)'
     )
+    // A failed read is not yet; the last one's error is told.
+    const evaluate = web.web.evaluate
+    web.web.evaluate = async () => {
+      web.web.evaluate = evaluate
+      throw new Error('the document went')
+    }
+    await tapLast(web, '[role="tab"]', undefined, 5000, noSleep)
+    expect(marked().id).equals('tab')
+    web.web.evaluate = async () => {
+      throw new Error('the document went')
+    }
+    await tapLast(web, '[role="tab"]', 'Hours', 0, noSleep).catch(
+      (thrown: unknown) => {
+        error = thrown as Error
+      }
+    )
+    expect((error as Error | undefined)?.message).equals(
+      'Nothing to tap: [role="tab"] named Hours; the last read failed: Error: the document went'
+    )
   })
 
   it('fills a field, clearing it first when it holds something', async () => {
-    const empty = pageOn('<input aria-label="Year" value="">')
-    const first = webOn(empty)
-    await fillLabel(first.web, 'Year', '2027')
-    expect(first.calls.map(([name]) => name)).deep.equals([
+    const first = webOn('<input aria-label="Year" value="">')
+    await fillLabel(first, 'Year', '2027')
+    expect(steps(first).map(([name]) => name)).deep.equals([
       'tapOn',
       'inputText'
     ])
-    const held = pageOn('<input aria-label="Year" value="2026">')
-    const second = webOn(held)
-    second.web.m.tapOn = async (value: any) => {
+    const second = webOn('<input aria-label="Year" value="2026">')
+    second.m.tapOn = async (value: { text?: string }) => {
       second.calls.push(['tapOn', value])
       if (value.text != null)
-        held.dom.window.document.querySelector('input').value = ''
+        second.dom.window.document.querySelector('input')!.value = ''
     }
-    await fillLabel(second.web, 'Year', '2027')
-    expect(second.calls.map(([name]) => name)).deep.equals([
+    await fillLabel(second, 'Year', '2027')
+    expect(steps(second).map(([name]) => name)).deep.equals([
       'tapOn',
       'tapOn',
       'tapOn',
       'inputText'
     ])
-    expect(second.calls[1][1]).deep.equals({
+    expect(steps(second)[1][1]).deep.equals({
       text: 'Clear Year',
       role: 'button',
       timeout: 15000
@@ -406,11 +437,11 @@ describe('divisionStages', () => {
   })
 
   it('answers the preview a build opened', async () => {
-    const page = pageOn(
+    const web = webOn(
       '',
       'https://e2e.example.test/groups/league/l/scheduler/previews/pre%201'
     )
-    expect(await openedPreview(webOn(page).web)).equals('pre 1')
+    expect(await openedPreview(web)).equals('pre 1')
   })
 
   it('reads stored settings and pins off the database', async () => {

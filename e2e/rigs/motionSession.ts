@@ -1,11 +1,9 @@
-import { join } from 'node:path'
-
 import { expect } from 'chai'
 
 import { MOTION_FRAMES_GAP, pageFor } from '../core/masonGap'
 import { type Accepted, checkMotion, type MotionReport } from '../core/motion'
 import type { HarnessContext, WebSession } from '../core/spec'
-import { recordPage } from './schedule/autoScheduler'
+import { recordPage } from '../core/video'
 
 /**
  * A signed-in browser whose state changes are wrapped in `checkMotion`, with
@@ -44,9 +42,22 @@ export async function session(
     ...(touch ? { touch: size } : {}),
     ...(observeNetwork ? { observeNetwork } : {})
   })
-  pageFor(web, MOTION_FRAMES_GAP)
+  const s = sessionOf(ctx, web, reduced)
   await web.m.openLink({ link: ctx.stack.origin })
   await ctx.signIn(role, web.m)
+  return s
+}
+
+/**
+ * The motion session of a browser a scenario opened itself. A mesh browser's
+ * row is Blocked here, before its changes are made, as `session` does.
+ */
+export function sessionOf(
+  ctx: HarnessContext,
+  web: WebSession,
+  reduced = false
+): Session {
+  pageFor(web, MOTION_FRAMES_GAP)
   return { ctx, web, reduced, reports: [] }
 }
 
@@ -79,9 +90,11 @@ export async function motion(
  * Scrollbars overlay the page through `act`, as they do on a phone and a
  * Mac: a page that grows past the window there moves nothing, where the rig's
  * classic scrollbar would narrow every row by its width. Taken away again
- * after, so screenshots and goldens see the page as it is. Scroll anchoring
- * is off through it too, as a phone's scroll view has none: Chromium would
- * scroll the page by what grows above the window.
+ * after, so a later screenshot or golden sees the page as it is; one taken
+ * inside `act` is pictured without scrollbars, as the Add People sheet's
+ * `account-results` is on purpose. Scroll anchoring is off through it too, as
+ * a phone's scroll view has none: Chromium would scroll the page by what
+ * grows above the window.
  */
 export async function overlayScrollbars<T>(
   web: WebSession,
@@ -159,7 +172,9 @@ const FILM_SETTLE_MS = 900
 
 /**
  * Films the page through `act` as the scenario's artifact `file`, whatever
- * `act` does. A browser that can't be filmed fails: the film is a proof. The
+ * `act` does. A browser that can't be filmed fails: the film is a proof. When
+ * `act` failed too, its error is the one thrown, and the film's is noted
+ * beside where the film would be. The
  * changes `motion` wraps are played without their checks, as filming slows
  * every frame the page draws: they are checked in a pass of their own.
  */
@@ -168,16 +183,15 @@ export async function filmed(
   file: string,
   act: () => Promise<void>
 ): Promise<void> {
-  const film = await recordPage(
-    s.web,
-    s.ctx.artifact(file),
-    join(s.ctx.runDir, 'scratch')
-  )
+  const film = await recordPage(s.web, s.ctx.artifact(file))
   s.filming = true
   try {
     await act()
+  } catch (error) {
+    await film.stopAfterFailure()
+    throw error
   } finally {
     s.filming = false
-    await film.stop()
   }
+  await film.stop()
 }

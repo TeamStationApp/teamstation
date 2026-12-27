@@ -19,22 +19,30 @@ import {
   tapLabel,
   tapText
 } from './divisionStages'
-import { calendarTo, DESKTOP, tapUncovered } from './schedulerSteps'
+import { calendarTo, DESKTOP, readerOf, tapUncovered } from './schedulerSteps'
 
 /**
  * Browser build actions and signed-in read-backs shared by the practices and
  * send scenarios. The browser opens at `size`: a screenshot is taken at the
- * size it opened with, whatever a later resize says.
+ * size it opened with, whatever a later resize says. A scenario that waits
+ * for a response (`web.page.waitForResponse`, `publishPracticeRun`,
+ * `clearPracticeCalendar`) asks for `observeNetwork`: a mesh browser refuses
+ * it as it opens (mason#77), so the row is blocked before its first step.
  */
 export async function openPracticeWorld(
   ctx: HarnessContext,
-  { size = DESKTOP }: { size?: { width: number; height: number } } = {}
+  {
+    size = DESKTOP,
+    observeNetwork = false
+  }: {
+    size?: { width: number; height: number }
+    observeNetwork?: boolean
+  } = {}
 ): Promise<StageWeb & { on: (date: string) => string }> {
   const world = await openStageWeb(ctx, 'practice', {
     size,
-    emulation: { observeNetwork: true }
+    emulation: { observeNetwork }
   })
-  await world.web.resize(size)
   const start = world.manifest.practiceStartsOn
   if (start == null) throw new Error('The practice fixture has no calendar')
   return { ...world, on: practiceCalendar(start) }
@@ -95,11 +103,11 @@ export async function buildPracticeRun(
   const { web, ids, visit } = world
   await visit(stagePaths(ids).scheduler)
   await tapText(web, 'Build practices')
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     () => location.pathname.includes('/practice-previews/'),
     { timeout: 120000 }
   )
-  const id = await web.page.evaluate(() =>
+  const id = await web.web.evaluate(() =>
     decodeURIComponent(
       location.pathname.slice(location.pathname.lastIndexOf('/') + 1)
     )
@@ -151,7 +159,7 @@ export async function clearPracticeCalendar(
     ['Practices', choice.practices]
   ] as Array<[string, boolean]>) {
     const selector = '[data-testid="schedule-clear-sheet"] ' + labelCss(label)
-    const checked = await web.page.evaluate((s: string) => {
+    const checked = await web.web.evaluate((s: string) => {
       const el = document.querySelector(s)
       return el === null ? null : el.getAttribute('aria-checked')
     }, selector)
@@ -160,12 +168,17 @@ export async function clearPracticeCalendar(
   }
   await tapLabel(web, 'Clear date range')
   for (const day of [choice.from, choice.until]) {
-    const first = await web.page.evaluate(() =>
+    const first = await web.web.evaluate(() =>
       Array.from(document.querySelectorAll('[aria-label]'))
         .map(el => String(el.getAttribute('aria-label')))
         .find(s => /^\d{4}-\d{2}-\d{2}$/.test(s))
     )
-    await calendarTo(web.m, web.page, day, first !== undefined && day < first)
+    await calendarTo(
+      web.m,
+      readerOf(web),
+      day,
+      first !== undefined && day < first
+    )
     await tapLabel(web, day)
   }
   await tapText(web, 'Use this range')

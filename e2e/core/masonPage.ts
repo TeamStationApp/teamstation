@@ -59,7 +59,7 @@ export interface MasonPageDeps {
 const WAIT_TIMEOUT_MS = 30000
 const WAIT_POLL_MS = 250
 // How long one evaluation may take before web gives up on it: `evaluate`'s bound, and the least a `waitFor` poll gets, so a poll started near the deadline still has time for Mason's round trip.
-const EVALUATE_TIMEOUT_MS = 60000
+export const EVALUATE_TIMEOUT_MS = 60000
 const POLL_FLOOR_MS = 5000
 
 /** An evaluation the page did not answer within its bound. */
@@ -82,6 +82,35 @@ export class WaitTimeout extends Error {
 /** Whether `error` is a `waitFor` that ran out. */
 export function isWaitTimeout(error: unknown): error is WaitTimeout {
   return error instanceof WaitTimeout
+}
+
+/**
+ * What `read` answers, given `bound` as Mason's own step timeout, so a script
+ * the page never answers does not hold the device; raced here as well, so the
+ * caller hears of it: an `Unanswered` naming `helper`.
+ */
+export async function answeredWithin<T>(
+  helper: string,
+  bound: number,
+  read: (timeout: number) => Promise<T>
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      read(bound),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          reject(
+            new Unanswered(
+              `${helper}: the page did not answer within ${bound} ms`
+            )
+          )
+        }, bound)
+      })
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /** What JavaScript's `if` takes for true, of a JSON value. */
@@ -143,36 +172,26 @@ export function masonPage(
   const evaluateTimeoutMs = deps.evaluateTimeoutMs ?? EVALUATE_TIMEOUT_MS
   const pollFloorMs = deps.pollFloorMs ?? POLL_FLOOR_MS
 
-  // One evalBrowserScript within `timeout` ms: sent as Mason's own step timeout, so a script the page never answers does not hold the device, and raced here, so the caller hears of it.
+  // One evalBrowserScript within `timeout` ms.
   const evaluateWithin = async (
     fn: string | ((...args: any[]) => unknown),
     args: unknown[],
     timeout: number
   ): Promise<any> => {
-    const bound = Math.max(1, Math.ceil(timeout))
-    let timer: ReturnType<typeof setTimeout> | undefined
     let reply: unknown
     try {
-      reply = await Promise.race([
-        m.evalBrowserScript({
-          script: evaluateScript(sourceOf(fn), args),
-          timeout: bound
-        }),
-        new Promise<never>((_resolve, reject) => {
-          timer = setTimeout(() => {
-            reject(
-              new Unanswered(
-                `web.evaluate: the page did not answer within ${bound} ms`
-              )
-            )
-          }, bound)
-        })
-      ])
+      reply = await answeredWithin(
+        'web.evaluate',
+        Math.max(1, Math.ceil(timeout)),
+        async bound =>
+          await m.evalBrowserScript({
+            script: evaluateScript(sourceOf(fn), args),
+            timeout: bound
+          })
+      )
     } catch (error) {
       if (error instanceof Unanswered) throw error
       throw new Error(`web.evaluate: ${messageOf(error)}${helperHint(error)}`)
-    } finally {
-      clearTimeout(timer)
     }
     const data = (reply as { data?: unknown } | undefined)?.data
     let parsed: unknown

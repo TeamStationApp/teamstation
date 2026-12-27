@@ -5,6 +5,7 @@ import { eventually } from '../../core/readback'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext, WebSession } from '../../core/spec'
 import type { HTTPRequest, Page } from '../../core/web'
+import { expression, type Web } from '../../core/webReads'
 import { inMapFrame, waitInMapFrame } from '../eventWeb'
 import { scriptLiteral } from '../pageScript'
 
@@ -171,12 +172,13 @@ export async function tapTarget(
   const token = `t${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`
   const until = Date.now() + timeoutMs
   for (;;) {
-    const result = await m.evalBrowserScript({
-      script: markScript(target, token)
-    })
-    if (Number(result.data) > 0) break
+    const { value: result, failed } = await polled(
+      async () =>
+        await m.evalBrowserScript({ script: markScript(target, token) })
+    )
+    if (Number(result?.data) > 0) break
     if (Date.now() > until)
-      throw new Error(`Nothing to tap: ${JSON.stringify(target)}`)
+      throw new Error(`Nothing to tap: ${JSON.stringify(target)}${failed}`)
     await new Promise(resolve => setTimeout(resolve, pollMs))
   }
   await tapUncovered(m, `[data-e2e-tap="${token}"]`)
@@ -247,7 +249,33 @@ export async function tapLastLabel(m: Driver, label: string): Promise<void> {
 
 interface Reader {
   evaluate: (script: string) => Promise<unknown>
-  url: () => string
+  url: () => string | Promise<string>
+}
+
+/**
+ * A Mason browser's page as a `Reader`. A script is one synchronous
+ * expression with no trailing `;`, and one worth `undefined` answers null.
+ */
+export function readerOf(web: Web): Reader {
+  return {
+    evaluate: async source => await expression(web, source),
+    url: async () => await web.web.url()
+  }
+}
+
+/**
+ * One read of a poll: its answer, or why it failed. A read may fail while the
+ * document is replaced, or when one call to a leased browser does; a poll
+ * counts that as not yet, and tells it if its time runs out.
+ */
+export async function polled<T>(
+  read: () => Promise<T>
+): Promise<{ value?: T; failed: string }> {
+  try {
+    return { value: await read(), failed: '' }
+  } catch (error) {
+    return { failed: `; the last read failed: ${String(error)}` }
+  }
 }
 
 /** Asks the page `expression` until it is true. */
@@ -260,8 +288,11 @@ export async function until(
 ): Promise<void> {
   const end = Date.now() + timeoutMs
   for (;;) {
-    if ((await page.evaluate(expression)) === true) return
-    if (Date.now() > end) throw new Error(`Never true: ${what}`)
+    const { value, failed } = await polled(
+      async () => await page.evaluate(expression)
+    )
+    if (value === true) return
+    if (Date.now() > end) throw new Error(`Never true: ${what}${failed}`)
     await new Promise(resolve => setTimeout(resolve, pollMs))
   }
 }
@@ -331,18 +362,24 @@ export async function atRest(
   const end = Date.now() + timeoutMs
   let last: unknown = null
   for (;;) {
-    const top = await page.evaluate(`(() => {
+    const { value: top, failed } = await polled(
+      async () =>
+        await page.evaluate(`(() => {
       const node = document.querySelector(${scriptLiteral(css)})
       return node == null ? null : node.getBoundingClientRect().top
     })()`)
+    )
     if (top != null && top === last) return
-    if (Date.now() > end) throw new Error(`Never at rest: ${css}`)
+    if (Date.now() > end) throw new Error(`Never at rest: ${css}${failed}`)
     last = top
     await new Promise(resolve => setTimeout(resolve, pollMs))
   }
 }
 
-/** Waits for the address bar's path to match, and answers it. */
+/**
+ * Waits for the address bar's path to match, and answers it. A read that
+ * fails, as one may while the document is replaced, counts as not yet.
+ */
 export async function at(
   page: Reader,
   path: RegExp,
@@ -351,9 +388,12 @@ export async function at(
 ): Promise<string> {
   const end = Date.now() + timeoutMs
   for (;;) {
-    const now = new URL(page.url()).pathname
-    if (path.test(now)) return now
-    if (Date.now() > end) throw new Error(`Never at ${path}: at ${now}`)
+    const { value: now, failed } = await polled(
+      async () => new URL(await page.url()).pathname
+    )
+    if (now != null && path.test(now)) return now
+    if (Date.now() > end)
+      throw new Error(`Never at ${path}${now == null ? failed : `: at ${now}`}`)
     await new Promise(resolve => setTimeout(resolve, pollMs))
   }
 }
@@ -489,13 +529,34 @@ export async function wheel(
 }
 
 /**
+ * Wheels down a list that draws only the rows near the window, such as the
+ * notifications' History (oldest first), until the page shows `text` or the
+ * turns run out; the caller's `shown` then says whether it does. Notices of
+ * one moment come in no fixed order, so any of them may be the undrawn one.
+ */
+export async function wheelTo(
+  m: Scroller,
+  page: Reader,
+  text: string,
+  turns = 33,
+  settleMs = 900
+): Promise<void> {
+  // Less than a window at a turn, so no row passes by undrawn.
+  for (let turn = 0; turn < turns; turn++) {
+    const seen = await polled(async () => await pageText(page))
+    if (seen.value?.includes(text) === true) return
+    await wheel(m, 700, settleMs)
+  }
+}
+
+/**
  * Wheels the page down as far as it goes, then waits for the scroller the
  * wheel turned to hold at its end and for the page to stop moving: a page's
  * foot, its last card and the space below it.
  */
 export async function toPageEnd(web: WebSession): Promise<void> {
   await wheel(web.m, 100_000)
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     () => {
       let node = document.elementFromPoint(innerWidth / 2, innerHeight * 0.7)
       while (

@@ -1,4 +1,5 @@
 import type { WebSession } from '../core/spec'
+import { expression, waitForExpression } from '../core/webReads'
 
 /**
  * With Reduce Motion on, a view that something else on the page moves fades
@@ -90,10 +91,6 @@ const WATCH_TAP = `(() => {
   }, { capture: true, once: true })
 })()`
 
-const TWO_FRAMES = `new Promise(resolve => {
-  requestAnimationFrame(() => requestAnimationFrame(resolve))
-})`
-
 const LET_GO = `(() => {
   const held = window.__heldMoves
   window.__heldMoves = undefined
@@ -112,7 +109,7 @@ export async function holdUnseen(
   web: WebSession,
   words: string
 ): Promise<void> {
-  await web.page.evaluate(HOLD(words))
+  await expression(web, HOLD(words))
 }
 
 /**
@@ -126,23 +123,31 @@ export async function tapUnderHeld(
   css: string
 ): Promise<string> {
   try {
-    await web.page.waitForFunction(UNDER_HELD(css), { timeout: 15000 })
+    await waitForExpression(web, UNDER_HELD(css), { timeout: 15000 })
   } catch (error) {
     throw new Error(
-      `No tap was made: no view held came to lie over ${css}; ${String(await web.page.evaluate(PLACES(css)))}`,
+      `No tap was made: no view held came to lie over ${css}; ${await expression<string>(web, PLACES(css))}`,
       { cause: error }
     )
   }
-  await web.page.evaluate(WATCH_TAP)
+  await expression(web, WATCH_TAP)
   // The page looks at its moves once a frame: it finds one that `HOLD` has
   // just set there with its next look.
-  await web.page.evaluate(TWO_FRAMES)
-  const [x, y] = (await web.page.evaluate(UNDER_HELD(css))) as number[]
-  await web.page.mouse.click(x, y)
-  return String(await web.page.evaluate('window.__tapped'))
+  await web.web.evaluate(async () => {
+    await new Promise<void>(resolve => {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          resolve()
+        })
+      })
+    })
+  })
+  const [x, y] = await expression<[number, number]>(web, UNDER_HELD(css))
+  await web.m.tapOn({ point: `${Math.round(x)},${Math.round(y)}` })
+  return await expression<string>(web, 'window.__tapped')
 }
 
 /** Lets the views held go on their way. */
 export async function letGo(web: WebSession): Promise<void> {
-  await web.page.evaluate(LET_GO)
+  await expression(web, LET_GO)
 }

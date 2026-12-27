@@ -4,7 +4,7 @@ import { BlockedError } from '../../core/result'
 import type { E2eContext, HarnessContext, WebSession } from '../../core/spec'
 import { appLink, openInApp } from '../app/pointAtStack'
 import { screenBox } from '../app-shell/screenBox'
-import { tapUncovered } from './schedulerSteps'
+import { polled, tapUncovered } from './schedulerSteps'
 
 /**
  * The `auto-scheduler-division` world's leagues, one per start state, for the
@@ -210,7 +210,7 @@ export async function apiCall(
   path: string,
   body?: unknown
 ): Promise<{ status: number; body: unknown }> {
-  return await web.page.evaluate(
+  return await web.web.evaluate(
     async (verb: string, route: string, sent: string | null) => {
       // No `??` or `?.` in here: this runs in the page, which has no
       // helper for them.
@@ -263,12 +263,12 @@ export async function sqlRows(
 
 /** The page's whole text, as a person reads it. */
 export async function pageText(web: WebSession): Promise<string> {
-  return await web.page.evaluate(() => String(document.body.innerText))
+  return await web.web.evaluate(() => String(document.body.innerText))
 }
 
 /** The text outside a hidden scene: nothing of the pages behind this one. */
 export async function topText(web: WebSession): Promise<string> {
-  return await web.page.evaluate(() => {
+  return await web.web.evaluate(() => {
     const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
     const read: string[] = []
     while (texts.nextNode() !== null) {
@@ -289,7 +289,7 @@ export async function pageHolds(
   text: string,
   timeout = 15000
 ): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (wanted: string) => String(document.body.innerText).includes(wanted),
     { timeout },
     text
@@ -303,7 +303,7 @@ export async function labelled(
   present = true,
   timeout = 15000
 ): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (wanted: string, there: boolean) =>
       [...document.querySelectorAll('[aria-label]')].some(
         node =>
@@ -321,7 +321,7 @@ export async function labelText(
   web: WebSession,
   label: string
 ): Promise<string | null> {
-  return await web.page.evaluate((wanted: string) => {
+  return await web.web.evaluate((wanted: string) => {
     const node = [...document.querySelectorAll('[aria-label]')].find(
       item =>
         item.getAttribute('aria-label') === wanted &&
@@ -341,7 +341,7 @@ export async function cellSelected(
   value: string,
   timeout = 15000
 ): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (wanted: string, text: string) => {
       const input = document.activeElement as HTMLInputElement | null
       return (
@@ -366,7 +366,7 @@ export async function cellTyped(
   value: string,
   timeout = 15000
 ): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (wanted: string, text: string) => {
       const input = document.querySelector<HTMLInputElement>(
         `input[aria-label="Edit ${wanted}"]`
@@ -393,7 +393,7 @@ export async function markLast(
   selector: string,
   name?: string
 ): Promise<boolean> {
-  return await web.page.evaluate(
+  return await web.web.evaluate(
     (css: string, wanted: string | null, mark: string) => {
       for (const node of document.querySelectorAll(`[${mark}]`))
         node.removeAttribute(mark)
@@ -430,9 +430,15 @@ export async function tapLast(
   }
 ): Promise<void> {
   const until = Date.now() + timeout
-  while (!(await markLast(web, selector, name))) {
+  for (;;) {
+    const { value: marked, failed } = await polled(
+      async () => await markLast(web, selector, name)
+    )
+    if (marked === true) break
     if (Date.now() >= until)
-      throw new Error(`Nothing to tap: ${selector} named ${name ?? '(any)'}`)
+      throw new Error(
+        `Nothing to tap: ${selector} named ${name ?? '(any)'}${failed}`
+      )
     await sleep(250)
   }
   await tapUncovered(web.m, `[${TAP_MARK}="tap"]`, timeout)
@@ -462,7 +468,7 @@ export async function fieldValue(
   web: WebSession,
   label: string
 ): Promise<string | null> {
-  return await web.page.evaluate((wanted: string) => {
+  return await web.web.evaluate((wanted: string) => {
     const input = [
       ...document.querySelectorAll<HTMLInputElement>('input, textarea')
     ].find(
@@ -497,7 +503,7 @@ export async function fillLabel(
     await web.m.tapOn({ css, timeout })
   }
   await web.m.inputText({ text: value, css })
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (wanted: string, text: string) =>
       [...document.querySelectorAll<HTMLInputElement>('input, textarea')].some(
         node =>
@@ -514,12 +520,12 @@ export async function openedPreview(
   web: WebSession,
   timeout = 120000
 ): Promise<string> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     () => /\/scheduler\/previews\/[^/]+$/.test(location.pathname),
     { timeout }
   )
   return decodeURIComponent(
-    await web.page.evaluate(() =>
+    await web.web.evaluate(() =>
       location.pathname.slice(location.pathname.lastIndexOf('/') + 1)
     )
   )
