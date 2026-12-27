@@ -1,7 +1,10 @@
 import React, { useLayoutEffect, useMemo, useRef } from 'react'
 
 import { HeaderSlotProvider } from '../components/headerSlot'
-import { SceneDrawnProvider, SceneShownProvider } from '../components/sceneShown'
+import {
+  SceneDrawnProvider,
+  SceneShownProvider
+} from '../components/sceneShown'
 import { SceneTopProvider } from '../components/sceneTop'
 import {
   type ScreenScopeValue,
