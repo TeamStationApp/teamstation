@@ -53,6 +53,10 @@ export function seasonPaths(errorResponse: unknown): Record<string, unknown> {
     required: [...summary.required, 'league', 'canManage'],
     properties: {
       ...summary.properties,
+      slug: {
+        type: 'string',
+        description: 'The season\u2019s slug, such as spring2027-4f8m'
+      },
       league: {
         type: 'object',
         required: ['id', 'name', 'logoUrl'],
