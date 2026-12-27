@@ -141,6 +141,29 @@ describe('a view that cross-fades in place when what it shows changes', function
     })
   )
 
+  it('on iOS, stands a page that fills it at once, under the old one fading out', async function () {
+    const os = Platform.OS
+    Platform.OS = 'ios'
+    try {
+      // Glass made in a page that is transparent is never drawn.
+      await draw(view('loading', 'Loading…', true))
+      await draw(view('page', 'Page', true))
+      expect(layer('page').style.opacity).eq('1')
+      expect(layer('loading').getAttribute('aria-hidden')).eq('true')
+      expect(getComputedStyle(layer('loading')).zIndex).eq('1')
+      await settle()
+      await settle()
+      expect(layers()).deep.eq(['layer-page'])
+      expect(layer('page').style.opacity).eq('1')
+      // What does not fill it still fades in.
+      await draw(view('page', 'Words'))
+      await draw(view('other', 'Other words'))
+      expect(layer('other').style.opacity).eq('0')
+    } finally {
+      Platform.OS = os
+    }
+  })
+
   it('shows every fade part-way on a page whose frames are as slow as the fade is long', async function () {
     const shown = (id: string): number | undefined => {
       const node = document.querySelector<HTMLElement>(
@@ -316,6 +339,41 @@ describe('a view that cross-fades in place when what it shows changes', function
           expect(leaving.style.pointerEvents === 'none', platform).eq(
             platform === 'web'
           )
+          await settle()
+          await settle()
+        }
+      } finally {
+        Platform.OS = os
+      }
+    })
+  )
+
+  it(
+    'keeps a layer that leaves on top within itself, so a phone never moves a field beside it, and its keyboard stays',
+    steadily(async function () {
+      const os = Platform.OS
+      try {
+        for (const [platform, props] of [
+          ['ios', { fill: true }],
+          ['android', { fill: true }],
+          ['ios', { glass: true }]
+        ] as const) {
+          Platform.OS = platform
+          const list = (id: string): React.ReactElement => (
+            <StateCrossFade
+              key={platform + Object.keys(props)[0]}
+              id={id}
+              testID="layer-wrapper"
+              layerTestID={key => 'layer-' + key}
+              {...props}
+            >
+              <Text>{id}</Text>
+            </StateCrossFade>
+          )
+          await draw(list('players'))
+          await draw(list('none'))
+          expect(layer('players').style.zIndex, platform).eq('1')
+          expect(layer('wrapper').style.zIndex, platform).eq('0')
           await settle()
           await settle()
         }

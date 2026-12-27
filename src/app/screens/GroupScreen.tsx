@@ -151,6 +151,7 @@ export function GroupScreen(props: GroupScreenProps): React.ReactElement {
 function GroupContent({
   client,
   groupRef,
+  signedIn,
   onOpen,
   onOpenTeam,
   onOpenPlayer,
@@ -176,7 +177,7 @@ function GroupContent({
   onWhen
 }: Omit<
   GroupScreenProps,
-  'signedIn' | 'onSignIn' | 'onAddExistingPlayer' | 'onCreatePlayer'
+  'onSignIn' | 'onAddExistingPlayer' | 'onCreatePlayer'
 >): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -282,6 +283,7 @@ function GroupContent({
           season: group.season ?? null
         }}
         publicDetail={detail}
+        signedIn={signedIn}
         onOpenSeason={onOpenSeason}
         onOpenLeague={leagueId => {
           onOpen({ kind: 'league', id: leagueId })
@@ -378,6 +380,7 @@ function GroupContent({
     <LeaguePage
       client={client}
       detail={detail}
+      signedIn={signedIn}
       onOpen={onOpen}
       onCreate={onCreate}
       onSettings={onSettings}
