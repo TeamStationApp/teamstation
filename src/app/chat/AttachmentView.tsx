@@ -15,7 +15,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 
-import type { AttachmentRef } from '../../common/chatContent'
+import type { AttachmentRef, PosterRef } from '../../common/chatContent'
 import { ButtonIcon } from '../components/ButtonIcon'
 import type { IconName } from '../components/Icon'
 import { Reveal } from '../components/Reveal'
@@ -50,7 +50,7 @@ export interface ChatFileOps {
 
 export interface AttachmentViewProps {
   attachment: AttachmentRef
-  engine: Pick<ChatScreenEngine, 'openAttachment'>
+  engine: Pick<ChatScreenEngine, 'openAttachment' | 'openPoster'>
   files: ChatFileOps
   /** The side of a photo's or a video's tile. */
   side: number
@@ -68,15 +68,32 @@ export interface LoadedChatPicture {
   valid: () => boolean
 }
 
+type Engine = AttachmentViewProps['engine']
+
+/** How the engine opens a file, or a video's poster. */
+type Open<Ref> = (
+  engine: Engine,
+  ref: Ref,
+  signal: AbortSignal
+) => Promise<Uint8Array>
+const openFile: Open<AttachmentRef> = async (engine, ref) =>
+  await engine.openAttachment(ref)
+const openPoster: Open<PosterRef> = async (engine, ref, signal) => {
+  if (engine.openPoster == null) throw new Error('No posters')
+  return await engine.openPoster(ref, signal)
+}
+
 /** Opened bytes as a URL, released when the view goes. */
-function useOpened(
-  attachment: AttachmentRef,
-  engine: AttachmentViewProps['engine'],
+function useOpened<Ref extends { contentType: string }>(
+  attachment: Ref | undefined,
+  open: Open<Ref>,
+  fileName: string,
+  engine: Engine,
   files: ChatFileOps,
-  wanted: boolean
+  wanted = true
 ): { uri: string | undefined; failed: boolean; retry: () => void } {
   const [opened, setOpened] = useState<{
-    attachment: AttachmentRef
+    attachment: Ref
     engine: AttachmentViewProps['engine']
     files: ChatFileOps
     uri: string
@@ -100,20 +117,16 @@ function useOpened(
     setRound(value => value + 1)
   }, [shown])
   useEffect(() => {
-    if (!wanted) return
+    if (!wanted || attachment == null) return
     let live = true
+    const left = new AbortController()
     loading.current = true
     let made: string | undefined
     setFailed(false)
-    engine
-      .openAttachment(attachment)
+    open(engine, attachment, left.signal)
       .then(
         async bytes =>
-          await files.bytesUri(
-            bytes,
-            attachment.contentType,
-            attachment.fileName
-          )
+          await files.bytesUri(bytes, attachment.contentType, fileName)
       )
       .then(next => {
         made = next
@@ -135,16 +148,18 @@ function useOpened(
       })
     return () => {
       live = false
+      left.abort()
       if (made != null) files.releaseUri(made).catch(() => undefined)
     }
-  }, [attachment, engine, files, wanted, round])
+  }, [attachment, open, fileName, engine, files, wanted, round])
   const retry = useCallback(() => {
     setFailed(false)
     setRound(value => value + 1)
   }, [])
   return {
     uri:
-      opened?.attachment === attachment &&
+      opened != null &&
+      opened.attachment === attachment &&
       opened.engine === engine &&
       opened.files === files
         ? opened.uri
@@ -182,7 +197,8 @@ function FadesOver(props: {
 
 /**
  * One attachment in a bubble. A picture is a square tile that shows its
- * decrypted self once it is there. A video's plays in its square when tapped.
+ * decrypted self once it is there. A video's shows its poster, and plays in its
+ * square when tapped.
  * Any other file saves (or, on a phone, goes to the share sheet) when tapped.
  */
 export function AttachmentView(props: AttachmentViewProps): React.ReactElement {
@@ -209,6 +225,7 @@ export function AttachmentView(props: AttachmentViewProps): React.ReactElement {
         side={side}
         sent={sent}
         messageGesture={messageGesture}
+        onPicture={onPicture}
       />
     )
   }
@@ -223,11 +240,16 @@ export function AttachmentView(props: AttachmentViewProps): React.ReactElement {
   )
 }
 
-function PictureAttachment(
-  props: Omit<AttachmentViewProps, 'messageGesture'>
-): React.ReactElement {
-  const { attachment, engine, files, side, onPicture } = props
-  const { uri, failed, retry } = useOpened(attachment, engine, files, true)
+/**
+ * Tells of the picture a tile draws, for a copy of it to draw the same.
+ * Answers what the tile calls as it is drawn.
+ */
+function useSnapshot(
+  attachment: AttachmentRef,
+  uri: string | undefined,
+  failed: boolean,
+  onPicture: AttachmentViewProps['onPicture']
+): (drawn: boolean) => void {
   const displayed = useRef({ attachment, uri, loaded: false })
   if (
     displayed.current.attachment !== attachment ||
@@ -248,6 +270,23 @@ function PictureAttachment(
       onPicture?.(undefined)
     }
   }, [attachment, uri, failed, onPicture, image])
+  return drawn => {
+    image.loaded = drawn
+  }
+}
+
+function PictureAttachment(
+  props: Omit<AttachmentViewProps, 'messageGesture'>
+): React.ReactElement {
+  const { attachment, engine, files, side, onPicture } = props
+  const { uri, failed, retry } = useOpened(
+    attachment,
+    openFile,
+    attachment.fileName,
+    engine,
+    files
+  )
+  const onDrawn = useSnapshot(attachment, uri, failed, onPicture)
   return (
     <ChatMediaTile
       side={side}
@@ -258,21 +297,33 @@ function PictureAttachment(
       uri={uri}
       failed={failed && uri == null}
       onRetry={retry}
-      onPicture={drawn => {
-        image.loaded = drawn
-      }}
+      onPicture={onDrawn}
     />
   )
 }
 
-function VideoAttachment(
-  props: Omit<AttachmentViewProps, 'onPicture'>
-): React.ReactElement {
+function VideoAttachment(props: AttachmentViewProps): React.ReactElement {
   const { attachment, engine, files, side } = props
   const theme = useTheme()
   const styles = getStyles(theme)
   const [wanted, setWanted] = useState(false)
-  const { uri, failed, retry } = useOpened(attachment, engine, files, wanted)
+  const { uri, failed, retry } = useOpened(
+    attachment,
+    openFile,
+    attachment.fileName,
+    engine,
+    files,
+    wanted
+  )
+  // Without one, or until it is there, the tile is grey under its mark.
+  const poster = useOpened(
+    attachment.poster,
+    openPoster,
+    'poster.jpg',
+    engine,
+    files
+  ).uri
+  const onDrawn = useSnapshot(attachment, poster, false, props.onPicture)
   // What a hold has hidden takes no tap: a key reaches it on Android.
   const may = useMayHandOver()
   const [covered, setCovered] = useState<string>()
@@ -284,6 +335,9 @@ function VideoAttachment(
       name={attachment.fileName}
       label={sprintf(lstrings.chat_open_attachment, attachment.fileName)}
       hint={lstrings.chat_video_hint}
+      uri={poster}
+      pictureID="chat-video-poster"
+      onPicture={onDrawn}
       busy={wanted && !failed && uri == null}
       failed={failed}
       onRetry={retry}
