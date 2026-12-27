@@ -100,6 +100,10 @@ describe("Tess's system prompt", function () {
     expect(text).includes('replaces the whole game')
     expect(text).includes('scoringBase')
     expect(text).includes('`bodyAttachment`')
+    // The first scoring write of a game whose team is TBD settles its team.
+    expect(text).includes('the opponent is TBD')
+    expect(text).includes('against a placeholder team named TBD')
+    expect(text).includes('the team cannot be chosen after that')
     expect(text).includes("You cannot send a file's bytes")
     expect(text).includes('never told it')
     expect(text).includes('/videos/{videoId}/download')
