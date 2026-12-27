@@ -2430,6 +2430,12 @@ describe('packed league publish', function () {
   })
 })
 
+/** A game the Auto-Scheduler made names both its sides. */
+interface ScheduledSides {
+  home_team_id: string
+  away_team_id: string
+}
+
 describe('publishing a run of several leagues', function () {
   this.timeout(300000)
   const stamp = `${process.pid}_${Date.now()}`
@@ -2484,6 +2490,7 @@ describe('publishing a run of several leagues', function () {
         'away_team_id'
       ])
       .where('schedule_preview_id', '=', previewId)
+      .$narrowType<ScheduledSides>()
       .execute()
 
   it('files each league’s games in its divisions, and a crossover in its home team’s with its away team’s beside it', async () => {
@@ -2866,6 +2873,7 @@ describe('publishing a run of several leagues', function () {
       .where('schedule_preview_id', 'is not', null)
       .where('status', '=', 'scheduled')
       .orderBy('id')
+      .$narrowType<ScheduledSides>()
       .execute()
     const game = games.find(
       ({ home_team_id: home, away_team_id: away }) =>
@@ -3221,6 +3229,7 @@ describe('publishing a run of several leagues', function () {
       .where('division_id', '=', ids.westsideCurrentMajors)
       .where('cross_division_id', '=', ids.eastsideCurrentMajors)
       .orderBy('id')
+      .$narrowType<ScheduledSides>()
       .executeTakeFirstOrThrow()
     await db
       .updateTable('games')
@@ -3256,6 +3265,7 @@ describe('publishing a run of several leagues', function () {
       .where('division_id', '=', ids.westsideCurrentMajors)
       .where('cross_division_id', '=', ids.eastsideCurrentMajors)
       .orderBy('id')
+      .$narrowType<ScheduledSides>()
       .executeTakeFirstOrThrow()
     await db
       .updateTable('games')
@@ -3344,6 +3354,7 @@ describe('publishing a run of several leagues', function () {
           crossDivisionId
         )
         .orderBy('id')
+        .$narrowType<ScheduledSides>()
         .executeTakeFirstOrThrow()
       await atomic(db, async trx => {
         await lockPlayerEdits(trx)

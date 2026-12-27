@@ -72,8 +72,11 @@ export async function teamRecords(
     where status = 'final' and home_score is not null and away_score is not null
       ${clause(true)} ${exhibitionClause}
   `
+  // An open side has no team whose record it could be.
   const teamClause =
-    teamIds == null ? sql`` : sql`where team_id in (${sql.join(teamIds)})`
+    teamIds == null
+      ? sql`where team_id is not null`
+      : sql`where team_id in (${sql.join(teamIds)})`
 
   const result = await sql<{
     teamId: string

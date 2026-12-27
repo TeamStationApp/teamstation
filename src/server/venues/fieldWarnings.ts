@@ -11,6 +11,7 @@ import {
 } from '../../common/fieldAvailability'
 import { calendarDateText } from '../../common/groupCreation'
 import { leagueAvailability } from '../../common/leagueFieldWindows'
+import { namedTeamIds, OPEN_SIDE_NAME } from '../../common/openSides'
 import {
   asFieldSize,
   asWeeklyHours,
@@ -675,10 +676,12 @@ export async function refreshFieldWarnings(
     // warnings, and the same teams play many of the games told.
     const recipients = await schedulingRecipientsEach(
       db,
-      telling.map(({ game }) => [
-        { kind: 'team', id: game.home_team_id },
-        { kind: 'team', id: game.away_team_id }
-      ])
+      telling.map(({ game }) =>
+        namedTeamIds(game.home_team_id, game.away_team_id).map(id => ({
+          kind: 'team' as const,
+          id
+        }))
+      )
     )
     const notices: Notice[] = []
     for (const [i, { game, warning }] of telling.entries())
@@ -686,7 +689,7 @@ export async function refreshFieldWarnings(
         type: 'fieldWarning',
         actorId: null,
         recipients: recipients[i],
-        title: `Field warning: ${names.get(game.away_team_id) ?? 'Away'} at ${names.get(game.home_team_id) ?? 'Home'}`,
+        title: `Field warning: ${sideName(names, game.away_team_id, 'Away')} at ${sideName(names, game.home_team_id, 'Home')}`,
         description: `${warning.message} ${eventLocalRange(
           game.start_at.toISOString(),
           game.end_at?.toISOString(),
@@ -712,7 +715,9 @@ async function toldTeams(
   const seen = new Set<string>()
   let teamIds = [
     ...new Set(
-      telling.flatMap(({ game }) => [game.home_team_id, game.away_team_id])
+      telling.flatMap(({ game }) =>
+        namedTeamIds(game.home_team_id, game.away_team_id)
+      )
     )
   ]
   while (teamIds.length > 0) {
@@ -756,4 +761,14 @@ async function toldTeams(
     ].filter(id => !seen.has(id))
   }
   return names
+}
+
+/** A side's team name for a notice: TBD for an open side. */
+function sideName(
+  names: ReadonlyMap<string, string>,
+  teamId: string | null,
+  fallback: string
+): string {
+  if (teamId == null) return OPEN_SIDE_NAME
+  return names.get(teamId) ?? fallback
 }

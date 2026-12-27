@@ -1,6 +1,7 @@
 import { type Kysely, type Selectable, sql } from 'kysely'
 
 import { eventName } from '../../common/eventInfo'
+import { namedTeamIds, sideName } from '../../common/openSides'
 import type { EventReminder } from '../../common/push'
 import { onePeople } from '../admin/people'
 import { anyOf } from '../db/anyOf'
@@ -33,8 +34,10 @@ interface DueEvent {
   id: string
   startAt: Date
   timezone: string
-  /** The teams taking part: a game's home side first. */
+  /** The named teams taking part: a game's home side first. */
   teamIds: string[]
+  /** A game's sides, home first, an open one null; a team event's team. */
+  sides: Array<string | null>
   /** A team event's name, as the app lists it; null for a game. */
   title: string | null
 }
@@ -64,7 +67,8 @@ function gameEvent(game: GameRow): DueEvent {
     id: game.id,
     startAt: game.start_at,
     timezone: game.timezone,
-    teamIds: [game.home_team_id, game.away_team_id],
+    teamIds: namedTeamIds(game.home_team_id, game.away_team_id),
+    sides: [game.home_team_id, game.away_team_id],
     title: null
   }
 }
@@ -76,6 +80,7 @@ function teamEvent(event: TeamEventRow): DueEvent {
     startAt: event.start_at,
     timezone: event.timezone,
     teamIds: [event.team_id],
+    sides: [event.team_id],
     title:
       eventName({
         eventKind: 'event',
@@ -172,7 +177,8 @@ export async function queueReminders(
 
 /**
  * The event a reminder request is for, while it is still scheduled to start
- * then and has not started by `now`; otherwise null, and nobody is owed it.
+ * then, has not started by `now` and names a team; otherwise null, and nobody
+ * is owed it. A game with both sides open has nobody to answer for it.
  */
 async function eventOf(
   db: Kysely<Database>,
@@ -211,7 +217,8 @@ async function eventOf(
   if (
     event?.row.status !== 'scheduled' ||
     event.row.start_at.getTime() !== Date.parse(request.startAt) ||
-    event.row.start_at.getTime() <= now.getTime()
+    event.row.start_at.getTime() <= now.getTime() ||
+    event.due.teamIds.length === 0
   )
     return null
   return event.due
@@ -558,7 +565,7 @@ async function remindersFor(
   due: Map<string, Due>,
   ids: readonly string[]
 ): Promise<Map<string, EventReminder>> {
-  const teams = new Map(
+  const names = Object.fromEntries(
     (
       await db
         .selectFrom('teams')
@@ -592,11 +599,14 @@ async function remindersFor(
     const { own, children, teamId } = due.get(id)!
     const title =
       event.kind === 'game'
-        ? `${teams.get(teamId)} vs ${teams.get(event.teamIds[event.teamIds[0] === teamId ? 1 : 0])}`
+        ? [teamId, event.sides[event.sides[0] === teamId ? 1 : 0]]
+            .map(side => sideName(names, side, 'Team'))
+            .join(' vs ')
         : event.title!
-    const names = children.map(child => calledBy.get(child)!)
-    if (own && names.length > 0) names.unshift('You')
-    const body = names.length === 0 ? starts : `${names.join(', ')} · ${starts}`
+    const people = children.map(child => calledBy.get(child)!)
+    if (own && people.length > 0) people.unshift('You')
+    const body =
+      people.length === 0 ? starts : `${people.join(', ')} · ${starts}`
     reminders.set(id, {
       t: 'event',
       u: id,
