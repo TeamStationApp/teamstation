@@ -165,6 +165,10 @@ export function gameApprovalPaths(
           'side, an administrator of its hosting division may change it too: ' +
           'canPropose is true for them, and withdrawTeamIds and ' +
           'administeredTeamIds list only the named teams they administer. ' +
+          'canSwap says whether the caller may swap home and away at once, ' +
+          'as a scorekeeper of either team may. It is false for everybody ' +
+          'while a side is open: that swap is proposed and approved like any ' +
+          'other change. ' +
           OPEN_SIDE_PROPOSAL,
         responses
       }
