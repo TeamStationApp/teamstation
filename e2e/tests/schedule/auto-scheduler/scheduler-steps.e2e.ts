@@ -4,6 +4,11 @@ import { expect } from 'chai'
 
 import type { ScheduleSettings } from '../../../../src/common/divisionScheduling'
 import type { VenueDetail, VenueSummary } from '../../../../src/common/venues'
+import {
+  MOTION_FRAMES_GAP,
+  pageFor,
+  REQUEST_HOLD_GAP
+} from '../../../core/masonGap'
 import { checkMotion } from '../../../core/motion'
 import { BlockedError } from '../../../core/result'
 import {
@@ -12,11 +17,13 @@ import {
   type WebSession
 } from '../../../core/spec'
 import type { HTTPRequest } from '../../../core/web'
+import { waitForCss } from '../../../core/webReads'
 import {
   filmed,
   motion,
   motionClean,
-  type Session
+  type Session,
+  sessionOf
 } from '../../../rigs/motionSession'
 import {
   api,
@@ -45,6 +52,7 @@ import {
   OPACITY,
   PHONE,
   PHOTO_INPUT,
+  readerOf,
   scrollTo,
   shown,
   solidPng,
@@ -127,7 +135,7 @@ async function named(
   web: WebSession,
   label: string
 ): Promise<Array<{ top: number; bottom: number; inHeader: boolean }>> {
-  return await web.page.evaluate(
+  return await web.web.evaluate(
     (wanted: string) =>
       [...document.querySelectorAll('[aria-label]')]
         .filter(
@@ -155,7 +163,7 @@ async function textBox(
   web: WebSession,
   text: string
 ): Promise<{ top: number; bottom: number; height: number } | null> {
-  return await web.page.evaluate((wanted: string) => {
+  return await web.web.evaluate((wanted: string) => {
     const node = [...document.querySelectorAll('div, span')].find(
       found =>
         found.childElementCount === 0 &&
@@ -173,7 +181,7 @@ async function rowBox(
   web: WebSession,
   label: string
 ): Promise<{ height: number; floor: number }> {
-  return await web.page.evaluate((wanted: string) => {
+  return await web.web.evaluate((wanted: string) => {
     const node = [...document.querySelectorAll('[aria-label]')].find(
       found => found.getAttribute('aria-label') === wanted
     )
@@ -187,7 +195,7 @@ async function rowBox(
 
 /** Whether the input with exactly this label takes typing. */
 async function editable(web: WebSession, label: string): Promise<boolean> {
-  return await web.page.evaluate((wanted: string) => {
+  return await web.web.evaluate((wanted: string) => {
     const input = [
       ...document.querySelectorAll<HTMLInputElement>('input, textarea')
     ].find(
@@ -207,13 +215,14 @@ async function givePhoto(
   file: string,
   rgb: [number, number, number]
 ): Promise<void> {
+  const page = readerOf(web)
   const photo = ctx.artifact(file)
   writeFileSync(photo, solidPng(1280, 720, rgb))
-  await gone(web.page, 'Photo saved.')
+  await gone(page, 'Photo saved.')
   await tapLabel(web, label)
   await web.m.uploadFile({ css: PHOTO_INPUT, path: photo, timeout: STEP_MS })
-  await shown(web.page, 'Photo saved.')
-  await gone(web.page, 'Photo saved.')
+  await shown(page, 'Photo saved.')
+  await gone(page, 'Photo saved.')
 }
 
 /** What a photo's tile draws in one frame: its pill, and photos that have loaded. */
@@ -254,13 +263,14 @@ async function slowPictures(
       request.continue().catch(() => undefined)
     }, wait)
   }
-  await web.page.setRequestInterception(true)
-  web.page.on('request', intercept)
+  const page = pageFor(web, REQUEST_HOLD_GAP)
+  await page.setRequestInterception(true)
+  page.on('request', intercept)
   try {
     await act()
   } finally {
-    web.page.off('request', intercept)
-    await web.page.setRequestInterception(false)
+    page.off('request', intercept)
+    await page.setRequestInterception(false)
   }
 }
 
@@ -280,7 +290,7 @@ async function divisionMotion(ctx: HarnessContext): Promise<void> {
       size: DESKTOP,
       emulation: reduced ? { reducedMotion: true } : {}
     })
-    const s: Session = { ctx, web, reduced, reports: [] }
+    const s = sessionOf(ctx, web, reduced)
     const field = `${names.park}/Field 1`
     // With no windows the whole page is in the window: a change moves it, and
     // nothing scrolls.
@@ -310,7 +320,7 @@ async function divisionMotion(ctx: HarnessContext): Promise<void> {
       await tapLabel(web, `${names.harbor}, ${HARBOR_ADDRESS}`)
       await pageHolds(web, 'Field added.')
       await labelled(web, diamond)
-      await gone(web.page, 'Field added.')
+      await gone(readerOf(web), 'Field added.')
       await motion(s, 'field removed', async () => {
         await tapLabel(web, `Remove ${diamond} from the list`)
         await labelled(web, diamond, false)
@@ -340,7 +350,7 @@ async function divisionMotion(ctx: HarnessContext): Promise<void> {
       try {
         await motion(s, 'save refused', async () => {
           await tapLabel(s.web, field)
-          await s.web.page.waitForSelector('[role="alert"]', {
+          await waitForCss(s.web, '[role="alert"]', {
             timeout: STEP_MS
           })
         })
@@ -349,7 +359,7 @@ async function divisionMotion(ctx: HarnessContext): Promise<void> {
       }
       await motion(s, 'save goes through', async () => {
         await tapLabel(s.web, field)
-        await s.web.page.waitForFunction(
+        await s.web.web.waitFor(
           () => document.querySelector('[role="alert"]') === null,
           { timeout: STEP_MS }
         )
@@ -427,7 +437,7 @@ export default defineHarness({
               'Step 9: Other constraints'
             ])
             // The Constraints column comes first after the divisions' names.
-            const first = await web.page.evaluate(() => {
+            const first = await web.web.evaluate(() => {
               const grid = document.querySelector(
                 '[data-testid="division-schedule-grid"]'
               )
@@ -470,7 +480,7 @@ export default defineHarness({
         {
           readBack: async () => {
             // No optional chain in page code: the transform breaks it there.
-            const grid = await web.page.evaluate(() => {
+            const grid = await web.web.evaluate(() => {
               const node = document.querySelector(
                 '[data-testid="division-schedule-grid"]'
               )
@@ -489,7 +499,7 @@ export default defineHarness({
         'set-opens-division',
         {
           readBack: async () => {
-            await web.page.waitForFunction(
+            await web.web.waitFor(
               (path: string) => location.pathname === path,
               { timeout: STEP_MS },
               paths.division(ids.division)
@@ -611,7 +621,7 @@ export default defineHarness({
       await openPractices(web)
       await pageHolds(web, 'Step 1: Select practice fields')
       await tapText(web, 'Add date window')
-      await chooseRange(web.m, web.page, '2027-03-01', '2027-03-31')
+      await chooseRange(web.m, readerOf(web), '2027-03-01', '2027-03-31')
       await web.m.back()
       await ctx.checkpoint(
         'practices-step-counts-window',
@@ -763,11 +773,11 @@ export default defineHarness({
           }
           let frames: TileFrame[] = []
           const report = await checkMotion(
-            web.page,
+            pageFor(web, MOTION_FRAMES_GAP),
             `venue-photo-${name}`,
             async () => {
               await slowPictures(web, async () => {
-                frames = await eachFrame(web.page, TILE_FRAME, act)
+                frames = await eachFrame(readerOf(web), TILE_FRAME, act)
               })
             },
             {
@@ -825,7 +835,7 @@ export default defineHarness({
               const page = await pageText(web)
               expect(page).not.includes('Change photo')
               expect(
-                await web.page.evaluate((wanted: string) => {
+                await web.web.evaluate((wanted: string) => {
                   const pill = [
                     ...document.querySelectorAll('[aria-label]')
                   ].find(node => node.getAttribute('aria-label') === wanted)
@@ -871,7 +881,7 @@ export default defineHarness({
             await labelled(other.web, `Add ${place} photo`, false)
             await labelled(other.web, `Change ${place} photo`, false)
             expect(
-              await other.web.page.evaluate(
+              await other.web.web.evaluate(
                 () =>
                   document.querySelector('[data-testid="edit-badge"]') === null
               )
@@ -887,6 +897,7 @@ export default defineHarness({
         ctx,
         'setup'
       )
+      const page = readerOf(web)
       const paths = stagePaths(ids)
       const world = await ctx.fixture(WORLD)
       must(world.ids.baysideVenue, 'Bayside Lot in the world')
@@ -901,7 +912,7 @@ export default defineHarness({
       await pageHolds(web, 'Choose field')
       await fillLabel(web, 'Search venues', names.harbor)
       await tapLabel(web, `${names.harbor}, ${HARBOR_ADDRESS}`)
-      await gone(web.page, 'Choose field')
+      await gone(page, 'Choose field')
       await pageHolds(web, 'Field added.')
       await labelled(web, harborField)
       await scrollTo(web.m, { text: 'Step 3: Select fields to use' }, 'start')
@@ -928,7 +939,7 @@ export default defineHarness({
       await tapText(web, 'Back')
       await labelled(web, 'Search venues')
       await tapText(web, 'Cancel')
-      await gone(web.page, 'Choose field')
+      await gone(page, 'Choose field')
       // Schedule Practices: Bayside Lot's Main field, in one tap, by its venue alone.
       await visit(`${paths.division(ids.division)}/practices`)
       await pageHolds(web, 'Step 1: Select practice fields')
@@ -936,7 +947,7 @@ export default defineHarness({
       await pageHolds(web, 'Choose field')
       await fillLabel(web, 'Search venues', bayside)
       await tapUncovered(web.m, `[aria-label^="${bayside}, "]`)
-      await gone(web.page, 'Choose field')
+      await gone(page, 'Choose field')
       await labelled(web, bayside)
       await ctx.checkpoint(
         'one-tap-practices',
@@ -981,7 +992,7 @@ export default defineHarness({
             await labelled(web, 'Use 46/60')
             await labelled(web, 'Use 50/70')
             expect(
-              await web.page.evaluate(
+              await web.web.evaluate(
                 () =>
                   document.querySelector('[aria-label^="Field 1, "]') === null
               )
@@ -1013,6 +1024,7 @@ export default defineHarness({
     // renamed once the venue is claimed.
     'main-field': async ctx => {
       const { web, ids, manifest, visit } = await openStageWeb(ctx, 'setup')
+      const page = readerOf(web)
       const paths = stagePaths(ids)
       const lakeside = `Lakeside Park ${manifest.nonce}`
       const address = '3 Demo Way, Demo City'
@@ -1107,7 +1119,7 @@ export default defineHarness({
       await pageHolds(web, 'Choose field')
       await fillLabel(web, 'Search venues', lakeside)
       await tapLabel(web, `${lakeside}, ${address}`)
-      await gone(web.page, 'Choose field')
+      await gone(page, 'Choose field')
       await labelled(web, lakeside)
       await toTop(web)
       await ctx.checkpoint(
@@ -1130,10 +1142,7 @@ export default defineHarness({
       )
       await visit(fieldPath)
       await labelled(web, 'Field name')
-      await gone(
-        web.page,
-        'This field can be renamed once the venue is claimed.'
-      )
+      await gone(page, 'This field can be renamed once the venue is claimed.')
       expect(await editable(web, 'Field name')).equals(true)
       await fillLabel(web, 'Field name', 'North diamond')
       await tapText(web, 'Save name')

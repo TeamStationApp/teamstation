@@ -1,5 +1,4 @@
 import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 
 import { expect } from 'chai'
 
@@ -29,6 +28,11 @@ import type {
 } from '../../../../src/common/venues'
 import type { WindowPeriod } from '../../../../src/common/windowPeriods'
 import {
+  MOTION_FRAMES_GAP,
+  pageFor,
+  REQUEST_HOLD_GAP
+} from '../../../core/masonGap'
+import {
   type Box,
   checkMotion,
   type MotionReport,
@@ -40,9 +44,9 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { type PageRecording, recordPage } from '../../../core/video'
 import type { HTTPRequest } from '../../../core/web'
 import { overlayScrollbars } from '../../../rigs/motionSession'
-import { recordPage } from '../../../rigs/schedule/autoScheduler'
 import {
   api,
   apiCall,
@@ -81,6 +85,8 @@ import {
   gone,
   leaveWeek,
   OPACITY,
+  polled,
+  readerOf,
   setDay,
   typeTime,
   weekSaved
@@ -128,7 +134,7 @@ async function topHolds(
   text: string,
   timeout = 15000
 ): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (wanted: string) => {
       // No `??` or `?.` in here: this runs in the page, which has no helper
       // for them.
@@ -149,7 +155,7 @@ async function topHolds(
  * over another keeps the one beneath mounted, with texts of its own.
  */
 async function toTop(web: WebSession, text: string): Promise<void> {
-  const found = await web.page.evaluate((wanted: string) => {
+  const found = await web.web.evaluate((wanted: string) => {
     let root: Element = document.body
     const scene = document.querySelector('[data-scene-role="top"]')
     if (scene !== null) root = scene
@@ -184,7 +190,7 @@ async function reads(
   on: boolean,
   timeout = 15000
 ): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (wanted: string, value: boolean) =>
       [...document.querySelectorAll<HTMLInputElement>('input[role="switch"]')]
         .filter(
@@ -651,7 +657,7 @@ type BuiltGame = SchedulePreview['options'][number]['games'][number]
  * as `toTop` brings a text, as `field-warnings.e2e.ts` frames it.
  */
 async function warningsToTop(web: WebSession): Promise<void> {
-  const found = await web.page.evaluate((css: string) => {
+  const found = await web.web.evaluate((css: string) => {
     let root: Element = document.body
     const scene = document.querySelector('[data-scene-role="top"]')
     if (scene !== null) root = scene
@@ -674,7 +680,7 @@ async function checkedRow(
   web: WebSession,
   label: string
 ): Promise<boolean | null> {
-  return await web.page.evaluate((wanted: string) => {
+  return await web.web.evaluate((wanted: string) => {
     const node = [...document.querySelectorAll('[aria-label]')].find(
       item =>
         item.getAttribute('aria-label') === wanted &&
@@ -688,7 +694,7 @@ async function checkedRow(
 
 /** Whether the top screen shows `text` whole, inside the window. */
 async function inView(web: WebSession, text: string): Promise<boolean> {
-  return await web.page.evaluate((wanted: string) => {
+  return await web.web.evaluate((wanted: string) => {
     let root: Element = document.body
     const scene = document.querySelector('[data-scene-role="top"]')
     if (scene !== null) root = scene
@@ -948,14 +954,17 @@ async function buildGames(
   // A league with upcoming games is asked what to do with them first.
   const until = Date.now() + 120000
   for (;;) {
-    const path = await web.page.evaluate(() => location.pathname)
-    if (/\/scheduler\/previews\/[^/]+$/.test(path)) break
-    if (await markLast(web, '[role="button"]', 'Work around them')) {
-      await tapText(web, 'Work around them')
-      break
-    }
+    const { value: next, failed } = await polled(async () => {
+      const path = await web.web.evaluate(() => location.pathname)
+      if (/\/scheduler\/previews\/[^/]+$/.test(path)) return 'preview'
+      return (await markLast(web, '[role="button"]', 'Work around them'))
+        ? 'asked'
+        : null
+    })
+    if (next === 'asked') await tapText(web, 'Work around them')
+    if (next != null) break
     if (Date.now() >= until)
-      throw new Error('The build opened no preview and asked nothing')
+      throw new Error(`The build opened no preview and asked nothing${failed}`)
     await new Promise(resolve => setTimeout(resolve, 250))
   }
   const id = await openedPreview(web)
@@ -1009,7 +1018,10 @@ function overlaps(game: BuiltGame, start: number): boolean {
  * one week's practice over A's game.
  */
 async function ownerPriority(ctx: HarnessContext): Promise<void> {
-  const world = await openPracticeWorld(ctx, { size: PHONE })
+  const world = await openPracticeWorld(ctx, {
+    size: PHONE,
+    observeNetwork: true
+  })
   const { web, ids, names, manifest, on, visit } = world
   const place = await ownedField(ctx, world)
   const { owner, venueId, fieldId, venueName, zone } = place
@@ -1104,9 +1116,9 @@ async function ownerPriority(ctx: HarnessContext): Promise<void> {
   const firstCopied = (stored.windows ?? [])[0]
   if (firstCopied == null) throw new Error('B’s copy has no window')
   const weekB = `League hours from ${longDay(firstCopied.from)}`
-  await typeTime(web.m, web.page, `${weekB}: Saturday ends`, '9pm')
+  await typeTime(web.m, readerOf(web), `${weekB}: Saturday ends`, '9pm')
   await leaveWeek(web.m)
-  await weekSaved(web.page)
+  await weekSaved(readerOf(web))
   const widened = await api<LeagueFieldWindows>(web, 'GET', hoursPath)
   expect(
     (widened.windows ?? []).map(period =>
@@ -1448,7 +1460,7 @@ async function openLantern(world: StageWeb, venueName: string): Promise<void> {
 
 /** Waits until the browser is at `path`. */
 async function atPath(web: WebSession, path: string): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (wanted: string) => location.pathname === wanted,
     { timeout: 15000 },
     path
@@ -1457,7 +1469,7 @@ async function atPath(web: WebSession, path: string): Promise<void> {
 
 /** The phone's calendar day, which the list reads each window's year against. */
 async function phoneToday(web: WebSession): Promise<string> {
-  return await web.page.evaluate(() => {
+  return await web.web.evaluate(() => {
     const now = new Date()
     return [now.getFullYear(), now.getMonth() + 1, now.getDate()]
       .map(part => String(part).padStart(2, '0'))
@@ -1467,7 +1479,7 @@ async function phoneToday(web: WebSession): Promise<string> {
 
 /** The text of the screen on top, as a person reads it. */
 async function topText(web: WebSession): Promise<string> {
-  return await web.page.evaluate(() => {
+  return await web.web.evaluate(() => {
     let root: Element = document.body
     const scene = document.querySelector('[data-scene-role="top"]')
     if (scene !== null) root = scene
@@ -1477,7 +1489,7 @@ async function topText(web: WebSession): Promise<string> {
 
 /** The headings of the screen on top. */
 async function topHeadings(web: WebSession): Promise<string[]> {
-  return await web.page.evaluate(() => {
+  return await web.web.evaluate(() => {
     let root: Element = document.body
     const scene = document.querySelector('[data-scene-role="top"]')
     if (scene !== null) root = scene
@@ -1501,7 +1513,7 @@ interface Part {
 
 /** Every button and switch of the screen on top, top down. */
 async function topParts(web: WebSession): Promise<Part[]> {
-  return await web.page.evaluate(() => {
+  return await web.web.evaluate(() => {
     let root: Element = document.body
     const scene = document.querySelector('[data-scene-role="top"]')
     if (scene !== null) root = scene
@@ -1535,7 +1547,7 @@ async function leagueRows(web: WebSession, leagues: string[]): Promise<Part[]> {
 
 /** The names of the open sheet's buttons, under its title `title`. */
 async function sheetChoices(web: WebSession, title: string): Promise<string[]> {
-  return await web.page.evaluate((wanted: string) => {
+  return await web.web.evaluate((wanted: string) => {
     const titles = [...document.querySelectorAll('*')].filter(
       node =>
         String(node.textContent) === wanted &&
@@ -1902,8 +1914,11 @@ async function leagueTimeWindows(ctx: HarnessContext): Promise<void> {
     await labelled(games.web, block)
   const wednesday = `${weekC}: Wednesday`
   await tapLabel(games.web, wednesday)
-  await element(games.web.page, `${labelCss(wednesday)}[aria-checked="false"]`)
-  await weekSaved(games.web.page)
+  await element(
+    readerOf(games.web),
+    `${labelCss(wednesday)}[aria-checked="false"]`
+  )
+  await weekSaved(readerOf(games.web))
   const saved = await api<LeagueFieldWindows>(
     games.web,
     'GET',
@@ -1968,7 +1983,7 @@ async function leagueTimeWindows(ctx: HarnessContext): Promise<void> {
     'both of the admin’s leagues, by name'
   ).deep.equals([fieldsLeague.names.league, two.names.league])
   await tapText(two.web, 'Cancel')
-  await two.web.page.waitForFunction(
+  await two.web.web.waitFor(
     (title: string) => !String(document.body.innerText).includes(title),
     { timeout: 15000 },
     sheetTitle
@@ -1977,7 +1992,7 @@ async function leagueTimeWindows(ctx: HarnessContext): Promise<void> {
   // The venue has no league times list: league times are per field.
   await tapText(two.web, 'Back')
   await labelled(two.web, `Open ${LANTERN}`)
-  await two.web.page.waitForFunction(
+  await two.web.web.waitFor(
     (label: string) => {
       const scene = document.querySelector('[data-scene-role="top"]')
       return (
@@ -2076,13 +2091,14 @@ async function answering(
     // A request the page gave up is nobody's to answer.
     taken.catch(() => undefined)
   }
-  await web.page.setRequestInterception(true)
-  web.page.on('request', intercept)
+  const page = pageFor(web, REQUEST_HOLD_GAP)
+  await page.setRequestInterception(true)
+  page.on('request', intercept)
   try {
     await act()
   } finally {
-    web.page.off('request', intercept)
-    await web.page.setRequestInterception(false)
+    page.off('request', intercept)
+    await page.setRequestInterception(false)
   }
 }
 
@@ -2136,7 +2152,7 @@ function rowsOf(setup: ScheduleSetup, field: string): string[] {
 
 /** Watches the page for a venue's loading state from now until it is asked. */
 async function watchLoading(web: WebSession): Promise<() => Promise<boolean>> {
-  await web.page.evaluate((label: string) => {
+  await web.web.evaluate((label: string) => {
     const seen = { loading: false }
     const look = (): void => {
       if (document.querySelector(`[aria-label="${label}"]`) !== null)
@@ -2152,31 +2168,32 @@ async function watchLoading(web: WebSession): Promise<() => Promise<boolean>> {
     Object.assign(window, { venueLoading: seen })
   }, LOADING)
   return async () =>
-    await web.page.evaluate(
+    await web.web.evaluate(
       () =>
         (window as unknown as { venueLoading: { loading: boolean } })
           .venueLoading.loading
     )
 }
 
-/** Records the page as `file` while `act` runs, and puts it together however that ends. */
+/**
+ * Records the page as `file` while `act` runs, and puts it together however
+ * that ends: a film lost fails the scenario, but never hides why `act` did.
+ */
 async function filmed(
   ctx: HarnessContext,
   web: WebSession,
   file: string,
   act: () => Promise<void>
 ): Promise<void> {
-  const recording = await recordPage(
-    web,
-    ctx.artifact(file),
-    join(ctx.runDir, 'scratch')
-  )
+  const recording = await recordPage(web, ctx.artifact(file))
   try {
     await act()
     await new Promise(resolve => setTimeout(resolve, 600))
-  } finally {
-    await recording.stop()
+  } catch (error) {
+    await recording.stopAfterFailure()
+    throw error
   }
+  await recording.stop()
 }
 
 /**
@@ -2186,7 +2203,10 @@ async function filmed(
  * registered.
  */
 async function unclaimedPlace(ctx: HarnessContext): Promise<void> {
-  const world = await openPracticeWorld(ctx, { size: PHONE })
+  const world = await openPracticeWorld(ctx, {
+    size: PHONE,
+    observeNetwork: true
+  })
   const { web, ids, names, visit, manifest } = world
   const place = await ownPlace(ctx, manifest.nonce)
   const log: string[] = []
@@ -2200,7 +2220,7 @@ async function unclaimedPlace(ctx: HarnessContext): Promise<void> {
   }
   await giveBack(ctx, place)
   await openPlace()
-  await at(web.page, new RegExp(`^/venues/place/${place.id}$`))
+  await at(readerOf(web), new RegExp(`^/venues/place/${place.id}$`))
   await reads(web, VENUE, false)
   await ctx.checkpoint(
     'unclaimed-place',
@@ -2220,7 +2240,7 @@ async function unclaimedPlace(ctx: HarnessContext): Promise<void> {
 
   // On: the place is a venue with its one field, claimed by nobody.
   await turn(web, VENUE, true)
-  const venuePath = await at(web.page, /^\/venues\/ven_[^/]+$/)
+  const venuePath = await at(readerOf(web), /^\/venues\/ven_[^/]+$/)
   await labelled(web, 'Open Main field')
   const [venue, ...others] = await registry(ctx, place)
   const field = must(venue?.fields[0], 'its Main field')
@@ -2247,17 +2267,17 @@ async function unclaimedPlace(ctx: HarnessContext): Promise<void> {
   await topHolds(web, 'League time windows')
   const loading = await watchLoading(web)
   await filmed(ctx, web, 'unclaimed-place-back.mp4', async () => {
-    await web.page.evaluate(() => {
+    await web.web.evaluate(() => {
       history.back()
     })
-    await at(web.page, /^\/venues\/ven_[^/]+$/)
+    await at(readerOf(web), /^\/venues\/ven_[^/]+$/)
     await topHolds(web, place.name)
     await reads(web, VENUE, true)
     await new Promise(resolve => setTimeout(resolve, 800))
-    await web.page.evaluate(() => {
+    await web.web.evaluate(() => {
       history.back()
     })
-    await at(web.page, /\/scheduler\/fields$/)
+    await at(readerOf(web), /\/scheduler\/fields$/)
     await topHolds(web, 'Field Manager')
   })
   expect(await loading(), 'a loading venue on the way back').equals(false)
@@ -2281,22 +2301,22 @@ async function unclaimedPlace(ctx: HarnessContext): Promise<void> {
     await labelled(web, remove, false)
   }
   await tapText(web, 'Add date window')
-  await chooseRange(web.m, web.page, from, until)
+  await chooseRange(web.m, readerOf(web), from, until)
   const week = `League hours from ${longDay(from)}`
   for (const day of DAY_NAMES) {
     const button = labelCss(`${week}: ${day}`)
-    await element(web.page, button)
-    const open = await web.page.evaluate((css: string) => {
+    await element(readerOf(web), button)
+    const open = await web.web.evaluate((css: string) => {
       const node = document.querySelector(css)
       return node !== null && node.getAttribute('aria-checked') === 'true'
     }, button)
     if (day !== 'Tuesday' && open) {
       await tapLabel(web, `${week}: ${day}`)
-      await element(web.page, `${button}[aria-checked="false"]`)
+      await element(readerOf(web), `${button}[aria-checked="false"]`)
     }
   }
-  await setDay(web.m, web.page, week, 'Tuesday', '16:00', '19:00')
-  await weekSaved(web.page)
+  await setDay(web.m, readerOf(web), week, 'Tuesday', '16:00', '19:00')
+  await weekSaved(readerOf(web))
   const saved = await api<LeagueFieldWindows>(web, 'GET', hoursPath)
   expect(saved.windows).deep.equals([
     { from, until, hours: [{ weekday: 2, start: '16:00', end: '19:00' }] }
@@ -2319,7 +2339,7 @@ async function unclaimedPlace(ctx: HarnessContext): Promise<void> {
   }
   // A venue's only Main field reads as the venue.
   await topHolds(web, place.name)
-  await web.page.evaluate((name: string) => {
+  await web.web.evaluate((name: string) => {
     const row = [...document.querySelectorAll('*')].find(
       node =>
         node.children.length === 0 && String(node.textContent).includes(name)
@@ -2414,7 +2434,7 @@ async function unclaimedPlace(ctx: HarnessContext): Promise<void> {
   await giveBack(ctx, place)
   await openPlace()
   await turn(web, VENUE, true)
-  const next = await at(web.page, /^\/venues\/ven_[^/]+$/)
+  const next = await at(readerOf(web), /^\/venues\/ven_[^/]+$/)
   const searched = web.page.waitForResponse(
     response => {
       const url = new URL(response.url())
@@ -2425,10 +2445,10 @@ async function unclaimedPlace(ctx: HarnessContext): Promise<void> {
     },
     { timeout: 15000 }
   )
-  await web.page.evaluate(() => {
+  await web.web.evaluate(() => {
     history.back()
   })
-  await at(web.page, /\/scheduler\/fields$/)
+  await at(readerOf(web), /\/scheduler\/fields$/)
   const { items } = (await (await searched).json()) as {
     items: VenueSummary[]
   }
@@ -2439,7 +2459,7 @@ async function unclaimedPlace(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint('unclaimed-place-listed', {}, web.m)
   await shot(ctx, web, 'unclaimed-place-listed')
   await tapLabel(web, `Open ${place.name}`)
-  expect(await at(web.page, /^\/venues\//)).equals(next)
+  expect(await at(readerOf(web), /^\/venues\//)).equals(next)
   await reads(web, VENUE, true)
 }
 
@@ -2597,27 +2617,26 @@ async function film(
   reels: Array<{ file: string; first: string; last: string }>,
   changes: (web: WebSession, step: Step) => Promise<void>
 ): Promise<void> {
-  let reel: Awaited<ReturnType<typeof recordPage>> | undefined
+  let reel: PageRecording | undefined
   try {
     await changes(web, async (name, act) => {
       const starts = reels.find(each => each.first === name)
       if (starts !== undefined)
-        reel = await recordPage(
-          web,
-          ctx.artifact(starts.file),
-          join(ctx.runDir, 'scratch')
-        )
+        reel = await recordPage(web, ctx.artifact(starts.file))
       if (films[name] === undefined) await act()
       else await filmed(ctx, web, films[name], act)
       await web.m.waitForAnimationToEnd()
       if (reels.some(each => each.last === name)) {
-        await reel?.stop()
+        const ended = reel
         reel = undefined
+        await ended?.stop()
       }
     })
-  } finally {
-    await reel?.stop()
+  } catch (error) {
+    await reel?.stopAfterFailure()
+    throw error
   }
+  await reel?.stop()
 }
 
 /** The size a page is checked at, and whether with Reduce Motion. */
@@ -2668,7 +2687,7 @@ async function checkEach(
           web,
           async () =>
             await checkMotion(
-              web.page,
+              pageFor(web, MOTION_FRAMES_GAP),
               `${name}-${where}${reduced ? '-reduced' : ''}`,
               act,
               {
@@ -2847,7 +2866,7 @@ async function refusedInView(
       await fillLabel(web, 'Field name', 'North diamond')
       await web.m.waitForAnimationToEnd()
       // At its end already, so the press does not scroll to its button.
-      await web.page.evaluate(() => {
+      await web.web.evaluate(() => {
         const dialog = document.querySelector('[role="dialog"]')
         for (const node of dialog === null ? [] : dialog.querySelectorAll('*'))
           if (getComputedStyle(node).overflowY === 'auto')
@@ -2876,10 +2895,10 @@ async function refusedInView(
             done()
           },
           async () => {
-            frames = await eachFrame(web.page, DIALOG_FRAME, async () => {
+            frames = await eachFrame(readerOf(web), DIALOG_FRAME, async () => {
               await tapText(web, 'Add field')
               await answered
-              await web.page.waitForFunction(
+              await web.web.waitFor(
                 (words: string) =>
                   [...document.querySelectorAll('[role="alert"]')].some(
                     node => node.textContent === words
@@ -2896,7 +2915,7 @@ async function refusedInView(
       }
       /** Where the words and the button stand in the dialog's window. */
       const placed = async (): Promise<Refused | null> =>
-        await web.page.evaluate(() => {
+        await web.web.evaluate(() => {
           const dialog = document.querySelector('[role="dialog"]')
           const words =
             dialog === null ? null : dialog.querySelector('[role="alert"]')
@@ -2964,7 +2983,10 @@ async function refusedInView(
  * choices.
  */
 async function unclaimedPlaceMotion(ctx: HarnessContext): Promise<void> {
-  const phone = await openPracticeWorld(ctx, { size: PHONE })
+  const phone = await openPracticeWorld(ctx, {
+    size: PHONE,
+    observeNetwork: true
+  })
   const { ids, names, manifest } = phone
   const other = stageWorld(manifest, 'games')
   const place = await ownPlace(ctx, manifest.nonce)
@@ -2993,7 +3015,7 @@ async function unclaimedPlaceMotion(ctx: HarnessContext): Promise<void> {
     expect(refused, `${method} ${pattern.source} refused`).greaterThan(0)
   }
   const alerted = async (web: WebSession): Promise<void> => {
-    await web.page.waitForFunction(
+    await web.web.waitFor(
       (words: string) =>
         [...document.querySelectorAll('[role="alert"]')].some(node =>
           String(node.textContent).includes(words)
@@ -3039,9 +3061,11 @@ async function unclaimedPlaceMotion(ctx: HarnessContext): Promise<void> {
         )
       }
     )
-    expect(new URL(web.page.url()).pathname).equals(`/venues/place/${place.id}`)
+    expect(new URL(await web.web.url()).pathname).equals(
+      `/venues/place/${place.id}`
+    )
     expect(await registry(ctx, place)).deep.equals([])
-    await gone(web.page, REFUSED)
+    await gone(readerOf(web), REFUSED)
 
     await refusing(web, 'GET', /^\/api\/v1\/venues\/[^/]+$/, async () => {
       await step(
@@ -3055,7 +3079,7 @@ async function unclaimedPlaceMotion(ctx: HarnessContext): Promise<void> {
     })
     // On still, and held, until the venue comes.
     expect(
-      await web.page.evaluate(
+      await web.web.evaluate(
         (css: string) => {
           const node = document.querySelector<HTMLInputElement>(css)
           return node === null ? null : [node.checked, node.disabled]
@@ -3069,7 +3093,7 @@ async function unclaimedPlaceMotion(ctx: HarnessContext): Promise<void> {
         await tapText(web, 'Retry')
         await labelled(web, 'Open Main field')
         await reads(web, VENUE, true)
-        await gone(web.page, REFUSED)
+        await gone(readerOf(web), REFUSED)
       },
       neverLoading
     )
@@ -3089,7 +3113,7 @@ async function unclaimedPlaceMotion(ctx: HarnessContext): Promise<void> {
       }
     )
     const claim = async (name: string): Promise<void> => {
-      const path = new URL(web.page.url()).pathname
+      const path = new URL(await web.web.url()).pathname
       await step(
         name,
         async () => {
@@ -3103,9 +3127,9 @@ async function unclaimedPlaceMotion(ctx: HarnessContext): Promise<void> {
           eased(samples, 'Claim', between)
         }
       )
-      const now = await at(web.page, /^\/venues\/ven_[^/]+$/)
+      const now = await at(readerOf(web), /^\/venues\/ven_[^/]+$/)
       if (path.startsWith('/venues/ven_')) expect(now).equals(path)
-      await gone(web.page, 'Claimed. The claim is approved')
+      await gone(readerOf(web), 'Claimed. The claim is approved')
     }
     await claim('unclaimed-place-claim')
 
@@ -3125,7 +3149,7 @@ async function unclaimedPlaceMotion(ctx: HarnessContext): Promise<void> {
       }
     )
     expect(
-      await web.page.evaluate(
+      await web.web.evaluate(
         (words: string) =>
           [...document.querySelectorAll('[role="alert"]')].filter(node =>
             String(node.textContent).includes(words)
@@ -3137,7 +3161,7 @@ async function unclaimedPlaceMotion(ctx: HarnessContext): Promise<void> {
     await labelled(web, 'Field name')
     expect((await registry(ctx, place))[0]?.fields).length(1)
     await tapText(web, 'Cancel')
-    await gone(web.page, REFUSED)
+    await gone(readerOf(web), REFUSED)
 
     await open()
     await claim('unclaimed-place-claim-unused')
@@ -3156,7 +3180,7 @@ async function unclaimedPlaceMotion(ctx: HarnessContext): Promise<void> {
         a.localeCompare(b)
       )
       const sheet = async (title: string, up: boolean): Promise<void> => {
-        await web.page.waitForFunction(
+        await web.web.waitFor(
           (words: string, there: boolean) =>
             [...document.querySelectorAll('[role="dialog"]')].some(node =>
               String(node.textContent).includes(words)
@@ -3302,7 +3326,10 @@ const RENAMED = 'North field'
  * administrator.
  */
 async function venueMotion(ctx: HarnessContext): Promise<void> {
-  const phone = await openPracticeWorld(ctx, { size: PHONE })
+  const phone = await openPracticeWorld(ctx, {
+    size: PHONE,
+    observeNetwork: true
+  })
   const { ids, manifest } = phone
   const place = await ownPlace(ctx, manifest.nonce)
   /**
@@ -3355,7 +3382,7 @@ async function venueMotion(ctx: HarnessContext): Promise<void> {
     words: string,
     up: boolean
   ): Promise<void> => {
-    await web.page.waitForFunction(
+    await web.web.waitFor(
       (wanted: string, there: boolean) =>
         [...document.querySelectorAll('[role="dialog"]')].some(node =>
           String(node.textContent).includes(wanted)
@@ -3453,7 +3480,7 @@ async function venueMotion(ctx: HarnessContext): Promise<void> {
       }
     )
     expect(await fields()).deep.equals([ADDED, 'Main field'])
-    await gone(web.page, `${ADDED} added.`)
+    await gone(readerOf(web), `${ADDED} added.`)
 
     // Renamed on its own screen: Back shows the old name until the load.
     await tapLabel(web, `Open ${ADDED}`)
@@ -3461,12 +3488,12 @@ async function venueMotion(ctx: HarnessContext): Promise<void> {
     await fillLabel(web, 'Field name', RENAMED)
     await tapText(web, 'Save name')
     await pageHolds(web, 'Name saved.')
-    await gone(web.page, 'Name saved.')
+    await gone(readerOf(web), 'Name saved.')
     await holding(web, 8000, async () => {
-      await web.page.evaluate(() => {
+      await web.web.evaluate(() => {
         history.back()
       })
-      await at(web.page, /^\/venues\/ven_[^/]+$/)
+      await at(readerOf(web), /^\/venues\/ven_[^/]+$/)
       await topHolds(web, place.name)
       await web.m.waitForAnimationToEnd()
       await toTop(web, place.name)
@@ -3516,7 +3543,7 @@ async function venueMotion(ctx: HarnessContext): Promise<void> {
     // the write let through after the press and the load after the dialog, so
     // neither the driver nor the dialog's slide takes the page's frames.
     if (setting !== undefined) {
-      await gone(web.page, `${ADDED} added.`)
+      await gone(readerOf(web), `${ADDED} added.`)
       await toTop(web, place.name)
       await tapLabel(web, 'Add field')
       await fillLabel(web, 'Field name', ADDED)
@@ -3537,7 +3564,7 @@ async function venueMotion(ctx: HarnessContext): Promise<void> {
         },
         async () => {
           drawn = await eachFrame<number>(
-            web.page,
+            readerOf(web),
             `() => {
           const node = document.querySelector('[aria-label="Delete Main field"]')
           return node === null ? null : ${OPACITY}(node)
@@ -3545,11 +3572,11 @@ async function venueMotion(ctx: HarnessContext): Promise<void> {
             async () => {
               await tapText(web, 'Add field')
               letGo()
-              await web.page.waitForFunction(
+              await web.web.waitFor(
                 () =>
                   document.querySelector('[aria-label="Delete Main field"]') !==
                   null,
-                { timeout: 15000, polling: 250 }
+                { timeout: 15000, pollMs: 250 }
               )
               await new Promise(resolve => setTimeout(resolve, 600))
             }
@@ -3605,7 +3632,7 @@ async function venueMotion(ctx: HarnessContext): Promise<void> {
         eased(samples, line(minutes + 15))
       }
     )
-    await gone(web.page, 'Size switch time saved.')
+    await gone(readerOf(web), 'Size switch time saved.')
 
     await step('venue-withdraw-asked', async () => {
       await tapLabel(web, `Withdraw ${phone.names.league}`)
