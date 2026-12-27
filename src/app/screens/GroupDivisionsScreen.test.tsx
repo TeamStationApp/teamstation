@@ -63,7 +63,7 @@ const group = (
   name: id,
   tint: TEAM_TINTS[0],
   divisionIds,
-  interleagueGames: 2,
+  interleagueGames: Object.fromEntries(divisionIds.map(id => [id, 2])),
   exhibition: false,
   ...changes
 })
@@ -383,7 +383,7 @@ describe('grouping divisions for scheduling', () => {
     expect(made).deep.include({
       name: 'Group 2',
       divisionIds: ['W1', 'E1'],
-      interleagueGames: 0,
+      interleagueGames: { W1: 0, E1: 0 },
       exhibition: false
     })
     expect(TEAM_TINTS).includes(made.tint)

@@ -281,7 +281,7 @@ describe('what a run takes in', () => {
         name: 'Majors',
         tint: TEAM_TINTS[0],
         divisionIds: ['div_a', 'div_b', 'div_c'],
-        interleagueGames: 2,
+        interleagueGames: { div_a: 2, div_b: 5, div_c: 3 },
         exhibition: false
       }
     ],
@@ -360,13 +360,26 @@ describe('what a run takes in', () => {
     const [majors] = run.groups
     const seen: CrossSchedule = {
       leagues: [c],
-      groups: [{ ...majors, divisionIds: ['div_a', 'div_c'] }],
+      groups: [
+        {
+          ...majors,
+          divisionIds: ['div_a', 'div_c'],
+          interleagueGames: { div_a: 7, div_c: 3 }
+        }
+      ],
       countInBoth: true
     }
     const some = { leagueIds: ['lg_c'], seasonId: 'szn_a' }
     expect(await saving(run, seen, some)).deep.equals({
       leagues: [b, c],
-      groups: [{ ...majors, divisionIds: ['div_a', 'div_c', 'div_b'] }],
+      // The one they changed, and the one they were not shown.
+      groups: [
+        {
+          ...majors,
+          divisionIds: ['div_a', 'div_c', 'div_b'],
+          interleagueGames: { div_a: 7, div_c: 3, div_b: 5 }
+        }
+      ],
       countInBoth: true
     })
     // A league and a group they were shown go, and the other league stays.
@@ -381,8 +394,18 @@ describe('what a run takes in', () => {
 
   it('keeps the groups of the league’s other seasons', async () => {
     const [majors] = run.groups
-    const spring = { ...majors, id: 'grp_s', divisionIds: ['div_a', 'div_b'] }
-    const fall = { ...majors, id: 'grp_f', divisionIds: ['div_a2', 'div_c'] }
+    const spring = {
+      ...majors,
+      id: 'grp_s',
+      divisionIds: ['div_a', 'div_b'],
+      interleagueGames: { div_a: 2, div_b: 5 }
+    }
+    const fall = {
+      ...majors,
+      id: 'grp_f',
+      divisionIds: ['div_a2', 'div_c'],
+      interleagueGames: { div_a2: 4, div_c: 3 }
+    }
     const stored = { ...run, groups: [spring, fall] }
     const all = { leagueIds: ['lg_b', 'lg_c'], seasonId: 'szn_a2' }
     // Opened on the fall, which shows its own group alone.
@@ -395,7 +418,11 @@ describe('what a run takes in', () => {
       (await saving(stored, { ...changed, groups: [] }, all)).groups
     ).deep.equals([spring])
     // A division is in one group: the one it was just put in.
-    const taken = { ...fall, divisionIds: ['div_a2', 'div_c', 'div_b'] }
+    const taken = {
+      ...fall,
+      divisionIds: ['div_a2', 'div_c', 'div_b'],
+      interleagueGames: { div_a2: 4, div_c: 3, div_b: 1 }
+    }
     expect(
       (await saving(stored, { ...changed, groups: [taken] }, all)).groups
     ).deep.equals([taken])

@@ -45,11 +45,11 @@ export interface EngineGroup {
   name?: string
   divisionIds: string[]
   /**
-   * The crossovers each of its teams plays, out of its division's
-   * `regularGames`: each on the home team's division's fields, at its
-   * league's field times.
+   * The crossovers each team of a division plays, by the division's id, out
+   * of its `regularGames`: each on the home team's division's fields, at its
+   * league's field times. A division at 0 plays none.
    */
-  interleagueGames: number
+  interleagueGames: Record<string, number>
 }
 
 /** A chosen field, with its effective availability. */

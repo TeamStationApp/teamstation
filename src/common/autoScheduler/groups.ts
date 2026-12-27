@@ -22,9 +22,10 @@ export const MAX_RUN_COLUMNS = 400_000
 /** How a group's crossovers add up. */
 export interface GroupBalance {
   /**
-   * The team that plays one crossover fewer, when the group's teams times
-   * their crossovers is odd: the last of the division with the most teams.
-   * The engine leaves that team short where the open times allow it.
+   * The team that plays one crossover fewer, when the crossovers its teams
+   * ask for add up to an odd number: the last of the division with the most
+   * teams, of those that ask for crossovers. The engine leaves that team short
+   * where the open times allow it.
    */
   odd: { divisionId: string; teamId: string } | null
   /** The divisions that need more crossovers than the others can supply. */
@@ -38,26 +39,28 @@ export function groupBalance(
 ): GroupBalance {
   const members = group.divisionIds.map(divisionId => ({
     divisionId,
-    teamIds: teams[divisionId] ?? []
+    teamIds: teams[divisionId] ?? [],
+    wanted:
+      (teams[divisionId] ?? []).length * group.interleagueGames[divisionId]
   }))
-  const count = members.reduce((sum, { teamIds }) => sum + teamIds.length, 0)
-  const wanted = count * group.interleagueGames
+  const wanted = members.reduce((sum, member) => sum + member.wanted, 0)
   let odd: GroupBalance['odd'] = null
   if (wanted % 2 !== 0) {
-    const largest = members.reduce((most, each) =>
-      each.teamIds.length > most.teamIds.length ? each : most
-    )
+    const largest = members
+      .filter(member => member.wanted > 0)
+      .reduce((most, each) =>
+        each.teamIds.length > most.teamIds.length ? each : most
+      )
     odd = {
       divisionId: largest.divisionId,
       teamId: largest.teamIds[largest.teamIds.length - 1]
     }
   }
-  const short = members.flatMap(({ divisionId, teamIds }) => {
-    const own = teamIds.length * group.interleagueGames
-    return own > wanted - own
+  const short = members.flatMap(({ divisionId, wanted: own }) =>
+    own > wanted - own
       ? [{ divisionId, wanted: own, available: wanted - own }]
       : []
-  })
+  )
   return { odd, short }
 }
 
@@ -92,9 +95,9 @@ interface Candidates extends Member {
  * The most columns the engine's model of a run can have, counted as
  * `buildModel` (native/scheduler/Model.cpp) counts them: a column for each
  * pair of a division's teams in each of its candidate slots, and for each
- * home team and visitor of a group in each of the home division's on-grid
- * slots. What already holds the fields and teams is left out, so a run with
- * bookings builds a smaller model.
+ * home team and visitor of a group's divisions that ask for crossovers in
+ * each of the home division's on-grid slots. What already holds the fields and
+ * teams is left out, so a run with bookings builds a smaller model.
  */
 export function runColumns(input: EngineInput): number {
   return totalColumns(finishSteps(columnSpecsSteps(input)))
@@ -144,11 +147,13 @@ export function* columnSpecsSteps(
   }
   const groups: ColumnSpec[] = []
   for (const group of input.groups ?? []) {
-    if (group.interleagueGames === 0) continue
-    let columns = 0
-    const run = members.filter(({ division }) =>
-      group.divisionIds.includes(division.id)
+    // A division that asks for no crossover hosts none and visits no other.
+    const run = members.filter(
+      ({ division: { id } }) =>
+        group.divisionIds.includes(id) && group.interleagueGames[id] > 0
     )
+    if (run.length < 2) continue
+    let columns = 0
     for (const home of run) {
       yield
       for (const away of run)

@@ -94,12 +94,19 @@ export function balanceLines(
   )
   // A division that needs more than the others can play says it all.
   if (odd == null || lines.length > 0) return lines
+  const each = group.interleagueGames[odd.divisionId]
+  const alike = group.divisionIds.every(
+    id => group.interleagueGames[id] === each
+  )
   const count = Object.values(teams).reduce((sum, ids) => sum + ids.length, 0)
   const name = members
     .get(odd.divisionId)
     ?.teams.find(team => team.id === odd.teamId)?.name
+  const total = alike
+    ? `${count} teams × ${games(each)} is odd`
+    : 'its teams’ interleague games add up to an odd number'
   return [
-    `${group.name} can’t pair up: ${count} teams × ${games(group.interleagueGames)} is odd. ${name ?? 'One team'} plays ${group.interleagueGames - 1}.`
+    `${group.name} can’t pair up: ${total}. ${name ?? 'One team'} plays ${each - 1}.`
   ]
 }
 
@@ -107,12 +114,17 @@ interface Row extends SpreadsheetRow {
   tint: string
 }
 
-/** What a group plays at in a column; undefined until it is read. */
+/**
+ * What a group plays at in a column, its interleague games as its first
+ * division has them; undefined until it is read.
+ */
 const numberOf = (
   { group, settings }: ScheduledGroup,
   column: GroupNumber
 ): number | undefined =>
-  column === 'interleagueGames' ? group.interleagueGames : settings?.[column]
+  column === 'interleagueGames'
+    ? group.interleagueGames[group.divisionIds[0]]
+    : settings?.[column]
 
 /** What the cells ask of their table, the same for its whole life. */
 interface GroupSteps {
@@ -284,6 +296,10 @@ export function GroupScheduleTable({
       if (
         found != null &&
         (next !== numberOf(found, column) ||
+          (column === 'interleagueGames' &&
+            Object.values(found.group.interleagueGames).some(
+              each => each !== next
+            )) ||
           found.uneven?.some(item => item === column) === true)
       )
         onSave(groupId, column, next)

@@ -117,4 +117,7 @@ if(SCHEDULER_TESTS AND NOT CMAKE_CROSSCOMPILING)
   target_link_libraries(scheduler_tests PRIVATE scheduler_core)
   target_include_directories(scheduler_tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/test")
+  if(SCHEDULER_COVERAGE)
+    target_compile_definitions(scheduler_tests PRIVATE SCHEDULER_COVERAGE)
+  endif()
 endif()

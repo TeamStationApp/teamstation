@@ -1019,7 +1019,11 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
     [
       {
         ...majorsGroup(world, ['westside'], 2),
-        divisionIds: [divisionOf(world, 'westside', 'Majors'), minors]
+        divisionIds: [divisionOf(world, 'westside', 'Majors'), minors],
+        interleagueGames: {
+          [divisionOf(world, 'westside', 'Majors')]: 2,
+          [minors]: 2
+        }
       }
     ]
   )

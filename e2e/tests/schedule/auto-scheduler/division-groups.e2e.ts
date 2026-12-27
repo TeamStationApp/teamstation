@@ -221,7 +221,10 @@ async function groupAndUngroup(ctx: HarnessContext): Promise<void> {
         ([found]) => found?.divisionIds.length === 3
       )
       expect(group.divisionIds).deep.equals([west, east, north])
-      expect(group).deep.include({ interleagueGames: 0, exhibition: false })
+      expect(group).deep.include({
+        interleagueGames: { [west]: 0, [east]: 0, [north]: 0 },
+        exhibition: false
+      })
       // A second of Westside's: the name's box takes two rows, and every
       // league's other divisions go down one.
       const others = await placeOf(s, divisionOf(world, 'eastside', 'Minors'))

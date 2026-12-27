@@ -275,7 +275,7 @@ const GROUP_CAUSES: Record<GroupRule, string> = {
     'the games already scheduled leave no room for more in its total',
   noSharedTimes:
     'its open dates and the other divisions’ field times never overlap',
-  tooFewOpponents: 'the group’s other divisions have too few teams',
+  tooFewOpponents: 'the group’s other divisions ask for too few games',
   oddTotal: 'the group’s teams and games add up to an odd number',
   crossoverTime:
     'not enough open field time that suits both teams of each game',

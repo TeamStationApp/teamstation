@@ -219,11 +219,27 @@ export const crossSchedule = {
             description: 'A division is in one group at most.'
           },
           interleagueGames: {
-            type: 'integer',
-            minimum: INTERLEAGUE_GAMES.min,
-            maximum: INTERLEAGUE_GAMES.max,
             description:
-              'Each team’s games against the group’s other divisions.'
+              'How many of each team’s games are against the group’s other divisions, for each division. They are part of the division’s regularGames (# Games), the number of games its teams play in all, and can be no more than it.',
+            oneOf: [
+              {
+                type: 'object',
+                description:
+                  'A number for every division of divisionIds, by the division’s id. Every answer holds this form.',
+                additionalProperties: {
+                  type: 'integer',
+                  minimum: INTERLEAGUE_GAMES.min,
+                  maximum: INTERLEAGUE_GAMES.max
+                }
+              },
+              {
+                type: 'integer',
+                minimum: INTERLEAGUE_GAMES.min,
+                maximum: INTERLEAGUE_GAMES.max,
+                description:
+                  'Accepted when sending: one number for every division of the group.'
+              }
+            ]
           },
           exhibition: { type: 'boolean' }
         }

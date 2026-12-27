@@ -83,6 +83,7 @@ async function published(ctx: HarnessContext): Promise<{
       ])
     ]
   )
+  const minors = LEAGUES.map(key => divisionOf(world, key, 'Minors'))
   await saveRun(
     s,
     world,
@@ -94,7 +95,8 @@ async function published(ctx: HarnessContext): Promise<{
         id: 'grp_minors',
         name: 'Minors',
         tint: '#15803D',
-        divisionIds: LEAGUES.map(key => divisionOf(world, key, 'Minors')),
+        divisionIds: minors,
+        interleagueGames: Object.fromEntries(minors.map(id => [id, GROUPED])),
         exhibition: true
       }
     ]
