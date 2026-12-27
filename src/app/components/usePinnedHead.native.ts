@@ -226,6 +226,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
 
   /** When the last ease told by the content ends, and the timer for it. */
   const easingUntil = useRef(0)
+  /** What the boxes told to shrink since then take off the page, below 0. */
+  const shrinking = useRef(0)
   const easeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(
     () => () => {
@@ -819,21 +821,31 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   releaseRef.current = release
 
   /**
-   * A box in the content starts to ease its height by `change` over `ms`.
-   * A shrink gets its room now, so the page is not pulled up under the
-   * viewer as the content goes, and boxes that shrink in one commit each add
-   * theirs; once the last ease ends, the room is sized once for where
-   * everything came to rest.
+   * A box in the card or the content starts to ease its height by `change`
+   * over `ms`.
+   * A shrink gets the room the page will lack now, so the page is not pulled
+   * up under the viewer as the content goes; once the last ease ends, the room
+   * is sized once for where everything came to rest.
+   * Told while a tab waits to be anchored, it is only remembered: the anchor
+   * is not held back, and what is left of the ease after it goes as any other.
    */
   const easeContent = useCallback(
     (change: number, ms: number): void => {
-      if (pending.current != null || lastAnchor.current == null) return
+      const anchor = lastAnchor.current
       easingUntil.current = Math.max(easingUntil.current, Date.now() + ms)
-      const following = followingEnd()
-      if (change < 0 && !following) {
-        // Counted here as well: the next box may tell before a render does.
-        spaceNow.current -= change
-        setSpace(spaceNow.current)
+      const waiting = pending.current != null || anchor == null
+      const following = !waiting && followingEnd()
+      if (!waiting && change < 0 && !following) {
+        // With every other box told to shrink in the same ease.
+        shrinking.current += change
+        const bottom = anchor.contentBottom + shrinking.current
+        setSpace(
+          Math.max(
+            spaceNow.current,
+            spacerFor(anchor.reach, bottom, anchor.viewport),
+            spacerFor(y.value, bottom, anchor.viewport)
+          )
+        )
       }
       if (following) {
         // A release's re-sends would take the page back to the end it knew.
@@ -853,6 +865,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           return
         }
         easeTimer.current = undefined
+        shrinking.current = 0
         followEase.value = false
         tryAnchor()
         resizeRoom()
@@ -862,13 +875,13 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         easingUntil.current - Date.now() + EASE_SETTLE_MS
       )
     },
-    [clearTimers, followEase, jumpTo, resizeRoom, tryAnchor]
+    [clearTimers, followEase, jumpTo, resizeRoom, tryAnchor, y]
   )
 
   /**
    * During an ease the page's end is kept up to date, frame by frame, on the
-   * UI thread alone, and a page that follows its end is kept at it: no room
-   * is sized and nothing is told.
+   * UI thread alone, and a page that follows its end is kept at it, or one
+   * held on its row on that row: no room is sized and nothing is told.
    */
   const followGrowth = useCallback((): void => {
     const anchor = lastAnchor.current
@@ -883,9 +896,32 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     runOnUI((to: number, follow: boolean) => {
       'worklet'
       contentEnd.value = to
-      if (follow && !dragging.value) scrollTo(scrollRef, 0, to, false)
+      if (!follow) return
+      // A release's own jump, sent again while it settles, goes there too.
+      if (jumpTo.value >= 0) jumpTo.value = to
+      if (!dragging.value) scrollTo(scrollRef, 0, to, false)
     })(end, followingEnd())
-  }, [contentEnd, dragging, scrollRef])
+    if (rowFrom.current == null) return
+    // A row the page's end keeps lower than the pills moves with that end.
+    const { sectionY = 0, rowY = 0 } = measured.current
+    const row = rowAnchored(
+      rowFrom.current,
+      sectionY + rowY,
+      pin,
+      contentBottom,
+      viewport
+    )
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- as above
+    runOnUI((to: number, held: number) => {
+      'worklet'
+      if (!holdRow.value || Math.abs(to - y.value) < 1) return
+      y.value = to
+      collapse.value = held
+      // The anchor's own jump, sent again while it settles, goes there too.
+      if (jumpTo.value >= 0) jumpTo.value = to
+      scrollTo(scrollRef, 0, to, false)
+    })(row.y, row.collapse)
+  }, [collapse, contentEnd, dragging, holdRow, jumpTo, scrollRef, y])
 
   const scrollToEnd = useCallback((animated: boolean): void => {
     if (pending.current != null) {
@@ -958,7 +994,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           tryAnchor()
         }
       },
-      cardBand: { ref: cardRef, style: cardStyle },
+      cardBand: { ref: cardRef, style: cardStyle, ease: easeContent },
       pillBand: {
         style: pillStyle,
         glassKey,
@@ -970,6 +1006,9 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           const at = event.nativeEvent.layout.y
           measured.current.pinAt = at
           pinAt.value = at
+          // The card easing its height moves the pills on every frame: the
+          // page is sized once the ease is over, as for the content's own.
+          if (easingNow()) return
           tryAnchor()
           resizeRoom()
         }

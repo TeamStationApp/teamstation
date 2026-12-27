@@ -318,6 +318,52 @@ describe('native pinned schedule anchoring', () => {
       await settle()
       expect(offsets.at(-1)).equals(400)
       expect(room()).equals(0)
+      // The card eases taller. The row comes down with the pills over it, so
+      // the page is sent nowhere, and is anchored once, when that is over.
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 1000))
+      })
+      let before = offsets.length
+      const card = async (by: number): Promise<void> => {
+        await act(async () => {
+          head.pillBand.handleLayout!(layout(200 + by, 60))
+          head.content.handleLayout!(layout(260 + by, 700))
+          await new Promise(resolve => setTimeout(resolve, 20))
+        })
+      }
+      await act(async () => {
+        head.cardBand.ease!(30, 120)
+      })
+      for (const by of [10, 20, 30]) await card(by)
+      expect(offsets.length).equals(before)
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 300))
+      })
+      await settle()
+      expect(offsets.slice(before).every(y => y === 400)).equals(true)
+      // A row the page's end holds down moves with that end, frame by frame.
+      await act(async () => {
+        head.nextRow.handleLayout!(layout(650, 90))
+        await new Promise(resolve => setTimeout(resolve, 1000))
+      })
+      await settle()
+      const end = (by: number): number => 72 + 260 + by + 700 + 30 - 600
+      expect(offsets.at(-1)).equals(end(30))
+      await act(async () => {
+        head.cardBand.ease!(-30, 120)
+      })
+      before = offsets.length
+      for (const by of [20, 10, 0]) {
+        await card(by)
+        expect(offsets.at(-1)).equals(end(by))
+      }
+      expect(offsets.length - before).equals(3)
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 1300))
+      })
+      await settle()
+      expect(offsets.at(-1)).equals(end(0))
+      expect(room()).equals(0)
       // Once a finger has the page, the page is left where it is taken.
       await act(async () => {
         worklet({ eventName: 'onScrollBeginDrag' })
@@ -796,6 +842,42 @@ describe('native pinned schedule anchoring', () => {
     }
   })
 
+  it('sizes the room once as the card eases its height, the pills pinning where each frame puts them', async () => {
+    const page = await landAtTop({ followEnd: false, height: 100 })
+    const card = async (pin: number): Promise<void> => {
+      await act(async () => {
+        const at = (y: number, height: number): never =>
+          ({
+            nativeEvent: { layout: { x: 0, y, width: 390, height } }
+          }) as unknown as never
+        page.head().pillBand.handleLayout!(at(pin, 60))
+        page.head().content.handleLayout!(at(pin + 60, 100))
+      })
+      await page.wait(20)
+    }
+    try {
+      expect(page.room()).equals(338)
+      const renders = page.renders()
+      const sent = page.sent.length
+      await act(async () => {
+        page.head().cardBand.ease!(30, 220)
+      })
+      for (const pin of [208, 219, 230]) await card(pin)
+      expect(page.renders()).equals(renders)
+      expect(page.sent.length).equals(sent)
+      // Scrolled past where they now pin, the pills stay there.
+      await page.scroll(260)
+      expect(page.pills()).equals(30)
+      await page.scroll(0)
+      await page.wait(400)
+      // The card and the content are both 30 lower: the same room.
+      expect(page.room()).equals(338)
+      expect(page.renders()).equals(renders)
+    } finally {
+      await page.cleanup()
+    }
+  })
+
   it('keeps a page that follows its end at it through an ease, unless a finger is on it, and tells the screen once it is over', async () => {
     const page = await landAtTop({ followEnd: true })
     try {
@@ -831,18 +913,29 @@ describe('native pinned schedule anchoring', () => {
     }
   })
 
-  it('gives a shrink its room at once on a page that does not follow its end', async () => {
+  it('gives a shrink the room the page will lack at once on a page that does not follow its end', async () => {
     const page = await landAtTop({ followEnd: false })
     try {
+      await page.scroll(page.end())
       expect(page.room()).equals(0)
+      // Two boxes shut in one ease: room for both.
       await act(async () => {
-        page.head().content.ease!(-120, 300)
+        page.head().content.ease!(-80, 300)
+        page.head().cardBand.ease!(-40, 300)
       })
       expect(page.room()).equals(120)
       await page.resize(1380)
       expect(page.room()).equals(120)
+      // Back up the page, where it lacks none once the ease is over.
+      await page.scroll(0)
       await page.wait(450)
       expect(page.room()).equals(0)
+      // The next ease counts its own shrinks alone.
+      await page.scroll(page.end())
+      await act(async () => {
+        page.head().content.ease!(-30, 300)
+      })
+      expect(page.room()).equals(30)
     } finally {
       await page.cleanup()
     }
@@ -851,6 +944,7 @@ describe('native pinned schedule anchoring', () => {
   it('gives every shrink of one commit its room, not only the last', async () => {
     const page = await landAtTop({ followEnd: false })
     try {
+      await page.scroll(page.end())
       const renders = page.renders()
       await act(async () => {
         page.head().content.ease!(-120, 300)
@@ -860,6 +954,7 @@ describe('native pinned schedule anchoring', () => {
       expect(page.renders(), 'one render for both').equals(renders + 1)
       await page.resize(1300)
       expect(page.room()).equals(200)
+      await page.scroll(0)
       await page.wait(450)
       expect(page.room()).equals(0)
     } finally {
@@ -867,24 +962,62 @@ describe('native pinned schedule anchoring', () => {
     }
   })
 
-  it('ignores an ease told before the first anchor', async () => {
-    const page = await landAtTop({
-      followEnd: false,
-      first: head => {
-        head.content.ease!(-500, 5000)
-      }
-    })
+  it('draws nothing again for a shrink a long page has the room for', async () => {
+    const page = await landAtTop({ followEnd: false })
     try {
+      const renders = page.renders()
+      await act(async () => {
+        page.head().cardBand.ease!(-120, 300)
+      })
+      await page.resize(1380)
+      await page.wait(450)
       expect(page.room()).equals(0)
-      // Not held off by the ease: sized as the content lays out.
-      await page.resize(100)
-      expect(page.room()).equals(338)
+      expect(page.renders()).equals(renders)
     } finally {
       await page.cleanup()
     }
   })
 
-  it('ignores an ease told while a tab waits to be anchored', async () => {
+  it('anchors at once under an ease told before it, and follows what is left of the ease', async () => {
+    const page = await landAtTop({
+      followEnd: false,
+      height: 100,
+      first: head => {
+        head.cardBand.ease!(30, 1500)
+      }
+    })
+    const at = (y: number, height: number): never =>
+      ({
+        nativeEvent: { layout: { x: 0, y, width: 390, height } }
+      }) as unknown as never
+    try {
+      // Landed and given its room with the ease still running.
+      expect(page.room()).equals(338)
+      const renders = page.renders()
+      const sent = page.sent.length
+      for (const pin of [210, 220, 230]) {
+        // The pills' layout comes before the content's, as on a phone.
+        await act(async () => {
+          page.head().pillBand.handleLayout!(at(pin, 60))
+        })
+        await act(async () => {
+          page.head().content.handleLayout!(at(pin + 60, 100))
+        })
+      }
+      expect(page.renders()).equals(renders)
+      expect(page.sent.length).equals(sent)
+      await page.wait(800)
+      expect(page.room()).equals(338)
+      expect(page.renders()).equals(renders)
+      // The ease over, a page is sized as it lays out.
+      await page.resize(70)
+      expect(page.room()).equals(368 + 30)
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  it('keeps the room of a tab waiting to be anchored as an ease is told', async () => {
     const page = await landAtTop({ followEnd: false })
     try {
       await act(async () => {
