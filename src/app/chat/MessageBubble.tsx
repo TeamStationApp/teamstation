@@ -55,7 +55,10 @@ export interface MessageBubbleProps {
   message: MessageView
   conversation: ConversationListItem
   members: MemberView[]
-  engine: Pick<ChatScreenEngine, 'openAttachment' | 'openPreviewThumbnail'>
+  engine: Pick<
+    ChatScreenEngine,
+    'openAttachment' | 'openPoster' | 'openPreviewThumbnail'
+  >
   files: ChatFileOps
   maxWidth: number
   /** The room for its photos and videos: the row's, whatever the bubble's is. */
