@@ -11,6 +11,7 @@ import {
   type WebSession
 } from '../../../core/spec'
 import { exists, waitForCss } from '../../../core/webReads'
+import { overlayScrollbars } from '../../../rigs/motionSession'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   apiAs,
@@ -477,13 +478,17 @@ async function leagueToGame(ctx: HarnessContext): Promise<void> {
   await web.m.waitForAnimationToEnd()
   await markNames(web, s.world.nonce)
   try {
-    await ctx.checkpoint('division-screen', {
-      expect: [
-        { text: holding(names.regular) },
-        { text: 'Division settings' },
-        { text: 'Standings' }
-      ],
-      golden: { mask: [...EMBLEMS, ...NAMES] }
+    // Browsers differ in whether a scrollbar takes width, and one that does
+    // moves the whole page.
+    await overlayScrollbars(web, async () => {
+      await ctx.checkpoint('division-screen', {
+        expect: [
+          { text: holding(names.regular) },
+          { text: 'Division settings' },
+          { text: 'Standings' }
+        ],
+        golden: { mask: [...EMBLEMS, ...NAMES] }
+      })
     })
     await web.m.takeScreenshot(ctx.artifact('division-screen-after.png'))
   } finally {

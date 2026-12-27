@@ -92,7 +92,8 @@ export async function motion(
  * classic scrollbar would narrow every row by its width. Taken away again
  * after, so a later screenshot or golden sees the page as it is; one taken
  * inside `act` is pictured without scrollbars, as the Add People sheet's
- * `account-results` is on purpose. Scroll anchoring is off through it too, as
+ * `account-results` and the renamed division's `division-screen` are on
+ * purpose. Scroll anchoring is off through it too, as
  * a phone's scroll view has none: Chromium would scroll the page by what
  * grows above the window.
  */
