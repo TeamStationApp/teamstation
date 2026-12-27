@@ -913,18 +913,45 @@ describe('native pinned schedule anchoring', () => {
     }
   })
 
-  it('gives a shrink its room at once on a page that does not follow its end', async () => {
+  it('gives a shrink the room the page will lack at once on a page that does not follow its end', async () => {
     const page = await landAtTop({ followEnd: false })
     try {
+      await page.scroll(page.end())
       expect(page.room()).equals(0)
+      // Two boxes shut in one ease: room for both.
       await act(async () => {
-        page.head().content.ease!(-120, 300)
+        page.head().content.ease!(-80, 300)
+        page.head().cardBand.ease!(-40, 300)
       })
       expect(page.room()).equals(120)
       await page.resize(1380)
       expect(page.room()).equals(120)
+      // Back up the page, where it lacks none once the ease is over.
+      await page.scroll(0)
       await page.wait(450)
       expect(page.room()).equals(0)
+      // The next ease counts its own shrinks alone.
+      await page.scroll(page.end())
+      await act(async () => {
+        page.head().content.ease!(-30, 300)
+      })
+      expect(page.room()).equals(30)
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  it('draws nothing again for a shrink a long page has the room for', async () => {
+    const page = await landAtTop({ followEnd: false })
+    try {
+      const renders = page.renders()
+      await act(async () => {
+        page.head().cardBand.ease!(-120, 300)
+      })
+      await page.resize(1380)
+      await page.wait(450)
+      expect(page.room()).equals(0)
+      expect(page.renders()).equals(renders)
     } finally {
       await page.cleanup()
     }

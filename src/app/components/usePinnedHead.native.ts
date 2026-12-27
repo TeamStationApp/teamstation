@@ -226,6 +226,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
 
   /** When the last ease told by the content ends, and the timer for it. */
   const easingUntil = useRef(0)
+  /** What the boxes told to shrink since then take off the page, below 0. */
+  const shrinking = useRef(0)
   const easeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(
     () => () => {
@@ -821,16 +823,28 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   /**
    * A box in the card or the content starts to ease its height by `change`
    * over `ms`.
-   * A shrink gets its room now, so the page is not pulled up under the
-   * viewer as the content goes; once the last ease ends, the room is sized
-   * once for where everything came to rest.
+   * A shrink gets the room the page will lack now, so the page is not pulled
+   * up under the viewer as the content goes; once the last ease ends, the room
+   * is sized once for where everything came to rest.
    */
   const easeContent = useCallback(
     (change: number, ms: number): void => {
-      if (pending.current != null || lastAnchor.current == null) return
+      const anchor = lastAnchor.current
+      if (pending.current != null || anchor == null) return
       easingUntil.current = Math.max(easingUntil.current, Date.now() + ms)
       const following = followingEnd()
-      if (change < 0 && !following) setSpace(spaceNow.current - change)
+      if (change < 0 && !following) {
+        // With every other box told to shrink in the same ease.
+        shrinking.current += change
+        const bottom = anchor.contentBottom + shrinking.current
+        setSpace(
+          Math.max(
+            spaceNow.current,
+            spacerFor(anchor.reach, bottom, anchor.viewport),
+            spacerFor(y.value, bottom, anchor.viewport)
+          )
+        )
+      }
       if (following) {
         // A release's re-sends would take the page back to the end it knew.
         clearTimers()
@@ -849,6 +863,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           return
         }
         easeTimer.current = undefined
+        shrinking.current = 0
         followEase.value = false
         tryAnchor()
         resizeRoom()
@@ -858,7 +873,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         easingUntil.current - Date.now() + EASE_SETTLE_MS
       )
     },
-    [clearTimers, followEase, jumpTo, resizeRoom, tryAnchor]
+    [clearTimers, followEase, jumpTo, resizeRoom, tryAnchor, y]
   )
 
   /**
@@ -881,7 +896,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       contentEnd.value = to
       if (follow && !dragging.value) scrollTo(scrollRef, 0, to, false)
     })(end, followingEnd())
-    if (!holdRow.value || rowFrom.current == null) return
+    if (rowFrom.current == null) return
     // A row the page's end keeps lower than the pills moves with that end.
     const { sectionY = 0, rowY = 0 } = measured.current
     const row = rowAnchored(
