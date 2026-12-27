@@ -11,7 +11,12 @@ import type {
   ChatPreferences
 } from '../../../common/api'
 import { REQUEST_DEADLINE_MS } from '../../../common/api'
-import type { AttachmentRef, ChatContent } from '../../../common/chatContent'
+import {
+  type AttachmentRef,
+  type ChatContent,
+  isVideoPoster,
+  type PosterRef
+} from '../../../common/chatContent'
 import { originalReportContent } from '../../../common/chatContent'
 import { fromUtf8 } from '../../../common/chatCrypto/bytes'
 import { safetyWords as safetyNumber } from '../../../common/chatCrypto/safetyNumber'
@@ -65,6 +70,7 @@ import {
   StaleChatSetupError
 } from './links'
 import { headOf, syncLog } from './log'
+import { ImageCache, SharedLoads, stands } from './posterCache'
 import { replyExcerpt } from './reply'
 import {
   downloadAttachment,
@@ -73,7 +79,8 @@ import {
   type OutgoingFile,
   type PostAttempt,
   postContent,
-  uploadAttachment
+  uploadAttachment,
+  uploadPoster
 } from './send'
 import {
   type ChatEngineListener,
@@ -316,8 +323,29 @@ const SOLE_HOLDER = {}
 /** Opened preview thumbnails kept, at most 96 KiB each. */
 const THUMBNAIL_CACHE = 32
 
+/** Videos' posters kept, as large each: more than two pages of history show. */
+const POSTER_CACHE = 128
+/** How many posters are loaded at once, and how many are sent up. */
+const POSTERS_AT_ONCE = 4
+const POSTER_UPLOADS_AT_ONCE = 3
+/** How long a message waits for its posters, once its files are up. */
+export const POSTER_GRACE_MS = 3000
+
+/** Whether an encoded picture is of the type and size it is said to be. */
+function drawnAs(
+  bytes: Uint8Array,
+  said: { contentType: string; width?: number; height?: number }
+): boolean {
+  const actual = rasterDimensions(bytes)
+  return (
+    actual?.mime === said.contentType &&
+    actual.width === said.width &&
+    actual.height === said.height
+  )
+}
+
 /** Every field the opened bytes were checked against. */
-const thumbnailKey = (ref: AttachmentRef): string =>
+const imageKey = (ref: AttachmentRef | PosterRef): string =>
   JSON.stringify([
     ref.id,
     ref.digest,
@@ -521,6 +549,8 @@ export class ChatEngine {
     this.timers.clear()
     clearTimeout(this.retry)
     this.retry = undefined
+    this.posterLoads.clear()
+    this.posters.clear()
     this.tellWaiting()
   }
 
@@ -1636,6 +1666,7 @@ export class ChatEngine {
         ? undefined
         : await this.target(conversationId, options.quoteId)
     const attachments = options.attachments ?? []
+    const posters = attachments.flatMap(({ poster }) => poster?.id ?? [])
     return await this.post(
       conversationId,
       'post',
@@ -1658,6 +1689,7 @@ export class ChatEngine {
         ...(attachments.length === 0
           ? {}
           : { attachmentIds: attachments.map(attachment => attachment.id) }),
+        ...(posters.length === 0 ? {} : { posterAttachmentIds: posters }),
         preview: options.preview,
         replaces: options.replaces
       }
@@ -1678,13 +1710,81 @@ export class ChatEngine {
   ): Promise<MessageView | undefined> {
     const ctx = this.ctx
     const attachments: AttachmentRef[] = []
-    for (const file of files) {
-      attachments.push(await uploadAttachment(ctx, conversationId, file))
+    const posters = this.sendPosters(conversationId, files)
+    try {
+      for (const [at, file] of files.entries()) {
+        posters.turnOf(at)
+        attachments.push(await uploadAttachment(ctx, conversationId, file))
+      }
+      for (const [at, poster] of await posters.ready())
+        attachments[at] = { ...attachments[at], poster }
+    } finally {
+      posters.close()
     }
     return await this.sendText(conversationId, body, {
       ...options,
       attachments
     })
+  }
+
+  /**
+   * Sends the posters of `files` up beside them. A message never waits long
+   * for one, nor fails with it: what is not there in time is left off, and the
+   * server deletes it as it does any upload no message names.
+   */
+  private sendPosters(
+    conversationId: string,
+    files: OutgoingFile[]
+  ): {
+    /** The turn of a file has come, and its poster's with it. */
+    turnOf: (at: number) => void
+    /** The posters that are up, once all are or their time is over. */
+    ready: () => Promise<Map<number, PosterRef>>
+    /** None starts any more. */
+    close: () => void
+  } {
+    const uploads = new SharedLoads<void>(POSTER_UPLOADS_AT_ONCE)
+    const sent = new Map<number, PosterRef>()
+    const pending: Array<Promise<void>> = []
+    let timer: ReturnType<typeof setTimeout> | undefined
+    return {
+      turnOf: at => {
+        const { poster, contentType } = files[at]
+        if (
+          poster == null ||
+          !contentType.startsWith('video/') ||
+          !isVideoPoster({ ...poster, size: poster.bytes.length }) ||
+          !drawnAs(poster.bytes, poster)
+        )
+          return
+        const upload = async (): Promise<void> => {
+          const ref = await uploadPoster(this.ctx, conversationId, poster)
+          sent.set(at, ref)
+          // The sender's own tile downloads nothing.
+          this.posters.put(
+            imageKey(ref),
+            poster.bytes,
+            this.memory.blockRevision
+          )
+        }
+        pending.push(uploads.join(String(at), upload).catch(() => undefined))
+      },
+      ready: async () => {
+        await Promise.race([
+          Promise.all(pending),
+          new Promise<void>(resolve => {
+            timer = setTimeout(() => {
+              resolve()
+            }, POSTER_GRACE_MS)
+          })
+        ])
+        return new Map(sent)
+      },
+      close: () => {
+        clearTimeout(timer)
+        uploads.clear()
+      }
+    }
   }
 
   /** Adds (or, with `remove`, takes back) a reaction. */
@@ -1982,25 +2082,9 @@ export class ChatEngine {
     this.memory.emit({ type: 'conversation', conversationId })
   }
 
-  /** Opened thumbnails, least recently shown first, for one block revision. */
-  private readonly thumbnails = new Map<string, Uint8Array>()
-  private thumbnailRevision = -1
-
-  private rememberThumbnail(
-    ref: AttachmentRef,
-    bytes: Uint8Array,
-    revision: number
-  ): void {
-    if (revision !== this.thumbnailRevision) {
-      this.thumbnails.clear()
-      this.thumbnailRevision = revision
-    }
-    const key = thumbnailKey(ref)
-    this.thumbnails.delete(key)
-    this.thumbnails.set(key, bytes)
-    if (this.thumbnails.size > THUMBNAIL_CACHE)
-      this.thumbnails.delete(this.thumbnails.keys().next().value!)
-  }
+  private readonly thumbnails = new ImageCache(THUMBNAIL_CACHE)
+  private readonly posters = new ImageCache(POSTER_CACHE)
+  private readonly posterLoads = new SharedLoads<Uint8Array>(POSTERS_AT_ONCE)
 
   async uploadPreviewThumbnail(
     conversationId: string,
@@ -2010,14 +2094,8 @@ export class ChatEngine {
     // The draft card shows the bytes just sealed without downloading them,
     // when they would pass the checks a download is opened with. They do not
     // depend on blocks, so they join the cache at the current revision.
-    const actual = rasterDimensions(file.bytes)
-    if (
-      isPreviewThumbnail(ref) &&
-      actual?.mime === ref.contentType &&
-      actual.width === ref.width &&
-      actual.height === ref.height
-    )
-      this.rememberThumbnail(ref, file.bytes, this.memory.blockRevision)
+    if (isPreviewThumbnail(ref) && drawnAs(file.bytes, ref))
+      this.thumbnails.put(imageKey(ref), file.bytes, this.memory.blockRevision)
     return ref
   }
 
@@ -2025,18 +2103,48 @@ export class ChatEngine {
     ref: AttachmentRef,
     signal?: AbortSignal
   ): Promise<Uint8Array> => {
-    const revision = this.memory.blockRevision
     if (!isPreviewThumbnail(ref))
       throw new ChatEngineError('attachment', 'Invalid preview image')
-    const cached =
-      revision === this.thumbnailRevision
-        ? this.thumbnails.get(thumbnailKey(ref))
-        : undefined
+    if (this.thumbnails.get(imageKey(ref), this.memory.blockRevision) == null)
+      await stands(signal)
+    return await this.openBoundedImage(ref, this.thumbnails, signal)
+  }
+
+  /**
+   * A video's poster. Tiles that ask for one at once share its load, few load
+   * together, and a load is dropped once every tile that asked has gone.
+   */
+  readonly openPoster = async (
+    ref: PosterRef,
+    signal?: AbortSignal
+  ): Promise<Uint8Array> => {
+    if (!isVideoPoster(ref))
+      throw new ChatEngineError('attachment', 'Invalid poster')
+    const key = imageKey(ref)
+    if (this.posters.get(key, this.memory.blockRevision) != null)
+      return await this.openBoundedImage(ref, this.posters, signal)
+    await stands(signal)
+    const revision = this.memory.blockRevision
+    return await this.posterLoads.join(
+      `${revision} ${key}`,
+      async wanted => await this.openBoundedImage(ref, this.posters, wanted),
+      signal
+    )
+  }
+
+  /** Opens a small picture that its reference, checked already, describes. */
+  private async openBoundedImage(
+    ref: AttachmentRef | PosterRef,
+    cache: ImageCache,
+    signal?: AbortSignal
+  ): Promise<Uint8Array> {
+    const revision = this.memory.blockRevision
+    const key = imageKey(ref)
+    const cached = cache.get(key, revision)
     if (cached != null && this.live) {
       await this.listKnown(signal)
       if (revision !== this.memory.blockRevision)
         throw new ChatEngineError('attachment', 'Invalid preview image')
-      this.rememberThumbnail(ref, cached, revision)
       return cached
     }
     const info = await this.ctx.client.chatAttachment(ref.id)
@@ -2053,17 +2161,14 @@ export class ChatEngine {
       throw new ChatEngineError('attachment', 'Preview cancelled')
     await this.listKnown(signal)
     const bytes = decryptAttachment(unb64(ref.key), blob, unb64(ref.digest))
-    const actual = rasterDimensions(bytes)
     if (
       !this.live ||
       revision !== this.memory.blockRevision ||
       bytes.length !== ref.size ||
-      actual?.mime !== ref.contentType ||
-      actual.width !== ref.width ||
-      actual.height !== ref.height
+      !drawnAs(bytes, ref)
     )
       throw new ChatEngineError('attachment', 'Invalid preview image')
-    this.rememberThumbnail(ref, bytes, revision)
+    cache.put(key, bytes, revision)
     return bytes
   }
 
