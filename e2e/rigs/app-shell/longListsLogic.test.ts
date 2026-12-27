@@ -3,6 +3,7 @@ import { describe, it } from 'mocha'
 
 import {
   acrossScreen,
+  belowHeader,
   byId,
   centre,
   columnsSide,
@@ -30,6 +31,7 @@ import {
   pillsTop,
   placeOf,
   readsCertification,
+  replaced,
   rowBelow,
   rowDistance,
   rowShift,
@@ -165,6 +167,44 @@ describe('longListsLogic', function () {
       'notification-row-a',
       'notification-row-b'
     ])
+  })
+
+  it('says how far a page scrolls to bring a pill just below the header', function () {
+    const header = { id: 'app-header', bounds: box(0, 0, 402, 107) }
+    const pill = (y: number, scale = 1): ViewNode => ({
+      text: 'History',
+      bounds: box(190, y, 85, 36 * scale)
+    })
+    const lower = { text: 'History', bounds: box(20, 700, 60, 20) }
+    expect(belowHeader([SCREEN, header, lower, pill(174)], 'History')).equals(
+      55
+    )
+    // There, it is clear of the header; past it, there is a way back.
+    expect(belowHeader([SCREEN, header, pill(119)], 'History')).equals(0)
+    expect(belowHeader([SCREEN, header, pill(82)], 'History')).equals(-37)
+    // An Android tree is in pixels, three to a point here.
+    expect(
+      belowHeader(
+        [
+          { id: 'root', bounds: box(0, 0, 1206, 2622) },
+          { id: 'app-header', bounds: box(0, 0, 1206, 240) },
+          pill(444, 3)
+        ],
+        'History'
+      )
+    ).equals(168)
+    expect(() => belowHeader([SCREEN, pill(174)], 'History')).throws(
+      /No header/
+    )
+    expect(() => belowHeader([SCREEN, header], 'History')).throws(/no History/)
+  })
+
+  it('knows a list replaced from one that stayed or is not read yet', function () {
+    expect(replaced(['a', 'b'], ['c', 'd'])).equals(true)
+    expect(replaced(['a', 'b'], ['a', 'b'])).equals(false)
+    // Scrolled on, it shows a new row beside one it had.
+    expect(replaced(['a', 'b'], ['b', 'c'])).equals(false)
+    expect(replaced(['a', 'b'], [])).equals(false)
   })
 
   it('reads a game’s place from any id that holds it', function () {

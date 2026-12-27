@@ -168,6 +168,31 @@ async function notifications(
     async () => (await pageText(web)).includes(words),
     60000
   )
+  // A list fades in, and a golden marks only what is drawn: a mark made in
+  // its first frames would miss the dates and names to mask.
+  await until(
+    `${words} drawn in full`,
+    async () => await drawnInFull(web, words),
+    10000
+  )
+}
+
+/** Whether a line with `words` is on the page with no fade left over it. */
+async function drawnInFull(
+  web: Awaited<ReturnType<typeof pushBrowser>>,
+  words: string
+): Promise<boolean> {
+  return await web.web.evaluate(
+    said =>
+      Array.from(document.querySelectorAll('body *')).some(node => {
+        if (node.children.length > 0) return false
+        if (!String(node.textContent).includes(said)) return false
+        for (let at: Element | null = node; at !== null; at = at.parentElement)
+          if (Number(getComputedStyle(at).opacity) < 1) return false
+        return true
+      }),
+    words
+  )
 }
 
 /** What a save this spec refuses says. */
