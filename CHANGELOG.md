@@ -23,6 +23,9 @@
 - fixed: Team, League and Division management in settings have a line between their rows
 - fixed: A badge in a list row, such as League admin in a division's People, sits on the middle of its row instead of at the top
 - changed: On a league's, season's, division's and team's card, the pills line up with the top of the settings gear and are evenly spaced, and a card with no gear has its pill at the top
+- changed: On a league's, season's, division's and team's card, the gear, the place, Follow and the name move to their places when something arrives, instead of jumping there
+- changed: On a season's page, the Players and Auto-Scheduler cards slide in and out when your role changes, instead of appearing and vanishing at once
+- changed: Under a team's or division's schedule, Add Game and the other actions slide in and out when your role changes and you can still see the schedule, instead of appearing and vanishing at once
 - changed: In a week of hours, a day's button eases between its on and off colours; in the phone app the day's column dims and brightens smoothly too, and a typed time eases the day's block to its new size
 - changed: A field's text colour eases as the field turns read-only and back, on every platform
 - changed: A text field's border eases as the field takes focus or shows an error, its error line grows in and closes, and on the web the time fields of a day turned off in a week of hours dim smoothly
