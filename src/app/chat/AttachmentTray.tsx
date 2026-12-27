@@ -351,11 +351,7 @@ function Place(props: {
   children: React.ReactNode
 }): React.ReactElement {
   if (Platform.OS !== 'web') return <>{props.children}</>
-  return (
-    <ChatSlide container={props.row} standing>
-      {props.children}
-    </ChatSlide>
-  )
+  return <ChatSlide container={props.row}>{props.children}</ChatSlide>
 }
 
 function TrayTile(props: {
@@ -388,7 +384,11 @@ function TrayTile(props: {
   return (
     <ChatMediaTile
       testID="chat-attachment-chip"
-      pictureID="chat-draft-photo"
+      pictureID={
+        file.contentType.startsWith('video/')
+          ? 'chat-video-poster'
+          : 'chat-draft-photo'
+      }
       side={side}
       kind={
         file.contentType.startsWith('image/')

@@ -31,6 +31,9 @@ export const MAX_CIPHERTEXT = 64 * 1024
 export const MAX_ATTACHMENTS = 10
 /** The largest attachment, in bytes before encryption. */
 export const MAX_ATTACHMENT_SIZE = 100 * 1024 * 1024
+/** The largest poster of a video, in bytes before encryption, and its longest side. */
+export const MAX_POSTER_BYTES = 96 * 1024
+export const MAX_POSTER_SIDE = 480
 /** The longest reaction, in UTF-16 units: room for any emoji sequence. */
 export const MAX_EMOJI = 64
 /** The longest file name or content type. */
@@ -49,6 +52,22 @@ export interface AttachmentRef {
   width?: number
   height?: number
   durationMs?: number
+  /** A frame of a video, an attachment of its own. */
+  poster?: PosterRef
+}
+
+/** A video's poster, as its reference carries it. */
+export interface PosterRef {
+  id: string
+  /** The poster's own key, base64url (32 bytes). */
+  key: string
+  /** SHA-256 of the encrypted blob, base64url. */
+  digest: string
+  /** Bytes before encryption. */
+  size: number
+  contentType: string
+  width: number
+  height: number
 }
 
 export interface ChatQuote {
@@ -126,17 +145,63 @@ const asAttachmentFields = asObject({
   fileName: asLabel,
   width: asOptional(asWhole(0, 100000)),
   height: asOptional(asWhole(0, 100000)),
-  durationMs: asOptional(asWhole(0, Number.MAX_SAFE_INTEGER))
+  durationMs: asOptional(asWhole(0, Number.MAX_SAFE_INTEGER)),
+  poster: asUnknown
 })
+
+const asPosterFields = asObject({
+  id: asLabel,
+  key: asKey32,
+  digest: asKey32,
+  size: asWhole(0, MAX_ATTACHMENT_SIZE),
+  contentType: asLabel,
+  width: asWhole(0, 100000),
+  height: asWhole(0, 100000)
+})
+
+/** Whether a video's poster is one that every device may load and draw. */
+export function isVideoPoster(
+  poster: Pick<PosterRef, 'size' | 'contentType' | 'width' | 'height'>
+): boolean {
+  const fits = (side: number): boolean => side >= 1 && side <= MAX_POSTER_SIDE
+  return (
+    poster.contentType === 'image/jpeg' &&
+    poster.size > 0 &&
+    poster.size <= MAX_POSTER_BYTES &&
+    fits(poster.width) &&
+    fits(poster.height)
+  )
+}
+
+/** A video's poster, or none: a damaged one never keeps its message shut. */
+function posterOf(raw: unknown): PosterRef | undefined {
+  if (raw == null) return undefined
+  try {
+    const poster = asPosterFields(raw)
+    return isVideoPoster(poster) ? poster : undefined
+  } catch {
+    return undefined
+  }
+}
 
 /** One attachment reference, with absent dimensions left out rather than undefined. */
 export const asAttachmentRef: Cleaner<AttachmentRef> = raw => {
-  const { width, height, durationMs, ...rest } = asAttachmentFields(raw)
+  const {
+    width,
+    height,
+    durationMs,
+    poster: given,
+    ...rest
+  } = asAttachmentFields(raw)
+  const poster = rest.contentType.startsWith('video/')
+    ? posterOf(given)
+    : undefined
   return {
     ...rest,
     ...(width == null ? {} : { width }),
     ...(height == null ? {} : { height }),
-    ...(durationMs == null ? {} : { durationMs })
+    ...(durationMs == null ? {} : { durationMs }),
+    ...(poster == null ? {} : { poster })
   }
 }
 
