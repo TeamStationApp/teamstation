@@ -1371,8 +1371,13 @@ export function RosterEditor({
                       </Reveal>
                     </View>
                   </SettledItem>
-                  <SettledItem style={{ marginTop: 4 }}>
-                    <Reveal shown={choosing} still={headerEases} gapBefore={4}>
+                  {/* Its gap is its own, so none is left with nobody to choose. */}
+                  <SettledItem testID="Roster next batter">
+                    <Reveal
+                      shown={choosing}
+                      still={headerEases}
+                      style={{ paddingTop: 4 }}
+                    >
                       <NextBatter
                         order={
                           draft.liveData.boxscore.teams[battingSide(draft)]

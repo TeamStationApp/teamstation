@@ -1174,6 +1174,17 @@ describe('scoring slide-up sheets', function () {
     }
     expect(rosters()).equals(before + 1)
   })
+  /** The next batter's place in the rosters sheet's header. */
+  const chooserPlace = (): HTMLElement =>
+    document.querySelector<HTMLElement>('[data-testid="Roster next batter"]')!
+  it('leaves no gap over the rosters with no next batter to choose', async function () {
+    await mount()
+    await menu('Set Team Rosters')
+    await click('Lineup')
+    const place = chooserPlace()
+    expect(place.childElementCount).equals(0)
+    expect(getComputedStyle(place).marginTop).oneOf(['', '0px'])
+  })
   it('repairs an occupied next batter explicitly through the roster sheet', async function () {
     await mount(session => {
       session.liveData.boxscore.teams.away.battingOrder = [1]
@@ -1189,6 +1200,14 @@ describe('scoring slide-up sheets', function () {
     expect(document.body.textContent).includes('Next batter is on base')
     await menu('Set Team Rosters')
     await click('Lineup')
+    // The chooser brings its own gap, which opens and closes with it.
+    const place = chooserPlace()
+    expect(getComputedStyle(place).marginTop).oneOf(['', '0px'])
+    expect(
+      [...place.querySelectorAll<HTMLElement>('*')].filter(
+        node => getComputedStyle(node).paddingTop === '4px'
+      ).length
+    ).at.least(1)
     await click('Add Player 2 to Lineup')
     await click('Next batter Player 2')
     await click('Save Rosters')
