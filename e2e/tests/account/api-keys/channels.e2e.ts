@@ -164,3 +164,4 @@ export default defineHarness({
     }
   }
 })
+export const forbidden = 'https://forbidden.teamstation.app/x'
