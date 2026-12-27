@@ -59,9 +59,12 @@ import {
   saveCapture,
   until
 } from '../../../rigs/chat2Maestro'
+import {
+  type FramingDragMeasure,
+  framingDragSize
+} from '../../../rigs/framingDrag'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { tapPoint } from '../../../rigs/tapPoint'
-import { type FramingDragMeasure, framingDragSize } from './framingDrag'
 
 /** A chat engine acting for one fixture person, with that person's own API session. */
 export interface ConversationPeer {
