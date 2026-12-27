@@ -337,11 +337,32 @@ export async function readAttachment(
   }
 }
 
-/** Deletes attachment objects from the Space, one key at a time. */
-export function spaceObjectStore(space: SpaceSettings): ChatObjectStore {
+/** How many objects are deleted at once. */
+const DELETES_AT_ONCE = 5
+
+/**
+ * Deletes attachment objects from the Space, a few at a time: a message's
+ * delete holds its conversation's lock meanwhile. One that fails stops the
+ * rest, and fails the call once those under way have ended.
+ */
+export function spaceObjectStore(
+  space: SpaceSettings,
+  remove: typeof deleteObject = deleteObject
+): ChatObjectStore {
   return {
     deleteObjects: async keys => {
-      for (const key of keys) await deleteObject({ space, key })
+      let next = 0
+      const failures: unknown[] = []
+      const worker = async (): Promise<void> => {
+        while (next < keys.length && failures.length === 0) {
+          const key = keys[next++]
+          await remove({ space, key }).catch((error: unknown) => {
+            failures.push(error)
+          })
+        }
+      }
+      await Promise.all(Array.from({ length: DELETES_AT_ONCE }, worker))
+      if (failures.length > 0) throw failures[0]
     }
   }
 }

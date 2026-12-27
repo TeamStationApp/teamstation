@@ -1135,7 +1135,8 @@ export type ChatAttachmentParts = ReturnType<typeof asChatAttachmentParts>
 
 /**
  * A message to post, sealed and signed by the device. `targetIds` only on
- * the two deletes, `attachmentIds` only on posts. Bytes are base64url.
+ * the two deletes, `attachmentIds` only on posts, and beside them the posters
+ * of its videos. Bytes are base64url.
  */
 export interface ChatMessageEnvelope {
   id: string
@@ -1144,6 +1145,7 @@ export interface ChatMessageEnvelope {
   senderIdentityId: string
   targetIds?: string[]
   attachmentIds?: string[]
+  posterAttachmentIds?: string[]
   previewAttachmentId?: string
   nonce: string
   ciphertext: string
