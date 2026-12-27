@@ -21,10 +21,20 @@ import {
 import { finishSteps } from './steps'
 import type { EngineDivision, EngineGroup, EngineInput } from './types'
 
+/** A group of these divisions at one number, or at one for each. */
 const group = (
   divisionIds: string[],
-  interleagueGames: number
-): EngineGroup => ({ id: 'grp_majors', divisionIds, interleagueGames })
+  games: number | number[]
+): EngineGroup => ({
+  id: 'grp_majors',
+  divisionIds,
+  interleagueGames: Object.fromEntries(
+    divisionIds.map((id, i) => [
+      id,
+      typeof games === 'number' ? games : games[i]
+    ])
+  )
+})
 
 describe('division groups: how the crossovers add up', function () {
   it('names the team that plays one fewer when the total is odd', function () {
@@ -58,6 +68,48 @@ describe('division groups: how the crossovers add up', function () {
     ])
   })
 
+  it('counts each division by its own number', function () {
+    const teams = {
+      west: leagueTeams('west', 9),
+      east: leagueTeams('east', 5)
+    }
+    // Nine teams of 5 ask for 45, and the other five have 25.
+    expect(groupBalance(group(['west', 'east'], 5), teams)).deep.equals({
+      odd: null,
+      short: [{ divisionId: 'west', wanted: 45, available: 25 }]
+    })
+    expect(
+      groupBalance(group(['west', 'east'], [3, 5]), teams).short
+    ).deep.equals([{ divisionId: 'west', wanted: 27, available: 25 }])
+    // Four teams of 5 and five of 4 come out even.
+    expect(
+      groupBalance(group(['west', 'east'], [5, 4]), {
+        west: leagueTeams('west', 4),
+        east: leagueTeams('east', 5)
+      })
+    ).deep.equals({ odd: null, short: [] })
+  })
+
+  it('never names the team of a division that asks for no crossover', function () {
+    const teams = {
+      a: leagueTeams('a', 9),
+      b: leagueTeams('b', 3),
+      c: leagueTeams('c', 3),
+      d: leagueTeams('d', 2)
+    }
+    // 0 + 3 + 6 + 4 is odd.
+    expect(
+      groupBalance(group(['a', 'b', 'c', 'd'], [0, 1, 2, 2]), teams)
+    ).deep.equals({ odd: { divisionId: 'b', teamId: 'tem_b_3' }, short: [] })
+    expect(groupBalance(group(['a', 'b'], [0, 1]), teams).short).deep.equals([
+      { divisionId: 'b', wanted: 3, available: 0 }
+    ])
+    expect(groupBalance(group(['a', 'b'], 0), teams)).deep.equals({
+      odd: null,
+      short: []
+    })
+  })
+
   it('finds nothing wrong with even divisions, and only shortage alone', function () {
     const even = groupBalance(group(['west', 'east'], 3), {
       west: leagueTeams('west', 4),
@@ -86,6 +138,16 @@ describe('division groups: the size of a run’s model', function () {
   it('counts the largest supported run under the limit, and a league more over it', function () {
     expect(runColumns(manyLeagues([10, 10, 10], 12, 4, 8))).equals(245_700)
     expect(runColumns(manyLeagues([10, 10, 10, 10], 12, 4, 8))).equals(447_600)
+  })
+
+  it('counts no crossover of a division that asks for none', function () {
+    const pairs = (games: number[]): number =>
+      runColumns(manyLeagues([10, 10, 10], 12, games)) - 40_500
+    expect(pairs([4, 2, 6])).equals(180_000)
+    // Two divisions of 10 teams, each visiting the other in 300 slots.
+    expect(pairs([4, 0, 6])).equals(2 * 10 * 10 * 300)
+    expect(pairs([4, 0, 0])).equals(0)
+    expect(pairs([0, 0, 0])).equals(0)
   })
 
   it('counts a visitor only on days its own division plays', function () {

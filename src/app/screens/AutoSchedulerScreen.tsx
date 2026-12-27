@@ -16,6 +16,7 @@ import {
 import {
   DOUBLEHEADERS,
   doubleheadersLabel,
+  evenInterleagueGames,
   type GameWeekPart,
   liveFieldIds,
   type ScheduleSettings,
@@ -1017,7 +1018,7 @@ export function AutoSchedulerScreen({
       league.divisions.map(division => ({
         ...division,
         name: inRunDivisions.get(division.id)!.name,
-        interleagueGames: groupOf(division.id)?.interleagueGames
+        interleagueGames: groupOf(division.id)?.interleagueGames[division.id]
       }))
     ),
     runFields(scheduled)
@@ -1324,7 +1325,10 @@ export function AutoSchedulerScreen({
           onSave={(groupId, column, value) => {
             if (column === 'interleagueGames')
               changeRunGroup(client, leagueId, groupId, {
-                interleagueGames: value
+                interleagueGames: evenInterleagueGames(
+                  groups.find(({ id }) => id === groupId)?.divisionIds ?? [],
+                  value
+                )
               })
             else saveGroup(groupId, { [column]: value })
           }}
@@ -1368,7 +1372,7 @@ export function AutoSchedulerScreen({
                       const group = groupOf(division.id)
                       return group == null
                         ? []
-                        : [[division.id, group.interleagueGames]]
+                        : [[division.id, group.interleagueGames[division.id]]]
                     })
                   )
                 )}
@@ -1930,7 +1934,7 @@ const GROUP_SETTINGS = ['fieldSize', 'gameMinutes', 'bufferMinutes'] as const
 
 /**
  * Why a run can't be built with these groups: a division that plays fewer
- * games in all than its group's games against the other divisions.
+ * games in all than its games against its group's other divisions.
  */
 export function overTotal(
   groups: RunState['groups'],
@@ -1940,9 +1944,9 @@ export function overTotal(
     for (const { id, name, settings } of divisions)
       if (
         group.divisionIds.includes(id) &&
-        group.interleagueGames > settings.regularGames
+        group.interleagueGames[id] > settings.regularGames
       )
-        return `${name}: # Interleague is ${group.interleagueGames}, more than its # Total of ${settings.regularGames}. Raise its # Total, or lower the games of ${group.name}.`
+        return `${name}: # Interleague is ${group.interleagueGames[id]}, more than its # Total of ${settings.regularGames}. Raise its # Total, or lower the games of ${group.name}.`
   return undefined
 }
 

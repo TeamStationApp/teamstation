@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include <map>
+#include <numeric>
 #include <set>
 
 #include "Calendar.h"
@@ -1470,6 +1471,180 @@ TEST_CASE("shortfalls: one team of an odd total, and a division with too few opp
     CHECK(fixtures::number(line->find("placed")) == 1);
     CHECK(fixtures::text(line->find("rule")) == "tooFewOpponents");
   }
+}
+
+namespace {
+
+// How many crossovers each team of a `groupOf` run plays, by division and in
+// its teams' order, every hard rule checked, and each team's home and away
+// games at most one apart and its own division's games all played.
+std::vector<std::vector<int>> crossoversIn(const Run& run, const json::Value& option) {
+  auto teams = checked(run, option);
+  const fixtures::Group& group = run.groups[0];
+  std::vector<std::vector<int>> out;
+  for (const fixtures::Division& division : run.divisions) {
+    const auto place = std::find(group.divisions.begin(), group.divisions.end(), division.id);
+    const int crossovers = group.each[static_cast<size_t>(place - group.divisions.begin())];
+    out.emplace_back();
+    for (const std::string& team : division.participants) {
+      INFO(team);
+      const Tally& tally = teams[team];
+      CHECK(std::abs(tally.home - tally.away) <= 1);
+      CHECK(tally.games - tally.crossovers() == division.regularGames - crossovers);
+      out.back().push_back(tally.crossovers());
+    }
+  }
+  return out;
+}
+
+std::vector<std::vector<int>> asked(const std::vector<int>& sizes, const std::vector<int>& each) {
+  std::vector<std::vector<int>> out;
+  for (size_t i = 0; i < sizes.size(); ++i)
+    out.emplace_back(static_cast<size_t>(sizes[i]), each[i]);
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE("each division its own number of crossovers: all placed when the group fits") {
+  struct Fits {
+    std::vector<int> sizes;
+    std::vector<int> each;
+    int own = 0;
+    std::vector<int> leagues{};
+  };
+  for (const Fits& fits : std::vector<Fits>{
+           {{4, 6}, {6, 4}, 2},
+           {{4, 4, 2}, {3, 2, 2}, 2},
+           {{4, 2, 3, 3}, {2, 5, 2, 4}},
+           // Two divisions of one league, which play each other too.
+           {{4, 4, 4}, {4, 3, 1}, 2, {0, 0, 1}},
+           // The first two must play 20 games over their 15 pairs.
+           {{3, 5, 10}, {10, 4, 1}},
+           // Two teams must meet twice, though in proportion once is enough.
+           {{2, 2, 2, 2}, {4, 4, 4, 8}},
+           {{3, 3, 3, 3}, {4, 4, 4, 10}}}) {
+    const Run run = fixtures::groupOf(fits.sizes, fits.each, fits.own, fits.leagues);
+    const json::Value built = fixtures::build(run);
+    const json::Value& option = firstOption(built);
+    CHECK(option.find("unmet")->array.empty());
+    CHECK(crossoversIn(run, option) == asked(fits.sizes, fits.each));
+    int games = 0;
+    for (size_t i = 0; i < fits.sizes.size(); ++i) games += fits.sizes[i] * fits.each[i];
+    const json::Value& group = built.find("groups")->array.front();
+    CHECK(fixtures::number(group.find("wanted")) == games / 2);
+    CHECK(fixtures::number(group.find("placed")) == games / 2);
+  }
+}
+
+TEST_CASE("a division that asks for more than the others have is short evenly, with no extra game of its own") {
+  // 45 against 25: every game of the smaller division is one of the larger's.
+  const Run run = fixtures::groupOf({9, 5}, {5, 5}, 4);
+  const json::Value built = fixtures::build(run);
+  const json::Value& option = firstOption(built);
+  const auto teams = crossoversIn(run, option);
+  CHECK(teams[1] == std::vector<int>(5, 5));
+  CHECK(std::accumulate(teams[0].begin(), teams[0].end(), 0) == 25);
+  for (const int games : teams[0]) CHECK((games == 2 || games == 3));
+  const auto lines = unmetOf(option, "interleague");
+  CHECK(lines.size() == 9);
+  CHECK(option.find("unmet")->array.size() == 9);
+  for (const json::Value* line : lines) {
+    CHECK(fixtures::text(line->find("divisionId")) == "sea_l0");
+    CHECK(fixtures::number(line->find("wanted")) == 5);
+    CHECK(fixtures::text(line->find("rule")) == "tooFewOpponents");
+  }
+
+  // 27 against 25: two teams one short.
+  const Run near = fixtures::groupOf({9, 5}, {3, 5}, 4);
+  const json::Value nearly = fixtures::build(near);
+  auto counts = crossoversIn(near, firstOption(nearly));
+  std::sort(counts[0].begin(), counts[0].end());
+  CHECK(counts[0] == std::vector<int>{2, 2, 3, 3, 3, 3, 3, 3, 3});
+  CHECK(counts[1] == std::vector<int>(5, 5));
+  const auto shorts = unmetOf(firstOption(nearly), "interleague");
+  CHECK(shorts.size() == 2);
+  for (const json::Value* line : shorts) {
+    CHECK(fixtures::number(line->find("wanted")) == 3);
+    CHECK(fixtures::number(line->find("placed")) == 2);
+    CHECK(fixtures::text(line->find("rule")) == "tooFewOpponents");
+  }
+}
+
+TEST_CASE("an odd total leaves the last team of the largest asking division one short") {
+  auto short_ = [](const Run& run) {
+    const json::Value built = fixtures::build(run);
+    const json::Value& option = firstOption(built);
+    crossoversIn(run, option);
+    const auto lines = unmetOf(option, "interleague");
+    REQUIRE(lines.size() == 1);
+    CHECK(fixtures::text(lines[0]->find("rule")) == "oddTotal");
+    CHECK(fixtures::number(lines[0]->find("placed")) ==
+          fixtures::number(lines[0]->find("wanted")) - 1);
+    return fixtures::text(lines[0]->find("teamId"));
+  };
+  // 9 + 8 + 6.
+  CHECK(short_(fixtures::groupOf({3, 4, 3}, {3, 2, 2})) == "tem_l1_4");
+  // 77: 35 + 21 + 21.
+  CHECK(short_(fixtures::groupOf({5, 3, 3}, {7, 7, 7})) == "tem_l0_5");
+  // The largest asks for none, and of the others alike the group's first.
+  Run run = fixtures::groupOf({5, 3, 3, 3}, {0, 3, 3, 3}, 4);
+  CHECK(short_(run) == "tem_l1_3");
+  run.groups[0].divisions = {"sea_l2", "sea_l1", "sea_l3", "sea_l0"};
+  run.groups[0].each = {3, 3, 3, 0};
+  CHECK(short_(run) == "tem_l2_3");
+}
+
+TEST_CASE("a division at 0 plays no crossover, and one that asks alone has too few opponents, whatever its dates") {
+  const Run run = fixtures::groupOf({4, 4, 4}, {2, 0, 2}, 4);
+  const json::Value built = fixtures::build(run);
+  CHECK(firstOption(built).find("unmet")->array.empty());
+  CHECK(crossoversIn(run, firstOption(built)) == asked({4, 4, 4}, {2, 0, 2}));
+
+  const Run none = fixtures::groupOf({4, 4}, {0, 0}, 4);
+  const json::Value own = fixtures::build(none);
+  CHECK(firstOption(own).find("unmet")->array.empty());
+  CHECK(crossoversIn(none, firstOption(own)) == asked({4, 4}, {0, 0}));
+  CHECK(fixtures::number(own.find("groups")->array.front().find("wanted")) == 0);
+
+  for (const int games : {4, 0}) {
+    const Run alone = fixtures::groupOf({4, 4}, {2, 0}, games);
+    const json::Value lone = fixtures::build(alone);
+    CHECK(lone.find("blocking")->isNull());
+    const json::Value& option = firstOption(lone);
+    CHECK(crossoversIn(alone, option) == asked({4, 4}, {0, 0}));
+    const auto lines = unmetOf(option, "interleague");
+    CHECK(lines.size() == 4);
+    for (const json::Value* line : lines) {
+      CHECK(fixtures::text(line->find("divisionId")) == "sea_l0");
+      CHECK(fixtures::text(line->find("rule")) == "tooFewOpponents");
+    }
+  }
+}
+
+TEST_CASE("a fixed crossover counts toward each side's own number and what the two may meet") {
+  Run run = fixtures::groupOf({4, 4}, {2, 2}, 4);
+  run.groups[0].each = {3, 2};
+  run.divisions[0].participants.resize(2);
+  run.divisions[1].participants.resize(3);
+  fixtures::Game game;
+  game.key = "one";
+  game.division = "sea_l0";
+  game.home = "tem_l0_1";
+  game.away = "tem_l1_1";
+  game.field = "fld_l0";
+  game.start = fixtures::at("2027-03-06T14:00:00Z");
+  run.fixed = {game};
+  const json::Value built = fixtures::build(run);
+  const json::Value& option = firstOption(built);
+  CHECK(unmetOf(option, "interleague").empty());
+  auto teams = checked(run, option);
+  // 2 × 3 and 3 × 2: each two teams once, these two already.
+  CHECK(teams["tem_l0_1"].crossovers() == 2);
+  CHECK(teams["tem_l0_2"].crossovers() == 3);
+  CHECK(teams["tem_l1_1"].crossovers() == 1);
+  CHECK(teams["tem_l1_2"].crossovers() == 2);
+  CHECK(teams["tem_l0_1"].opponents.count("tem_l1_1") == 0);
 }
 
 TEST_CASE("a team's second crossover in a week is the last thing any order weighs") {

@@ -437,11 +437,13 @@ class PlacedCause {
 };
 
 // Why a team of a group has fewer crossovers than asked. No solve proves it,
-// as one does a division's: what the counts and the open slots show.
+// as one does a division's: what the counts and the open slots show. Its
+// division asks for `own` in all, the group's others for `others`.
 const char* crossoverRule(const RunContext& context, int group, int team, bool odd,
-                          bool tooFew) {
+                          int64_t others, int64_t own) {
+  if (others == 0) return "tooFewOpponents";
   if (!crossoverOpen(context, group, team)) return "noSharedTimes";
-  if (tooFew) return "tooFewOpponents";
+  if (own > others) return "tooFewOpponents";
   return odd ? "oddTotal" : "crossoverTime";
 }
 
@@ -459,11 +461,14 @@ void writeGroupUnmet(Writer& out, const RunContext& context, bool provenOptimal,
     std::vector<int> room = crossoverNeeds(context, index);
     auto fixed = fixedHosting(context, index);
     int missing = 0;
-    std::unordered_map<int, int> sizes;
+    // The crossovers each division's teams ask for, and all of them.
+    std::unordered_map<int, int64_t> asks;
+    int64_t asked = 0;
     for (size_t t = 0; t < teams.size(); ++t) {
       room[t] += fixed[teams[t].team].games();
       missing += std::max(0, room[t] - hosting[teams[t].team].games());
-      sizes[teams[t].division]++;
+      asks[teams[t].division] += input.divisions[teams[t].division].interleague;
+      asked += input.divisions[teams[t].division].interleague;
     }
     auto line = [&](const GroupTeam& each, const char* kind) {
       out.beginObject();
@@ -479,17 +484,17 @@ void writeGroupUnmet(Writer& out, const RunContext& context, bool provenOptimal,
     for (size_t t = 0; t < teams.size(); ++t) {
       const GroupTeam& each = teams[t];
       const Hosting& held = hosting[each.team];
-      if (held.games() < group.interleague) {
+      const int wanted = input.divisions[each.division].interleague;
+      if (held.games() < wanted) {
         line(each, "interleague");
-        out.key("wanted").integer(group.interleague);
+        out.key("wanted").integer(wanted);
         out.key("placed").integer(held.games());
-        // More of its division's teams than all the others' to play them.
-        const int own = sizes[each.division];
+        const int64_t own = asks[each.division];
         if (held.games() >= room[t])
           because("totalReached", true);
         else
-          because(crossoverRule(context, index, each.team, missing == 1,
-                                own > static_cast<int>(teams.size()) - own),
+          because(crossoverRule(context, index, each.team, missing == 1, asked - own,
+                                own),
                   provenOptimal);
       }
       if (held.uneven() > 0) {
@@ -622,11 +627,12 @@ void writeGroups(Writer& out, const RunContext& context, const Placement& placem
     const auto hosting = hostingOf(context, placement, static_cast<int>(g));
     int64_t placed = 0;
     for (const auto& [team, held] : hosting) placed += held.home;
-    const auto teams =
-        static_cast<int64_t>(groupTeams(context, static_cast<int>(g)).size());
+    int64_t wanted = 0;
+    for (const GroupTeam& each : groupTeams(context, static_cast<int>(g)))
+      wanted += input.divisions[each.division].interleague;
     out.beginObject();
     out.key("groupId").string(input.groups[g].id);
-    out.key("wanted").integer(teams * input.groups[g].interleague / 2);
+    out.key("wanted").integer(wanted / 2);
     out.key("placed").integer(placed);
     out.endObject();
   }

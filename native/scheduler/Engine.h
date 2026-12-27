@@ -124,7 +124,8 @@ struct Division {
   int league = 0;
   // Its division group, an index into `Input::groups`; -1 for none.
   int group = -1;
-  // Its group's crossovers for each team, out of `regularGames`.
+  // Each of its teams' crossovers, out of `regularGames`: 0 for a division
+  // that plays none, whether it is in a group or not.
   int interleague = 0;
 };
 
@@ -133,8 +134,6 @@ struct Division {
 struct Group {
   std::string id;
   std::vector<int> divisions;  // indexes into the run's divisions
-  // The crossovers each team plays, out of its division's `regularGames`.
-  int interleague = 0;
 };
 
 struct Booking {
@@ -491,7 +490,7 @@ struct Targets {
 
 // A team's fixed games that count toward its division's target: those inside
 // the division but exhibitions, which hold their time and count toward none,
-// and its fixed crossovers beyond its group's `interleague`, each in the place
+// and its fixed crossovers beyond its `interleague`, each in the place
 // of a game inside the division, so that no team plays more than its total.
 struct TeamCounts {
   int regular = 0;
@@ -539,7 +538,10 @@ std::unordered_map<int, Hosting> fixedHosting(const RunContext& context, int gro
 // ones leave of `interleague`, and never more than all its fixed games leave of
 // its total.
 std::vector<int> crossoverNeeds(const RunContext& context, int group);
+// Whether any of the group's divisions asks for crossovers.
+bool asksAny(const Input& input, int group);
 // Whether a team of the group may play a crossover hosted by the division.
+// Both divisions ask for some.
 bool canVisit(const RunContext& context, const GroupTeam& away, int division);
 
 // -------------------------------------------------------------- counts

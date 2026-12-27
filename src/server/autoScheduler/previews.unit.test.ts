@@ -12,7 +12,7 @@ import {
   twoLeagues
 } from '../../common/autoScheduler/fixtures.test'
 import type { CrossGroup } from '../../common/divisionScheduling'
-import type { PreviewRun } from '../../common/schedulePreviews'
+import { asPreviewRun, type PreviewRun } from '../../common/schedulePreviews'
 import { TEAM_TINTS } from '../../common/teamTints'
 import { withQueryReplies } from '../../test/queryReplies'
 import * as access from '../access'
@@ -42,7 +42,7 @@ const group: CrossGroup = {
   name: 'Majors',
   tint: TEAM_TINTS[0],
   divisionIds: ['sea_west', 'sea_east'],
-  interleagueGames: 2,
+  interleagueGames: { sea_west: 2, sea_east: 3 },
   exhibition: false
 }
 const RUN: PreviewRun = {
@@ -558,7 +558,7 @@ describe('preparing a run', function () {
           id: group.id,
           name: group.name,
           divisionIds: group.divisionIds,
-          interleagueGames: 2
+          interleagueGames: group.interleagueGames
         }
       ]
     })
@@ -611,6 +611,67 @@ describe('preparing a run', function () {
     expect(turns).greaterThan(100)
   })
 
+  it('recalculates a preview stored with one number of interleague games a group, for a run sent with one or with one each', async function () {
+    administers('lea_west', 'lea_east')
+    const read = mock.method(snapshots, 'snapshot', async () =>
+      snapshotFor(RUN)
+    )
+    const older = { ...group, interleagueGames: 2 }
+    const { id, name, divisionIds } = group
+    const earlier = (): Record<string, unknown> => ({
+      id: 'spv_old',
+      league_id: 'lea_west',
+      status: 'open',
+      mode: 'full',
+      input: {
+        ...snapshotFor({ ...RUN, groups: [older] } as unknown as PreviewRun),
+        engine: {
+          ...input(),
+          leagues: ['lea_west', 'lea_east'],
+          groups: [{ id, name, divisionIds, interleagueGames: 2 }]
+        }
+      },
+      options: [{ games: [], fairness: [], reasons: [], unmet: [], score: [] }],
+      edits: { option: 0, rejectedGameKeys: [], addedGames: [] }
+    })
+    const each = { ...group, interleagueGames: { sea_west: 2, sea_east: 2 } }
+    // By no run at all, by one as an older app sends it, and by one as this
+    // app does.
+    for (const groups of [undefined, [older], [each]])
+      await prepare(
+        {
+          mode: 'partial',
+          fromPreviewId: 'spv_old',
+          option: 0,
+          ...(groups != null && { run: asPreviewRun({ ...RUN, groups }) })
+        },
+        [earlier()]
+      )
+    expect(read.mock.callCount()).equals(3)
+    for (const { arguments: args } of read.mock.calls)
+      expect((args[1] as { run?: PreviewRun }).run?.groups).deep.equals([each])
+    const snap = snapshotOf(
+      earlier() as unknown as Parameters<typeof snapshotOf>[0]
+    )
+    expect(snap.engine.groups).deep.equals([
+      { id, name, divisionIds, interleagueGames: each.interleagueGames }
+    ])
+    // Read again it is as it was.
+    expect(snapshotOf({ input: snap })).deep.equals(snap)
+    await assert.rejects(
+      prepare(
+        {
+          mode: 'partial',
+          fromPreviewId: 'spv_old',
+          option: 0,
+          run: { ...RUN, groups: [group] }
+        },
+        [earlier()]
+      ),
+      { message: 'A recalculation keeps the leagues of its preview' }
+    )
+  })
+
   it('recalculates in the run its preview was built for, and in no other', async function () {
     const { calls } = administers('lea_west', 'lea_east')
     const earlier = {
@@ -652,7 +713,12 @@ describe('preparing a run', function () {
           ],
           groups: [
             group,
-            { ...group, id: 'grp_past', divisionIds: ['sea_east', 'sea_past'] }
+            {
+              ...group,
+              id: 'grp_past',
+              divisionIds: ['sea_east', 'sea_past'],
+              interleagueGames: { sea_east: 1, sea_past: 1 }
+            }
           ]
         }
       },

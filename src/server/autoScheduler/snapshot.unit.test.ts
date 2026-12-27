@@ -421,7 +421,7 @@ describe('the scheduler input of several leagues', () => {
         tint: TEAM_TINTS[0],
         // Westside's other division is not in this run.
         divisionIds: ['sea_west', 'sea_east', 'sea_unchosen'],
-        interleagueGames: 2,
+        interleagueGames: { sea_west: 2, sea_east: 0, sea_unchosen: 1 },
         exhibition: true
       },
       {
@@ -429,7 +429,7 @@ describe('the scheduler input of several leagues', () => {
         name: 'Alone',
         tint: TEAM_TINTS[1],
         divisionIds: ['sea_east', 'sea_unchosen'],
-        interleagueGames: 1,
+        interleagueGames: { sea_east: 1, sea_unchosen: 1 },
         exhibition: false
       }
     ],
@@ -570,7 +570,7 @@ describe('the scheduler input of several leagues', () => {
         id: 'grp_majors',
         name: 'Majors',
         divisionIds: ['sea_west', 'sea_east'],
-        interleagueGames: 2
+        interleagueGames: { sea_west: 2, sea_east: 0 }
       }
     ])
     expect(snap.run?.groups.map(group => group.id)).deep.equals(['grp_majors'])
@@ -917,7 +917,12 @@ describe('the scheduler input of several leagues', () => {
     await multi({
       run: {
         ...RUN,
-        groups: [{ ...RUN.groups[0], interleagueGames: 5 }]
+        groups: [
+          {
+            ...RUN.groups[0],
+            interleagueGames: { sea_west: 5, sea_east: 1, sea_unchosen: 1 }
+          }
+        ]
       }
     }).catch((error: unknown) => {
       refused = error
@@ -926,7 +931,7 @@ describe('the scheduler input of several leagues', () => {
     expect(String(refused)).includes(
       'sea_west · Westside League plays 4 games in all, fewer than the 5 interleague games of Majors.'
     )
-    // One that places only its required games is held back by neither number.
+    // One that places only its required games is held back by no number.
     mock.restoreAll()
     const { snap } = await multi({
       existing: 'replace',
@@ -935,15 +940,46 @@ describe('the scheduler input of several leagues', () => {
       requireReplaced: true,
       run: {
         ...RUN,
-        groups: [{ ...RUN.groups[0], interleagueGames: 5 }]
+        groups: [
+          {
+            ...RUN.groups[0],
+            interleagueGames: { sea_west: 5, sea_east: 1, sea_unchosen: 1 }
+          }
+        ]
       }
     })
     expect(snap.engine.required).deep.equals([])
   })
 
+  it('sends no group whose divisions all ask for no interleague game', async () => {
+    const [majors] = RUN.groups
+    const { snap } = await multi({
+      run: {
+        ...RUN,
+        groups: [
+          {
+            ...majors,
+            interleagueGames: { sea_west: 0, sea_east: 0, sea_unchosen: 4 }
+          }
+        ]
+      }
+    })
+    expect(snap.engine).not.have.property('groups')
+    expect(snap.run?.groups[0].interleagueGames).deep.equals({
+      sea_west: 0,
+      sea_east: 0
+    })
+  })
+
   it('drops from the groups what its league does not schedule', () => {
     expect(
-      runGroups(RUN).map(({ id, divisionIds }) => [id, divisionIds])
-    ).deep.equals([['grp_majors', ['sea_west', 'sea_east']]])
+      runGroups(RUN).map(({ id, divisionIds, interleagueGames }) => [
+        id,
+        divisionIds,
+        interleagueGames
+      ])
+    ).deep.equals([
+      ['grp_majors', ['sea_west', 'sea_east'], { sea_west: 2, sea_east: 0 }]
+    ])
   })
 })

@@ -1583,7 +1583,9 @@ describe('scheduling setup routes', function () {
     name: 'Majors',
     tint: TEAM_TINTS[0],
     divisionIds,
-    interleagueGames: 2,
+    interleagueGames: Object.fromEntries(
+      divisionIds.map((id, index) => [id, 2 + index])
+    ),
     exhibition: false
   })
 
@@ -1680,7 +1682,14 @@ describe('scheduling setup routes', function () {
     })
     expect(await read(west.past)).deep.equals({
       ...run,
-      groups: [group(east.ids[0], north.ids[0]), run.groups[1]]
+      groups: [
+        {
+          ...run.groups[0],
+          divisionIds: [east.ids[0], north.ids[0]],
+          interleagueGames: { [east.ids[0]]: 3, [north.ids[0]]: 4 }
+        },
+        run.groups[1]
+      ]
     })
     // North is another's now, and East's division is gone.
     await f.h.db
@@ -1729,6 +1738,73 @@ describe('scheduling setup routes', function () {
     expect(
       (await f.h.request('PUT', path, { crossSchedule: run }, 104)).status
     ).equals(403)
+  })
+
+  it('takes one number of interleague games for a group or one for each division, and answers each division’s', async () => {
+    const west = await seasonedLeague('West', 1)
+    const east = await seasonedLeague('East', 1)
+    const path = setupPath(west.league)
+    const [ours] = west.ids
+    const [theirs] = east.ids
+    const run = (interleagueGames: unknown): unknown => ({
+      crossSchedule: {
+        leagues: [{ leagueId: east.league, seasonId: east.now }],
+        groups: [{ ...group(ours, theirs), interleagueGames }],
+        countInBoth: true
+      }
+    })
+    const read = async (): Promise<unknown> =>
+      (
+        await json<ScheduleSetup>(
+          await f.h.request('GET', `${path}?seasonId=${west.now}`)
+        )
+      ).crossSchedule?.groups[0]?.interleagueGames
+    for (const [sent, stored] of [
+      [4, { [ours]: 4, [theirs]: 4 }],
+      [
+        { [ours]: 6, [theirs]: 5 },
+        { [ours]: 6, [theirs]: 5 }
+      ]
+    ]) {
+      const { crossSchedule } = await json<ScheduleSetup>(
+        await f.h.request('PUT', path, run(sent))
+      )
+      expect(crossSchedule?.groups[0].interleagueGames).deep.equals(stored)
+      expect(await read()).deep.equals(stored)
+    }
+    const refused = await f.h.request('PUT', path, run({ [ours]: 6 }))
+    expect(refused.status).equals(400)
+    expect(await refused.text()).includes(
+      `Majors: choose 0 to 40 interleague games for division ${theirs}`
+    )
+    // A row from before divisions had their own number.
+    await f.h.db
+      .updateTable('league_schedule_setups')
+      .set({
+        cross_schedule: JSON.stringify(
+          (run(3) as { crossSchedule: unknown }).crossSchedule
+        )
+      })
+      .where('league_id', '=', west.league)
+      .execute()
+    expect(await read()).deep.equals({ [ours]: 3, [theirs]: 3 })
+    // Somebody not shown the other league saves theirs, and its number stays.
+    await json(await f.h.request('PUT', path, run({ [ours]: 1, [theirs]: 8 })))
+    await f.h.db
+      .deleteFrom('scope_roles')
+      .where('scope_id', '=', east.league)
+      .execute()
+    expect(await read()).equals(undefined)
+    await json(
+      await f.h.request('PUT', path, {
+        crossSchedule: { leagues: [], groups: [], countInBoth: false },
+        seasonId: west.now
+      })
+    )
+    expect(
+      (await scheduleSetup(f.h.db, west.league)).crossSchedule.groups[0]
+        .interleagueGames
+    ).deep.equals({ [ours]: 1, [theirs]: 8 })
   })
 
   /**

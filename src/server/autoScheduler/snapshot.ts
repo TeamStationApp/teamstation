@@ -13,7 +13,10 @@ import type {
   FixedGame,
   PlannedGame
 } from '../../common/autoScheduler/types'
-import type { ScheduleSettings } from '../../common/divisionScheduling'
+import {
+  keepGroupDivisions,
+  type ScheduleSettings
+} from '../../common/divisionScheduling'
 import { badRequest, conflict } from '../../common/errors'
 import { DEFAULT_EVENT_DURATION_MS } from '../../common/eventTime'
 import type { Availability } from '../../common/fieldAvailability'
@@ -313,10 +316,7 @@ export function runGroups({
 }: Pick<PreviewRun, 'leagues' | 'groups'>): PreviewRun['groups'] {
   const inRun = new Set(leagues.flatMap(league => league.divisionIds))
   return groups
-    .map(group => ({
-      ...group,
-      divisionIds: group.divisionIds.filter(id => inRun.has(id))
-    }))
+    .map(group => keepGroupDivisions(group, id => inRun.has(id)))
     .filter(group => group.divisionIds.length > 1)
 }
 
@@ -414,15 +414,18 @@ export async function snapshot(
           }))
         }
   if (run != null) run.groups = runGroups(run)
-  const groups = run?.groups.filter(group => group.interleagueGames > 0) ?? []
-  // A build that places only its required games uses neither number.
+  const groups =
+    run?.groups.filter(group =>
+      Object.values(group.interleagueGames).some(games => games > 0)
+    ) ?? []
+  // A build that places only its required games uses none of these numbers.
   for (const { name, divisionIds, interleagueGames } of request.required == null
     ? groups
     : [])
     for (const { id, name: division, league, settings } of divisions)
       if (
         divisionIds.includes(id) &&
-        interleagueGames > settings.regularGames
+        interleagueGames[id] > settings.regularGames
       ) {
         // Several leagues may have a division of this name.
         const its =
@@ -434,7 +437,7 @@ export async function snapshot(
                 .where('id', '=', leagueIds[league])
                 .executeTakeFirst()
         throw badRequest(
-          `${division}${its == null ? '' : ` · ${its.name}`} plays ${settings.regularGames} games in all, fewer than the ${interleagueGames} interleague games of ${name}.`
+          `${division}${its == null ? '' : ` · ${its.name}`} plays ${settings.regularGames} games in all, fewer than the ${interleagueGames[id]} interleague games of ${name}.`
         )
       }
   /** Each field's leagues in the run, by the divisions that chose it. */

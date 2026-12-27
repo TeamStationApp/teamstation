@@ -332,8 +332,17 @@ std::vector<int> crossoverNeeds(const RunContext& context, int group) {
   return out;
 }
 
+bool asksAny(const Input& input, int group) {
+  const std::vector<int>& divisions = input.groups[static_cast<size_t>(group)].divisions;
+  return std::any_of(divisions.begin(), divisions.end(), [&](int division) {
+    return input.divisions[static_cast<size_t>(division)].interleague > 0;
+  });
+}
+
 bool canVisit(const RunContext& context, const GroupTeam& away, int division) {
-  return away.division != division && !context.playsIn(away.team, division);
+  auto asks = [&](int index) { return context.divisions[index].division->interleague > 0; };
+  return away.division != division && asks(away.division) && asks(division) &&
+         !context.playsIn(away.team, division);
 }
 
 // ---------------------------------------------------------------- counts

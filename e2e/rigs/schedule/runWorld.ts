@@ -99,14 +99,22 @@ export async function savedGroups(
 export function majorsGroup(
   world: World,
   keys: LeagueKey[],
-  interleagueGames: number
+  interleagueGames: number | number[]
 ): CrossGroup {
+  const divisionIds = keys.map(key => divisionOf(world, key, 'Majors'))
   return {
     id: 'grp_majors',
     name: 'Majors',
     tint: '#1D4ED8',
-    divisionIds: keys.map(key => divisionOf(world, key, 'Majors')),
-    interleagueGames,
+    divisionIds,
+    interleagueGames: Object.fromEntries(
+      divisionIds.map((id, index) => [
+        id,
+        typeof interleagueGames === 'number'
+          ? interleagueGames
+          : interleagueGames[index]
+      ])
+    ),
     exhibition: false
   }
 }

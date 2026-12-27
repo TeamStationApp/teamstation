@@ -2769,7 +2769,7 @@ describe('publishing a run of several leagues', function () {
     ids: Record<string, string>,
     leagues: League[],
     grouped = true,
-    interleagueGames = 2
+    interleagueGames: number | number[] = 2
   ): PreviewRun => ({
     leagues: leagues.map(league => ({
       leagueId: ids[`${league}League`],
@@ -2786,7 +2786,14 @@ describe('publishing a run of several leagues', function () {
             name: 'Majors',
             tint: TEAM_TINTS[0],
             divisionIds: leagues.map(league => ids[`${league}CurrentMajors`]),
-            interleagueGames,
+            interleagueGames: Object.fromEntries(
+              leagues.map((league, index) => [
+                ids[`${league}CurrentMajors`],
+                typeof interleagueGames === 'number'
+                  ? interleagueGames
+                  : interleagueGames[index]
+              ])
+            ),
             exhibition: false
           }
         ]
@@ -3010,6 +3017,38 @@ describe('publishing a run of several leagues', function () {
       )
     )
     expect(await crossoversOf(db)).deep.equals(first)
+  })
+
+  it('publishes a run whose divisions play different numbers of interleague games, each team its own', async () => {
+    // Northside's 5 × 4 is just what the others' 5 × 2 and 5 × 2 come to. It is
+    // the one whose Majors have played none of their four games.
+    const w = await world('unequal', {
+      leagues: ['Westside', 'Eastside', 'Northside'],
+      interleague: [2, 2, 4]
+    })
+    const { ids, db } = w
+    await publishPreview(db, w.actor, w.previewId, 0, w.clock)
+    expect(await crossoversOf(db)).length(20)
+    const played = new Map<string, number>()
+    for (const row of await db
+      .selectFrom('games')
+      .select(['home_team_id', 'away_team_id'])
+      .where('cross_division_id', 'is not', null)
+      .execute())
+      for (const team of [row.home_team_id, row.away_team_id])
+        played.set(team, (played.get(team) ?? 0) + 1)
+    const numbers = { westside: 2, eastside: 2, northside: 4 }
+    for (const [league, games] of Object.entries(numbers)) {
+      const teams = await db
+        .selectFrom('division_teams')
+        .select('team_id')
+        .where('division_id', '=', ids[`${league}CurrentMajors`])
+        .execute()
+      expect(teams).length(5)
+      for (const { team_id: id } of teams)
+        expect(played.get(id), league).equals(games)
+    }
+    await allPlayFour(w, ['westside', 'eastside', 'northside'])
   })
 
   for (const side of ['home', 'away'] as const)

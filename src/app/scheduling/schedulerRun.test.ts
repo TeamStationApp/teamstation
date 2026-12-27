@@ -61,7 +61,7 @@ const group = (id: string, ...divisionIds: string[]): CrossGroup => ({
   name: id,
   tint: TEAM_TINTS[0],
   divisionIds,
-  interleagueGames: 2,
+  interleagueGames: Object.fromEntries(divisionIds.map(id => [id, 2])),
   exhibition: false
 })
 
@@ -926,7 +926,16 @@ describe('the run of a league’s next schedule', () => {
       `${WEST} szn_now`
     ])
     const [{ id }] = schedulerRun(client, WEST).groups
-    changeRunGroup(client, WEST, id, { name: 'Majors', interleagueGames: 3 })
+    expect(schedulerRun(client, WEST).groups[0].interleagueGames).deep.equals({
+      [ours]: 0,
+      [theirs]: 0
+    })
+    // The division named takes its number, one of no division of the group
+    // goes nowhere, and the other's stays.
+    changeRunGroup(client, WEST, id, {
+      name: 'Majors',
+      interleagueGames: { [ours]: 3, sea_none: 9 }
+    })
     changeRunGroup(client, WEST, 'grp_other', { name: 'Nobody' })
     setRunCountInBoth(client, WEST, false)
     await pause(RUN_SAVE_MS + 30)
@@ -935,10 +944,23 @@ describe('the run of a league’s next schedule', () => {
       id,
       name: 'Majors',
       divisionIds: [ours, theirs],
-      interleagueGames: 3
+      interleagueGames: { [ours]: 3, [theirs]: 0 }
     })
-    ungroupRunDivision(client, WEST, `${WEST}/szn_now/minors`)
+    // One that joins takes the number of the group's first division, and
+    // takes it along as it goes.
+    const minors = `${WEST}/szn_now/minors`
+    await groupRunDivisions(client, WEST, [ours, minors])
+    expect(schedulerRun(client, WEST).groups[0].interleagueGames).deep.equals({
+      [ours]: 3,
+      [theirs]: 0,
+      [minors]: 3
+    })
+    ungroupRunDivision(client, WEST, minors)
     expect(schedulerRun(client, WEST).groups).length(1)
+    expect(schedulerRun(client, WEST).groups[0].interleagueGames).deep.equals({
+      [ours]: 3,
+      [theirs]: 0
+    })
     ungroupRunDivision(client, WEST, ours)
     expect(schedulerRun(client, WEST).groups).deep.equals([])
   })

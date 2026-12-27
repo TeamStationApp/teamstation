@@ -2,7 +2,10 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act, createRef, useState } from 'react'
 
-import type { CrossGroup } from '../../common/divisionScheduling'
+import {
+  type CrossGroup,
+  evenInterleagueGames
+} from '../../common/divisionScheduling'
 import { TEAM_TINTS } from '../../common/teamTints'
 import { propsAbove, propsOf } from '../../test/fiberProps'
 import { fill, mount, settle, text, unmount } from '../../test/gameFormDom'
@@ -36,12 +39,16 @@ const MEMBERS = new Map<string, GroupMember>(
     ] as const
   ).map(([id, name, count]) => [id, { id, name, teams: teams(id, count) }])
 )
+const DIVISIONS = ['west', 'east', 'north']
+/** One number of interleague games for each division. */
+const each = (games: number): Record<string, number> =>
+  evenInterleagueGames(DIVISIONS, games)
 const majors: CrossGroup = {
   id: 'grp_majors',
   name: 'Majors',
   tint: TEAM_TINTS[0],
-  divisionIds: ['west', 'east', 'north'],
-  interleagueGames: 2,
+  divisionIds: DIVISIONS,
+  interleagueGames: each(2),
   exhibition: false
 }
 const scheduled = (group: CrossGroup): ScheduledGroup => ({
@@ -241,7 +248,10 @@ describe('the division groups’ table', () => {
     await settle(20)
     expect(drawn()).deep.equals(['group-cell-grp_majors-gameMinutes'])
     await act(async () => {
-      show([scheduled({ ...majors, interleagueGames: 4 }), scheduled(minors)])
+      show([
+        scheduled({ ...majors, interleagueGames: each(4) }),
+        scheduled(minors)
+      ])
     })
     expect(drawn()).deep.equals(['group-cell-grp_majors-interleagueGames'])
   })
@@ -250,7 +260,7 @@ describe('the division groups’ table', () => {
     await mount(<Page first={[scheduled(majors)]} />)
     expect(warnings()).equals(undefined)
     await act(async () => {
-      show([scheduled({ ...majors, interleagueGames: 1 })])
+      show([scheduled({ ...majors, interleagueGames: each(1) })])
     })
     expect(warnings()).equals(
       'Majors can’t pair up: 7 teams × 1 interleague game is odd. east 3 plays 0.'
@@ -267,7 +277,7 @@ describe('the division groups’ table', () => {
 
   it('says nothing of pairing, and changes nothing of a group, until every division of it is read', async () => {
     await mount(<Page first={[]} />)
-    const group = { ...majors, interleagueGames: 1 }
+    const group = { ...majors, interleagueGames: each(1) }
     await act(async () => {
       read(false)
       show([{ group, ready: false }])
@@ -312,12 +322,23 @@ describe('the division groups’ table', () => {
       balanceLines({ ...majors, ...changes }, MEMBERS)
     // Three teams of 3 want 9; the other two play 6.
     expect(
-      lines({ divisionIds: ['west', 'east'], interleagueGames: 3 })
+      lines({ divisionIds: ['west', 'east'], interleagueGames: each(3) })
     ).deep.equals([
       'Majors can’t pair up: Majors · Eastside needs 9 interleague games, and the other divisions can play 6.'
     ])
-    expect(lines({ interleagueGames: 0 })).deep.equals([])
-    expect(lines({ divisionIds: ['gone', 'left'] })).deep.equals([])
+    expect(lines({ interleagueGames: each(0) })).deep.equals([])
+    expect(
+      lines({
+        divisionIds: ['gone', 'left'],
+        interleagueGames: { gone: 2, left: 2 }
+      })
+    ).deep.equals([])
+    // 2 × 2, 3 × 1 and 2 × 1 are 9.
+    expect(
+      lines({ interleagueGames: { west: 2, east: 1, north: 1 } })
+    ).deep.equals([
+      'Majors can’t pair up: its teams’ interleague games add up to an odd number. east 3 plays 0.'
+    ])
   })
 
   it('says where to group divisions while there is no group, and goes whole with the last', async () => {

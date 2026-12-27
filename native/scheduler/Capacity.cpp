@@ -313,8 +313,14 @@ std::optional<Cause> blockingCause(const RunContext& context) {
   }
   int requested = blocked == nullptr ? 0 : requestedTargets(*blocked).regular;
   for (size_t group = 0; group < context.input->groups.size(); ++group) {
-    if (context.input->groups[group].interleague == 0) continue;
     const int index = static_cast<int>(group);
+    // With no other division that asks for crossovers there is none to place,
+    // whatever the dates: its teams' unmet lines say so.
+    const std::vector<int>& members = context.input->groups[group].divisions;
+    if (std::count_if(members.begin(), members.end(), [&](int division) {
+          return context.input->divisions[division].interleague > 0;
+        }) < 2)
+      continue;
     if (crossoverOpen(context, index)) return std::nullopt;
     if (blocked != nullptr) continue;
     // Divisions that play nothing but crossovers have no games of their own:

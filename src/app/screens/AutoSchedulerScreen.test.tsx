@@ -1452,12 +1452,12 @@ describe('the Auto-Scheduler setup', () => {
     })
 
     /** Both leagues' first divisions, playing `interleagueGames` across. */
-    const majors = (interleagueGames = 1): CrossGroup => ({
+    const majors = (games = 1): CrossGroup => ({
       id: 'grp_majors',
       name: 'Majors',
       tint: TEAM_TINTS[0],
       divisionIds: ['sea_a', 'sea_e'],
-      interleagueGames,
+      interleagueGames: { sea_a: games, sea_e: games },
       exhibition: false
     })
     const switchOf = (label: string): HTMLElement =>
@@ -1852,6 +1852,9 @@ describe('the Auto-Scheduler setup', () => {
         ]
       ])
       expect(overTotal([majors(3)], [division()])).equals(undefined)
+      // The other division's number is not this one's.
+      const uneven = { ...majors(3), interleagueGames: { sea_a: 3, sea_e: 9 } }
+      expect(overTotal([uneven], [division()])).equals(undefined)
     })
 
     it('places canceled games again whatever a group’s interleague games come to', async () => {

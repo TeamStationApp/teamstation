@@ -59,7 +59,7 @@ const run = (): Snapshot => {
           name: 'Majors',
           tint: TEAM_TINTS[0],
           divisionIds: [WEST, EAST],
-          interleagueGames: 3,
+          interleagueGames: { [WEST]: 3, [EAST]: 3 },
           exhibition: false
         }
       ],

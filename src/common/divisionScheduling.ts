@@ -411,10 +411,35 @@ export interface CrossGroup {
   /** One of `TEAM_TINTS`. */
   tint: string
   divisionIds: string[]
-  /** How many of each team's games are against the group's other divisions. */
-  interleagueGames: number
+  /**
+   * How many of each team's games are against the group's other divisions, for
+   * each of `divisionIds` by its id.
+   */
+  interleagueGames: Record<string, number>
   /** Whether those games are exhibitions. */
   exhibition: boolean
+}
+
+/** One number of interleague games for each of these divisions. */
+export function evenInterleagueGames(
+  divisionIds: readonly string[],
+  games: number
+): Record<string, number> {
+  return Object.fromEntries(divisionIds.map(id => [id, games]))
+}
+
+/** A group with those of its divisions `keeps` names, and their numbers. */
+export function keepGroupDivisions<
+  T extends Pick<CrossGroup, 'divisionIds' | 'interleagueGames'>
+>(group: T, keeps: (divisionId: string) => boolean): T {
+  const divisionIds = group.divisionIds.filter(keeps)
+  return {
+    ...group,
+    divisionIds,
+    interleagueGames: Object.fromEntries(
+      divisionIds.map(id => [id, group.interleagueGames[id]])
+    )
+  }
 }
 
 /**
@@ -457,6 +482,38 @@ function asRunList<T>(
   return items
 }
 
+function isInterleagueGames(raw: unknown): raw is number {
+  return (
+    typeof raw === 'number' &&
+    Number.isInteger(raw) &&
+    raw >= INTERLEAGUE_GAMES.min &&
+    raw <= INTERLEAGUE_GAMES.max
+  )
+}
+
+/**
+ * A group's interleague games by division. One number, as groups were stored
+ * before their divisions had their own and as an API caller may send, is that
+ * number for every division.
+ */
+function asInterleagueGames(
+  raw: unknown,
+  groupName: string,
+  divisionIds: readonly string[]
+): Record<string, number> {
+  const range = `${INTERLEAGUE_GAMES.min} to ${INTERLEAGUE_GAMES.max} interleague games`
+  if (isInterleagueGames(raw)) return evenInterleagueGames(divisionIds, raw)
+  if (!isRecord(raw)) throw new TypeError(`Choose ${range}`)
+  return Object.fromEntries(
+    divisionIds.map(id => {
+      const games = raw[id]
+      if (!isInterleagueGames(games))
+        throw new TypeError(`${groupName}: choose ${range} for division ${id}`)
+      return [id, games]
+    })
+  )
+}
+
 function asCrossGroup(raw: unknown): CrossGroup {
   if (!isRecord(raw)) throw new TypeError('Choose division groups')
   const name = typeof raw.name === 'string' ? raw.name.trim() : ''
@@ -475,22 +532,16 @@ function asCrossGroup(raw: unknown): CrossGroup {
   )
   if (divisionIds.length < 2)
     throw new TypeError('A division group needs two divisions')
-  const { interleagueGames } = raw
-  if (
-    typeof interleagueGames !== 'number' ||
-    !Number.isInteger(interleagueGames) ||
-    interleagueGames < INTERLEAGUE_GAMES.min ||
-    interleagueGames > INTERLEAGUE_GAMES.max
-  )
-    throw new TypeError(
-      `Choose ${INTERLEAGUE_GAMES.min} to ${INTERLEAGUE_GAMES.max} interleague games`
-    )
   return {
     id: asRunId(raw.id, 'division group'),
     name,
     tint,
     divisionIds,
-    interleagueGames,
+    interleagueGames: asInterleagueGames(
+      raw.interleagueGames,
+      name,
+      divisionIds
+    ),
     exhibition: asBoolean(raw.exhibition)
   }
 }

@@ -187,9 +187,9 @@ void readGroups(Input& input, const Value& value) {
   for (const Value& entry : list(value, "groups")) {
     Group group;
     group.id = text(member(entry, "id"), "id");
-    group.interleague =
-        static_cast<int>(whole(member(entry, "interleagueGames"), "interleagueGames"));
-    if (group.interleague < 0) bad("interleagueGames is negative");
+    // One number for each division; a snapshot stored before divisions had
+    // their own holds one for all.
+    const Value& asked = member(entry, "interleagueGames");
     for (const Value& id : list(member(entry, "divisionIds"), "divisionIds")) {
       const std::string& name = text(id, "divisionId");
       const auto found =
@@ -198,7 +198,10 @@ void readGroups(Input& input, const Value& value) {
       if (found == input.divisions.end()) bad("a group's division is not in the run");
       if (found->group >= 0) bad(found->name + " is in two groups");
       found->group = static_cast<int>(input.groups.size());
-      found->interleague = group.interleague;
+      found->interleague = static_cast<int>(
+          whole(asked.type == Value::Type::Object ? member(asked, name.c_str()) : asked,
+                "interleagueGames"));
+      if (found->interleague < 0) bad("interleagueGames is negative");
       group.divisions.push_back(static_cast<int>(found - input.divisions.begin()));
     }
     input.groups.push_back(std::move(group));

@@ -285,7 +285,10 @@ export function twoLeagues(
         id: 'grp_majors',
         name: 'Majors',
         divisionIds: ['sea_Westside_Majors', 'sea_Eastside_Majors'],
-        interleagueGames: interleague
+        interleagueGames: {
+          sea_Westside_Majors: interleague,
+          sea_Eastside_Majors: interleague
+        }
       }
     ],
     divisions,
@@ -302,12 +305,13 @@ export function twoLeagues(
 /**
  * Leagues of one 10U division each, all in one group, on 75 days of four
  * slots: 300 each. With `minors`, each league also has a division of that
- * many teams, in no group, on 300 slots of its own.
+ * many teams, in no group, on 300 slots of its own. `interleague` is one
+ * number for every league, or one for each.
  */
 export function manyLeagues(
   sizes: number[],
   games: number,
-  interleague: number,
+  interleague: number | number[],
   minors = 0
 ): EngineInput {
   const hours = hoursOn(EVERY_DAY, '08:00', '14:30')
@@ -328,7 +332,12 @@ export function manyLeagues(
       {
         id: 'grp_10u',
         divisionIds: tens.map(({ id }) => id),
-        interleagueGames: interleague
+        interleagueGames: Object.fromEntries(
+          tens.map(({ id }, i) => [
+            id,
+            typeof interleague === 'number' ? interleague : interleague[i]
+          ])
+        )
       }
     ],
     divisions,

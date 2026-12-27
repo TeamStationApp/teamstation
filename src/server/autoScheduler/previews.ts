@@ -20,7 +20,10 @@ import type {
   ScheduleOption
 } from '../../common/autoScheduler/types'
 import { asTimedBlackouts } from '../../common/blackouts'
-import { boundedDivisionWindows } from '../../common/divisionScheduling'
+import {
+  boundedDivisionWindows,
+  evenInterleagueGames
+} from '../../common/divisionScheduling'
 import { badRequest, conflict, forbidden, notFound } from '../../common/errors'
 import { calendarDateText } from '../../common/groupCreation'
 import { makeId } from '../../common/ids'
@@ -370,7 +373,9 @@ export async function lockGameClosures(
 /**
  * What a preview was built from. One stored before exhibition games left the
  * Auto-Scheduler kept its flagged teams apart; they join the participants
- * here, where every reader finds them.
+ * here, where every reader finds them. One stored before a group's divisions
+ * had their own number of interleague games holds one a group, which is each
+ * division's.
  */
 export function snapshotOf(row: Pick<PreviewRow, 'input'>): Snapshot {
   const snap = row.input as Snapshot
@@ -382,6 +387,14 @@ export function snapshotOf(row: Pick<PreviewRow, 'input'>): Snapshot {
       ...new Set([...division.participants, ...division.exhibitionTeams])
     ]
     delete division.exhibitionTeams
+  }
+  for (const group of [
+    ...(snap.run?.groups ?? []),
+    ...(snap.engine.groups ?? [])
+  ]) {
+    const games: Record<string, number> | number = group.interleagueGames
+    if (typeof games === 'number')
+      group.interleagueGames = evenInterleagueGames(group.divisionIds, games)
   }
   return snap
 }
