@@ -126,6 +126,26 @@ export async function animationsEnd(): Promise<void> {
   await settle(EXIT_MS + 120)
 }
 
+/**
+ * Turns Reduce Motion on or off under what is mounted after this. Undone by
+ * whatever restores the module's functions, `preferMotion`'s among them.
+ */
+export function motionSwitch(): (reduced: boolean) => Promise<void> {
+  let changed: ((reduced: boolean) => void) | undefined
+  AccessibilityInfo.addEventListener = ((
+    event: string,
+    handler: (reduced: boolean) => void
+  ) => {
+    if (event === 'reduceMotionChanged') changed = handler
+    return { remove: () => undefined }
+  }) as typeof AccessibilityInfo.addEventListener
+  return async reduced => {
+    await act(async () => {
+      changed!(reduced)
+    })
+  }
+}
+
 export function buttons(): HTMLElement[] {
   return [
     ...document.querySelectorAll<HTMLElement>(

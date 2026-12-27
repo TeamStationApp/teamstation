@@ -6,6 +6,7 @@ import { expect } from 'chai'
 import { teamTint } from '../../../../src/app/components/teamTile'
 import { isWaitTimeout } from '../../../core/masonPage'
 import { defineHarness } from '../../../core/spec'
+import { teamHeroRests } from '../../../rigs/app/heroPage'
 import {
   contains,
   evaluate,
@@ -274,6 +275,7 @@ export default defineHarness({
           await go(opened, web, `/groups/team/${ids.teamA}`, name)
           await waitForCss(web, '[aria-label="Manage"]')
           await contains(web, '1st Place')
+          await teamHeroRests(web)
           const metrics = await evaluate(web, () => {
             const box = (node: Element | null): DOMRect => {
               if (node == null) throw new Error('Missing hero part')
@@ -283,9 +285,17 @@ export default defineHarness({
               '[data-testid="team-hero-words"]'
             )
             if (words == null) throw new Error('No hero words')
-            const title = box(words.firstElementChild)
-            const record = box(words.lastElementChild)
-            const gear = box(document.querySelector('[aria-label="Manage"]'))
+            const texts = [...words.querySelectorAll('[dir="auto"]')]
+            const reading = (says: (text: string) => boolean): DOMRect => {
+              const found = texts.filter(node => says(String(node.textContent)))
+              return box(found.length === 0 ? null : found[0])
+            }
+            const title = reading(text => text.startsWith('Winter Wolves '))
+            const record = reading(text => text.endsWith(' played'))
+            const button = document.querySelector('[aria-label="Manage"]')
+            const gear = box(button)
+            // What shows of it: its target lies over the pill before it.
+            const disc = box(button === null ? null : button.children[0])
             const badges = [
               ...document.querySelectorAll<HTMLElement>(
                 '[data-testid="settings-pill-badge"]'
@@ -300,7 +310,7 @@ export default defineHarness({
               titleWidth: title.width,
               titleHeight: title.height,
               recordHeight: record.height,
-              gearX: gear.x,
+              discX: disc.x,
               gearY: gear.y,
               gearRight: gear.right,
               badgeRight: badge.right,
@@ -314,7 +324,7 @@ export default defineHarness({
           )
           expect(metrics.recordHeight, shown).lessThan(50)
           expect(metrics.badgeRight, `badge clears gear: ${shown}`).at.most(
-            metrics.gearX
+            metrics.discX
           )
           expect(metrics.gearRight, shown).at.most(width)
           expect(metrics.gearY, shown).lessThan(130)

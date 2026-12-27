@@ -1,9 +1,12 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import type { Box as SampledBox, MotionSamples } from '../../core/motion'
 import {
+  apartProblems,
   type Box,
   discOf,
+  heroProblems,
   type HeroRow,
   KIND_REM,
   overName,
@@ -142,5 +145,266 @@ describe('a hero card’s top row', function () {
     expect(
       overName(lines, [{ words: 'Team', box: box(179.5, 20, 40, 20) }])
     ).deep.equals([])
+  })
+})
+
+describe('heroProblems', () => {
+  type Frames = Array<SampledBox | undefined>
+  /** Samples in the checker's form: each track by its label, a box a frame. */
+  const samples = (
+    tracks: Array<[label: string, frames: Frames]>
+  ): MotionSamples => ({
+    viewport: { width: 390, height: 844 },
+    tracks: Object.fromEntries(
+      tracks.map(([label], id) => [String(id), { label, text: false }])
+    ),
+    frames: tracks[0][1].map((_, at) => ({
+      t: at * 16,
+      boxes: Object.fromEntries(
+        tracks.flatMap(([, frames], id) => {
+          const drawn = frames[at]
+          return drawn == null ? [] : [[String(id), drawn]]
+        })
+      )
+    }))
+  })
+  /** How far along an eased change is, on each of its frames. */
+  const EASED = [0, 0.1, 0.4, 0.7, 0.9, 1, 1]
+  const SNAP = [0, 0, 0, 1, 1, 1, 1]
+  const still = (box: SampledBox): Frames => EASED.map(() => box)
+  const at = ([x, y, width, height]: number[], opacity = 1): SampledBox => [
+    x,
+    y,
+    width,
+    height,
+    opacity,
+    1
+  ]
+  const PILL = [200, 100, 60, 20]
+  /** `box` moved `by` as far as each of `along`, at `opacities`. */
+  const moving = (
+    [x, ...rest]: number[],
+    by: number,
+    along = EASED,
+    opacities = along.map(() => 1)
+  ): Frames => along.map((far, i) => at([x + by * far, ...rest], opacities[i]))
+  const fading = (box: number[], along = EASED): Frames =>
+    along.map(opacity => (opacity === 0 ? undefined : at(box, opacity)))
+  const out = (frames: Frames): Frames => [...frames].reverse()
+  const kind = { what: 'the pill', label: 'hero-kind-pill' } as const
+
+  it('passes a pill that slides as the gear fades in beside it', () => {
+    const drawn = samples([
+      ['hero-kind-pill', moving(PILL, -40)],
+      ['Manage', fading([260, 100, 48, 48])],
+      // The views around them take their settled size at once.
+      ['hero-stack', SNAP.map(far => at([200 - 40 * far, 100, 60, 20]))],
+      ['team-card-end', SNAP.map(far => at([200, 100, 60 + 40 * far, 48]))]
+    ])
+    expect(
+      heroProblems(drawn, [
+        { ...kind, does: 'stays', slides: true },
+        { what: 'the gear', label: 'Manage', disc: true, does: 'comes' }
+      ])
+    ).deep.equals([])
+  })
+
+  it('passes a cross-fade in place, and one thing replaced by another', () => {
+    const drawn = samples([
+      ['Follow Demo Hawks', out(fading(PILL))],
+      ['Follow Demo Hawks', fading(PILL)],
+      ['hero-kind-pill', still(at([200, 70, 60, 20]))]
+    ])
+    expect(
+      heroProblems(drawn, [
+        { what: 'Follow', label: 'Follow Demo Hawks', does: 'replaced' },
+        { ...kind, does: 'stays' }
+      ])
+    ).deep.equals([])
+  })
+
+  it('passes a pill that waits at half strength, before and after', () => {
+    const half = EASED.map(far => far / 2)
+    const drawn = samples([
+      ['Follow Demo Hawks', out(fading(PILL))],
+      ['Follow Demo Hawks', fading(PILL, half)]
+    ])
+    const follow = { what: 'Follow', label: 'Follow Demo Hawks' }
+    expect(
+      heroProblems(drawn, [{ ...follow, does: 'replaced', waits: 'after' }])
+    ).deep.equals([])
+    expect(heroProblems(drawn, [{ ...follow, does: 'replaced' }])).deep.equals([
+      'Follow is not whole after'
+    ])
+    const answered = samples([
+      ['Follow Demo Hawks', out(fading(PILL, half))],
+      ['Unfollow Demo Hawks', fading([170, 100, 90, 20])]
+    ])
+    expect(
+      heroProblems(answered, [{ ...follow, does: 'goes', waits: 'before' }])
+    ).deep.equals([])
+    const both = ['Follow Demo Hawks', 'Unfollow Demo Hawks'].map(label => ({
+      what: label,
+      label
+    }))
+    expect(apartProblems(answered, both)).deep.equals([])
+    const apart = samples([
+      ['Follow Demo Hawks', out(fading(PILL, half))],
+      ['Unfollow Demo Hawks', fading([180, 100, 90, 20])]
+    ])
+    expect(apartProblems(apart, both)).deep.equals([
+      'Follow Demo Hawks, Unfollow Demo Hawks: their rights are 10 apart'
+    ])
+  })
+
+  it('names a pill or the gear that makes its move in one frame', () => {
+    expect(
+      heroProblems(samples([['hero-kind-pill', moving(PILL, -40, SNAP)]]), [
+        { ...kind, does: 'stays', slides: true }
+      ])
+    ).deep.equals([
+      'the pill its left moves 40 with 0 frames between',
+      'the pill its right moves 40 with 0 frames between'
+    ])
+    const most = [0, 0.1, 0.12, 0.14, 0.95, 1, 1]
+    expect(
+      heroProblems(
+        samples([['Manage', moving([260, 100, 48, 48], -40, most)]]),
+        [
+          {
+            what: 'the gear',
+            label: 'Manage',
+            disc: true,
+            does: 'stays',
+            slides: true
+          }
+        ]
+      )[0]
+    ).equals('the gear its left makes 32.4 of its 40 in one frame')
+  })
+
+  it('names one that goes back, and one that moves where it must rest', () => {
+    const wander = [0, 0.4, 0.2, 0.6, 0.8, 1, 1]
+    expect(
+      heroProblems(samples([['hero-kind-pill', moving(PILL, 40, wander)]]), [
+        { ...kind, does: 'stays', slides: true }
+      ])
+    ).include('the pill its left goes back')
+    const there = [0, 0.4, 0.8, 0.4, 0.2, 0, 0]
+    // Part of the way and home again, for one that is to move or to rest.
+    const loop = samples([['hero-kind-pill', moving(PILL, 40, there)]])
+    expect(heroProblems(loop, [{ ...kind, does: 'stays' }])[0]).equals(
+      'the pill its left moves 32 where it must rest'
+    )
+    expect(
+      heroProblems(loop, [{ ...kind, does: 'stays', slides: true }])
+    ).deep.equals(['the pill is where it was'])
+    // One that comes while it is moved there and back.
+    const coming = samples([
+      ['hero-kind-pill', moving(PILL, 40, [0, 0, 0.8, 0.4, 0.2, 0, 0], EASED)]
+    ])
+    expect(
+      heroProblems(coming, [{ ...kind, does: 'comes', slides: true }])[0]
+    ).equals('the pill its left goes 32 and back')
+  })
+
+  it('names a piece that comes or goes with no frame between, or not at all', () => {
+    const popped = samples([['Manage', fading(PILL, SNAP)]])
+    const gear = { what: 'the gear', label: 'Manage' }
+    expect(heroProblems(popped, [{ ...gear, does: 'comes' }])).deep.equals([
+      'the gear comes with 0 frames of its fade between'
+    ])
+    const left = samples([['Manage', out(fading(PILL, SNAP))]])
+    expect(heroProblems(left, [{ ...gear, does: 'goes' }])).deep.equals([
+      'the gear goes with 0 frames of its fade between'
+    ])
+    expect(heroProblems(left, [{ ...gear, does: 'comes' }])).deep.equals([
+      'the gear is not there to have come',
+      'the gear is there 0 times after'
+    ])
+    const half = samples([['Manage', EASED.map(far => at(PILL, far / 2))]])
+    expect(heroProblems(half, [{ ...gear, does: 'comes' }])).deep.equals([
+      'the gear is not whole after'
+    ])
+    expect(
+      heroProblems(samples([['Manage', still(at(PILL, 0.5))]]), [
+        { ...gear, does: 'stays' }
+      ])
+    ).deep.equals(['the gear is not whole throughout'])
+    const twice = samples([
+      ['Manage', still(at(PILL))],
+      ['Manage', still(at(PILL))]
+    ])
+    expect(heroProblems(twice, [{ ...gear, does: 'stays' }])).deep.equals([
+      'the gear is there 2 times after'
+    ])
+  })
+
+  it('finds a place by its words among other badges', () => {
+    const badge = (x: number): number[] => [x, 100, 80, 24]
+    const words = (x: number): number[] => [x + 12, 104, 56, 16]
+    const drawn = samples([
+      ['settings-pill-badge', still(at(badge(280)))],
+      ['Team', still(at(words(280)))],
+      ['settings-pill-badge', fading(badge(190), SNAP)],
+      ['1st Place', fading(words(190), SNAP)]
+    ])
+    const place = {
+      what: 'the place',
+      label: '1st Place',
+      inside: 'badge' as const
+    }
+    expect(heroProblems(drawn, [{ ...place, does: 'comes' }])).deep.equals([
+      'the place comes with 0 frames of its fade between'
+    ])
+    expect(
+      heroProblems(drawn, [
+        {
+          what: 'the kind',
+          label: 'Team',
+          inside: 'badge' as const,
+          does: 'stays'
+        }
+      ])
+    ).deep.equals([])
+  })
+
+  it('takes no notice of a name in the header, or of where words are', () => {
+    const drawn = samples([
+      ['Demo Hawks', still(at([100, 10, 90, 20]))],
+      ['Demo Hawks', fading([60, 120, 90, 20])],
+      ['Demo Hawks', out(moving([60, 100, 90, 20], 30, EASED, EASED))],
+      ['Demo Hawks', still(at([60, 500, 90, 20]))]
+    ])
+    expect(
+      heroProblems(
+        drawn,
+        [
+          {
+            what: 'the name',
+            label: 'Demo Hawks',
+            words: true,
+            does: 'replaced'
+          }
+        ],
+        { top: 60, bottom: 400 }
+      )
+    ).deep.equals([])
+  })
+
+  it('with Reduce Motion, passes a jump and names a slide', () => {
+    const piece = { ...kind, does: 'stays', slides: true } as const
+    expect(
+      heroProblems(
+        samples([['hero-kind-pill', moving(PILL, -40, SNAP)]]),
+        [piece],
+        { reduced: true }
+      )
+    ).deep.equals([])
+    expect(
+      heroProblems(samples([['hero-kind-pill', moving(PILL, -40)]]), [piece], {
+        reduced: true
+      })[0]
+    ).equals('the pill its left slides 40 with Reduce Motion on')
   })
 })

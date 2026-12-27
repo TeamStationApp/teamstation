@@ -586,6 +586,51 @@ describe('Reveal, on a page laid out as it is drawn', function () {
     expect(parseFloat(heightOf())).greaterThan(100)
   })
 
+  it('trading height with another, never leaves the page shorter than it was or will be as each is measured', async () => {
+    await prefer(false)
+    const heights: Record<string, number> = { one: 56, two: 65 }
+    restore = laidOutAsDrawn(heights)
+    /** How tall the two stand together, by the box's own height or its child's. */
+    const page = (): number =>
+      ['one', 'two'].reduce((sum, id) => {
+        const given = heightOf(id)
+        return sum + (given.endsWith('px') ? parseFloat(given) : heights[id])
+      }, 0)
+    const measured: number[] = []
+    function Part({ turn }: { turn: number }): React.ReactElement {
+      React.useLayoutEffect(() => {
+        measured.push(page())
+      }, [turn])
+      return <Text>part</Text>
+    }
+    const view = (turn: number): React.ReactElement => (
+      <>
+        <Reveal testID="one" trades>
+          <Part turn={turn} />
+        </Reveal>
+        <Reveal testID="two" trades>
+          <Part turn={turn} />
+        </Reveal>
+      </>
+    )
+    await render(view(0))
+    for (const [turn, one, two] of [
+      [1, 113, 0],
+      [2, 56, 65]
+    ]) {
+      const before = page()
+      Object.assign(heights, { one, two })
+      measured.length = 0
+      await render(view(turn))
+      // The second is measured with the first at its old height already.
+      expect(measured, `turn ${turn}`).length(2)
+      for (const height of measured) expect(height).equals(before)
+      await wait(400)
+      expect([heightOf('one'), heightOf('two')]).deep.equals(['auto', 'auto'])
+      expect(page()).equals(one + two)
+    }
+  })
+
   it('stands at its height as what hid it shows it again, its size observed as nothing meanwhile', async () => {
     const page = globalThis as { ResizeObserver?: unknown }
     const real = page.ResizeObserver
@@ -862,6 +907,33 @@ describe('Reveal, on the phones', () => {
       await render(view('Two lines'))
       await wait(300)
       expect(heightOf()).equals('60px')
+    })
+  )
+
+  it(
+    'leaves as much room around its children on the phones as it is told, and takes none for it',
+    steadily(async () => {
+      await prefer(false)
+      const drawn = laidOutAsDrawn({ r: 40 })
+      const web = onPhone()
+      restore = () => {
+        web()
+        drawn()
+      }
+      for (const room of [undefined, 20]) {
+        await render(
+          <Reveal testID="r" resizes room={room}>
+            <Text>Follow</Text>
+          </Reveal>
+        )
+        const box = getComputedStyle(outer()!)
+        const inside = getComputedStyle(outer()!.firstElementChild!)
+        const px = `${room ?? 8}px`
+        for (const side of ['Top', 'Right', 'Bottom', 'Left'] as const) {
+          expect(inside[`padding${side}`], side).equals(px)
+          expect(box[`margin${side}`], side).equals(`-${px}`)
+        }
+      }
     })
   )
 
@@ -1448,6 +1520,71 @@ describe('Reveal, on the phones', () => {
       expect(opacityOf()).equals(1)
       expect(gone).equals(0)
     }
+  })
+
+  it('asked to wait, stands for four frames before a change of its children’s height, told of at once, then eases by a frame’s worth at a time', async () => {
+    await prefer(false)
+    const heights: Record<string, number> = { r: 100 }
+    const drawn = laidOutAsDrawn(heights)
+    const web = onPhone()
+    const { requestAnimationFrame: ask, cancelAnimationFrame: cancel } =
+      globalThis
+    let queued = new Map<number, FrameRequestCallback>()
+    let id = 0
+    restore = () => {
+      globalThis.requestAnimationFrame = ask
+      globalThis.cancelAnimationFrame = cancel
+      web()
+      drawn()
+    }
+    const told: number[] = []
+    const tell = (change: number): void => {
+      told.push(Math.round(change))
+    }
+    const view = (label: string): React.ReactElement => (
+      <ContentEase.Provider value={tell}>
+        <Reveal testID="r" resizes room={0} waits>
+          <Text>{label}</Text>
+        </Reveal>
+      </ContentEase.Provider>
+    )
+    await render(view('one'))
+    await wait(60)
+    expect(heightOf()).equals('100px')
+    globalThis.requestAnimationFrame = run => {
+      queued.set(++id, run)
+      return id
+    }
+    globalThis.cancelAnimationFrame = handle => {
+      if (handle != null) queued.delete(handle)
+    }
+    // Each frame comes 40 ms late, as a phone busy drawing the change does.
+    const frame = async (): Promise<number> => {
+      await wait(40)
+      const due = queued
+      queued = new Map()
+      await act(async () => {
+        for (const run of due.values()) run(performance.now())
+      })
+      return parseFloat(heightOf())
+    }
+    heights.r = 30
+    await render(view('two'))
+    expect(told).deep.equals([-70])
+    expect(await frame()).equals(100)
+    // Changed again as it waits: it goes to the last, and tells of the rest.
+    heights.r = 40
+    await render(view('three'))
+    expect(told).deep.equals([-70, 10])
+    for (let count = 0; count < 3; count++) expect(await frame()).equals(100)
+    const seen: number[] = []
+    for (let count = 0; count < 30; count++) seen.push(await frame())
+    const steps = seen.map((height, at) => (seen[at - 1] ?? 100) - height)
+    for (const step of steps) expect(step).within(0, 20)
+    expect(steps.filter(step => step > 0).length).greaterThan(5)
+    expect(seen.at(-1)).equals(40)
+    // Told once, not again as it started.
+    expect(told).deep.equals([-70, 10])
   })
 
   it('asked to wait, stands for four frames as it comes and goes at once, opening and closing by no more than a frame’s worth at a time', async () => {
