@@ -6,9 +6,9 @@ import {
   type HeroStage,
   inSheet,
   named,
-  pressed,
-  TAB_BAR
+  pressed
 } from './heroMotion'
+import { TAB_BAR } from './slugMotion'
 
 /** What the settings, Account and User management change once on show. */
 
@@ -830,7 +830,7 @@ export const userManagement: HeroChanges = ({ people }) => {
       ignore: BAND
     },
     // The list goes on saying what failed until Retry's own read answers.
-    answered('and come', kind, 'No older activity.', async on => {
+    answered('and come', kind, 'Last active', async on => {
       await on.hold(kind)
       await on.tap('Retry')
     })

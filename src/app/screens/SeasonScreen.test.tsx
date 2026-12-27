@@ -18,6 +18,7 @@ import { onAndroid } from '../../test/androidFrames'
 import { copyOf } from '../../test/fadingCopy'
 import { propsAbove, propsOf } from '../../test/fiberProps'
 import { preferMotion } from '../../test/gameFormDom'
+import { heroSlugLines } from '../../test/heroSlugTesting'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { SceneShownProvider } from '../components/sceneShown'
 import { EXIT_MS } from '../components/stateMotion'
@@ -402,6 +403,22 @@ describe('the Season screen', () => {
     // On the season it was opened from.
     expect(moves.schedulers).deep.equals([
       [{ kind: 'league', id: league.id }, 'szn_spring']
+    ])
+  })
+
+  it('has its slug at the right of its card, and no line for an older server', async () => {
+    const f = fake(spring([]))
+    await mount(f)
+    expect(heroSlugLines()).deep.equals([])
+    f.shown = { ...f.shown, slug: 'spring2027-4f8m' }
+    await showAgain(f)
+    await settle()
+    expect(heroSlugLines()).deep.equals([
+      {
+        slug: 'spring2027-4f8m',
+        copy: 'Copy the slug of Spring 2027',
+        first: 'slug'
+      }
     ])
   })
 

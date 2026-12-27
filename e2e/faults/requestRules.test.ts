@@ -198,7 +198,9 @@ describe('request classes', function () {
     )
     expect(requestClass('GET', '/api/v1/teams/search')).equals(null)
     expect(requestClass('PUT', '/api/v1/divisions/div_1')).equals(null)
-    expect(requestClass('GET', '/api/v1/divisions/div_1/games')).equals(null)
+    expect(requestClass('GET', '/api/v1/divisions/div_1/games')?.class).equals(
+      'division-games'
+    )
     expect(requestClass('GET', '/api/v1/groups/division/div_1')).equals(null)
   })
 
@@ -248,7 +250,16 @@ describe('request classes', function () {
       ['GET /teams/tem_1/people', undefined],
       ['GET /teams/tem_1/games?limit=9', 'team-games'],
       ['POST /teams/tem_1/games', undefined],
-      ['GET /divisions/div_1/games', undefined],
+      ['GET /divisions/div_1/games?public', 'division-games'],
+      ['GET /events?division=div_1&limit=20', 'division-games'],
+      ['GET /events?team=tem_1', undefined],
+      ['GET /divisions/div_1/teams', 'division-teams'],
+      ['GET /teams/tem_1/teams', undefined],
+      ['GET /divisions/div_1/stats', 'division-stats'],
+      ['GET /divisions/div_1/people', 'level-people'],
+      ['GET /leagues/lea_1/people', 'level-people'],
+      ['GET /divisions?view=public&query=hawks', 'group-search'],
+      ['GET /divisions?view=public', undefined],
       ['GET /divisions/div_1/standings', 'standings'],
       ['GET /invites?scopeType=team', 'scope-invites'],
       ['GET /invites/inv_1', undefined],
@@ -271,6 +282,10 @@ describe('request classes', function () {
       ['DELETE /divisions/div_1/memberships/tem_1', 'participation-end'],
       ['PUT /divisions/div_1/memberships/tem_1', undefined],
       ['PUT /parent-links', 'parent-leave'],
+      ['GET /seasons?league=lea_1&limit=20', 'league-seasons'],
+      ['GET /seasons/sea_1', undefined],
+      ['POST /parent-previews', 'parent-preview'],
+      ['GET /parent-previews', undefined],
       ['POST /relationship-requests', 'relationship-request'],
       ['POST /relationship-requests/rel_1/accept', undefined],
       ['GET /me/account', 'account'],
