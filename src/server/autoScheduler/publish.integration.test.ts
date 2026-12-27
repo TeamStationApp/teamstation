@@ -2829,7 +2829,7 @@ describe('publishing a run of several leagues', function () {
         .orderBy('id')
         .execute()
     ).map(game => game.id)
-  /** Fails unless every team of these leagues plays its `# Total` of 4. */
+  /** Fails unless every team of these leagues plays its `# Games` of 4. */
   const allPlayFour = async (
     { db, ids }: World,
     leagues: League[]
@@ -2987,7 +2987,7 @@ describe('publishing a run of several leagues', function () {
     await allPlayFour(w, ['westside', 'eastside'])
   })
 
-  it('works around published games at another # Interleague with no team over its # Total', async () => {
+  it('works around published games at another # Interleague with no team over its # Games', async () => {
     const w = await world('interleague', { leagues: ['Westside', 'Eastside'] })
     const { ids, db } = w
     await publishPreview(db, w.actor, w.previewId, 0, w.clock)
@@ -3052,7 +3052,7 @@ describe('publishing a run of several leagues', function () {
   })
 
   for (const side of ['home', 'away'] as const)
-    it(`gives no team more than its # Total once the ${side} team of a published crossover has left its division`, async () => {
+    it(`gives no team more than its # Games once the ${side} team of a published crossover has left its division`, async () => {
       const w = await world(`left_${side}`, {
         leagues: ['Westside', 'Eastside']
       })
@@ -3364,6 +3364,187 @@ describe('publishing a run of several leagues', function () {
     ).include(ids.eastsideCurrentMajors)
     expect(await listed(w, 'westside')).deep.equals([])
   })
+
+  for (const { label, title, leagues } of [
+    {
+      label: 'filed_moved',
+      title: 'once its visiting team has moved to another division',
+      leagues: ['westside', 'eastside'] as League[]
+    },
+    {
+      label: 'filed_outside',
+      title: 'once their league is out of the run',
+      leagues: ['westside'] as League[]
+    }
+  ])
+    it(`keeps a game between two leagues off the closed days of the visitors’ division it was filed with ${title}, and no other game of that team`, async () => {
+      const w = await world(label, { leagues: ['Westside', 'Eastside'] })
+      const { ids, db } = w
+      await publishPreview(db, w.actor, w.previewId, 0, w.clock)
+      // One game a weekend for each team.
+      await db
+        .updateTable('division_schedule_settings')
+        .set({ max_games_on_weekend: 1 })
+        .execute()
+      const westsideGames = db
+        .selectFrom('games')
+        .select(['id', 'home_team_id', 'away_team_id'])
+        .where('division_id', '=', ids.westsideCurrentMajors)
+        .where('schedule_preview_id', '=', w.previewId)
+        .orderBy('id')
+      const held = await westsideGames
+        .where('cross_division_id', '=', ids.eastsideCurrentMajors)
+        .executeTakeFirstOrThrow()
+      const visitor = held.away_team_id
+      const own = await westsideGames
+        .where('cross_division_id', 'is', null)
+        .executeTakeFirstOrThrow()
+      // The same visitors at another Westside team, filed with their Minors.
+      const file = async (crossDivisionId: string): Promise<void> => {
+        await db
+          .updateTable('games')
+          .set({
+            away_team_id: visitor,
+            cross_division_id: crossDivisionId,
+            counts_in_both: true
+          })
+          .where('id', '=', own.id)
+          .execute()
+        await db
+          .updateTable('schedule_preview_games')
+          .set({ away_team_id: visitor })
+          .where('game_id', '=', own.id)
+          .execute()
+      }
+      await file(ids.eastsideCurrentMinors)
+      if (leagues.length > 1)
+        await db
+          .updateTable('division_teams')
+          .set({ division_id: ids.eastsideCurrentMinors })
+          .where('team_id', '=', visitor)
+          .where('division_id', '=', ids.eastsideCurrentMajors)
+          .execute()
+      await db
+        .updateTable('games')
+        .set({ status: 'cancelled', cancellation_reason: 'rainout' })
+        .where('id', 'in', [held.id, own.id])
+        .execute()
+
+      // Their Majors play on one Saturday alone, on which neither team has a
+      // game yet.
+      const dayOf = (startAt: string | Date): string =>
+        gameCalendarDay(new Date(startAt).toISOString(), 'America/Los_Angeles')
+      const busy = (
+        await db
+          .selectFrom('games')
+          .select(['start_at', 'home_team_id', 'away_team_id'])
+          .where('status', '=', 'scheduled')
+          .execute()
+      )
+        .filter(game =>
+          [game.home_team_id, game.away_team_id].some(id =>
+            [visitor, held.home_team_id].includes(id)
+          )
+        )
+        .map(game => dayOf(game.start_at))
+      const saturdays = Array.from({ length: 8 }, (_, week) =>
+        addDays(w.saturday, week * 7)
+      )
+      const playing = saturdays.filter(day => !busy.includes(day)).at(-1)!
+      expect(playing).a('string')
+      const closed = saturdays.filter(day => day !== playing)
+      const close = async (blackouts: string[]): Promise<void> => {
+        await db
+          .updateTable('division_schedule_settings')
+          .set({ blackouts })
+          .where('division_id', '=', ids.eastsideCurrentMajors)
+          .execute()
+      }
+      await close(closed)
+
+      const again = {
+        mode: 'partial' as const,
+        existing: 'replace' as const,
+        teamIds: [held.home_team_id, own.home_team_id, visitor],
+        run: runOf(ids, leagues, false)
+      }
+      if (leagues.length === 1) {
+        // Two divisions out of the run are read as one is.
+        const queries = async (crossDivisionId: string): Promise<number> => {
+          await file(crossDivisionId)
+          let count = 0
+          const counted = openRun(w.name, () => count++)
+          open.push(counted)
+          await preparePreview(
+            counted,
+            w.actor,
+            ids.westsideLeague,
+            again,
+            w.clock
+          )
+          return count
+        }
+        const one = await queries(ids.eastsideCurrentMajors)
+        const two = await queries(ids.eastsideCurrentMinors)
+        console.log(`    placed again: ${one} queries for one, ${two} for two`)
+        expect(two).equals(one)
+      }
+      const built = await buildPreview(w, 'westside', again)
+      const keys = new Map(
+        (
+          await db
+            .selectFrom('schedule_preview_games')
+            .select(['game_id', 'game_key'])
+            .where('preview_id', '=', w.previewId)
+            .execute()
+        ).map(row => [row.game_id, `listed:${w.previewId}:${row.game_key}`])
+      )
+      const placed = (game: { id: string }): { key: string; day: string } => {
+        const found = built.options[0].games.find(
+          each => each.key === keys.get(game.id)
+        )!
+        expect(found.awayTeamId).equals(visitor)
+        return { key: found.key, day: dayOf(found.startAt) }
+      }
+      const kept = placed(held)
+      const free = placed(own)
+      console.log(
+        `    ${label}: closed ${closed.join(' ')}; filed there ${kept.day}, the team’s other game ${free.day}`
+      )
+      expect(kept.day).equals(playing)
+      expect(closed).include(free.day)
+
+      // Closed after the build, the last day refuses that game alone.
+      await close(saturdays)
+      const refused = (await publishPreview(
+        db,
+        w.actor,
+        built.id,
+        0,
+        w.clock
+      ).catch((error: unknown) => error)) as {
+        status: number
+        details: { stale: Array<{ gameKey: string; problem: string }> }
+      }
+      expect(refused.status).equals(409)
+      expect(refused.details.stale.map(each => each.gameKey)).deep.equals([
+        kept.key
+      ])
+      expect(refused.details.stale[0].problem).match(
+        /, the visiting team’s division, is closed on this date\.$/
+      )
+      await close(closed)
+      await publishPreview(db, w.actor, built.id, 0, w.clock)
+      expect(
+        (await publishedGames(db, built.id)).map(each => [
+          each.away_team_id,
+          each.cross_division_id
+        ])
+      ).have.deep.members([
+        [visitor, ids.eastsideCurrentMajors],
+        [visitor, ids.eastsideCurrentMinors]
+      ])
+    })
 
   it('lists a published game with the sides it was last given, and places one between two leagues again in both their divisions', async () => {
     const w = await world('swapped', { leagues: ['Westside', 'Eastside'] })

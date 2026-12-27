@@ -3,8 +3,6 @@ import { mock } from 'node:test'
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 
-import { buildContext } from '../../common/autoScheduler/context'
-import { TeamAvailability } from '../../common/autoScheduler/feasibility'
 import {
   division,
   field,
@@ -13,7 +11,6 @@ import {
   twoLeagues
 } from '../../common/autoScheduler/fixtures.test'
 import type { PlannedGame } from '../../common/autoScheduler/types'
-import { gameCalendarDay } from '../../common/gameTime'
 import { TEAM_TINTS } from '../../common/teamTints'
 import { withQueryReplies } from '../../test/queryReplies'
 import * as warnings from '../venues/fieldWarnings'
@@ -25,11 +22,11 @@ import {
   requireKeepsRules,
   ruleContext,
   runLeagueIds,
-  visitorClosures,
-  visitorsDivisionOf
+  visitorsDivisionsOf,
+  withClosedDays
 } from './placementChecks'
 import type { Holding } from './rules'
-import { deviceInput, type Snapshot } from './snapshot'
+import type { Snapshot } from './snapshot'
 
 const WEST = 'sea_Westside_Majors'
 const EAST = 'sea_Eastside_Majors'
@@ -238,14 +235,26 @@ describe('the checks of a run of several leagues', () => {
 
   it('knows a game’s visitors by its filing once no group joins its divisions', () => {
     const filed = game({ key: 'filed' })
-    expect(visitorsDivisionOf(ungrouped())(filed)).equals(EAST)
-    expect(visitorsDivisionOf(ungrouped())(game())).equals(undefined)
-    // The group says first, where there is one.
+    expect(visitorsDivisionsOf(ungrouped())(filed)).deep.equals([EAST])
+    expect(visitorsDivisionsOf(ungrouped())(game())).deep.equals([])
+    // Its visiting team’s own division in the group, then the one it was
+    // filed with.
     const grouped = run()
     grouped.crossings = {
       filed: { crossDivisionId: 'sea_Eastside_Minors', countsInBoth: true }
     }
-    expect(visitorsDivisionOf(grouped)(filed)).equals(EAST)
+    expect(visitorsDivisionsOf(grouped)(filed)).deep.equals([
+      EAST,
+      'sea_Eastside_Minors'
+    ])
+    for (const index of [2, 3]) {
+      const either = { ...grouped, engine: run().engine }
+      either.engine.divisions[index].settings.blackouts = ['2027-03-06']
+      expect(refusal(filed, [], either)).equals(
+        `${either.engine.divisions[index].name}, the visiting team’s division, is closed on this date.`
+      )
+      expect(refusal(game(), [], either) == null).equals(index === 3)
+    }
 
     expect(refusal(filed, [], ungrouped())).equals(null)
     const closed = ungrouped()
@@ -260,61 +269,99 @@ describe('the checks of a run of several leagues', () => {
     )
   })
 
-  it('keeps the engine from placing a game no group joins on a day its visitors’ division is closed', () => {
-    const { homeTeamId, awayTeamId, divisionId, exhibition } = game()
-    const required = [
-      { key: 'filed', divisionId, homeTeamId, awayTeamId, exhibition }
-    ]
-    const snap = ungrouped()
-    snap.engine.required = required
-    const { settings } = snap.engine.divisions[2]
-    settings.startsOn = '2027-03-08'
-    settings.blackouts = ['2027-03-13']
-    const closures = visitorClosures(snap)
-    expect(
-      closures.every(
-        booking =>
-          booking.fieldId === null &&
-          booking.holdsManager === false &&
-          booking.teamIds.join() === awayTeamId
-      )
-    ).equals(true)
-    snap.engine.bookings.push(...closures)
-    const [westside] = buildContext(deviceInput(snap.engine)).divisions
-    /** The days of the home division `team` has a slot free on. */
-    const daysOf = (team: string): Set<string> =>
-      new Set(
-        westside.slots
-          .filter(
-            (_slot, i) =>
-              westside.teamFree.get(team)?.[i] === TeamAvailability.Free
-          )
-          .map(slot =>
-            gameCalendarDay(
-              new Date(slot.start).toISOString(),
-              snap.engine.fields[0].availability.timezone
-            )
-          )
-      )
-    const host = daysOf(homeTeamId)
-    const visitor = daysOf(awayTeamId)
-    for (const day of ['2027-03-06', '2027-03-13']) {
-      expect(host.has(day), day).equals(true)
-      expect(visitor.has(day), day).equals(false)
+  it('holds a game to the days of the division it was filed with, out of the run, and nothing else of that division’s', () => {
+    const filed = game({ key: 'filed' })
+    const snap = run()
+    snap.crossings = {
+      filed: { crossDivisionId: 'sea_out', countsInBoth: true }
     }
-    expect(visitor.has('2027-03-20')).equals(true)
-    expect([...visitor].every(day => day >= '2027-03-08')).equals(true)
+    const north = (days: object): void => {
+      snap.filedDivisions = { sea_out: { name: 'Northside Majors', ...days } }
+    }
+    // One that has saved no days closes none.
+    north({})
+    expect(refusal(filed, [], snap)).equals(null)
+    north({ blackouts: ['2027-03-06'] })
+    expect(refusal(filed, [], snap)).equals(
+      'Northside Majors, the visiting team’s division, is closed on this date.'
+    )
+    // The same teams' other game may be on that day.
+    expect(refusal(game(), [], snap)).equals(null)
+    north({ startsOn: '2027-03-07', endsOn: '2027-06-13' })
+    expect(refusal(filed, [], snap)).equals(
+      'Choose a day within Northside Majors’s dates'
+    )
+    // Its own games are no game of the run: they fill no team's weekend.
+    north({})
+    const theirs = holdingOf(
+      game({
+        key: 'theirs',
+        divisionId: 'sea_out',
+        startAt: '2027-03-06T13:00:00.000Z',
+        endAt: '2027-03-06T14:30:00.000Z',
+        fieldId: 'fld_elsewhere'
+      })
+    )
+    expect(refusal(filed, [theirs], snap)).equals(null)
+    expect(ruleContext(snap, []).divisions.has('sea_out')).equals(false)
+  })
 
-    // The engine knows a group's visitors, but not of one with no crossovers.
+  it('names, for the engine, the days a game it places again can’t be on, once for each pair of divisions', () => {
+    const matchup = (
+      key: string,
+      changes: Partial<PlannedGame> = {}
+    ): NonNullable<Snapshot['engine']['required']>[number] => {
+      const { homeTeamId, awayTeamId, divisionId, exhibition } = game(changes)
+      return { key, divisionId, homeTeamId, awayTeamId, exhibition }
+    }
+    const filing = { crossDivisionId: EAST, countsInBoth: true }
+    const snap = ungrouped()
+    snap.crossings = { filed: filing, second: filing }
+    snap.engine.required = [
+      matchup('filed'),
+      matchup('own', { awayTeamId: 'tem_Westside_Majors_2' }),
+      matchup('second', { awayTeamId: 'tem_Eastside_Majors_2' })
+    ]
+    const { settings } = snap.engine.divisions[2]
+    settings.startsOn = '2027-03-04'
+    settings.blackouts = ['2027-03-13']
+    const { closedDays, required } = withClosedDays(snap)
+    expect(closedDays).deep.equals([
+      ['2027-03-01', '2027-03-02', '2027-03-03', '2027-03-13']
+    ])
+    expect(required?.map(each => each.closed)).deep.equals([0, undefined, 0])
+    expect(
+      snap.engine.bookings.some(({ key }) => key.startsWith('closed:'))
+    ).equals(false)
+
+    // The engine works out a sent group's visitors' days, and no other's.
     const grouped = run()
-    grouped.engine.required = required
+    grouped.crossings = { filed: filing }
+    grouped.engine.required = [matchup('filed')]
     grouped.engine.divisions[2].settings.blackouts = ['2027-03-13']
-    expect(visitorClosures(grouped)).deep.equals([])
+    expect(withClosedDays(grouped)).deep.equals({
+      required: grouped.engine.required
+    })
     delete grouped.engine.groups
-    expect(visitorClosures(grouped)).length.greaterThan(0)
-    // A division's own game has no visitors.
-    snap.crossings = {}
-    expect(visitorClosures(snap)).deep.equals([])
+    expect(withClosedDays(grouped).closedDays).deep.equals([['2027-03-13']])
+
+    // Filed with another division than its team is in now: that one's days,
+    // and both's where the group is not sent.
+    const moved = run()
+    moved.crossings = { filed: { ...filing, crossDivisionId: 'sea_out' } }
+    moved.filedDivisions = {
+      sea_out: { name: 'Northside Majors', blackouts: ['2027-03-20'] }
+    }
+    moved.engine.required = [matchup('filed')]
+    moved.engine.divisions[2].settings.blackouts = ['2027-03-13']
+    expect(withClosedDays(moved).closedDays).deep.equals([['2027-03-20']])
+    delete moved.engine.groups
+    expect(withClosedDays(moved).closedDays).deep.equals([
+      ['2027-03-13', '2027-03-20']
+    ])
+
+    // A run that pairs teams by need names no game.
+    expect(withClosedDays(run())).deep.equals({})
   })
 
   it('holds a crossover’s visitors to their own division’s weekly maximum', () => {

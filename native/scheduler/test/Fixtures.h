@@ -129,6 +129,7 @@ struct Required {
   std::string home;
   std::string away;
   bool exhibition = false;
+  int closed = -1;  // an index into `closedDays`; -1: not sent
 };
 
 struct Run {
@@ -141,6 +142,7 @@ struct Run {
   std::vector<std::pair<std::string, std::string>> headCoaches;
   bool required = false;
   std::vector<Required> matchups;
+  std::vector<std::vector<std::string>> closedDays;  // not sent when empty
   bool partial = false;
   std::vector<std::string> teamIds;
   int64_t notBefore = 1792558800000;  // 2026-10-22T05:00:00Z
@@ -356,6 +358,11 @@ inline std::string request(const Run& run) {
   }
   out.key("notBefore").integer(run.notBefore);
   out.key("seed").number(run.seed);
+  if (!run.closedDays.empty()) {
+    out.key("closedDays").beginArray();
+    for (const std::vector<std::string>& days : run.closedDays) strings(out, days);
+    out.endArray();
+  }
   if (run.required) {
     out.key("required").beginArray();
     for (const Required& matchup : run.matchups) {
@@ -365,6 +372,7 @@ inline std::string request(const Run& run) {
       out.key("homeTeamId").string(matchup.home);
       out.key("awayTeamId").string(matchup.away);
       out.key("exhibition").boolean(matchup.exhibition);
+      if (matchup.closed >= 0) out.key("closed").integer(matchup.closed);
       out.endObject();
     }
     out.endArray();

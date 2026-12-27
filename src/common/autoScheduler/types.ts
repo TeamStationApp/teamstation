@@ -147,6 +147,11 @@ export interface EngineInput {
     teamIds: string[]
     start: number
   }>
+  /**
+   * Sets of dates, each on the calendar of the field a game is on, that a
+   * required matchup names as days it can't be on.
+   */
+  closedDays?: string[][]
   /** Team names, for the reasons and unmet lines. */
   teamNames: Record<string, string>
   /**
@@ -170,6 +175,11 @@ export interface EngineInput {
     homeTeamId: string
     awayTeamId: string
     exhibition: boolean
+    /**
+     * Its set of `closedDays`: the days this one game can't be on. Its teams'
+     * other games may be.
+     */
+    closed?: number
   }>
 }
 

@@ -14,6 +14,7 @@ import type {
   PlannedGame
 } from '../../common/autoScheduler/types'
 import {
+  boundedDivisionWindows,
   keepGroupDivisions,
   type ScheduleSettings
 } from '../../common/divisionScheduling'
@@ -22,12 +23,14 @@ import { DEFAULT_EVENT_DURATION_MS } from '../../common/eventTime'
 import type { Availability } from '../../common/fieldAvailability'
 import type { GameRequestTerms } from '../../common/gameApprovals'
 import { gameCalendarDay } from '../../common/gameTime'
+import { calendarDateText } from '../../common/groupCreation'
 import {
   leagueAvailability,
   type LeagueFieldWindows
 } from '../../common/leagueFieldWindows'
 import type { ExistingGames, PreviewRun } from '../../common/schedulePreviews'
 import { asFieldSize, type FieldSize } from '../../common/venues'
+import { asWindowPeriods } from '../../common/windowPeriods'
 import type { Database } from '../db/database'
 import type { Clock } from '../groups/requests'
 import type { CrossoverFiling } from '../schedule/gameApprovals'
@@ -41,14 +44,15 @@ import {
 } from '../venues/leagueFieldWindows'
 import { occupancy, teamEventHolds } from '../venues/occupancy'
 import { venueRoles } from '../venues/ownership'
+import { datesOf } from '../venues/venues'
 import { blackoutBookings } from './blackoutBookings'
 import {
   checkedOf,
   holdingOf,
   ruleContext,
-  visitorClosures
+  withClosedDays
 } from './placementChecks'
-import { ruleProblem } from './rules'
+import { type DivisionDays, ruleProblem } from './rules'
 import { runHold, type RunRole, teamEventBookings } from './teamEventBookings'
 
 export { ruleContext } from './placementChecks'
@@ -59,6 +63,12 @@ type Db = Kysely<Database>
 export interface RescheduleRef {
   previewId: string
   gameKey: string
+}
+
+/** A division's days as a preview stores them; without dates, every day. */
+export type FiledDivision = Omit<DivisionDays, 'blackouts'> & {
+  name: string
+  blackouts?: string[]
 }
 
 /** What a preview stores beside the engine's input. */
@@ -91,6 +101,11 @@ export interface Snapshot {
    * of their group since.
    */
   crossings?: Record<string, CrossoverFiling>
+  /**
+   * The divisions out of the run that some of those were filed with, by id:
+   * the days each plays, which hold those games alone.
+   */
+  filedDivisions?: Record<string, FiledDivision>
   divisions: Array<{ id: string; name: string; timezone: string }>
   fields: Array<{
     id: string
@@ -320,24 +335,68 @@ export function runGroups({
     .filter(group => group.divisionIds.length > 1)
 }
 
-/** These filings, but for those whose other division has been deleted. */
+/** The days of the divisions with these ids that have saved any, by id. */
+export async function filedDivisionDays(
+  db: Db,
+  ids: string[]
+): Promise<Map<string, Omit<FiledDivision, 'name'>>> {
+  if (ids.length === 0) return new Map()
+  const rows = await db
+    .selectFrom('division_schedule_settings')
+    .select(['division_id', 'starts_on', 'ends_on', 'windows', 'blackouts'])
+    .where('division_id', 'in', ids)
+    .execute()
+  return new Map(rows.map(row => [row.division_id, filedDaysOf(row)]))
+}
+
+/** A division's saved days as a preview stores them. */
+export function filedDaysOf(row: {
+  starts_on: unknown
+  ends_on: unknown
+  windows: unknown
+  blackouts: unknown
+}): Omit<FiledDivision, 'name'> {
+  const startsOn = calendarDateText(row.starts_on)!
+  const endsOn = calendarDateText(row.ends_on)!
+  return {
+    startsOn,
+    endsOn,
+    windows: boundedDivisionWindows(
+      asWindowPeriods(row.windows),
+      startsOn,
+      endsOn
+    ),
+    blackouts: datesOf(row.blackouts)
+  }
+}
+
+/**
+ * These filings, but for those whose other division has been deleted, and
+ * the names of the divisions they were filed with.
+ */
 async function standingCrossings(
   db: Db,
   crossings: Record<string, CrossoverFiling>
-): Promise<Record<string, CrossoverFiling>> {
+): Promise<{
+  crossings: Record<string, CrossoverFiling>
+  names: Map<string, string>
+}> {
   const filings = Object.entries(crossings)
-  if (filings.length === 0) return {}
+  if (filings.length === 0) return { crossings: {}, names: new Map() }
   const rows = await db
     .selectFrom('divisions')
-    .select('id')
+    .select(['id', 'name'])
     .where('id', 'in', [
       ...new Set(filings.map(([, filing]) => filing.crossDivisionId))
     ])
     .execute()
-  const standing = new Set(rows.map(row => row.id))
-  return Object.fromEntries(
-    filings.filter(([, filing]) => standing.has(filing.crossDivisionId))
-  )
+  const names = new Map(rows.map(row => [row.id, row.name]))
+  return {
+    crossings: Object.fromEntries(
+      filings.filter(([, filing]) => names.has(filing.crossDivisionId))
+    ),
+    names
+  }
 }
 
 /**
@@ -640,7 +699,7 @@ export async function snapshot(
               exhibition: game.exhibition
             }))
         ]
-  const crossings = await standingCrossings(db, {
+  const { crossings, names } = await standingCrossings(db, {
     ...request.crossings,
     ...(request.requireReplaced === true &&
       Object.fromEntries(
@@ -657,6 +716,14 @@ export async function snapshot(
         })
       ))
   })
+  const outside = [...names.keys()].filter(id => !inRun.has(id))
+  const days = await filedDivisionDays(db, outside)
+  const filedDivisions = Object.fromEntries(
+    outside.map((id): [string, FiledDivision] => [
+      id,
+      { name: names.get(id)!, ...days.get(id) }
+    ])
+  )
   const teamIds = [
     ...new Set([
       ...runTeams,
@@ -838,6 +905,7 @@ export async function snapshot(
     ],
     reschedules: request.reschedules,
     ...(Object.keys(crossings).length > 0 && { crossings }),
+    ...(outside.length > 0 && { filedDivisions }),
     divisions: divisions.map(division => ({
       id: division.id,
       name: division.name,
@@ -852,7 +920,7 @@ export async function snapshot(
     })),
     teams
   }
-  bookings.push(...visitorClosures(snap))
+  Object.assign(snap.engine, withClosedDays(snap))
   if (request.keep != null && request.keep.length > 0) {
     const others = [
       ...liveBookings

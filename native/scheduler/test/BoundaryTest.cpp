@@ -254,4 +254,13 @@ TEST_CASE("the request's leagues and groups: each league's times on a field, and
   CHECK(message(each).find("interleagueGames is negative") != std::string::npos);
   each.groups[0].each = {4};  // none for the second
   CHECK(message(each).find("sea_eastmajors") != std::string::npos);
+
+  // A game's closed days are one of the sets sent.
+  fixtures::Run closed;
+  closed.required = true;
+  closed.closedDays = {{"2027-03-06"}};
+  closed.matchups = {{"r", "sea_demo", "tem_hawks", "tem_owls", false, 0}};
+  CHECK(fixtures::context(closed)->required.front().closed == 0);
+  closed.matchups[0].closed = 1;
+  CHECK(message(closed).find("closed days are not in the list") != std::string::npos);
 }

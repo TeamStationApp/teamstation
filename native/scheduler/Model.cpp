@@ -730,7 +730,8 @@ std::optional<Built> buildModel(const RunContext& context, const std::vector<Spe
         for (const int i : spec.candidates)
           for (size_t c = 0; c < spec.classes.size(); ++c) {
             const Matchup& matchup = context.required[spec.classes[c].front()];
-            if (!eligible(division.freeOf(matchup.home), i) ||
+            if (!context.mayTake(division, matchup, i) ||
+                !eligible(division.freeOf(matchup.home), i) ||
                 !eligible(division.freeOf(matchup.away), i))
               continue;
             each(Column{static_cast<int>(s), division.index, i, matchup.home, matchup.away,
@@ -1170,7 +1171,7 @@ std::vector<Spec> requiredSpecs(const RunContext& context) {
       for (auto& members : spec.classes) {
         const Matchup& like = context.required[members.front()];
         if (like.home == matchup.home && like.away == matchup.away &&
-            like.exhibition == matchup.exhibition) {
+            like.exhibition == matchup.exhibition && like.closed == matchup.closed) {
           members.push_back(static_cast<int>(r));
           joined = true;
           break;

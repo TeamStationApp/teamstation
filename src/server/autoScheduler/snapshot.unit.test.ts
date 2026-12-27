@@ -11,7 +11,7 @@ import type {
   EngineBooking,
   PlannedGame
 } from '../../common/autoScheduler/types'
-import { wallInstant } from '../../common/fieldAvailability'
+import { addDays } from '../../common/calendarDates'
 import type { PreviewRun } from '../../common/schedulePreviews'
 import { TEAM_TINTS } from '../../common/teamTints'
 import { withQueryReplies } from '../../test/queryReplies'
@@ -409,6 +409,8 @@ describe('the scheduler input of several leagues', () => {
       divisions: [divisionOf('sea_east', EAST, ['fld_shared', 'fld_east'])]
     }
   }
+  /** Divisions of leagues out of the run: their saved closed days. */
+  const OUTSIDE: Record<string, string[]> = {}
   const RUN: PreviewRun = {
     leagues: [
       { leagueId: 'lea_west', seasonId: 'szn_w', divisionIds: ['sea_west'] },
@@ -520,9 +522,19 @@ describe('the scheduler input of several leagues', () => {
         if (query.sql.includes('from "games"')) return games
         if (query.sql.includes('from "group_requests"')) return proposals
         if (query.sql.includes('from "divisions" where "id" in'))
-          return ['sea_west', 'sea_east']
+          return ['sea_west', 'sea_east', ...Object.keys(OUTSIDE)]
             .filter(id => query.parameters.includes(id))
-            .map(id => ({ id }))
+            .map(id => ({ id, name: `${id} name` }))
+        if (query.sql.includes('from "division_schedule_settings"'))
+          return Object.entries(OUTSIDE)
+            .filter(([id]) => query.parameters.includes(id))
+            .map(([id, blackouts]) => ({
+              division_id: id,
+              starts_on: '2027-03-01',
+              ends_on: '2027-07-31',
+              windows: [{ from: '2027-03-01', hours: [] }],
+              blackouts
+            }))
         if (query.sql.includes('from "leagues"'))
           return [{ name: 'Westside League' }]
         if (query.sql.includes('from "division_team_parents"')) return []
@@ -731,53 +743,160 @@ describe('the scheduler input of several leagues', () => {
     expect((await multi()).snap).not.property('crossings')
   })
 
-  it('books a day the visitors’ division is closed for the visitors alone, of a game it places again that no group joins', async () => {
+  /** The input that places the Westside and Eastside game again. */
+  const placedAgain = async (
+    groups: PreviewRun['groups']
+  ): Promise<Snapshot['engine']> => {
+    const { snap } = await multi(
+      {
+        existing: 'replace',
+        teamIds: ['tem_hawks', 'tem_rays'],
+        required: [],
+        requireReplaced: true,
+        run: { ...RUN, groups }
+      },
+      [crossover('gam_cross', 'sea_west')]
+    )
+    mock.restoreAll()
+    return snap.engine
+  }
+
+  it('closes to a game it places again, and to it alone, the days of the visitors’ division that no group joins', async () => {
     const [east] = (
       SETUPS.lea_east as {
         divisions: Array<{ settings: { blackouts: string[] } }>
       }
     ).divisions
-    const build = async (
-      groups: PreviewRun['groups']
-    ): Promise<Snapshot['engine']> => {
-      const { snap } = await multi(
-        {
-          existing: 'replace',
-          teamIds: ['tem_hawks', 'tem_rays'],
-          required: [],
-          requireReplaced: true,
-          run: { ...RUN, groups }
-        },
-        [crossover('gam_cross', 'sea_west')]
-      )
-      mock.restoreAll()
-      return snap.engine
-    }
-    const closures = (
-      engine: Snapshot['engine']
-    ): Snapshot['engine']['bookings'] =>
-      engine.bookings.filter(({ key }) => key.startsWith('closed:'))
     east.settings.blackouts = ['2027-03-06']
     try {
-      const engine = await build([])
-      const [closure, ...rest] = closures(engine)
-      expect(rest).deep.equals([])
-      const zone = shared.availability.timezone
-      expect(closure).deep.equals({
-        key: `closed:sea_east:${zone}:2027-03-06`,
-        fieldId: null,
-        size: null,
-        teamIds: ['tem_rays'],
-        holdsManager: false,
-        fieldTimezone: zone,
-        start: wallInstant('2027-03-06', '00:00', zone),
-        end: wallInstant('2027-03-07', '00:00', zone)
-      })
-      expect(JSON.stringify(deviceInput(engine))).not.includes('closed:')
+      const engine = await placedAgain([])
+      expect(engine.closedDays).deep.equals([['2027-03-06']])
+      expect(engine.required?.map(({ closed }) => closed)).deep.equals([0])
+      expect(
+        engine.bookings.some(({ key }) => key.startsWith('closed:'))
+      ).equals(false)
+      // The device gets dates, by game, and no division of theirs.
+      const device = deviceInput(engine)
+      expect(device.closedDays).deep.equals([['2027-03-06']])
+      expect(JSON.stringify([device.closedDays, device.required])).not.includes(
+        'sea_east'
+      )
       // The engine knows a group's visitors, and their days, itself.
-      expect(closures(await build(RUN.groups))).deep.equals([])
+      const grouped = await placedAgain(RUN.groups)
+      expect(grouped).not.property('closedDays')
+      expect(grouped.required?.[0]).not.property('closed')
     } finally {
       east.settings.blackouts = []
+    }
+  })
+
+  it('reads the divisions out of the run that games were filed with in one query, and holds each pair’s days once', async () => {
+    const ids = ['sea_out_a', 'sea_out_b', 'sea_out_c']
+    const days = Array.from({ length: 130 }, (_, n) => addDays('2027-03-02', n))
+    const build = async (
+      count: number,
+      filedWith: string[],
+      changes: Partial<Parameters<typeof snapshot>[1]> = {}
+    ): Promise<{ snap: Snapshot; reads: number; queries: number }> => {
+      const games = Array.from({ length: count }, (_, n) => ({
+        key: `listed:prv:${n}`,
+        divisionId: 'sea_west',
+        homeTeamId: 'tem_hawks',
+        awayTeamId: 'tem_rays',
+        exhibition: false
+      }))
+      const { snap, sql } = await multi({
+        existing: 'replace',
+        run: { ...RUN, groups: [] },
+        required: games,
+        crossings: Object.fromEntries(
+          games.map(({ key }, n) => [
+            key,
+            {
+              crossDivisionId: filedWith[n % filedWith.length],
+              countsInBoth: true
+            }
+          ])
+        ),
+        ...changes
+      })
+      mock.restoreAll()
+      return {
+        snap,
+        queries: sql.length,
+        reads: sql.filter(each =>
+          each.includes('from "division_schedule_settings"')
+        ).length
+      }
+    }
+    for (const id of ids) OUTSIDE[id] = days
+    try {
+      const { snap, reads, queries } = await build(300, ids)
+      expect(reads).equals(1)
+      expect((await build(3, ids.slice(0, 1))).queries).equals(queries)
+      expect(Object.keys(snap.filedDivisions ?? {})).deep.equals(ids)
+      expect(snap.filedDivisions?.sea_out_a).deep.equals({
+        name: 'sea_out_a name',
+        startsOn: '2027-03-01',
+        endsOn: '2027-07-31',
+        windows: [{ from: '2027-03-01', until: '2027-07-31', hours: [] }],
+        blackouts: days
+      })
+      const { closedDays, required } = snap.engine
+      expect(closedDays).deep.equals([days, days, days])
+      const without = required!.map(({ closed: _closed, ...each }) => each)
+      expect(required!.every(({ closed }) => closed != null)).equals(true)
+      const grown =
+        JSON.stringify(required).length - JSON.stringify(without).length
+      expect(grown / 300).lessThan(20)
+      expect(JSON.stringify(deviceInput(snap.engine))).not.includes('sea_out')
+
+      // Those of a standing group: nothing to read, and nothing to send.
+      const standing = await build(300, ['sea_east'], { run: RUN })
+      expect(standing.reads).equals(0)
+      expect(standing.snap).not.property('filedDivisions')
+      expect(standing.snap.engine).not.property('closedDays')
+      expect(
+        standing.snap.engine.required!.some(({ closed }) => closed != null)
+      ).equals(false)
+    } finally {
+      for (const id of ids) Reflect.deleteProperty(OUTSIDE, id)
+    }
+  })
+
+  it('refuses to keep a game on a closed day of the division it was filed with, out of the run', async () => {
+    const kept: PlannedGame = {
+      key: 'kept_filed',
+      divisionId: 'sea_west',
+      homeTeamId: 'tem_hawks',
+      awayTeamId: 'tem_rays',
+      exhibition: false,
+      fieldId: 'fld_shared',
+      size: '50/70',
+      startAt: new Date(start).toISOString(),
+      endAt: new Date(end).toISOString()
+    }
+    const keep = async (days: string[]): Promise<unknown> => {
+      OUTSIDE.sea_out = days
+      const refused = await multi({
+        keep: [kept],
+        crossings: {
+          kept_filed: { crossDivisionId: 'sea_out', countsInBoth: true }
+        }
+      }).then(
+        () => null,
+        (error: unknown) => String(error)
+      )
+      mock.restoreAll()
+      return refused
+    }
+    try {
+      expect(await keep(['2027-03-13'])).equals(null)
+      expect(await keep(['2027-03-06'])).includes(
+        'sea_out name, the visiting team’s division, is closed on this date.'
+      )
+    } finally {
+      Reflect.deleteProperty(OUTSIDE, 'sea_out')
     }
   })
 

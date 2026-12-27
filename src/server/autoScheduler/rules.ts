@@ -26,6 +26,20 @@ export interface Holding {
   end: number
 }
 
+/** The days a division plays: none of these is every day. */
+export interface DivisionDays {
+  name?: string
+  /** Its dates: it plays on no day before or after them. */
+  startsOn?: string
+  endsOn?: string
+  /**
+   * Its date windows: it plays on no day outside them all, and so on none
+   * with no windows. Absent, its first and last dates alone say.
+   */
+  windows?: WindowPeriod[]
+  blackouts?: ReadonlySet<string>
+}
+
 export interface RuleContext {
   headCoaches?: Record<string, string>
   /**
@@ -56,22 +70,12 @@ export interface RuleContext {
   >
   divisions: Map<
     string,
-    {
-      name?: string
-      /** Its dates: it plays on no day before or after them. */
-      startsOn?: string
-      endsOn?: string
-      /**
-       * Its date windows: it plays on no day outside them all, and so on none
-       * with no windows. Absent, its first and last dates alone say.
-       */
-      windows?: WindowPeriod[]
+    DivisionDays & {
       /** Its league, in a run of several: `leagueId` in a run of one. */
       leagueId?: string
       /** Its league's place in the run, where its fields' times are kept. */
       league?: number
       fieldIds?: string[]
-      blackouts?: ReadonlySet<string>
       bufferMinutes: number
       doubleheaders: Doubleheaders
       maxGamesOnWeekdays?: number
@@ -80,6 +84,12 @@ export interface RuleContext {
       fallback?: { size: string; zone: string }
     }
   >
+  /**
+   * The divisions outside the run that games it places again were filed
+   * with. They close days to those games, and nothing of theirs counts in
+   * the run.
+   */
+  filedDivisions?: ReadonlyMap<string, DivisionDays>
   /**
    * Each team's limits, the strictest of the run's divisions it plays in. A
    * team left out takes its game's division's.
@@ -205,20 +215,10 @@ export function managerConflict(
 }
 
 /**
- * Whether a division of the run plays no game on this day: one before its
+ * Whether a division plays no game on this day: one before its
  * first date, after its last, outside its date windows, or blacked out.
  */
-export function closed(
-  its:
-    | {
-        startsOn?: string
-        endsOn?: string
-        windows?: WindowPeriod[]
-        blackouts?: ReadonlySet<string>
-      }
-    | undefined,
-  date: string
-): boolean {
+export function closed(its: DivisionDays | undefined, date: string): boolean {
   return (
     its != null &&
     (date < (its.startsOn ?? date) ||
@@ -233,15 +233,28 @@ export type CheckedGame = Holding & {
   fieldId: string
   size: FieldSize
   divisionId: string
-  /** A crossover's visitors' division, which plays on its own days too. */
-  crossDivisionId?: string
+  /**
+   * The visitors' divisions of a crossover, which plays on their days too: the
+   * one its visiting team is in, and the one it was filed with.
+   */
+  crossDivisionIds?: string[]
+}
+
+/** The days of a crossover's visitors' division, in the run or out of it. */
+export function visitorsDaysOf(
+  context: RuleContext,
+  divisionId: string
+): DivisionDays | undefined {
+  return (
+    context.divisions.get(divisionId) ?? context.filedDivisions?.get(divisionId)
+  )
 }
 
 /**
  * Why a game breaks one of the scheduler's hard rules, or null when it keeps
  * them all: its field is chosen and takes its size and is open for all of
- * it; its division, and for a crossover the visitors' own, plays on that
- * day; nothing else holding the field against the run is closer than the
+ * it; its division, and for a crossover each of the visitors', plays on
+ * that day; nothing else holding the field against the run is closer than the
  * later game's division's time between games, plus the size switch time when
  * the sizes differ;
  * neither team is busy then; and neither plays more games in a day, or in a
@@ -309,9 +322,11 @@ export function ruleProblem(
   if (closed(division, date))
     return `${division?.name ?? 'The division'} is closed on this date.`
   // The engine keeps a visitor to its own division's days as well.
-  const visiting = context.divisions.get(game.crossDivisionId ?? '')
-  if (closed(visiting, date))
-    return `${visiting?.name ?? 'A division'}, the visiting team’s division, is closed on this date.`
+  for (const id of game.crossDivisionIds ?? []) {
+    const visiting = visitorsDaysOf(context, id)
+    if (closed(visiting, date))
+      return `${visiting?.name ?? 'A division'}, the visiting team’s division, is closed on this date.`
+  }
   const portion = partOf(game)
   const limitsFor = (team: string): TeamLimits =>
     context.limits?.get(team) ?? limitsOf(game.divisionId, division ?? {})

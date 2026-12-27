@@ -186,6 +186,9 @@ struct Matchup {
   int away = 0;
   bool exhibition = false;
   Crossing crossing{};
+  // The days this one game can't be on, an index into `Input::closedDays`; -1
+  // for none.
+  int closed = -1;
 };
 
 struct Input {
@@ -208,6 +211,9 @@ struct Input {
   double seed = 0;
   bool hasRequired = false;
   std::vector<Matchup> required;
+  // Sets of days, each on the calendar of the field a game is on, that a
+  // required matchup may name.
+  std::vector<std::vector<int>> closedDays;
   std::unordered_map<std::string, ZoneOffsets> zones;
 
   int managerOf(int team) const {
@@ -334,6 +340,9 @@ struct DivisionContext {
   // Per team id; empty for a team the division does not know. The teams of
   // its group's other divisions are known: they visit in crossovers.
   std::vector<std::vector<uint8_t>> teamFree;
+  // Per set of `Input::closedDays` and slot: 1 on one of its days. Empty for
+  // a set that none of the division's required matchups names.
+  std::vector<std::vector<uint8_t>> closedSlots;
 
   const Settings& settings() const { return division->settings; }
   bool playsOn(int day) const {
@@ -392,12 +401,19 @@ struct RunContext {
   // Whether a game filed in a division is a crossover, and of what.
   Crossing crossingOf(const std::string& divisionId, int home, int away) const;
   TeamLimits limitsFor(const DivisionContext& division, int team) const;
+  // Whether a matchup may be on the division's slot: not on a day closed to
+  // that one game. Its teams' other games are not held.
+  bool mayTake(const DivisionContext& division, const Matchup& matchup, int slot) const {
+    return matchup.closed < 0 ||
+           division.closedSlots[static_cast<size_t>(matchup.closed)][static_cast<size_t>(slot)] == 0;
+  }
   const std::string& zoneOf(const DivisionContext& division, int field) const;
   const Field* fieldById(int field) const;
 };
 
 std::shared_ptr<RunContext> buildContext(std::shared_ptr<Input> input);
-int openSlots(const DivisionContext& division, int home, int away);
+int openSlots(const RunContext& context, const DivisionContext& division,
+              const Matchup& matchup);
 // The levels of `RunContext::levels` (`priorityLevels` in fieldRanks.ts).
 std::vector<int> priorityLevels(const Input& input);
 // String.prototype.localeCompare's order for plain names.

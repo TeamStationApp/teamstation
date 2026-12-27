@@ -349,7 +349,8 @@ class Search {
 
   bool fits(int i, const Slot& slot) const {
     const Game& game = games[i];
-    return occupancy.fits(*game.division, game.matchup->home, game.matchup->away, slot);
+    return context.mayTake(*game.division, *game.matchup, slot.index) &&
+           occupancy.fits(*game.division, game.matchup->home, game.matchup->away, slot);
   }
 
   // The earliest slot of the group the game fits, on the grid when it can be,
