@@ -769,6 +769,90 @@ describe('the phone outbox', function () {
     expect(p.rows()).deep.equals([])
   })
 
+  it('keeps nothing of a write asked to go now or not at all that gets no answer, a 5xx or a refusal', async function () {
+    for (const answer of [
+      'offline' as const,
+      { status: 502, body: { error: 'internal', message: 'Bad gateway' } },
+      {
+        status: 503,
+        body: {
+          error: 'unavailable',
+          message: 'Update TeamStation',
+          details: { reason: 'updateRequired' }
+        }
+      },
+      { status: 403, body: { error: 'forbidden', message: 'Not yours' } }
+    ]) {
+      const p = phone(
+        server({ '/games/g1/lineups': lineupsDoc('D0') }, () => answer)
+      )
+      await p.client.gameLineups('g1')
+      const before = p.document(lineupsKey('g1'))
+      let refused: unknown
+      try {
+        await p.client.saveLineups('g1', lineupSave('D0', [7]), {
+          unqueued: true
+        })
+      } catch (error) {
+        refused = error
+      }
+      expect(refused).instanceOf(HttpError)
+      expect(p.posts()).length(1)
+      expect(p.rows()).deep.equals([])
+      expect(p.document(lineupsKey('g1'))).deep.equals(before)
+      // Nothing goes once the signal is back.
+      p.client.wakeOutbox(true)
+      await p.client.drainOutbox()
+      expect(p.posts()).length(1)
+    }
+  })
+
+  it('gives up a write asked to go now or not at all once the deadline passes', async function () {
+    const p = phone(
+      server(
+        { '/games/g1/lineups': lineupsDoc('D0') },
+        async () => await new Promise<never>(() => undefined)
+      ),
+      undefined,
+      {},
+      30
+    )
+    await p.client.gameLineups('g1')
+    let refused: unknown
+    try {
+      await p.client.saveLineups('g1', lineupSave('D0'), { unqueued: true })
+    } catch (error) {
+      refused = error
+    }
+    expect(refused).property('code').equals('offline')
+    expect(p.signals.at(-1)?.aborted).equals(true)
+    expect(p.rows()).deep.equals([])
+  })
+
+  it('stores the server’s answer to a write asked to go now, on the game’s other document too', async function () {
+    const p = phone(
+      server(
+        {
+          '/games/g1/events': eventsDoc('g1', 'D0'),
+          '/games/g1/lineups': lineupsDoc('D0')
+        },
+        () => ({ body: lineupsDoc('D1') })
+      )
+    )
+    await p.client.gameEvents('g1')
+    await p.client.gameLineups('g1')
+    const saved = await p.client.saveLineups('g1', lineupSave('D0', [7]), {
+      unqueued: true
+    })
+    expect(saved.digest).equals('D1')
+    for (const key of [lineupsKey('g1'), eventsKey('g1')])
+      expect(p.document(key), key).deep.include({
+        pending: 0,
+        server_digest: 'D1'
+      })
+    expect(p.rows()).deep.equals([])
+  })
+
   it('refuses to queue a game write whose documents the phone does not hold', async function () {
     const p = phone(server({}, () => 'offline'))
     let refused: unknown
