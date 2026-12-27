@@ -9,8 +9,10 @@ import { Platform } from 'react-native'
 import {
   type AnimationObject,
   type BaseAnimationBuilder,
+  type ComplexAnimationBuilder,
   defineAnimation,
   Easing,
+  type EasingFunctionFactory,
   FadeIn,
   FadeOut,
   FadingTransition,
@@ -35,8 +37,9 @@ const easeOut = Easing.bezierFn(0.2, 0.9, 0.3, 1)
 
 /**
  * Eases to a stop, with no overshoot: the app's screen transitions' curve,
- * for `withTiming`. The web plays a layout animation's builder only at a
- * constant rate or speeding up, so the builders here fade, but for `WEB_SLIDE`.
+ * for `withTiming`. On the web a layout animation's builder eases to a stop
+ * only on a curve from `webBezier`, which `FADE_IN` and `FADE_OUT` take. The
+ * other builders here do not yet, so the web plays them at a constant rate.
  */
 export const EASE_OUT = (progress: number): number => {
   'worklet'
@@ -72,6 +75,31 @@ export const FADE_EASE = (progress: number): number => {
   const left = 1 - within(progress)
   return 1 - left * left
 }
+
+// The web reads a builder's bezier from the closure the Worklets plugin writes
+// on its factory, by these names: Bezier, x1, y1, x2, y2. `Easing.bezier`'s own
+// factory is not compiled with the app and has none, so the web plays it at a
+// constant rate.
+const Bezier = Easing.bezierFn
+const webBezier = (
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number
+): EasingFunctionFactory => ({
+  factory: () => {
+    'worklet'
+    return Bezier(x1, y1, x2, y2)
+  }
+})
+
+/** `FADE_EASE` as a bezier, for a builder on the web. */
+const WEB_FADE_EASE = webBezier(1 / 3, 2 / 3, 2 / 3, 1)
+
+/** Eases a fade out on the web; the phones' own default already slows to a stop. */
+const eased = <B extends ComplexAnimationBuilder<{ opacity: number }>>(
+  fade: B
+): B => (Platform.OS === 'web' ? fade.easing(WEB_FADE_EASE) : fade)
 
 /**
  * The curve what grows, shrinks or moves what is below it takes: a cubic ease
@@ -231,8 +259,8 @@ export const FADE_OUT_MS = 120
 const DRAWN_MS = 220
 
 /** What comes in place fades in: an `Animated.View`'s `entering`. */
-export const FADE_IN = FadeIn.duration(FADE_IN_MS).reduceMotion(
-  ReduceMotion.Never
+export const FADE_IN = eased(
+  FadeIn.duration(FADE_IN_MS).reduceMotion(ReduceMotion.Never)
 )
 
 // Reanimated draws it on the web as a CSS animation of this name, and leaves it
@@ -336,8 +364,8 @@ if (Platform.OS === 'web' && typeof document !== 'undefined')
   letPressesThrough()
 
 /** What goes in place fades out, a little faster than it came: an `exiting`. */
-export const FADE_OUT = FadeOut.duration(FADE_OUT_MS).reduceMotion(
-  ReduceMotion.Never
+export const FADE_OUT = eased(
+  FadeOut.duration(FADE_OUT_MS).reduceMotion(ReduceMotion.Never)
 )
 
 /**
@@ -583,8 +611,9 @@ export function useMovedTransitions<K extends string>(
 }
 
 // `EASE_OUT` itself on the phones, not its curve alone: a first frame that came
-// before the start time put every row beyond where it stood. The web reads only
-// a curve, and plays it at a constant rate.
+// before the start time put every row beyond where it stood. `WEB_SLIDE`'s
+// `Easing.bezier` does not reach the browser (`webBezier`), which plays that
+// slide at a constant rate.
 const SLIDE = LinearTransition.duration(200)
   .easing(EASE_OUT)
   .reduceMotion(ReduceMotion.Never)
