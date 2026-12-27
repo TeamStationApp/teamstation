@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Platform, TextInput, View } from 'react-native'
 
 import { endModalAnimations } from '../../test/heldSheets'
+import { inertTakesNoFocus } from '../../test/inertFocus'
 import { weekField } from '../../test/weekDom'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { Modal, ModalHoldContext, useHoldVisible } from './Modal'
@@ -201,18 +202,6 @@ describe('the count of modals on show', function () {
   afterEach(() => {
     undoFocus()
   })
-  /** Nothing inert takes the focus, as in a browser; jsdom lets it. */
-  function inertTakesNoFocus(): () => void {
-    const own = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'focus')!
-    HTMLElement.prototype.focus = function (this: HTMLElement, options) {
-      const inert = (node: HTMLElement | null): boolean =>
-        node != null && (node.inert || inert(node.parentElement))
-      if (!inert(this)) (own.value as typeof this.focus).call(this, options)
-    }
-    return () => {
-      Object.defineProperty(HTMLElement.prototype, 'focus', own)
-    }
-  }
 
   it('gives the focus back as a modal starts to leave, without scrolling to it', async function () {
     const host = document.createElement('div')
@@ -350,6 +339,50 @@ describe('the count of modals on show', function () {
     await played(inside())
     expect(document.querySelector('[data-testid="inside"]')).equals(null)
     expect(document.activeElement).equals(second)
+  })
+
+  it('lets go of the focus and the page at once in a modal that draws its own way out, and counts until it goes', async function () {
+    const presence = createModalPresence(30)
+    const opener = button('opener')
+    root = createRoot(document.body.appendChild(document.createElement('div')))
+    const show = async (visible: boolean, leaving: boolean): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <ModalPresenceProvider presence={presence}>
+            <Modal
+              transparent
+              animationType="none"
+              visible={visible}
+              leaving={leaving}
+            >
+              <View tabIndex={0} testID="inside" />
+            </Modal>
+          </ModalPresenceProvider>
+        )
+      })
+    }
+    opener.focus()
+    await show(true, false)
+    const inside = document.querySelector('[data-testid="inside"]')!
+    const trap = inside.closest<HTMLElement>('[aria-modal]')!.parentElement!
+    expect(document.activeElement).equals(inside)
+    await show(true, true)
+    expect(inside.isConnected).equals(true)
+    expect(document.activeElement).equals(opener)
+    expect(trap.inert).equals(true)
+    expect(trap.parentElement!.style.pointerEvents).equals('none')
+    expect(presence.open(), 'still drawn').equals(1)
+    // Opened again before it has gone, it takes both back.
+    await show(true, false)
+    expect(document.activeElement).equals(inside)
+    expect(trap.inert).equals(false)
+    expect(trap.parentElement!.style.pointerEvents).equals('')
+    await show(true, true)
+    await show(false, true)
+    await wait(60)
+    expect(inside.isConnected).equals(false)
+    expect(document.activeElement).equals(opener)
+    expect(presence.open()).equals(0)
   })
 
   it('has the opener hear that it has the focus again, as the modal hides and as it is unmounted', async function () {

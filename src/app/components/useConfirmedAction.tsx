@@ -362,7 +362,13 @@ function RisingConfirmSheet(
   const dimmed = useAnimatedStyle(() => ({ opacity: dim.value }))
   if (!present) return null
   return (
-    <Modal visible transparent animationType="none" onRequestClose={onClose}>
+    <Modal
+      visible
+      leaving={!visible}
+      transparent
+      animationType="none"
+      onRequestClose={onClose}
+    >
       <View style={styles.scrim}>
         <Animated.View style={[styles.behind, dimmed]}>
           <Pressable

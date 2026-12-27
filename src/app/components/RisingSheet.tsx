@@ -37,7 +37,7 @@ const PLACE_CAP_MS = 200
  * down. A browser times that from the frame that starts the slide, which a
  * page busy with the change just confirmed draws late: timed from the tap,
  * the sheet went with half of it still to run. No longer than that, either:
- * it takes the page's clicks until it goes.
+ * another modal waits until it has gone.
  */
 export function useSheetPresence(up: boolean): boolean {
   const [present, setPresent] = useState(up)
