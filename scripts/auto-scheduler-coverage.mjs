@@ -154,6 +154,8 @@ const tsSuites = [
   'src/server/autoScheduler/deviceValidation.unit.test.ts',
   'src/server/auth/apiKeyFamilies.test.ts',
   'src/server/autoScheduler/devicePreview.unit.test.ts',
+  'src/server/autoScheduler/previews.unit.test.ts',
+  'src/common/schedulePreviews.test.ts',
   'src/server/scheduler/deviceSettings.unit.test.ts',
   'src/server/scheduler/managerSetup.unit.test.ts',
   'src/server/routes/devicePreviews.unit.test.ts',
@@ -199,6 +201,7 @@ const tsSuites = [
   'src/server/groups/recipients.unit.test.ts',
   'src/server/autoScheduler/publishRolesRead.unit.test.ts',
   'src/server/schedule/proposeGames.unit.test.ts',
+  'src/server/schedule/scheduleGames.unit.test.ts',
   // The umpire recheck for many published games from one read.
   'src/server/umpires/assignments.unit.test.ts',
   'src/server/umpires/revalidation.integration.test.ts',
@@ -213,7 +216,7 @@ const tsSuites = [
   'src/server/venues/ownership.unit.test.ts',
   'src/app/screens/practiceSettingsWrites.test.ts',
   // Practice Scheduling 6: practices that share a slot, built, published and
-  // sent, and the practice settings' share_teams column.
+  // sent, and the practice settings' table.
   'src/server/autoScheduler/practices.integration.test.ts',
   'src/migrate/migrations/137practiceSettings.integration.test.ts',
   // Practice Scheduling 7: a venue's owners' bookings first on its fields,
@@ -226,7 +229,38 @@ const tsSuites = [
   // Practice Scheduling 7: every league's times for a field, read by anyone
   // signed in and given in short.
   'src/common/leagueTimesSummary.test.ts',
-  'src/server/routes/leagueTimesRoutes.unit.test.ts'
+  'src/server/routes/leagueTimesRoutes.unit.test.ts',
+  // Exhibition leaves the Auto-Scheduler: a flagged team is a participant.
+  'src/server/scheduler/setup.unit.test.ts',
+  // Practice settings move onto each date window, with teams' preferred times.
+  'src/migrate/migrations/160practiceWindows.integration.test.ts',
+  // Field priorities (their rules are under the autoScheduler glob above) and
+  // every division's teams in one batch.
+  'src/migrate/migrations/161fieldRanks.integration.test.ts',
+  // The leagues, seasons and fields of a run.
+  'src/migrate/migrations/162crossSchedule.integration.test.ts',
+  'src/app/scheduling/schedulerRun.test.ts',
+  'src/common/seasons.test.ts',
+  'src/common/search/types.test.ts',
+  'src/server/search/gather.test.ts',
+  'src/server/search/engine.unit.test.ts',
+  'src/server/search/readerCache.test.ts',
+  'src/server/stats/divisionTeams.unit.test.ts',
+  // Games between two divisions of a run: published, counted, sent and
+  // cleared across its leagues.
+  'src/server/groups/publicSummary.unit.test.ts',
+  'src/migrate/migrations/163crossDivisionGames.integration.test.ts',
+  'src/migrate/migrations/164scheduleIndexes.integration.test.ts',
+  'src/server/autoScheduler/send.integration.test.ts',
+  'src/server/autoScheduler/placementChecks.unit.test.ts',
+  'src/server/autoScheduler/propose.unit.test.ts',
+  'src/server/seasons/crossDivision.unit.test.ts',
+  'src/server/seasons/teamDivision.unit.test.ts',
+  'src/server/stats/records.unit.test.ts',
+  'src/server/stats/rows.unit.test.ts',
+  'src/server/routes/stats.unit.test.ts',
+  'src/server/routes/routeArgs.unit.test.ts',
+  'src/server/socket/gameFigures.unit.test.ts'
 ]
 
 if (unitOnly) {
@@ -244,6 +278,7 @@ const appSuites = [
   // The setting rows those screens hold, and the umpire screen's beside them.
   'src/app/components/settings/settingRows.test.tsx',
   'src/app/umpires/notificationsScreen.test.tsx',
+  'src/app/umpires/management.test.tsx',
   // Their buttons, eased as a write holds them.
   'src/app/components/EasedHolds.test.tsx',
   // The confirmation those screens ask.
@@ -312,6 +347,7 @@ const appSuites = [
   'src/app/components/Button.test.tsx',
   'src/app/components/AddEventCard.test.tsx',
   'src/app/screens/ScheduleClearSheet.test.tsx',
+  'src/app/screens/ScheduleSendSheet.test.tsx',
   'src/app/screens/GroupSettingsScreen.test.tsx',
   'src/app/App.teamRoutes.test.tsx',
   'src/app/screens/groupCreation.test.tsx',
@@ -330,9 +366,28 @@ const appSuites = [
   'src/app/components/ChoiceSheet.test.tsx',
   'src/app/components/Reveal.test.tsx',
   'src/app/components/Moved.test.tsx',
+  'src/app/components/presenceMotion.test.tsx',
   'src/app/components/modalPresence.test.tsx',
-  'src/app/components/ChoiceSheet.test.tsx',
-  'src/app/components/SuccessToast.test.tsx'
+  'src/app/components/SuccessToast.test.tsx',
+  // The table typed in place, and the preferred practice times on it.
+  'src/app/components/SpreadsheetTable.test.tsx',
+  'src/app/components/PreferredTimesTable.test.tsx',
+  'src/app/components/Checkbox.test.tsx',
+  // The field priority table, and its screen.
+  'src/app/components/PriorityRankTable.test.tsx',
+  'src/app/screens/FieldRanksScreen.test.tsx',
+  'src/app/components/NameLine.test.tsx',
+  // The leagues, seasons and fields of a run.
+  'src/app/screens/LeagueSearchScreen.test.tsx',
+  'src/app/screens/NeedsSeason.test.tsx',
+  'src/app/screens/SeasonPickScreen.test.tsx',
+  'src/app/screens/SeasonScreen.test.tsx',
+  'src/app/components/GroupSearchCard.test.tsx',
+  // The division groups of a run, and their table.
+  'src/app/screens/GroupDivisionsScreen.test.tsx',
+  'src/app/screens/GroupScheduleTable.test.tsx',
+  // The division page's standings and statistics, with and without exhibitions.
+  'src/app/screens/DivisionPresentation.test.tsx'
 ]
 
 if (process.env.TS_MANAGER_COACH_COVERAGE === '1') {
@@ -447,7 +502,7 @@ function run(command, args, extraEnv = {}) {
   if (result.status !== 0) failedSuites.push(`${command} ${args.join(' ')}`)
 }
 function git(args) {
-  const result = spawnSync('git', args, { encoding: 'utf8' })
+  const result = spawnSync('git', args, { encoding: 'utf8', maxBuffer: 1e9 })
   if (result.status !== 0) throw new Error(result.stderr)
   return result.stdout
 }

@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState
 } from 'react'
@@ -22,7 +23,8 @@ import Animated, {
 import { scheduleOnRN } from 'react-native-worklets'
 
 import { useLeavingCopy } from './leavingCopy'
-import { FADE_EASE } from './presenceMotion'
+import { FADE_EASE, fromFirstFrame } from './presenceMotion'
+import { pulledBack, scrollerOf } from './scrollAnchoring'
 
 /** One thing drawn, under the `id` that named it. */
 interface Copy {
@@ -33,7 +35,15 @@ interface Copy {
   enters: boolean
   /** Until when, with `hold`, it keeps its children as first drawn. */
   heldUntil: number
+  /** With `stays`, how far below its box's top it leaves. */
+  leavesAt?: number
 }
+
+/** Where a box stands in the window, as last laid out. */
+const topOf = (
+  box: React.ComponentRef<typeof View> | null
+): number | undefined =>
+  (box as unknown as HTMLElement | null)?.getBoundingClientRect().top
 
 /** What the copy around it draws. */
 const CopyNode = createContext<React.ReactNode>(null)
@@ -49,7 +59,7 @@ function Contents(): React.ReactElement {
 }
 
 /** How long a copy takes to fade in, and the shorter way out. */
-const FADE_IN_MS = 160
+export const FADE_IN_MS = 160
 const FADE_OUT_MS = 120
 /** A few frames more, before a fade in starts. */
 const FRAMES_MS = 50
@@ -62,12 +72,14 @@ const FRAMES_MS = 50
 const SPARE_PIXEL = Platform.OS === 'web' ? 0 : 1 / PixelRatio.get()
 
 /**
- * A copy that fills the box is a whole page, with glass in it, such as a tab
- * strip's pill. iOS never draws glass made under a transparent parent, not
- * even once that parent is opaque, so there the new page is never
- * transparent: it stands at once, and the old one fades out over it.
+ * Whether what comes stands at once, rather than fading in, given whether it
+ * holds glass, such as a tab strip's pill. iOS never draws glass made under a
+ * transparent parent, not even once that parent is opaque, so there what holds
+ * some is never transparent as it comes: what it takes the place of fades out
+ * over it. Everything that fades in with a strip in it asks this.
  */
-const standsAtOnce = (fill: boolean): boolean => fill && Platform.OS === 'ios'
+export const standsAtOnce = (glass: boolean): boolean =>
+  glass && Platform.OS === 'ios'
 
 type Anchor = 'stretch' | 'start' | 'end' | 'topEnd' | 'center'
 
@@ -120,17 +132,20 @@ const FadingCopy = React.memo(function FadingCopy({
     const to = leaving ? 0 : 1
     if (headed.current === to) return
     headed.current = to
-    opacity.value = withTiming(
-      to,
-      {
-        duration: leaving ? FADE_OUT_MS : FADE_IN_MS,
-        easing: FADE_EASE,
-        // The viewer's Reduce Motion setting keeps a fade.
-        reduceMotion: ReduceMotion.Never
-      },
-      finished => {
-        if (finished === true && leaving) scheduleOnRN(onGone, id)
-      }
+    // From the same frame as the `Reveal`s that move in this render.
+    opacity.value = fromFirstFrame(
+      withTiming(
+        to,
+        {
+          duration: leaving ? FADE_OUT_MS : FADE_IN_MS,
+          easing: FADE_EASE,
+          // The viewer's Reduce Motion setting keeps a fade.
+          reduceMotion: ReduceMotion.Never
+        },
+        finished => {
+          if (finished === true && leaving) scheduleOnRN(onGone, id)
+        }
+      )
     )
   }, [leaving, opacity, onGone, id])
   const fade = useAnimatedStyle(() => ({ opacity: opacity.value }))
@@ -149,6 +164,7 @@ const FadingCopy = React.memo(function FadingCopy({
       style={[
         fill && (leaving ? OVER_ALL : FILL),
         leaving && !fill && OVER[anchor],
+        leaving && copy.leavesAt != null && { top: copy.leavesAt },
         leaving &&
           !fill &&
           anchor !== 'stretch' &&
@@ -170,8 +186,8 @@ const FadingCopy = React.memo(function FadingCopy({
  * in growing while they cross: the new copy fades in in the flow while the
  * old one, drawn over it out of the flow (`position: 'absolute'`), fades out.
  * `id` names what is drawn; a new `id` starts the swap. The first draw stands
- * at once unless it `appear`s, and so on iOS does every copy that fills the
- * box (`standsAtOnce`).
+ * at once unless it `appear`s, and so on iOS does every copy that holds glass
+ * or fills the box (`standsAtOnce`).
  */
 export function InPlaceFade({
   id,
@@ -179,6 +195,8 @@ export function InPlaceFade({
   anchor = 'stretch',
   hold = false,
   fill = false,
+  glass = false,
+  stays = false,
   style,
   children
 }: {
@@ -201,16 +219,26 @@ export function InPlaceFade({
   hold?: boolean
   /**
    * Its copies fill it, for a body with `flex: 1` that scrolls inside; else
-   * each is as tall as what it draws. On iOS a new one stands at once, under
-   * the old one fading out.
+   * each is as tall as what it draws. A page of its own, it may hold glass,
+   * and comes as one that does.
    */
   fill?: boolean
+  /**
+   * There is glass in it, such as a tab strip's pill: on iOS a new copy stands
+   * at once, under the old one fading out (`standsAtOnce`).
+   */
+  glass?: boolean
+  /**
+   * The old copy fades out where it stood in the window, though what is above
+   * the box moves it in the same render. Not for one that `fill`s it.
+   */
+  stays?: boolean
   style?: StyleProp<ViewStyle>
   children: React.ReactNode
 }): React.ReactElement {
   const now = Date.now()
   const drawn = (joins: boolean): Copy => {
-    const enters = joins && !standsAtOnce(fill)
+    const enters = joins && !standsAtOnce(fill || glass)
     return {
       id,
       node: children,
@@ -220,14 +248,96 @@ export function InPlaceFade({
   }
   // The copy shown, then those leaving over it, the last to go first.
   const [copies, setCopies] = useState<Copy[]>(() => [drawn(appear)])
+  const box = useRef<React.ComponentRef<typeof View>>(null)
+  // Where the box stood before the swap this render draws.
+  const stood = useRef<number | undefined>(undefined)
   let shown = copies
   if (copies[0].id !== id) {
+    if (stays) stood.current = topOf(box.current)
     // One still leaving comes back as it was.
     const back = copies.find(copy => copy.id === id)
+    if (back != null) back.leavesAt = undefined
     shown = [back ?? drawn(true), ...copies.filter(copy => copy !== back)]
     setCopies(shown)
   }
   const current = shown[0]
+  const latest = useRef(shown)
+  // Ends the watch the last swap set for the page's scroll.
+  const unwatch = useRef<() => void>(undefined)
+  // Laid out by now, and not painted yet.
+  useLayoutEffect(() => {
+    latest.current = shown
+    const was = stood.current
+    stood.current = undefined
+    if (was == null) return
+    if (Platform.OS !== 'web') {
+      const by = (topOf(box.current) ?? was) - was
+      if (Math.abs(by) >= 0.5)
+        setCopies(list =>
+          list.map((copy, index) =>
+            index === 0
+              ? copy
+              : { ...copy, leavesAt: (copy.leavesAt ?? 0) - by }
+          )
+        )
+      return
+    }
+    const node = box.current as unknown as HTMLElement
+    const [drawnNow, justLeft] = node.children as unknown as HTMLElement[]
+    // What was put straight onto it as it left, should it be called back.
+    drawnNow.style.top = ''
+    drawnNow.style.paddingBottom = ''
+    // The old copies stand in the page as they did, though the box in it has
+    // moved by so much.
+    let last = was
+    const moveTo = (top: number): void => {
+      const moved = top - last
+      last = top
+      if (Math.abs(moved) < 0.5) return
+      // Straight onto the views: a render would come after the paint.
+      latest.current.forEach((copy, index) => {
+        if (index === 0) return
+        copy.leavesAt = (copy.leavesAt ?? 0) - moved
+        const view = node.children[index] as HTMLElement
+        view.style.top = `${copy.leavesAt}px`
+      })
+    }
+    // Until they do, a page at its end may be pulled back. Put back at once,
+    // before `usePinnedHead` hears of a scroll nobody made.
+    const pulled = pulledBack(node)
+    moveTo(node.getBoundingClientRect().top - (pulled?.by ?? 0))
+    pulled?.putBack()
+    // The one that just left holds up the page's end again, but for the space
+    // there was under it: it is given that, down to where the window ended.
+    const page = scrollerOf(node)
+    const short = pulledBack(node)
+    if (page != null && short != null) {
+      const foot = page.getBoundingClientRect().top + page.clientHeight
+      const { bottom } = justLeft.getBoundingClientRect()
+      justLeft.style.paddingBottom = `${foot + short.by - bottom}px`
+      short.putBack()
+    }
+    moveTo(node.getBoundingClientRect().top)
+    if (typeof ResizeObserver === 'undefined') return
+    // What moves the page after this and before it is painted, as
+    // `usePinnedHead` does from its observer, or as it hears of a scroll, moves
+    // them too. A listener and an observer made now hear after its own.
+    const settle = (): void => {
+      moveTo(node.getBoundingClientRect().top)
+    }
+    const observer = new ResizeObserver(() => {
+      unwatch.current?.()
+      settle()
+    })
+    unwatch.current?.()
+    unwatch.current = () => {
+      observer.disconnect()
+      page?.removeEventListener('scroll', settle)
+    }
+    page?.addEventListener('scroll', settle)
+    observer.observe(node)
+  })
+  useEffect(() => () => unwatch.current?.(), [])
   const gone = useCallback((left: string) => {
     setCopies(list =>
       list.filter((copy, index) => index === 0 || copy.id !== left)
@@ -248,7 +358,7 @@ export function InPlaceFade({
     }
   }, [current])
   return (
-    <View style={fill ? [FILL, style] : style}>
+    <View ref={box} style={fill ? [FILL, style] : style}>
       {shown.map((copy, index) => (
         <CopyNode.Provider key={copy.id} value={copy.node}>
           <FadingCopy

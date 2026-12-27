@@ -262,7 +262,7 @@ interface Moves {
   settings: string[]
   creates: Array<[GroupRef, string]>
   links: GroupLinkChoice[]
-  schedulers: GroupRef[]
+  schedulers: Array<[GroupRef, string]>
   players: string[]
   programs: Array<[string, GroupRef, string]>
 }
@@ -289,7 +289,9 @@ function screen(
           }
           onDrafts={(ref, id) => moves.programs.push(['drafts', ref, id])}
           onAutoScheduler={
-            scheduler ? ref => moves.schedulers.push(ref) : undefined
+            scheduler
+              ? (ref, id) => moves.schedulers.push([ref, id])
+              : undefined
           }
         />
       </SceneShownProvider>
@@ -397,7 +399,10 @@ describe('the Season screen', () => {
     await press(PLAYERS)
     expect(moves.players).deep.equals(['szn_spring'])
     await press(AUTO_SCHEDULER)
-    expect(moves.schedulers).deep.equals([{ kind: 'league', id: league.id }])
+    // On the season it was opened from.
+    expect(moves.schedulers).deep.equals([
+      [{ kind: 'league', id: league.id }, 'szn_spring']
+    ])
   })
 
   it('offers a visitor no gear, no menu, no Sort, no Players and no Auto-Scheduler', async () => {

@@ -20,17 +20,17 @@ import {
 import { revealCell } from '../../../rigs/schedule/gridOnPhone'
 
 /**
- * The Auto-Scheduler's Divisions row and its division grid (legacy F1 and I3a,
- * `src/app/autoSchedulerFixes{,IOS}.e2e.ts`). The row is the last card of a
- * league's Divisions tab; the grid's four number columns are spreadsheet
- * cells: a tap selects the whole number, typing replaces it, Tab and Enter
- * save, a number off the 5-minute step is refused and Escape restores the
- * saved one. On the iPhone the cell opens in place with a keyboard whose
- * return key saves.
+ * The Auto-Scheduler's division grid (legacy F1 and I3a,
+ * `src/app/autoSchedulerFixes{,IOS}.e2e.ts`), and its row, a card under the
+ * divisions on a season's page and not on its league's. The grid's four
+ * number columns are spreadsheet cells: a tap selects the whole number,
+ * typing replaces it, Tab and Enter save, a number off the 5-minute step is
+ * refused and Escape restores the saved one. On the iPhone the cell opens in
+ * place with a keyboard whose return key saves.
  */
 
 const AUTO_SCHEDULER = 'Auto-Scheduler, Fields, division settings and schedules'
-const SELECT_DIVISIONS = 'Step 2: Select division schedule constraints'
+const SELECT_DIVISIONS = 'Step 6: Select division schedule constraints'
 
 /** F1 on the web, from the `setup` stage (the legacy E7). */
 async function webCells(ctx: HarnessContext): Promise<void> {
@@ -38,20 +38,22 @@ async function webCells(ctx: HarnessContext): Promise<void> {
   const paths = stagePaths(ids)
   const regular = names.regular
   const cell = (column: string): string => `${regular} ${column}`
-  // The row is on the league's League page, under its Divisions tab, where
-  // the Regular and Playoffs divisions report to the league with no season.
+  // The League page has no row for it: the page of a season has.
   await visit(`${paths.league}?tab=divisions`)
   await pageHolds(web, names.playoffs)
-  await labelled(web, AUTO_SCHEDULER)
+  await labelled(web, AUTO_SCHEDULER, false)
   await web.m.takeScreenshot(ctx.artifact('league-divisions-after.png'))
-  // Scrolled to the end, the row is the last card, under the divisions with a
+  await visit(paths.season)
+  await pageHolds(web, names.playoffs)
+  await labelled(web, AUTO_SCHEDULER)
+  // Scrolled to it, the row is a card of its own, under the divisions with a
   // gap above it, and the hero card above holds none.
   await web.m.scrollUntilVisible({
     element: { css: labelCss(AUTO_SCHEDULER) },
     timeout: 20000
   })
   await web.m.waitForAnimationToEnd()
-  await ctx.checkpoint('row-ends-divisions', {
+  await ctx.checkpoint('row-under-divisions', {
     expect: [{ text: literal(names.playoffs) }],
     readBack: async () => {
       const placement = await web.page.evaluate(
@@ -63,18 +65,12 @@ async function webCells(ctx: HarnessContext): Promise<void> {
           const last = cards[cards.length - 1]
           // The hero card: the gear's largest ancestor that holds no
           // division row.
-          let hero = document.querySelector('[aria-label="League settings"]')!
+          let hero = document.querySelector('[aria-label="Season settings"]')!
           while (
             hero.parentElement !== null &&
             !hero.parentElement.contains(last)
           )
             hero = hero.parentElement
-          let card = row
-          while (
-            card.parentElement !== null &&
-            !card.parentElement.contains(last)
-          )
-            card = card.parentElement
           let list = last as Element
           while (
             list.parentElement !== null &&
@@ -87,7 +83,6 @@ async function webCells(ctx: HarnessContext): Promise<void> {
               Node.DOCUMENT_POSITION_FOLLOWING
             ),
             inHero: hero.contains(row),
-            lastChild: card.parentElement!.lastElementChild === card,
             gap:
               row.getBoundingClientRect().top -
               list.getBoundingClientRect().bottom,
@@ -98,11 +93,7 @@ async function webCells(ctx: HarnessContext): Promise<void> {
         AUTO_SCHEDULER,
         [`Open ${names.regular}`, `Open ${names.playoffs}`]
       )
-      expect(placement).deep.include({
-        after: true,
-        inHero: false,
-        lastChild: true
-      })
+      expect(placement).deep.include({ after: true, inHero: false })
       // The section's gap and the larger one added to it.
       expect(placement.gap).greaterThan(24)
       expect(placement.bottom).lessThan(placement.height)
@@ -128,13 +119,22 @@ async function webCells(ctx: HarnessContext): Promise<void> {
   await cellSelected(web, cell('Time between games in minutes'), '10')
   await web.m.inputText({ text: '5' })
   await web.m.pressKey({ key: 'Tab' })
-  await cellSelected(web, cell('Regular-season games'), '4')
+  await cellSelected(web, cell('Total games'), '4')
   await web.m.inputText({ text: '6' })
   await web.m.pressKey({ key: 'Tab' })
-  await cellSelected(web, cell('Exhibition games'), '1')
-  await web.m.inputText({ text: '2' })
+  // # Total is followed by the weekly maxima: no exhibition column.
+  await cellSelected(
+    web,
+    cell('Most games a team plays on weekdays in a week'),
+    '200'
+  )
+  await web.m.inputText({ text: '3' })
   await web.m.pressKey({ key: 'Enter' })
-  await labelled(web, `${cell('Exhibition games')}: 2`)
+  await labelled(
+    web,
+    `${cell('Most games a team plays on weekdays in a week')}: 3`
+  )
+  await labelled(web, `${cell('Exhibition games')}: 1`, false)
   // A number off the 5-minute step is refused, and the cell stays open with
   // it selected; Escape restores the saved number.
   await web.m.tapOn({
@@ -160,12 +160,16 @@ async function webCells(ctx: HarnessContext): Promise<void> {
         game_minutes: saved!.gameMinutes,
         buffer_minutes: saved!.bufferMinutes,
         regular_games: saved!.regularGames,
+        max_games_on_weekdays: saved!.maxGamesOnWeekdays,
+        // The stored exhibition count stays as it was: the grid no longer
+        // shows or edits it.
         exhibition_games: saved!.exhibitionGames
       }).deep.equals({
         game_minutes: 100,
         buffer_minutes: 5,
         regular_games: 6,
-        exhibition_games: 2
+        max_games_on_weekdays: 3,
+        exhibition_games: 1
       })
     }
   })
@@ -207,8 +211,12 @@ async function webCells(ctx: HarnessContext): Promise<void> {
               valueOf('gameMinutes'),
               valueOf('bufferMinutes'),
               valueOf('regularGames'),
-              valueOf('exhibitionGames')
+              valueOf('maxGamesOnWeekdays')
             ],
+            exhibitionCell:
+              document.querySelector(
+                `[data-testid="grid-cell-${divisionId}-exhibitionGames"]`
+              ) != null,
             teams: teams.textContent,
             teamsLabel: teams.getAttribute('aria-label'),
             teamsWidth: box(`${division} Teams: `).width,
@@ -226,8 +234,7 @@ async function webCells(ctx: HarnessContext): Promise<void> {
               'Teams',
               'Game MINS',
               'Between MINS',
-              '# Regular',
-              '# Exhibition'
+              '# Total'
             ].map(title => {
               const node = [...table.querySelectorAll('div')].find(
                 item =>
@@ -245,18 +252,15 @@ async function webCells(ctx: HarnessContext): Promise<void> {
         ids.division,
         regular
       )
-      for (const header of [
-        'GAME MINS',
-        'BETWEEN MINS',
-        '# REGULAR',
-        '# EXHIBITION'
-      ])
+      for (const header of ['GAME MINS', 'BETWEEN MINS', '# TOTAL'])
         expect(grid.headers).includes(header)
-      expect(grid.values).deep.equals(['100', '5', '6', '2'])
-      expect(grid.teams).equals('7 + 2')
-      expect(grid.teamsLabel).equals(
-        `${regular} Teams: 7 teams and 2 exhibition teams`
-      )
+      for (const header of ['# REGULAR', '# EXHIBITION'])
+        expect(grid.headers).not.includes(header)
+      expect(grid.values).deep.equals(['100', '5', '6', '3'])
+      expect(grid.exhibitionCell).equals(false)
+      // Every active team counts, the two flagged exhibition teams included.
+      expect(grid.teams).equals('9')
+      expect(grid.teamsLabel).equals(`${regular} Teams: 9 teams`)
       expect(grid.adjacent).equals(true)
       // Teams is 4.5 rem, where it was 7; Size is a little wider, for 46/60 MP.
       expect(grid.teamsWidth).equals(72)
@@ -322,10 +326,6 @@ async function phoneCell(ctx: HarnessContext): Promise<void> {
   const { m, ids, names, visit } = await openStageApp(ctx, 'setup')
   const gameMins = `${names.regular} Game length in minutes`
   await visit(stagePaths(ids).scheduler)
-  await m.assertVisible({
-    text: `(?i)${literal(SELECT_DIVISIONS)}`,
-    timeout: 20000
-  })
   await revealCell(m, `grid-cell-${ids.division}-gameMinutes`)
   // A tap as the scroll settles can be lost: tap until the cell opens.
   const editor = `grid-cell-input-${ids.division}-gameMinutes`

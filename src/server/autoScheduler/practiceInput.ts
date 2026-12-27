@@ -1,5 +1,9 @@
 import { type Kysely, sql } from 'kysely'
 
+import {
+  effectiveRanks,
+  rankTenths
+} from '../../common/autoScheduler/fieldRanks'
 import { badRequest } from '../../common/errors'
 import { gameCalendarDay } from '../../common/gameTime'
 import { leagueAvailability } from '../../common/leagueFieldWindows'
@@ -176,6 +180,19 @@ export async function practiceInput(
           }
         ]
   })
+  // Each division's priority on the fields it can practice on, in tenths.
+  const ranksOf = ({
+    fieldIds,
+    fieldRanks
+  }: (typeof divisions)[number]['settings']): Record<string, number> =>
+    Object.fromEntries(
+      Object.entries(
+        effectiveRanks(
+          fieldRanks,
+          selected.filter(field => fieldIds.includes(field.id))
+        )
+      ).map(([id, rank]) => [id, rankTenths(rank)])
+    )
   // How this league's build treats another booking on a field: an owner
   // passes over the bookings of leagues that do not own the venue, and any
   // other league may place a practice over another league's booking.
@@ -380,6 +397,7 @@ export async function practiceInput(
           ? await Promise.all(
               divisions.map(async division => ({
                 ...division,
+                fieldRanks: ranksOf(division.settings),
                 publishedSlots: await publishedSlots(db, division)
               }))
             )
@@ -412,10 +430,14 @@ export async function practiceInput(
 }
 
 /**
- * IDs for coaches, and for teams this build does not schedule, stay on the
- * server.
+ * The input as the device gets it, with how long it may place practices
+ * (`solverLimitMs`). IDs for coaches, and for teams this build does not
+ * schedule, stay on the server, with those teams' preferred times.
  */
-export function practiceDeviceInput(input: PracticeInput): PracticeInput {
+export function practiceDeviceInput(
+  input: PracticeInput,
+  solverLimitMs: number
+): PracticeInput {
   const participants = new Set(input.divisions.flatMap(s => s.teamIds))
   const outside = new Map<string, string>()
   const coaches = new Map<string, string>()
@@ -435,6 +457,22 @@ export function practiceDeviceInput(input: PracticeInput): PracticeInput {
     )
   return {
     ...input,
+    solverLimitMs,
+    divisions: input.divisions.map(division => {
+      const { fieldRanks: _stored, ...settings } = division.settings
+      return {
+        ...division,
+        settings: {
+          ...settings,
+          teamPreferences: Object.fromEntries(
+            division.teamIds.flatMap(id => {
+              const days = settings.teamPreferences?.[id]
+              return days === undefined ? [] : [[id, days]]
+            })
+          )
+        }
+      }
+    }),
     gameDays: aliases(input.gameDays),
     ...(input.gameDaysByTimezone !== undefined && {
       gameDaysByTimezone: Object.fromEntries(

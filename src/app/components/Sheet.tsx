@@ -153,6 +153,7 @@ function KeptSheet(
       transparent
       animationType="none"
       visible={present}
+      leaving={!visible}
       claims={claims}
       onDismiss={onDismiss}
       onRequestClose={() => {

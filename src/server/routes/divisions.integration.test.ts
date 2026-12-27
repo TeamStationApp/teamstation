@@ -12,6 +12,7 @@ import { migrations } from '../../migrate/migrations'
 import { migrateUp } from '../../migrate/runner'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
 import {
+  addCrossover,
   type CrossDivisionWorld,
   crossDivisionWorld
 } from '../../test/crossDivisionWorld'
@@ -26,6 +27,7 @@ import { jsonBody } from '../jsonBody'
 import type { MediaContext } from '../media/mediaContext'
 import { withActor } from '../middleware/withAuth'
 import { errorHandler } from '../middleware/withErrors'
+import { listedIn } from '../seasons/crossDivision'
 import { divisionRoutes, scheduleOf, schedulePage } from './divisions'
 
 /**
@@ -587,6 +589,56 @@ describe('GET /divisions', function () {
         }
       )
       expect(page.counts?.total).equals(3)
+    })
+
+    it('is on both schedules as a crossover, whose away team’s newest division is its own while it counts there', async function () {
+      for (const countsInBoth of [true, false]) {
+        const game = await addCrossover(the(), world, {
+          home: 'c1',
+          away: 'd1',
+          countsInBoth
+        })
+        const newest = async (teamId: string): Promise<unknown> => {
+          const { counts } = await schedulePage(
+            the(),
+            media,
+            { teamId },
+            {
+              limit: 20,
+              around: false,
+              whole: {
+                untilInclusive: false,
+                order: 'desc',
+                upcoming: false,
+                past: false,
+                future: false,
+                omitCancelled: false,
+                played: false
+              }
+            }
+          )
+          expect(counts).not.have.property('newestGameId')
+          return counts?.newestDivisionId
+        }
+        try {
+          expect(await newest(world.teams.c1)).equals(world.c)
+          expect(await newest(world.teams.d1)).equals(
+            countsInBoth ? world.d : world.c
+          )
+          const ids = async (divisionId: string): Promise<string[]> =>
+            (
+              await the()
+                .selectFrom('games')
+                .select('id')
+                .where(listedIn([divisionId]))
+                .execute()
+            ).map(({ id }) => id)
+          expect(await ids(world.c)).include(game)
+          expect((await ids(world.d)).includes(game)).equals(countsInBoth)
+        } finally {
+          await the().deleteFrom('games').where('id', '=', game).execute()
+        }
+      }
     })
 
     it('stops listing a game of a team that left the division', async function () {

@@ -1,5 +1,7 @@
 import { expect } from 'chai'
 
+import type { ScheduleSettings } from '../../../../src/common/divisionScheduling'
+import type { FieldSize } from '../../../../src/common/venues'
 import { eventually } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import {
@@ -8,6 +10,7 @@ import {
   type WebSession
 } from '../../../core/spec'
 import {
+  api,
   labelCss,
   labelled,
   literal,
@@ -21,15 +24,16 @@ import {
   tapLabel,
   tapText
 } from '../../../rigs/schedule/divisionStages'
-import { gone } from '../../../rigs/schedule/schedulerSteps'
+import { scrollToGrid } from '../../../rigs/schedule/gridOnPhone'
+import { gone, tapUncovered } from '../../../rigs/schedule/schedulerSteps'
 
 /**
  * A division's constraints live in one grid row and its own page (legacy
  * `src/app/deviceAutoScheduler{,IOS}.e2e.ts`). On the web every division is a
  * row of one table whose numeric columns save with Tab, whose size and
  * doubleheader pickers persist and whose weekly maxima refuse what is out of
- * range; the division's page sets its field size, disabling a field that size
- * cannot use, and its fields, with none chosen stopping a run; its title
+ * range; the division's page disables a field of another size than the
+ * division's and sets its fields, with none chosen stopping a run; its title
  * hands off to the header. On an iPad the weekly maximum takes a number from
  * the keyboard and the division's page moves a date window's start.
  */
@@ -65,9 +69,9 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
     [
       'scheduler',
       paths.scheduler,
-      'Step 2: Select division schedule constraints'
+      'Step 6: Select division schedule constraints'
     ],
-    // The division's own page: its windows, blackout days, size and fields;
+    // The division's own page: its windows, blackout days and fields;
     // its weekday limits are the grid's since a86703d7e.
     ['constraints', constraints, 'Times are local to each field.'],
     ['venue', paths.venue, 'Step 2: Date windows'],
@@ -79,7 +83,7 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
     await web.m.takeScreenshot(ctx.artifact(`${name}-after.png`))
   }
   await visit(paths.scheduler)
-  await pageHolds(web, 'Step 2: Select division schedule constraints')
+  await pageHolds(web, 'Step 6: Select division schedule constraints')
   await ctx.checkpoint('one-table', {
     readBack: async () => {
       const body = String(
@@ -97,29 +101,25 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
     }
   })
   // Off and on again: the division's checkbox, "Auto-schedule <division>" (a86703d7e).
-  await web.m.tapOn({
-    css: labelCss(`Auto-schedule ${names.playoffs}`),
-    timeout: 15000
-  })
-  await web.m.tapOn({
-    css: labelCss(`Auto-schedule ${names.playoffs}`),
-    timeout: 15000
-  })
+  await tapUncovered(web.m, labelCss(`Auto-schedule ${names.playoffs}`))
+  await tapUncovered(web.m, labelCss(`Auto-schedule ${names.playoffs}`))
   const rowLabels = [
     'Game length in minutes',
     'Time between games in minutes',
-    'Regular-season games',
-    'Exhibition games'
+    'Total games'
   ]
-  await web.m.tapOn({
-    css: labelCss(`${regular} Game length in minutes: 90`),
-    timeout: 15000
-  })
-  for (const [index, value] of ['95', '15', '4', '1'].entries()) {
+  await tapUncovered(web.m, labelCss(`${regular} Game length in minutes: 90`))
+  for (const [index, value] of ['95', '15', '4'].entries()) {
     await numberSelected(web, `${regular} ${rowLabels[index]}`)
     await web.m.inputText({ text: value })
     await web.m.pressKey({ key: 'TAB' })
   }
+  // Past # Total, Tab opens the weekly maximum: there is no exhibition
+  // column. Escape leaves it as it was.
+  await numberSelected(
+    web,
+    `${regular} Most games a team plays on weekdays in a week`
+  )
   await web.m.pressKey({ key: 'ESCAPE' })
   await ctx.checkpoint('columns-saved-with-tab', {
     readBack: async () => {
@@ -128,8 +128,8 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
         saved?.gameMinutes,
         saved?.bufferMinutes,
         saved?.regularGames,
-        saved?.exhibitionGames
-      ]).deep.equals([95, 15, 4, 1])
+        saved?.maxGamesOnWeekdays
+      ]).deep.equals([95, 15, 4, 200])
     }
   })
   await web.m.tapOn({ css: `[aria-label^="${regular} Size:"]`, timeout: 15000 })
@@ -147,11 +147,8 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
   await web.m.inputText({ text: '201' })
   await web.m.pressKey({ key: 'ENTER' })
   await pageHolds(web, 'Max weekday games: choose 0 to 200.')
-  await web.m.tapOn({
-    css: `input[aria-label="Edit ${weekdays}"]`,
-    timeout: 15000
-  })
-  await web.m.pressKey({ key: 'CTRL+A' })
+  // Refused, it stays, selected, to be typed over.
+  await numberSelected(web, weekdays)
   await web.m.inputText({ text: '2' })
   await web.m.pressKey({ key: 'ENTER' })
   await labelled(web, `${weekdays}: 2`)
@@ -165,8 +162,23 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
       ).equals(2)
     }
   })
-  await tapLabel(web, 'Required field size 60/90')
-  await pageHolds(web, 'Field size saved.')
+  // The size is the grid's: here a field of another one can't be chosen.
+  const settingsPath = `/divisions/${encodeURIComponent(ids.division)}/schedule-settings`
+  const { settings } = await api<{ settings: ScheduleSettings }>(
+    web,
+    'GET',
+    settingsPath
+  )
+  const sized = async (fieldSize: FieldSize): Promise<void> => {
+    await api(web, 'PUT', settingsPath, {
+      ...settings,
+      fieldSize,
+      fieldIds: []
+    })
+    await visit(constraints)
+    await labelled(web, fieldOne)
+  }
+  await sized('60/90')
   await ctx.checkpoint('size-disables-field', {
     readBack: async () => {
       expect(
@@ -180,13 +192,11 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
       ).equals('true')
     }
   })
-  // Each save's notice is the toast over the page, which fades: a notice
-  // the next save repeats is waited out first, so the one read is its own.
-  await gone(web.page, 'Field size saved.')
-  await tapLabel(web, 'Required field size 50/70')
-  await pageHolds(web, 'Field size saved.')
+  await sized('50/70')
   await tapLabel(web, fieldOne)
   await pageHolds(web, 'Fields saved.')
+  // Each save's notice is the toast over the page, which fades: a notice
+  // the next save repeats is waited out first, so the one read is its own.
   await gone(web.page, 'Fields saved.')
   await tapLabel(web, fieldOne)
   await pageHolds(web, 'Fields saved.')
@@ -201,7 +211,7 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
   await visit(paths.scheduler)
   await pageHolds(web, 'no chosen field')
   await visit(constraints)
-  await pageHolds(web, 'Step 4: Select fields to use')
+  await pageHolds(web, 'Step 3: Select fields to use')
   await tapLabel(web, fieldOne)
   await pageHolds(web, 'Fields saved.')
   await ctx.checkpoint('field-chosen-again', {
@@ -233,7 +243,7 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
   // The Auto-Scheduler wide, as a desk shows it.
   await web.resize({ width: 1200, height: 900 })
   await visit(paths.scheduler)
-  await pageHolds(web, 'Step 2: Select division schedule constraints')
+  await pageHolds(web, 'Step 6: Select division schedule constraints')
   await ctx.checkpoint('scheduler-wide', { readBack: async () => undefined })
   await web.m.takeScreenshot(ctx.artifact('scheduler-wide.png'))
 }
@@ -248,6 +258,7 @@ async function tabletConstraints(ctx: HarnessContext): Promise<void> {
   const weekdays = `${names.regular} Most games a team plays on weekdays in a week`
   const weekend = `${names.regular} Most games a team plays on the weekend in a week`
   await visit(stagePaths(ids).scheduler)
+  await scrollToGrid(m)
   await m.assertVisible({ text: literal(`${weekdays}: 200`), timeout: 30000 })
   await tap(`${weekdays}: 200`)
   // The number is selected, so what is typed replaces it.

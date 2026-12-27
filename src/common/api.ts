@@ -38,9 +38,11 @@ import { asChatBoxCursor } from './chatHistory'
 import { CHAT_KINDS_HEADER, NEWER_CHAT_KINDS } from './chatKinds'
 import { type Approval, asApproval, asBuildsLink } from './distribution'
 import {
+  asCrossSchedule,
   asDivisionScheduleSettings,
   asScheduleSetup,
   asSetupField,
+  type CrossSchedule,
   type DivisionScheduleSettings,
   type ScheduleSettings,
   type ScheduleSetup,
@@ -6313,6 +6315,19 @@ export class TeamStationClient {
     )
   }
 
+  /**
+   * A league alone, for its name and picture: `group`'s whole detail reads
+   * each of its divisions and teams, of every year, and all their games. A
+   * server that does not know the view answers that, which holds the same.
+   */
+  async leagueBrief(id: string): Promise<GroupBrief> {
+    return await this.request(
+      'GET',
+      `${groupPath({ kind: 'league', id })}?view=brief`,
+      asGroupBrief
+    )
+  }
+
   async createGroup(body: CreateGroup): Promise<{
     id: string
     kind: GroupKind
@@ -6737,8 +6752,8 @@ export class TeamStationClient {
   }
 
   /**
-   * Venues for the Field Manager: a search, a list near a point, or the
-   * venues some leagues own. See `GET /venues`.
+   * Venues for the Field Manager: a search or a list near a point, with some
+   * leagues' own venues first (alone, without a search). See `GET /venues`.
    */
   async venues(
     options: {
@@ -6763,7 +6778,11 @@ export class TeamStationClient {
     ).items
   }
 
-  /** Prepare the league calendar, place practices on this device, then save the proposed times. */
+  /**
+   * Prepare the league calendar, place practices on this device, then save
+   * the proposed times. The session hears each step, answers a time limit
+   * and aborts the build, as for a game build.
+   */
   async buildPracticePreview(
     leagueId: string,
     divisionIds: string[],
@@ -6783,7 +6802,7 @@ export class TeamStationClient {
         encodeURIComponent(leagueId) +
         '/practice-previews/preparations',
       asPracticePreparation,
-      { divisionIds }
+      { divisionIds, supportsRunInput: true }
     )
     const path = '/practice-previews/' + encodeURIComponent(prepared.id)
     let sent = false
@@ -6796,8 +6815,15 @@ export class TeamStationClient {
       checkAbort()
       const { buildDevicePractices } =
         await import('./practiceScheduler/device')
-      const result = await buildDevicePractices(prepared.input, signal)
+      onProgress?.({ kind: 'phase-start', phase: 'practices' })
+      started = Date.now()
+      const result = await buildDevicePractices(prepared.input, session)
       checkAbort()
+      onProgress?.({
+        kind: 'phase',
+        phase: 'practices',
+        ms: Date.now() - started
+      })
       onProgress?.({ kind: 'phase-start', phase: 'upload' })
       started = Date.now()
       sent = true
@@ -6866,30 +6892,47 @@ export class TeamStationClient {
         games: asObject({ cleared: asNumber, kept: asNumber }),
         practices: asObject({ deleted: asNumber }),
         pendingRequests: asNumber,
+        // Absent from a server that does not count them yet.
+        interleagueLeft: asOptional(
+          asObject({ games: asNumber, leagueNames: asArray(asString) }),
+          () => ({ games: 0, leagueNames: [] })
+        ),
         reviewToken: asString
       }),
       { ...selection, reviewToken }
     )
   }
 
-  /** Release pending game approvals and send the selected divisions' current team summaries. */
+  /**
+   * Release pending game approvals and send the selected divisions' current
+   * team summaries, those of the leagues scheduled with it (`runLeagueIds`)
+   * included.
+   */
   async sendSchedules(
     leagueId: string,
-    divisionIds: string[]
+    divisionIds: string[],
+    options: { runLeagueIds?: string[] } = {}
   ): Promise<{ teams: number; released: number }> {
     return await this.request(
       'POST',
       `/leagues/${encodeURIComponent(leagueId)}/schedule-sends`,
       asObject({ teams: asNumber, released: asNumber }),
-      { divisionIds }
+      { divisionIds, ...options }
     )
   }
 
-  /** The league's Auto-Scheduler setup: its divisions, fields and choices. */
-  async scheduleSetup(leagueId: string): Promise<ScheduleSetup> {
+  /**
+   * The league's Auto-Scheduler setup: its divisions, fields and choices.
+   * With `seasonId`, only that season's divisions.
+   */
+  async scheduleSetup(
+    leagueId: string,
+    options: { seasonId?: string } = {}
+  ): Promise<ScheduleSetup> {
+    const { seasonId } = options
     return await this.request(
       'GET',
-      `/leagues/${encodeURIComponent(leagueId)}/schedule-setup`,
+      `/leagues/${encodeURIComponent(leagueId)}/schedule-setup${seasonId === undefined ? '' : `?seasonId=${encodeURIComponent(seasonId)}`}`,
       asScheduleSetup
     )
   }
@@ -6933,7 +6976,8 @@ export class TeamStationClient {
       'POST',
       `/leagues/${encodeURIComponent(leagueId)}/schedule-previews/preparations`,
       asPreparedPreview,
-      request
+      // This app builds from the current input: no exhibition games.
+      { ...request, supportsRunInput: true }
     )
     onProgress?.({
       kind: 'phase',
@@ -7082,12 +7126,15 @@ export class TeamStationClient {
     )
   }
 
-  /** The league's published games that need rescheduling. */
-  async gamesToReschedule(leagueId: string): Promise<GameToReschedule[]> {
+  /** The published games of one of the league's seasons that need rescheduling. */
+  async gamesToReschedule(
+    leagueId: string,
+    seasonId: string
+  ): Promise<GameToReschedule[]> {
     return (
       await this.request(
         'GET',
-        `/leagues/${encodeURIComponent(leagueId)}/games-to-reschedule`,
+        `/leagues/${encodeURIComponent(leagueId)}/games-to-reschedule?seasonId=${encodeURIComponent(seasonId)}`,
         asObject({ items: asArray(asGameToReschedule) })
       )
     ).items
@@ -7110,6 +7157,26 @@ export class TeamStationClient {
       asScheduleSetup,
       choice
     )
+  }
+
+  /**
+   * Saves what the league's next schedule takes in beside its own season.
+   * `seasonId` is the one its setup was read for: the server keeps what that
+   * read did not show.
+   */
+  async saveCrossSchedule(
+    leagueId: string,
+    crossSchedule: CrossSchedule,
+    seasonId?: string
+  ): Promise<CrossSchedule> {
+    return (
+      await this.request(
+        'PUT',
+        `/leagues/${encodeURIComponent(leagueId)}/schedule-setup`,
+        asObject({ crossSchedule: asCrossSchedule }),
+        { crossSchedule, ...(seasonId !== undefined && { seasonId }) }
+      )
+    ).crossSchedule
   }
 
   /**
@@ -7215,6 +7282,17 @@ export class TeamStationClient {
       `/divisions/${encodeURIComponent(divisionId)}/practice-settings`,
       asPracticeSettings,
       addedFieldIds == null ? settings : { ...settings, addedFieldIds }
+    )
+  }
+
+  /** What a division's schedule is built from, as it is stored. */
+  async scheduleSettings(
+    divisionId: string
+  ): Promise<DivisionScheduleSettings> {
+    return await this.request(
+      'GET',
+      `/divisions/${encodeURIComponent(divisionId)}/schedule-settings`,
+      asDivisionScheduleSettings
     )
   }
 
@@ -9295,12 +9373,19 @@ export class TeamStationClient {
    */
   async playerStats(
     userId: string,
-    filter: { divisionId?: string; teamId?: string; year?: number } = {}
+    filter: {
+      divisionId?: string
+      teamId?: string
+      year?: number
+      includeExhibitions?: boolean
+    } = {}
   ): Promise<PlayerStats> {
     const query = new URLSearchParams()
     if (filter.divisionId != null) query.set('divisionId', filter.divisionId)
     if (filter.teamId != null) query.set('teamId', filter.teamId)
     if (filter.year != null) query.set('year', String(filter.year))
+    if (filter.includeExhibitions != null)
+      query.set('includeExhibitions', String(filter.includeExhibitions))
     const text = query.toString()
     return await this.request(
       'GET',
@@ -9335,10 +9420,13 @@ export class TeamStationClient {
     )
   }
 
-  async divisionStats(divisionId: string): Promise<DivisionStats> {
+  async divisionStats(
+    divisionId: string,
+    filter: { includeExhibitions?: boolean } = {}
+  ): Promise<DivisionStats> {
     return await this.request(
       'GET',
-      `/divisions/${encodeURIComponent(divisionId)}/stats`,
+      `/divisions/${encodeURIComponent(divisionId)}/stats${filter.includeExhibitions == null ? '' : `?includeExhibitions=${String(filter.includeExhibitions)}`}`,
       asDivisionStats
     )
   }

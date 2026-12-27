@@ -62,6 +62,48 @@ describe('searchShowsKinds', function () {
   })
 })
 
+describe('a search for the leagues the reader administers', function () {
+  const frame = {
+    type: 'search',
+    seq: 1,
+    text: 'side',
+    location: null,
+    mode: 'adminLeagues'
+  }
+
+  it('is a mode of its own, for no team or game', function () {
+    expect(askOfFrame(asSearchFrame(frame))).deep.equals({
+      text: 'side',
+      location: null,
+      mode: 'adminLeagues'
+    })
+    expect(() => asSearchFrame({ ...frame, forTeam: 'tem_a' })).throws(
+      'forTeam only in mode people'
+    )
+    expect(() => asSearchFrame({ ...frame, mode: 'leagues' })).throws()
+  })
+})
+
+describe('whether a league found has a season', function () {
+  const row = {
+    kind: 'league',
+    id: 'lea_a',
+    name: 'Eastside',
+    imageUrl: null,
+    cityLine: null,
+    associations: '',
+    follow: null
+  }
+
+  it('is read when it is told, and left out when it is not', function () {
+    expect(asSearchResult({ ...row, hasSeason: false })).deep.equals({
+      ...row,
+      hasSeason: false
+    })
+    expect(asSearchResult(row)).not.have.property('hasSeason')
+  })
+})
+
 describe('location ids', function () {
   it('writes each kind', function () {
     expect(cityLocationId('1')).equals('geonames:1')

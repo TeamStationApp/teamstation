@@ -1,18 +1,13 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import {
-  division,
-  EXHIBITION_TEAMS,
-  fixedGame,
-  PARTICIPANTS
-} from './fixtures.test'
+import { division, fixedGame, PARTICIPANTS } from './fixtures.test'
 import {
   buildMatchups,
   divisionNeeds,
   divisionTeams,
-  exhibitionOpponents,
   fixedCounts,
+  keyMatchups,
   type Matchup,
   orient,
   regularPairs
@@ -28,21 +23,16 @@ function matchups(
 ): Matchup[] {
   return buildMatchups(
     of,
-    {
-      regular: of.settings.regularGames,
-      exhibition: of.settings.exhibitionGames
-    },
+    { regular: of.settings.regularGames },
     fixed,
     active,
     mulberry32(seed)
   )
 }
 
-function gamesOf(list: Matchup[], team: string, exhibition: boolean): number {
+function gamesOf(list: Matchup[], team: string): number {
   return list.filter(
-    game =>
-      game.exhibition === exhibition &&
-      (game.homeTeamId === team || game.awayTeamId === team)
+    game => game.homeTeamId === team || game.awayTeamId === team
   ).length
 }
 
@@ -59,13 +49,19 @@ const teams = (n: number): string[] =>
   Array.from({ length: n }, (_, i) => `tem_${i}`)
 
 describe('buildMatchups', () => {
-  it('gives every participant its regular and exhibition games', () => {
+  it('gives every participant its games, all regular-season games', () => {
     const list = matchups(division())
-    expect(list).length(14 + 7)
-    for (const team of PARTICIPANTS) {
-      expect(gamesOf(list, team, false)).equals(4)
-      expect(gamesOf(list, team, true)).equals(1)
-    }
+    expect(list).length(14)
+    for (const team of PARTICIPANTS) expect(gamesOf(list, team)).equals(4)
+    expect(list.every(game => !game.exhibition)).equals(true)
+  })
+
+  it('gives a team once flagged for exhibition the same games as the rest', () => {
+    const flagged = [...PARTICIPANTS, 'tem_otters']
+    const list = matchups(division({}, { participants: flagged }))
+    expect(list).length(16)
+    for (const team of flagged) expect(gamesOf(list, team)).equals(4)
+    expect(list.every(game => !game.exhibition)).equals(true)
   })
 
   it('keeps opponents even within one', () => {
@@ -77,10 +73,7 @@ describe('buildMatchups', () => {
     ]) {
       for (const seed of [1, 2, 3]) {
         const list = matchups(
-          division(
-            { regularGames: games, exhibitionGames: 0 },
-            { participants: teams(n), exhibitionTeams: [] }
-          ),
+          division({ regularGames: games }, { participants: teams(n) }),
           [],
           null,
           seed
@@ -94,58 +87,21 @@ describe('buildMatchups', () => {
             counts.push(met.get(`tem_${a}|tem_${b}`) ?? 0)
         expect(Math.min(...counts), `${n}×${games}`).at.least(low)
         expect(Math.max(...counts), `${n}×${games}`).at.most(high)
-        for (const team of teams(n))
-          expect(gamesOf(list, team, false)).equals(games)
+        for (const team of teams(n)) expect(gamesOf(list, team)).equals(games)
       }
     }
   })
 
-  it('spreads exhibition games over the exhibition teams, never pairing two of them', () => {
-    const list = matchups(division())
-    expect(gamesOf(list, 'tem_otters', true)).equals(4)
-    expect(gamesOf(list, 'tem_herons', true)).equals(3)
-    for (const game of list) {
-      const flagged = [game.homeTeamId, game.awayTeamId].filter(team =>
-        EXHIBITION_TEAMS.includes(team)
-      )
-      expect(flagged.length).at.most(1)
-      expect(flagged.length === 1).equals(game.exhibition)
-    }
-    const three = matchups(
-      division(
-        { exhibitionGames: 3 },
-        { exhibitionTeams: ['tem_x1', 'tem_x2', 'tem_x3'] }
-      )
-    )
-    for (const team of ['tem_x1', 'tem_x2', 'tem_x3'])
-      expect(gamesOf(three, team, true)).equals(7)
-    for (const team of PARTICIPANTS) {
-      const opponents = three
-        .filter(
-          game =>
-            game.exhibition &&
-            (game.homeTeamId === team || game.awayTeamId === team)
-        )
-        .map(game =>
-          game.homeTeamId === team ? game.awayTeamId : game.homeTeamId
-        )
-      expect(new Set(opponents).size).equals(3)
-    }
-  })
-
   it('balances home and away within one for every team', () => {
-    for (const [n, games, exhibition] of [
-      [7, 4, 1],
-      [8, 9, 2],
-      [5, 6, 0]
+    for (const [n, games] of [
+      [7, 4],
+      [8, 9],
+      [5, 6]
     ]) {
       const list = matchups(
-        division(
-          { regularGames: games, exhibitionGames: exhibition },
-          { participants: teams(n) }
-        )
+        division({ regularGames: games }, { participants: teams(n) })
       )
-      for (const team of [...teams(n), ...EXHIBITION_TEAMS]) {
+      for (const team of teams(n)) {
         const home = list.filter(game => game.homeTeamId === team).length
         const away = list.filter(game => game.awayTeamId === team).length
         expect(Math.abs(home - away), team).at.most(1)
@@ -153,7 +109,7 @@ describe('buildMatchups', () => {
     }
   })
 
-  it('counts fixed games toward the need, by type', () => {
+  it('counts fixed regular games toward the need, and fixed exhibition games toward none', () => {
     const fixed = [
       fixedGame('g1', 'tem_hawks', 'tem_owls', '2027-04-10T15:00:00Z'),
       fixedGame('g2', 'tem_hawks', 'tem_otters', '2027-04-17T15:00:00Z', 90, {
@@ -164,35 +120,33 @@ describe('buildMatchups', () => {
       })
     ]
     const list = matchups(division(), fixed)
-    expect(gamesOf(list, 'tem_hawks', false)).equals(3)
-    expect(gamesOf(list, 'tem_owls', false)).equals(3)
-    expect(gamesOf(list, 'tem_bears', false)).equals(4)
-    expect(gamesOf(list, 'tem_hawks', true)).equals(0)
-    expect(gamesOf(list, 'tem_owls', true)).equals(1)
+    expect(gamesOf(list, 'tem_hawks')).equals(3)
+    expect(gamesOf(list, 'tem_owls')).equals(3)
+    expect(gamesOf(list, 'tem_bears')).equals(4)
+    expect(list.every(game => !game.exhibition)).equals(true)
+    // The fixed exhibition game with the Otters met nobody it counts for.
+    expect(fixedCounts(division(), fixed).get('tem_hawks')).deep.equals({
+      regular: 1
+    })
     // Hawks and Owls already met, so they don't meet again.
     expect(meetings(list).get('tem_hawks|tem_owls') ?? 0).equals(0)
   })
 
   it('gives teams left out of a partial run no new games', () => {
-    const active = new Set(['tem_hawks', 'tem_owls', 'tem_otters'])
+    const active = new Set(['tem_hawks', 'tem_owls', 'tem_bears'])
     const list = matchups(division({ regularGames: 2 }), [], active)
     for (const game of list) {
       expect(active.has(game.homeTeamId)).equals(true)
       expect(active.has(game.awayTeamId)).equals(true)
     }
-    expect(gamesOf(list, 'tem_hawks', false)).equals(2)
-    expect(gamesOf(list, 'tem_owls', false)).equals(2)
-    // Hawks are assigned the Otters; the Owls the Herons, who sit this out.
-    expect(gamesOf(list, 'tem_hawks', true)).equals(1)
-    expect(gamesOf(list, 'tem_owls', true)).equals(0)
+    expect(gamesOf(list, 'tem_hawks')).equals(2)
+    expect(gamesOf(list, 'tem_owls')).equals(2)
+    expect(gamesOf(list, 'tem_bears')).equals(2)
   })
 
   it('keys games stably and repeats for the same seed', () => {
     const list = matchups(
-      division(
-        { regularGames: 6, exhibitionGames: 0 },
-        { participants: teams(3), exhibitionTeams: [] }
-      )
+      division({ regularGames: 6 }, { participants: teams(3) })
     )
     expect(new Set(list.map(game => game.key)).size).equals(list.length)
     expect(list[0].key).match(/^sea_demo:tem_\d:tem_\d:1$/)
@@ -201,37 +155,30 @@ describe('buildMatchups', () => {
       matchups(division(), [], null, 5)
     )
   })
-
-  it('has no exhibition games without exhibition teams', () => {
-    const list = matchups(division({}, { exhibitionTeams: [] }))
-    expect(list.filter(game => game.exhibition)).length(0)
-    expect(exhibitionOpponents(0, 2, [], [], 2)).deep.equals([])
-  })
 })
 
 describe('matchup helpers', () => {
   it('lists the division’s teams and counts its fixed games', () => {
-    expect(divisionTeams(division())).deep.equals([
-      ...PARTICIPANTS,
-      ...EXHIBITION_TEAMS
-    ])
+    expect(divisionTeams(division())).deep.equals(PARTICIPANTS)
     const counts = fixedCounts(division(), [
       fixedGame('g1', 'tem_hawks', 'tem_outside', '2027-04-10T15:00:00Z')
     ])
-    expect(counts.get('tem_hawks')).deep.equals({ regular: 1, exhibition: 0 })
+    expect(counts.get('tem_hawks')).deep.equals({ regular: 1 })
     expect(counts.has('tem_outside')).equals(false)
   })
 
   it('never lets a fixed count make a need negative', () => {
-    const counts = new Map([['tem_hawks', { regular: 6, exhibition: 0 }]])
-    const needs = divisionNeeds(
+    const counts = new Map([['tem_hawks', { regular: 6 }]])
+    const needs = divisionNeeds(division(), { regular: 4 }, counts, null)
+    expect(needs.get('tem_hawks')).deep.equals({ regular: 0 })
+    expect(needs.get('tem_owls')).deep.equals({ regular: 4 })
+    const partial = divisionNeeds(
       division(),
-      { regular: 4, exhibition: 1 },
-      counts,
-      null
+      { regular: 4 },
+      new Map(),
+      new Set(['tem_owls'])
     )
-    expect(needs.get('tem_hawks')).deep.equals({ regular: 0, exhibition: 1 })
-    expect(needs.get('tem_owls')).deep.equals({ regular: 4, exhibition: 1 })
+    expect(partial.get('tem_hawks')).deep.equals({ regular: 0 })
   })
 
   it('stops pairing when only one team still needs games', () => {
@@ -248,12 +195,27 @@ describe('matchup helpers', () => {
     expect(pairs).deep.equals([['a', 'b']])
   })
 
-  it('crosses fixed exhibition opponents off the assigned ones', () => {
-    expect(exhibitionOpponents(1, 2, ['x', 'y', 'z'], ['z'], 1)).deep.equals([
-      'x'
-    ])
-    expect(exhibitionOpponents(0, 2, ['x', 'y', 'z'], ['z'], 1)).deep.equals([
-      'x'
+  it('keys oriented pairs as regular-season matchups', () => {
+    expect(
+      keyMatchups('sea_demo', [
+        ['a', 'b'],
+        ['a', 'b']
+      ])
+    ).deep.equals([
+      {
+        key: 'sea_demo:a:b:1',
+        divisionId: 'sea_demo',
+        homeTeamId: 'a',
+        awayTeamId: 'b',
+        exhibition: false
+      },
+      {
+        key: 'sea_demo:a:b:2',
+        divisionId: 'sea_demo',
+        homeTeamId: 'a',
+        awayTeamId: 'b',
+        exhibition: false
+      }
     ])
   })
 

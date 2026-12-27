@@ -130,7 +130,12 @@ export function practicePreviewPaths(
         )
       ),
       headCoaches: dictionary(string),
-      notBefore: integer
+      notBefore: integer,
+      solverLimitMs: {
+        ...integer,
+        description:
+          'How long the device may place practices before it asks the admin whether to go on: 30 s and a quarter of a second for each practice to place, from 60 000 to 600 000, or a test server’s limit for the league.'
+      }
     },
     ['softFieldBusy', 'gameDaysByTimezone', 'practiceDayHolds']
   )
@@ -164,7 +169,12 @@ export function practicePreviewPaths(
       part: { enum: ['weekdays', 'weekend'] },
       wanted: { type: 'integer' },
       placed: { type: 'integer' },
-      cause: { enum: ['blackout', 'noFieldTime', 'teamBusy'] }
+      cause: { enum: ['blackout', 'noFieldTime', 'teamBusy'] },
+      timeLimit: {
+        type: 'boolean',
+        description:
+          'True when the build stopped at its time limit before placing these.'
+      }
     }
   }
   const result = {
@@ -233,11 +243,19 @@ export function practicePreviewPaths(
       post: {
         summary: 'Prepare selected divisions for a practice build',
         security,
+        description:
+          'For an admin of the league, which needs a season (400 otherwise). The body must carry supportsRunInput: true, as the current app and web send it and as an API script that builds must: an older app’s builder reads one practice length, same day and sharing for the division, which now belong to each date window, so without it the request answers 410, “Update the app or open TeamStation on the web to build schedules.”',
         parameters: [path('leagueId')],
         requestBody: body({
           type: 'object',
-          required: ['divisionIds'],
+          required: ['divisionIds', 'supportsRunInput'],
           properties: {
+            supportsRunInput: {
+              type: 'boolean',
+              enum: [true],
+              description:
+                'The client builds from the current input, whose date windows hold their own practice settings. Without it the request answers 410.'
+            },
             divisionIds: {
               type: 'array',
               items: string,
@@ -253,6 +271,10 @@ export function practicePreviewPaths(
             content: {
               'application/json': { schema: object({ id: string, input }) }
             }
+          },
+          410: {
+            description:
+              'Update the app or open TeamStation on the web to build schedules: the body lacks supportsRunInput.'
           },
           ...errors
         }

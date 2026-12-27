@@ -23,19 +23,30 @@ import Animated, {
   withTiming
 } from 'react-native-reanimated'
 
+import { copyOf } from '../../test/fadingCopy'
 import { motionAbove } from '../../test/fiberProps'
-import { type FrameClock, installFrameClock } from '../../test/frameClock'
+import {
+  FRAME_MS,
+  type FrameClock,
+  installFrameClock,
+  runFrames
+} from '../../test/frameClock'
 import { onSteadyClock, steadily } from '../../test/steadyClock'
 import { LeavingCards } from '../scoring/RosterLists'
 import { ContentEase } from './contentEase'
+import { FieldRowsCard } from './FieldRowsCard'
+import { InPlaceFade } from './InPlaceFade'
 import { Moved, MoveScope } from './Moved'
 import {
+  EASE_OUT,
   FADE_IN,
   fromFirstFrame,
   settleFades,
   useMovedTransition,
   useMovedTransitions,
-  useReorderedRows
+  useReorderedRows,
+  withGentleTiming,
+  withPacedTiming
 } from './presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
 import { Swapped } from './Swapped'
@@ -173,6 +184,22 @@ function laidOutAsDrawn(
     Object.defineProperty(proto, 'offsetHeight', height)
     Reflect.deleteProperty(proto, 'getBoundingClientRect')
   }
+}
+
+/**
+ * A child of the view named `r` that reads that view's height and opacity as
+ * its commit draws them, before the view's own layout effect sets any: what a
+ * phone draws first.
+ */
+function AsDrawn({
+  read
+}: {
+  read: (height: string, opacity: number) => void
+}): React.ReactElement {
+  useLayoutEffect(() => {
+    read(heightOf(), opacityOf())
+  }, [read])
+  return <Text>40 games scheduled.</Text>
 }
 
 /** Has Reveal run as on a phone; the function returned puts the web back. */
@@ -399,6 +426,32 @@ describe('Reveal, moving', () => {
     expect(opacityOf()).equals(1)
   })
 
+  it('shrinks from the height it has reached when it goes while it still grows', async () => {
+    await prefer(false)
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown}>
+        <Text>Field 1</Text>
+      </Reveal>
+    )
+    await render(view(false))
+    await render(view(true))
+    await layOut(400)
+    await wait(40)
+    const reached = parseFloat(heightOf())
+    expect(reached).greaterThan(0)
+    expect(reached).lessThan(400)
+    await render(view(false))
+    expect(parseFloat(heightOf())).lessThan(400)
+    let tallest = 0
+    for (let frame = 0; frame < 20 && outer() != null; frame++) {
+      tallest = Math.max(tallest, parseFloat(heightOf()))
+      await wait(10)
+    }
+    expect(tallest).lessThan(400)
+    await wait(300)
+    expect(outer()).equals(null)
+  })
+
   it('comes as it is first drawn when asked to, easing to a new height its children take meanwhile', async () => {
     await prefer(false)
     await render(
@@ -547,6 +600,42 @@ describe('Reveal, on a page laid out as it is drawn', function () {
     expect(heightOf()).equals('auto')
   })
 
+  it('drawn again while one in it moves with what grows there, stands at that one’s height and holds nothing back', async () => {
+    await prefer(false)
+    const heights = { o: 100, m: 90, r: 40 }
+    const restore = laidOutAsDrawn(heights)
+    try {
+      const view = (words: string): React.ReactElement => (
+        <Reveal testID="o">
+          <Reveal testID="m">
+            <Reveal testID="r">
+              <Text>{words}</Text>
+            </Reveal>
+          </Reveal>
+        </Reveal>
+      )
+      await render(view('One line'))
+      heights.r = 60
+      await render(view('Two lines'))
+      expect(heightOf()).equals('40px')
+      // What is in the innermost grows by 30 px between renders. It moves with
+      // it at once; the browser has yet to tell the two around it.
+      heights.r = 90
+      heights.m = 120
+      heights.o = 130
+      await layOut(90)
+      expect(parseFloat(heightOf())).at.least(70)
+      await render(view('Two lines '))
+      expect([heightOf('m'), heightOf('o')]).deep.equals(['auto', 'auto'])
+      // A change a render makes itself is still eased from the height it had.
+      heights.o = 160
+      await render(view('Two lines'))
+      expect(heightOf('o')).equals('130px')
+    } finally {
+      restore()
+    }
+  })
+
   it('swapping cards, holds the page’s height while the shorter one is measured, and shrinks to it once the old one has faded', async () => {
     await prefer(false)
     const heights: Record<string, number> = { r: 400 }
@@ -573,9 +662,13 @@ describe('Reveal, on a page laid out as it is drawn', function () {
     heights.r = 100
     await render(view('Search'))
     expect(measured.at(-1)).equals('400px')
+    // Cut, without being what a sticky view in it sticks to.
+    expect(outer()?.style.overflow).equals('clip')
     await wait(50)
     expect(parseFloat(heightOf())).equals(400)
-    await wait(110)
+    expect(outer()?.style.overflow).equals('clip')
+    // Then from the first frame that draws it.
+    await wait(180)
     expect(parseFloat(heightOf())).lessThan(400)
     await wait(400)
     expect(heightOf()).equals('auto')
@@ -649,6 +742,122 @@ describe('Reveal, on a page laid out as it is drawn', function () {
     }
   })
 
+  it('shrinking on a page at its end, leaves the page where it was scrolled to', async () => {
+    await prefer(false)
+    const page = document.createElement('div')
+    page.style.overflowY = 'auto'
+    let tall = 60
+    let top = 0
+    // A page of 1000 and the box in it, in a window of 500, that keeps its
+    // place no further than its end each time it is laid out.
+    const laidOut = (): number => {
+      const box = parseFloat(outer()?.style.height ?? '')
+      const length = 1000 + (Number.isNaN(box) ? tall : box)
+      top = Math.min(top, length - 500)
+      return length
+    }
+    Object.defineProperties(page, {
+      clientHeight: { value: 500 },
+      scrollHeight: { get: laidOut },
+      scrollTop: {
+        get: () => {
+          laidOut()
+          return top
+        },
+        set: (to: number) => {
+          top = to
+          laidOut()
+        }
+      }
+    })
+    const asBefore = laidOutAsDrawn({
+      get r() {
+        laidOut()
+        return tall
+      }
+    })
+    restore = () => {
+      asBefore()
+      page.remove()
+    }
+    const view = (label: string): React.ReactElement => (
+      <Reveal testID="r">
+        <Text>{label}</Text>
+      </Reveal>
+    )
+    await render(view('24 games scheduled. Choose Send notifications.'))
+    document.body.append(page)
+    page.append(host)
+    const scrollTo = (to: number): void => {
+      page.scrollTop = to
+      page.dispatchEvent(new window.Event('scroll'))
+    }
+    scrollTo(560)
+    tall = 22
+    await render(view('Game rejected.'))
+    expect(heightOf()).equals('60px')
+    expect(top).equals(560)
+    await wait(400)
+    expect(heightOf()).equals('auto')
+    expect(page.scrollTop).equals(522)
+    // Away from its end, a page is left as it is.
+    tall = 60
+    await render(view('24 games scheduled. Choose Send notifications.'))
+    await wait(400)
+    scrollTo(300)
+    tall = 22
+    await render(view('Game rejected.'))
+    expect(top).equals(300)
+  })
+
+  for (const how of ['resizes', 'swaps'])
+    it(`${how} to a taller card by the time that has faded in`, async () => {
+      await prefer(false)
+      const heights: Record<string, number> = { r: 100 }
+      restore = laidOutAsDrawn(heights)
+      const view = (id: string): React.ReactElement => (
+        <Reveal testID="r" {...{ [how]: true }}>
+          <InPlaceFade id={id}>
+            <Text testID={id}>{id}</Text>
+          </InPlaceFade>
+        </Reveal>
+      )
+      await render(view('one'))
+      heights.r = 400
+      await render(view('two'))
+      const faint: number[] = []
+      for (let i = 0; i < 40; i++) {
+        await wait(10)
+        const { opacity } = copyOf(host.querySelector('[data-testid="two"]')!)
+        const height = heightOf() === 'auto' ? 400 : parseFloat(heightOf())
+        if (opacity >= 0.95) expect(height).greaterThan(390)
+        else faint.push(height)
+      }
+      // It was seen growing before that.
+      expect(faint.some(height => height > 100 && height < 390)).equals(true)
+      expect(heightOf()).equals('auto')
+    })
+
+  it('asked to wait for a swap, grows once a card below it that swaps would have faded', async () => {
+    await prefer(false)
+    restore = laidOutAsDrawn({ r: 52 })
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" waitsForSwap shown={shown}>
+        <Text>Game rejected.</Text>
+      </Reveal>
+    )
+    await render(view(false))
+    await render(view(true))
+    await wait(60)
+    expect(parseFloat(heightOf())).equals(0)
+    expect(Number(outer()?.style.opacity)).equals(0)
+    await wait(160)
+    expect(parseFloat(heightOf())).greaterThan(0)
+    await wait(400)
+    expect(heightOf()).equals('auto')
+    expect(Number(outer()?.style.opacity)).equals(1)
+  })
+
   it('shrinks from the height its children were last laid out at, though no layout reached it', async () => {
     await prefer(false)
     restore = laidOutAsDrawn({ r: 52 })
@@ -674,6 +883,49 @@ describe('Reveal, on a page laid out as it is drawn', function () {
     await wait(300)
     expect(outer()).equals(null)
     expect(gone).equals(1)
+  })
+})
+
+describe('Reveal, on a page laid out as it is drawn, each frame turned by hand', () => {
+  let restore: () => void = () => undefined
+  afterEach(() => {
+    restore()
+  })
+
+  it('comes as evenly as another goes, asked to resize or not, so that what is under both stands', async () => {
+    await prefer(false)
+    const heights = { comes: 70, goes: 70 }
+    restore = laidOutAsDrawn(heights)
+    const view = (published: boolean): React.ReactElement => (
+      <>
+        <Reveal testID="comes" resizes shown={published}>
+          <Text>12 games scheduled.</Text>
+        </Reveal>
+        <Reveal testID="goes" shown={!published}>
+          <Text>Option 1</Text>
+        </Reveal>
+      </>
+    )
+    const clock = installFrameClock()
+    try {
+      await render(view(false))
+      await runFrames(clock, FRAME_MS)
+      await render(view(true))
+      const drawn = (testID: 'comes' | 'goes'): number => {
+        const height = outer(testID)?.style.height
+        return height === 'auto' ? heights[testID] : parseFloat(height ?? '0')
+      }
+      const midway: number[] = []
+      for (let frame = 0; frame < 20; frame++) {
+        expect(drawn('comes') + drawn('goes')).closeTo(70, 0.1)
+        if (drawn('goes') > 5 && drawn('goes') < 65) midway.push(drawn('goes'))
+        await runFrames(clock, FRAME_MS)
+      }
+      expect(midway.length).greaterThan(2)
+      expect([drawn('comes'), drawn('goes')]).deep.equals([70, 0])
+    } finally {
+      clock.restore()
+    }
   })
 })
 
@@ -1316,6 +1568,62 @@ describe('Reveal, on the phones', () => {
     expect(gone).equals(1)
   })
 
+  it('paced, shows no more than a frame’s share of the way after a frame that was held up, taking longer instead, two given together keeping together', async () => {
+    await prefer(false)
+    restore = onPhone()
+    holdTime()
+    const view = (shown: boolean): React.ReactElement => (
+      <>
+        {['r', 'half', 'clock'].map(id => (
+          <Reveal key={id} testID={id} shown={shown} paced={id !== 'clock'}>
+            <Text>{id}</Text>
+          </Reveal>
+        ))}
+      </>
+    )
+    /** How much of it is drawn, out of 1, and how solid. */
+    const look = (id: string): [number, number] => {
+      const height = outer(id)?.style.height
+      if (height == null) return [0, 0]
+      return [height === 'auto' ? 1 : parseFloat(height) / 100, opacityOf(id)]
+    }
+    /**
+     * How far each frame takes its height and its opacity, with nothing drawn
+     * for longer than the whole ease once the first has begun it.
+     */
+    const steps = async (shown: boolean): Promise<Array<[number, number]>> => {
+      const seen: Array<[number, number]> = []
+      let last = look('r')
+      for (let n = 0; n < 40; n++) {
+        await pass(16)
+        if (n === 0) frames!.stall(400)
+        const now = look('r')
+        expect(look('half'), `frame ${n}`).deep.equals(now)
+        // One not paced is there by the first frame after that.
+        if (n === 1)
+          expect(look('clock')[0]).within(shown ? 1 : 0, shown ? 1 : 0.01)
+        const way = shown ? 1 : -1
+        seen.push([(now[0] - last[0]) * way, (now[1] - last[1]) * way])
+        last = now
+      }
+      return seen
+    }
+    await render(view(false))
+    await render(view(true))
+    for (const id of ['r', 'half', 'clock']) await layOut(100, id)
+    for (const shown of [true, false]) {
+      if (!shown) await render(view(false))
+      const seen = await steps(shown)
+      for (const each of [0, 1]) {
+        const moved = seen.map(step => step[each])
+        expect(Math.max(...moved)).lessThan(0.3)
+        expect(Math.min(...moved)).greaterThanOrEqual(0)
+        expect(moved.filter(step => step > 0).length).greaterThan(5)
+      }
+      expect(look('r')).deep.equals(shown ? [1, 1] : [0, 0])
+    }
+  })
+
   it('at rest, takes each height something in it eases to as it is, beginning no ease of its own', async () => {
     await prefer(false)
     const heights: Record<string, number> = { r: 40 }
@@ -1679,6 +1987,165 @@ describe('Reveal, on the phones', () => {
     await wait(40)
     expect(heightOf()).equals('auto')
   })
+
+  for (const resizes of [false, true])
+    it(
+      `first drawn not shown${resizes ? ', asked to resize' : ''}, is drawn at nothing as it comes, and grows from there`,
+      steadily(async () => {
+        await prefer(false)
+        const drawn = laidOutAsDrawn({ r: 100 })
+        const web = onPhone()
+        restore = () => {
+          web()
+          drawn()
+        }
+        let first: [string, number] | undefined
+        const read = (height: string, opacity: number): void => {
+          first = [height, opacity]
+        }
+        const view = (shown: boolean): React.ReactElement => (
+          <Reveal testID="r" shown={shown} resizes={resizes}>
+            <AsDrawn read={read} />
+          </Reveal>
+        )
+        await render(view(false))
+        await wait(40)
+        expect(outer()).equals(null)
+        // The second time it went itself, and stands at nothing since.
+        for (let time = 0; time < 2; time++) {
+          first = undefined
+          await render(view(true))
+          // One that leaves room around its children takes that much for its
+          // margins to take back, so that what is under it does not move.
+          const none = resizes ? 16 : 0
+          expect(first).deep.equals([resizes ? '16px' : '0.1px', 0])
+          const { marginTop, marginBottom } = getComputedStyle(outer()!)
+          const taken = parseFloat(marginTop) + parseFloat(marginBottom)
+          expect(none + taken).equals(0)
+          await wait(60)
+          expect(parseFloat(heightOf())).greaterThan(none)
+          expect(parseFloat(heightOf())).lessThan(100)
+          await wait(600)
+          expect(heightOf()).equals(resizes ? '100px' : 'auto')
+          expect(opacityOf()).equals(1)
+          await render(view(false))
+          let least = 100
+          for (let frame = 0; outer() != null && frame < 60; frame++) {
+            await wait(FRAME_MS)
+            if (outer() != null) least = Math.min(least, parseFloat(heightOf()))
+          }
+          expect(outer()).equals(null)
+          expect(least).within(none, none + 10)
+        }
+      })
+    )
+
+  it('asked to hold the page, tells it once how much shorter it gets as it goes, for longer than its ease takes, and nothing with Reduce Motion on', async () => {
+    const drawn = laidOutAsDrawn({ r: 100, plain: 60 })
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    for (const reduced of [false, true]) {
+      await prefer(reduced)
+      const told: Array<[number, number]> = []
+      const ease = (change: number, ms: number): void => {
+        told.push([change, ms])
+      }
+      const view = (shown: boolean): React.ReactElement => (
+        <ContentEase.Provider value={ease}>
+          <Reveal testID="r" shown={shown} holdsPage>
+            <Text>Publish this option</Text>
+          </Reveal>
+          <Reveal testID="plain" shown={shown}>
+            <Text>40 games scheduled.</Text>
+          </Reveal>
+        </ContentEase.Provider>
+      )
+      await render(view(true))
+      await wait(600)
+      expect(told).deep.equals([])
+      await render(view(false))
+      await wait(600)
+      expect(told).deep.equals(
+        reduced
+          ? []
+          : [
+              [-100, 400],
+              [-60, 220]
+            ]
+      )
+    }
+  })
+
+  it(
+    'comes at its own height while it only fades, and at nothing once it moves again, however that changed while it was not in the page',
+    steadily(async () => {
+      const drawn = laidOutAsDrawn({ r: 100 })
+      const web = onPhone()
+      restore = () => {
+        web()
+        drawn()
+      }
+      let reduced = true
+      const heard: Array<(reduced: boolean) => void> = []
+      AccessibilityInfo.isReduceMotionEnabled = async () => reduced
+      AccessibilityInfo.addEventListener = ((
+        _event: string,
+        hear: (reduced: boolean) => void
+      ) => {
+        heard.push(hear)
+        return { remove: () => undefined }
+      }) as unknown as typeof AccessibilityInfo.addEventListener
+      await render(<Reveal key="settling">{null}</Reveal>)
+      await wait(0)
+      let first: string | undefined
+      const read = (height: string): void => {
+        first = height
+      }
+      const view = (shown: boolean, still = false): React.ReactElement => (
+        <Reveal testID="r" shown={shown} still={still}>
+          <AsDrawn read={read} />
+        </Reveal>
+      )
+      const change = async (next: boolean): Promise<void> => {
+        reduced = next
+        await act(async () => {
+          for (const hear of heard) hear(next)
+        })
+        await wait(60)
+      }
+      const comes = async (at: string, still = false): Promise<void> => {
+        first = undefined
+        await render(view(true, still))
+        expect(first).equals(at)
+        await wait(600)
+        expect(heightOf()).equals('auto')
+        expect(opacityOf()).equals(1)
+        await render(view(false, still))
+        await wait(600)
+        expect(outer()).equals(null)
+      }
+      // Never shown yet, with Reduce Motion on.
+      await render(view(false))
+      await wait(40)
+      await change(false)
+      await comes('0.1px')
+      // Turned on and off while it is out of the page.
+      await change(true)
+      await comes('auto')
+      await change(false)
+      await comes('0.1px')
+      // Gone at once as it was still, then moving.
+      await render(view(false, true))
+      await wait(60)
+      await comes('auto', true)
+      await render(view(false))
+      await wait(60)
+      await comes('0.1px')
+    })
+  )
 })
 
 describe('Reveal, under a pinned head on the phones', () => {
@@ -1953,23 +2420,50 @@ describe('fromFirstFrame', () => {
     const late = given(1003)
     for (const [now, value] of [
       [1001.5, 0],
-      // Five slow frames, the first worth a part of one at 60 a second and
-      // the others one each, then real time.
-      [1041.5, 6],
-      [1081.5, 23],
-      [1121.5, 40],
-      [1161.5, 57],
-      [1201.5, 74],
-      [1221.5, 94]
+      // Five slow frames, each worth one at 60 a second at most, the first
+      // two less, then real time.
+      [1041.5, 5],
+      [1081.5, 15],
+      [1121.5, 32],
+      [1161.5, 49],
+      [1201.5, 66],
+      [1221.5, 86]
     ]) {
       expect([early.step(now), late.step(now)]).deep.equals([false, false])
       // To rounding: the clock is a sum of frames.
       for (const drawn of values.values()) expect(drawn).closeTo(value, 1e-9)
     }
     expect(values.size).equals(2)
-    expect([early.step(1231.5), late.step(1231.5)]).deep.equals([true, true])
+    expect([early.step(1241.5), late.step(1241.5)]).deep.equals([true, true])
     expect([...values.values()]).deep.equals([100, 100])
     expect(ended).deep.equals([1000, 1003])
+  })
+
+  it('draws the steep start of a fade out and of a shrink, though its frames are at 60 a second or slower', () => {
+    for (const frame of [17, 40]) {
+      const drawn = (duration: number): number[] => {
+        const held = fromFirstFrame(
+          withTiming(0, {
+            duration,
+            easing: EASE_OUT,
+            reduceMotion: ReduceMotion.Never
+          })
+        ) as unknown as AnimationObject<number>
+        held.onStart(held, 1, 0, null)
+        return [0, 1, 2, 3].map(step => {
+          held.onFrame(held, step * frame)
+          return held.current!
+        })
+      }
+      // Its first step still shows what goes, before most of it has gone.
+      const opacity = drawn(120)
+      expect(opacity[1]).equals(1)
+      expect(opacity[2]).within(0.7, 0.95)
+      expect(opacity[3]).greaterThan(0.4)
+      // The last button of the build window's question is a third of what
+      // shrinks away: the shrink's first step leaves half of it at least.
+      expect(drawn(220)[2]).greaterThan(5 / 6)
+    }
   })
 })
 
@@ -2163,8 +2657,13 @@ describe('Reveal, with Reduce Motion on', () => {
       </Reveal>
     )
     await render(view(''))
-    await render(view('Field 1'))
-    await render(view('Field 2'))
+    // Both before the next frame, which starts the fade and shows it.
+    act(() => {
+      root!.render(view('Field 1'))
+    })
+    act(() => {
+      root!.render(view('Field 2'))
+    })
     const visibility = (): string => getComputedStyle(outer()!).visibility
     expect(visibility()).equals('hidden')
     await wait(420)
@@ -2468,6 +2967,131 @@ describe('Reveal, with Reduce Motion on', () => {
       await wait(400)
       expect(heightOf()).equals('auto')
     } finally {
+      restore()
+    }
+  })
+
+  /** What of a view is seen at the start of each frame, until its fade ends. */
+  const seen = (): string => {
+    const box = outer()
+    if (box == null) return 'gone'
+    if (box.style.visibility === 'hidden' || opacityOf() === 0) return 'unseen'
+    // `FadeIn` starts from nothing in the frame that is given it.
+    return box.style.animationName === 'FadeIn' ? 'fading' : 'whole'
+  }
+
+  it('is seen from the frame that starts its fade, before the page hears that it has, and never whole before it', async () => {
+    await prefer(true)
+    const restore = laidOutAsDrawn({ r: 20 })
+    const frames: string[] = []
+    try {
+      await render(<View />)
+      act(() => {
+        root!.render(
+          <Reveal testID="r" appear>
+            <Text>Field 1</Text>
+          </Reveal>
+        )
+      })
+      frames.push(seen())
+      // Asked for after the view's own: what each frame then draws. Nothing
+      // here tells of the fade's start (`animationstart`), as a page kept busy
+      // does not.
+      for (let frame = 0; frame < 3; frame++) {
+        await act(async () => {
+          await new Promise(resolve => requestAnimationFrame(resolve))
+        })
+        frames.push(seen())
+      }
+      expect(frames).deep.equals(['unseen', 'fading', 'fading', 'fading'])
+      // Reanimated writes its fades when the page tells of the sheet's load.
+      const fades = document.getElementById(
+        'ReanimatedPredefinedWebAnimationsStyle'
+      ) as HTMLStyleElement
+      act(() => {
+        fades.dispatchEvent(new window.Event('load'))
+      })
+      const fadeIn = Array.from(fades.sheet!.cssRules)
+        .map(rule => rule.cssText)
+        .find(text => /@keyframes FadeIn\b/.test(text))
+      expect(fadeIn).match(/0% \{\s*opacity: 0;/)
+      expect(outer()!.style.animationDelay).oneOf(['', '0s'])
+    } finally {
+      restore()
+    }
+  })
+
+  it('does not stay unseen when its fade is late, or motion comes back before it starts, and leaves nothing when taken away at once', async () => {
+    let reduced = true
+    const heard: Array<(reduced: boolean) => void> = []
+    AccessibilityInfo.isReduceMotionEnabled = async () => reduced
+    AccessibilityInfo.addEventListener = ((
+      _event: string,
+      hear: (reduced: boolean) => void
+    ) => {
+      heard.push(hear)
+      return { remove: () => undefined }
+    }) as unknown as typeof AccessibilityInfo.addEventListener
+    await render(<Reveal key="settling">{null}</Reveal>)
+    await wait(0)
+    const restore = laidOutAsDrawn({ r: 20 })
+    // A tab in the background draws no frame until it is looked at again.
+    const draw = globalThis.requestAnimationFrame
+    const held: FrameRequestCallback[] = []
+    const hold = (callback: FrameRequestCallback): number => held.push(callback)
+    const look = async (): Promise<void> => {
+      globalThis.requestAnimationFrame = draw
+      await act(async () => {
+        for (const callback of held.splice(0)) callback(performance.now())
+      })
+    }
+    const come = (shown: boolean): void => {
+      act(() => {
+        root!.render(
+          <>
+            {shown && (
+              <Reveal testID="r" appear>
+                <Text>Field 1</Text>
+              </Reveal>
+            )}
+          </>
+        )
+      })
+    }
+    try {
+      come(false)
+      globalThis.requestAnimationFrame = hold
+      come(true)
+      await wait(50)
+      expect(seen()).equals('unseen')
+      await look()
+      expect(seen()).equals('fading')
+
+      come(false)
+      globalThis.requestAnimationFrame = hold
+      come(true)
+      reduced = false
+      act(() => {
+        for (const hear of heard) hear(false)
+      })
+      await look()
+      await wait(400)
+      expect(seen()).not.equals('unseen')
+      expect(outer()!.style.visibility).not.equals('hidden')
+
+      reduced = true
+      act(() => {
+        for (const hear of heard) hear(true)
+      })
+      come(false)
+      globalThis.requestAnimationFrame = hold
+      come(true)
+      come(false)
+      await look()
+      await wait(20)
+      expect(document.body.textContent).not.includes('Field 1')
+    } finally {
+      globalThis.requestAnimationFrame = draw
       restore()
     }
   })
@@ -3059,4 +3683,188 @@ describe('useReorderedRows', () => {
       expect(drawn).deep.equals([['b a', true]])
     })
   })
+})
+
+describe('FieldRowsCard', () => {
+  it('brings a row in a short step a frame, though the page is held up midway', async () => {
+    await prefer(false)
+    const view = (ids: string[]): React.ReactElement => (
+      <FieldRowsCard
+        fields={ids.map(id => ({ id }))}
+        row={({ id }) => <Text>{id}</Text>}
+      />
+    )
+    await render(view(['Field 1']))
+    await render(view(['Field 1', 'Field 2']))
+    const words = Array.from(host.querySelectorAll<HTMLElement>('*')).find(
+      node => node.childElementCount === 0 && node.textContent === 'Field 2'
+    )!
+    const inner = words.parentElement as HTMLElement & {
+      __reactLayoutHandler: (event: unknown) => void
+    }
+    const row = inner.parentElement!
+    await act(async () => {
+      inner.__reactLayoutHandler({
+        nativeEvent: { layout: { x: 0, y: 0, width: 300, height: 80 } }
+      })
+    })
+    const frames = async (count: number): Promise<void> => {
+      await act(async () => {
+        for (let i = 0; i < count; i++)
+          await new Promise(resolve => requestAnimationFrame(resolve))
+      })
+    }
+    // Past the first few steps, which every ease takes short.
+    await frames(5)
+    const before = parseFloat(row.style.height)
+    expect(before).within(1, 72)
+    const until = Date.now() + 200
+    while (Date.now() < until);
+    await frames(1)
+    expect(row.style.height).not.equals('auto')
+    expect(parseFloat(row.style.height)).within(before, before + 24)
+    expect(Number(row.style.opacity)).lessThan(0.95)
+    await wait(500)
+    expect(row.style.height).equals('auto')
+  })
+})
+
+describe('withPacedTiming', () => {
+  it('plays a short step a frame however late the frame, so that a page held up shows the ease and not its end', () => {
+    let ended: boolean | undefined
+    const ease = withPacedTiming(
+      1,
+      {
+        duration: 100,
+        easing: progress => progress,
+        reduceMotion: ReduceMotion.Never
+      },
+      finished => {
+        ended = finished
+      }
+    ) as unknown as AnimationObject<number>
+    ease.onStart(ease, 0, 1000, undefined)
+    const drawn = [1010, 1500, 2000, 2500, 3000, 3500].map(now => {
+      const done = ease.onFrame(ease, now)
+      return [Math.round(ease.current! * 100), done]
+    })
+    expect(drawn).deep.equals([
+      [10, false],
+      [34, false],
+      [58, false],
+      [82, false],
+      [100, true],
+      [100, true]
+    ])
+    ease.callback?.(true)
+    expect(ended).equals(true)
+  })
+
+  it('starts shorter still where it is steep at its start, and counts no frame drawn again at the same time', () => {
+    const ease = withGentleTiming(1, {
+      duration: 100,
+      easing: progress => progress,
+      reduceMotion: ReduceMotion.Never
+    }) as unknown as AnimationObject<number>
+    ease.onStart(ease, 0, 1000, undefined)
+    const drawn = [1000, 1250, 1250, 1500, 1750, 2000, 2250, 2500, 2750].map(
+      now => {
+        const done = ease.onFrame(ease, now)
+        return [Math.round(ease.current! * 100), done]
+      }
+    )
+    expect(drawn).deep.equals([
+      [0, false],
+      [5, false],
+      [5, false],
+      [15, false],
+      [32, false],
+      [49, false],
+      [66, false],
+      [90, false],
+      [100, true]
+    ])
+  })
+})
+
+describe('Reveal, with glass in it', () => {
+  let restore: () => void = () => undefined
+  afterEach(() => {
+    restore()
+    restore = () => undefined
+  })
+
+  /** Runs as on `phone`, its children laid out 40 tall as they are drawn. */
+  function drawnOn(phone: 'ios' | 'android' | 'web'): void {
+    const drawn = laidOutAsDrawn({ r: 40 })
+    const web = phone === 'web' ? undefined : onPhone(phone)
+    restore = () => {
+      web?.()
+      drawn()
+    }
+  }
+
+  for (const phone of ['ios', 'android', 'web'] as const) {
+    const stands = phone === 'ios'
+
+    it(`still, on ${phone}, ${stands ? 'stands at once' : 'fades in'}`, async () => {
+      await prefer(false)
+      drawnOn(phone)
+      await render(
+        <Reveal testID="r" still appear glass>
+          <Text>All teams</Text>
+        </Reveal>
+      )
+      const { entering } = motionAbove(outer()!.firstElementChild!).props
+      expect(entering == null).equals(stands)
+    })
+
+    it(`with Reduce Motion on, on ${phone}, ${stands ? 'stands at once' : 'fades in'} each time it comes`, async () => {
+      await prefer(true)
+      drawnOn(phone)
+      const view = (shown: boolean): React.ReactElement => (
+        <Reveal testID="r" shown={shown} glass>
+          <Text>Option 1</Text>
+        </Reveal>
+      )
+      await render(view(false))
+      for (const time of ['first', 'second']) {
+        await render(view(true))
+        const { entering } = motionAbove(outer()!.firstElementChild!).props
+        expect(entering == null, `the ${time} time`).equals(stands)
+        await render(view(false))
+      }
+    })
+
+    it(`growing, on ${phone}, ${stands ? 'is never transparent' : 'fades in'} from its first draw, each time it comes, and fades out`, async () => {
+      await prefer(false)
+      drawnOn(phone)
+      const seen: Array<{ height: string; opacity: number }> = []
+      const read = (height: string, opacity: number): void => {
+        seen.push({ height, opacity })
+      }
+      const view = (shown: boolean): React.ReactElement => (
+        <Reveal testID="r" shown={shown} glass>
+          <AsDrawn read={read} />
+        </Reveal>
+      )
+      await render(view(false))
+      for (const time of ['first', 'second']) {
+        seen.length = 0
+        await render(view(true))
+        expect(seen[0].opacity, `the ${time} time`).equals(stands ? 1 : 0)
+        // It takes its room from nothing all the same.
+        expect(parseFloat(heightOf()), `the ${time} time`).lessThan(20)
+        expect(opacityOf() === 1).equals(stands)
+        await wait(400)
+        expect(heightOf()).equals('auto')
+        expect(opacityOf()).equals(1)
+        await render(view(false))
+        await wait(80)
+        expect(opacityOf()).lessThan(1)
+        await wait(400)
+        expect(outer()).equals(null)
+      }
+    })
+  }
 })

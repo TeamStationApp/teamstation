@@ -1,5 +1,6 @@
 import {
   asArray,
+  asBoolean,
   asNumber,
   asObject,
   asOptional,
@@ -9,7 +10,11 @@ import {
 
 import { asLiteral } from './asLiteral'
 import { asCalendarDate } from './groupCreation'
-import type { PracticeInput, PracticeResult } from './practiceScheduler/types'
+import type {
+  PracticeInput,
+  PracticeResult,
+  PracticeShortfall
+} from './practiceScheduler/types'
 
 export type { PracticeResult } from './practiceScheduler/types'
 
@@ -28,15 +33,21 @@ const asPlacement = asObject({
   startAt: asInstant,
   endAt: asInstant
 })
-const asShortfall = asObject({
+const readShortfall = asObject({
   divisionId: asString,
   teamId: asString,
   weekOf: asCalendarDate,
   part: asLiteral('weekdays', 'weekend'),
   wanted: asNumber,
   placed: asNumber,
-  cause: asLiteral('blackout', 'noFieldTime', 'teamBusy')
+  cause: asLiteral('blackout', 'noFieldTime', 'teamBusy'),
+  timeLimit: asOptional(asBoolean, false)
 })
+/** `timeLimit` is there only when set, so a stored result reads back the same. */
+const asShortfall = (raw: unknown): PracticeShortfall => {
+  const { timeLimit, ...line } = readShortfall(raw)
+  return timeLimit ? { ...line, timeLimit } : line
+}
 const readResult = asObject({
   practices: asArray(asPlacement),
   shortfalls: asArray(asShortfall)

@@ -97,21 +97,23 @@ describe('practice preview HTTP routes', () => {
     await withQueryReplies(
       [['from "practice_previews"', [{ league_id: 'league' }]]],
       async db => {
-        const router = practicePreviewRoutes(db, clock)
+        const router = practicePreviewRoutes(db, { clock, testSettings: true })
         const url = '/practice-previews/p'
         expect(
           await request(
             router,
             'POST',
             '/leagues/league/practice-previews/preparations',
-            { divisionIds: ['a', 'b', 'a'] }
+            { divisionIds: ['a', 'b', 'a'], supportsRunInput: true }
           )
         ).deep.equals({ status: 201, body: { id: 'p', input: {} } })
         expect(prepare.mock.calls[0].arguments.slice(1)).deep.equals([
           actor,
           'league',
           ['a', 'b'],
-          clock
+          clock,
+          // A test server's builds take the league's own time limit.
+          { testSettings: true }
         ])
         expect(
           await request(router, 'PUT', url + '/result', result)
@@ -156,6 +158,36 @@ describe('practice preview HTTP routes', () => {
       }
     )
   })
+  it('refuses a practice preparation from an app without supportsRunInput, before it prepares anything', async () => {
+    const prepare = mock.method(
+      practices,
+      'preparePracticePreview',
+      async () => ({ id: 'p', input: {} })
+    )
+    await withQueryReplies([], async db => {
+      const router = practicePreviewRoutes(db)
+      for (const body of [
+        null,
+        { divisionIds: ['a'] },
+        { divisionIds: ['a'], supportsRunInput: false },
+        { divisionIds: ['a'], supportsRunInput: 'true' }
+      ])
+        await assert.rejects(
+          request(
+            router,
+            'POST',
+            '/leagues/league/practice-previews/preparations',
+            body
+          ),
+          {
+            status: 410,
+            message:
+              'Update the app or open TeamStation on the web to build schedules.'
+          }
+        )
+    })
+    expect(prepare.mock.callCount()).equals(0)
+  })
   it('requires sign-in, rejects bad division lists and checks the league before reading a result', async () => {
     mock.method(rights, 'requireGroupAdmin', async () => {
       throw forbidden()
@@ -169,16 +201,16 @@ describe('practice preview HTTP routes', () => {
         const route = practicePreviewRoutes(db)
         const start = '/leagues/league/practice-previews/preparations'
         for (const bad of [
-          null,
           {},
           { divisionIds: [] },
           { divisionIds: [''] },
           { divisionIds: [3] },
           { divisionIds: Array(21).fill('a') }
         ]) {
-          await assert.rejects(request(route, 'POST', start, bad), {
-            code: 'badRequest'
-          })
+          await assert.rejects(
+            request(route, 'POST', start, { ...bad, supportsRunInput: true }),
+            { code: 'badRequest' }
+          )
         }
         for (const [verb, path] of [
           ['POST', start],

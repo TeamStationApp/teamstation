@@ -77,7 +77,7 @@ describe('SortGrip', function () {
     await render(grip(true))
     expect(handle()).not.equals(null)
     expect(host.querySelector('[aria-label="Drag 12U"]')).not.equals(null)
-    await wait(60)
+    await wait(100)
     // On its way: neither hidden nor fully in.
     const midway = width()
     expect(midway).greaterThan(0)
@@ -91,13 +91,35 @@ describe('SortGrip', function () {
     expect(getComputedStyle(inner).paddingLeft).equals('16px')
     expect(getComputedStyle(inner).width).equals(`${GRIP_WIDTH}px`)
     await render(grip(false))
-    await wait(40)
+    await wait(100)
     expect(width()).greaterThan(0)
     expect(width()).lessThan(GRIP_WIDTH)
     // Still drawn while it slides out.
     expect(handle()).not.equals(null)
     await wait(300)
     expect(width()).equals(0)
+    expect(handle()).equals(null)
+  })
+
+  it('is seen on its way in and out on a page slow to draw', async function () {
+    await prefer(false)
+    await render(grip(false))
+    for (const shown of [true, false]) {
+      await render(grip(shown))
+      const partly: number[] = []
+      for (let frame = 0; frame < 12; frame++) {
+        await act(async () => {
+          await new Promise(resolve => requestAnimationFrame(resolve))
+          const share = width() / GRIP_WIDTH
+          if (share > 0.05 && share < 0.95) partly.push(share)
+          // As long as every row of a long list takes to be drawn again.
+          const until = performance.now() + 60
+          while (performance.now() < until);
+        })
+      }
+      expect(partly.length, partly.join(' ')).at.least(3)
+      expect(width()).equals(shown ? GRIP_WIDTH : 0)
+    }
     expect(handle()).equals(null)
   })
 

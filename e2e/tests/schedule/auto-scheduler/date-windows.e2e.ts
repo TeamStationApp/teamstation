@@ -21,6 +21,7 @@ import {
 } from '../../../core/spec'
 import {
   api,
+  fieldsRowCss,
   labelCss,
   labelled,
   must,
@@ -464,7 +465,7 @@ async function sameEverywhere(ctx: HarnessContext): Promise<void> {
   ).equals(false)
 
   await visit(paths.scheduler)
-  await web.m.tapOn({ text: 'Field Manager', timeout: 15000 })
+  await tapUncovered(web.m, fieldsRowCss(ids.league))
   await tapUncovered(web.m, labelCss(`Open ${stage.names.park}`))
   await tapLabel(web, 'Open Field 1')
   await labelled(web, `Remove Field hours from ${march}`)
@@ -616,16 +617,21 @@ async function dateRows(ctx: HarnessContext): Promise<void> {
   await web.m.takeScreenshot(ctx.artifact('clear-dates-row-after.png'))
   await tapLabel(web, 'Clear date range')
   await pageHolds(web, 'Use this range')
-  expect(await pageText(web)).not.includes('Review clearing')
+  // The sheet fades out under the calendar, then is gone.
+  await eventually(async () => {
+    expect(await pageText(web)).not.includes('Review clearing')
+  })
   await chooseRange(web.m, web.page, '2027-04-01', '2027-04-30')
   await pageHolds(web, 'Review clearing')
   await pageHolds(web, 'Apr 1')
 
   // A new division's dates.
-  // On the league's Divisions tab: a league with no seasons makes it there.
+  // On the league's Divisions tab, in no season: one in a season takes that
+  // season's dates.
   await visit(paths.league)
   await tapText(web, 'Divisions')
   await tapLabel(web, 'Create division')
+  await tapLabel(web, 'No season')
   await web.m.tapOn({
     css: 'input[aria-label="Division name"]',
     timeout: 15000
@@ -996,7 +1002,7 @@ async function openByDefault(ctx: HarnessContext): Promise<void> {
   await visit(stagePaths(ids).division(ids.division))
   await pageHolds(web, 'Schedule practices')
   await openPractices(web)
-  await topHolds(web, 'Practice settings')
+  await topHolds(web, 'Preferred practice times')
   await ctx.checkpoint('practices-dates-empty', {
     readBack: async () => {
       const settings = await api<PracticeSettings>(

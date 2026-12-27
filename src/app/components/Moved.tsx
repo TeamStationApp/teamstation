@@ -16,11 +16,13 @@ import Animated, { type BaseAnimationBuilder } from 'react-native-reanimated'
 import type { TimedBlackout } from '../../common/blackouts'
 import type { WindowPeriod } from '../../common/windowPeriods'
 import { InPlaceFade } from './InPlaceFade'
+import { useLeavingCopy } from './leavingCopy'
 import {
   FADE_OUT,
   MOVE_FADE,
   MOVE_FADE_MS,
-  PHONE_CROSS_FADE
+  PHONE_CROSS_FADE,
+  useMovedTransition
 } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -78,7 +80,6 @@ export function MoveScope({
   )
   const page = useRef<React.ComponentRef<typeof View>>(null)
   useFadesGoOn(page, scope.arrangement)
-  usePressedThrough(page)
   // On the web Reanimated leaves the name of a fade that has ended on its
   // view, and the browser plays it again when the view is put elsewhere on
   // the page, as in Reanimated's copy of a card that fades out.
@@ -187,57 +188,6 @@ function paceMoves(page: HTMLElement): void {
     if (leaving.length > 0) requestAnimationFrame(step)
   }
   requestAnimationFrame(step)
-}
-
-/** Marks a view that its move has out of sight. */
-const OUT_OF_SIGHT = 'data-out-of-sight'
-
-/** Whatever is inside it too, which may take presses by a rule of its own. */
-const PRESSED_THROUGH = `[${OUT_OF_SIGHT}], [${OUT_OF_SIGHT}] * { pointer-events: none !important; }`
-
-/**
- * On the web, a view that moves takes no presses while it can't be seen. For
- * two fifths of its way (`MOVE_FADE`) it is on its way across the page at no
- * opacity, over views that can be seen, and pressed.
- */
-function usePressedThrough(
-  page: React.RefObject<React.ComponentRef<typeof View> | null>
-): void {
-  useEffect(() => {
-    if (Platform.OS !== 'web') return
-    const node = page.current as unknown as HTMLElement
-    const rule = document.createElement('style')
-    rule.textContent = PRESSED_THROUGH
-    document.head.append(rule)
-    const started = ({ target }: Event): void => {
-      const view = target as HTMLElement
-      if (isMove(view.style.animationName)) letPressesThrough(view)
-    }
-    node.addEventListener('animationstart', started)
-    return () => {
-      node.removeEventListener('animationstart', started)
-      rule.remove()
-    }
-  }, [page])
-}
-
-/** Marks a view out of sight for as long as the move it started has it so. */
-function letPressesThrough(view: HTMLElement): void {
-  const name = view.style.animationName
-  const move = view
-    .getAnimations()
-    .find(animation => (animation as CSSAnimation).animationName === name)
-  const look = (): void => {
-    // None once it has ended, or was cut short: by another move, which marks
-    // the view for itself, or as the view left the page.
-    const playing = move?.effect?.getComputedTiming().progress != null
-    view.toggleAttribute(
-      OUT_OF_SIGHT,
-      playing && Number(getComputedStyle(view).opacity) === 0
-    )
-    if (playing) requestAnimationFrame(look)
-  }
-  look()
 }
 
 /**
@@ -358,8 +308,25 @@ export function useMovedAround(
   resized: ReadonlySet<string>
 } {
   const reduced = useMotionPreference(true)
-  const arrangement = useArrangement(always || reduced)
-  const moveFade = Platform.OS === 'web' ? MOVE_FADE : PHONE_CROSS_FADE
+  return useMove(
+    useArrangement(always || reduced),
+    sizes,
+    shifted,
+    Platform.OS === 'web' ? MOVE_FADE : PHONE_CROSS_FADE
+  )
+}
+
+/** `useMovedAround`, for whatever `arrangement` names. */
+function useMove(
+  arrangement: string | undefined,
+  sizes: ReadonlyMap<string, string>,
+  shifted: ReadonlySet<string>,
+  moveFade: BaseAnimationBuilder
+): {
+  moved: BaseAnimationBuilder | undefined
+  resized: ReadonlySet<string>
+} {
+  const reduced = useMotionPreference(true)
   // The arrangement and the sizes of the last commit.
   const last = useRef({ arrangement, sizes })
   // On the phones, what the last change gave, until the next frame.
@@ -409,6 +376,16 @@ export function useMoved(): BaseAnimationBuilder | undefined {
   return useMovedAround(NO_SIZES).moved
 }
 
+/**
+ * The same for a view outside a `MoveScope`, which `above` alone can move: it
+ * names what is over it.
+ */
+export function useMovedBy(above: string): BaseAnimationBuilder | undefined {
+  const onWeb = useMovedTransition(above)
+  const { moved } = useMove(above, NO_SIZES, NOTHING, PHONE_CROSS_FADE)
+  return Platform.OS === 'web' ? onWeb : moved
+}
+
 /** Siblings that keep their size and move together (`useMoved`). */
 export function Moved({
   style,
@@ -424,7 +401,7 @@ export function Moved({
   )
 }
 
-type CarriedFadeProps = Omit<React.ComponentProps<typeof InPlaceFade>, 'appear'>
+type CarriedFadeProps = React.ComponentProps<typeof InPlaceFade>
 
 /**
  * An `InPlaceFade` in a view that a change elsewhere on the page may move
@@ -499,6 +476,7 @@ interface Carried {
 
 function WebCarriedFade({
   id,
+  appear = false,
   anchor,
   style,
   children,
@@ -514,7 +492,7 @@ function WebCarriedFade({
     id,
     arrangement,
     view: 0,
-    appear: false
+    appear
   })
   const { old } = drawn
   const covered = old?.fades === false
@@ -579,6 +557,7 @@ function WebCarriedFade({
     },
     []
   )
+  const outOfReach = useLeavingCopy(true)
   // One list, so the old words keep their view as others take their place.
   const views = [
     <Animated.View key={drawn.view} style={covered && UNSEEN}>
@@ -591,6 +570,7 @@ function WebCarriedFade({
     views.unshift(
       <Animated.View
         key={old.view}
+        {...outOfReach}
         exiting={old.fades ? FADE_OUT : undefined}
         aria-hidden
         pointerEvents="none"

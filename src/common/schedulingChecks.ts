@@ -15,8 +15,6 @@ export type SchedulingCheckKind =
   | 'noGames'
   | 'noGameDays'
   | 'oddTotal'
-  | 'unevenExhibition'
-  | 'noExhibitionTeams'
   | 'noField'
   | 'fieldDates'
   | 'noWindows'
@@ -36,15 +34,16 @@ export interface SchedulingCheck {
 export interface CheckedDivision {
   id: string
   name: string
+  /** Every active team of the division. */
   participants: number
-  exhibitionTeams: number
+  /** How many of a team's games are against other divisions of its group. */
+  interleagueGames?: number
   settings: Pick<
     ScheduleSettings,
     | 'fieldIds'
     | 'fieldSize'
     | 'gameMinutes'
     | 'regularGames'
-    | 'exhibitionGames'
     | 'startsOn'
     | 'endsOn'
     | 'windows'
@@ -132,7 +131,7 @@ export function schedulingChecks(
   for (const division of divisions) {
     const s = division.settings
     const name = division.name
-    if (s.regularGames === 0 && s.exhibitionGames === 0)
+    if (s.regularGames === 0)
       add('noGames', division.id, `${name} has no games to schedule.`, true)
     // Both weekly maxima at 0 leave a team no day to play on.
     if ((s.maxGamesOnWeekdays ?? 1) === 0 && (s.maxGamesOnWeekend ?? 1) === 0)
@@ -142,32 +141,15 @@ export function schedulingChecks(
         `${name}: Max weekday games and Max weekend games are both 0, so no game can be scheduled. Raise one of them.`,
         true
       )
-    const total = division.participants * s.regularGames
+    // Its group's games are paired across the group, not in the division.
+    const own = Math.max(0, s.regularGames - (division.interleagueGames ?? 0))
+    const total = division.participants * own
     if (total % 2 === 1)
       add(
         'oddTotal',
         division.id,
-        `${name}: ${plural(division.participants, 'team')} × ${plural(s.regularGames, 'game')} is ${plural(total, 'team game')}, an odd number, so one team plays one regular-season game fewer.`
+        `${name}: ${plural(division.participants, 'team')} × ${plural(own, 'game')} is ${plural(total, 'team game')}, an odd number, so one team plays one regular-season game fewer.`
       )
-    if (s.exhibitionGames > 0 && division.exhibitionTeams === 0)
-      add(
-        'noExhibitionTeams',
-        division.id,
-        `${name} has exhibition games but no exhibition teams, so none are scheduled. Flag exhibition teams on the division.`
-      )
-    else if (s.exhibitionGames > 0) {
-      const games = division.participants * s.exhibitionGames
-      const each = Math.floor(games / division.exhibitionTeams)
-      const more = games % division.exhibitionTeams
-      if (more !== 0) {
-        const rest = division.exhibitionTeams - more
-        add(
-          'unevenExhibition',
-          division.id,
-          `${name}: ${games} exhibition games don’t split evenly over ${plural(division.exhibitionTeams, 'exhibition team')}: ${each + 1} for ${more === 1 ? 'one' : 'some'}, ${each} for ${rest === 1 ? 'the other' : 'the others'}.`
-        )
-      }
-    }
     const sized = divisionFields(usable, s)
     if (sized.length === 0)
       add(

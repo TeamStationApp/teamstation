@@ -509,6 +509,8 @@ export default defineHarness({
       await tap(fresh, 'Retry standings')
       await contains(fresh, '.500')
       await absent(fresh, 'Retry division')
+      // It fades out as the standings it fetched come in.
+      await fresh.m.waitForAnimationToEnd()
       await absent(fresh, 'Retry standings')
       const publicView = await ctx.browser(WIDE, { observeNetwork: true })
       const publicRequests: string[] = []

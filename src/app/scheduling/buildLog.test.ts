@@ -7,10 +7,12 @@ import {
   type BuildLogAction,
   clockText,
   eventText,
+  leaguesText,
   limitText,
   lineText,
   logClock,
   logReducer,
+  reachedAt,
   runningText,
   startLog,
   stoppedText,
@@ -111,20 +113,150 @@ describe('the schedule build log', () => {
 
   it('words the limit by the solve time so far', () => {
     expect(
-      limitText({ solvedMs: 120000, bestGames: 330, boundGames: 338 })
+      limitText({
+        stage: 'targets',
+        solvedMs: 120000,
+        bestGames: 330,
+        boundGames: 338
+      })
     ).equals(
       'After 2:00 the solver hasn’t proven this is the best schedule. Best found: 330 games; at most 338 possible.'
     )
     expect(
-      limitText({ solvedMs: 240500, bestGames: 1336, boundGames: 1338 })
+      limitText({
+        stage: 'targets',
+        solvedMs: 240500,
+        bestGames: 1336,
+        boundGames: 1338
+      })
     ).equals(
       'After 4:00 the solver hasn’t proven this is the best schedule. Best found: 1,336 games; at most 1,338 possible.'
     )
     expect(
-      limitText({ solvedMs: 3200, bestGames: null, boundGames: 338 })
+      limitText({
+        stage: 'targets',
+        solvedMs: 3200,
+        bestGames: null,
+        boundGames: 338
+      })
     ).equals(
       'After 0:03 the solver hasn’t found a schedule yet; at most 338 games possible.'
     )
+  })
+
+  it('counts one game as one game', () => {
+    const limit = {
+      kind: 'limit' as const,
+      stage: 'targets' as const,
+      bestGames: 1,
+      boundGames: 1,
+      solvedMs: 3000
+    }
+    expect(
+      eventText({
+        kind: 'progress',
+        incumbentGames: 1,
+        boundGames: 2,
+        gap: 0.5
+      })
+    ).equals('Found a schedule with 1 game — at most 2 possible (50.0%)')
+    expect(eventText(limit)).equals(
+      'Time limit reached: best 1 game; at most 1 possible'
+    )
+    expect(eventText({ ...limit, bestGames: null })).equals(
+      'Time limit reached: no schedule yet; at most 1 game possible'
+    )
+    expect(limitText(reachedAt(limit))).equals(
+      'After 0:03 the solver hasn’t proven this is the best schedule. Best found: 1 game; at most 1 possible.'
+    )
+    expect(limitText(reachedAt({ ...limit, bestGames: null }))).equals(
+      'After 0:03 the solver hasn’t found a schedule yet; at most 1 game possible.'
+    )
+    expect(
+      eventText({
+        kind: 'phase',
+        phase: 'model',
+        ms: 1234,
+        detail: { columns: 1, rows: 1 }
+      })
+    ).equals('Model: 1 possible game, 1 rule (1.2 s)')
+  })
+
+  it('says every game is placed at a limit in a pass that only betters them', () => {
+    const limit = {
+      kind: 'limit' as const,
+      bestGames: 1192,
+      boundGames: 1192,
+      solvedMs: 150_000
+    }
+    const priority = { ...limit, stage: 'fieldPriority' as const }
+    expect(reachedAt(priority)).deep.equals({
+      stage: 'fieldPriority',
+      bestGames: 1192,
+      boundGames: 1192,
+      solvedMs: 150_000
+    })
+    expect(limitText(reachedAt(priority))).equals(
+      'After 2:30 all 1,192 possible games are placed, but the solver hasn’t finished giving fields to the divisions with the higher numbers.'
+    )
+    expect(limitText(reachedAt({ ...priority, bestGames: 1 }))).equals(
+      'After 2:30 the 1 possible game is placed, but the solver hasn’t finished giving fields to the divisions with the higher numbers.'
+    )
+    expect(eventText(priority)).equals(
+      'Time limit reached: 1,192 games placed; still giving fields to the higher numbers'
+    )
+    const over = { ...limit, stage: 'bookedOver' as const }
+    expect(limitText(reachedAt(over))).equals(
+      'After 2:30 all 1,192 possible games are placed, but the solver hasn’t finished keeping them off other leagues’ time.'
+    )
+    // Using the schedule there skips the field priorities too.
+    expect(limitText(reachedAt({ ...over, prioritiesWait: true }))).equals(
+      'After 2:30 all 1,192 possible games are placed, but the solver hasn’t finished keeping them off other leagues’ time, or started giving fields to the divisions with the higher numbers.'
+    )
+    expect(eventText(over)).equals(
+      'Time limit reached: 1,192 games placed; still keeping them off other leagues’ time'
+    )
+  })
+
+  it('never says a pass that ended before its solve did was applied', () => {
+    expect(
+      (['bookedOver', 'fieldPriority'] as const).map(phase =>
+        eventText({
+          kind: 'phase',
+          phase,
+          ms: 1200,
+          detail: { unfinished: true }
+        })
+      )
+    ).deep.equals([
+      'Booking over other leagues’ time not finished (1.2 s)',
+      'Field priorities not finished (1.2 s)'
+    ])
+    // The line of the pass the admin used, in place, the one before it done.
+    const log = logAfter(
+      event(0, { kind: 'phase-start', phase: 'fieldPriority' }),
+      event(2000, { kind: 'phase', phase: 'fieldPriority', ms: 2000 }),
+      event(2000, { kind: 'phase-start', phase: 'fieldPriority' }),
+      event(9000, {
+        kind: 'limit',
+        stage: 'fieldPriority',
+        bestGames: 192,
+        boundGames: 192,
+        solvedMs: 9000
+      }),
+      { type: 'resume', at: T0 + 20_000 },
+      event(20_000, {
+        kind: 'phase',
+        phase: 'fieldPriority',
+        ms: 7000,
+        detail: { unfinished: true }
+      })
+    )
+    expect(shown(log)).deep.equals([
+      '0:02  Field priorities applied (2.0 s)',
+      '0:09  Field priorities not finished (7.0 s)',
+      '0:09  Time limit reached: 192 games placed; still giving fields to the higher numbers'
+    ])
   })
 
   it('words each step while it runs', () => {
@@ -136,6 +268,9 @@ describe('the schedule build log', () => {
           'model',
           'targets',
           'placement',
+          'bookedOver',
+          'fieldPriority',
+          'practices',
           'cause',
           'polish',
           'options',
@@ -148,6 +283,9 @@ describe('the schedule build log', () => {
       'Building the model…',
       'Finding a schedule…',
       'Placing games…',
+      'Booking over other leagues’ time…',
+      'Applying field priorities…',
+      'Placing practices…',
       'Explaining the shortfall…',
       'Polishing options…',
       'Choosing options…',
@@ -160,6 +298,50 @@ describe('the schedule build log', () => {
         detail: { divisionName: 'S5' }
       })
     ).equals('Explaining S5’s shortfall…')
+  })
+
+  it('words each pass once it is done', () => {
+    expect(
+      (['bookedOver', 'fieldPriority', 'practices'] as const).map(phase =>
+        eventText({ kind: 'phase', phase, ms: 1200 })
+      )
+    ).deep.equals([
+      'Booked over other leagues’ time (1.2 s)',
+      'Field priorities applied (1.2 s)',
+      'Practices placed (1.2 s)'
+    ])
+  })
+
+  it('counts a run’s leagues and division groups', () => {
+    expect(leaguesText(3, 2)).equals('3 leagues, 2 division groups')
+    expect(leaguesText(2, 1)).equals('2 leagues, 1 division group')
+    expect(leaguesText(1, 0)).equals('1 league, 0 division groups')
+  })
+
+  it('says how far a practice build came at its limit', () => {
+    const limit = {
+      kind: 'limit' as const,
+      stage: 'practices' as const,
+      placed: 1412,
+      week: 5,
+      weeks: 12,
+      solvedMs: 130_000
+    }
+    expect(eventText(limit)).equals(
+      'Time limit reached: placed 1,412 practices through week 5 of 12'
+    )
+    expect(reachedAt(limit)).deep.equals({
+      placed: 1412,
+      week: 5,
+      weeks: 12,
+      solvedMs: 130_000
+    })
+    expect(limitText(reachedAt(limit))).equals(
+      'Placed 1,412 practices through week 5 of 12.'
+    )
+    expect(limitText({ ...reachedAt(limit), placed: 1, week: 1 })).equals(
+      'Placed 1 practice through week 1 of 12.'
+    )
   })
 
   describe('as the modal keeps it', () => {
@@ -253,6 +435,60 @@ describe('the schedule build log', () => {
         '0:05  Explaining S6’s shortfall…',
         '0:05  Shortfall explained: S6 (0.0 s)'
       ])
+    })
+
+    it('counts the practices’ weeks on their one line, in place', () => {
+      const week = (at: number, n: number): BuildLogAction =>
+        event(at, {
+          kind: 'phase-start',
+          phase: 'practices',
+          detail: { week: n, weeks: 9 }
+        })
+      const second = logAfter(
+        event(0, { kind: 'phase-start', phase: 'practices' }),
+        week(100, 1),
+        week(1500, 2)
+      )
+      expect(shown(second)).deep.equals([
+        '0:01  Placing practices, week 2 of 9…'
+      ])
+      expect(ticking(second)).equals(true)
+      // A limit's line below stays there; the next week goes on in place.
+      const third = [
+        event(3000, {
+          kind: 'limit',
+          stage: 'practices',
+          placed: 160,
+          week: 2,
+          weeks: 9,
+          solvedMs: 3000
+        }),
+        { type: 'resume' as const, at: T0 + 4000 },
+        week(5000, 3)
+      ].reduce(logReducer, second)
+      expect(shown(third)).deep.equals([
+        '0:04  Placing practices, week 3 of 9…',
+        '0:03  Time limit reached: placed 160 practices through week 2 of 9'
+      ])
+      const done = logReducer(
+        third,
+        event(9000, { kind: 'phase', phase: 'practices', ms: 8000 })
+      )
+      expect(shown(done)[0]).equals('0:08  Practices placed (8.0 s)')
+      expect(ticking(done)).equals(false)
+      // Every week is in the full log.
+      expect(logged(done)).deep.equals([
+        '0:00  Placing practices…',
+        '0:00  Placing practices, week 1 of 9…',
+        '0:01  Placing practices, week 2 of 9…',
+        '0:03  Time limit reached: placed 160 practices through week 2 of 9',
+        '0:04  Placing practices, week 3 of 9…',
+        '0:08  Practices placed (8.0 s)'
+      ])
+      // Stopped by a failure, it says the week it was in.
+      expect(
+        shown(logReducer(second, { type: 'stop', at: T0 + 2500 }))
+      ).deep.equals(['0:02  Placing practices, week 2 of 9 — stopped (2.5 s)'])
     })
 
     it('adds a finished step it never saw start, as before', () => {
@@ -443,6 +679,9 @@ describe('the schedule build log', () => {
         'model',
         'targets',
         'placement',
+        'bookedOver',
+        'fieldPriority',
+        'practices',
         'cause',
         'polish',
         'options',

@@ -51,6 +51,7 @@ import {
   pageApiOk,
   pageText,
   pickTime,
+  pillChosen,
   prepareAndBuild,
   readAnswer,
   scrollTo,
@@ -500,6 +501,11 @@ describe('scheduler steps: reading the page', function () {
       <div role="button">Build schedule</div>
       <div data-testid="preview-game">Hawks at Owls</div>
       <div data-testid="preview-game">Bears at Comets</div>
+      <div aria-hidden="true"><div data-testid="preview-game">Otters at Bears</div></div>
+      <div aria-label="Teams">
+        <div role="tab" aria-selected="false">All teams</div>
+        <div role="tab" aria-selected="true">Bears</div>
+      </div>
       <div aria-label="Reject Hawks at Owls">✕</div>
       <p>Claim pending</p>`)
     await shown(web, 'Claim pending')
@@ -515,6 +521,12 @@ describe('scheduler steps: reading the page', function () {
       'Hawks at Owls',
       'Bears at Comets'
     ])
+    await pillChosen(web, 'Teams', 'Bears')
+    let message = ''
+    await pillChosen(web, 'Teams', 'All teams', 0).catch((error: unknown) => {
+      message = (error as Error).message
+    })
+    expect(message).equals('Never true: All teams chosen in Teams')
     expect(await firstRejectLabel(web)).equals('Reject Hawks at Owls')
     expect(await firstRejectLabel(domPage('<p>none</p>'))).equals('')
   })
@@ -647,6 +659,8 @@ describe('scheduler steps: the API from the page', function () {
     const done = await prepareAndBuild(ok.m, engine, 'lea_1', { mode: 'full' })
     expect(done.status).equals(201)
     expect(done.json).deep.equals({ id: 'sp_1', options: [] })
+    // The preparation says it is the current app's build.
+    expect(String(ok.calls[0][1])).includes('supportsRunInput')
     // The URL as the page script spells it: a literal with '/' escaped.
     expect(String(ok.calls[1][1])).includes(
       scriptLiteral('/api/v1/schedule-previews/sp_1/result')

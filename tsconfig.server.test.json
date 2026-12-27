@@ -29,11 +29,13 @@
     "e2e/rigs/scoringBrowser.ts",
     "src/test/nativeLocationFailure.ts",
     "src/test/responderDrag.ts",
+    "src/test/gridDraws.ts",
     "src/common/chatCrypto/core.web.ts",
     "src/common/chatCrypto/core.web.test.ts",
     "src/common/chatCrypto/core.native.ts",
     "src/common/chatCrypto/wasmCore.ts",
     "src/common/chatCrypto/wasmCore.test.ts",
-    "src/common/scheduler/engine.native.ts"
+    "src/common/scheduler/engine.native.ts",
+    "src/common/practiceScheduler/device.native.ts"
   ]
 }

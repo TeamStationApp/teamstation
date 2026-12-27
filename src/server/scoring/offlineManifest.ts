@@ -3,7 +3,13 @@ import { createHash } from 'node:crypto'
 import type { Kysely } from 'kysely'
 
 import { scoringEntry } from '../../common/scoring/scoringEntry'
-import { canSeeGame, explicitRoleTeams, visibleScopes } from '../access'
+import {
+  canSeeGame,
+  explicitRoleTeams,
+  GAME_SCOPE_COLUMNS,
+  gameScope,
+  visibleScopes
+} from '../access'
 import { onePerson } from '../admin/people'
 import type { Actor } from '../auth/sessions'
 import { anyOf } from '../db/anyOf'
@@ -44,6 +50,8 @@ interface Candidate {
   home_team_id: string
   away_team_id: string
   division_id: string | null
+  cross_division_id: string | null
+  counts_in_both: boolean
   start_at: Date
   status: string
   home_score: number | null
@@ -79,9 +87,7 @@ export async function offlineScoringManifest(
   const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
   const columns = [
     'id',
-    'home_team_id',
-    'away_team_id',
-    'division_id',
+    ...GAME_SCOPE_COLUMNS,
     'start_at',
     'status',
     'home_score',
@@ -102,13 +108,7 @@ export async function offlineScoringManifest(
     .where(visibleScheduleGame())
   /** The games of a page the phone may score, in its order. */
   const eligible = async (rows: Candidate[]): Promise<Candidate[]> => {
-    const seen = rows.filter(row =>
-      canSeeGame(scopes, {
-        homeTeamId: row.home_team_id,
-        awayTeamId: row.away_team_id,
-        divisionId: row.division_id
-      })
-    )
+    const seen = rows.filter(row => canSeeGame(scopes, gameScope(row)))
     const recorded = await recordedPlaysOf(
       db,
       seen.map(row => ({ id: row.id, currentPlay: row.currentPlay }))

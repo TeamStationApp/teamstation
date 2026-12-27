@@ -1,6 +1,7 @@
 // Reads an EngineRequest (src/common/scheduler/engine.ts): the EngineInput of
 // src/common/autoScheduler/types.ts, each zone's UTC offsets over the run's
 // window, and the solver's time limit.
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
@@ -123,18 +124,44 @@ int readSize(Input& input, const Value* value) {
   return value == nullptr ? -1 : input.sizes.intern(text(*value, "size"));
 }
 
+Availability readAvailability(const Value& value) {
+  Availability availability;
+  if (const Value* startsOn = optional(value, "startsOn"))
+    availability.startsOn = parseDate(text(*startsOn, "startsOn"));
+  if (const Value* endsOn = optional(value, "endsOn"))
+    availability.endsOn = parseDate(text(*endsOn, "endsOn"));
+  availability.hours = readHours(member(value, "hours"));
+  if (const Value* windows = value.find("windows")) {
+    availability.hasWindows = true;
+    availability.windows = readPeriods(*windows);
+  }
+  availability.blackouts = readDates(member(value, "blackouts"));
+  availability.timezone = text(member(value, "timezone"), "timezone");
+  return availability;
+}
+
 Settings readSettings(Input& input, const Value& value) {
   Settings settings;
   if (const Value* ids = optional(value, "fieldIds"))
     for (const Value& id : list(*ids, "fieldIds"))
       settings.fieldIds.push_back(input.fieldNames.intern(text(id, "fieldId")));
+  settings.fieldRank.assign(input.fieldNames.size(), 0);
+  for (const int id : settings.fieldIds) settings.fieldRank[id] = kLeastRank;
+  if (const Value* ranks = optional(value, "fieldRanks")) {
+    if (ranks->type != Value::Type::Object) bad("fieldRanks is not an object");
+    for (const auto& [id, rank] : ranks->object) {
+      const int field = input.fieldNames.find(id);
+      if (field < 0 || settings.fieldRank[field] == 0) continue;
+      const auto tenths = static_cast<int>(whole(rank, "fieldRanks"));
+      if (tenths < kLeastRank) bad("a field priority is under 1");
+      settings.fieldRank[field] = tenths;
+    }
+  }
   settings.fieldSize = input.sizes.intern(text(member(value, "fieldSize"), "fieldSize"));
   settings.gameMinutes = static_cast<int>(whole(member(value, "gameMinutes"), "gameMinutes"));
   settings.bufferMinutes =
       static_cast<int>(whole(member(value, "bufferMinutes"), "bufferMinutes"));
   settings.regularGames = static_cast<int>(whole(member(value, "regularGames"), "regularGames"));
-  settings.exhibitionGames =
-      static_cast<int>(whole(member(value, "exhibitionGames"), "exhibitionGames"));
   if (settings.gameMinutes <= 0) bad("gameMinutes is not positive");
   // A negative buffer could leave no time between starts at all.
   if (settings.bufferMinutes < 0) bad("bufferMinutes is negative");
@@ -155,7 +182,35 @@ Settings readSettings(Input& input, const Value& value) {
   return settings;
 }
 
+// A division is in one group at most, so a team's crossovers are of one group.
+void readGroups(Input& input, const Value& value) {
+  for (const Value& entry : list(value, "groups")) {
+    Group group;
+    group.id = text(member(entry, "id"), "id");
+    group.interleague =
+        static_cast<int>(whole(member(entry, "interleagueGames"), "interleagueGames"));
+    if (group.interleague < 0) bad("interleagueGames is negative");
+    for (const Value& id : list(member(entry, "divisionIds"), "divisionIds")) {
+      const std::string& name = text(id, "divisionId");
+      const auto found =
+          std::find_if(input.divisions.begin(), input.divisions.end(),
+                       [&name](const Division& division) { return division.id == name; });
+      if (found == input.divisions.end()) bad("a group's division is not in the run");
+      if (found->group >= 0) bad(found->name + " is in two groups");
+      found->group = static_cast<int>(input.groups.size());
+      found->interleague = group.interleague;
+      group.divisions.push_back(static_cast<int>(found - input.divisions.begin()));
+    }
+    input.groups.push_back(std::move(group));
+  }
+}
+
 void readInput(Input& input, const Value& value) {
+  // Without `leagues`, the run is one league's.
+  const Value* runLeagues = optional(value, "leagues");
+  const auto leagues =
+      runLeagues == nullptr ? int64_t{1}
+                            : static_cast<int64_t>(list(*runLeagues, "leagues").size());
   // The run's fields take the first field numbers, so a field's number is
   // its place in `fields`.
   for (const Value& entry : list(member(value, "fields"), "fields")) {
@@ -164,18 +219,11 @@ void readInput(Input& input, const Value& value) {
     field.name = text(member(entry, "name"), "name");
     for (const Value& size : list(member(entry, "sizes"), "sizes"))
       field.sizes.push_back(input.sizes.intern(text(size, "size")));
-    const Value& availability = member(entry, "availability");
-    if (const Value* startsOn = optional(availability, "startsOn"))
-      field.availability.startsOn = parseDate(text(*startsOn, "startsOn"));
-    if (const Value* endsOn = optional(availability, "endsOn"))
-      field.availability.endsOn = parseDate(text(*endsOn, "endsOn"));
-    field.availability.hours = readHours(member(availability, "hours"));
-    if (const Value* windows = availability.find("windows")) {
-      field.availability.hasWindows = true;
-      field.availability.windows = readPeriods(*windows);
-    }
-    field.availability.blackouts = readDates(member(availability, "blackouts"));
-    field.availability.timezone = text(member(availability, "timezone"), "timezone");
+    field.availability = readAvailability(member(entry, "availability"));
+    if (const Value* leagues = optional(entry, "availabilityByLeague"))
+      for (const Value& league : list(*leagues, "availabilityByLeague"))
+        field.availabilities.push_back(
+            league.isNull() ? std::nullopt : std::make_optional(readAvailability(league)));
     field.switchMinutes = static_cast<int>(whole(member(entry, "switchMinutes"), "switchMinutes"));
     if (field.id != static_cast<int>(input.fields.size())) bad("a field is listed twice");
     input.fields.push_back(std::move(field));
@@ -185,10 +233,15 @@ void readInput(Input& input, const Value& value) {
     division.id = text(member(entry, "id"), "id");
     division.name = text(member(entry, "name"), "name");
     division.participants = readTeams(input, member(entry, "participants"));
-    division.exhibitionTeams = readTeams(input, member(entry, "exhibitionTeams"));
     division.settings = readSettings(input, member(entry, "settings"));
+    if (const Value* league = optional(entry, "league")) {
+      const int64_t index = whole(*league, "league");
+      if (index < 0 || index >= leagues) bad(division.name + "'s league is not in the run");
+      division.league = static_cast<int>(index);
+    }
     input.divisions.push_back(std::move(division));
   }
+  if (const Value* groups = optional(value, "groups")) readGroups(input, *groups);
   for (const Value& entry : list(member(value, "bookings"), "bookings")) {
     Booking booking;
     if (const Value* zone = optional(entry, "fieldTimezone"))

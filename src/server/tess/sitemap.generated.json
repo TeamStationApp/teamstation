@@ -1228,6 +1228,34 @@
       "settings": []
     },
     {
+      "name": "schedulerGroups",
+      "path": "/groups/league/:leagueId/scheduler/groups",
+      "title": "Scheduler groups",
+      "tabs": [],
+      "settings": []
+    },
+    {
+      "name": "schedulerLeagues",
+      "path": "/groups/league/:leagueId/scheduler/leagues",
+      "title": "Scheduler leagues",
+      "tabs": [],
+      "settings": []
+    },
+    {
+      "name": "schedulerRanks",
+      "path": "/groups/league/:leagueId/scheduler/ranks/games/:rankLeagueId",
+      "title": "Scheduler ranks",
+      "tabs": [],
+      "settings": []
+    },
+    {
+      "name": "schedulerSeasons",
+      "path": "/groups/league/:leagueId/scheduler/seasons/:seasonLeagueId",
+      "title": "Scheduler seasons",
+      "tabs": [],
+      "settings": []
+    },
+    {
       "name": "scoreGame",
       "path": "/games/:gameId/score",
       "title": "Score game",

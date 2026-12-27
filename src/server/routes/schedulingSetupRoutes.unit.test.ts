@@ -2,11 +2,29 @@ import assert from 'node:assert/strict'
 import { mock } from 'node:test'
 
 import { expect } from 'chai'
+import {
+  asArray,
+  asBoolean,
+  asEither,
+  asNull,
+  asNumber,
+  asObject,
+  asOptional,
+  asString
+} from 'cleaners'
 import type { Request, Response, Router } from 'express'
 import type { CompiledQuery } from 'kysely'
 import { afterEach, describe, it } from 'mocha'
 
+import { asTimedBlackouts } from '../../common/blackouts'
+import {
+  asDoubleheaders,
+  asGameWeekPart,
+  asScheduleSetup
+} from '../../common/divisionScheduling'
 import { conflict, forbidden } from '../../common/errors'
+import { WINDOW_PRACTICE } from '../../common/practiceSettings'
+import { asFieldSize } from '../../common/venues'
 import { withQueryReplies } from '../../test/queryReplies'
 import { type StoredRow, venueClaimsStore } from '../../test/venueClaimsStore'
 import * as rights from '../groups/rights'
@@ -39,6 +57,7 @@ async function request(
     router(
       {
         url: path,
+        query: Object.fromEntries(new URL(path, 'http://demo').searchParams),
         method,
         body,
         headers: {},
@@ -49,6 +68,240 @@ async function request(
     )
   })
 }
+
+/**
+ * How an installed app reads a setup: the `asScheduleSetup` it was built
+ * with, which requires each division's `exhibitionTeams` and each team's
+ * `exhibition`.
+ */
+const asBaseScheduleStamp = (raw: unknown): string | null | undefined =>
+  raw === undefined ? undefined : asEither(asNull, asString)(raw)
+const asBaseWireSetupDivision = asObject({
+  changedAt: asBaseScheduleStamp,
+  sentAt: asBaseScheduleStamp,
+  id: asString,
+  name: asString,
+  year: asNumber,
+  timezone: asString,
+  participants: asNumber,
+  exhibitionTeams: asNumber,
+  teams: asArray(
+    asObject({ id: asString, name: asString, exhibition: asBoolean })
+  ),
+  saved: asBoolean,
+  settings: asObject({
+    fieldIds: asOptional(asArray(asString), []),
+    fieldSize: asFieldSize,
+    gameMinutes: asNumber,
+    bufferMinutes: asNumber,
+    regularGames: asNumber,
+    exhibitionGames: asNumber,
+    doubleheaders: asDoubleheaders,
+    maxGamesOnWeekdays: asOptional(asNumber, 1),
+    maxGamesOnWeekend: asOptional(asNumber, 1),
+    preferGameOn: asOptional(asGameWeekPart, 'weekend'),
+    startsOn: asString,
+    endsOn: asString,
+    blackouts: asArray(asString),
+    timedBlackouts: asOptional(asTimedBlackouts, []),
+    windows: asArray(
+      asObject({
+        from: asString,
+        until: asOptional(asString),
+        hours: asArray(
+          asObject({ weekday: asNumber, start: asString, end: asString })
+        )
+      })
+    )
+  }),
+  divisionDates: asOptional(asObject({ startsOn: asString, endsOn: asString }))
+})
+const asBaseScheduleSetup = asObject({
+  avoidHeadCoachConflicts: asOptional(asBoolean, true),
+  leagueId: asString,
+  divisionIds: asArray(asString),
+  fieldIds: asArray(asString),
+  addedFieldIds: asOptional(asArray(asString), []),
+  divisions: asArray(asBaseWireSetupDivision),
+  fields: asArray(
+    asObject({
+      id: asString,
+      name: asString,
+      venueId: asString,
+      venueName: asString,
+      sizes: asArray(asFieldSize),
+      startsOn: asEither(asNull, asString),
+      endsOn: asEither(asNull, asString),
+      deleted: asBoolean,
+      ours: asBoolean,
+      ownerNames: asArray(asString),
+      byVenue: asOptional(asBoolean, false)
+    })
+  )
+})
+
+describe('a league’s schedule setup, as installed apps read it', () => {
+  afterEach(() => {
+    mock.restoreAll()
+  })
+  it('answers the flagged count and each team’s flag to a read and to the head-coach save, which this app leaves out', async () => {
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    /** One division of three teams, one flagged. */
+    const rows = ({ sql }: CompiledQuery): unknown[] => {
+      if (sql.includes('from "divisions"'))
+        return [
+          {
+            id: 'div_a',
+            name: 'Majors',
+            year: 2027,
+            timezone: 'America/Los_Angeles',
+            league_id: 'league',
+            starts_on: '2027-03-01',
+            ends_on: '2027-06-30'
+          }
+        ]
+      const ids = ['tem_a', 'tem_b', 'tem_x']
+      if (sql.includes('from "division_teams"'))
+        return ids.map(id => ({ division_id: 'div_a', team_id: id }))
+      if (sql.includes('from "division_team_flags"'))
+        return [{ division_id: 'div_a', team_id: 'tem_x' }]
+      if (sql.includes('from "teams"'))
+        return ids.map(id => ({ id, name: `Demo ${id}`, kind: 'team' }))
+      return []
+    }
+    const path = '/leagues/league/schedule-setup'
+    await withQueryReplies(rows, async db => {
+      const router = schedulingSetupRoutes(db)
+      for (const [method, body] of [
+        ['GET', undefined],
+        [
+          'PUT',
+          { divisionIds: [], fieldIds: [], avoidHeadCoachConflicts: false }
+        ]
+      ] as const) {
+        // As it crosses the wire.
+        const sent: unknown = JSON.parse(
+          JSON.stringify(await request(router, method, body, true, path))
+        )
+        const [older] = asBaseScheduleSetup(sent).divisions
+        expect(older, method).deep.includes({
+          participants: 3,
+          exhibitionTeams: 1
+        })
+        expect(older.teams.map(team => team.exhibition)).deep.equals([
+          false,
+          false,
+          true
+        ])
+        const [current] = asScheduleSetup(sent).divisions
+        expect(current.participants).equals(3)
+        expect(current).not.have.property('exhibitionTeams')
+        expect(current.teams[2]).deep.equals({
+          id: 'tem_x',
+          name: 'Demo tem_x'
+        })
+      }
+    })
+  })
+})
+
+describe('a league’s schedule setup by season', () => {
+  afterEach(() => {
+    mock.restoreAll()
+  })
+  const path = '/leagues/league/schedule-setup'
+  const run = {
+    leagues: [{ leagueId: 'other', seasonId: 'szn_o' }],
+    groups: [],
+    countInBoth: true
+  }
+
+  it('reads the season asked for, `none` for no season, or every division, and prunes the run against it', async () => {
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    const read = mock.method(setup, 'scheduleSetup', async () => ({
+      crossSchedule: run
+    }))
+    const prune = mock.method(setup, 'readableCrossSchedule', async () => ({
+      ...run,
+      leagues: []
+    }))
+    await withQueryReplies([], async db => {
+      const router = schedulingSetupRoutes(db)
+      for (const [query, seasonId] of [
+        ['', undefined],
+        ['?seasonId=szn_a', 'szn_a'],
+        ['?seasonId=none', null]
+      ] as const) {
+        expect(
+          await request(router, 'GET', undefined, true, path + query)
+        ).deep.equals({
+          crossSchedule: { ...run, leagues: [] },
+          leftLeagueIds: ['other']
+        })
+        expect(read.mock.calls.at(-1)!.arguments.slice(1, 3)).deep.equals([
+          'league',
+          { seasonId }
+        ])
+        expect(prune.mock.calls.at(-1)!.arguments.slice(1)).deep.equals([
+          admin,
+          'league',
+          run,
+          seasonId
+        ])
+      }
+      for (const bad of ['sea_a', '', 'null'])
+        await assert.rejects(
+          request(router, 'GET', undefined, true, `${path}?seasonId=${bad}`),
+          { status: 400, message: 'Choose a season of this league.' }
+        )
+    })
+    expect(read.mock.callCount()).equals(3)
+  })
+
+  it('saves the run alone, and answers no run to any other save', async () => {
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    const saveRun = mock.method(
+      setup,
+      'saveCrossSchedule',
+      async (
+        _db: unknown,
+        _actor: unknown,
+        _leagueId: string,
+        value: unknown
+      ) => value
+    )
+    const save = mock.method(setup, 'saveScheduleSetup', async () => ({
+      leagueId: 'league',
+      crossSchedule: run
+    }))
+    await withQueryReplies([], async db => {
+      const router = schedulingSetupRoutes(db)
+      expect(
+        await request(router, 'PUT', { crossSchedule: run }, true, path)
+      ).deep.equals({ crossSchedule: run })
+      expect(save.mock.callCount()).equals(0)
+      const choice = { avoidHeadCoachConflicts: false, seasonId: 'szn_a' }
+      expect(await request(router, 'PUT', choice, true, path)).deep.equals({
+        leagueId: 'league'
+      })
+      expect(save.mock.calls[0].arguments[2]).deep.equals(choice)
+      expect(saveRun.mock.callCount()).equals(1)
+      await request(
+        router,
+        'PUT',
+        { crossSchedule: run, seasonId: 'szn_a' },
+        true,
+        path
+      )
+      expect(
+        saveRun.mock.calls.map(call => call.arguments.slice(1))
+      ).deep.equals([
+        [admin, 'league', run, undefined],
+        [admin, 'league', run, 'szn_a']
+      ])
+    })
+  })
+})
 
 describe('league field hours HTTP routes', () => {
   afterEach(() => {
@@ -364,13 +617,28 @@ describe('division practice settings HTTP routes', () => {
   })
   it('authenticates reads and sends the submitted settings and actor to the write service', async () => {
     const path = '/divisions/division/practice-settings'
+    const own = { practiceMinutes: 120, sameSlot: false, shareTeams: 2 }
+    const window = {
+      from: '2027-02-02',
+      until: '2027-03-06',
+      hours: [],
+      weekdayPractices: 1,
+      weekendPractices: 0
+    }
     const settings = {
       fieldIds: [],
-      practiceMinutes: 90,
-      sameSlot: true,
-      blocks: [],
+      blocks: [
+        { ...window, ...own },
+        {
+          ...window,
+          from: '2027-03-07',
+          until: '2027-04-03',
+          ...WINDOW_PRACTICE
+        }
+      ],
       blackouts: [],
-      timedBlackouts: []
+      timedBlackouts: [],
+      teamPreferences: {}
     }
     const check = mock.method(
       rights,
@@ -388,15 +656,17 @@ describe('division practice settings HTTP routes', () => {
       async db => {
         const router = schedulingSetupRoutes(db)
         expect(await request(router, 'GET', undefined, true, path)).deep.equals(
-          { ...settings, selectedFields: [] }
+          // An older app reads its first window's values for the division.
+          { ...settings, ...own, selectedFields: [] }
         )
         expect(check.mock.calls[0].arguments.slice(1)).deep.equals([
           admin,
           { kind: 'league', id: 'league' }
         ])
-        expect(await request(router, 'PUT', settings, true, path)).deep.equals(
-          settings
-        )
+        expect(await request(router, 'PUT', settings, true, path)).deep.equals({
+          ...settings,
+          ...own
+        })
         expect(save.mock.calls[0].arguments.slice(1, 4)).deep.equals([
           admin,
           'division',

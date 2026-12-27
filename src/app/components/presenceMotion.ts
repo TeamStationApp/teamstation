@@ -9,6 +9,7 @@ import { Platform } from 'react-native'
 import {
   type AnimationObject,
   type BaseAnimationBuilder,
+  defineAnimation,
   Easing,
   FadeIn,
   FadeOut,
@@ -83,11 +84,20 @@ export const SIZE_EASE = (progress: number): number => {
   return 1 - left * left * left
 }
 
-/** A frame at 60 a second, and how many of its first steps are held to one. */
-const FRAME_MS = 17
-const HELD_STEPS = 5
-/** What the very first step is held to, so nothing is gone in one frame. */
-const FIRST_MS = 6
+/** What `withTiming` is given here: a length, a curve and Reduce Motion. */
+interface TimingConfig {
+  duration: number
+  easing: (progress: number) => number
+  reduceMotion: ReduceMotion
+}
+
+/**
+ * The most each of an ease's first steps may play, in ms: up to one frame at
+ * 60 a second. An ease is steepest as it starts: one whole frame of `EASE_OUT`
+ * over 120 ms takes away half of what fades, and with it all of the last
+ * button of a card that closes over it, so the first steps are shorter still.
+ */
+const FIRST_STEPS_MS = [5, 10, 17, 17, 17]
 
 /**
  * Starts a `withTiming`'s clock at the frame that first draws it. The web's
@@ -119,15 +129,11 @@ export function fromFirstFrame(timing: number): number {
         clock = now
         next.onStart(next, animation.current, clock, null)
       } else {
-        // An ease is steepest as it starts, and the frames that lay out what
-        // came are the slowest: each of these moves it on by a frame's worth
-        // at most, so a slow one holds it back rather than skipping its start,
-        // and the first by less: a frame’s worth would take a fifth off what
-        // shrinks, and with it a button at its foot.
+        // The frames that lay out what came are the slowest: each of these
+        // moves it on by its own step at most, so a slow one holds it back
+        // rather than skipping its start.
         const passed = now - last
-        const most =
-          steps === 3 ? FIRST_MS : steps <= 2 + HELD_STEPS ? FRAME_MS : passed
-        clock += Math.min(passed, most)
+        clock += Math.min(passed, FIRST_STEPS_MS[steps - 3] ?? passed)
       }
       last = now
       const finished = next.onFrame(next, clock)
@@ -136,6 +142,77 @@ export function fromFirstFrame(timing: number): number {
     }
   }
   return held as unknown as number
+}
+
+/** `withTiming` from the frame that first draws it (`fromFirstFrame`). */
+export function withFirstFrameTiming(
+  to: number,
+  config: TimingConfig,
+  callback?: (finished?: boolean) => void
+): number {
+  return fromFirstFrame(withTiming(to, config, callback))
+}
+
+/** The most of a paced ease one drawn frame may play, in ms. */
+const PACE_MS = 24
+
+/**
+ * `withTiming` for what comes and goes in a render heavy enough to hold the
+ * page up, such as a whole table's. On the web the ease shares its thread with
+ * that render, so by the first frame drawn after it a short ease timed by the
+ * clock is over, and is seen as a jump. This one plays no more than a short
+ * step in each frame, taking longer on a page that is slow to draw. On the
+ * phones it is timed by the clock, and `Reveal` paces it (`byFrames`).
+ * `firstSteps` are the most its first frames may play, on the web.
+ */
+export function withPacedTiming(
+  to: number,
+  config: TimingConfig,
+  callback?: (finished?: boolean) => void,
+  firstSteps: readonly number[] = []
+): number {
+  if (Platform.OS !== 'web') return withTiming(to, config, callback)
+  let from = 0
+  let last = 0
+  let played = 0
+  let steps = 0
+  const paced: AnimationObject<number> = {
+    current: to,
+    reduceMotion: false,
+    callback,
+    onStart: (animation, value, now) => {
+      from = value
+      last = now
+      played = 0
+      steps = 0
+      animation.current = value
+    },
+    onFrame: (animation, now) => {
+      const passed = Math.max(0, now - last)
+      played += Math.min(passed, firstSteps[steps] ?? PACE_MS)
+      // The frame it is given in, and one drawn again at once, play nothing.
+      if (passed > 0) steps++
+      last = now
+      const done = played >= config.duration
+      animation.current = done
+        ? to
+        : from + (to - from) * config.easing(played / config.duration)
+      return done
+    }
+  }
+  // Given to a shared value as `withTiming`'s own animation is, typed as the
+  // value it ends at.
+  return defineAnimation(paced, () => paced) as unknown as number
+}
+
+/**
+ * `withPacedTiming` that also starts as short as `fromFirstFrame` does: for
+ * what is steep where it starts, as a tab strip's pill, which would be off one
+ * label and over the next in the first frame drawn. Values given together keep
+ * together, frame by frame.
+ */
+export function withGentleTiming(to: number, config: TimingConfig): number {
+  return withPacedTiming(to, config, undefined, FIRST_STEPS_MS)
 }
 
 // Each builder here is the motion the viewer's Reduce Motion setting already
@@ -172,6 +249,91 @@ if (Platform.OS === 'web' && typeof document !== 'undefined')
     },
     true
   )
+
+/** Marks a view that its move has out of sight. */
+const UNSEEN = 'data-unseen'
+
+/** A move, and the part of it, by its progress, in which its view is unseen. */
+interface UnseenMove {
+  move: Animation
+  from: number
+  until: number
+}
+
+/**
+ * The part of a move its view is unseen in: between the keyframes that have it
+ * at no opacity. None for a move that only slides.
+ */
+function unseenPart(move: Animation): UnseenMove | undefined {
+  const unseen = (move.effect as KeyframeEffect)
+    .getKeyframes()
+    .filter(({ opacity }) => opacity === '0')
+    .map(({ computedOffset }) => computedOffset)
+  return unseen.length < 2
+    ? undefined
+    : { move, from: unseen[0], until: unseen[unseen.length - 1] }
+}
+
+/** Whether an animation is one of Reanimated's moves: how their names start. */
+const isMove = ({ animationName }: { animationName?: string }): boolean =>
+  animationName?.startsWith('REA-LAYOUT') === true
+
+/**
+ * On the web, a view that moves takes no presses while it can't be seen. For
+ * two fifths of a `CROSS_FADE` it is on its way across the page at no opacity,
+ * over views that can be seen, and pressed. The whole app's at once, with one
+ * look a frame: a long list moves whole, and asking each of its views for its
+ * animations, or the page to work out its styles for each, would hold that
+ * move up. A move that has ended, or was cut short, has no progress, and its
+ * view takes presses again.
+ */
+function letPressesThrough(): void {
+  const moves = new Map<HTMLElement, UnseenMove>()
+  const known = new WeakSet<Animation>()
+  let looking = false
+  let started = false
+  const look = (): void => {
+    if (started)
+      for (const move of document.getAnimations()) {
+        if (known.has(move) || !isMove(move as CSSAnimation)) continue
+        known.add(move)
+        const part = unseenPart(move)
+        const view = (move.effect as KeyframeEffect).target as HTMLElement
+        if (part != null) moves.set(view, part)
+      }
+    started = false
+    // All are read before any is marked.
+    const turned: Array<[HTMLElement, boolean]> = []
+    for (const [view, { move, from, until }] of moves) {
+      const progress = move.effect?.getComputedTiming().progress
+      if (progress == null) moves.delete(view)
+      const unseen = progress != null && progress >= from && progress <= until
+      if (view.hasAttribute(UNSEEN) !== unseen) turned.push([view, unseen])
+    }
+    for (const [view, unseen] of turned) view.toggleAttribute(UNSEEN, unseen)
+    looking = moves.size > 0
+    if (looking) requestAnimationFrame(look)
+  }
+  const rule = document.createElement('style')
+  // Whatever is inside it too, which may take presses by a rule of its own.
+  rule.textContent = `[${UNSEEN}], [${UNSEEN}] * { pointer-events: none !important; }`
+  document.head.append(rule)
+  document.addEventListener(
+    'animationstart',
+    event => {
+      if (!isMove(event)) return
+      started = true
+      if (looking) return
+      // In this very frame, before it is drawn.
+      looking = true
+      requestAnimationFrame(look)
+    },
+    true
+  )
+}
+
+if (Platform.OS === 'web' && typeof document !== 'undefined')
+  letPressesThrough()
 
 /** What goes in place fades out, a little faster than it came: an `exiting`. */
 export const FADE_OUT = FadeOut.duration(FADE_OUT_MS).reduceMotion(

@@ -625,6 +625,7 @@ describe('manager-aware preview decisions without a database', () => {
     await withQueryReplies(
       [
         ['from "schedule_previews"', [old]],
+        ['from "seasons"', [{ id: 'szn_demo' }]],
         ['delete from "schedule_previews"', []],
         ['insert into "schedule_previews"', []]
       ],

@@ -8,13 +8,14 @@ import { ROLE_FLAGS } from '../../common/roles'
 import { guardedRows, teamsPlayedOnNow, visibleScopes } from '../access'
 import { onePerson } from '../admin/people'
 import type { Database } from '../db/database'
-import { isRealVideo } from '../db/realVideos'
 import { leaguePictures } from '../groups/leaguePictures'
 import { publicGroup } from '../groups/publicSummary'
 import { imageUrl } from '../media/imageUrls'
 import type { SpaceSettings } from '../media/spacesHls'
-import { visibleScheduleGame } from '../schedule/visibleGames'
-import { divisionParticipantCounts } from '../stats/divisionTeams'
+import {
+  divisionGameCounts,
+  divisionParticipantCounts
+} from '../stats/divisionTeams'
 import { teamRecords } from '../stats/records'
 import { followMerges } from '../teams/followMerges'
 
@@ -332,22 +333,9 @@ async function divisionCounts(
     const held = counts.get(id)
     if (held != null) held.teams = total
   }
-  const gameRows = await db
-    .selectFrom('games')
-    .leftJoin('videos', join =>
-      join.onRef('videos.game_id', '=', 'games.id').on(isRealVideo)
-    )
-    .select(['games.division_id as divisionId', 'games.id as gameId'])
-    .select(eb => eb.fn.count<number>('videos.id').as('videoCount'))
-    .where('games.division_id', 'in', ids)
-    .where(visibleScheduleGame())
-    .groupBy(['games.division_id', 'games.id'])
-    .execute()
-  for (const row of gameRows) {
-    const held = row.divisionId == null ? undefined : counts.get(row.divisionId)
-    if (held == null) continue
-    held.games += 1
-    held.videos += Number(row.videoCount)
+  for (const [id, of] of await divisionGameCounts(db, ids)) {
+    const held = counts.get(id)
+    if (held != null) Object.assign(held, of)
   }
   return counts
 }

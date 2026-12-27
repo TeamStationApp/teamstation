@@ -176,6 +176,11 @@ import { migration156SeasonsToDivisions } from './156seasonsToDivisions'
 import { migration157ThinSeasons } from './157thinSeasons'
 import { migration158SeasonPlayers } from './158seasonPlayers'
 import { migration159SeasonDraftsAssessments } from './159seasonDraftsAssessments'
+import { migration160PracticeWindows } from './160practiceWindows'
+import { migration161FieldRanks } from './161fieldRanks'
+import { migration162CrossSchedule } from './162crossSchedule'
+import { migration163CrossDivisionGames } from './163crossDivisionGames'
+import { migration164ScheduleIndexes } from './164scheduleIndexes'
 
 /** Every migration, in the order they were written. */
 export const migrations: Migration[] = [
@@ -355,5 +360,10 @@ export const migrations: Migration[] = [
   migration156SeasonsToDivisions,
   migration157ThinSeasons,
   migration158SeasonPlayers,
-  migration159SeasonDraftsAssessments
+  migration159SeasonDraftsAssessments,
+  migration160PracticeWindows,
+  migration161FieldRanks,
+  migration162CrossSchedule,
+  migration163CrossDivisionGames,
+  migration164ScheduleIndexes
 ]

@@ -971,7 +971,9 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           measured.current.pinAt = at
           pinAt.value = at
           tryAnchor()
-          resizeRoom()
+          // Sized once the ease is over: until then the room it was given
+          // for a shrink would be taken back from under it.
+          if (!easingNow()) resizeRoom()
         }
       },
       content: {

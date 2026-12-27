@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 
 import type { Kysely } from 'kysely'
 
-import { guardedRows, teamsPlayedOnNow } from '../access'
+import { crossDivisionScope, guardedRows, teamsPlayedOnNow } from '../access'
 import { onePerson } from '../admin/people'
 import { anyOf } from '../db/anyOf'
 import type { Database } from '../db/database'
@@ -30,6 +30,8 @@ export interface SponsorGame {
   homeTeamId: string
   awayTeamId: string
   divisionId: string | null
+  /** Who may see the game reads it (`GameScope`); the pick does not. */
+  crossDivisionId?: string | null
   /** The league of the game's division, which may be neither team's. */
   divisionLeagueId: string | null
   /** Each team's own league (`teams.league_id`), which sponsors it. */
@@ -110,6 +112,7 @@ export async function sponsorGame(
       'games.home_team_id as homeTeamId',
       'games.away_team_id as awayTeamId',
       'games.division_id as divisionId',
+      crossDivisionScope.as('crossDivisionId'),
       'divisions.league_id as divisionLeagueId',
       'home.league_id as homeLeagueId',
       'away.league_id as awayLeagueId'

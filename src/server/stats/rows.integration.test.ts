@@ -1,9 +1,11 @@
 import { expect } from 'chai'
 import { before, describe, it } from 'mocha'
 
+import { divisionStandings } from '../../common/divisionStandings'
 import { shortNames } from '../../common/names'
 import { userIdOfGumbo } from '../../common/userId'
 import {
+  addCrossover,
   type CrossDivisionWorld,
   crossDivisionWorld
 } from '../../test/crossDivisionWorld'
@@ -16,7 +18,9 @@ import {
   pitchingLines,
   pitchingRates
 } from '../stats'
+import { divisionParticipants, divisionResults } from './divisionTeams'
 import { statRows } from './rows'
+import { statSplits } from './splits'
 
 describe('stat rows', function () {
   this.timeout(60000)
@@ -298,6 +302,182 @@ describe('stat rows', function () {
       expect(
         (await lines({ divisionId: world.b })).map(([, user]) => user)
       ).not.include(cPlayer.userId)
+    })
+
+    it('counts a crossover’s lines in each team’s own division, or all where it is filed, and leaves out exhibitions when asked', async function () {
+      const { db } = fixture
+      const { teams } = world
+      for (const [countsInBoth, exhibition] of [
+        [true, false],
+        [false, false],
+        [true, true]
+      ] as const) {
+        const game = await addCrossover(db, world, {
+          home: 'd1',
+          away: 'c1',
+          countsInBoth,
+          exhibition
+        })
+        const awayDivision = countsInBoth ? world.c : world.d
+        await db
+          .insertInto('game_player_stats')
+          .values(
+            [
+              { team: teams.c1, user: cPlayer.userId },
+              { team: teams.d1, user: xPlayer.userId }
+            ].map(({ team, user }) => ({
+              id: `gps_${game}_${user}`,
+              game_id: game,
+              team_id: team,
+              gumbo_id: user,
+              pa: 3,
+              ab: 3,
+              h: 1
+            }))
+          )
+          .execute()
+        const read = async (
+          filter: Parameters<typeof statRows>[1]
+        ): Promise<Array<[number, string | null, string | null]>> =>
+          (await statRows(db, filter))
+            .filter(row => row.gameId === game)
+            .map(row => [row.gumboId, row.divisionId, row.divisionName])
+        const named = (id: string): string =>
+          id === world.c ? 'Division C' : 'Division D'
+        const away = [cPlayer.userId, awayDivision, named(awayDivision)]
+        const home = [xPlayer.userId, world.d, 'Division D']
+        try {
+          expect(await read({ gameId: game })).to.have.deep.members([
+            away,
+            home
+          ])
+          expect(await read({ divisionId: world.d })).to.have.deep.members(
+            countsInBoth ? [home] : [home, away]
+          )
+          expect(await read({ divisionId: world.c })).deep.equals(
+            countsInBoth ? [away] : []
+          )
+          expect(
+            await read({ divisionId: world.d, includeExhibitions: false })
+          ).length(exhibition ? 0 : countsInBoth ? 1 : 2)
+          expect(
+            await read({ gameId: game, includeExhibitions: false })
+          ).length(exhibition ? 0 : 2)
+        } finally {
+          await db
+            .deleteFrom('game_player_stats')
+            .where('game_id', '=', game)
+            .execute()
+          await db.deleteFrom('games').where('id', '=', game).execute()
+        }
+      }
+    })
+
+    it('keeps a crossover’s stats, standings and splits in its two divisions once either team has moved to a third', async function () {
+      const { db } = fixture
+      const { teams } = world
+      const move = async (divisionId: string): Promise<void> => {
+        await db
+          .deleteFrom('division_teams')
+          .where('team_id', '=', teams.c1)
+          .execute()
+        await db
+          .insertInto('division_teams')
+          .values({ division_id: divisionId, team_id: teams.c1 })
+          .execute()
+      }
+      for (const [home, away] of [
+        ['c1', 'd1'],
+        ['d1', 'c1']
+      ] as const) {
+        const game = await addCrossover(db, world, {
+          home,
+          away,
+          countsInBoth: true,
+          score: [5, 3]
+        })
+        await db
+          .insertInto('game_player_stats')
+          .values({
+            id: `gps_${game}`,
+            game_id: game,
+            team_id: teams.c1,
+            gumbo_id: cPlayer.userId,
+            pa: 1,
+            ab: 1,
+            h: 1
+          })
+          .execute()
+        await db
+          .insertInto('plate_appearances')
+          .values({
+            id: `pap_${game}`,
+            game_id: game,
+            is_pa: true,
+            at_bat_index: 0,
+            inning: 1,
+            half_inning: home === 'c1' ? 'bottom' : 'top',
+            batter_gumbo_id: cPlayer.userId,
+            pitcher_gumbo_id: null,
+            batting_team_id: teams.c1,
+            pitching_team_id: teams.d1,
+            outs_before: 0,
+            ab: 1,
+            h: 1,
+            singles: 1
+          })
+          .execute()
+        /** The divisions where c1's part of it is, by each way of reading. */
+        const where = async (): Promise<Record<string, string[]>> => {
+          const stats: string[] = []
+          const standings: string[] = []
+          for (const id of [world.b, world.c, world.d]) {
+            const rows = await statRows(db, { divisionId: id })
+            if (rows.some(row => row.gameId === game)) stats.push(id)
+            // D lists c1 as a visitor, by the game of theirs entered by hand.
+            if (id === world.d) continue
+            const table = divisionStandings(
+              (await divisionParticipants(db, id)).teams,
+              await divisionResults(db, id)
+            )
+            if (table.some(row => row.teamId === teams.c1 && row.played === 1))
+              standings.push(id)
+          }
+          const splits = await statSplits(
+            db,
+            { isAdmin: true, teamIds: new Set(), divisionIds: new Set() },
+            {
+              perspective: 'batting',
+              groupBy: ['division'],
+              filter: { teamId: teams.c1 },
+              limit: 10
+            }
+          )
+          return {
+            stats,
+            standings,
+            splits: splits.map(row => String(row.divisionId))
+          }
+        }
+        const inC = {
+          stats: [world.c],
+          standings: [world.c],
+          splits: [world.c]
+        }
+        try {
+          expect(await where(), home).deep.equals(inC)
+          await move(world.b)
+          expect(await where(), home).deep.equals(inC)
+        } finally {
+          await move(world.c)
+          for (const table of [
+            'plate_appearances',
+            'game_player_stats'
+          ] as const)
+            await db.deleteFrom(table).where('game_id', '=', game).execute()
+          await db.deleteFrom('games').where('id', '=', game).execute()
+        }
+      }
     })
   })
 })

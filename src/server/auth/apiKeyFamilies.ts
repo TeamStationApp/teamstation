@@ -192,6 +192,8 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'PUT /leagues/{leagueId}/fields/{fieldId}/league-hours',
     'PUT /leagues/{leagueId}/schedule-setup',
     'PUT /leagues/{leagueId}/venues/{venueId}/use',
+    // Adds the venue from the place, then uses it.
+    'PUT /leagues/{leagueId}/places/{placeId}/use',
     'GET /leagues/{leagueId}/schedule-previews/latest',
     'DELETE /schedule-previews/{previewId}/preparation',
     'POST /game-requests/{id}/accept',
@@ -337,7 +339,7 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
  * signed-in person, or to the node: who they are and how they sign in, their
  * age and SafeSport settings, a player's private birth date in a league, whom
  * a child is linked to, chat, which only their own devices can read, and the
- * node's administration. A route that would take two permissions is here too.
+ * node's administration.
  */
 export const KEPT_REFUSED: readonly string[] = [
   // Signing in and out, TV pairing, OAuth approvals and join codes.
@@ -358,9 +360,6 @@ export const KEPT_REFUSED: readonly string[] = [
   'DELETE /teams/{teamId}/players/{userId}/guardians/{guardianId}',
   '* /relationship-requests/**',
   '* /chat/**',
-  // A league's use of a Google place: it adds a venue (`venue:write`) and has
-  // the league schedule there (`schedule:write`), and a key is asked for one.
-  'PUT /leagues/{leagueId}/places/{placeId}/use',
   // The node and the site.
   '* /admin/**',
   '* /users/**',

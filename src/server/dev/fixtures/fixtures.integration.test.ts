@@ -376,6 +376,7 @@ describe('fixture worlds', function () {
         )
       ).solverLimitMs
     ).equals(3000)
+    // Without it, 30 s and half a second for each of its 357 games.
     expect(
       (
         await preparePreview(
@@ -386,7 +387,7 @@ describe('fixture worlds', function () {
           clock
         )
       ).solverLimitMs
-    ).equals(120000)
+    ).equals(208_500)
   })
 
   it('streaming gives the coach the home team, an empty game and one with two videos', async function () {

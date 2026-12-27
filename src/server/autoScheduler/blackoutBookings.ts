@@ -8,7 +8,10 @@ import {
   timedBlackoutIntervals
 } from '../../common/blackouts'
 
-/** Timed closures expressed in the engine's existing field and team bookings. */
+/**
+ * Timed closures expressed in the engine's existing field and team bookings. A
+ * field's closure for one league of a run closes it for them all.
+ */
 export function blackoutBookings(
   fields: EngineField[],
   divisions: EngineDivision[],
@@ -48,20 +51,22 @@ export function blackoutBookings(
       }
     }
   }
-  for (const field of fields) {
-    const availability = field.availability
-    add(
-      availability.timedBlackouts ?? [],
-      availability.timezone,
-      field.id,
-      field.id,
-      []
-    )
-  }
+  for (const field of fields)
+    for (const availability of field.availabilityByLeague ?? [
+      field.availability
+    ])
+      if (availability != null)
+        add(
+          availability.timedBlackouts ?? [],
+          availability.timezone,
+          field.id,
+          field.id,
+          []
+        )
   // A participant may also play in another selected division on a different field.
   const zones = new Set(fields.map(field => field.availability.timezone))
   for (const division of divisions) {
-    const teamIds = [...division.participants, ...division.exhibitionTeams]
+    const teamIds = division.participants
     for (const zone of zones)
       add(
         division.settings.timedBlackouts ?? [],

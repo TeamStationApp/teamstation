@@ -41,6 +41,7 @@ import {
   type WebSession
 } from '../../../core/spec'
 import type { HTTPRequest } from '../../../core/web'
+import { overlayScrollbars } from '../../../rigs/motionSession'
 import { recordPage } from '../../../rigs/schedule/autoScheduler'
 import {
   api,
@@ -84,7 +85,6 @@ import {
   typeTime,
   weekSaved
 } from '../../../rigs/schedule/schedulerSteps'
-import { overlayScrollbars } from '../seasons/seasonlessWeb'
 
 /**
  * A league uses a venue it has not claimed through its fields: the venue's
@@ -231,11 +231,11 @@ async function openHarbor(world: StageWeb): Promise<void> {
   await openVenue(world, world.names.harbor, DIAMOND)
 }
 
-/** Opens the division's constraints, at its Step 4's field rows. */
-async function stepFour(world: StageWeb): Promise<void> {
+/** Opens the division's constraints, at its Step 3's field rows. */
+async function fieldsStep(world: StageWeb): Promise<void> {
   const { web, visit, ids, names } = world
   await visit(stagePaths(ids).division(ids.division))
-  await pageHolds(web, 'Step 4: Select fields to use')
+  await pageHolds(web, 'Step 3: Select fields to use')
   // The league's own field is always listed: the rows have drawn.
   await labelled(web, `${names.park}/Field 1`)
 }
@@ -251,14 +251,14 @@ async function practiceFields(world: StageWeb): Promise<void> {
 }
 
 /**
- * Whether the division's Step 4 and Schedule Practices' Step 1 each offer
+ * Whether the division's Step 3 and Schedule Practices' Step 1 each offer
  * these fields, by their rows' names.
  */
 async function offered(
   world: StageWeb,
   rows: Record<string, boolean>
 ): Promise<void> {
-  await stepFour(world)
+  await fieldsStep(world)
   for (const [row, there] of Object.entries(rows))
     await labelled(world.web, row, there)
   await practiceFields(world)
@@ -342,12 +342,19 @@ async function choosePracticeFields(
   const until = addDays(from, 27)
   const practice: PracticeSettings = {
     fieldIds,
-    practiceMinutes: 60,
-    sameSlot: true,
-    shareTeams: 0,
-    blocks: [{ from, until, ...times }],
+    blocks: [
+      {
+        from,
+        until,
+        ...times,
+        practiceMinutes: 60,
+        sameSlot: true,
+        shareTeams: 0
+      }
+    ],
     blackouts: [],
-    timedBlackouts: []
+    timedBlackouts: [],
+    teamPreferences: {}
   }
   await api(world.web, 'PUT', divisionPaths(world).practices, practice)
   return { from, until }
@@ -1271,20 +1278,21 @@ async function ownerPriority(ctx: HarnessContext): Promise<void> {
   const monday = addDays(opens.day, -((weekday + 6) % 7))
   const practices: PracticeSettings = {
     fieldIds: [fieldId],
-    practiceMinutes: 60,
-    sameSlot: true,
-    shareTeams: 0,
     blocks: [
       {
         from: monday,
         until: addDays(monday, 6),
         hours: [{ weekday, start: opens.time, end: closes.time }],
         weekdayPractices: 1,
-        weekendPractices: 0
+        weekendPractices: 0,
+        practiceMinutes: 60,
+        sameSlot: true,
+        shareTeams: 0
       }
     ],
     blackouts: [],
-    timedBlackouts: []
+    timedBlackouts: [],
+    teamPreferences: {}
   }
   await api(
     web,
@@ -1732,6 +1740,8 @@ async function leagueTimeWindows(ctx: HarnessContext): Promise<void> {
   await topHolds(owner.web, `Only ${leagueB}’s admins can change these times.`)
   const hoursB = leagueRow.windows?.[0]?.hours ?? []
   for (const block of blockNames(week, hoursB)) await labelled(owner.web, block)
+  // Until the screen has slid in, the one it covers is drawn too.
+  await owner.web.m.waitForAnimationToEnd()
   await ctx.checkpoint(
     'league-field-times-read-only',
     {
@@ -2369,13 +2379,19 @@ async function unclaimedPlace(ctx: HarnessContext): Promise<void> {
     `${ctx.stack.origin}/api/v1${placeUse(ids.league)}`,
     { method: 'PUT', headers: { authorization: `Bearer ${made.secret}` } }
   )
+  const keyedBody = await keyed.text()
   log.push(
     'A key of the league’s admin with schedule:write:',
     `$ PUT /api/v1${placeUse(ids.league)}`,
-    `${keyed.status} ${await keyed.text()}`
+    `${keyed.status} ${keyedBody}`
   )
-  expect(keyed.status).equals(403)
+  // A key does what its person can: the same use, and nothing added twice.
+  expect(keyed.status, keyedBody).equals(200)
+  expect(JSON.parse(keyedBody)).deep.equals(again.body)
   expect((await setupOf(world, ids.league)).fields).deep.equals(setup.fields)
+  expect(await registry(ctx, place)).deep.equals([
+    { id: venue.id, fields: [field], claims: 0 }
+  ])
   writeFileSync(
     ctx.artifact('unclaimed-place-routes.log'),
     log.join('\n') + '\n'
@@ -2519,8 +2535,9 @@ const DIALOGS: Record<string, Array<string | RegExp>> = {
 /**
  * This went faint as a write held it, with no frame that took it more
  * than a third of an opacity: the motion check flags what appears or leaves,
- * not a step between two opacities both of which can be seen. A strip's
- * screencast, whose slow frames take such steps themselves, is passed over.
+ * not a step between two opacities both of which can be seen. A check that
+ * films (`MOTION_FILM=1`), whose slow frames take such steps themselves, is
+ * passed over.
  */
 function dimmed(samples: MotionSamples, label: string, between: number): void {
   if (between < 3) return
@@ -2542,6 +2559,13 @@ function dimmed(samples: MotionSamples, label: string, between: number): void {
     }
   }
   expect(lowest, `${label} held`).lessThan(0.55)
+}
+
+/** This stood at its full strength in every frame, a write out or not. */
+function lit(samples: MotionSamples, label: string): void {
+  const strengths = placesOf(samples, label).map(box => box[4])
+  expect(strengths.length, `${label} sampled`).greaterThan(0)
+  expect(Math.min(...strengths), `${label} at its faintest`).equals(1)
 }
 
 /** One crossed to the other in one place, wherever that moved to. */
@@ -2639,7 +2663,6 @@ async function checkEach(
       await web.m.openLink({ link: ctx.stack.origin + '/' })
       await ctx.signIn(account, web.m)
       const step: Step = async (name, act, drew) => {
-        // The screencast a strip comes from slows every frame.
         const strip = where === 'phone' && !reduced && strips.includes(name)
         const report = await overlayScrollbars(
           web,
@@ -2651,7 +2674,6 @@ async function checkEach(
               {
                 dir: ctx.artifact('motion'),
                 reducedMotion: reduced,
-                strip,
                 stripAlways: strip,
                 ignore: [
                   // A sheet's modal is a transparent frame the size of the
@@ -2679,8 +2701,8 @@ async function checkEach(
         }
         if (drew === undefined || reduced) return
         try {
-          // Slowed by its screencast, a strip's run samples a fade once or twice.
-          drew(samples, strip ? 1 : 3)
+          // Slowed by its film, such a run samples a fade once or twice.
+          drew(samples, process.env.MOTION_FILM === '1' ? 1 : 3)
         } catch (error) {
           undrawn.push(`${report.label}: ${String(error)}`)
         }
@@ -3425,8 +3447,9 @@ async function venueMotion(ctx: HarnessContext): Promise<void> {
       (samples, between) => {
         stood(samples, [place.name])
         for (const label of [ADDED, VENUE]) eased(samples, label, between)
-        for (const label of ['Add Photo', 'Add date window'])
-          dimmed(samples, label, between)
+        dimmed(samples, 'Add Photo', between)
+        // The date editors' own can't be pressed meanwhile, and look as they did.
+        lit(samples, 'Add date window')
       }
     )
     expect(await fields()).deep.equals([ADDED, 'Main field'])
@@ -3651,13 +3674,21 @@ async function venueMotion(ctx: HarnessContext): Promise<void> {
     await step(
       'venue-request-declined',
       async () => {
-        await tapLabel(web, `Decline ${first}`)
-        await labelled(web, `Decline ${first}`, false)
+        // Answered once what it holds has gone all the way faint.
+        await holding(
+          web,
+          500,
+          async () => {
+            await tapLabel(web, `Decline ${first}`)
+            await labelled(web, `Decline ${first}`, false)
+          },
+          'POST'
+        )
       },
       (samples, between) => {
         eased(samples, `Decline ${first}`)
-        for (const label of [`Decline ${next}`, 'Add blackout dates'])
-          dimmed(samples, label, between)
+        dimmed(samples, `Decline ${next}`, between)
+        lit(samples, 'Add blackout dates')
       }
     )
     await labelled(web, `Decline ${next}`)

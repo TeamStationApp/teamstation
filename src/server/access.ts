@@ -3,6 +3,7 @@ import {
   type Expression,
   type ExpressionBuilder,
   type Kysely,
+  type Selectable,
   sql,
   type SqlBool
 } from 'kysely'
@@ -10,7 +11,7 @@ import {
 import { IMPLIED_ROLES, type Role, ROLES } from '../common/roles'
 import { onePeople, type OnePerson, onePerson } from './admin/people'
 import { anyOf } from './db/anyOf'
-import type { Database } from './db/database'
+import type { Database, GamesTable } from './db/database'
 import { rolesReadIn } from './db/readOnce'
 import { openAddsOf, openAddTeams, openArrivalsOf } from './openAdds'
 
@@ -1250,16 +1251,45 @@ export interface GameScope {
   homeTeamId: string
   awayTeamId: string
   divisionId: string | null
+  /** The away team's division, for a crossover that counts in both. */
+  crossDivisionId?: string | null
 }
+
+/** The `games` columns `gameScope` reads. */
+export const GAME_SCOPE_COLUMNS = [
+  'home_team_id',
+  'away_team_id',
+  'division_id',
+  'cross_division_id',
+  'counts_in_both'
+] as const
+
+/** A `games` row's scope. */
+export function gameScope(
+  game: Pick<Selectable<GamesTable>, (typeof GAME_SCOPE_COLUMNS)[number]>
+): GameScope {
+  return {
+    homeTeamId: game.home_team_id,
+    awayTeamId: game.away_team_id,
+    divisionId: game.division_id,
+    crossDivisionId: game.counts_in_both ? game.cross_division_id : null
+  }
+}
+
+/** A `GameScope`'s `crossDivisionId`, in a statement that reads `games`. */
+export const crossDivisionScope = sql<
+  string | null
+>`case when games.counts_in_both then games.cross_division_id end`
 
 /** Whether a game, and so its videos, events and stats, may be seen. */
 export function canSeeGame(scopes: VisibleScopes, game: GameScope): boolean {
   if (scopes.isAdmin) return true
   if (scopes.teamIds.has(game.homeTeamId)) return true
   if (scopes.teamIds.has(game.awayTeamId)) return true
-  if (game.divisionId != null && scopes.divisionIds.has(game.divisionId))
-    return true
-  return false
+  // A crossover that counts in both divisions is on both their schedules.
+  return [game.divisionId, game.crossDivisionId].some(
+    id => id != null && scopes.divisionIds.has(id)
+  )
 }
 
 /**
@@ -1285,7 +1315,13 @@ export function visibleGamesWhere(
           ]),
       ...(divisionIds.length === 0
         ? []
-        : [eb('games.division_id', 'in', divisionIds)])
+        : [
+            eb('games.division_id', 'in', divisionIds),
+            eb.and([
+              eb('games.cross_division_id', 'in', divisionIds),
+              eb('games.counts_in_both', '=', true)
+            ])
+          ])
     ])
 }
 

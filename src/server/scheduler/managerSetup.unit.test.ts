@@ -2,9 +2,19 @@ import { expect } from 'chai'
 import type { CompiledQuery } from 'kysely'
 import { describe, it } from 'mocha'
 
-import { asScheduleSetupChoice } from '../../common/divisionScheduling'
+import {
+  asScheduleSetupChoice,
+  type ScheduleSetupChoice
+} from '../../common/divisionScheduling'
 import { withQueryReplies } from '../../test/queryReplies'
 import { saveScheduleSetup, setupFields } from './setup'
+
+/** A choice of divisions, fields or the constraint, as a save's body reads. */
+function choiceOf(body: unknown): ScheduleSetupChoice {
+  const choice = asScheduleSetupChoice(body)
+  if ('crossSchedule' in choice) throw new Error('Expected a choice')
+  return choice
+}
 
 describe('separate scheduler constraint writes', () => {
   it('refuses a practice-only field in the run’s game choice', async () => {
@@ -20,7 +30,7 @@ describe('separate scheduler constraint writes', () => {
         const error = await saveScheduleSetup(
           db,
           'league',
-          asScheduleSetupChoice({ divisionIds: [], fieldIds: ['field'] })
+          choiceOf({ divisionIds: [], fieldIds: ['field'] })
         ).catch((caught: unknown) => caught)
         expect(String(error)).includes('Practice area is for practices only')
       }
@@ -28,7 +38,7 @@ describe('separate scheduler constraint writes', () => {
   })
   for (const withSelections of [true, false]) {
     it(`updates only the submitted columns (selections=${withSelections})`, async () => {
-      const request = asScheduleSetupChoice(
+      const request = choiceOf(
         withSelections
           ? { divisionIds: ['division'], fieldIds: ['field'] }
           : { avoidHeadCoachConflicts: false }
@@ -293,7 +303,7 @@ async function saveOver(
       return []
     },
     async db => {
-      await saveScheduleSetup(db, 'league', asScheduleSetupChoice(choice))
+      await saveScheduleSetup(db, 'league', choiceOf(choice))
     }
   )
   return written

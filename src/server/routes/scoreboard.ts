@@ -15,7 +15,12 @@ import {
   scoreboardOpen,
   type ScoreboardState
 } from '../../common/scoreboard'
-import { adminScopes, canSeeGame, visibleScopes } from '../access'
+import {
+  adminScopes,
+  canSeeGame,
+  crossDivisionScope,
+  visibleScopes
+} from '../access'
 import type { Database } from '../db/database'
 import { mayRunGame } from '../director/runGames'
 import { requireActor } from '../middleware/withAuth'
@@ -92,6 +97,7 @@ export function scoreboardRoutes(
         'home_team_id as homeTeamId',
         'away_team_id as awayTeamId',
         'division_id as divisionId',
+        crossDivisionScope.as('crossDivisionId'),
         'start_at as startAt'
       ])
       .where('id', '=', gameId)

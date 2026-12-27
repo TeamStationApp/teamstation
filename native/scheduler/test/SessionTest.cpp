@@ -7,6 +7,7 @@
 // SCHEDULER_PACKED_SOFT_REQUEST.
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <functional>
@@ -143,6 +144,17 @@ TEST_CASE("a session: one deadline, paused time left out, a fresh deadline after
   CHECK(timed.remainingMs() == 1000);
   CHECK(timed.pause(Stage::Placement, 330, 338) == Decision::Cancel);
   CHECK(timed.canceled());
+  // Time left is kept, never cut; a session with no deadline yet has none.
+  CHECK(timed.remainingMs() == 0);
+  timed.leave(400);
+  CHECK(timed.remainingMs() == 400);
+  timed.leave(100);
+  CHECK(timed.remainingMs() == 400);
+  timed.leave(2500);
+  CHECK(timed.remainingMs() == 2500);
+  Session unstarted(nullptr, 1000, [&clock] { return clock; });
+  unstarted.leave(500);
+  CHECK(unstarted.remainingMs() == 0);
   const auto limits = heard.limits();
   REQUIRE(limits.size() == 3);
   CHECK(fixtures::text(limits[0]->find("stage")) == "targets");
@@ -168,7 +180,12 @@ TEST_CASE("a session: one deadline, paused time left out, a fresh deadline after
   session.progress(12, 10);
   session.phaseStart("cause", cause);
   session.phaseStart("polish");
-  REQUIRE(heard.events.size() == 8);
+  PhaseDetail unfinished;
+  unfinished.unfinished = true;
+  session.phase("fieldPriority", 7, unfinished);
+  REQUIRE(heard.events.size() == 9);
+  CHECK(heard.events[8].find("detail")->find("unfinished")->boolean);
+  CHECK(heard.events[6].find("detail")->find("unfinished") == nullptr);
   CHECK(fixtures::text(heard.events[6].find("kind")) == "phase-start");
   CHECK(fixtures::text(heard.events[6].find("phase")) == "cause");
   CHECK(heard.events[6].find("ms") == nullptr);
@@ -370,19 +387,17 @@ TEST_CASE("the packed league with soft bookings: every game placed, then one mor
   CHECK(built.result.find("options")->array[0].find("games")->array.size() == 338);
   CHECK(built.result.find("provenOptimal")->boolean);
   CHECK(built.fewest == 1);
-  // A third of the 300 s session would be most of 100 s: it gets its most,
-  // less the moments the clock moved before the solve began.
-  CHECK(built.fewestSeconds <= kSoftTimeMaximumMs / 1000);
-  CHECK(built.fewestSeconds == doctest::Approx(kSoftTimeMaximumMs / 1000).epsilon(0.01));
+  // With no limit but the session's, which it is stopped well before here.
+  CHECK(std::isinf(built.fewestSeconds));
   const std::vector<int> over = bookedOver(built.result);
   CHECK(over.front() > 0);
   for (const int games : over) CHECK(games == over.front());
-  // The second solve is part of the placement's step, and asks nothing.
+  // The second solve is a step of its own, and asks nothing before the limit.
   CHECK(built.heard.asked == 0);
   CHECK(built.heard.steps() ==
         std::vector<std::string>{"+model", "-model", "+targets", "-targets", "+placement",
-                                 "-placement", "+cause S5", "-cause S5", "+cause S6",
-                                 "-cause S6"});
+                                 "-placement", "+bookedOver", "-bookedOver", "+cause S5",
+                                 "-cause S5", "+cause S6", "-cause S6"});
 }
 
 TEST_CASE("the packed league with soft bookings: use at the placement's pause keeps its answer, with no second solve") {
@@ -558,4 +573,85 @@ TEST_CASE("a model with a start answers at its time limit with the best it found
   // A start of another length is no start, and the model is refused.
   model.start.resize(3);
   CHECK(highsSolver(1)(model, 30).status == SolveStatus::Error);
+}
+
+TEST_CASE("the largest run stops at its limit inside the first linear program, and inside the presolve") {
+  // The whole model, 245,000 columns: HiGHS takes minutes over its first
+  // linear program, and calls nothing back until it ends.
+  const auto context = fixtures::context(fixtures::largestRun(3));
+  const auto full = targetModel(*context, 400'000);
+  REQUIRE(full);
+  Limits limits(std::numeric_limits<double>::infinity());
+  limits.stage = Stage::Targets;
+  limits.boundGames = [](double) { return 324; };
+  for (const double limitMs : {15'000.0, 1.0}) {
+    CAPTURE(limitMs);
+    Heard heard;
+    heard.answers = {Decision::Cancel};
+    const Reporter reporter = heard.reporter();
+    Session session(&reporter, limitMs);
+    highsSolver(1, &session)(full->model, limits);
+    CHECK(heard.asked == 1);
+    CHECK(session.canceled());
+    const auto paused = heard.limits();
+    REQUIRE(paused.size() == 1);
+    CHECK(fixtures::number(paused[0]->find("solvedMs")) >= limitMs);
+    CHECK(fixtures::number(paused[0]->find("solvedMs")) < limitMs + 10'000);
+  }
+}
+
+TEST_CASE("under a limit however short, a solve whose steps are quick runs once, nothing lost") {
+  const auto context = fixtures::context(fixtures::twoLeagues());
+  const auto model = targetModel(*context, 400'000);
+  REQUIRE(model);
+  Limits limits(std::numeric_limits<double>::infinity());
+  limits.stage = Stage::Targets;
+  for (const double limitMs : {0.0, 1.0, 60'000.0}) {
+    CAPTURE(limitMs);
+    Heard heard;
+    heard.answers = {Decision::Continue};
+    const Reporter reporter = heard.reporter();
+    Session session(&reporter, limitMs);
+    const SolveResult solved = highsSolver(1, &session)(model->model, limits);
+    REQUIRE(solved.status == SolveStatus::Optimal);
+    CHECK(solved.proven);
+    CHECK((heard.asked > 0) == (limitMs < 60'000));
+    CHECK(solved.runs == 1);
+  }
+}
+
+TEST_CASE("a solve stopped inside HiGHS goes on to the optimum, or answers with its start") {
+  const auto context = fixtures::context(fixtures::twoLeagues());
+  const auto model = targetModel(*context, 400'000);
+  REQUIRE(model);
+  const SolveResult best = highsSolver(1)(model->model, 60);
+  REQUIRE(best.status == SolveStatus::Optimal);
+  Limits limits(std::numeric_limits<double>::infinity());
+  limits.stage = Stage::Targets;
+  // HiGHS stopped with the limit, and one so short that the presolve and the
+  // linear programs all meet it.
+  Heard heard;
+  heard.answers = {Decision::Continue};
+  const Reporter reporter = heard.reporter();
+  Session session(&reporter, 1);
+  const SolveResult solved = highsSolver(1, &session, 0)(model->model, limits);
+  CHECK(heard.asked > 1);
+  CHECK(solved.runs > 1);
+  REQUIRE(solved.status == SolveStatus::Optimal);
+  CHECK(solved.proven);
+  CHECK(solved.objective == doctest::Approx(best.objective));
+
+  Model started = model->model;
+  started.start = best.colValue;
+  limits.gameColumns = static_cast<int>(started.start.size());
+  Heard once;
+  once.answers = {Decision::Use};
+  const Reporter use = once.reporter();
+  Session brief(&use, 0.01);
+  const SolveResult kept = highsSolver(1, &brief, 0)(started, limits);
+  CHECK(once.asked == 1);
+  REQUIRE(kept.status == SolveStatus::Optimal);
+  CHECK(!kept.proven);
+  CHECK(kept.objective == doctest::Approx(best.objective));
+  CHECK(!once.limits()[0]->find("bestGames")->isNull());
 }

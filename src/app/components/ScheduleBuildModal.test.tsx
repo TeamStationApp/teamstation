@@ -15,6 +15,9 @@ import type {
   SchedulePreview
 } from '../../common/schedulePreviews'
 import { EngineFailureError } from '../../common/scheduler/wire'
+import { crossed, reads } from '../../test/crossFadeDom'
+import { standing, standingText } from '../../test/fadingCopy'
+import { preferMotion } from '../../test/gameFormDom'
 import {
   type BuildLog,
   FULL_LOG,
@@ -67,6 +70,16 @@ async function render(
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
+  await draw(state, pressed, log, driverLog)
+}
+
+/** Draws the modal, or draws it again as it is. */
+async function draw(
+  state: ScheduleBuildState,
+  pressed: string[] = [],
+  log: BuildLog = LOG,
+  driverLog?: boolean
+): Promise<void> {
   await act(async () => {
     root?.render(
       <ThemeProvider>
@@ -85,20 +98,18 @@ async function render(
 }
 
 function buttons(): string[] {
-  return Array.from(
-    document.querySelectorAll<HTMLElement>('[role="button"]')
-  ).map(node => node.textContent ?? '')
+  return standing('[role="button"]').map(node => node.textContent ?? '')
 }
 
 function press(label: string): void {
-  const target = Array.from(
-    document.querySelectorAll<HTMLElement>('[role="button"]')
-  ).find(node => node.textContent === label)
+  const target = standing('[role="button"]').find(
+    node => node.textContent === label
+  )
   if (target == null) throw new Error(`no ${label} button`)
   target.click()
 }
 
-const shown = (): string => document.body.textContent ?? ''
+const shown = (): string => standingText()
 
 describe('ScheduleBuildModal', function () {
   afterEach(async function () {
@@ -130,7 +141,13 @@ describe('ScheduleBuildModal', function () {
   it('at the time limit offers to go on, use the best found, or cancel', async function () {
     const pressed: string[] = []
     await render(
-      { kind: 'limit', solvedMs: 120000, bestGames: 330, boundGames: 338 },
+      {
+        kind: 'limit',
+        stage: 'targets',
+        solvedMs: 120000,
+        bestGames: 330,
+        boundGames: 338
+      },
       pressed
     )
     expect(shown()).includes('Time limit reached')
@@ -152,7 +169,13 @@ describe('ScheduleBuildModal', function () {
 
   it('words the limit from the solve time, as at a second limit', async function () {
     await render(
-      { kind: 'limit', solvedMs: 240500, bestGames: 1336, boundGames: 1338 },
+      {
+        kind: 'limit',
+        stage: 'targets',
+        solvedMs: 240500,
+        bestGames: 1336,
+        boundGames: 1338
+      },
       []
     )
     expect(shown()).includes(
@@ -160,14 +183,62 @@ describe('ScheduleBuildModal', function () {
     )
   })
 
+  it('at a limit with every game placed, says what is not finished', async function () {
+    await render(
+      {
+        kind: 'limit',
+        stage: 'fieldPriority',
+        solvedMs: 150_000,
+        bestGames: 192,
+        boundGames: 192
+      },
+      []
+    )
+    expect(shown()).includes(
+      'After 2:30 all 192 possible games are placed, but the solver hasn’t finished giving fields to the divisions with the higher numbers.'
+    )
+    expect(buttons()).deep.equals([
+      'Continue processing',
+      'Use this schedule',
+      'Cancel'
+    ])
+  })
+
   it('says when the solver has found no schedule yet at the limit', async function () {
     await render(
-      { kind: 'limit', solvedMs: 3100, bestGames: null, boundGames: 338 },
+      {
+        kind: 'limit',
+        stage: 'targets',
+        solvedMs: 3100,
+        bestGames: null,
+        boundGames: 338
+      },
       []
     )
     expect(shown()).includes(
       'After 0:03 the solver hasn’t found a schedule yet; at most 338 games possible.'
     )
+  })
+
+  it('asks the same of a practice build, by the week it had come to', async function () {
+    const pressed: string[] = []
+    await render(
+      { kind: 'limit', placed: 412, week: 5, weeks: 12, solvedMs: 130000 },
+      pressed
+    )
+    expect(shown()).includes('Time limit reached')
+    expect(shown()).includes('Placed 412 practices through week 5 of 12.')
+    expect(buttons()).deep.equals([
+      'Continue processing',
+      'Use this schedule',
+      'Cancel'
+    ])
+    await act(async () => {
+      press('Continue processing')
+      press('Use this schedule')
+      press('Cancel')
+    })
+    expect(pressed).deep.equals(['continue', 'use', 'cancel'])
   })
 
   it('says while building that it will use the first schedule found', async function () {
@@ -201,6 +272,64 @@ describe('ScheduleBuildModal', function () {
     expect(buttons()).deep.equals(['Close'])
   })
 
+  for (const reduced of [true, false])
+    it(
+      reduced
+        ? 'with Reduce Motion on, cross-fades the whole card for each change of what it holds, so nothing in it moves'
+        : 'with motion on, stays one card through each change of what it holds',
+      async function () {
+        const undo = preferMotion(reduced)
+        const card = (): HTMLElement =>
+          document.querySelector<HTMLElement>(
+            '[data-testid="schedule-build-modal"]'
+          )!
+        const limit: ScheduleBuildState = {
+          kind: 'limit',
+          stage: 'targets',
+          solvedMs: 3100,
+          bestGames: null,
+          boundGames: 338
+        }
+        const steps: Array<[ScheduleBuildState, string]> = [
+          [limit, 'Time limit reached'],
+          [{ kind: 'building', awaitingFirst: true }, 'Building schedule'],
+          [
+            { kind: 'failed', message: 'The model is too large.' },
+            'The schedule couldn’t be built'
+          ]
+        ]
+        try {
+          await render({ kind: 'building' }, [])
+          let title = 'Building schedule'
+          for (const [state, next] of steps) {
+            const old = card()
+            // The old card stands until the new one is drawn, whole.
+            expect(
+              await crossed(
+                async () => {
+                  await draw(state)
+                },
+                node => node === old || reads(title)(node),
+                reads(next)
+              ),
+              next
+            ).equals(true)
+            expect(card() !== old, `a card of its own: ${next}`).equals(reduced)
+            // Its log alone changes with no new card.
+            const now = card()
+            await draw(state, [], startLog(T0))
+            expect(card()).equals(now)
+            title = next
+            await act(async () => {
+              await new Promise(resolve => setTimeout(resolve, 300))
+            })
+          }
+        } finally {
+          undo()
+        }
+      }
+    )
+
   /** The log's box, and the lines it shows, top to bottom. */
   const box = (): HTMLElement => {
     const found = document.querySelector<HTMLElement>(
@@ -210,9 +339,7 @@ describe('ScheduleBuildModal', function () {
     return found
   }
   const boxLines = (): string[] =>
-    Array.from(box().querySelectorAll('[dir="auto"]')).map(
-      node => node.textContent ?? ''
-    )
+    standing('[dir="auto"]', box()).map(node => node.textContent ?? '')
   const fullLog = (): string[] =>
     (
       document.querySelector('[data-testid="schedule-build-log-full"]')
@@ -384,38 +511,55 @@ describe('ScheduleBuildModal', function () {
     let session: BuildSession | undefined
     let finish: ((answer: SchedulePreview | Error) => void) | undefined
     let outcome: Array<string | undefined> = []
-    let runner: ((request: PreviewRequest) => void) | undefined
+    let runner:
+      | ((
+          request: PreviewRequest | string[],
+          over?: { leagues: number; groups: number }
+        ) => void)
+      | undefined
     let running = false
+    /** How many times the screen behind the modal has been drawn. */
+    let draws = 0
+    let drawsModal = true
 
+    const built = async (
+      _leagueId: string,
+      _request: unknown,
+      given: BuildSession
+    ): Promise<SchedulePreview> => {
+      session = given
+      return await new Promise<SchedulePreview>((resolve, reject) => {
+        finish = answer => {
+          if (answer instanceof Error) reject(answer)
+          else resolve(answer)
+        }
+      })
+    }
     const fake = {
-      buildSchedulePreview: async (
-        _leagueId: string,
-        _request: PreviewRequest,
-        given: BuildSession
-      ) => {
-        session = given
-        return await new Promise<SchedulePreview>((resolve, reject) => {
-          finish = answer => {
-            if (answer instanceof Error) reject(answer)
-            else resolve(answer)
-          }
-        })
-      }
+      buildSchedulePreview: built,
+      buildPracticePreview: built
     } as unknown as TeamStationClient
 
     function Harness(): React.ReactElement {
       const build = useScheduleBuild(fake, 'lea_1')
+      draws++
       running = build.running
-      runner = request => {
-        build.run(request).then(
+      runner = (request, over) => {
+        const run: Promise<{ id: string } | undefined> = Array.isArray(request)
+          ? build.runPractices(request)
+          : build.run(request, over)
+        run.then(
           preview => outcome.push(preview?.id ?? 'nothing'),
           (error: unknown) => outcome.push(`threw ${String(error)}`)
         )
       }
-      return <>{build.modal}</>
+      return <>{drawsModal && build.modal}</>
     }
 
-    async function start(): Promise<void> {
+    async function start(
+      request: PreviewRequest | string[] = { mode: 'full' },
+      over?: { leagues: number; groups: number }
+    ): Promise<void> {
       outcome = []
       session = undefined
       host = document.createElement('div')
@@ -429,7 +573,7 @@ describe('ScheduleBuildModal', function () {
         )
       })
       await act(async () => {
-        runner?.({ mode: 'full' })
+        runner?.(request, over)
       })
     }
 
@@ -463,6 +607,52 @@ describe('ScheduleBuildModal', function () {
       expect(outcome).deep.equals(['nothing', 'spv_built'])
       expect(modalShown()).equals(false)
       expect(running).equals(false)
+    })
+
+    it('draws the screen behind it as the build starts and ends, not for a line of its log', async function () {
+      await start()
+      const started = draws
+      for (let week = 1; week <= 5; week++)
+        await act(async () => {
+          session?.onProgress?.({ kind: 'phase-start', phase: 'targets' })
+          session?.onProgress?.({ kind: 'phase', phase: 'targets', ms: week })
+        })
+      expect(shown()).includes('0:00')
+      await act(async () => {
+        session
+          ?.onLimit?.({
+            kind: 'limit',
+            stage: 'targets',
+            bestGames: 330,
+            boundGames: 338,
+            solvedMs: 3000
+          })
+          .catch(() => undefined)
+      })
+      expect(shown()).includes('Time limit reached')
+      await act(async () => {
+        press('Continue processing')
+      })
+      expect(shown()).includes('Building schedule')
+      expect(draws).equals(started)
+      await act(async () => {
+        finish?.(PREVIEW)
+      })
+      expect(running).equals(false)
+      expect(draws).equals(started + 1)
+    })
+
+    it('hands a preview back on a screen that does not draw the modal', async function () {
+      drawsModal = false
+      try {
+        await start()
+        await act(async () => {
+          finish?.(PREVIEW)
+        })
+        expect(outcome).deep.equals(['spv_built'])
+      } finally {
+        drawsModal = true
+      }
     })
 
     it('shows the upload’s end before closing, so a finished build’s full log ends with it', async function () {
@@ -561,6 +751,68 @@ describe('ScheduleBuildModal', function () {
       })
       expect(modalShown()).equals(false)
       expect(outcome).deep.equals(['nothing'])
+    })
+
+    it('asks a practice build at its limit to go on, use what it has, or cancel', async function () {
+      await start(['sea_1'])
+      const answers: string[] = []
+      const ask = async (week: number): Promise<void> => {
+        await act(async () => {
+          session
+            ?.onLimit?.({
+              kind: 'limit',
+              stage: 'practices',
+              placed: week * 80,
+              week,
+              weeks: 9,
+              solvedMs: 60_000
+            })
+            .then(answer => answers.push(answer))
+            .catch(() => undefined)
+        })
+      }
+      await ask(2)
+      expect(shown()).includes('Time limit reached')
+      expect(shown()).includes('Placed 160 practices through week 2 of 9.')
+      await act(async () => {
+        press('Continue processing')
+      })
+      expect(shown()).includes('Building schedule')
+      await ask(4)
+      expect(shown()).includes('Placed 320 practices through week 4 of 9.')
+      await act(async () => {
+        press('Use this schedule')
+      })
+      // It has practices to use: no wait for a first schedule.
+      expect(shown()).not.includes(AWAITING_FIRST)
+      expect(shown()).not.includes(USING_FIRST)
+      await ask(5)
+      await act(async () => {
+        press('Cancel')
+      })
+      expect(answers).deep.equals(['continue', 'use', 'cancel'])
+      expect(session?.signal?.aborted).equals(true)
+      expect(modalShown()).equals(false)
+    })
+
+    it('says first how many leagues and groups a run of several has, and nothing of one league’s', async function () {
+      await start({ mode: 'full' }, { leagues: 3, groups: 2 })
+      expect(boxLines()).deep.equals(['0:00  3 leagues, 2 division groups'])
+      await act(async () => {
+        session?.onProgress?.({ kind: 'phase-start', phase: 'preparing' })
+      })
+      expect(boxLines()).deep.equals([
+        '0:00  3 leagues, 2 division groups',
+        '0:00  Preparing…'
+      ])
+      await act(async () => {
+        press('Cancel')
+        finish?.(PREVIEW)
+      })
+      await act(async () => {
+        runner?.({ mode: 'full' }, { leagues: 1, groups: 0 })
+      })
+      expect(boxLines()).deep.equals([])
     })
 
     it('uses the first schedule found when the limit has none yet', async function () {
@@ -880,6 +1132,63 @@ describe('ScheduleBuildModal', function () {
         await laidOut(room + 60)
         expect(scrolls.length).greaterThan(0)
         for (const each of scrolls) expect(each.behavior).equals('smooth')
+      })
+
+      it('goes on to its foot when its smooth scroll is dropped on the way, but not under an admin reading back', async function () {
+        await start()
+        const room = px(box(), 'height')
+        await laidOut(room)
+        await hear({ kind: 'phase-start', phase: 'practices' })
+        await laidOut(room + 40)
+        const node = box()
+        Object.defineProperty(node, 'scrollHeight', {
+          configurable: true,
+          value: room + 40
+        })
+        Object.defineProperty(node, 'clientHeight', {
+          configurable: true,
+          value: room
+        })
+        // A line's words were swapped mid-scroll, and the browser left it here.
+        await scrolledTo(node, 26)
+        scrolls = []
+        await tick(400)
+        expect(scrolls).deep.equals([
+          { top: room + 40, left: 0, behavior: 'smooth' }
+        ])
+        // There, it scrolls no more.
+        await scrolledTo(node, 40)
+        await tick(400)
+        expect(scrolls).lengthOf(1)
+        // The admin scrolls up before the next scroll would have gone on.
+        await hear({ kind: 'phase', phase: 'practices', ms: 900 })
+        await laidOut(room + 60)
+        await scrolledTo(node, 10)
+        scrolls = []
+        await tick(3000)
+        expect(scrolls).deep.equals([])
+      })
+
+      it('with Reduce Motion on, the new card’s log starts at its foot, with no scroll to be seen', async function () {
+        const undo = preferMotion(true)
+        try {
+          await start()
+          const room = px(box(), 'height')
+          await laidOut(room)
+          await hear({ kind: 'phase-start', phase: 'targets' })
+          await laidOut(room + 20)
+          const old = box()
+          await act(async () => {
+            finish?.(new Error('The model is too large.'))
+          })
+          expect(box()).not.equals(old)
+          scrolls = []
+          await laidOut(room + 20)
+          expect(scrolls).lengthOf(1)
+          expect(scrolls[0].behavior).not.equals('smooth')
+        } finally {
+          undo()
+        }
       })
 
       it('stays at its foot through its own smooth scroll, so a line that grows there is followed', async function () {

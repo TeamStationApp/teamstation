@@ -17,9 +17,7 @@ namespace {
 using json::Writer;
 
 const char* kindName(GameKind kind) {
-  return kind == GameKind::Regular      ? "regular"
-         : kind == GameKind::Exhibition ? "exhibition"
-                                        : "required";
+  return kind == GameKind::Regular ? "regular" : "required";
 }
 
 const char* ruleName(Rule rule) {
@@ -121,16 +119,6 @@ std::vector<TeamView> teamViews(const Placement& placement) {
   return views;
 }
 
-struct Reason {
-  std::string term;
-  int team = -1;
-  int count = 0;
-  int games = 0;
-  int index = 0;
-  double more = 0;
-  std::optional<int> days;
-};
-
 Reason named(const char* term) {
   Reason reason;
   reason.term = term;
@@ -214,6 +202,8 @@ int scarceGames(const Placement& placement) {
   return games;
 }
 
+}  // namespace
+
 std::vector<Reason> optionReasons(const Placement& option, const Placement& best) {
   const std::vector<TeamView> views = teamViews(option);
   const std::vector<TeamView> bestViews = teamViews(best);
@@ -235,6 +225,11 @@ std::vector<Reason> optionReasons(const Placement& option, const Placement& best
       reason = spacingReason(views, bestViews);
     } else if (term == kWeekday) {
       reason = mixReason(views, bestViews, true);
+    } else if (term == kCrossSpread) {
+      reason = named("crossSpread");
+      reason->more = option.score[term] - best.score[term];
+    } else if (term == kFieldRank) {
+      reason = named("fieldRank");
     } else {
       reason = named("scarcity");
       reason->more = scarceGames(option) - scarceGames(best);
@@ -245,6 +240,8 @@ std::vector<Reason> optionReasons(const Placement& option, const Placement& best
   if (reasons.empty()) reasons.push_back(named("balanced"));
   return reasons;
 }
+
+namespace {
 
 void writeReason(Writer& out, const Input& input, const Reason& reason) {
   out.beginObject();
@@ -263,13 +260,30 @@ void writeReason(Writer& out, const Input& input, const Reason& reason) {
     else
       out.null();
   }
-  if (reason.term == "unplaced" || reason.term == "doubleheaders" || reason.term == "scarcity")
+  if (reason.term == "unplaced" || reason.term == "doubleheaders" || reason.term == "scarcity" ||
+      reason.term == "crossSpread")
     out.key("more").number(reason.more);
   out.endObject();
 }
 
+// Each team's crossovers of a group in an option, fixed ones included.
+std::unordered_map<int, Hosting> hostingOf(const RunContext& context, const Placement& placement,
+                                           int group) {
+  std::unordered_map<int, Hosting> out = fixedHosting(context, group);
+  for (size_t i = 0; i < placement.matchups.size(); ++i) {
+    const Matchup& matchup = placement.matchups[i];
+    if (matchup.crossing.group != group || placement.slots[i] == nullptr) continue;
+    out[matchup.home].home++;
+    out[matchup.away].away++;
+  }
+  return out;
+}
+
 void writeFairness(Writer& out, const RunContext& context, const Placement& placement) {
   const Input& input = *context.input;
+  std::vector<std::unordered_map<int, Hosting>> hosting;
+  for (size_t g = 0; g < input.groups.size(); ++g)
+    hosting.push_back(hostingOf(context, placement, static_cast<int>(g)));
   out.beginArray();
   for (const DivisionContext& division : context.divisions) {
     struct Entry {
@@ -288,12 +302,25 @@ void writeFairness(Writer& out, const RunContext& context, const Placement& plac
       const FixedGame& game = input.fixed[fixed.game];
       add(game.home, game.away, fixed.point, game.exhibition);
     }
+    // A crossover is a game of each team in its own division.
+    auto cross = [&](const Crossing& crossing, int home, int away, const GamePoint& point,
+                     bool exhibition) {
+      if (crossing.home == division.index) add(home, -1, point, exhibition);
+      if (crossing.away == division.index) add(-1, away, point, exhibition);
+    };
+    for (const auto& [fixed, crossing] : context.crossovers) {
+      const FixedGame& game = input.fixed[fixed.game];
+      cross(crossing, game.home, game.away, fixed.point, game.exhibition);
+    }
     for (size_t i = 0; i < placement.matchups.size(); ++i) {
       const Matchup& matchup = placement.matchups[i];
-      if (matchup.divisionId == division.division->id && placement.slots[i] != nullptr)
-        add(matchup.home, matchup.away, placement.slots[i]->point, matchup.exhibition);
+      if (placement.slots[i] == nullptr) continue;
+      const GamePoint& point = placement.slots[i]->point;
+      if (matchup.crossing)
+        cross(matchup.crossing, matchup.home, matchup.away, point, matchup.exhibition);
+      else if (matchup.divisionId == division.division->id)
+        add(matchup.home, matchup.away, point, matchup.exhibition);
     }
-    const std::vector<int>& exhibitionTeams = division.division->exhibitionTeams;
     const Settings& settings = division.settings();
     for (const int team : division.teams) {
       const std::vector<Entry>& list = games[team];
@@ -307,27 +334,20 @@ void writeFairness(Writer& out, const RunContext& context, const Placement& plac
       std::map<int, int> perDay;
       std::array<int, 7> weekdays{};
       std::array<int, 3> parts{};
+      // A fixed exhibition game is played, but counts toward no total.
       int regular = 0;
-      int exhibition = 0;
       for (const Entry& entry : list) {
         perDay[entry.point.day]++;
         weekdays[entry.point.weekday]++;
         parts[entry.point.timeOfDay]++;
-        if (entry.exhibition)
-          ++exhibition;
-        else
-          ++regular;
+        if (!entry.exhibition) ++regular;
       }
       int doubleheaders = 0;
       for (const auto& [day, count] : perDay) doubleheaders += count - 1;
       out.beginObject();
       out.key("teamId").string(input.teams.name(team));
       out.key("divisionId").string(division.division->id);
-      out.key("exhibitionTeam")
-          .boolean(std::find(exhibitionTeams.begin(), exhibitionTeams.end(), team) !=
-                   exhibitionTeams.end());
       out.key("regularGames").integer(regular);
-      out.key("exhibitionGames").integer(exhibition);
       out.key("mornings").integer(parts[kMorning]);
       out.key("afternoons").integer(parts[kAfternoon]);
       out.key("evenings").integer(parts[kEvening]);
@@ -345,6 +365,12 @@ void writeFairness(Writer& out, const RunContext& context, const Placement& plac
       else
         out.integer(*std::max_element(gaps.begin(), gaps.end()));
       out.key("doubleheaders").integer(doubleheaders);
+      if (division.division->group >= 0) {
+        const Hosting& crossovers = hosting[division.division->group][team];
+        out.key("interleague").integer(crossovers.games());
+        out.key("crossHome").integer(crossovers.home);
+        out.key("crossAway").integer(crossovers.away);
+      }
       out.endObject();
     }
   }
@@ -369,6 +395,7 @@ void writeGames(Writer& out, const RunContext& context, const Placement& placeme
     out.beginObject();
     out.key("key").string(matchup.key);
     out.key("divisionId").string(matchup.divisionId);
+    if (matchup.crossing) out.key("groupId").string(input.groups[matchup.crossing.group].id);
     out.key("homeTeamId").string(input.teams.name(matchup.home));
     out.key("awayTeamId").string(input.teams.name(matchup.away));
     out.key("exhibition").boolean(matchup.exhibition);
@@ -408,6 +435,72 @@ class PlacedCause {
   const Placement& placement_;
   std::unique_ptr<Occupancy> occupied_;
 };
+
+// Why a team of a group has fewer crossovers than asked. No solve proves it,
+// as one does a division's: what the counts and the open slots show.
+const char* crossoverRule(const RunContext& context, int group, int team, bool odd,
+                          bool tooFew) {
+  if (!crossoverOpen(context, group, team)) return "noSharedTimes";
+  if (tooFew) return "tooFewOpponents";
+  return odd ? "oddTotal" : "crossoverTime";
+}
+
+// The teams of the run's groups short of crossovers, and those whose home and
+// away crossovers are more than one apart.
+void writeGroupUnmet(Writer& out, const RunContext& context, bool provenOptimal,
+                     const Placement& placement) {
+  const Input& input = *context.input;
+  for (size_t g = 0; g < input.groups.size(); ++g) {
+    const Group& group = input.groups[g];
+    const int index = static_cast<int>(g);
+    auto hosting = hostingOf(context, placement, index);
+    const std::vector<GroupTeam> teams = groupTeams(context, index);
+    // The crossovers each team has room for, fixed ones included.
+    std::vector<int> room = crossoverNeeds(context, index);
+    auto fixed = fixedHosting(context, index);
+    int missing = 0;
+    std::unordered_map<int, int> sizes;
+    for (size_t t = 0; t < teams.size(); ++t) {
+      room[t] += fixed[teams[t].team].games();
+      missing += std::max(0, room[t] - hosting[teams[t].team].games());
+      sizes[teams[t].division]++;
+    }
+    auto line = [&](const GroupTeam& each, const char* kind) {
+      out.beginObject();
+      out.key("kind").string(kind);
+      out.key("groupId").string(group.id);
+      out.key("divisionId").string(input.divisions[each.division].id);
+      out.key("teamId").string(input.teams.name(each.team));
+    };
+    auto because = [&](const char* rule, bool proven) {
+      out.key("rule").string(proven ? rule : ruleName(Rule::TimeLimit));
+      out.endObject();
+    };
+    for (size_t t = 0; t < teams.size(); ++t) {
+      const GroupTeam& each = teams[t];
+      const Hosting& held = hosting[each.team];
+      if (held.games() < group.interleague) {
+        line(each, "interleague");
+        out.key("wanted").integer(group.interleague);
+        out.key("placed").integer(held.games());
+        // More of its division's teams than all the others' to play them.
+        const int own = sizes[each.division];
+        if (held.games() >= room[t])
+          because("totalReached", true);
+        else
+          because(crossoverRule(context, index, each.team, missing == 1,
+                                own > static_cast<int>(teams.size()) - own),
+                  provenOptimal);
+      }
+      if (held.uneven() > 0) {
+        line(each, "homeAway");
+        out.key("home").integer(held.home);
+        out.key("away").integer(held.away);
+        because("hosting", provenOptimal);
+      }
+    }
+  }
+}
 
 void writeUnmet(Writer& out, const RunContext& context, const Settlement& settlement,
                 const Placement& placement,
@@ -455,75 +548,101 @@ void writeUnmet(Writer& out, const RunContext& context, const Settlement& settle
     std::vector<int> teams;
     for (const int team : division.division->participants)
       if (context.isActive(team)) teams.push_back(team);
-    for (const GameKind kind : {GameKind::Regular, GameKind::Exhibition}) {
-      const bool exhibition = kind == GameKind::Exhibition;
-      const int asked = exhibition ? requested.exhibition : requested.regular;
-      const int reached = exhibition ? target.exhibition : target.regular;
-      if (asked == 0) continue;
-      std::unordered_map<int, int> totals;
-      for (const int team : teams) totals[team] = 0;
-      auto count = [&](int team) {
-        const auto found = totals.find(team);
-        if (found != totals.end()) found->second++;
-      };
-      for (const FixedPoint& fixed : division.fixed) {
-        const FixedGame& game = input.fixed[fixed.game];
-        if (game.exhibition != exhibition) continue;
-        count(game.home);
-        count(game.away);
-      }
-      std::vector<Matchup> unplaced;
-      for (size_t i = 0; i < placement.matchups.size(); ++i) {
-        const Matchup& matchup = placement.matchups[i];
-        if (matchup.divisionId != id || matchup.exhibition != exhibition) continue;
-        if (placement.slots[i] == nullptr) {
-          unplaced.push_back(matchup);
-        } else {
-          count(matchup.home);
-          count(matchup.away);
-        }
-      }
-      if (teams.empty()) continue;
-      if (unplaced.empty() && reached >= asked) continue;
-      Cause cause;
-      // A schedule not proven the best says so, and names no other cause.
-      const auto team =
-          settlement.provenOptimal ? placedCause(division, unplaced) : std::nullopt;
-      if (!settlement.provenOptimal) {
-        cause = Cause{division.index, kind, Rule::TimeLimit, -1, asked};
-      } else if (team) {
-        cause = managerCause(division, kind, asked, *team);
+    const GameKind kind = GameKind::Regular;
+    const int asked = requested.regular;
+    const int reached = target.regular;
+    if (asked == 0) continue;
+    const auto fixed = fixedCounts(*division.division, context);
+    std::unordered_map<int, int> totals;
+    for (const int team : teams) totals[team] = fixed.at(team).regular;
+    auto count = [&](int team) {
+      const auto found = totals.find(team);
+      if (found != totals.end()) found->second++;
+    };
+    std::vector<Matchup> unplaced;
+    for (size_t i = 0; i < placement.matchups.size(); ++i) {
+      const Matchup& matchup = placement.matchups[i];
+      if (matchup.divisionId != id || matchup.exhibition || matchup.crossing) continue;
+      if (placement.slots[i] == nullptr) {
+        unplaced.push_back(matchup);
       } else {
-        const auto key = std::make_pair(division.index, kind);
-        auto memo = causeMemo.find(key);
-        if (memo == causeMemo.end()) {
-          const auto exact = settlement.causes.find(key);
-          memo = causeMemo
-                     .emplace(key, exact != settlement.causes.end()
-                                       ? exact->second
-                                       : capacityCause(context, division, kind, asked))
-                     .first;
-        }
-        cause = memo->second;
+        count(matchup.home);
+        count(matchup.away);
       }
+    }
+    if (teams.empty()) continue;
+    if (unplaced.empty() && reached >= asked) continue;
+    Cause cause;
+    // A schedule not proven the best says so, and names no other cause.
+    const auto team =
+        settlement.provenOptimal ? placedCause(division, unplaced) : std::nullopt;
+    if (!settlement.provenOptimal) {
+      cause = Cause{division.index, kind, Rule::TimeLimit, -1, asked};
+    } else if (team) {
+      cause = managerCause(division, kind, asked, *team);
+    } else {
+      const auto key = std::make_pair(division.index, kind);
+      auto memo = causeMemo.find(key);
+      if (memo == causeMemo.end()) {
+        const auto exact = settlement.causes.find(key);
+        memo = causeMemo
+                   .emplace(key, exact != settlement.causes.end()
+                                     ? exact->second
+                                     : capacityCause(context, division, kind, asked))
+                   .first;
+      }
+      cause = memo->second;
+    }
+    out.beginObject();
+    out.key("divisionId").string(id);
+    out.key("kind").string(kindName(kind));
+    out.key("requested").integer(asked);
+    out.key("totals").beginArray();
+    for (const int team : teams) {
       out.beginObject();
-      out.key("divisionId").string(id);
-      out.key("kind").string(kindName(kind));
-      out.key("requested").integer(asked);
-      out.key("totals").beginArray();
-      for (const int team : teams) {
-        out.beginObject();
-        out.key("teamId").string(input.teams.name(team));
-        out.key("total").integer(totals[team]);
-        out.endObject();
-      }
-      out.endArray();
-      out.key("cause");
-      writeCause(out, context, cause);
+      out.key("teamId").string(input.teams.name(team));
+      out.key("total").integer(totals[team]);
       out.endObject();
     }
+    out.endArray();
+    out.key("cause");
+    writeCause(out, context, cause);
+    out.endObject();
+  }
+  if (!context.hasRequired) writeGroupUnmet(out, context, settlement.provenOptimal, placement);
+  out.endArray();
+}
+
+// Each group's crossovers in the best option, fixed ones included, of those
+// its teams ask for.
+void writeGroups(Writer& out, const RunContext& context, const Placement& placement) {
+  const Input& input = *context.input;
+  out.beginArray();
+  for (size_t g = 0; g < input.groups.size(); ++g) {
+    const auto hosting = hostingOf(context, placement, static_cast<int>(g));
+    int64_t placed = 0;
+    for (const auto& [team, held] : hosting) placed += held.home;
+    const auto teams =
+        static_cast<int64_t>(groupTeams(context, static_cast<int>(g)).size());
+    out.beginObject();
+    out.key("groupId").string(input.groups[g].id);
+    out.key("wanted").integer(teams * input.groups[g].interleague / 2);
+    out.key("placed").integer(placed);
+    out.endObject();
   }
   out.endArray();
+}
+
+// A group may not ask a team for more crossovers than its division gives it
+// games. A recalculation asks for no counts.
+void checkGroups(const Input& input) {
+  if (input.hasRequired) return;
+  for (const Division& division : input.divisions)
+    if (division.interleague > division.settings.regularGames)
+      throw Failure("blocked", division.name + ": " + std::to_string(division.interleague) +
+                                   " interleague games are more than the " +
+                                   std::to_string(division.settings.regularGames) +
+                                   " games each team plays");
 }
 
 std::string failureJson(const Failure& failure) {
@@ -541,6 +660,7 @@ std::string failureJson(const Failure& failure) {
 std::string build(const std::string& text, const Solver* given, const ExactOptions* given_options,
                   const Reporter* reporter) {
   const Request request = readRequest(json::parse(text));
+  checkGroups(*request.input);
   Session session(reporter, request.limitMs);
   session.phaseStart("context");
   PhaseTimer phase(session);
@@ -621,10 +741,13 @@ std::string build(const std::string& text, const Solver* given, const ExactOptio
     out.beginObject();
     out.key("divisionId").string(context->divisions[s].division->id);
     out.key("regular").integer(settlement.targets[s].regular);
-    out.key("exhibition").integer(settlement.targets[s].exhibition);
     out.endObject();
   }
   out.endArray();
+  if (!input.groups.empty()) {
+    out.key("groups");
+    writeGroups(out, *context, *chosen.front());
+  }
   out.endObject();
   session.phase("options", written.ms());
   return out.text();
@@ -652,12 +775,27 @@ void Session::emit(const std::string& event) const {
 namespace {
 
 void writeDetail(Writer& out, const PhaseDetail& detail) {
-  if (detail.columns < 0 && detail.rows < 0 && detail.divisionName.empty()) return;
+  if (detail.columns < 0 && detail.rows < 0 && detail.divisionName.empty() && !detail.unfinished)
+    return;
   out.key("detail").beginObject();
   if (detail.columns >= 0) out.key("columns").integer(detail.columns);
   if (detail.rows >= 0) out.key("rows").integer(detail.rows);
   if (!detail.divisionName.empty()) out.key("divisionName").string(detail.divisionName);
+  if (detail.unfinished) out.key("unfinished").boolean(true);
   out.endObject();
+}
+
+const char* stageName(Stage stage) {
+  switch (stage) {
+    case Stage::Targets:
+      return "targets";
+    case Stage::BookedOver:
+      return "bookedOver";
+    case Stage::FieldPriority:
+      return "fieldPriority";
+    default:
+      return "placement";
+  }
 }
 
 }  // namespace
@@ -705,11 +843,16 @@ void Session::startSolve() {
   fresh_ = false;
 }
 
-Decision Session::pause(Stage stage, std::optional<int> bestGames, int boundGames) {
+void Session::leave(double ms) {
+  if (deadline_ >= 0) deadline_ = std::max(deadline_, now() + ms);
+}
+
+Decision Session::pause(Stage stage, std::optional<int> bestGames, int boundGames,
+                        bool prioritiesWait) {
   Writer out;
   out.beginObject();
   out.key("kind").string("limit");
-  out.key("stage").string(stage == Stage::Targets ? "targets" : "placement");
+  out.key("stage").string(stageName(stage));
   out.key("bestGames");
   if (bestGames)
     out.integer(*bestGames);
@@ -717,6 +860,7 @@ Decision Session::pause(Stage stage, std::optional<int> bestGames, int boundGame
     out.null();
   out.key("boundGames").integer(bestGames ? std::max(*bestGames, boundGames) : boundGames);
   out.key("solvedMs").integer(static_cast<int64_t>(std::llround(solvedMs())));
+  if (prioritiesWait) out.key("prioritiesWait").boolean(true);
   out.endObject();
   emit(out.text());
   Decision decision = Decision::Use;

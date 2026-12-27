@@ -5952,7 +5952,10 @@ describe('practice preview client', () => {
     const client = clientFor((method, url, body) => {
       calls.push(method + ' ' + url)
       if (url === prepare) {
-        expect(body).deep.equals({ divisionIds: ['spring'] })
+        expect(body).deep.equals({
+          divisionIds: ['spring'],
+          supportsRunInput: true
+        })
         return [200, prepared]
       }
       if (method === 'PUT') {
@@ -6003,6 +6006,10 @@ describe('practice preview client', () => {
     expect(progress).deep.equals([
       'phase-start preparing',
       'phase preparing',
+      'phase-start practices',
+      // Its one week.
+      'phase-start practices',
+      'phase practices',
       'phase-start upload',
       'phase upload'
     ])
