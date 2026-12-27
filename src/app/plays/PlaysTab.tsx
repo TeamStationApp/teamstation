@@ -11,6 +11,7 @@ import React, {
 import {
   ActivityIndicator,
   type LayoutChangeEvent,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -36,6 +37,7 @@ import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { ContentEase } from '../components/contentEase'
 import { Emblem } from '../components/Emblem'
+import { clippingOn } from '../components/Expanding'
 import { PersonEmblem } from '../components/PersonEmblem'
 import { lstrings, plural, sprintf } from '../locales/strings'
 import { MembershipAccess } from '../screens/MembershipAccess'
@@ -320,7 +322,11 @@ function easeHeight(eased: EasedHeight, value: number): void {
  *
  * Only what can still change is wrapped (`Live`): the half being played and
  * what arrives after the first draw. The content stays in the flow (views
- * do not shrink), clipped to the box's height while that eases.
+ * do not shrink), clipped to the box's height while that eases. It clips as
+ * `Expanding` does (`clippingOn`): on the phones, what is in a box that
+ * hides its overflow is measured no taller than the box, so a piece that
+ * opens from nothing would never learn its height, nor a line that gets
+ * longer its new one.
  *
  * Once its piece can no longer change (`still`: its half is over, or a
  * header has opened), the box lets go: it takes the content's own height
@@ -341,6 +347,7 @@ function Smooth(props: {
   const width = useRef<number | undefined>(undefined)
   // The box needs its first measure even when it mounts still.
   const [measured, setMeasured] = useState(false)
+  const { overflow } = clippingOn(Platform.OS)
   const wasStill = useRef(props.still)
   useEffect(() => {
     if (wasStill.current === props.still) return
@@ -356,7 +363,7 @@ function Smooth(props: {
       ? { height: 'auto', overflow: 'visible', opacity: unit(fade.value) }
       : {
           height: heightOf(height),
-          overflow: 'hidden',
+          overflow,
           opacity: unit(fade.value)
         }
   )
