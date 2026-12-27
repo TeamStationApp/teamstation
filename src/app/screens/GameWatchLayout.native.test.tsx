@@ -149,7 +149,7 @@ describe('native event section and picture pinning', () => {
                 x: 0,
                 y: 0,
                 width,
-                height: (head.spacer.style as { height: number }).height
+                height: head.spacer.room!.height()
               }
             }
           }
@@ -203,7 +203,7 @@ describe('native event section and picture pinning', () => {
         )
       })
 
-  it('draws the screen once as a row on it grows in, not on every frame of it', async () => {
+  it('never draws the screen again as a row on it grows in, and sizes the room once it stands', async () => {
     asPhone()
     const motion = preferMotion(false)
     try {
@@ -276,8 +276,7 @@ describe('native event section and picture pinning', () => {
           )
         })
       }
-      const room = (): number =>
-        (head.spacer.style as { height: number }).height
+      const room = (): number => head.spacer.room!.height()
       await act(async () => {
         head.screen.onLayout!(event(0, height))
       })
@@ -300,7 +299,8 @@ describe('native event section and picture pinning', () => {
         await layOut(body, 260, 300 + grown)
       expect(renders, 'while it grows').equals(before.renders)
       await settle(500)
-      expect(renders, 'once it stands').equals(before.renders + 1)
+      // The room is heard by the space after the content alone.
+      expect(renders, 'once it stands').equals(before.renders)
       expect(room()).equals(before.room - 72)
     } finally {
       motion()
