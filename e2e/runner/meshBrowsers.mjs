@@ -2,9 +2,10 @@
 // starts a browser of its own for a row. The spec's browser need names the
 // features a browser must carry (featuresFor); the mesh lists its browsers
 // (`platform web`, `kind browser`) with the features each has. A row leases
-// the free browser that carries every feature and the fewest others, never
-// a GPU browser for a generic row (its pixels differ); among
-// equals, the one on the node with fewer active leases, then by id. The
+// the free browser that carries every feature and the fewest others. The
+// runner, not the fleet, requires a GPU browser for a row with features, and
+// never gives one to a generic row (its pixels differ). Among equals, it
+// takes the one on the node with fewer active leases, then by id. The
 // runner asks the mesh before it makes a stack (browserGap), and leases the
 // first browser before the scenario starts, so a row the mesh cannot serve
 // is Blocked `runner:needs-mason-browser:<features>` before anything costly
@@ -104,8 +105,8 @@ export const takesGpuBrowser = features => features.length > 0
 /**
  * Whether a browser can serve these features: it carries every one, and it
  * is a GPU browser exactly when the need takes one (takesGpuBrowser). A
- * decoding browser without `gpu` serves no need, so a lease never draws a
- * class the run did not fetch pins for.
+ * browser without `gpu` serves only a need with no features, so a lease never
+ * draws a class the run did not fetch pins for.
  */
 const serves = (device, features, build) =>
   features.every(feature => featuresOf(device).includes(feature)) &&
@@ -173,13 +174,22 @@ const stateOf = device =>
  * Why no browser of the mesh's listing can serve these features: the
  * Blocked reason, naming every browser listed with its state when it is not
  * free (stateOf), and its build when the need holds one (a golden row's).
+ * When a listed browser (of that build, for a golden row) carries every
+ * feature but not the `gpu` the runner requires beside them (serves), the
+ * reason names `gpu` too.
  */
 const noBrowser = (listed, features, excluded, build) => {
   const browsers = listed.filter(isBrowser)
-  const what =
-    build == null
-      ? featureText(features)
-      : `${featureText(features)} on Chromium ${build} (a golden row runs only on GOLDEN_CHROMIUM_BUILD)`
+  const lacksOnlyGpu =
+    takesGpuBrowser(features) &&
+    !features.includes('gpu') &&
+    browsers.some(
+      device =>
+        features.every(feature => featuresOf(device).includes(feature)) &&
+        !featuresOf(device).includes('gpu') &&
+        (build == null || buildOf(device) === build)
+    )
+  const what = `${featureText(features)}${lacksOnlyGpu ? ' and gpu' : ''}${build == null ? '' : ` on Chromium ${build} (a golden row runs only on GOLDEN_CHROMIUM_BUILD)`}${lacksOnlyGpu ? ', which the runner requires of a browser for a row with features' : ''}`
   return `${BROWSER_GAP}:${needText(features, build)}: no free Mason browser carries ${what} (the mesh lists ${browsers.length === 0 ? 'no browser' : browsers.map(device => `${device.id}${build == null ? '' : ` chromium-${buildOf(device) ?? 'unknown'}`}${featuresOf(device).length === 0 ? '' : ` [${featuresOf(device).join(', ')}]`}${stateOf(device) == null ? '' : ` (${stateOf(device)})`}`).join(', ')}${excluded == null || excluded.size === 0 ? '' : `; excluded: ${[...excluded].join(', ')}`})`
 }
 
