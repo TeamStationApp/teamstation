@@ -8,7 +8,7 @@ import React, {
   useRef,
   useState
 } from 'react'
-import { View } from 'react-native'
+import { Platform, View } from 'react-native'
 import Animated, {
   ReduceMotion,
   type SharedValue,
@@ -18,6 +18,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 
+import { useTheme } from '../theme/ThemeContext'
 import type { ListGap } from './listGap'
 import { PagedList } from './PagedList'
 import { EASE_OUT } from './presenceMotion'
@@ -30,6 +31,13 @@ const OUT = {
   reduceMotion: ReduceMotion.Never
 }
 const IN = { duration: 160, easing: EASE_OUT, reduceMotion: ReduceMotion.Never }
+
+/**
+ * A browser draws nothing of a row outside the row's own box, so the last
+ * card's shadow needs room in its row: the list's gap, which it keeps below
+ * it as if another card came next, and the list gives back at its end.
+ */
+const KEEPS_ROOM = Platform.OS === 'web'
 
 /** How long a card that came is still taken as coming, once it is drawn. */
 const ARRIVES_MS = 400
@@ -52,6 +60,10 @@ interface Movement {
   comes: (key: string) => boolean
   drawn: (key: string) => void
   gone: (key: string) => void
+  /** The row that ends the list, and keeps room for its card's shadow. */
+  roomy: (key: string) => boolean
+  /** How high that room is: the list's gap. */
+  room: number
   reduced: boolean
 }
 
@@ -82,7 +94,15 @@ export interface MovingCardListProps<T> {
   /** Draws `error` above the rows, on the page's own `errorGap`. */
   drawError: (error: string) => React.ReactNode
   errorGap: number
-  /** The list has been read to its end and holds nothing. */
+  /**
+   * What stands between the error and the rows, such as a loading line. Above
+   * the list: one with no rows yet can keep the height it expects of a card.
+   */
+  lead?: React.ReactNode
+  /**
+   * The list has been read to its end and holds nothing: not said by one that
+   * could not be read. The line is drawn below an open `error`, too.
+   */
   empty: boolean
   /** The line in the rows' place when there are none. */
   emptyLine: React.ReactNode
@@ -106,9 +126,11 @@ export function MovingCardList<T>(
   props: MovingCardListProps<T>
 ): React.ReactElement {
   const { keyOf, renderItem, gap, loadingMore, more } = props
+  const theme = useTheme()
+  const room = KEEPS_ROOM ? theme.rem(gap.size(theme)) : 0
   const rows = useSameRows(props.rows)
   const reduced = useMotionPreference(true)
-  const read = rows.length > 0 || (props.empty && props.error === '')
+  const read = rows.length > 0 || props.empty
   // Whether what this render brings stands at once: a first read, or a page
   // read on.
   const before = useRef({ read, loadingMore, more, rows })
@@ -126,7 +148,7 @@ export function MovingCardList<T>(
   const now: Drawn<T> = {
     rows,
     error: props.error,
-    empty: read && props.empty && props.error === ''
+    empty: props.empty
   }
   const { drawn, fading, opacity } = useHeld(now, keyOf, stands, reduced)
 
@@ -181,16 +203,23 @@ export function MovingCardList<T>(
       fading,
       gapShown: key => {
         const index = at.get(key)
-        return index != null && entries[index].shown && index < lastShown
+        return (
+          index != null &&
+          entries[index].shown &&
+          (KEEPS_ROOM || index < lastShown)
+        )
       },
       gapComes: key =>
-        arriving.current.has(key) || (at.get(key) ?? -1) >= lastStanding,
+        arriving.current.has(key) ||
+        (!KEEPS_ROOM && (at.get(key) ?? -1) >= lastStanding),
       comes: key => arriving.current.has(key),
       drawn: handleDrawn,
       gone,
+      roomy: key => KEEPS_ROOM && at.get(key) === entries.length - 1,
+      room,
       reduced
     }
-  }, [entries, fading, gone, handleDrawn, opacity, reduced])
+  }, [entries, fading, gone, handleDrawn, opacity, reduced, room])
 
   const Separator = useMemo(
     () =>
@@ -229,7 +258,8 @@ export function MovingCardList<T>(
       <Reveal shown={drawn.error !== ''} gapBefore={props.errorGap}>
         {props.drawError(drawn.error)}
       </Reveal>
-      <View>
+      {props.lead}
+      <View style={entries.length > 0 && { marginBottom: -room }}>
         {/* Above the list: a card that comes to an empty one has, until it is
           measured, the height the list expects of it, and would push the line. */}
         {everRead && (
@@ -249,7 +279,15 @@ export function MovingCardList<T>(
           extraData={redraw}
           estimatedItemSize={props.estimatedItemSize}
           separator={Separator}
-          footer={<Faded on={fading != null}>{props.footer}</Faded>}
+          footer={
+            <View
+              style={
+                entries.length > 0 && { marginTop: -room, paddingBottom: room }
+              }
+            >
+              <Faded on={fading != null}>{props.footer}</Faded>
+            </View>
+          }
           onEndReached={props.onEndReached}
         />
       </View>
@@ -398,26 +436,37 @@ function MovingRow({
   leaves: boolean
   children: React.ReactElement
 }): React.ReactElement {
-  const { comes, drawn, fading, gone, reduced } = useMovement()
+  const { comes, drawn, fading, gone, reduced, room, roomy } = useMovement()
   useEffect(() => {
     drawn(id)
   }, [drawn, id])
+  const below = roomy(id) ? <View style={{ height: room }} /> : null
   if (reduced)
     return (
       <Faded on={fading?.rows.has(id) === true} leaves={leaves}>
         {children}
+        {below}
       </Faded>
     )
   return (
-    <Reveal
-      shown={shown}
-      appear={comes(id)}
-      onGone={() => {
-        gone(id)
-      }}
-    >
-      {children}
-    </Reveal>
+    <>
+      <Reveal
+        shown={shown}
+        appear={comes(id)}
+        onGone={() => {
+          gone(id)
+        }}
+      >
+        {children}
+      </Reveal>
+      {/* Beside the card: when another becomes the last, the room and the gap
+          change hands at once, and it eases only with its own card. */}
+      {below != null && (
+        <Reveal shown={shown} appear={comes(id)}>
+          {below}
+        </Reveal>
+      )}
+    </>
   )
 }
 
