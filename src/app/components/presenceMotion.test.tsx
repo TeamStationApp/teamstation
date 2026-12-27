@@ -3,11 +3,25 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Pressable, View } from 'react-native'
-import Animated, { useAnimatedStyle } from 'react-native-reanimated'
+import Animated, {
+  type AnimationObject,
+  type EasingFunctionFactory,
+  FadeIn,
+  FadeOut,
+  ReduceMotion,
+  useAnimatedStyle
+} from 'react-native-reanimated'
 
 import { byTestId, render, rerender, unmount } from '../../test/tessTestKit'
 import { MoveScope } from './Moved'
-import { MOVE_FADE, useEasedValue } from './presenceMotion'
+import {
+  FADE_EASE,
+  FADE_IN,
+  FADE_OUT,
+  FADE_OUT_MS,
+  MOVE_FADE,
+  useEasedValue
+} from './presenceMotion'
 
 describe('a shade that eases where it stands', () => {
   let reached: Array<[number, number]> = []
@@ -423,4 +437,44 @@ describe('a view a move has out of sight, anywhere in the app', () => {
     })
     expect(unseen).deep.equals([false, true, true, false])
   })
+})
+
+describe('the fades of what comes and goes in place', () => {
+  it('carry the app’s own fade curve to the browser, both ways', () => {
+    for (const fade of [FADE_IN, FADE_OUT]) {
+      const curve = (fade.easingV as EasingFunctionFactory).factory()
+      for (let part = 0; part <= 20; part++)
+        expect(curve(part / 20)).closeTo(FADE_EASE(part / 20), 0.001)
+    }
+  })
+
+  // The phones' builders are given no curve (`presenceMotion.native.test.ts`),
+  // so this is the one Reanimated falls to there.
+  const phones = [
+    { way: 'in', Fade: FadeIn, ms: 160, from: 0, to: 1 },
+    { way: 'out', Fade: FadeOut, ms: FADE_OUT_MS, from: 1, to: 0 }
+  ]
+  for (const { way, Fade, ms, from, to } of phones)
+    it(`slow to a stop on a phone, which keeps Reanimated’s own curve: ${way}`, () => {
+      const drawn = Fade.duration(ms).reduceMotion(ReduceMotion.Never).build()
+      const { animations } = (
+        drawn as unknown as () => {
+          animations: { opacity: AnimationObject<number> }
+        }
+      )()
+      const { opacity } = animations
+      opacity.onStart(opacity, from, 0, null)
+      const places = [from]
+      const FRAMES = 12
+      for (let frame = 1; frame <= FRAMES; frame++) {
+        const over = opacity.onFrame(opacity, (frame * ms) / FRAMES)
+        expect(over).equals(frame === FRAMES)
+        places.push(opacity.current!)
+      }
+      expect(places[FRAMES]).equals(to)
+      for (const place of places) expect(place).within(0, 1)
+      const steps = places.slice(1).map((at, i) => Math.abs(at - places[i]))
+      for (let step = FRAMES / 2 + 1; step < FRAMES; step++)
+        expect(steps[step]).lessThan(steps[step - 1])
+    })
 })
