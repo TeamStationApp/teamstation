@@ -91,10 +91,16 @@ describe('scoring events', function () {
     ).equals(null)
     expect(
       teamIdsOnCredits(
-        [{ teamId: 'home' }, { teamId: 'away' }, { teamId: 'tem_x' }, {}],
+        [
+          { teamId: 'home' },
+          { teamId: 'away' },
+          { teamId: 'tem_x' },
+          { teamId: '' },
+          {}
+        ],
         { homeTeamId: home, awayTeamId: away }
       ).map(credit => credit.teamId)
-    ).deep.equals([home, away, 'tem_x', null])
+    ).deep.equals([home, away, 'tem_x', null, null])
   })
 
   it('says why a highlight list is empty', function () {

@@ -57,6 +57,7 @@ import { runsOf } from '../db/runs'
 import { atBatOf } from '../events/atBatInProgress'
 import { playsDigest, readPlays } from '../events/postPlays'
 import { hasNamedSides } from '../games/namedSides'
+import { mayScoreOpenSide } from '../games/openSides'
 import { gameSwapEffect } from '../games/swapEffect'
 import { maySwapSides, SWAP_REFUSED, swapGameSides } from '../games/swapSides'
 import {
@@ -100,6 +101,10 @@ import { refreshFieldWarnings } from '../venues/fieldWarnings'
 import { byVenueSql } from '../venues/mainFields'
 import { divisionGameConsent } from './divisionGameConsent'
 import { proposalDivisions } from './pendingProjection'
+import {
+  noteProposalScheduleScopes,
+  supersedeGameRequests
+} from './supersedeGameRequests'
 
 type GameRow = Selectable<GamesTable>
 
@@ -478,23 +483,6 @@ async function notifyProposalChange(
   if (terms.gameId == null) noteProposalScheduleScopes(db, terms)
 }
 
-/** Tell every team and division whose schedule shows this proposal. */
-export function noteProposalScheduleScopes(
-  db: Kysely<Database>,
-  terms: GameRequestTerms
-): void {
-  const teams = new Set([
-    ...namedTeamIds(terms.game.homeTeamId, terms.game.awayTeamId),
-    ...(terms.affectedTeamIds ?? [])
-  ])
-  for (const teamId of teams) noteScopeChange(db, { teamId })
-  const divisions = new Set([
-    ...(terms.game.divisionId == null ? [] : [terms.game.divisionId]),
-    ...proposalDivisions(terms)
-  ])
-  for (const divisionId of divisions)
-    noteScopeChange(db, { divisionId, ofGames: true })
-}
 /**
  * The field a proposal leaves the game on. Left out of the proposal, the
  * game keeps its field; `null` clears it.
@@ -1054,15 +1042,8 @@ export async function finishGameRequest(
     })
     .where('id', '=', id)
     .execute()
-  if (terms.gameId != null)
-    await trx
-      .updateTable('group_requests')
-      .set({ status: 'superseded', resolved_at: clock.now() })
-      .where('kind', '=', 'game')
-      .where('status', '=', 'pending')
-      .where('game_id', '=', gameId)
-      .where('id', '!=', id)
-      .execute()
+  // Accepted above, it is not among those still waiting.
+  if (terms.gameId != null) await supersedeGameRequests(trx, gameId, clock)
   // A scheduler game's row is known once it exists.
   await trx
     .updateTable('schedule_preview_games')
@@ -2436,13 +2417,17 @@ export async function schedulingGame(
   for (const teamId of sideTeams)
     if (await canScheduleFor(db, fresh, { kind: 'team', id: teamId }))
       teamIds.push(teamId)
-  // A scorekeeper of either team may swap home and away, and nothing else.
+  // A scorekeeper of either team may swap home and away, and nothing else;
+  // of a game with an open side, whoever may start scoring it.
   const roles = await roleScopes(db, fresh.userId, fresh.isAdmin)
-  const scorer = sideTeams.some(teamId => canScore(roles, teamId))
+  const open = openSidesOf(materialGame(row)).length > 0
+  const scorer = open
+    ? mayScoreOpenSide(roles, row)
+    : sideTeams.some(teamId => canScore(roles, teamId))
   // A game with an open side is its division's to change as well
   // (`originalAdministrator`), whoever administers its named teams.
   const divisionHost =
-    openSidesOf(materialGame(row)).length > 0 &&
+    open &&
     row.division_id != null &&
     (await canScheduleFor(db, fresh, { kind: 'division', id: row.division_id }))
   if (teamIds.length === 0 && !scorer && !divisionHost) throw forbidden()
