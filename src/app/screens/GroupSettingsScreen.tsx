@@ -18,6 +18,7 @@ import {
 } from '../components'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { DateRangeRow } from '../components/DateRangeRow'
+import { HeldThroughSwap } from '../components/HeldThroughSwap'
 import { LeagueAgeCutoffRow } from '../components/LeagueAgeCutoffRow'
 import { LocationRow } from '../components/LocationRow'
 import {
@@ -284,31 +285,35 @@ export function GroupSettingsScreen({
       : gameRulesRowLabel(detail.resolvedGameRules, detail.group.kind)
   // The row's words cross-fade when the level its rules come from changes,
   // as when its division joins or leaves a season, like the season row's.
+  // Held at its height through the swap, so a page scrolled to its end keeps
+  // its place on the web (`HeldThroughSwap`).
   const gameRulesRow =
     detail == null || gameRulesLabel == null ? null : (
-      <Animated.View
-        key={`game-rules:${gameRulesLabel}`}
-        entering={FADE_IN}
-        exiting={FADE_OUT}
-      >
-        <ListRow
-          title={lstrings.game_rules_title}
-          subtitle={gameRulesLabel}
-          subtitleNumberOfLines={0}
-          disabled={busy}
-          onPress={() => {
-            const read = pending.current
-            onOpenGameRules?.(
-              { kind: detail.group.kind, id: detail.group.id },
-              read != null
-                ? handedRead(read)
-                : fresh.current
-                  ? gameRulesSeedOf(detail)
-                  : undefined
-            )
-          }}
-        />
-      </Animated.View>
+      <HeldThroughSwap shows={`game-rules:${gameRulesLabel}`}>
+        <Animated.View
+          key={`game-rules:${gameRulesLabel}`}
+          entering={FADE_IN}
+          exiting={FADE_OUT}
+        >
+          <ListRow
+            title={lstrings.game_rules_title}
+            subtitle={gameRulesLabel}
+            subtitleNumberOfLines={0}
+            disabled={busy}
+            onPress={() => {
+              const read = pending.current
+              onOpenGameRules?.(
+                { kind: detail.group.kind, id: detail.group.id },
+                read != null
+                  ? handedRead(read)
+                  : fresh.current
+                    ? gameRulesSeedOf(detail)
+                    : undefined
+              )
+            }}
+          />
+        </Animated.View>
+      </HeldThroughSwap>
     )
   return (
     <Screen onScroll={handoff.handleScroll}>
@@ -425,7 +430,7 @@ export function GroupSettingsScreen({
                     />
                   )}
                   {kind === 'division' && detail.canChangeSeason && (
-                    <View>
+                    <HeldThroughSwap shows={inSeason ? 'remove' : 'add'}>
                       {/* The row's words cross-fade when the division moves. */}
                       <Animated.View
                         key={inSeason ? 'remove' : 'add'}
@@ -446,7 +451,7 @@ export function GroupSettingsScreen({
                         />
                       </Animated.View>
                       <RowError message={seasonError} />
-                    </View>
+                    </HeldThroughSwap>
                   )}
                   {kind === 'division' && (
                     <View>
