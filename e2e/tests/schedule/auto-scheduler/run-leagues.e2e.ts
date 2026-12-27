@@ -595,7 +595,7 @@ async function seasonsAndFields(ctx: HarnessContext): Promise<void> {
           await labelled(web, `Open Westside Park ${nonce}`)
           await pageHolds(web, 'CLAIMED VENUES')
         },
-        ['Clear Search venues', 'close']
+        ['Clear search', 'close']
       )
       const order = await web.web.evaluate(() =>
         Array.from(

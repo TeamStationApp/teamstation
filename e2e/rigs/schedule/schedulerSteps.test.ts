@@ -1126,6 +1126,14 @@ describe('scheduler steps: forms and pickers', function () {
       role: 'button',
       timeout: 15000
     })
+    // A search field's button has a name of its own.
+    const search = device()
+    await fill(search.m, page([false, false, false, true]), 'Search venues', '')
+    expect(search.calls[1][1]).deep.equals({
+      text: 'Clear search',
+      role: 'button',
+      timeout: 15000
+    })
   })
 
   it('chooses a date: year, month, day, Use date', async function () {

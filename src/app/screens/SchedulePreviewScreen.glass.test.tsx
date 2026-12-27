@@ -1,5 +1,5 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React from 'react'
 import { Platform } from 'react-native'
 
@@ -15,7 +15,9 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
-import { tapText } from '../../test/venueDom'
+import { onSteadyClock } from '../../test/steadyClock'
+import { tapLabel, tapText } from '../../test/venueDom'
+import { fakeWindowSize } from '../../test/windowSize'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { SchedulePreviewScreen } from './SchedulePreviewScreen'
@@ -201,20 +203,88 @@ describe('what stands under a schedule preview’s weeks', () => {
 })
 
 describe('the pinned rows of a schedule preview', () => {
-  afterEach(unmount)
+  const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+  afterEach(async () => {
+    await unmount()
+    Object.defineProperty(Platform, 'OS', os)
+  })
 
-  it('change height by the frames drawn, on both tabs', async () => {
+  it('change height by the frames drawn from the first, waiting for none, on both tabs of a phone', async () => {
+    Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
     await show([option()])
     const band = (): RevealProps | undefined =>
       propsAbove<RevealProps>(
         firstStanding('[aria-label="Preview sections"]')!,
         Reveal
       ).find(({ resizes }) => resizes === true)
-    expect(band()?.waits).equals(true)
-    await tapText('Fairness')
+    expect(band()?.paced).equals(true)
+    expect(band()?.waits).equals(undefined)
+    await tapLabel('Fairness')
     await settle(500)
-    expect(band()?.waits).equals(true)
+    expect(band()?.paced).equals(true)
+    expect(band()?.waits).equals(undefined)
   })
+})
+
+describe('the weeks of a schedule preview turned back to', () => {
+  // The rest is drawn on a timer: a machine that stalls would draw it early.
+  onSteadyClock()
+  const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+  const offset = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    'offsetWidth'
+  )!
+  let restoreWindow: () => void = () => undefined
+  beforeEach(() => {
+    restoreWindow = fakeWindowSize({ width: 390, height: 844 })
+  })
+  afterEach(async () => {
+    await unmount()
+    restoreWindow()
+    Object.defineProperty(Platform, 'OS', os)
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', offset)
+  })
+
+  /** A game on each of 14 Saturdays, more weeks than fill the window. */
+  const long = (): ScheduleOption => {
+    const [game] = option().games
+    const start = Date.parse(game.startAt)
+    const later = (index: number, minutes: number): string =>
+      new Date(start + index * 7 * 86_400_000 + minutes * 60_000).toISOString()
+    return {
+      ...option(),
+      games: Array.from({ length: 14 }, (_, index) => ({
+        ...game,
+        key: `g${index}`,
+        startAt: later(index, 0),
+        endAt: later(index, 90)
+      }))
+    }
+  }
+  const weeks = (): number => standing('[data-testid="preview-week"]').length
+
+  for (const platform of ['ios', 'android', 'web'] as const)
+    it(`${platform === 'web' ? 'are all drawn with the turn' : 'fill the screen first, the rest drawn once the page has turned,'} on ${platform}`, async () => {
+      Object.defineProperty(Platform, 'OS', { ...os, value: platform })
+      Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
+        configurable: true,
+        get: () => 1400
+      })
+      await show([long()])
+      expect(weeks(), 'opened').equals(14)
+      await tapLabel('Fairness')
+      await settle(500)
+      expect(weeks(), 'Fairness').equals(0)
+      await tapLabel('Schedule')
+      if (platform === 'web') expect(weeks(), 'turning').equals(14)
+      // Nine weeks of one row, 80 points and a gap of 6, are short of 844.
+      else expect(weeks(), 'turning').equals(10)
+      await settle(600)
+      expect(weeks(), 'turned').equals(14)
+      // A filter, chosen further down the page, draws them all at once.
+      await tapLabel('Majors')
+      expect(weeks(), 'filtered').equals(14)
+    })
 })
 
 describe('what comes and goes as a schedule preview is published', () => {

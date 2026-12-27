@@ -3,7 +3,7 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act, createRef, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { AccessibilityInfo, Text, View } from 'react-native'
+import { AccessibilityInfo, Platform, Text, View } from 'react-native'
 
 import {
   type FrameClock,
@@ -22,6 +22,7 @@ import {
   useActiveRef,
   usePageActive,
   usePageHeadHidden,
+  usePageMoves,
   usePageSliding
 } from './TabPages'
 
@@ -155,6 +156,64 @@ describe('tab pages', function () {
       await advance(96)
       expect(translationOf(frame('videos')!).x).lessThan(0)
       expect(translationOf(frame('stats')!).x).greaterThan(0)
+    })
+
+    it('plays by the frames drawn on a phone, so a late one is no jump', async function () {
+      const was = Platform.OS
+      /** How much of the way is left after a frame 100 ms late. */
+      const left = async (os: typeof Platform.OS): Promise<number> => {
+        Platform.OS = os
+        await render(pages('videos', 0))
+        await advance(PAGE_MS * 2)
+        await render(pages('team', 2))
+        await advance(16)
+        await act(async () => {
+          clock.frame(100)
+        })
+        const at = translationOf(frame('team')!).x / WIDTH
+        await advance(PAGE_MS * 2)
+        expect(keys(), 'landed').deep.equals(['team'])
+        expect(translationOf(frame('team')!).x).equals(0)
+        return at
+      }
+      try {
+        expect(await left('web')).lessThan(0.4)
+        expect(await left('ios')).greaterThan(0.9)
+        expect(await left('android')).greaterThan(0.9)
+      } finally {
+        Platform.OS = was
+      }
+    })
+
+    it('tells its pages they move until the slide has landed', async function () {
+      const was = Platform.OS
+      const moves = new Map<string, boolean>()
+      function Moves({ name }: { name: string }): null {
+        moves.set(name, usePageMoves())
+        return null
+      }
+      const view = (name: string, index: number): React.ReactElement => (
+        <TabPages page={name} index={index}>
+          <Moves key={name} name={name} />
+        </TabPages>
+      )
+      try {
+        Platform.OS = 'ios'
+        await render(view('schedule', 0))
+        expect(moves.get('schedule')).equals(false)
+        await render(view('fairness', 1))
+        expect([...moves.values()]).deep.equals([true, true])
+        // Late frames, past the time it takes by the clock.
+        for (let slow = 0; slow < 4; slow++)
+          await act(async () => {
+            clock.frame(100)
+          })
+        expect(moves.get('fairness')).equals(true)
+        await advance(PAGE_MS * 2)
+        expect(moves.get('fairness')).equals(false)
+      } finally {
+        Platform.OS = was
+      }
     })
 
     it('does not move on first mount, nor under reduced motion', async function () {

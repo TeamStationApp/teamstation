@@ -31,12 +31,14 @@ import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 import { useContentInset } from './contentInset'
 import { coveredPage } from './coveredPage'
 import { REVERSE_HOLD_MS, useMountOrder } from './mountOrder'
+import { FIRST_STEPS, ONE_FRAME, paced } from './pacedMotion'
 import { readNow } from './readNow'
 import { useMotionPreference } from './useMotionPreference'
 
 export const PAGE_MS = 280
 
 const PageActiveContext = createContext(true)
+const PageMovesContext = createContext(false)
 const PageOffsetContext = createContext<number | undefined>(0)
 
 /** A `fill` page's slide, which its content under the pills plays. */
@@ -138,6 +140,14 @@ export function usePageOffset(): number | undefined {
  */
 export function usePageActive(): boolean {
   return useContext(PageActiveContext)
+}
+
+/**
+ * Whether this content is in a page on its way in or out, until the slide has
+ * landed: on a phone that is later than `PAGE_MS`, by each frame it misses.
+ */
+export function usePageMoves(): boolean {
+  return useContext(PageMovesContext)
 }
 
 /**
@@ -470,6 +480,9 @@ export function TabPages(props: TabPagesProps): React.ReactElement {
     const { id, progress, during, inBy, stops, inFrom, outFrom } = slide
     const leaving = slide.outgoing.key
     const width = spanNow.current
+    // Drawing the new page can hold a phone up as the slide begins: there it
+    // plays by the frames drawn, or most of it would go by in the first.
+    const byFrames = Platform.OS !== 'web'
     // On the thread that moves the pages: a slide chosen during another
     // starts from where that one's pages stand now, which have gone on
     // moving while this was drawn. One that takes its two pages over stops
@@ -495,19 +508,20 @@ export function TabPages(props: TabPagesProps): React.ReactElement {
         inFrom == null
           ? 1 - progress.value
           : Math.min(1, Math.abs(inFrom.value) / Math.max(1, width))
+      const move = withTiming(
+        1,
+        {
+          duration: PAGE_MS * left,
+          easing: Easing.out(Easing.cubic),
+          reduceMotion: ReduceMotion.Never
+        },
+        done => {
+          if (done === true) scheduleOnRN(settle, id, page, leaving)
+        }
+      )
       progress.value = withDelay(
         hold,
-        withTiming(
-          1,
-          {
-            duration: PAGE_MS * left,
-            easing: Easing.out(Easing.cubic),
-            reduceMotion: ReduceMotion.Never
-          },
-          done => {
-            if (done === true) scheduleOnRN(settle, id, page, leaving)
-          }
-        ),
+        byFrames ? paced(move, ONE_FRAME, FIRST_STEPS) : move,
         ReduceMotion.Never
       )
     })
@@ -693,6 +707,7 @@ function PageFrame(props: {
   const leaving = role === 'outgoing' || role === 'kept'
   // A page inside a page that is leaving is leaving too.
   const outer = usePageActive()
+  const moves = usePageMoves() || role === 'incoming' || role === 'outgoing'
   const slide = useMemo<PageSlide | undefined>(
     () =>
       keepHead &&
@@ -704,35 +719,37 @@ function PageFrame(props: {
   )
   return (
     <PageActiveContext.Provider value={outer && !leaving}>
-      <PageSlideContext.Provider value={slide}>
-        <Animated.View
-          dataSet={{
-            page: pageKey,
-            pageRole: role,
-            ...coveredPage(role === 'kept')
-          }}
-          aria-hidden={leaving}
-          importantForAccessibility={leaving ? 'no-hide-descendants' : 'auto'}
-          style={[
-            fill ? styles.filled : leaving ? styles.layer : undefined,
-            // The arriving page's hero and pills over the leaving one's.
-            keepHead && { zIndex: leaving ? 0 : 1 },
-            leaving &&
-              inset != null && {
-                left: inset.left,
-                right: inset.right
-              },
-            { pointerEvents: leaving ? 'none' : 'auto' },
-            role === 'kept' && styles.kept,
-            // Swapped at once, a page put by in the commit that shows the
-            // next is hidden in it too, not a frame later by its move.
-            role === 'kept' && still && styles.hidden,
-            moving
-          ]}
-        >
-          {props.children}
-        </Animated.View>
-      </PageSlideContext.Provider>
+      <PageMovesContext.Provider value={moves}>
+        <PageSlideContext.Provider value={slide}>
+          <Animated.View
+            dataSet={{
+              page: pageKey,
+              pageRole: role,
+              ...coveredPage(role === 'kept')
+            }}
+            aria-hidden={leaving}
+            importantForAccessibility={leaving ? 'no-hide-descendants' : 'auto'}
+            style={[
+              fill ? styles.filled : leaving ? styles.layer : undefined,
+              // The arriving page's hero and pills over the leaving one's.
+              keepHead && { zIndex: leaving ? 0 : 1 },
+              leaving &&
+                inset != null && {
+                  left: inset.left,
+                  right: inset.right
+                },
+              { pointerEvents: leaving ? 'none' : 'auto' },
+              role === 'kept' && styles.kept,
+              // Swapped at once, a page put by in the commit that shows the
+              // next is hidden in it too, not a frame later by its move.
+              role === 'kept' && still && styles.hidden,
+              moving
+            ]}
+          >
+            {props.children}
+          </Animated.View>
+        </PageSlideContext.Provider>
+      </PageMovesContext.Provider>
     </PageActiveContext.Provider>
   )
 }

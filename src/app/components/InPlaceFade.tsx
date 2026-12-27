@@ -87,7 +87,7 @@ type Anchor = 'stretch' | 'start' | 'end' | 'topEnd' | 'center'
  * A view's width as laid out. A browser reports it rounded: kept at that, its
  * words could wrap onto a line more or a line fewer as they leave.
  */
-function widthOf(
+export function widthOf(
   view: React.ComponentRef<typeof View> | null,
   reported: number
 ): number {

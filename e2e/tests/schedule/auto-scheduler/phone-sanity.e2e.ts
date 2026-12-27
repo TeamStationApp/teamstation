@@ -1,7 +1,26 @@
+import { writeFileSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
+
+import { expect } from 'chai'
+
 import type { CrossGroup } from '../../../../src/common/divisionScheduling'
 import { launchAppFresh } from '../../../core/cloudPhone'
 import type { FixtureManifest } from '../../../core/fixtures'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import {
+  eachGrayFrame,
+  frameTimes,
+  recordScreen,
+  videoSize
+} from '../../../core/video'
+import {
+  type Box,
+  boxOf,
+  flatten,
+  measure,
+  proveLog
+} from '../../../rigs/app/keyboardDock'
+import { easeReach } from '../../../rigs/app/keyboardMotion'
 import {
   appLink,
   openInApp,
@@ -57,8 +76,9 @@ async function phoneOf(ctx: HarnessContext): Promise<Phone> {
     platform,
     open: async path => {
       await openInApp(m, appId, appLink(path))
-      await m.waitForAnimationToEnd()
+      // At once: an alert left standing is accepted, which opens Settings.
       if (platform === 'ios') await refuseLocation(m, 4000)
+      await m.waitForAnimationToEnd()
     },
     photograph: async screen => {
       await m.waitForAnimationToEnd()
@@ -226,6 +246,331 @@ async function buildWindow(ctx: HarnessContext): Promise<void> {
   )
 }
 
+/**
+ * The whole screen's size. Android's tree has no box at its root, and cuts
+ * the others to the screen; an iPhone's goes on past it.
+ */
+async function screenOf(m: any): Promise<{ width: number; height: number }> {
+  const nodes = flatten(await m.hierarchy())
+  const root = boxOf(nodes[0])
+  if (root != null) return root
+  const boxes = nodes
+    .map(node => boxOf(node))
+    .filter((box): box is Box => box != null)
+  return {
+    width: Math.max(...boxes.map(({ x, width }) => x + width)),
+    height: Math.max(...boxes.map(footOf))
+  }
+}
+
+/** The box of the one element on the screen with this id or these words. */
+async function boxNamed(m: any, name: string): Promise<Box> {
+  const found = flatten(await m.hierarchy()).find(
+    node =>
+      node.id === name || node.text === name || node.accessibilityText === name
+  )
+  const box = boxOf(found)
+  if (box == null) throw new Error(`${name} is not on the screen`)
+  return box
+}
+
+const FIELD_BOX = 'Field Manager search field'
+const footOf = ({ y, height }: Box): number => y + height
+
+/**
+ * Field Manager's search on a phone: it floats at the foot of the screen,
+ * rides the keyboard up and down again, and the last venue scrolls clear of
+ * it.
+ */
+async function fieldManager(ctx: HarnessContext): Promise<void> {
+  const { m, world, platform, open, photograph } = await phoneOf(ctx)
+  await open(schedulerPath(world, '/fields'))
+  await m.assertVisible({ text: 'Field Manager', timeout: 30_000 })
+  const own = `Open Westside Park ${world.nonce}`
+  await m.assertVisible({ text: literal(own), timeout: 30_000 })
+  await photograph('field-manager')
+  const rest = await boxNamed(m, FIELD_BOX)
+  const screen = await screenOf(m)
+  expect(rest.y, 'the field at rest, in the lower half').greaterThan(
+    screen.height / 2
+  )
+  const moved = await measure(
+    ctx,
+    m,
+    'field-manager',
+    async () => {
+      await m.tapOn({ id: 'search-field-input' })
+      await delay(1500)
+      await m.hideKeyboard()
+    },
+    async device => await boxNamed(device, FIELD_BOX),
+    // By its look: its edge is lost to the keyboard's and the tab bar's.
+    true
+  )
+  if (moved != null) expect(moved).deep.equals({ up: true, down: true })
+  await m.tapOn({ id: 'search-field-input' })
+  await m.inputText({ text: `Park ${world.nonce}` })
+  // The first venue found that was not listed before: a tall keyboard covers
+  // the next.
+  await m.assertVisible({
+    text: literal(`Open Eastside Park ${world.nonce}`),
+    timeout: 30_000
+  })
+  await m.waitForAnimationToEnd()
+  const raised = await boxNamed(m, FIELD_BOX)
+  expect(raised.y, 'the field over the keyboard').lessThan(rest.y - 50)
+  await m.takeScreenshot(
+    ctx.artifact(`phone-${platform}-field-manager-typed.png`)
+  )
+  // A drag of the list, over the raised field, puts the keyboard away.
+  for (let drags = 0; drags < 4; drags++)
+    await m.swipe({ start: '50%,45%', end: '50%,15%', duration: 400 })
+  await m.waitForAnimationToEnd()
+  const field = await boxNamed(m, FIELD_BOX)
+  expect(field.y, 'the field at rest again').closeTo(rest.y, 2)
+  const last = Math.max(
+    ...flatten(await m.hierarchy())
+      .filter(node =>
+        /^Open .+/.test(node.accessibilityText ?? node.text ?? '')
+      )
+      .map(node => boxOf(node))
+      .filter((box): box is Box => box != null && box.height > 0)
+      .map(footOf)
+  )
+  expect(last, 'the last venue, over the field').lessThan(field.y)
+  await photograph('field-manager-end')
+}
+
+/** The least the screen stands between two turns, in ms: more than a stall. */
+const APART_MS = 700
+
+/** What a film shows of a pill as its page turns. */
+interface Turn {
+  /**
+   * How long the page is seen sliding sideways, in ms: from the first frame
+   * that differs to the one with the pill back within 10 points of its side.
+   */
+  slideMs: number
+  /** The longest the screen stands while the pill is on its way, in ms. */
+  heldMs: number
+  /** Each new place of the pill, in points, and its time in the film. */
+  places: Array<{ x: number; y: number; ms: number }>
+}
+
+/**
+ * Follows the widest pill of a film, by the line of its own shade most of its
+ * width long, through each turn of its page: a change after the screen stood
+ * still. `pill` is its box in the film's first frame, on a screen this `wide`.
+ * The places are in points of a phone 393 wide: Android's boxes are in its own
+ * pixels.
+ */
+async function turnsIn(file: string, wide: number, pill: Box): Promise<Turn[]> {
+  const size = videoSize(file)
+  const scale = size.width / 393
+  const points = (length: number): number => (length * 393) / wide
+  const rest = {
+    x: points(pill.x),
+    y: points(pill.y),
+    width: points(pill.width),
+    height: points(pill.height)
+  }
+  const least = rest.width * 0.55 * scale
+  // Short of the pills over it.
+  const from = Math.round((rest.y - 100) * scale)
+  const to = Math.round((rest.y + 60) * scale)
+  const times = frameTimes(file).map(seconds => seconds * 1000)
+  let shade: number | undefined
+  let last: Uint8Array | undefined
+  const turns: Array<{
+    began: number
+    /** It was seen further off its side than where a slide ends. */
+    left: boolean
+    ended: number
+    drawn: number[]
+    places: Turn['places']
+  }> = []
+  let moved = -Infinity
+  let place: Turn['places'][number] | undefined
+  await eachGrayFrame(file, size, ({ data, width }, n) => {
+    const ms = times[n]
+    // A little in from its round end, before its words.
+    shade ??=
+      data[
+        Math.round((rest.y + rest.height * 0.5) * scale) * width +
+          Math.round((rest.x + 8) * scale)
+      ]
+    let changed = 0
+    if (last != null)
+      for (let i = from * width; i < data.length; i += 7)
+        if (Math.abs(data[i] - last[i]) > 12) changed++
+    if (changed > 400) {
+      if (ms - moved > APART_MS)
+        turns.push({
+          began: ms,
+          left: false,
+          ended: NaN,
+          drawn: [],
+          places: place == null ? [] : [{ ...place, ms }]
+        })
+      moved = ms
+    }
+    const turn = turns.at(-1)
+    if (changed > 40) turn?.drawn.push(ms)
+    for (let y = from; y < to; y++) {
+      let run = 0
+      let x = 0
+      for (; x < width && run < least; x++)
+        run = Math.abs(data[y * width + x] - shade) <= 14 ? run + 1 : 0
+      if (run < least) continue
+      // Cut short by the screen's edge, its first line this long can be some
+      // way down its round end: its top is over the middle of that line.
+      const middle = x - Math.round(run / 2)
+      let top = y
+      while (
+        top > from &&
+        Math.abs(data[(top - 1) * width + middle] - shade) <= 14
+      )
+        top--
+      // The line starts within the pill's round end.
+      const next = { x: (x - run) / scale, y: top / scale, ms }
+      if (turn != null && (place?.x !== next.x || place.y !== next.y))
+        turn.places.push(next)
+      place = next
+      const aside = Math.abs(next.x - rest.x - rest.height / 2)
+      const near = aside < 10 + rest.height / 2
+      if (turn != null && !near) turn.left = true
+      // The page that goes takes its first small steps by its side.
+      if (turn != null && near && turn.left && Number.isNaN(turn.ended))
+        turn.ended = ms
+      break
+    }
+    last = data.slice()
+  })
+  return turns.map(({ began, ended, drawn, places }) => {
+    const end = places.at(-1)
+    const rests =
+      places.find(({ y }, i) => i > 0 && Math.abs(y - end!.y) <= 2)?.ms ?? ended
+    const held = drawn
+      .slice(1)
+      .map((ms, i) => (drawn[i] < rests ? ms - drawn[i] : 0))
+    return {
+      slideMs: ended - began,
+      heldMs: Math.max(0, ...held),
+      places
+    }
+  })
+}
+
+/**
+ * A preview's turns, Schedule to Fairness and back, and its end as Publish
+ * goes, each filmed from the phone's own screen.
+ */
+async function previewTurns(ctx: HarnessContext): Promise<void> {
+  const { m, world, platform, open } = await phoneOf(ctx)
+  await open(schedulerPath(world))
+  await m.scrollUntilVisible({
+    element: { text: 'Build schedule' },
+    timeout: 60_000,
+    maxScrolls: 30
+  })
+  await m.tapOn({ text: 'Build schedule' })
+  await m.assertVisible({ text: 'Fairness', timeout: 180_000 })
+  await m.waitForAnimationToEnd()
+  const turn = await boxNamed(m, 'Fairness')
+  const strip = flatten(await m.hierarchy())
+    .filter(node => (node.accessibilityText ?? node.text) === 'Schedule')
+    .map(node => boxOf(node))
+    .find(box => box != null && Math.abs(box.y - turn.y) < 4)!
+  const pointOf = ({ x, y, width, height }: Box): { point: string } => ({
+    point: `${Math.round(x + width / 2)},${Math.round(y + height / 2)}`
+  })
+  const at: Record<string, number> = {}
+  const film = async (
+    name: string,
+    act: () => Promise<void>
+  ): Promise<string> => {
+    const { file, startedAtMs } = await recordScreen(
+      m,
+      ctx.runDir,
+      `phone-${platform}-${name}`,
+      act
+    )
+    at[`${name} started`] = startedAtMs
+    writeFileSync(
+      ctx.artifact(`phone-${platform}-preview-taps.json`),
+      JSON.stringify(at, null, 2)
+    )
+    return file
+  }
+  const options = await boxNamed(m, 'Option 1 · Recommended')
+  const { width: wide } = await screenOf(m)
+  const turning = await film('preview-turns', async () => {
+    await delay(1500)
+    at.fairness = Date.now()
+    await m.tapOnPoint(pointOf(turn))
+    await delay(2000)
+    at.schedule = Date.now()
+    await m.tapOnPoint(pointOf(strip))
+    await delay(2000)
+  })
+  // Flung by its edge, past weeks a sideways scroller would catch: reading
+  // the page's hundreds of boxes between scrolls takes longer than they do.
+  let last: Box | undefined
+  for (let batch = 0; batch < 12; batch++) {
+    for (let flings = 0; flings < 5; flings++)
+      await m.swipe({ start: '3%,72%', end: '3%,42%', duration: 150 })
+    await m.waitForAnimationToEnd()
+    const now = await boxNamed(m, 'Publish this option').catch(() => undefined)
+    if (now != null && last != null && Math.abs(now.y - last.y) < 1) break
+    last = now
+  }
+  await m.assertVisible({ text: 'Publish this option', timeout: 10_000 })
+  await film('preview-end', async () => {
+    await delay(1500)
+    at.publish = Date.now()
+    await m.tapOn({ text: 'Publish this option' })
+    await delay(4000)
+  })
+  const turns = await turnsIn(turning, wide, options)
+  const [away, back] = turns
+  proveLog(
+    ctx,
+    `phone-${platform}-preview-turns.log`,
+    turns
+      .map(
+        ({ slideMs, heldMs, places }) =>
+          `slid ${Math.round(slideMs)} ms, held ${Math.round(heldMs)} ms, x/y@ms: ${places
+            .map(
+              ({ x, y, ms }) =>
+                `${x.toFixed(1)}/${y.toFixed(1)}@${Math.round(ms)}`
+            )
+            .join(' ')}`
+      )
+      .join('\n') + '\n'
+  )
+  expect(turns.length, 'the turns filmed').equal(2)
+  // Fairness has fewer pinned rows: the pill goes up, then down again.
+  const places = back.places.map(({ y }) => y)
+  const way = places.at(-1)! - places[0]
+  expect(way, 'the way back down').greaterThan(40)
+  const steps = places.slice(1).map((y, i) => y - places[i])
+  expect(Math.min(...steps), 'a step back up').greaterThan(-1.5)
+  if (platform === 'ios') {
+    // Filmed at 60 frames a second, one of which it can miss: no step is
+    // longer than two frames'.
+    expect(Math.max(...steps), 'the longest step').lessThan(
+      easeReach(way, 2 / 60)
+    )
+    // With every week drawn at once the page is there in its first frame.
+    for (const { slideMs } of [away, back])
+      expect(slideMs, 'the slide that is seen, in ms').greaterThan(50)
+    // Drawing the weeks holds it no more than the turn to Fairness is held.
+    expect(back.heldMs, 'the longest stand on the way, in ms').lessThan(
+      away.heldMs + 50
+    )
+  }
+}
+
 export default defineHarness({
   id: 'schedule/auto-scheduler/phone-sanity',
   title: 'Each new screen of the Auto-Scheduler opens whole in the phone apps',
@@ -233,6 +578,8 @@ export default defineHarness({
   covers: [
     'src/app/screens/AutoSchedulerScreen.tsx',
     'src/app/screens/LeagueSearchScreen.tsx',
+    'src/app/screens/FieldManagerScreen.tsx',
+    'src/app/screens/SearchFieldDock.tsx',
     'src/app/screens/GroupDivisionsScreen.tsx',
     'src/app/screens/FieldRanksScreen.tsx',
     'src/app/screens/DivisionPracticesScreen.tsx',
@@ -240,6 +587,7 @@ export default defineHarness({
     'src/app/screens/SchedulePreviewScreen.tsx',
     'src/app/components/InPlaceFade.tsx',
     'src/app/components/Reveal.tsx',
+    'src/app/components/usePinnedHead.native.ts',
     'src/app/components/CardSwap.tsx'
   ],
   stack: 'isolated',
@@ -269,6 +617,8 @@ export default defineHarness({
     'group-divisions': groupDivisions,
     'field-ranks': fieldRanks,
     'practice-steps': practiceSteps,
-    'build-window': buildWindow
+    'build-window': buildWindow,
+    'field-manager': fieldManager,
+    'preview-turns': previewTurns
   }
 })

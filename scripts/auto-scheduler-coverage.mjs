@@ -320,6 +320,7 @@ const appSuites = [
   'src/app/components/EventScheduleFields.test.tsx',
   // M6: the preview screen.
   'src/app/screens/SchedulePreviewScreen.test.tsx',
+  'src/app/screens/SchedulePreviewScreen.glass.test.tsx',
   // Fixes M1: the league page's Auto-Scheduler row and the grid's cells.
   'src/app/components/GridNumberCell.test.tsx',
   'src/app/components/WideTable.test.tsx',
@@ -370,6 +371,7 @@ const appSuites = [
   // Their sections' motion, and the shell's toast.
   'src/app/components/ChoiceSheet.test.tsx',
   'src/app/components/Reveal.test.tsx',
+  'src/app/components/pacedMotion.test.tsx',
   'src/app/components/usePinnedHead.native.test.tsx',
   'src/app/components/Moved.test.tsx',
   'src/app/components/presenceMotion.test.tsx',
