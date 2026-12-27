@@ -434,8 +434,7 @@ describe('stat rows', function () {
           for (const id of [world.b, world.c, world.d]) {
             const rows = await statRows(db, { divisionId: id })
             if (rows.some(row => row.gameId === game)) stats.push(id)
-            // D lists c1 as a visitor, by the game of theirs entered by hand.
-            if (id === world.d) continue
+            // D lists c1 too, as a visitor in a game entered by hand there.
             const table = divisionStandings(
               (await divisionParticipants(db, id)).teams,
               await divisionResults(db, id)

@@ -196,7 +196,9 @@ export async function schedulingTeamsOf(
 
 /**
  * The division's games standings count: final, with both scores, oldest
- * first, its own and the crossovers that count in it.
+ * first, its own and the crossovers that count in it, each of those with the
+ * side that plays in this division: the home team where the game is filed, the
+ * away team in the other.
  */
 export async function divisionResults(
   db: Kysely<Database>,
@@ -212,7 +214,10 @@ export async function divisionResults(
       'status',
       'home_score as homeScore',
       'away_score as awayScore',
-      'exhibition'
+      'exhibition',
+      'division_id as filedIn',
+      'cross_division_id as crossDivisionId',
+      'counts_in_both as countsInBoth'
     ])
     .where(eb =>
       eb.or([
@@ -229,7 +234,16 @@ export async function divisionResults(
     .orderBy('start_at')
     .orderBy('id')
     .execute()
-  return games.map(game => ({ ...game, startAt: game.startAt.toISOString() }))
+  return games.map(({ filedIn, crossDivisionId, countsInBoth, ...game }) => ({
+    ...game,
+    startAt: game.startAt.toISOString(),
+    side:
+      crossDivisionId == null || !countsInBoth
+        ? null
+        : filedIn === divisionId
+          ? 'home'
+          : 'away'
+  }))
 }
 
 /**
