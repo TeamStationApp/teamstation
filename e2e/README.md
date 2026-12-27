@@ -203,6 +203,11 @@ A rule is `{ class, action, person?, conversation?, beforeAtMost?, times?, holdM
 | `person-page`                  | the page of a person in a group: `/people/:user` under the same                                               |
 | `team-games`                   | `GET /api/v1/teams/:id/games`                                                                                 |
 | `standings`                    | `GET /api/v1/divisions/:id/standings`                                                                         |
+| `division-teams`               | `GET /api/v1/divisions/:id/teams`                                                                             |
+| `division-stats`               | `GET /api/v1/divisions/:id/stats`                                                                             |
+| `division-games`               | `GET /api/v1/events` with `division`, a member's; `GET /api/v1/divisions/:id/games`, everybody else's         |
+| `level-people`                 | `GET /api/v1/divisions/:id/people` and `/api/v1/leagues/:id/people`                                           |
+| `group-search`                 | `GET /api/v1/teams`, `/divisions` and `/leagues` with `query`                                                 |
 | `scope-invites`                | `GET /api/v1/invites`                                                                                         |
 | `follows`                      | `GET /api/v1/me/follows`                                                                                      |
 | `follow`, `unfollow`           | `PUT` and `DELETE /api/v1/me/follows/:kind/:id`                                                               |
@@ -214,6 +219,8 @@ A rule is `{ class, action, person?, conversation?, beforeAtMost?, times?, holdM
 | `umpire-save`                  | `PUT /api/v1/leagues/:id/umpire-settings`                                                                     |
 | `person-remove`                | `DELETE /api/v1/manage/:kind/:id/people/:user`                                                                |
 | `participation-end`            | `DELETE /api/v1/divisions/:id/memberships/:team`                                                              |
+| `league-seasons`               | `GET /api/v1/seasons` with `league`                                                                           |
+| `parent-preview`               | `POST /api/v1/parent-previews`, what a change of parents would do                                             |
 | `parent-leave`                 | `PUT /api/v1/parent-links`                                                                                    |
 | `relationship-request`         | `POST /api/v1/relationship-requests`                                                                          |
 | `account`                      | `GET /api/v1/me/account`                                                                                      |
