@@ -662,7 +662,7 @@ describe('native pinned schedule anchoring', () => {
     }
   })
 
-  describe('on Android, which pulls the page back itself as it draws shorter content', () => {
+  describe('on Android, where content is on the screen some time after it is laid out', () => {
     const was = Object.getOwnPropertyDescriptor(Platform, 'OS')!
     beforeEach(() => {
       Object.defineProperty(Platform, 'OS', { ...was, value: 'android' })
@@ -680,7 +680,7 @@ describe('native pinned schedule anchoring', () => {
       return page
     }
 
-    it('leaves the head with the page until shorter content is drawn, and moves both in that frame', async () => {
+    it('leaves the head with the page until the page has been pulled back to shorter content', async () => {
       const page = await atItsEnd()
       try {
         const sent = page.sent.length
@@ -689,8 +689,8 @@ describe('native pinned schedule anchoring', () => {
         // out, and the page still stands where it stood.
         await page.resize(1455)
         expect(page.pills()).equals(pills)
-        // However late it is drawn: a head moved before then is put back by
-        // the bands' own drawing, and stays there.
+        // However late it is drawn: a head moved before then can be drawn
+        // back where it was, and stay there.
         await page.wait(200)
         expect(page.pills()).equals(pills)
         expect(page.sent.length).equals(sent)
@@ -702,6 +702,28 @@ describe('native pinned schedule anchoring', () => {
         expect(page.sent.slice(sent).every(({ y }) => y === page.end())).equals(
           true
         )
+      } finally {
+        await page.cleanup()
+      }
+    })
+
+    it('leaves the head with the page until the page has gone down to taller content', async () => {
+      const page = await atItsEnd()
+      try {
+        const pills = page.pills()
+        // A pitch comes: the taller content is laid out, and the page still
+        // stands where it stood, its first sending stopped at the old end.
+        await page.resize(1545)
+        expect(page.sent.at(-1)).deep.equals({ y: page.end(), animated: false })
+        expect(page.pills()).equals(pills)
+        const sent = page.sent.length
+        await page.wait(100)
+        expect(page.sent.length).greaterThan(sent)
+        expect(page.pills()).equals(pills)
+        await page.scroll(page.end())
+        expect(page.pills()).equals(pills + 45)
+        await page.wait(1000)
+        expect(page.pills()).equals(pills + 45)
       } finally {
         await page.cleanup()
       }
