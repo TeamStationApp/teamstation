@@ -11,7 +11,7 @@ import {
 } from '../../test/frameClock'
 import { mount, preferMotion, redraw, unmount } from '../../test/gameFormDom'
 import { heightOf, heroTopWidths, layOutInside } from '../../test/miniLayout'
-import { HeroTop, type HeroTopProps } from './HeroTop'
+import { heroTileId, HeroTop, type HeroTopProps } from './HeroTop'
 
 const NAME = { fontSize: 16 }
 const top = (props: Partial<HeroTopProps> = {}): React.ReactElement => (
@@ -105,6 +105,80 @@ describe('HeroTop', function () {
     // A word may end at a hyphen.
     await mount(top({ name: 'Mid-Week-End' }))
     expect(place('Mid-Week-End')).equals('beside')
+  })
+
+  it('settles in one place where the room reads a point wider with the name below', async function () {
+    // As rounding can have it, with a zoomed page or a fraction of a pixel.
+    const at = (): 'beside' | 'below' =>
+      heightOf(below()) > 0 ? 'below' : 'beside'
+    laid = layOutInside(
+      () => document.querySelector('[data-testid="card"]'),
+      heroTopWidths(340, () => (at() === 'below' ? 50 + 8 + 1 : 50))
+    )
+    await mount(top())
+    expect(place()).equals('below')
+    await redraw(top({ nameStyle: { ...NAME } }))
+    expect(place()).equals('below')
+  })
+
+  it('breaks a name only where a line may end', async function () {
+    layOut()
+    room = 75
+    for (const [name, where] of [
+      // Held together, its two words are as one.
+      ['Ann\u00a0Smith', 'below'],
+      ['Ann\u202fSmith', 'below'],
+      ['Ann Smith', 'beside'],
+      // A line may end after any of these.
+      ['東京野球少年団連盟', 'beside'],
+      ['レッドソックスジュニア', 'beside']
+    ] as const) {
+      await mount(top({ name }))
+      expect(place(name), name).equals(where)
+      await unmount()
+    }
+  })
+
+  it('measures the words again once a font has come', async function () {
+    const page = document as { fonts?: unknown }
+    const had = Object.getOwnPropertyDescriptor(document, 'fonts')
+    const fonts = new window.EventTarget()
+    Object.defineProperty(document, 'fonts', {
+      configurable: true,
+      value: fonts
+    })
+    let letter = 10
+    laid = layOutInside(
+      () => document.querySelector('[data-testid="card"]'),
+      node => heroTopWidths(340, () => 55, letter)(node)
+    )
+    try {
+      await mount(top())
+      expect(place()).equals('beside')
+      letter = 12
+      await act(async () => {
+        fonts.dispatchEvent(new window.Event('loadingdone'))
+      })
+      expect(place()).equals('below')
+      expect(document.body.textContent).not.includes('\n')
+      await unmount()
+      fonts.dispatchEvent(new window.Event('loadingdone'))
+    } finally {
+      if (had == null) delete page.fonts
+      else Object.defineProperty(document, 'fonts', had)
+    }
+  })
+
+  it('knows a tile by its name and its picture’s file, however its address is signed', function () {
+    const signed = heroTileId('Hawks', 'https://media.test/a.png?sig=1')
+    expect(heroTileId('Hawks', 'https://media.test/a.png?sig=2')).equals(signed)
+    expect(heroTileId('Hawks', 'https://media.test/b.png?sig=1')).not.equals(
+      signed
+    )
+    expect(heroTileId('Owls', 'https://media.test/a.png?sig=1')).not.equals(
+      signed
+    )
+    expect(heroTileId('Hawks')).equals(heroTileId('Hawks', null))
   })
 
   it('measures the words again for each name, and leaves none of that drawn', async function () {

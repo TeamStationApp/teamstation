@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   Platform,
   type StyleProp,
@@ -8,6 +8,7 @@ import {
   View
 } from 'react-native'
 
+import { pictureFileKey } from '../sync/imageCacheRule'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { InPlaceFade } from './InPlaceFade'
 import { Reveal } from './Reveal'
@@ -77,10 +78,15 @@ export function HeroTop({
   const wordOf = `${fontScale}\n${name}`
   const gap = theme.rem(gapRem)
   const [sizes, setSizes] = useState<Sizes>()
+  // Where the last commit put it.
+  const wasBelow = useRef(false)
   const below =
     goesBelow?.(sizes?.row ?? pane) === true ||
-    // A width can be rounded down to a whole point.
-    (sizes != null && sizes.word + 1 > sizes.room)
+    // A width can be rounded down to a whole point. The room is read off
+    // another box in each place, which can round the other way: to come back
+    // beside takes a point more than to stay there, or the name could go back
+    // and forth between the two without end.
+    (sizes != null && sizes.word + (wasBelow.current ? 2 : 1) > sizes.room)
   // Where it stands is known only once the row is laid out, in the commit that
   // first draws it: its places are then drawn anew there, with no move.
   const [guessed] = useState(below)
@@ -113,7 +119,22 @@ export function HeroTop({
       setSizes({ ...next, word })
   }
   // Before the frame is painted, so a change is drawn once, in its new place.
-  useLayoutEffect(measure)
+  useLayoutEffect(() => {
+    wasBelow.current = below
+    measure()
+  })
+  // In a browser the name can be drawn before its font has come, in another
+  // whose words are not as wide: they are measured again once it has.
+  useEffect(() => {
+    const fonts = webFonts()
+    const again = (): void => {
+      setSizes(was => (was == null ? was : { ...was, wordOf: '' }))
+    }
+    fonts?.addEventListener('loadingdone', again)
+    return () => {
+      fonts?.removeEventListener('loadingdone', again)
+    }
+  }, [])
 
   const nameAt = (here: boolean, gapAbove?: number): React.ReactElement => (
     // Both lines in one, so that they leave a place as they stood in it, and a
@@ -190,12 +211,33 @@ export function HeroTop({
   )
 }
 
-/** A name with a line for each part that a line may end with. */
+/**
+ * What a hero's tile fades on: the group's name, and its picture by its file.
+ * A picture the server signs has a new address each time it is read, and is
+ * still the same picture.
+ */
+export function heroTileId(name: string, uri?: string | null): string {
+  return `${name}\n${pictureFileKey(uri ?? '')}`
+}
+
+/** The page's fonts, in a browser that tells of them. */
+function webFonts():
+  Pick<EventTarget, 'addEventListener' | 'removeEventListener'> | undefined {
+  return Platform.OS === 'web'
+    ? (globalThis as { document?: { fonts?: EventTarget } }).document?.fonts
+    : undefined
+}
+
+/**
+ * A name with a line for each part that a line may end with: a space, but for
+ * those that hold two words together, a hyphen or dash, and any character of
+ * Chinese or Japanese.
+ */
 function wordLines(name: string): string {
   return `${name
     .trim()
-    .replace(/\s+/g, '\n')
-    .replace(/([-–—])/g, '$1\n')}\n`
+    .replace(/[^\S\u00a0\u2007\u202f\ufeff]+/g, '\n')
+    .replace(/([-–—\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff])/g, '$1\n')}\n`
 }
 
 /** A view's size as just laid out, read in the commit that drew it; none for one not laid out. */
