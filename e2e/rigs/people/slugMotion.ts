@@ -6,15 +6,15 @@ import type { Web } from '../../core/webReads'
 import { stackSql } from '../umpires/seed'
 
 /**
- * What the slug scenarios share: the slug of a team or person as the stack's
+ * What the slug scenarios share: the slug of a group or person as the stack's
  * database holds it, text put in a field in one go, as a paste does, and a
  * change watched frame by frame in a Mason browser.
  */
 
-/** The slug of a team or a person. */
+/** The slug of a group, a season or a person. */
 export async function slugIn(
   ctx: HarnessContext,
-  kind: 'team' | 'user',
+  kind: 'team' | 'league' | 'division' | 'season' | 'user',
   id: string
 ): Promise<string> {
   const { rows } = await stackSql(ctx)(
@@ -23,6 +23,19 @@ export async function slugIn(
   )
   expect(rows.length, `one slug for ${kind} ${id}`).equals(1)
   return String(rows[0].slug)
+}
+
+/**
+ * Takes the scroll bar off the page open in `web`. This browser gives one 15
+ * points of the page, so one that comes or goes moves everything; a phone's
+ * lies over it, and so do a Mac's.
+ */
+export async function withoutScrollBar(web: Web): Promise<void> {
+  await web.web.evaluate(() => {
+    const style = document.createElement('style')
+    style.textContent = '* { scrollbar-width: none !important }'
+    document.head.append(style)
+  })
 }
 
 /**
@@ -74,6 +87,25 @@ export function motionPageOf(m: Web['m']): MotionPage {
 const KNOWN = ['pop-in', 'pop-out', 'exit-snap', 'swap']
 
 /**
+ * The tab bar and its words, which shrink and grow by themselves as a page
+ * scrolls, by the app or because it became shorter.
+ */
+export const TAB_BAR = [/^tab-/, 'Home', 'Videos', 'Schedule', 'Search', 'Chat']
+
+/**
+ * The app's offline banner and the tab bar it lifts. In a long run on a stack
+ * far away a request can fail to arrive, and the banner comes and goes within
+ * a recording that has nothing to do with it.
+ */
+const OFFLINE = ['offlineBanner', 'offlineBannerText']
+const onlyOffline = (elements: string[]): boolean =>
+  elements.every(name =>
+    [...OFFLINE, ...TAB_BAR].some(one =>
+      typeof one === 'string' ? one === name : one.test(name)
+    )
+  )
+
+/**
  * Runs `act`, which changes what the page shows, and fails unless something
  * moved, the page came to rest, and `checkMotion` flags no frame of it.
  */
@@ -84,12 +116,15 @@ export async function movesWell(
   act: () => Promise<unknown>,
   {
     known = false,
+    dips = false,
     drifts = false,
     ...options
   }: {
     maxMs?: number
     ignore?: Array<string | RegExp>
     known?: boolean
+    /** What is below may go up a little before it goes down. */
+    dips?: boolean
     /** A long line on the page goes on scrolling: it need not rest. */
     drifts?: boolean
   } = {}
@@ -105,9 +140,14 @@ export async function movesWell(
       report.settled,
       `${label}: the page rests before and after`
     ).deep.equals({ before: true, after: true })
+  const offline = report.flags.some(({ elements }) =>
+    elements.some(name => OFFLINE.includes(name))
+  )
   expect(
     report.flags
+      .filter(flag => !offline || !onlyOffline(flag.elements))
       .filter(flag => !known || !KNOWN.includes(flag.kind))
+      .filter(flag => !dips || flag.kind !== 'backwards')
       .map(flag => `${flag.kind}: ${flag.detail}`),
     `${label}: ${report.report}`
   ).deep.equals([])

@@ -81,9 +81,24 @@ interface FollowChange {
 const groupKey = (result: SearchGroupResult): string =>
   `${result.kind}:${result.id}`
 
+/** Whether the reader follows a group, a change made here included. */
+function followAfter(
+  result: SearchGroupResult,
+  answer: SearchSocketResults | undefined,
+  changes: ReadonlyMap<string, FollowChange>
+): FollowChange['follow'] | null {
+  if (result.follow == null) return null
+  const change = changes.get(groupKey(result))
+  return change != null && (answer?.seq ?? 0) <= change.through
+    ? change.follow
+    : result.follow
+}
+
+const NONE: readonly SearchResult[] = []
+
 /** A row's place, which tells two results of the same name apart. */
 function placeOf(result: SearchResult): string | null {
-  if (result.kind === 'person') return null
+  if (!('cityLine' in result)) return null
   if (result.cityLine != null) return result.cityLine
   // A league's associations are its city.
   return result.kind === 'league' && result.associations !== ''
@@ -133,6 +148,7 @@ export function SearchScreen({
   client,
   signedIn,
   onOpenGroup,
+  onOpenSeason,
   onOpenPerson,
   follow = false,
   onFollowed,
@@ -142,6 +158,7 @@ export function SearchScreen({
   /** Searches with the session's token; signed out, with none. */
   signedIn: boolean
   onOpenGroup: (ref: GroupRef) => void
+  onOpenSeason: (seasonId: string) => void
   onOpenPerson: (userId: string, name: string) => void
   /** Opened from Home to find something to follow: says so. */
   follow?: boolean
@@ -277,19 +294,10 @@ export function SearchScreen({
   }, [socket, text, location, empty, reveals])
 
   const answered = answer?.seq === latest.current
-  const found = empty || answer == null ? [] : answer.results
+  const found = empty || answer == null ? NONE : answer.results
   const suggestions =
     location != null || empty || answer == null ? [] : answer.locations
 
-  const followOf = (
-    result: SearchGroupResult
-  ): FollowChange['follow'] | null => {
-    if (result.follow == null) return null
-    const change = changes.get(groupKey(result))
-    return change != null && (answer?.seq ?? 0) <= change.through
-      ? change.follow
-      : result.follow
-  }
   const setChange = (key: string, change: FollowChange | undefined): void => {
     setChanges(current => {
       const next = new Map(current)
@@ -300,7 +308,7 @@ export function SearchScreen({
   }
   const toggle = (result: SearchGroupResult): void => {
     const key = groupKey(result)
-    const was = followOf(result) === 'following'
+    const was = followAfter(result, answer, changes) === 'following'
     const ref = { kind: result.kind, id: result.id }
     const wanted = was ? 'follow' : 'following'
     setFollowError('')
@@ -329,22 +337,61 @@ export function SearchScreen({
   // so a keystroke that leaves a result as it was draws its row again not at
   // all (`SearchResultRow` is memoized). They reach the latest props and
   // state through refs.
-  const latestHandlers = useRef({ onOpenGroup, onOpenPerson, toggle })
-  latestHandlers.current = { onOpenGroup, onOpenPerson, toggle }
+  const handlers = { onOpenGroup, onOpenSeason, onOpenPerson, toggle }
+  const latestHandlers = useRef(handlers)
+  latestHandlers.current = handlers
   const openResult = useCallback((result: SearchResult): void => {
     if (result.kind === 'person')
       latestHandlers.current.onOpenPerson(result.userId, result.name)
+    else if (result.kind === 'season')
+      latestHandlers.current.onOpenSeason(result.id)
     else
       latestHandlers.current.onOpenGroup({ kind: result.kind, id: result.id })
   }, [])
   const toggleResult = useCallback((result: SearchResult): void => {
-    if (result.kind !== 'person') latestHandlers.current.toggle(result)
+    if ('follow' in result) latestHandlers.current.toggle(result)
   }, [])
 
   const signedOut = status === 'unauthorized'
   // Nothing found before is shown while searching cannot go on.
   const offline = status === 'offline' || signedOut
-  const results = offline ? [] : found
+  const results = offline ? NONE : found
+  // The same rows until an answer or a follow changes them: a letter typed
+  // draws none of them again, nor what `KeptRows` puts around them.
+  const rows = useMemo(
+    () =>
+      results.map(result => {
+        const label = openLabel(result, results)
+        if (!('follow' in result))
+          return (
+            <SearchResultRow
+              key={
+                result.kind === 'person'
+                  ? `person:${result.userId}`
+                  : `season:${result.id}`
+              }
+              result={result}
+              accessibilityLabel={label}
+              kindPill={KIND_PILLS}
+              onPress={openResult}
+            />
+          )
+        const key = groupKey(result)
+        return (
+          <SearchResultRow
+            key={key}
+            result={result}
+            accessibilityLabel={label}
+            kindPill={KIND_PILLS}
+            onPress={openResult}
+            follow={followAfter(result, answer, changes)}
+            followBusy={changes.get(key)?.through === Infinity}
+            onToggleFollow={toggleResult}
+          />
+        )
+      }),
+    [results, answer, changes, openResult, toggleResult]
+  )
   const nothing =
     !offline && !empty && answered && error === '' && results.length === 0
   const gap = theme.rem(PAGE_GAP_REM)
@@ -456,34 +503,7 @@ export function SearchScreen({
             style={styles.hint}
             gap={gap}
           />
-          <KeptRows gap={gap}>
-            {results.map(result => {
-              const label = openLabel(result, results)
-              if (result.kind === 'person')
-                return (
-                  <SearchResultRow
-                    key={`person:${result.userId}`}
-                    result={result}
-                    accessibilityLabel={label}
-                    kindPill={KIND_PILLS}
-                    onPress={openResult}
-                  />
-                )
-              const key = groupKey(result)
-              return (
-                <SearchResultRow
-                  key={key}
-                  result={result}
-                  accessibilityLabel={label}
-                  kindPill={KIND_PILLS}
-                  onPress={openResult}
-                  follow={followOf(result)}
-                  followBusy={changes.get(key)?.through === Infinity}
-                  onToggleFollow={toggleResult}
-                />
-              )
-            })}
-          </KeptRows>
+          <KeptRows gap={gap}>{rows}</KeptRows>
           {/* The last row clears the floating dock, and the keyboard. */}
           {!top && (
             <DockClearance heard={clearance} under={bottom - pageBottom} />
