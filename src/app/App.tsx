@@ -3040,6 +3040,9 @@ function Shell(props: AppProps): React.ReactElement {
           client={client}
           signedIn={session != null}
           onOpenGroup={openGroup}
+          onOpenSeason={seasonId => {
+            push({ name: 'season', seasonId })
+          }}
           onOpenPerson={openPlayer}
           searchSocketFactory={props.searchSocketFactory}
         />
@@ -3070,6 +3073,9 @@ function Shell(props: AppProps): React.ReactElement {
         client={client}
         signedIn={session != null}
         onOpenGroup={openGroup}
+        onOpenSeason={seasonId => {
+          push({ name: 'season', seasonId })
+        }}
         onOpenPerson={openPlayer}
         // Signed out, no row can be followed, so none is offered.
         follow={top.follow === true && session != null}
