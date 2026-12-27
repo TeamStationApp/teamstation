@@ -1,9 +1,10 @@
 import React from 'react'
-import { ScrollView, Text, View } from 'react-native'
+import { Platform, ScrollView, Text, View } from 'react-native'
 
 import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
+import { FadingText } from './FadingText'
 import { Modal } from './Modal'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -21,6 +22,15 @@ export interface PickerSceneProps {
   onClose: () => void
   /** Once it has finished coming up. */
   onShow?: () => void
+  /** Once it has gone, where the platform says so (`useKeptModal`). */
+  onDismiss?: () => void
+  /** The title changes with the picker's step, and fades to the next. */
+  fadesTitle?: boolean
+  /**
+   * The children scroll by themselves and run to the screen's foot, under
+   * what floats there (`SearchFieldDock`): they clear the home indicator.
+   */
+  fills?: boolean
   children: React.ReactNode
 }
 
@@ -31,6 +41,7 @@ export interface PickerSceneProps {
  */
 export function PickerScene(props: PickerSceneProps): React.ReactElement {
   const { visible = true, title, cancelLabel, testID, onClose, onShow } = props
+  const { fadesTitle = false, fills = false, onDismiss } = props
   const theme = useTheme()
   const styles = getStyles(theme)
   const insets = useInsets()
@@ -42,18 +53,35 @@ export function PickerScene(props: PickerSceneProps): React.ReactElement {
       presentationStyle="fullScreen"
       onRequestClose={onClose}
       onShow={onShow}
+      onDismiss={onDismiss}
     >
       <View
         style={[
           styles.scene,
-          { paddingTop: insets.top, paddingBottom: insets.bottom }
+          {
+            paddingTop: insets.top,
+            // A browser has no such foot to run under.
+            paddingBottom: fills && Platform.OS !== 'web' ? 0 : insets.bottom
+          }
         ]}
         testID={testID}
       >
         <View style={styles.header}>
-          <Text style={styles.title} accessibilityRole="header">
-            {title}
-          </Text>
+          {fadesTitle ? (
+            <View style={styles.titleBox}>
+              <FadingText
+                resizes
+                style={styles.titleText}
+                accessibilityRole="header"
+              >
+                {title}
+              </FadingText>
+            </View>
+          ) : (
+            <Text style={styles.title} accessibilityRole="header">
+              {title}
+            </Text>
+          )}
           <Button
             label="Cancel"
             accessibilityLabel={cancelLabel}
@@ -63,13 +91,17 @@ export function PickerScene(props: PickerSceneProps): React.ReactElement {
             onPress={onClose}
           />
         </View>
-        <ScrollView
-          style={styles.body}
-          contentContainerStyle={styles.content}
-          keyboardShouldPersistTaps="handled"
-        >
-          {props.children}
-        </ScrollView>
+        {fills ? (
+          props.children
+        ) : (
+          <ScrollView
+            style={styles.body}
+            contentContainerStyle={styles.content}
+            keyboardShouldPersistTaps="handled"
+          >
+            {props.children}
+          </ScrollView>
+        )}
       </View>
     </Modal>
   )
@@ -88,6 +120,12 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   title: {
     flex: 1,
+    fontSize: theme.rem(1.25),
+    color: theme.primaryTextColor,
+    fontFamily: theme.semiBoldTextFont
+  },
+  titleBox: { flex: 1 },
+  titleText: {
     fontSize: theme.rem(1.25),
     color: theme.primaryTextColor,
     fontFamily: theme.semiBoldTextFont

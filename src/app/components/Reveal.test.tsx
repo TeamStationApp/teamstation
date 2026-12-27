@@ -49,7 +49,14 @@ import {
   withGentleTiming,
   withPacedTiming
 } from './presenceMotion'
-import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
+import {
+  type LeavingEntry,
+  Reveal,
+  Settling,
+  SettlingView,
+  useLeaving,
+  useSettling
+} from './Reveal'
 import { Swapped } from './Swapped'
 import { SharedMotionPreference } from './useMotionPreference'
 
@@ -3299,16 +3306,18 @@ describe('useLeaving', () => {
   function List({
     items,
     atOnce,
+    most,
     seen
   }: {
     items: string[]
     atOnce?: boolean
+    most?: number
     seen: (
       entries: Array<LeavingEntry<string>>,
       gone: (key: string) => void
     ) => void
   }): React.ReactElement {
-    const { entries, gone } = useLeaving(items, item => item, atOnce)
+    const { entries, gone } = useLeaving(items, item => item, atOnce, most)
     seen(entries, gone)
     return <Text>{entries.map(entry => entry.key).join(' ')}</Text>
   }
@@ -3374,6 +3383,192 @@ describe('useLeaving', () => {
       ['d', true, false],
       ['c', true, false]
     ])
+  })
+})
+
+describe('which of the items of a list are seen to join and leave it', () => {
+  let last: Array<LeavingEntry<string>> = []
+  function List({ items }: { items: string[] }): React.ReactElement {
+    last = useLeaving(items, item => item, false, 2).entries
+    return <Text>{items.length}</Text>
+  }
+  const joined = (): string =>
+    last.flatMap(entry => (entry.joined ? [entry.key] : [])).join(' ')
+  const unseen = (): string =>
+    last.flatMap(entry => (entry.unseen ? [entry.key] : [])).join(' ')
+
+  it('has the first items come as part of their list, whatever draws it again', async () => {
+    await render(<List items={[]} />)
+    await render(<List items={['a', 'b', 'c']} />)
+    expect(last.map(entry => entry.fresh)).deep.equals([true, true, true])
+    expect(joined()).equals('')
+    // The same items, given anew: none has joined since.
+    await render(<List items={['a', 'b', 'c']} />)
+    expect(joined()).equals('')
+  })
+
+  it('marks one that joins as long as it stays, and none past those on screen', async () => {
+    await render(<List items={['a', 'b']} />)
+    await render(<List items={['x', 'a', 'y', 'b', 'z']} />)
+    expect(joined()).equals('x')
+    await render(<List items={['a', 'x', 'y', 'b', 'z']} />)
+    expect(joined()).equals('x')
+  })
+
+  it('has those past the screen leave at once, and lets a list that left altogether come as one', async () => {
+    await render(<List items={['a', 'b', 'c', 'd']} />)
+    await render(<List items={['c']} />)
+    expect(last.map(entry => [entry.key, entry.shown])).deep.equals([
+      ['a', false],
+      ['b', false],
+      ['c', true],
+      ['d', false]
+    ])
+    expect(unseen()).equals('d')
+    await render(<List items={[]} />)
+    // The first on show as it left, though two above it were still going.
+    expect(unseen()).equals('d')
+    await render(<List items={['e', 'd']} />)
+    expect(unseen()).equals('')
+    expect(joined()).equals('')
+  })
+})
+
+describe('useSettling', () => {
+  let renders = 0
+  function Rows({ arrangement }: { arrangement: string }): React.ReactElement {
+    const settling = useSettling(arrangement)
+    renders++
+    return (
+      <View testID="rows" style={settling}>
+        <Text>{arrangement}</Text>
+      </View>
+    )
+  }
+  const taps = (): boolean =>
+    getComputedStyle(outer('rows')!).pointerEvents !== 'none'
+
+  for (const reduced of [false, true])
+    it(`takes no tap from the render that changes what is on show until it stands, with Reduce Motion ${reduced ? 'on' : 'off'}`, async () => {
+      await prefer(reduced)
+      await render(<Rows arrangement="a" />)
+      // What was first drawn stands.
+      expect(taps()).equals(true)
+      await render(<Rows arrangement="a" />)
+      expect(taps()).equals(true)
+      await render(<Rows arrangement="a b" />)
+      expect(taps()).equals(false)
+      await wait(150)
+      expect(taps()).equals(false)
+      await wait(300)
+      expect(taps()).equals(true)
+      // Settled, it draws nothing more.
+      const drawn = renders
+      await wait(350)
+      expect(renders).equals(drawn)
+    })
+
+  it('takes no tap for as long as a row beside it still grows on a page slow to draw, and takes one once it stands', async () => {
+    await prefer(false)
+    const drawn = laidOutAsDrawn({ r: 60 })
+    holdTime()
+    try {
+      const page = (
+        arrangement: string,
+        shown: boolean
+      ): React.ReactElement => (
+        <View>
+          <Rows arrangement={arrangement} />
+          <Reveal testID="r" shown={shown}>
+            <Text>row</Text>
+          </Reveal>
+        </View>
+      )
+      await render(page('a', false))
+      await render(page('a b', true))
+      // Seven frames of 60 ms: past its time by the clock, not by its frames.
+      let still = 0
+      for (let frame = 0; frame < 7; frame++) {
+        await act(async () => {
+          frames!.frame(60)
+        })
+        if (heightOf() === 'auto') continue
+        still++
+        expect(taps(), `frame ${frame}`).equals(false)
+      }
+      expect(still).greaterThan(5)
+      await pass(320)
+      expect(heightOf()).equals('auto')
+      expect(taps()).equals(true)
+    } finally {
+      drawn()
+    }
+  })
+
+  it('takes a tap again though the row that came is taken away on its way', async () => {
+    await prefer(false)
+    const page = (arrangement: string, row: boolean): React.ReactElement => (
+      <View>
+        <Rows arrangement={arrangement} />
+        {row && (
+          <Reveal appear>
+            <Text>row</Text>
+          </Reveal>
+        )}
+      </View>
+    )
+    await render(page('a', false))
+    await render(page('a b', true))
+    await wait(60)
+    await render(page('a b', false))
+    expect(taps()).equals(false)
+    await wait(400)
+    expect(taps()).equals(true)
+  })
+
+  it('starts its time again for a change on the way, back to what stood before too', async () => {
+    await render(<Rows arrangement="a" />)
+    await render(<Rows arrangement="a b" />)
+    await wait(180)
+    await render(<Rows arrangement="a" />)
+    expect(taps()).equals(false)
+    // Past the end of the first change's time.
+    await wait(130)
+    expect(taps()).equals(false)
+    await wait(320)
+    expect(taps()).equals(true)
+  })
+})
+
+describe('Settling', () => {
+  it('keeps taps off its views alone, and draws nothing they hold again as it ends', async () => {
+    let drawn = 0
+    function Row(): React.ReactElement {
+      drawn++
+      return <Text>row</Text>
+    }
+    const show = async (arrangement: string): Promise<void> => {
+      await render(
+        <Settling arrangement={arrangement}>
+          <View testID="beside" />
+          <SettlingView style={{ gap: 4 }}>
+            <Row />
+          </SettlingView>
+        </Settling>
+      )
+    }
+    const taps = (): string =>
+      getComputedStyle(host.querySelector('[data-testid="beside"] + *')!)
+        .pointerEvents
+    await show('a')
+    expect(taps()).not.equals('none')
+    await show('b')
+    expect(taps()).equals('none')
+    expect(getComputedStyle(outer('beside')!).pointerEvents).not.equals('none')
+    const before = drawn
+    await wait(450)
+    expect(taps()).not.equals('none')
+    expect(drawn).equals(before)
   })
 })
 

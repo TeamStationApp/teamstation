@@ -76,6 +76,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   const pinAt = useRef(0)
   /** The pills that was read of. */
   const read = useRef<Node>(null)
+  /** The card's height as `pinAt` was read. */
+  const cardHeight = useRef(0)
   const card = useRef<Node>(null)
   const pills = useRef<Node>(null)
   const content = useRef<Node>(null)
@@ -186,18 +188,21 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
 
   /**
    * Every distance the anchor needs, read with sticky lifted. `light` is for
-   * a resize of the content or the pills alone (a line below the pills or a
-   * row of them growing, frame by frame as it eases): the pills' top cannot
-   * have moved, so where they pin is kept and nothing is lifted, and the reads
-   * cost no layout of their own. Pills not read before are read in full.
+   * a resize of the content, the pills or the card alone (a line or a row of
+   * one of them growing, frame by frame as it eases): the pills' top has moved
+   * by as much as the card has grown and no more, so nothing is lifted, and
+   * the reads cost no layout of their own. Pills not read before are read in
+   * full.
    */
   const measure = useCallback(
     (light = false) => {
       const page = scroller()
+      const grown = cardHeight.current
+      cardHeight.current = card.current?.getBoundingClientRect().height ?? 0
       if (light && pills.current != null && pills.current === read.current) {
         const pageTop = page?.getBoundingClientRect().top ?? 0
         return {
-          pinAt: pinAt.current,
+          pinAt: pinAt.current + cardHeight.current - grown,
           rowOffset: 0,
           contentBottom:
             (content.current?.getBoundingClientRect().bottom ?? 0) -
@@ -416,14 +421,16 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     if (typeof ResizeObserver === 'undefined') return
     observer.current ??= new ResizeObserver(
       (entries: readonly ResizeObserverEntry[] | undefined) => {
-        // Only the content or the pills resized (not the card above them, the
-        // page or the window): the light read, with nothing lifted.
+        // Only the content, the pills or the card resized (not the page or the
+        // window): the light read, with nothing lifted.
         const resized = entries ?? []
         remeasureRef.current(
           resized.length > 0 &&
             resized.every(
               ({ target }) =>
-                target === content.current || target === pills.current
+                target === content.current ||
+                target === pills.current ||
+                target === card.current
             )
         )
       }
