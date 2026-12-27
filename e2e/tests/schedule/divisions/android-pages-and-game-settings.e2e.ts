@@ -419,6 +419,9 @@ export default defineHarness({
       await open(`/groups/division/${s.ids.division}`)
       await m.assertVisible({ text: 'In-Season', timeout: 15000 })
       await m.assertVisible({ text: 'Standings', timeout: 15000 })
+      // The page can reopen on another section, such as Stats, whose own
+      // Include Exhibitions shows no .625: choose Standings first.
+      await nativeTap(m, 'Standings', DIVISION_SECTIONS)
       await nativeTap(m, 'Include Exhibitions')
       // Its team's row can stand below the fold.
       await m.scrollUntilVisible({ element: { text: '.625' }, timeout: 15000 })
