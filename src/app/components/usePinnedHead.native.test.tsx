@@ -957,24 +957,46 @@ describe('native pinned schedule anchoring', () => {
     }
   })
 
-  it('ignores an ease told before the first anchor', async () => {
+  it('anchors at once under an ease told before it, and follows what is left of the ease', async () => {
     const page = await landAtTop({
       followEnd: false,
+      height: 100,
       first: head => {
-        head.content.ease!(-500, 5000)
+        head.cardBand.ease!(30, 1500)
       }
     })
+    const at = (y: number, height: number): never =>
+      ({
+        nativeEvent: { layout: { x: 0, y, width: 390, height } }
+      }) as unknown as never
     try {
-      expect(page.room()).equals(0)
-      // Not held off by the ease: sized as the content lays out.
-      await page.resize(100)
+      // Landed and given its room with the ease still running.
       expect(page.room()).equals(338)
+      const renders = page.renders()
+      const sent = page.sent.length
+      for (const pin of [210, 220, 230]) {
+        // The pills' layout comes before the content's, as on a phone.
+        await act(async () => {
+          page.head().pillBand.handleLayout!(at(pin, 60))
+        })
+        await act(async () => {
+          page.head().content.handleLayout!(at(pin + 60, 100))
+        })
+      }
+      expect(page.renders()).equals(renders)
+      expect(page.sent.length).equals(sent)
+      await page.wait(800)
+      expect(page.room()).equals(338)
+      expect(page.renders()).equals(renders)
+      // The ease over, a page is sized as it lays out.
+      await page.resize(70)
+      expect(page.room()).equals(368 + 30)
     } finally {
       await page.cleanup()
     }
   })
 
-  it('ignores an ease told while a tab waits to be anchored', async () => {
+  it('keeps the room of a tab waiting to be anchored as an ease is told', async () => {
     const page = await landAtTop({ followEnd: false })
     try {
       await act(async () => {

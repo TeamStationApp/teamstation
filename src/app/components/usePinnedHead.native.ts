@@ -826,14 +826,16 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
    * A shrink gets the room the page will lack now, so the page is not pulled
    * up under the viewer as the content goes; once the last ease ends, the room
    * is sized once for where everything came to rest.
+   * Told while a tab waits to be anchored, it is only remembered: the anchor
+   * is not held back, and what is left of the ease after it goes as any other.
    */
   const easeContent = useCallback(
     (change: number, ms: number): void => {
       const anchor = lastAnchor.current
-      if (pending.current != null || anchor == null) return
       easingUntil.current = Math.max(easingUntil.current, Date.now() + ms)
-      const following = followingEnd()
-      if (change < 0 && !following) {
+      const waiting = pending.current != null || anchor == null
+      const following = !waiting && followingEnd()
+      if (!waiting && change < 0 && !following) {
         // With every other box told to shrink in the same ease.
         shrinking.current += change
         const bottom = anchor.contentBottom + shrinking.current
@@ -894,7 +896,10 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     runOnUI((to: number, follow: boolean) => {
       'worklet'
       contentEnd.value = to
-      if (follow && !dragging.value) scrollTo(scrollRef, 0, to, false)
+      if (!follow) return
+      // A release's own jump, sent again while it settles, goes there too.
+      if (jumpTo.value >= 0) jumpTo.value = to
+      if (!dragging.value) scrollTo(scrollRef, 0, to, false)
     })(end, followingEnd())
     if (rowFrom.current == null) return
     // A row the page's end keeps lower than the pills moves with that end.
