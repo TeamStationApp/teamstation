@@ -15,10 +15,11 @@ import {
 } from '../../common/seasons'
 import { seasonPeriodLabel } from '../../common/seasonTimeFrames'
 import { onAndroid } from '../../test/androidFrames'
-import { copyOf } from '../../test/fadingCopy'
+import { copyOf, opacityThrough } from '../../test/fadingCopy'
 import { propsAbove, propsOf } from '../../test/fiberProps'
 import { preferMotion } from '../../test/gameFormDom'
 import { heroRow } from '../../test/heroRow'
+import { layOutInside } from '../../test/miniLayout'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { SceneShownProvider } from '../components/sceneShown'
 import { EXIT_MS } from '../components/stateMotion'
@@ -421,6 +422,31 @@ describe('the Season screen', () => {
     expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
   })
 
+  it('eases Players and the Auto-Scheduler in and out as a re-read changes who may manage', async () => {
+    const restore = preferMotion(false)
+    const laid = layOutInside(() => document.body)
+    const f = fake(spring([division('sea_c', 'C')]))
+    await mount(f)
+    await settle(300)
+    const rows = [PLAYERS, AUTO_SCHEDULER].map(label => button(label)!)
+    f.shown = { ...f.shown, canManage: false }
+    await showAgain(f)
+    for (const row of rows) {
+      expect(row.isConnected).equals(true)
+      const [reveal] = revealsAbove(row)
+      expect([reveal.shown, reveal.still]).deep.equals([false, undefined])
+      expect(row.closest('[inert]')).not.equals(null)
+    }
+    await settle(400)
+    for (const row of rows) expect(row.isConnected).equals(false)
+    f.shown = { ...f.shown, canManage: true }
+    await showAgain(f)
+    for (const label of [PLAYERS, AUTO_SCHEDULER])
+      expect(revealsAbove(button(label)!)[0].shown).equals(true)
+    laid.restore()
+    restore()
+  })
+
   it('ends with Player Assessments and Draft, each for whoever may open one', async () => {
     const opens = (assessments: boolean, drafts: boolean): SeasonDetail => ({
       ...spring([division('sea_c', 'C')]),
@@ -513,10 +539,41 @@ describe('the Season screen', () => {
       answer()
     })
     expect(copyOf(loading).leaving).equals(true)
-    expect(copyOf(leaf('Spring 2027')).opacity).lessThan(0.5)
+    // The page fades in whole, with the name's own copies in it.
+    expect(opacityThrough(leaf('Spring 2027'))).lessThan(1)
     await settle(300)
-    expect(copyOf(leaf('Spring 2027')).opacity).equals(1)
+    expect(opacityThrough(leaf('Spring 2027'))).equals(1)
     expect(text()).not.includes('Loading…')
+  })
+
+  it('fades a new name and new dates in where the old ones were, by a re-read', async () => {
+    const f = fake(spring([division('sea_c', 'C')]))
+    const moves = await mount(f)
+    const leaf = (words: string): Element =>
+      [...document.querySelectorAll('[dir="auto"]')].find(
+        node => node.textContent === words
+      )!
+    const was = [
+      'Spring 2027',
+      seasonPeriodLabel('2027-03-01', '2027-05-31')
+    ].map(leaf)
+    await act(async () => {
+      root!.render(screen(f, moves, false))
+    })
+    f.shown = { ...f.shown, name: 'Early Spring 2027', startsOn: '2027-02-01' }
+    await act(async () => {
+      root!.render(screen(f, moves))
+    })
+    const now = [
+      'Early Spring 2027',
+      seasonPeriodLabel('2027-02-01', '2027-05-31')
+    ].map(leaf)
+    for (const old of was) expect(copyOf(old).leaving).equals(true)
+    for (const drawn of now) expect(copyOf(drawn).opacity).lessThan(1)
+    expect(revealsAbove(now[0])[0].resizes).equals(true)
+    await settle(300)
+    for (const old of was) expect(old.isConnected).equals(false)
+    for (const drawn of now) expect(copyOf(drawn).opacity).equals(1)
   })
 
   it('says why it could not load, and retries', async () => {
