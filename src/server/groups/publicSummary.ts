@@ -504,8 +504,8 @@ async function playingTimeRulesOf(
 }
 
 /**
- * A division alone, for a page that already has the rest: its group, its
- * league, and whether the viewer reads its people, each as `groupDetail` has
+ * A division alone, for a page that already has the rest: its group, its slug,
+ * its league, and whether the viewer reads its people, each as `groupDetail` has
  * it. Its teams and games are not read, so its queries do not grow with them.
  */
 export async function divisionBrief(
@@ -518,6 +518,7 @@ export async function divisionBrief(
   const group = await publicGroup(db, ref, space)
   return {
     group,
+    slug: await slugFor(db, ref),
     parents:
       group.leagueId == null
         ? []
@@ -784,10 +785,7 @@ export async function groupDetail(
           }
   return {
     group,
-    slug:
-      ref.kind === 'team'
-        ? await slugFor(db, { kind: 'team', id: ref.id })
-        : undefined,
+    slug: await slugFor(db, ref),
     canViewPrivate,
     nonMemberView,
     parents: await load(parentRefs),
