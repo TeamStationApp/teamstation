@@ -289,16 +289,13 @@ describe('a post in a long game', function () {
       .execute()
   }
 
-  const posted = (
-    system: 'teamstation' | 'manual',
-    fields: Partial<PostEventsBody>
-  ): PostEventsBody => ({
+  /** A TeamStation post, live unless `fields` say otherwise. */
+  const live = (fields: Partial<PostEventsBody>): PostEventsBody => ({
     scoringMutation: undefined,
     scoringBase: undefined,
     scoringHistory: undefined,
-    replaceFinal: undefined,
     mode: 'live',
-    source: { system },
+    source: { system: 'teamstation' },
     plays: [],
     currentPlay: undefined,
     remove: undefined,
@@ -307,8 +304,6 @@ describe('a post in a long game', function () {
     generation: undefined,
     ...fields
   })
-  const live = (fields: Partial<PostEventsBody>): PostEventsBody =>
-    posted('teamstation', fields)
 
   const readDigest = async (gameId: string): Promise<string | null> =>
     (
@@ -645,7 +640,7 @@ describe('a post in a long game', function () {
         await postGamePlays(
           db,
           gameId,
-          posted('manual', { mode: 'replace', plays: game.plays }),
+          live({ mode: 'replace', plays: game.plays }),
           undefined,
           undefined,
           { answer: 'edits', cache }
@@ -816,8 +811,7 @@ describe('a post in a long game', function () {
       }) as unknown as PostEventsBody['plays'][number]
     const post = async (
       fields: Partial<PostEventsBody>
-    ): Promise<PostedPlays> =>
-      await postGamePlays(db, gameId, posted('manual', fields))
+    ): Promise<PostedPlays> => await postGamePlays(db, gameId, live(fields))
     await post({ plays: [0, 1, 2, 4, 5].map(i => document(i)) })
 
     // A play rewritten, one removed, one written between two others.
