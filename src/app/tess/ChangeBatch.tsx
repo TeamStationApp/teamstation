@@ -69,6 +69,9 @@ const MONOSPACE = Platform.OS === 'ios' ? 'ui-monospace' : 'monospace'
  * never holds the words, and neither does that of a change whose body was
  * not kept.
  *
+ * One that is the first scoring write on a game whose team is TBD says, as
+ * the server tells it (`openSides`), what that settles for good.
+ *
  * What comes or goes on a card already drawn moves what is around it: the
  * Status column widens and narrows and the others give way (`LiveTable`), and
  * the rest grows in and shrinks away.
@@ -122,6 +125,7 @@ export function ChangeBatch({
     .map(change => words(change).state)
   const unlinked = chats.includes('unlinked')
   const unshown = !unlinked && chats.includes('missing')
+  const openSides = Math.max(0, ...pending.map(change => change.openSides ?? 0))
   const gap = theme.rem(theme.spaceSmRem)
   const tables = changeTables(changes)
   return (
@@ -152,6 +156,17 @@ export function ChangeBatch({
       </Reveal>
       <Reveal testID="Tess chat unshown" shown={unshown} gapBefore={gap}>
         <Text style={styles.note}>{lstrings.tess_change_unshown}</Text>
+      </Reveal>
+      <Reveal
+        testID="Tess change open side"
+        shown={openSides > 0}
+        gapBefore={gap}
+      >
+        <Text style={styles.note}>
+          {openSides > 1
+            ? lstrings.tess_change_open_sides
+            : lstrings.tess_change_open_side}
+        </Text>
       </Reveal>
       <Reveal testID="Tess change unknown" shown={unknown} gapBefore={gap}>
         <Text style={styles.note}>{lstrings.tess_change_unknown}</Text>

@@ -4,6 +4,9 @@ import React, { act } from 'react'
 
 import { asSessionUser, asVideoSummary, TeamStationClient } from '../common/api'
 import { HttpError } from '../common/errors'
+import { asEventInfo } from '../common/eventInfo'
+import { asGameScheduling } from '../common/gameApprovals'
+import { asGroupDetail } from '../common/publicGroups'
 import { userIdOfGumbo } from '../common/userId'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
 import { fakeSockets } from '../test/fakeScoreboardSocket'
@@ -206,5 +209,111 @@ describe('actual app game return navigation', () => {
     expect(currentRoute().name).equals('scoreOptions')
     await press('Back')
     expect(currentRoute()).includes({ name: 'game', gameId: 'g1' })
+  })
+
+  describe('of a game whose opponent is TBD', () => {
+    const openGame = {
+      ...gameFixture,
+      awayTeamId: null,
+      awayTeamName: 'TBD',
+      startAt: '2027-04-10T18:00:00Z'
+    }
+    let saved: number
+    beforeEach(() => {
+      signedIn = true
+      saved = 0
+      const api = TeamStationClient.prototype
+      // Answered as the network does, a moment after it is asked.
+      api.game = async () => {
+        await new Promise(resolve => setTimeout(resolve, 5))
+        return { ...openGame, coachSides: ['home'] }
+      }
+      api.saveLineups = async () => {
+        saved++
+        throw new Error('Nothing should be saved')
+      }
+      api.eventInfo = async () =>
+        asEventInfo({
+          ...openGame,
+          teamId: 'home',
+          teamName: 'Hawks',
+          timezone: 'UTC',
+          address: null,
+          latitude: null,
+          longitude: null,
+          canManage: true,
+          attendees: [],
+          replyUserIds: []
+        })
+      api.gameScheduling = async () =>
+        asGameScheduling({
+          game: {
+            homeTeamId: 'home',
+            awayTeamId: null,
+            divisionId: null,
+            startAt: openGame.startAt,
+            venue: null,
+            timezone: 'UTC',
+            exhibition: false,
+            status: 'scheduled'
+          },
+          version: 'a'.repeat(64),
+          canPropose: true,
+          withdrawTeamIds: ['home'],
+          administeredTeamIds: ['home']
+        })
+      api.group = async ref =>
+        asGroupDetail({
+          nonMemberView: false,
+          group: { ...ref, name: 'Hawks', locality: null, imageUrl: null },
+          parents: [],
+          children: [],
+          competingTeams: [],
+          participatingDivisions: [],
+          staff: [],
+          games: [],
+          canManage: true
+        })
+    })
+
+    it('leaves scoring for Game Settings by Choose team, and goes Back to the game, not to scoring', async () => {
+      showRoute({ name: 'game', gameId: 'g1' }, true)
+      await mount(<App />)
+      await press('Score')
+      await press('Full game scoring')
+      await settle()
+      expect(currentRoute()).includes({ name: 'scoreGame', gameId: 'g1' })
+      expect(text()).includes('The opponent is TBD')
+      await press('Choose team')
+      await settle(1200)
+      expect(currentRoute()).includes({ name: 'gameSettings', gameId: 'g1' })
+      expect(text()).not.includes('The opponent is TBD')
+      await press('Back')
+      await settle()
+      expect(currentRoute()).includes({ name: 'game', gameId: 'g1' })
+      expect(saved).equals(0)
+    })
+
+    it('opens Game Settings over a coach’s lineup by Choose team, and asks again when he comes Back', async () => {
+      showRoute({ name: 'coachGame', gameId: 'g1', teamId: 'home' }, true)
+      await mount(<App />)
+      await settle()
+      expect(text()).includes('The opponent is TBD')
+      await press('Choose team')
+      await settle(1200)
+      expect(currentRoute()).includes({ name: 'gameSettings', gameId: 'g1' })
+      // His lineup's screen stands beneath, with a Back of its own.
+      await act(async () => {
+        window.history.back()
+      })
+      await settle(1200)
+      expect(currentRoute()).includes({
+        name: 'coachGame',
+        gameId: 'g1',
+        teamId: 'home'
+      })
+      expect(text()).includes('The opponent is TBD')
+      expect(saved).equals(0)
+    })
   })
 })
