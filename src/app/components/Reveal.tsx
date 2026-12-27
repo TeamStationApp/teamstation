@@ -39,8 +39,8 @@ const AUTO = -1
 
 /**
  * On the phones, the room a box that stands at its children's height leaves
- * around them, for a card's elevation or a pill's shadow, which it would
- * otherwise cut.
+ * around them unless told otherwise (`room`), for a card's elevation or a
+ * pill's shadow, which it would otherwise cut.
  */
 const ROOM = 8
 
@@ -203,6 +203,11 @@ export interface RevealProps {
    */
   resizes?: boolean
   /**
+   * With `resizes`, the room it leaves around its children on the phones, for
+   * a shadow that reaches further than most.
+   */
+  room?: number
+  /**
    * On the phones, comes and goes easing in and out, on a clock slow frames
    * cannot skip (`steadyTiming`): for a tall block and what it takes the place
    * of. Easing out alone, a week's grid is past the foot of the screen in its
@@ -287,6 +292,7 @@ function MovingReveal({
   appear = false,
   still = false,
   resizes = false,
+  room: roomAsked = ROOM,
   gentle = false,
   waits = false,
   leavesAtOnce = false,
@@ -314,7 +320,7 @@ function MovingReveal({
   // comes only after.
   const autoAtRest = Platform.OS === 'web' || !resizes
   const steady = gentle && Platform.OS !== 'web'
-  const room = autoAtRest ? 0 : ROOM
+  const room = autoAtRest ? 0 : roomAsked
   // As short as it gets: its margins take its room off the page, above and
   // below, so at this height it adds nothing, and at none it would pull what
   // is below it up.

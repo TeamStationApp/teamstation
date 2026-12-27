@@ -13,3 +13,12 @@ export function heroRow(): { kind: string | null; slot: HTMLElement } {
     slot
   }
 }
+
+/** The hero card's own contents: its top row, the name below it, and its lines. */
+export function heroCard(): HTMLElement {
+  const stack = document.querySelector('[data-testid="hero-stack"]')!
+  // Out of the controls, the row and the top, to what is around them all.
+  let at = stack.parentElement!
+  for (let up = 0; up < 3; up++) at = at.parentElement!
+  return at
+}

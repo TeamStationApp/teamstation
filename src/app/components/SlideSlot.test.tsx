@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/unbound-method -- Retain accessibility functions for restoration. */
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, useLayoutEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo, Text } from 'react-native'
 import { type SharedValue, useSharedValue } from 'react-native-reanimated'
@@ -11,6 +11,7 @@ import {
   installFrameClock,
   realFramesDone
 } from '../../test/frameClock'
+import { motionSwitch } from '../../test/gameFormDom'
 import { SlideSlot } from './SlideSlot'
 
 const query = AccessibilityInfo.isReduceMotionEnabled
@@ -138,6 +139,56 @@ describe('SlideSlot', function () {
     expect(child()).equals(false)
   })
 
+  it('clips its child in the very render that closes it under Reduce Motion', async function () {
+    await prefer(true)
+    await render(slot(true))
+    await wait(20)
+    expect(outer().style.overflowX).equals('visible')
+    const drawn: string[] = []
+    function Seen(): null {
+      useLayoutEffect(() => {
+        drawn.push(`${outer().style.width} ${outer().style.overflowX}`)
+      })
+      return null
+    }
+    await render(
+      <SlideSlot shown={false} width={48} gapBefore={14}>
+        <Text>box</Text>
+        <Seen />
+      </SlideSlot>
+    )
+    expect(drawn[0]).equals('0px hidden')
+  })
+
+  it('keeps its size as Reduce Motion is turned off, open or closed, and slides from it', async function () {
+    await prefer(true)
+    const turn = motionSwitch()
+    await render(slot(false))
+    await wait(0)
+    for (const [shown, wide, before] of [
+      [true, 48, 0],
+      [false, 0, -14]
+    ] as const) {
+      await turn(true)
+      await render(slot(shown))
+      await wait(300)
+      await turn(false)
+      await wait(20)
+      expect(width()).equals(wide)
+      expect(margin()).equals(before)
+      await render(slot(shown))
+      expect(width()).equals(wide)
+    }
+    await render(slot(true))
+    await wait(60)
+    expect(width()).greaterThan(0)
+    expect(width()).lessThan(48)
+    await wait(300)
+    expect(width()).equals(48)
+    expect(margin()).equals(0)
+    expect(outer().style.overflowX).equals('visible')
+  })
+
   it('with no width is as wide as its child, then slides closed from the width given', async function () {
     await prefer(false)
     await render(
@@ -248,6 +299,75 @@ describe('SlideSlot', function () {
       expect(child()).equals(false)
     })
 
+    it('holds the height it is given, open or closed, until it is given none', async function () {
+      await prefer(false)
+      const slot = (
+        shown: boolean,
+        heldHeight?: number
+      ): React.ReactElement => (
+        <SlideSlot shown={shown} width={48} height={40} heldHeight={heldHeight}>
+          <Text>box</Text>
+        </SlideSlot>
+      )
+      await render(slot(true, 40))
+      await act(realFramesDone)
+      clock = installFrameClock(performance.now())
+      await render(slot(false, 40))
+      await step(80)
+      expect(width()).greaterThan(0).and.lessThan(48)
+      expect(height()).equals(40)
+      await step(112)
+      expect(width()).equals(0)
+      expect(height()).equals(40)
+      // A taller one is eased to, and back from as the slot opens.
+      await render(slot(false, 52))
+      await step(80)
+      expect(height()).greaterThan(40).and.lessThan(52)
+      await step(160)
+      expect(height()).equals(52)
+      await render(slot(true, 40))
+      await step(80)
+      expect(height()).greaterThan(40).and.lessThan(52)
+      await step(160)
+      expect(height()).equals(40)
+      await render(slot(false, 40))
+      await step(192)
+      await render(slot(false))
+      await step(80)
+      expect(width()).equals(0)
+      expect(height()).greaterThan(0).and.lessThan(40)
+      await step(112)
+      expect(height()).equals(0)
+      // At least the child's own, at once.
+      await render(slot(true, 40))
+      await step(48)
+      expect(width()).greaterThan(0).and.lessThan(48)
+      expect(height()).equals(40)
+    })
+
+    it('closes to the height its row has anyway, no lower', async function () {
+      await prefer(false)
+      const slot = (shown: boolean): React.ReactElement => (
+        <SlideSlot shown={shown} width={48} height={40} closedHeight={30}>
+          <Text>box</Text>
+        </SlideSlot>
+      )
+      await render(slot(true))
+      await act(realFramesDone)
+      clock = installFrameClock(performance.now())
+      await render(slot(false))
+      await step(64)
+      expect(width()).greaterThan(0).and.lessThan(48)
+      expect(height()).closeTo(30 + (10 * width()) / 48, 0.01)
+      await step(128)
+      expect([width(), height()]).deep.equals([0, 30])
+      await render(slot(true))
+      await step(64)
+      expect(height()).greaterThan(30).and.lessThan(40)
+      await step(160)
+      expect([width(), height()]).deep.equals([48, 40])
+    })
+
     it('clips its child only while it moves, not once open', async function () {
       await prefer(false)
       await render(<Host shown={false} />)
@@ -263,6 +383,28 @@ describe('SlideSlot', function () {
       await render(<Host shown={false} />)
       await step(32)
       expect(outer().style.overflowX).equals('hidden')
+    })
+
+    it('at its row’s end, fades out where it stood under Reduce Motion', async function () {
+      await prefer(true)
+      const atEnd = (shown: boolean): React.ReactElement => (
+        <SlideSlot shown={shown} width={48} height={40} atRowEnd>
+          <Text>box</Text>
+        </SlideSlot>
+      )
+      await render(atEnd(true))
+      await render(atEnd(false))
+      await wait(20)
+      expect(width()).equals(0)
+      expect(outer().style.overflowX).equals('visible')
+      const drawn = getComputedStyle(outer().firstElementChild!)
+      expect(drawn.width).equals('48px')
+      expect(drawn.marginLeft).equals('-48px')
+      const fading = parseFloat(outer().style.opacity)
+      expect(fading).greaterThan(0).and.lessThan(1)
+      expect(outer().getAttribute('aria-hidden')).equals('true')
+      await wait(300)
+      expect(child()).equals(false)
     })
 
     it('is whole at once under Reduce Motion, and only fades', async function () {

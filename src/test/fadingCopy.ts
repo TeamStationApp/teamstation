@@ -21,3 +21,11 @@ export function copyOf(node: Element): FadingCopyState {
   }
   throw new Error(`"${node.textContent ?? ''}" is in no fading copy`)
 }
+
+/** How opaque `node` is drawn, through every fading copy it is in. */
+export function opacityThrough(node: Element): number {
+  let opacity = 1
+  for (let at = node.parentElement; at != null; at = at.parentElement)
+    if (at.style.opacity !== '') opacity *= Number(at.style.opacity)
+  return opacity
+}
