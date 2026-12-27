@@ -21,6 +21,7 @@ import {
 } from '../components'
 import { CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
+import { HeroSlug } from '../components/HeroSlug'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { KindPill } from '../components/KindPill'
 import { MotionListCard } from '../components/MotionListCard'
@@ -402,6 +403,12 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
               <Text style={styles.meta}>
                 {seasonPeriodLabel(season.startsOn, season.endsOn)}
               </Text>
+              <HeroSlug
+                of="group"
+                name={season.name}
+                slug={season.slug}
+                gap={sectionGap}
+              />
             </CardThemeScope>
           </Card>
           <View style={styles.section}>

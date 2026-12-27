@@ -12,6 +12,7 @@ import { copyOf } from '../../test/fadingCopy'
 import { FakeSearchServer } from '../../test/fakeSearchSocket'
 import { propsOf } from '../../test/fiberProps'
 import { preferMotion } from '../../test/gameFormDom'
+import { motionSettled } from '../../test/motionTesting'
 import { Reveal } from '../components/Reveal'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { type CreatedGroup, CreateGroupScreen } from './CreateGroupScreen'
@@ -197,6 +198,7 @@ describe('Home Add and Create, following, and choosing a new team’s parents', 
         signedIn
         onOpenGroup={() => {}}
         onOpenPerson={() => {}}
+        onOpenSeason={() => {}}
         follow
         onFollowed={() => {
           landed++
@@ -212,6 +214,7 @@ describe('Home Add and Create, following, and choosing a new team’s parents', 
     expect(control('Follow Demo Mine')).equals(undefined)
     expect(control('Unfollow Demo Mine')).equals(undefined)
     await press('Follow Demo Spring')
+    await motionSettled()
     expect(control('Unfollow Demo Spring')).not.equals(undefined)
     await press('Unfollow Demo Spring')
     expect(calls).deep.equals([
