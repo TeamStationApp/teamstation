@@ -606,6 +606,12 @@ export const KEEPS_BASES_SINCE = 8
 export const KEPT_BASES_FEATURE = 'kept-bases-v1'
 export const DEFERRED_LINEUPS_FEATURE = 'deferred-lineups-v1'
 export const LIVE_SCORING_FEATURE = 'live-scoring-v1'
+/**
+ * Named by an app that handles a game whose side is open (TBD): its first
+ * scoring write on one gives the open side a placeholder team. A person's
+ * app that does not name it is refused that write (`fillOpenSides`).
+ */
+export const OPEN_SIDES_FEATURE = 'open-sides-v1'
 /** Every scoring record this build can replay, as its header names them. */
 export const SCORING_FEATURES = [
   DEFERRED_LINEUPS_FEATURE,
