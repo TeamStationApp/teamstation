@@ -1,9 +1,13 @@
 import React, { useState } from 'react'
 import { Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import { ageOn, EARLIEST_BIRTH_YEAR } from '../../common/age'
 import { Button } from '../components/Button'
 import { CancelAction } from '../components/CancelAction'
+import { InPlaceFade } from '../components/InPlaceFade'
+import { useMovedTransition } from '../components/presenceMotion'
+import { Reveal } from '../components/Reveal'
 import { Wheel } from '../components/Wheel'
 import { lstrings } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -90,10 +94,14 @@ export function AgeEntry(props: {
   busy: boolean
   onSave: (birth: { year: number; month: number }) => void
   onBack: () => void
+  /** Needed only on the web: a phone's views hear that they have moved. */
+  // eslint-disable-next-line react/no-unused-prop-types -- The web entry's.
+  onMoves?: () => void
   today?: Date
 }): React.ReactElement {
   const { apple, busy, onSave, onBack, today = new Date() } = props
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
   const [years] = useState(() => birthYears(apple, today))
   const [birth, setBirth] = useState(() => startingBirth(apple, today, years))
   const ranged = typeof apple !== 'string' && apple.kind === 'minor'
@@ -101,9 +109,15 @@ export function AgeEntry(props: {
   const valid = allowed(apple, birth.year, birth.month, today)
   const monthName = (month: number): string =>
     new Date(2000, month - 1, 1).toLocaleString(undefined, { month: 'long' })
+  const moved = useMovedTransition(String(valid))
+  const chosen = `${monthName(birth.month)} ${birth.year}`
   return (
     <View style={styles.entry}>
-      <View style={styles.wheels} testID="chat-age-wheels">
+      <Animated.View
+        layout={moved}
+        style={styles.wheels}
+        testID="chat-age-wheels"
+      >
         <Wheel
           label={lstrings.chat_age_year}
           testID="chat-age-year"
@@ -129,15 +143,19 @@ export function AgeEntry(props: {
             setBirth(({ year }) => ({ year, month }))
           }}
         />
-      </View>
-      <Text style={styles.chosen} testID="chat-age-chosen">
-        {`${monthName(birth.month)} ${birth.year}`}
-      </Text>
-      {!valid && (
+      </Animated.View>
+      <Animated.View layout={moved}>
+        <InPlaceFade id={chosen} hold>
+          <Text style={styles.chosen} testID="chat-age-chosen">
+            {chosen}
+          </Text>
+        </InPlaceFade>
+      </Animated.View>
+      <Reveal shown={!valid} gapBefore={theme.rem(theme.spaceMdRem)}>
         <Text style={styles.invalid} accessibilityRole="alert">
           {lstrings.chat_age_invalid}
         </Text>
-      )}
+      </Reveal>
       <Button
         label={lstrings.chat_age_save}
         block

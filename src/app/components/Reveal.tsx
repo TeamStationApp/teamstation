@@ -35,6 +35,7 @@ import {
   FADE_IN,
   FADE_OUT,
   fromFirstFrame,
+  settleFades,
   SIZE_EASE
 } from './presenceMotion'
 import { easeInOutCubic, steadyTiming } from './stateMotion'
@@ -109,6 +110,9 @@ function placeNow(
   if (Platform.OS !== 'web') return undefined
   const box = (view as unknown as HTMLElement | null)?.parentElement
   if (box?.offsetParent == null) return undefined
+  // To the fraction of a pixel, which `offsetWidth` rounds: words as wide as
+  // their box would wrap in a narrower one.
+  const width = Number.parseFloat(getComputedStyle(box).width)
   return {
     top: box.offsetTop,
     scrolled: scrolledBy(box),
@@ -116,8 +120,9 @@ function placeNow(
       position: 'absolute',
       top: box.offsetTop,
       left: box.offsetLeft,
-      // Never the whole pixels below its own width: a line would break in two.
-      width: Math.max(box.offsetWidth, box.getBoundingClientRect().width),
+      width: Number.isNaN(width)
+        ? Math.max(box.offsetWidth, box.getBoundingClientRect().width)
+        : width,
       marginTop: 0,
       marginBottom: 0,
       height: 0,
@@ -126,13 +131,45 @@ function placeNow(
   }
 }
 
-/** On the web, how far down the window the box around a view is drawn now. */
-function topNow(
+/** The longest a fade in is waited for to start. */
+const UNSTARTED_MS = 400
+
+/** Only the browser knows it, so React Native's types do not. */
+const UNSTARTED: ViewStyle & { visibility: string } = { visibility: 'hidden' }
+
+/** Where on the screen a box was painted, before the render that takes it. */
+interface Painted {
+  box: HTMLElement
+  top: number
+  left: number
+}
+
+/** On the web, where the box around a view stands on the screen now. */
+function paintedNow(
   view: React.ComponentRef<typeof View> | null
-): number | undefined {
-  if (Platform.OS !== 'web') return undefined
+): Painted | undefined {
   const box = (view as unknown as HTMLElement | null)?.parentElement
-  return box?.offsetParent == null ? undefined : box.getBoundingClientRect().top
+  if (box == null) return undefined
+  const { top, left } = box.getBoundingClientRect()
+  return { box, top, left }
+}
+
+/**
+ * Puts Reanimated's stand-in for a box that has just gone back where the box
+ * was painted: in a column or card that is centred, what holds them both has
+ * moved since, and would carry it along as it fades.
+ */
+function standWhere({ box, top, left }: Painted): void {
+  const { dummyClone: copy } = box as { dummyClone?: HTMLElement }
+  const parent = copy?.offsetParent
+  if (copy == null || parent == null) return
+  const at = parent.getBoundingClientRect()
+  // Both worked out before either is written: a read after a write would have
+  // the browser lay the page out again.
+  const down = top - at.top - parent.clientTop + parent.scrollTop
+  const along = left - at.left - parent.clientLeft + parent.scrollLeft
+  copy.style.top = `${down}px`
+  copy.style.left = `${along}px`
 }
 
 /** Where a box stood as it left, and how it is drawn out of the flow. */
@@ -163,22 +200,19 @@ function scrolledBy(node: HTMLElement): number {
  */
 function Placed({
   view,
-  place,
-  carried
+  place
 }: {
   view: React.RefObject<React.ComponentRef<typeof View> | null>
   place: Place
-  /** How far what holds the box moved as it left, for it to be drawn back. */
-  carried: number
 }): null {
   useLayoutEffect(() => {
     const box = (view.current as unknown as HTMLElement).parentElement!
     // Reading it lays the page out at its new height, without this box.
-    const top = place.top + scrolledBy(box) - place.scrolled + carried
+    const top = place.top + scrolledBy(box) - place.scrolled
     box.style.top = `${top}px`
     box.style.height = 'auto'
     box.style.overflow = 'visible'
-  }, [view, place, carried])
+  }, [view, place])
   return null
 }
 
@@ -241,20 +275,6 @@ function hideUntilFade(view: React.ComponentRef<typeof View> | null): void {
   requestAnimationFrame(() => {
     box.style.opacity = ''
   })
-}
-
-/**
- * On the web, puts an end to the fades and moves inside the box around a view:
- * Reanimated leaves each one's name on what it moved, and what it moves into
- * its copy of the box, as that goes, would start over.
- */
-function endInside(view: React.ComponentRef<typeof View> | null): void {
-  if (Platform.OS !== 'web') return
-  const box = (view as unknown as HTMLElement | null)?.parentElement
-  for (const node of box?.querySelectorAll<HTMLElement>(
-    '[style*="animation"]'
-  ) ?? [])
-    node.style.animationName = ''
 }
 
 /**
@@ -446,6 +466,13 @@ function MovingReveal({
   // drawn again after it went, or first drawn to appear.
   const coming =
     drawn && last.current?.drawn !== true && (last.current != null || appear)
+  // On the web Reanimated hides a view that fades in only in its first draw:
+  // drawn again before the fade starts, it would show whole for a frame. It
+  // stays hidden here till then; the fade's own start shows it.
+  const hiddenUntil = useRef(0)
+  if (Platform.OS === 'web' && !moving && coming)
+    hiddenUntil.current = performance.now() + UNSTARTED_MS
+  const unstarted = shown && !moving && performance.now() < hiddenUntil.current
   const inner = useRef<React.ComponentRef<typeof View>>(null)
   const outOfReach = useLeavingCopy(!shown)
   // Its children's height as last laid out; none before they have been.
@@ -454,12 +481,8 @@ function MovingReveal({
   const target = useRef<number | undefined>(undefined)
   // Whether it waits for its children's layout to grow to.
   const growing = useRef(false)
-  // On the web, going while it only fades: its place as it last stood on
-  // show, and how far what holds it moved in the render that let it go (a
-  // centered dialog, closing up around it), which it is drawn back by.
-  const stood = useRef<{ place?: Place; top?: number }>(undefined)
-  const [carried, setCarried] = useState(0)
-  if (shown && carried !== 0) setCarried(0)
+  // On the web, going while it only fades: its place as it last stood on show.
+  const stood = useRef<Place>(undefined)
   // Whether it eases a change of its children's height made in a render,
   // rather than growing from nothing, or shrinking.
   const sizing = useRef(false)
@@ -505,9 +528,6 @@ function MovingReveal({
   const gone = useCallback(() => {
     setOut(true)
     ended.current?.()
-  }, [])
-  const carry = useCallback((by: number) => {
-    setCarried(by)
   }, [])
   const tell = useContext(ContentEase)
   const held = waits && Platform.OS !== 'web'
@@ -670,6 +690,15 @@ function MovingReveal({
     heldBox.current = box
   })
 
+  // Where it was painted, once it goes by a fade.
+  const went = useRef<Painted | undefined>(undefined)
+  // Whether its host is still to hear that it has gone.
+  const owed = useRef(false)
+  const leave = useCallback(() => {
+    owed.current = true
+    setOut(true)
+  }, [])
+
   // Each render: whether it comes, goes or changes size.
   useLayoutEffect(() => {
     const was = last.current
@@ -698,10 +727,20 @@ function MovingReveal({
         height.value = least
         opacity.value = 0
       }
+      if (went.current != null) standWhere(went.current)
+      went.current = undefined
+      // Told only now: a host that takes it away as it hears would leave
+      // nothing to put in place.
+      if (owed.current) {
+        owed.current = false
+        ended.current?.()
+        return
+      }
       // Gone at once, it has gone.
       if (was?.drawn === true && !out) gone()
       return
     }
+    owed.current = false
     const now = heightNow(inner.current)
     // Measured: as tall as its children again, unless it eases from there.
     if (heldBox.current != null) heldBox.current.style.height = 'auto'
@@ -774,23 +813,17 @@ function MovingReveal({
       ease(now, before)
       return
     }
-    if (was?.shown !== true) {
-      // Drawn back where it stood, it goes now.
-      if (carried !== 0) gone()
-      return
-    }
+    if (was?.shown !== true) return
     // With Reduce Motion on, or still, it goes now: this render drew it once
     // more where it stands, out of the page's flow, for its fade over the page
     // (`FADE_OUT`) to start there. Never laid out, it has no height to shrink
     // from.
     const full = now ?? natural.current
     if (!moving || full == null) {
-      endInside(inner.current)
-      const top = moving ? undefined : topNow(inner.current)
-      const by =
-        top == null || stood.current?.top == null ? 0 : stood.current.top - top
-      if (Math.abs(by) < 1) gone()
-      else carry(by)
+      settleFades(
+        (inner.current as unknown as HTMLElement | null)?.parentElement
+      )
+      leave()
       return
     }
     // Still easing, it goes from the height it is drawn at, not its whole one.
@@ -851,12 +884,9 @@ function MovingReveal({
   // Going while it only fades: out of the page's flow where it stands, so what
   // was below takes its place in this render, through its own `layout`.
   if (shown || moving) stood.current = undefined
-  else
-    stood.current ??= {
-      place: placeNow(inner.current),
-      top: topNow(inner.current)
-    }
-  const leaving = stood.current?.place
+  else stood.current ??= placeNow(inner.current)
+  const leaving = stood.current
+  if (leaving != null) went.current ??= paintedNow(inner.current)
   // On the web it is drawn once more as it goes, and only then has a fade:
   // Reanimated would play it for one that goes with what holds it, too, in a
   // copy over the page once that has shrunk away.
@@ -885,8 +915,8 @@ function MovingReveal({
         room > 0 && through,
         !shown && { pointerEvents: 'none' },
         leaving?.style,
-        leaving != null && carried !== 0 && { top: leaving.top + carried },
         leaving != null && under && { zIndex: -1 },
+        unstarted && UNSTARTED,
         (moving || Platform.OS !== 'web') && animated,
         // Reanimated draws a new view from the first style it ever had here:
         // for one that first came growing, unseen. Where it only fades, its
@@ -896,17 +926,17 @@ function MovingReveal({
         firstMoved && !moving && Platform.OS !== 'web' && wholly
       ]}
     >
-      {leaving != null && (
-        <Placed view={inner} place={leaving} carried={carried} />
-      )}
+      {leaving != null && <Placed view={inner} place={leaving} />}
       <View
         ref={inner}
         style={[
           {
             paddingTop: gapBefore + room,
-            paddingBottom: gapAfter + room,
-            paddingHorizontal: room
+            paddingBottom: gapAfter + room
           },
+          // Not given where there is none (on the web): written on the view
+          // itself, it would win over the padding `style` gives.
+          room > 0 && { paddingHorizontal: room },
           room > 0 && through,
           style
         ]}

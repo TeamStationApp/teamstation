@@ -24,15 +24,19 @@ import type {
 import { EngineFailureError } from '../../common/scheduler/wire'
 import type { VenueSummary } from '../../common/venues'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
+import { propsAbove } from '../../test/fiberProps'
 import {
   fill,
   find,
+  layOutAll,
   mount,
+  preferMotion,
   press,
   settle,
   text,
   unmount
 } from '../../test/gameFormDom'
+import { steadily } from '../../test/steadyClock'
 import {
   hasLabel,
   tapLabel,
@@ -40,6 +44,7 @@ import {
   venueDetail,
   venueField
 } from '../../test/venueDom'
+import { Reveal, type RevealProps } from '../components/Reveal'
 import { ScopedThemeProvider } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
 import {
@@ -896,17 +901,16 @@ describe('the Auto-Scheduler setup', () => {
   it('defaults the manager constraint on and writes only its change', async () => {
     const fake = fakeClient(setupOf())
     await show(fake.client, { fieldManager: 0, divisions: [], builds: 0 })
-    const button = document.querySelector<HTMLInputElement>(
+    const row = document.querySelector<HTMLElement>(
       '[aria-label="Avoid manager/head coach double bookings"]'
     )!
-    expect(button.checked).equals(true)
+    expect(row.getAttribute('role')).equals('switch')
+    expect(row.getAttribute('aria-checked')).equals('true')
     await act(async () => {
-      button.click()
+      row.click()
       await settle(10)
     })
-    expect(fake.choices.at(-1)).deep.equals({
-      avoidHeadCoachConflicts: false
-    })
+    expect(fake.choices).deep.equals([{ avoidHeadCoachConflicts: false }])
   })
 
   it('saves the preferred days, and moves them off a maximum set to 0', async () => {
@@ -958,21 +962,66 @@ describe('the Auto-Scheduler setup', () => {
         })
       })
       await show(fake.client, { fieldManager: 0, divisions: [], builds: 0 })
-      const button = document.querySelector<HTMLInputElement>(
+      const row = document.querySelector<HTMLElement>(
         '[aria-label="Avoid manager/head coach double bookings"]'
       )!
+      const press = async (): Promise<void> => {
+        await act(async () => {
+          row.click()
+          await settle(5)
+        })
+      }
+      await press()
+      expect(row.getAttribute('aria-checked')).equals('false')
+      // While that save is out the row takes no other press.
+      expect(disabled(row)).equals(true)
+      await press()
       await act(async () => {
-        button.click()
+        row.dispatchEvent(
+          new window.KeyboardEvent('keydown', { key: ' ', bubbles: true })
+        )
         await settle(5)
       })
-      expect(button.checked).equals(false)
+      expect(fake.choices).deep.equals([{ avoidHeadCoachConflicts: false }])
       await act(async () => {
         release()
         await settle(10)
       })
-      expect(button.checked).equals(failChoice)
+      expect(row.getAttribute('aria-checked')).equals(String(failChoice))
+      expect(disabled(row)).equals(false)
     })
   }
+
+  it(
+    'grows a refused choice’s line in, and collapses it as the next starts',
+    steadily(async () => {
+      const putBack = preferMotion(false)
+      try {
+        const controls: Parameters<typeof fakeClient>[1] = { failChoice: true }
+        const fake = fakeClient(setupOf(), controls)
+        await show(fake.client, { fieldManager: 0, divisions: [], builds: 0 })
+        const flip = async (): Promise<void> => {
+          await press('Avoid manager/head coach double bookings')
+          await settle(10)
+        }
+        await flip()
+        const line = document.querySelector('[role="alert"]')!
+        const held = (): RevealProps => propsAbove<RevealProps>(line, Reveal)[0]
+        expect(held().shown).equals(true)
+        await layOutAll()
+        await settle(300)
+        // The next one stays out.
+        controls.holdChoice = new Promise(() => undefined)
+        await flip()
+        expect(held().shown).equals(false)
+        expect(line.textContent).not.equals('')
+        await settle(500)
+        expect(document.querySelector('[role="alert"]')).equals(null)
+      } finally {
+        putBack()
+      }
+    })
+  )
 
   it('chooses divisions and fields, and blocks building without a field of the size', async () => {
     const fake = fakeClient(setupOf())

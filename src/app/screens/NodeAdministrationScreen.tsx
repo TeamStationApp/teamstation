@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Pressable, Switch, Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type { TeamStationClient } from '../../common/api'
 import type { NodeAccount } from '../../common/nodeAdministration'
@@ -14,6 +15,9 @@ import {
 import { ActionList } from '../components/ActionRow'
 import { CancelAction } from '../components/CancelAction'
 import { Modal } from '../components/Modal'
+import { useMovedTransition } from '../components/presenceMotion'
+import { Reveal } from '../components/Reveal'
+import { columnSpace } from '../components/Screen'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useNoticedRead } from '../hooks/useNoticedRead'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -49,6 +53,12 @@ export function NodeAdministrationScreen({
   const settingsReady = useCallback(() => {
     setSettingsSettled(true)
   }, [])
+  // The times the settings card has moved what is below it.
+  const [settingsMoves, setSettingsMoves] = useState(0)
+  const settingsMoved = useMovedTransition(String(settingsMoves))
+  const accountsMoved = useMovedTransition(
+    JSON.stringify([settingsMoves, error])
+  )
   // A read that stalls must not keep the accounts out of reach: they come
   // after a moment whatever the settings do.
   useEffect(() => {
@@ -174,8 +184,12 @@ export function NodeAdministrationScreen({
       )}
     </View>
   )
-  const problem = error !== '' && (
-    <View>
+  const problem = (
+    <Reveal
+      shown={error !== ''}
+      gapBefore={columnSpace(theme)}
+      layout={settingsMoved}
+    >
       <Text accessibilityRole="alert" style={styles.error}>
         {error}
       </Text>
@@ -186,7 +200,7 @@ export function NodeAdministrationScreen({
           load().catch(() => undefined)
         }}
       />
-    </View>
+    </Reveal>
   )
   const shown = new Set(matches.map(account => account.userId))
   const currentAdmins = admins.filter(account => !shown.has(account.userId))
@@ -206,60 +220,66 @@ export function NodeAdministrationScreen({
         <ListCard>
           <ListRow
             title="Account emails"
-            end={
-              <Switch
-                accessibilityLabel="Account emails"
-                value={accountMessages}
-                disabled={busy || mailBusy}
-                onValueChange={next => {
-                  if (mailBusy) return
-                  const revision = ++mailRevision.current
-                  setMailBusy(true)
-                  setError('')
-                  client
-                    .setAccountMail(next)
-                    .then(() => {
-                      if (mailRevision.current !== revision) return
-                      mailRevision.current = revision + 1
-                      setAccountMessages(next)
-                    })
-                    .catch((error: unknown) => {
-                      if (mailRevision.current !== revision) return
-                      setError(
-                        error instanceof Error
-                          ? error.message
-                          : 'Account emails could not be changed. Retry.'
-                      )
-                    })
-                    .finally(() => {
-                      setMailBusy(false)
-                    })
-                }}
-              />
-            }
+            toggle
+            checked={accountMessages}
+            disabled={busy || mailBusy}
+            onPress={() => {
+              if (mailBusy) return
+              const next = !accountMessages
+              const revision = ++mailRevision.current
+              setMailBusy(true)
+              setError('')
+              client
+                .setAccountMail(next)
+                .then(() => {
+                  if (mailRevision.current !== revision) return
+                  mailRevision.current = revision + 1
+                  setAccountMessages(next)
+                })
+                .catch((error: unknown) => {
+                  if (mailRevision.current !== revision) return
+                  setError(
+                    error instanceof Error
+                      ? error.message
+                      : 'Account emails could not be changed. Retry.'
+                  )
+                })
+                .finally(() => {
+                  setMailBusy(false)
+                })
+            }}
+            end={<Switch value={accountMessages} disabled={busy || mailBusy} />}
           />
         </ListCard>
       )}
-      <NodeSettingsCard client={client} onSettled={settingsReady} />
+      <NodeSettingsCard
+        client={client}
+        onSettled={settingsReady}
+        onMoves={() => {
+          setSettingsMoves(count => count + 1)
+        }}
+      />
       {/* A failure is said at once, while the accounts still wait. */}
       {!settingsSettled && problem}
       {settingsSettled && (
         <>
-          <TextField
-            label="Find an account"
-            value={query}
-            disabled={busy}
-            placeholder="Name or email"
-            onChangeText={value => {
-              begin()
-              setMatches([])
-              setLoaded(false)
-              setQuery(value)
-            }}
-          />
+          <Animated.View layout={settingsMoved}>
+            <TextField
+              label="Find an account"
+              value={query}
+              disabled={busy}
+              placeholder="Name or email"
+              onChangeText={value => {
+                begin()
+                setMatches([])
+                setLoaded(false)
+                setQuery(value)
+              }}
+            />
+          </Animated.View>
           {problem}
           {query.trim() !== '' && (
-            <View style={styles.section}>
+            <Animated.View layout={accountsMoved} style={styles.section}>
               <SectionHeader title="Search results" />
               {loaded && matches.length === 0 ? (
                 <Text style={styles.hint}>No accounts match.</Text>
@@ -268,14 +288,14 @@ export function NodeAdministrationScreen({
               ) : (
                 <Text style={styles.hint}>Looking for accounts…</Text>
               )}
-            </View>
+            </Animated.View>
           )}
-          <View style={styles.section}>
+          <Animated.View layout={accountsMoved} style={styles.section}>
             <SectionHeader title="Node access" />
             {currentAdmins.length > 0 && (
               <ActionList>{currentAdmins.map(row)}</ActionList>
             )}
-          </View>
+          </Animated.View>
         </>
       )}
       {confirmation != null && (

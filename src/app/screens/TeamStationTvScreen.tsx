@@ -8,6 +8,7 @@ import {
   TextInput,
   View
 } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type { TeamStationClient } from '../../common/api'
 import {
@@ -19,6 +20,8 @@ import {
 import { Button, Screen } from '../components'
 import { CancelAction } from '../components/CancelAction'
 import { Modal } from '../components/Modal'
+import { useMovedTransition } from '../components/presenceMotion'
+import { Reveal } from '../components/Reveal'
 import { QrScanner, qrScannerSupported } from '../scoring/qrScanner'
 import type { QrScannerProps } from '../scoring/qrScannerProps'
 import { ScopedThemeProvider } from '../theme/ThemeContext'
@@ -202,16 +205,29 @@ function Approval({
     setMessage('')
     if (letters.length === 8) approve({ code: letters }).catch(() => undefined)
   }
+  // The column is centred, so each of these moves all of it: with Reduce
+  // Motion, what stays cross-fades to its new place.
+  const moved = useMovedTransition(
+    JSON.stringify([success, busy, message, browserUrl != null])
+  )
+  const step = {
+    gapBefore: COLUMN_GAP,
+    layout: moved,
+    style: styles.step,
+    boxStyle: styles.box100
+  }
   return (
     <View style={styles.scene}>
       <TvBackdrop />
       <Screen centreContent contentStyle={styles.content}>
-        <TvBrand subtleHalo />
-        <Text style={styles.copy}>
-          Use TeamStation on Apple TV and Google TV from your TV’s app store.
-        </Text>
-        {success ? (
-          <View accessibilityLiveRegion="polite" style={styles.content}>
+        <Animated.View layout={moved} style={styles.step}>
+          <TvBrand subtleHalo />
+          <Text style={styles.copy}>
+            Use TeamStation on Apple TV and Google TV from your TV’s app store.
+          </Text>
+        </Animated.View>
+        <Reveal {...step} shown={success}>
+          <View accessibilityLiveRegion="polite" style={styles.step}>
             <Text style={styles.title}>Your TV is signed in</Text>
             <Button
               label="Connect another TV"
@@ -221,8 +237,11 @@ function Approval({
               }}
             />
           </View>
-        ) : (
-          <>
+        </Reveal>
+        {/* Its parts fade to their new places themselves: what comes and goes
+            among them changes its own height, which a fade would squash. */}
+        <Reveal {...step} layout={undefined} shown={!success}>
+          <Animated.View layout={moved} style={styles.step}>
             <Text style={styles.copy}>
               Enter the eight letters shown on your TV to sign it in.
             </Text>
@@ -257,11 +276,13 @@ function Approval({
                 style={styles.input}
               />
             </Pressable>
-            {busy && (
-              <Text style={styles.copy} accessibilityLiveRegion="polite">
-                Connecting…
-              </Text>
-            )}
+          </Animated.View>
+          <Reveal {...step} shown={busy}>
+            <Text style={styles.copy} accessibilityLiveRegion="polite">
+              Connecting…
+            </Text>
+          </Reveal>
+          <Animated.View layout={moved} style={styles.step}>
             <Text style={styles.copy}>or</Text>
             <Button
               label="⌜⌟  Scan QR code"
@@ -278,23 +299,24 @@ function Approval({
                   )
               }}
             />
-          </>
-        )}
-        {message !== '' && (
+          </Animated.View>
+        </Reveal>
+        <Reveal {...step} shown={message !== ''}>
           <Text accessibilityRole="alert" style={styles.error}>
             {message}
           </Text>
-        )}
-        {browserUrl != null && (
+        </Reveal>
+        <Reveal {...step} shown={browserUrl != null}>
           <Button
             label="Open in browser"
+            kind="secondary"
             onPress={() => {
-              Linking.openURL(browserUrl).catch(() => {
+              Linking.openURL(browserUrl!).catch(() => {
                 setMessage('Unable to open the browser. Try again.')
               })
             }}
           />
-        )}
+        </Reveal>
       </Screen>
       <Modal
         visible={scan}
@@ -386,11 +408,20 @@ function Approval({
     </View>
   )
 }
+/** Between the column's parts. */
+const COLUMN_GAP = 24
+
 const styles = StyleSheet.create({
+  step: { alignItems: 'center', gap: COLUMN_GAP, width: '100%' },
+  box100: { width: '100%' },
   scene: { flex: 1, backgroundColor: '#000' },
   content: {
+    // As tall as the page, the column centred in it: a part that fades out
+    // where it stood is placed by this box, which must not move with them.
+    flexGrow: 1,
+    justifyContent: 'center',
     alignItems: 'center',
-    gap: 24,
+    gap: COLUMN_GAP,
     width: '100%',
     maxWidth: 560,
     alignSelf: 'center',

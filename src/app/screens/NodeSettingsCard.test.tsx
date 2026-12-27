@@ -10,7 +10,19 @@ import {
   type NodeSettings,
   type NodeSettingsSave
 } from '../../common/nodeSettings'
-import { mount, text as nativeText, unmount } from '../../test/gameFormDom'
+import { propsAbove, propsOf } from '../../test/fiberProps'
+import { buttons, filledButtons } from '../../test/filledButtons'
+import {
+  layOutAll,
+  mount,
+  preferMotion,
+  settle,
+  text as nativeText,
+  unmount
+} from '../../test/gameFormDom'
+import { steadily } from '../../test/steadyClock'
+import { InPlaceFade } from '../components/InPlaceFade'
+import { Reveal, type RevealProps } from '../components/Reveal'
 import { SponsorSampleUpload as NativeSampleUpload } from '../sponsors/SponsorSampleUpload.native'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
@@ -70,10 +82,11 @@ async function type(label: string, next: string): Promise<void> {
     await delay()
   })
 }
+/** Every button but those fading out, which are out of reach. */
 const buttonLabels = (): string[] =>
-  [...document.querySelectorAll<HTMLElement>('[role="button"]')].map(
-    node => node.getAttribute('aria-label') ?? node.textContent ?? ''
-  )
+  [...document.querySelectorAll<HTMLElement>('[role="button"]')]
+    .filter(node => node.closest('[aria-hidden="true"]') == null)
+    .map(node => node.getAttribute('aria-label') ?? node.textContent ?? '')
 const isDisabled = (label: string): boolean =>
   [...document.querySelectorAll<HTMLElement>('[role="button"]')]
     .find(
@@ -582,8 +595,11 @@ describe('NodeSettingsCard', function () {
 
     await type('Jev API key', '  ts-first-key  ')
     expect(isDisabled('Set')).equals(false)
+    expect(filledButtons()).deep.equals(['Save'])
     await press('Set')
     expect(server.keys).deep.equals(['ts-first-key'])
+    // Save is the form's one filled pill, before a key is set and after.
+    expect(filledButtons()).deep.equals(['Save'])
     expect(field?.value).equals('')
     expect(text()).contains('A key is set.')
     expect(buttonLabels()).not.contains('Set')
@@ -635,6 +651,80 @@ describe('NodeSettingsCard', function () {
     expect(buttonLabels()).contains('Remove')
   })
 
+  it(
+    'cross-fades the Jev hint and buttons, grows its error, hands the focus on and tells the page',
+    steadily(async () => {
+      const putBack = preferMotion(false)
+      try {
+        const server = fake()
+        let moves = 0
+        await render(
+          server.client,
+          <NodeSettingsCard
+            client={server.client}
+            onMoves={() => {
+              moves++
+            }}
+          />
+        )
+        const swaps = (): string[] =>
+          propsOf<{ id: string }>(InPlaceFade).map(({ id }) => id)
+        expect(swaps()).deep.equals(['none', 'none'])
+        let refuse = true
+        server.client.setJevKey = async () => {
+          if (refuse) throw new Error('Jev offline')
+        }
+        await type('Jev API key', 'ts-key')
+        await press('Set')
+        const line = document.querySelector('[role="alert"]')!
+        const held = (): RevealProps => propsAbove<RevealProps>(line, Reveal)[0]
+        expect(held().shown).equals(true)
+        expect(moves).equals(1)
+        await layOutAll()
+        await settle(300)
+        refuse = false
+        const button = [
+          ...document.querySelectorAll<HTMLElement>('[role="button"]')
+        ].find(node => node.textContent === 'Set')!
+        button.focus()
+        await press('Set')
+        expect(held().shown).equals(false)
+        expect(swaps()).deep.equals(['set', 'set'])
+        expect(document.activeElement?.textContent).equals('Replace')
+        // Its error went, then its hint changed.
+        expect(moves).equals(3)
+      } finally {
+        putBack()
+      }
+    })
+  )
+
+  it('keeps Replace as wide while its spinner stands in for its label', async function () {
+    const server = fake()
+    server.store({ ...defaultNodeSettings, jev: { configured: true } })
+    let release = (): void => undefined
+    server.client.clearJevKey = async () => {
+      await new Promise<void>(resolve => {
+        release = resolve
+      })
+    }
+    await render(server.client)
+    // Every view is laid out 300 wide.
+    await layOutAll()
+    const styles = (): unknown[] =>
+      buttons()
+        .filter(({ label }) => label === 'Replace')
+        .map(({ style }) => style)
+    expect(styles()).deep.equals([undefined])
+    await press('Remove')
+    expect(styles()).deep.equals([{ minWidth: 300 }])
+    await act(async () => {
+      release()
+      await delay()
+    })
+    expect(buttonLabels()).contains('Set')
+  })
+
   it('says so when a save is refused', async function () {
     const server = fake()
     Object.assign(server.client, {
@@ -645,11 +735,54 @@ describe('NodeSettingsCard', function () {
       }
     })
     await render(server.client)
+    // Each answer to Save comes and goes in a Reveal of its own, with its gap.
+    const answers = (): Array<boolean | undefined> =>
+      propsOf<RevealProps>(Reveal)
+        .filter(({ gapAfter }) => gapAfter != null)
+        .map(({ shown }) => shown)
+    expect(answers()).deep.equals([false, false])
     await press('Save')
     expect(text()).contains(
       'Only a node administrator can change the node settings'
     )
     expect(text()).not.contains('Saved.')
+    expect(answers()).deep.equals([true, false])
+  })
+
+  it('gives one answer to Save at a time, and tells the page as each comes and goes', async function () {
+    const server = fake()
+    const store = server.client.setNodeSettings.bind(server.client)
+    let moves = 0
+    await render(
+      server.client,
+      <NodeSettingsCard
+        client={server.client}
+        onMoves={() => {
+          moves++
+        }}
+      />
+    )
+    const answers = (): Array<boolean | undefined> =>
+      propsOf<RevealProps>(Reveal)
+        .filter(({ gapAfter }) => gapAfter != null)
+        .map(({ shown }) => shown)
+    await press('Save')
+    expect(answers()).deep.equals([false, true])
+    expect(moves).equals(1)
+    server.client.setNodeSettings = async () => {
+      throw new Error('Not now')
+    }
+    await press('Save')
+    expect(answers()).deep.equals([true, false])
+    expect(moves).equals(2)
+    // Refused again in the same words: it goes as the save starts, and is back.
+    await press('Save')
+    expect(answers()).deep.equals([true, false])
+    expect(moves).equals(4)
+    server.client.setNodeSettings = store
+    await press('Save')
+    expect(answers()).deep.equals([false, true])
+    expect(moves).equals(6)
   })
 
   describe('U42 sponsor settings', function () {

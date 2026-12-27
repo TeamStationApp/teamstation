@@ -18,7 +18,9 @@ import { InPlaceFade } from './InPlaceFade'
 import { getListRowStyles, ListRow } from './ListRow'
 import { CarriedFade } from './Moved'
 import { PickerDialog, useKeptDialog } from './PickerDialog'
+import { useMovedTransition } from './presenceMotion'
 import { Reveal, useLeaving } from './Reveal'
+import { useMotionPreference } from './useMotionPreference'
 
 /** A range as it is stored, which may have only one of its dates, or neither. */
 export interface StoredDateRange {
@@ -72,9 +74,10 @@ function RangeValue({
   const halves = rangeHalves(value)
   if (Platform.OS === 'web')
     // One run of text, so the page reads the range as written, with each half
-    // a box of its own that the line breaks around. As it leaves it keeps its
-    // width in whole points (`InPlaceFade`), which may be a fraction less than
-    // the line needs: the spare point beside it gives way first.
+    // a box of its own that the line breaks around. As it leaves with its card
+    // it keeps its width in whole points (`CarriedFade`), which may be a
+    // fraction less than the line needs: the spare point beside it gives way
+    // first.
     return (
       <View style={styles.webLine}>
         <View style={styles.webSpare} />
@@ -100,10 +103,149 @@ function RangeValue({
   )
 }
 
+interface NotesProps {
+  /** The row's range, as written. */
+  value: string
+  lines: readonly string[]
+  /** The id of a line that stands: one on its way out describes the row no more. */
+  idOf: (line: string) => string
+  style: StyleProp<TextStyle>
+}
+
+/**
+ * The lines under the row's title. Wrapped to the title's column, never
+ * widening it: the range at the row's end keeps the room it needs for each
+ * date on its own line.
+ *
+ * A new range changes the column's width, and the lines wrap anew: the old
+ * wrapping and the new take each other's place through a fade, the row easing
+ * to the new one's height.
+ */
+function MovingNotes({
+  value,
+  lines,
+  idOf,
+  style
+}: NotesProps): React.ReactElement | null {
+  const styles = getStyles(useTheme())
+  const { entries, gone } = useLeaving(lines, line => line)
+  // The lines the last range drew: only one that joins grows in, not each
+  // one again as the range changes.
+  const before = useRef<readonly string[]>(lines)
+  useEffect(() => {
+    before.current = lines
+  }, [lines])
+  if (entries.length === 0) return null
+  return (
+    <Reveal style={styles.notes}>
+      <InPlaceFade id={value} anchor="start">
+        {entries.map(({ key, shown, fresh }) => (
+          <Reveal
+            key={key}
+            shown={shown}
+            appear={fresh && !before.current.includes(key)}
+            onGone={() => {
+              gone(key)
+            }}
+          >
+            <Text id={shown ? idOf(key) : undefined} style={style}>
+              {key}
+            </Text>
+          </Reveal>
+        ))}
+      </InPlaceFade>
+    </Reveal>
+  )
+}
+
+/**
+ * The same with Reduce Motion on. A line that joins or leaves, and each one a
+ * new range wraps anew, fades where it stands. They are drawn in the render
+ * that changes them, so that what they move fades along in it.
+ */
+function FadedNotes({
+  value,
+  lines,
+  idOf,
+  layout,
+  style
+}: NotesProps & {
+  /** The fade of a line to its new place. */
+  layout: ReturnType<typeof useMovedTransition>
+}): React.ReactElement | null {
+  const styles = getStyles(useTheme())
+  const wrapped = useMemo(
+    () => lines.map(line => ({ line, key: `${value}\n${line}` })),
+    [lines, value]
+  )
+  const { entries, gone } = useLeaving(wrapped, ({ key }) => key)
+  if (entries.length === 0) return null
+  return (
+    <View style={styles.notes}>
+      {entries.map(({ key, item, shown, fresh }) => (
+        <Reveal
+          key={key}
+          shown={shown}
+          appear={fresh}
+          layout={layout}
+          onGone={() => {
+            gone(key)
+          }}
+        >
+          <Text id={shown ? idOf(item.line) : undefined} style={style}>
+            {item.line}
+          </Text>
+        </Reveal>
+      ))}
+    </View>
+  )
+}
+
+/**
+ * The row's range with Reduce Motion on: a new one fades in at its own place
+ * as the old fades out where it stood, and one that a line beside it moves
+ * fades to its new place. Each keeps its own box: a box that changed size
+ * would be drawn squashed as it faded to its new place.
+ */
+function FadedValue({
+  value,
+  layout,
+  draw
+}: {
+  value: string
+  layout: ReturnType<typeof useMovedTransition>
+  draw: (value: string) => React.ReactNode
+}): React.ReactElement {
+  const values = useMemo(() => [value], [value])
+  const { entries, gone } = useLeaving(values, text => text)
+  return (
+    <>
+      {entries.map(({ key, shown, fresh }) => (
+        <Reveal
+          key={key}
+          shown={shown}
+          appear={fresh}
+          layout={layout}
+          onGone={() => {
+            gone(key)
+          }}
+        >
+          {draw(key)}
+        </Reveal>
+      ))}
+    </>
+  )
+}
+
 /** What a Dates row and the dialog it opens both take. */
 interface DateRangeChoice extends StoredDateRange {
   /** Offers a year's four seasons above the calendar. */
   seasons?: boolean
+  /**
+   * The calendar's own changes move, and its dialog stays drawn as it closes,
+   * leaving the way it came.
+   */
+  animated?: boolean
   /** The month the calendar opens on while the range has neither date. */
   now?: Date
   onChoose: DateRangePickerProps['onChoose']
@@ -121,6 +263,7 @@ export function DateRangeCalendar({
   startsOn,
   endsOn,
   seasons,
+  animated,
   now,
   onChoose,
   onNoEnd,
@@ -156,6 +299,7 @@ export function DateRangeCalendar({
       }
       now={lone == null ? now : new Date(lone + 'T12:00:00')}
       seasons={seasons}
+      animated={animated}
       other={other}
       onChoose={range => {
         onClose()
@@ -169,23 +313,35 @@ export function DateRangeCalendar({
 /** A range's calendar in a dialog of its own. */
 export function DateRangeDialog({
   visible = true,
+  opening,
   ...given
 }: DateRangeChoice & {
   /**
-   * On show (the default). Kept drawn with this off, it fades out on close
-   * as it last was, whatever its choice changed (a first range brings a way
-   * to clear it), and a choice made in it meanwhile does nothing.
+   * On show (the default). Kept drawn with this off, it leaves as it last
+   * was, whatever its choice changed (a first range brings a way to clear
+   * it), and a press in it meanwhile does nothing.
    */
   visible?: boolean
+  /** Counts its openings, for one kept drawn: each starts the calendar afresh. */
+  opening?: number
   onClose: () => void
 }): React.ReactElement {
   const shown = useRef(given)
   if (visible) shown.current = given
-  const { onChoose, onNoEnd, onClear, ...props } = shown.current
+  const { onChoose, onNoEnd, onClear, onClose, ...props } = shown.current
+  const close = (): void => {
+    if (visible) onClose()
+  }
   return (
-    <PickerDialog visible={visible} fades onClose={props.onClose}>
+    <PickerDialog
+      visible={visible}
+      fades={props.animated !== true}
+      onClose={close}
+    >
       <DateRangeCalendar
+        key={opening}
         {...props}
+        onClose={close}
         onChoose={range => {
           if (visible) onChoose(range)
         }}
@@ -208,6 +364,9 @@ export function DateRangeDialog({
   )
 }
 
+/** For a row whose host gives it no notes, ever. */
+const NO_NOTES: readonly string[] = []
+
 export interface DateRangeRowProps extends DateRangeChoice {
   title: string
   /** The value while the range has neither date. */
@@ -226,6 +385,14 @@ export interface DateRangeRowProps extends DateRangeChoice {
    * new height.
    */
   notes?: readonly string[]
+  /**
+   * With Reduce Motion on, a new range takes its height at once and fades in
+   * at its own place, rather than easing the row: for a host that fades what
+   * is under the row to its new place (`useMovedTransition`), as on the phones
+   * each frame of an ease would start that fade over. A row with notes, whose
+   * own parts move so, always does.
+   */
+  settles?: boolean
 }
 
 /** One date range as a row of its caller's card, which opens its calendar. */
@@ -236,80 +403,72 @@ export function DateRangeRow({
   disabled = false,
   busy = false,
   onOpen,
-  notes = [],
+  notes = NO_NOTES,
+  settles = notes !== NO_NOTES,
   ...range
 }: DateRangeRowProps): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
   const subtitleStyle = getListRowStyles(theme).subtitle
+  const reduced = useMotionPreference(true)
   // The same list while its lines are the same, so a render of the row
   // alone is not a change of its notes.
   const joined = notes.join('\n')
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const lines = useMemo(() => notes, [joined])
-  const noted = useLeaving(lines, line => line)
-  // The lines the last range drew: only one that joins grows in, not each
-  // one again as the range changes.
-  const before = useRef<readonly string[]>(lines)
-  useEffect(() => {
-    before.current = lines
-  }, [lines])
   const value = dateRangeText(range, emptyText, range.seasons)
   // The row's name stands for all it holds, so the notes are its description:
   // a hint on a phone, and on the web tied on by the id of each.
   const noteId = useId()
+  const idOf = (line: string): string => `${noteId}${lines.indexOf(line)}`
   const described =
     lines.length === 0
       ? undefined
       : {
           accessibilityHint: lines.join(' '),
-          describedBy: lines.map((_, index) => `${noteId}${index}`).join(' ')
+          describedBy: lines.map(idOf).join(' ')
         }
-  const subtitle =
-    noted.entries.length === 0 ? undefined : (
-      // Wrapped to the title's column, never widening it: the range at the
-      // row's end keeps the room it needs for each date on its own line.
-      // A new range changes the column's width, and the lines wrap anew: the
-      // old wrapping and the new take each other's place through a fade, the
-      // row easing to the new one's height.
-      <Reveal style={styles.notes}>
-        <InPlaceFade id={value} anchor="start">
-          {noted.entries.map(({ key, shown, fresh }) => (
-            <Reveal
-              key={key}
-              shown={shown}
-              appear={fresh && !before.current.includes(key)}
-              onGone={() => {
-                noted.gone(key)
-              }}
-            >
-              <Text
-                // A note on its way out no longer describes the row.
-                id={shown ? `${noteId}${lines.indexOf(key)}` : undefined}
-                style={subtitleStyle}
-              >
-                {key}
-              </Text>
-            </Reveal>
-          ))}
-        </InPlaceFade>
-      </Reveal>
-    )
+  // With Reduce Motion on, what a line joining or leaving moves fades to its
+  // new place: the lines under it, the range and the chevron. A new range is
+  // not a reason: its host may fade the whole row as it saves one, and each
+  // part would move twice.
+  const moved = useMovedTransition(joined)
+  const noted = { value, lines, idOf, style: subtitleStyle }
+  const subtitle = reduced ? (
+    <FadedNotes {...noted} layout={moved} />
+  ) : (
+    <MovingNotes {...noted} />
+  )
   const dialog = useKeptDialog()
   const name = accessibilityLabel ?? `${title}: ${value}`
+  const draw = (text: string): React.ReactElement => (
+    <RangeValue
+      value={text}
+      style={[styles.value, disabled && styles.locked]}
+    />
+  )
   // A new range cross-fades with the old; the first one drawn just stands.
   // The row's own exit is its caller's: a fade of the range's own would play
   // over whatever took the row's place. One that takes another number of
-  // lines eases the row to its new height, with Reduce Motion on too.
+  // lines eases the row to its new height, with Reduce Motion on too, but in
+  // a row that settles.
   const end = (
-    <Reveal resizes eases boxStyle={styles.fading} style={styles.valueBox}>
-      <CarriedFade id={value} anchor="end">
-        <RangeValue
-          value={value}
-          style={[styles.value, disabled && styles.locked]}
-        />
-      </CarriedFade>
-    </Reveal>
+    <View style={styles.fading}>
+      {reduced && settles ? (
+        <FadedValue value={value} layout={moved} draw={draw} />
+      ) : (
+        <Reveal
+          resizes
+          eases
+          boxStyle={styles.valueBox}
+          style={styles.valueRoom}
+        >
+          <CarriedFade id={value} anchor="topEnd">
+            {draw(value)}
+          </CarriedFade>
+        </Reveal>
+      )}
+    </View>
   )
   const row = disabled ? (
     // A row with nothing to press has no name or role of its own.
@@ -333,6 +492,8 @@ export function DateRangeRow({
       end={end}
       detailContent={subtitle}
       disabled={busy}
+      // Only a note moves it, never the row's own ease.
+      chevronLayout={notes === NO_NOTES ? undefined : moved}
       onPress={onOpen ?? dialog.handleOpen}
     />
   )
@@ -341,15 +502,20 @@ export function DateRangeRow({
       {row}
       {dialog.opening > 0 && (
         <DateRangeDialog
-          key={dialog.opening}
+          // One that scales as it leaves is the same dialog as it opens again.
+          key={range.animated === true ? undefined : dialog.opening}
           {...range}
           visible={dialog.visible}
+          opening={dialog.opening}
           onClose={dialog.handleClose}
         />
       )}
     </>
   )
 }
+
+/** How far left of a range its box reaches: past the widest range's own width. */
+const VALUE_REACH_REM = 16
 
 const getStyles = cacheStyles((theme: Theme) => ({
   // The range's own width, so it reads on one line wherever the row has room
@@ -375,10 +541,17 @@ const getStyles = cacheStyles((theme: Theme) => ({
   fading: {
     marginLeft: 'auto' as const,
     flexShrink: 1,
-    minWidth: 0
+    minWidth: 0,
+    alignItems: 'flex-end' as const
   },
-  // Its left edge is the row's own, with none of the room a `Reveal` leaves.
-  valueBox: { paddingLeft: 0, alignItems: 'flex-end' as const },
+  // The box a new range eases cuts what is outside it: it reaches to the left
+  // over the row's title, taking no more room, so that a wider range leaving
+  // is drawn whole.
+  valueBox: { marginLeft: -theme.rem(VALUE_REACH_REM) },
+  valueRoom: {
+    paddingLeft: theme.rem(VALUE_REACH_REM),
+    alignItems: 'flex-end' as const
+  },
   // In the apps: the halves side by side where they fit, else one above the
   // other, each at the right.
   halves: {

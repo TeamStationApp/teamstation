@@ -10,7 +10,11 @@ import {
   type TeamStationClient
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
-import { chatAgeRecord, TestChatAge } from '../../test/chatAgeTesting'
+import {
+  chatAgeRecord,
+  chatAgeSheet,
+  TestChatAge
+} from '../../test/chatAgeTesting'
 import { SceneShownProvider } from '../components/sceneShown'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { chat } from './chatViews.test.helpers'
@@ -32,8 +36,7 @@ const delay = async (): Promise<void> => {
 const message = (): HTMLElement | null =>
   document.querySelector('[data-testid="person-message"]')
 const words = (): string => document.body.textContent ?? ''
-const sheet = (): HTMLElement | null =>
-  document.querySelector('[data-testid="chat-age-sheet"]')
+const sheet = chatAgeSheet
 const agree = (): HTMLElement | null =>
   document.querySelector('[data-testid="chat-age-adult"]')
 const decline = (): HTMLElement | null =>

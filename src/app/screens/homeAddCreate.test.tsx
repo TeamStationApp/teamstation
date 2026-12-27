@@ -1,5 +1,5 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
@@ -8,11 +8,19 @@ import type { GroupKind, GroupRef } from '../../common/groupCreation'
 import type { ParentAction } from '../../common/groupLinks'
 import { asPublicGroup, type PublicGroup } from '../../common/publicGroups'
 import type { SearchGroupResult } from '../../common/search/types'
+import { copyOf } from '../../test/fadingCopy'
 import { FakeSearchServer } from '../../test/fakeSearchSocket'
+import { propsOf } from '../../test/fiberProps'
+import { preferMotion } from '../../test/gameFormDom'
+import { Reveal } from '../components/Reveal'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { type CreatedGroup, CreateGroupScreen } from './CreateGroupScreen'
 import { HomeScreen } from './HomeScreen'
-import { divisionAllowed } from './ParentChooser'
+import {
+  divisionStates,
+  type ParentChoice,
+  ParentChooser
+} from './ParentChooser'
 import { SEARCH_PLACEHOLDER, SearchScreen } from './SearchScreen'
 
 let root: Root | undefined
@@ -82,6 +90,15 @@ const group = (
   })
 
 describe('Home Add and Create, following, and choosing a new team’s parents', () => {
+  // Moving, a step turns at once; with Reduce Motion on, once faded out.
+  let putBack = (): void => {}
+  beforeEach(() => {
+    putBack = preferMotion(false)
+  })
+  afterEach(() => {
+    putBack()
+  })
+
   it('offers only Create on each Home section and lists followed groups', async () => {
     const api = new TeamStationClient({ baseUrl: '/api/v1' })
     const own = asTeamSummary({
@@ -214,9 +231,9 @@ describe('Home Add and Create, following, and choosing a new team’s parents', 
       leagueId?: string
       divisionIds: string[]
     }): string[] =>
-      divisions
-        .filter(s => divisionAllowed(s, choice, divisions))
-        .map(s => s.id)
+      divisionStates(divisions, choice)
+        .filter(state => state.allowed)
+        .map(({ division }) => division.id)
     expect(allowed({ divisionIds: [] })).deep.equals(['a1', 'a2', 'b1', 'solo'])
     expect(allowed({ divisionIds: ['a1'] })).deep.equals(['a1', 'a2'])
     expect(allowed({ divisionIds: ['solo'] })).deep.equals(['solo'])
@@ -224,6 +241,156 @@ describe('Home Add and Create, following, and choosing a new team’s parents', 
       'b1'
     ])
   })
+  it('dims a division as a league rules it out, its line fading to why, and back', async () => {
+    const leagues = [group('league', 'league_a', 'Demo League A')]
+    const divisions = [
+      group('division', 'a1', 'Demo A Spring', 'league_a'),
+      group('division', 'b1', 'Demo B Spring', 'league_b')
+    ]
+    function Host(): React.ReactElement {
+      const [choice, setChoice] = React.useState<ParentChoice>({
+        divisionIds: []
+      })
+      return (
+        <ParentChooser
+          kind="team"
+          leagues={leagues}
+          divisions={divisions}
+          choice={choice}
+          onChange={setChoice}
+        />
+      )
+    }
+    await mount(<Host />)
+    const strength = (label: string): number => {
+      const row = control(label)!.parentElement!
+      return row.style.opacity === '' ? 1 : Number(row.style.opacity)
+    }
+    const why = 'In a different league from your other choices'
+    const line = (): Element | undefined =>
+      [...document.querySelectorAll('[dir="auto"]')].find(
+        node => node.textContent === why
+      )
+    expect(strength('Demo B Spring')).equals(1)
+    await act(async () => {
+      control('Demo League A')!.click()
+    })
+    const seen: number[] = []
+    const words: number[] = []
+    for (let at = 0; at < 26; at++) {
+      await settle(10)
+      seen.push(strength('Demo B Spring'))
+      words.push(copyOf(line()!).opacity)
+    }
+    expect(seen.some(at => at > 0.52 && at < 0.98)).equals(true)
+    expect(seen.at(-1)).equals(0.5)
+    expect(words.some(at => at < 1)).equals(true)
+    expect(words.at(-1)).equals(1)
+    expect(strength('Demo A Spring')).equals(1)
+    // Unchosen, the league rules nothing out.
+    await press('Demo League A')
+    await settle(260)
+    expect(strength('Demo B Spring')).equals(1)
+    expect(line()).equals(undefined)
+  })
+  it('eases the lines of up to thirty divisions, and only dims the rows of more', async () => {
+    const why = 'In a different league from your other choices'
+    for (const [count, eased] of [
+      [30, 30],
+      [31, 0]
+    ]) {
+      const divisions = Array.from({ length: count }, (_, index) =>
+        group(
+          'division',
+          `d${index}`,
+          `Demo ${index}`,
+          index === 0 ? 'league_a' : 'league_b'
+        )
+      )
+      const view = (choice: ParentChoice): React.ReactElement => (
+        <ThemeProvider>
+          <ParentChooser
+            kind="team"
+            leagues={[]}
+            divisions={divisions}
+            choice={choice}
+            onChange={() => undefined}
+          />
+        </ThemeProvider>
+      )
+      await mount(<></>)
+      await act(async () => {
+        root!.render(view({ divisionIds: [] }))
+      })
+      await settle()
+      expect(propsOf(Reveal), `${count} divisions`).has.length(eased)
+      await act(async () => {
+        root!.render(view({ divisionIds: ['d0'] }))
+      })
+      // Every row but the chosen one says why, and dims.
+      expect(document.body.textContent!.split(why)).has.length(count)
+      await settle(260)
+      const row = control('Demo 1')!.parentElement!
+      expect(Number(row.style.opacity)).equals(0.5)
+      await act(async () => root?.unmount())
+      document.body.replaceChildren()
+    }
+  })
+  for (const reduced of [false, true])
+    it(`draws again only the divisions a choice changes, however many there are${reduced ? ', with Reduce Motion on' : ''}`, async () => {
+      const putBack = preferMotion(reduced)
+      try {
+        const drawn: string[] = []
+        const divisions = ['a', 'b'].flatMap(league =>
+          Array.from({ length: 20 }, (_, index) => {
+            const id = `${league}${index}`
+            const division = group('division', id, id, `league_${league}`)
+            // Read once each time its row is drawn.
+            return Object.defineProperty(division, 'imageUrl', {
+              get: () => {
+                drawn.push(id)
+                return null
+              }
+            })
+          })
+        )
+        let choice: ParentChoice = { divisionIds: [] }
+        const draw = (): React.ReactElement => (
+          <ThemeProvider>
+            <ParentChooser
+              kind="team"
+              leagues={[]}
+              divisions={divisions}
+              choice={choice}
+              onChange={next => {
+                choice = next
+                root!.render(draw())
+              }}
+            />
+          </ThemeProvider>
+        )
+        await mount(<></>)
+        await act(async () => {
+          root!.render(draw())
+        })
+        await settle()
+        drawn.length = 0
+        // The first choice rules out the other league's twenty.
+        await press('a0')
+        expect(new Set(drawn).size).equals(21)
+        expect(drawn.filter(id => id.startsWith('a'))).deep.equals(['a0'])
+        drawn.length = 0
+        await press('a1')
+        expect(drawn).deep.equals(['a1'])
+        expect(choice.divisionIds).deep.equals(['a0', 'a1'])
+        drawn.length = 0
+        await press('a0')
+        expect(drawn).deep.equals(['a0'])
+        expect(choice.divisionIds).deep.equals(['a1'])
+      } finally {
+        putBack()
+      }
+    })
   it('ends team creation by choosing administered leagues and divisions', async () => {
     const api = new TeamStationClient({ baseUrl: '/api/v1' })
     api.ownGroups = async role => {

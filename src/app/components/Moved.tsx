@@ -282,7 +282,8 @@ export function useNudge(): () => void {
 
 /**
  * Past the fade out of what the same press took away, and past the move of
- * what was below it, which the line's going would start again.
+ * what was below it, by either cross-fade: before that is over the line's
+ * going would start it again, or move what is below with no fade.
  */
 const FADED_MS = 200
 const WEB_FADED_MS = MOVE_FADE_MS + 40
@@ -593,7 +594,11 @@ function WebCarriedFade({
         exiting={old.fades ? FADE_OUT : undefined}
         aria-hidden
         pointerEvents="none"
-        style={anchor === 'end' ? [OVER_END, { width: old.width }] : OVER}
+        style={
+          anchor === 'end' || anchor === 'topEnd'
+            ? [OVER_END, { width: old.width }]
+            : OVER
+        }
       >
         <InPlaceFade {...props} id={old.id} anchor={anchor}>
           {old.node}

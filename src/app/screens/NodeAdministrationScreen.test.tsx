@@ -5,15 +5,20 @@ import React, { act } from 'react'
 import type { TeamStationClient } from '../../common/api'
 import type { NodeAccount } from '../../common/nodeAdministration'
 import { userIdOfGumbo } from '../../common/userId'
+import { propsAbove } from '../../test/fiberProps'
 import {
   fill,
   find,
+  layOutAll,
   mount,
+  preferMotion,
   press,
   settle,
   text,
   unmount
 } from '../../test/gameFormDom'
+import { steadily } from '../../test/steadyClock'
+import { Reveal, type RevealProps } from '../components/Reveal'
 import { NodeAdministrationScreen } from './NodeAdministrationScreen'
 
 const admin: NodeAccount = {
@@ -86,10 +91,7 @@ describe('compact node access', () => {
       'true'
     )
     expect(text()).includes('final active node administrator')
-    expect(
-      document.querySelector<HTMLInputElement>('input[type="checkbox"]')
-        ?.checked
-    ).equals(false)
+    expect(find('Account emails')?.getAttribute('aria-checked')).equals('false')
     expect(document.body.textContent!.indexOf('Account emails')).lessThan(
       document.body.textContent!.indexOf('NODE ACCESS')
     )
@@ -126,6 +128,80 @@ describe('compact node access', () => {
     await fill('Find an account', '')
     expect(text()).not.includes('Hank Aaron')
   })
+  it('turns account emails on from anywhere on the row, one save at a time, and says why one failed', async () => {
+    const f = fixture()
+    const saves: boolean[] = []
+    let release!: () => void
+    f.client.setAccountMail = async next => {
+      saves.push(next)
+      await new Promise<void>(resolve => {
+        release = resolve
+      })
+    }
+    await open(f)
+    const row = (): HTMLElement => find('Account emails')!
+    await press('Account emails')
+    // While that save is out the row takes no other press.
+    expect(row().getAttribute('aria-disabled')).equals('true')
+    await press('Account emails')
+    await act(async () => {
+      row().dispatchEvent(
+        new window.KeyboardEvent('keydown', { key: ' ', bubbles: true })
+      )
+    })
+    expect(saves).deep.equals([true])
+    await act(async () => {
+      release()
+    })
+    await settle()
+    expect(row().getAttribute('aria-checked')).equals('true')
+    expect(row().getAttribute('aria-disabled')).not.equals('true')
+    f.client.setAccountMail = async next => {
+      saves.push(next)
+      throw new Error('Mail offline')
+    }
+    await press('Account emails')
+    await settle()
+    expect(saves).deep.equals([true, false])
+    expect(text()).includes('Mail offline')
+    expect(row().getAttribute('aria-checked')).equals('true')
+  })
+  it(
+    'grows a refused save’s line in with its Retry, and collapses both as the next starts',
+    steadily(async () => {
+      const putBack = preferMotion(false)
+      try {
+        const f = fixture()
+        f.client.setAccountMail = async () => {
+          throw new Error('Mail offline')
+        }
+        await open(f)
+        await press('Account emails')
+        await settle()
+        // The settings card's own refused read is an alert too.
+        const said = (): Element | undefined =>
+          [...document.querySelectorAll('[role="alert"]')].find(
+            node => node.textContent === 'Mail offline'
+          )
+        const line = said()!
+        const held = (): RevealProps => propsAbove<RevealProps>(line, Reveal)[0]
+        expect(held().shown).equals(true)
+        expect(
+          propsAbove<RevealProps>(find('Retry accounts')!, Reveal)[0]
+        ).equals(held())
+        await layOutAll()
+        await settle(300)
+        f.client.setAccountMail = async () => {}
+        await press('Account emails')
+        expect(held().shown).equals(false)
+        expect(line.textContent).equals('Mail offline')
+        await settle(500)
+        expect(said()).equals(undefined)
+      } finally {
+        putBack()
+      }
+    })
+  )
   it('shows no matches, blocks suspended additions and recovers lookup failures', async () => {
     const f = fixture()
     f.users[1].suspended = true

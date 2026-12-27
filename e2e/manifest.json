@@ -10929,6 +10929,848 @@
       "file": "e2e/tests/app-shell/settings/cards.e2e.ts"
     },
     {
+      "id": "app-shell/settings/one-filled-pill#age-sheet",
+      "title": "A section shows one filled pill, and its other buttons still work",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AgeSheet.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "age-gate"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/one-filled-pill",
+      "file": "e2e/tests/app-shell/settings/one-filled-pill.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/one-filled-pill#create-season",
+      "title": "A section shows one filled pill, and its other buttons still work",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AgeSheet.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "age-gate"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/one-filled-pill",
+      "file": "e2e/tests/app-shell/settings/one-filled-pill.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/one-filled-pill#node-jev",
+      "title": "A section shows one filled pill, and its other buttons still work",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AgeSheet.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "age-gate"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/one-filled-pill",
+      "file": "e2e/tests/app-shell/settings/one-filled-pill.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/one-filled-pill#request-card",
+      "title": "A section shows one filled pill, and its other buttons still work",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AgeSheet.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "age-gate"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/one-filled-pill",
+      "file": "e2e/tests/app-shell/settings/one-filled-pill.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/one-filled-pill#safesport-confirm",
+      "title": "A section shows one filled pill, and its other buttons still work",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AgeSheet.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "age-gate"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/one-filled-pill",
+      "file": "e2e/tests/app-shell/settings/one-filled-pill.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/one-filled-pill#tv-other-server",
+      "title": "A section shows one filled pill, and its other buttons still work",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AgeSheet.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "age-gate"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/one-filled-pill",
+      "file": "e2e/tests/app-shell/settings/one-filled-pill.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/rows-phone#dates-in-two-lines",
+      "title": "On a phone, a settings row flips its switch from its words, a season is chosen by its row, and dates of two lines are read whole",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/DateRangePicker.tsx",
+        "src/app/components/DateRangeRow.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/app/components/RadioRows.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/umpires/UmpireSettingsCard.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "long-lists"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "wrong-data",
+        "not-saved"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/rows-phone",
+      "file": "e2e/tests/app-shell/settings/rows-phone.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/rows-phone#toggle-and-radio",
+      "title": "On a phone, a settings row flips its switch from its words, a season is chosen by its row, and dates of two lines are read whole",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/DateRangePicker.tsx",
+        "src/app/components/DateRangeRow.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/app/components/RadioRows.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/umpires/UmpireSettingsCard.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "long-lists"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "wrong-data",
+        "not-saved"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/rows-phone",
+      "file": "e2e/tests/app-shell/settings/rows-phone.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/state-motion#age-sheet",
+      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AgeEntry.tsx",
+        "src/app/chat/AgeGate.tsx",
+        "src/app/chat/AgeSheet.tsx",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/GroupPictureChooser.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/components/MovingCardList.tsx",
+        "src/app/components/MutedText.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/app/components/RadioRows.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/RowError.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/ParentChooser.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx",
+        "src/app/umpires/UmpireSettingsCard.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "age-gate"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/state-motion",
+      "file": "e2e/tests/app-shell/settings/state-motion.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/state-motion#create-flow",
+      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AgeEntry.tsx",
+        "src/app/chat/AgeGate.tsx",
+        "src/app/chat/AgeSheet.tsx",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/GroupPictureChooser.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/components/MovingCardList.tsx",
+        "src/app/components/MutedText.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/app/components/RadioRows.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/RowError.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/ParentChooser.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx",
+        "src/app/umpires/UmpireSettingsCard.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "age-gate"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/state-motion",
+      "file": "e2e/tests/app-shell/settings/state-motion.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/state-motion#create-team",
+      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AgeEntry.tsx",
+        "src/app/chat/AgeGate.tsx",
+        "src/app/chat/AgeSheet.tsx",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/GroupPictureChooser.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/components/MovingCardList.tsx",
+        "src/app/components/MutedText.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/app/components/RadioRows.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/RowError.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/ParentChooser.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx",
+        "src/app/umpires/UmpireSettingsCard.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "age-gate"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/state-motion",
+      "file": "e2e/tests/app-shell/settings/state-motion.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/state-motion#node-admin",
+      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AgeEntry.tsx",
+        "src/app/chat/AgeGate.tsx",
+        "src/app/chat/AgeSheet.tsx",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/GroupPictureChooser.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/components/MovingCardList.tsx",
+        "src/app/components/MutedText.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/app/components/RadioRows.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/RowError.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/ParentChooser.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx",
+        "src/app/umpires/UmpireSettingsCard.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "age-gate"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/state-motion",
+      "file": "e2e/tests/app-shell/settings/state-motion.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/state-motion#request-card",
+      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AgeEntry.tsx",
+        "src/app/chat/AgeGate.tsx",
+        "src/app/chat/AgeSheet.tsx",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/GroupPictureChooser.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/components/MovingCardList.tsx",
+        "src/app/components/MutedText.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/app/components/RadioRows.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/RowError.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/ParentChooser.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx",
+        "src/app/umpires/UmpireSettingsCard.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "age-gate"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/state-motion",
+      "file": "e2e/tests/app-shell/settings/state-motion.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/state-motion#safesport",
+      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AgeEntry.tsx",
+        "src/app/chat/AgeGate.tsx",
+        "src/app/chat/AgeSheet.tsx",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/GroupPictureChooser.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/components/MovingCardList.tsx",
+        "src/app/components/MutedText.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/app/components/RadioRows.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/RowError.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/ParentChooser.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx",
+        "src/app/umpires/UmpireSettingsCard.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "age-gate"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/state-motion",
+      "file": "e2e/tests/app-shell/settings/state-motion.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/state-motion#scheduler-constraint",
+      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AgeEntry.tsx",
+        "src/app/chat/AgeGate.tsx",
+        "src/app/chat/AgeSheet.tsx",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/GroupPictureChooser.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/components/MovingCardList.tsx",
+        "src/app/components/MutedText.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/app/components/RadioRows.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/RowError.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/ParentChooser.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx",
+        "src/app/umpires/UmpireSettingsCard.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "age-gate"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/state-motion",
+      "file": "e2e/tests/app-shell/settings/state-motion.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/state-motion#season-settings",
+      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AgeEntry.tsx",
+        "src/app/chat/AgeGate.tsx",
+        "src/app/chat/AgeSheet.tsx",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/GroupPictureChooser.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/components/MovingCardList.tsx",
+        "src/app/components/MutedText.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/app/components/RadioRows.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/RowError.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/ParentChooser.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx",
+        "src/app/umpires/UmpireSettingsCard.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "age-gate"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/state-motion",
+      "file": "e2e/tests/app-shell/settings/state-motion.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/state-motion#tv-login",
+      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AgeEntry.tsx",
+        "src/app/chat/AgeGate.tsx",
+        "src/app/chat/AgeSheet.tsx",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/GroupPictureChooser.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/components/MovingCardList.tsx",
+        "src/app/components/MutedText.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/app/components/RadioRows.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/RowError.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/ParentChooser.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx",
+        "src/app/umpires/UmpireSettingsCard.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "age-gate"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/state-motion",
+      "file": "e2e/tests/app-shell/settings/state-motion.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/state-motion#umpire-card",
+      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AgeEntry.tsx",
+        "src/app/chat/AgeGate.tsx",
+        "src/app/chat/AgeSheet.tsx",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/GroupPictureChooser.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/components/MovingCardList.tsx",
+        "src/app/components/MutedText.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/app/components/RadioRows.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/RowError.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/ParentChooser.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx",
+        "src/app/umpires/UmpireSettingsCard.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "age-gate"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/state-motion",
+      "file": "e2e/tests/app-shell/settings/state-motion.e2e.ts"
+    },
+    {
       "id": "app-shell/sidebar/wide-sidebar#breakpoint",
       "title": "The wide sidebar replaces the tab bar at 1216 wide, opens every row, and leaves room for Tess",
       "kind": "e2e",
@@ -34921,6 +35763,10 @@
       "title": "A league, division and team are created from an empty Home, edited, and found signed out",
       "kind": "e2e",
       "covers": [
+        "src/app/components/DateRangePicker.tsx",
+        "src/app/components/DateRangeRow.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/app/components/RadioRows.tsx",
         "src/app/screens/CreateGroupScreen.tsx",
         "src/app/screens/GroupLocationPage.tsx",
         "src/app/screens/GroupSettingsScreen.tsx",
@@ -34965,6 +35811,10 @@
       "title": "A league, division and team are created from an empty Home, edited, and found signed out",
       "kind": "e2e",
       "covers": [
+        "src/app/components/DateRangePicker.tsx",
+        "src/app/components/DateRangeRow.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/app/components/RadioRows.tsx",
         "src/app/screens/CreateGroupScreen.tsx",
         "src/app/screens/GroupLocationPage.tsx",
         "src/app/screens/GroupSettingsScreen.tsx",
@@ -35009,6 +35859,10 @@
       "title": "A league, division and team are created from an empty Home, edited, and found signed out",
       "kind": "e2e",
       "covers": [
+        "src/app/components/DateRangePicker.tsx",
+        "src/app/components/DateRangeRow.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/app/components/RadioRows.tsx",
         "src/app/screens/CreateGroupScreen.tsx",
         "src/app/screens/GroupLocationPage.tsx",
         "src/app/screens/GroupSettingsScreen.tsx",
@@ -35053,6 +35907,10 @@
       "title": "A league, division and team are created from an empty Home, edited, and found signed out",
       "kind": "e2e",
       "covers": [
+        "src/app/components/DateRangePicker.tsx",
+        "src/app/components/DateRangeRow.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/app/components/RadioRows.tsx",
         "src/app/screens/CreateGroupScreen.tsx",
         "src/app/screens/GroupLocationPage.tsx",
         "src/app/screens/GroupSettingsScreen.tsx",
@@ -35097,6 +35955,106 @@
       "title": "A league, division and team are created from an empty Home, edited, and found signed out",
       "kind": "e2e",
       "covers": [
+        "src/app/components/DateRangePicker.tsx",
+        "src/app/components/DateRangeRow.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/app/components/RadioRows.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/GroupLocationPage.tsx",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/GroupScreen.tsx",
+        "src/app/screens/LoginScreen.tsx",
+        "src/server/groups/createGroup.ts",
+        "src/server/groups/publicSummary.ts",
+        "src/server/routes/groups.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "api-garbage",
+        "wrong-data",
+        "not-saved",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "people/groups/create",
+      "file": "e2e/tests/people/groups/create.e2e.ts"
+    },
+    {
+      "id": "people/groups/create#time-frame-refused",
+      "title": "A league, division and team are created from an empty Home, edited, and found signed out",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/DateRangePicker.tsx",
+        "src/app/components/DateRangeRow.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/app/components/RadioRows.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/GroupLocationPage.tsx",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/GroupScreen.tsx",
+        "src/app/screens/LoginScreen.tsx",
+        "src/server/groups/createGroup.ts",
+        "src/server/groups/publicSummary.ts",
+        "src/server/routes/groups.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "api-garbage",
+        "wrong-data",
+        "not-saved",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "people/groups/create",
+      "file": "e2e/tests/people/groups/create.e2e.ts"
+    },
+    {
+      "id": "people/groups/create#time-frame-seasons",
+      "title": "A league, division and team are created from an empty Home, edited, and found signed out",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/DateRangePicker.tsx",
+        "src/app/components/DateRangeRow.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/app/components/RadioRows.tsx",
         "src/app/screens/CreateGroupScreen.tsx",
         "src/app/screens/GroupLocationPage.tsx",
         "src/app/screens/GroupSettingsScreen.tsx",

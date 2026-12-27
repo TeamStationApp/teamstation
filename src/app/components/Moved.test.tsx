@@ -19,7 +19,12 @@ import {
   useErrorLine,
   useMoved
 } from './Moved'
-import { MOVE_FADE, MOVE_FADE_MS, PHONE_CROSS_FADE } from './presenceMotion'
+import {
+  CROSS_FADE_MS,
+  MOVE_FADE,
+  MOVE_FADE_MS,
+  PHONE_CROSS_FADE
+} from './presenceMotion'
 
 describe('what moves with a page', () => {
   let undo: Array<() => void> = []
@@ -376,12 +381,11 @@ describe('what moves with a page', () => {
       held.pause()
       const gone = new FakeMove()
       gone.currentTime = 100
-      await open([fade, held, gone])
-      expect([fade, held, gone].map(move => move.playState)).deep.equals([
-        'running',
-        'paused',
-        'running'
-      ])
+      const cross = new FakeMove(CROSS_FADE_MS)
+      await open([fade, held, gone, cross])
+      expect([fade, held, gone, cross].map(move => move.playState)).deep.equals(
+        ['running', 'paused', 'running', 'running']
+      )
       expect(frames).length(0)
       await unmount()
       const move = new FakeMove()
@@ -684,7 +688,11 @@ describe('what moves with a page', () => {
     let waiting: Map<object, () => void>
     let draw: (words: string, arrangement: string) => void
 
-    function Page({ anchor }: { anchor?: 'end' }): React.ReactElement {
+    function Page({
+      anchor
+    }: {
+      anchor?: 'end' | 'topEnd'
+    }): React.ReactElement {
       const [[words, arrangement], set] = React.useState(['one', ''])
       draw = (next, around) => {
         set([next, around])
@@ -707,7 +715,10 @@ describe('what moves with a page', () => {
       )
     }
 
-    async function open(reduced = true, anchor?: 'end'): Promise<void> {
+    async function open(
+      reduced = true,
+      anchor?: 'end' | 'topEnd'
+    ): Promise<void> {
       place = 0
       pressed = []
       holdWaits()
@@ -927,14 +938,19 @@ describe('what moves with a page', () => {
     })
 
     it('stand at the end of their row', async () => {
-      await open(true, 'end')
-      await change('two', 'a', 100)
-      const box = getComputedStyle(find('one').closest('[aria-hidden="true"]')!)
-      expect([box.position, box.right, box.left]).deep.equals([
-        'absolute',
-        '0px',
-        'auto'
-      ])
+      for (const anchor of ['end', 'topEnd'] as const) {
+        await open(true, anchor)
+        await change('two', 'a', 100)
+        const box = getComputedStyle(
+          find('one').closest('[aria-hidden="true"]')!
+        )
+        expect([box.position, box.right, box.left]).deep.equals([
+          'absolute',
+          '0px',
+          'auto'
+        ])
+        await unmount()
+      }
     })
 
     it('fade on their own on the phones', async () => {
