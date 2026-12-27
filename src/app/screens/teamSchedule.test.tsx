@@ -15,6 +15,7 @@ import type {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { userIdOfGumbo } from '../../common/userId'
+import { preferMotion } from '../../test/gameFormDom'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
 import {
   listProps,
@@ -23,6 +24,7 @@ import {
   reportAnchor
 } from '../../test/PagedListStandIn'
 import { pageOfGames } from '../../test/pageOf'
+import { layOutEach, onPhone } from '../../test/revealDom'
 import {
   FIRST_ROW,
   type FixtureDivision,
@@ -33,6 +35,7 @@ import {
   TEAM_NAME,
   teamScheduleAnswer
 } from '../../test/teamScheduleFixture'
+import { ContentEase } from '../components/contentEase'
 import { Screen } from '../components/Screen'
 import { type PagedRows, usePagedList } from '../hooks/usePagedList'
 import { cacheFileName, openCacheStore } from '../sync/cacheStore'
@@ -623,6 +626,80 @@ describe('a team’s schedule, a page at a time', function () {
       reportAnchor(420)
     })
     expect(heard).deep.equals([420])
+  })
+
+  it('eases Add Game out and in with the role that has it, and tells the page of each', async function () {
+    const motion = preferMotion(false)
+    const layout = layOutEach(() => 40)
+    const phone = onPhone()
+    try {
+      const told: Array<[number, number]> = []
+      const client = fixtureClient('empty')
+      function Rows(props: { onCreateGame?: () => void }): React.ReactElement {
+        const list = usePagedList<GameSummary>({
+          listKey: 'rows',
+          keyOf: game => game.id,
+          read: async () => await client.teamGamesPage(TEAM_ID)
+        })
+        return (
+          <Screen pagedList>
+            <ScheduleRows
+              client={client}
+              list={list}
+              teamId={TEAM_ID}
+              nonMemberView={false}
+              nextRow={{}}
+              onOpen={() => undefined}
+              onCreateGame={props.onCreateGame}
+            />
+          </Screen>
+        )
+      }
+      const tell = (change: number, ms: number): void => {
+        told.push([change, ms])
+      }
+      host = document.createElement('div')
+      document.body.appendChild(host)
+      root = createRoot(host)
+      const draw = async (onCreateGame?: () => void): Promise<void> => {
+        await act(async () => {
+          root?.render(
+            <ThemeProvider>
+              <ContentEase.Provider value={tell}>
+                <Rows onCreateGame={onCreateGame} />
+              </ContentEase.Provider>
+            </ThemeProvider>
+          )
+        })
+      }
+      const rest = async (): Promise<void> => {
+        await act(async () => {
+          await delay(700)
+        })
+      }
+      const add = (): Element | null =>
+        document.querySelector('[data-testid="add-game-button"]')
+      await draw(() => undefined)
+      await rest()
+      expect(add()).not.equals(null)
+      told.length = 0
+      // The role is taken: still drawn, out of reach, the page told at once.
+      await draw()
+      expect(add()?.closest('[aria-hidden="true"]') == null).equals(false)
+      expect(told).deep.equals([[-40, 400]])
+      await rest()
+      expect(add()).equals(null)
+      // And given again.
+      told.length = 0
+      await draw(() => undefined)
+      await rest()
+      expect(add()?.closest('[aria-hidden="true"]') == null).equals(true)
+      expect(told.map(([change]) => change)).deep.equals([40])
+    } finally {
+      phone()
+      layout()
+      motion()
+    }
   })
 
   /** The fixture's rows, a few at a time. */
