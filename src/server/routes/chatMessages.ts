@@ -79,6 +79,7 @@ const asEnvelope = asObject({
   senderIdentityId: asIdentityId,
   targetIds: asOptional(asArray(asMessageId)),
   attachmentIds: asOptional(asArray(asAttachmentId)),
+  posterAttachmentIds: asOptional(asArray(asAttachmentId)),
   previewAttachmentId: asOptional(asAttachmentId),
   nonce: asBase64urlBytes(24),
   ciphertext: asBase64urlBytes(1, MAX_CIPHERTEXT),
@@ -87,9 +88,10 @@ const asEnvelope = asObject({
 
 /**
  * A message envelope: `targetIds` on the two delete kinds and nowhere else,
- * `attachmentIds` on posts only, neither repeating an id. A post or an edit
- * may name its link preview's thumbnail as `previewAttachmentId`, which is
- * stored with the message's other attachments.
+ * `attachmentIds` on posts only, neither repeating an id. A post may name the
+ * posters of its videos as `posterAttachmentIds`, and a post or an edit its
+ * link preview's thumbnail as `previewAttachmentId`: both are stored with the
+ * message's other attachments.
  */
 const asMessageBody: Cleaner<MessageBody> = raw => {
   const body = asEnvelope(raw)
@@ -110,6 +112,7 @@ const asMessageBody: Cleaner<MessageBody> = raw => {
   ) {
     throw new TypeError(`Expected 1 to ${MAX_TARGETS} different targetIds`)
   }
+  const { posterAttachmentIds: posters = [], ...envelope } = body
   const attachmentIds = body.attachmentIds ?? []
   if (attachmentIds.length > 0 && body.kind !== 'post') {
     throw new TypeError('Only a post carries attachmentIds')
@@ -122,19 +125,27 @@ const asMessageBody: Cleaner<MessageBody> = raw => {
       `Expected at most ${MAX_ATTACHMENTS} different attachmentIds`
     )
   }
+  if (posters.length > 0 && body.kind !== 'post') {
+    throw new TypeError('Only a post carries posterAttachmentIds')
+  }
+  const stored = [...attachmentIds, ...posters]
+  if (
+    posters.length > MAX_ATTACHMENTS ||
+    new Set(stored).size !== stored.length
+  ) {
+    throw new TypeError(
+      `Expected at most ${MAX_ATTACHMENTS} different posterAttachmentIds, none of them in attachmentIds`
+    )
+  }
   if (body.previewAttachmentId != null) {
     if (
       (body.kind !== 'post' && body.kind !== 'edit') ||
-      attachmentIds.includes(body.previewAttachmentId)
+      stored.includes(body.previewAttachmentId)
     )
       throw new TypeError('Invalid preview attachment')
-    return {
-      ...body,
-      targetIds,
-      attachmentIds: [...attachmentIds, body.previewAttachmentId]
-    }
+    stored.push(body.previewAttachmentId)
   }
-  return { ...body, targetIds, attachmentIds }
+  return { ...envelope, targetIds, attachmentIds: stored }
 }
 
 const asReadBody = asObject({
