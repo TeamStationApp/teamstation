@@ -45,7 +45,7 @@ export const PREFIX = 'e2e-fixtures/synthetic'
 export const LABELS = ['SynthA', 'SynthB', 'SynthC', 'SynthD', 'Synthetic']
 export const DEFAULT_MINUTES = 30
 /** Where an upload stages its files on the seat droplet, and nowhere else. */
-const STAGING = /^\/tmp\/e2e-fixtures-\d+$/
+const STAGING = /^\/tmp\/e2e-fixtures-[A-Za-z0-9]+$/
 
 /** A file's sha256 and size, read as a stream. */
 export async function digest(file) {
