@@ -4,6 +4,7 @@ import android.app.Application
 import app.teamstation.observability.NativeSentryPrivacy
 import app.teamstation.app.browser.ExternalBrowserPackage
 import app.teamstation.app.chat.ChatComposerKeysPackage
+import app.teamstation.app.chat.ChatVideoPosterPackage
 import app.teamstation.app.chat.ComposerRidePackage
 import app.teamstation.app.cues.CueSoundsPackage
 import app.teamstation.app.feedback.HapticsPackage
@@ -42,6 +43,8 @@ class MainApplication : Application(), ReactApplication {
       // Native's autolinking, so they are added by hand.
       add(ExpoModulesPackage())
       add(ChatComposerKeysPackage())
+      // A frame of a picked video, for its poster in a chat.
+      add(ChatVideoPosterPackage())
       // Keeps a conversation's composer and history on the keyboard's edge.
       add(ComposerRidePackage())
       // The app's own TurboModules, which autolinking does not see.

@@ -503,6 +503,35 @@ describe("the fault proxy's request rules", function () {
     }
   }).timeout(10000)
 
+  it('fails a file’s part by its size, and lets a larger one through', async function () {
+    const api = await upstream()
+    const rules = new RequestRules()
+    const proxy = await startFaultProxy({
+      target: `http://127.0.0.1:${api.port}`,
+      rules
+    })
+    try {
+      rules.install({
+        class: 'attachment-part',
+        action: 'fail',
+        bytesAtMost: 4
+      })
+      const put = async (body: string): Promise<number> => {
+        const answer = await fetch(
+          `${proxy.url}/api/v1/chat/attachments/a/parts/0`,
+          { method: 'PUT', body }
+        )
+        await answer.arrayBuffer()
+        return answer.status
+      }
+      expect([await put('four'), await put('fives')]).deep.equals([503, 201])
+      expect(api.requests.map(({ body }) => body)).deep.equals(['fives'])
+    } finally {
+      await proxy.close()
+      api.close()
+    }
+  }).timeout(10000)
+
   it('leaves a request whose client closes while its person is looked up', async function () {
     const api = await upstream()
     const rules = new RequestRules()
