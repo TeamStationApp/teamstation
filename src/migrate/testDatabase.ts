@@ -8,12 +8,13 @@
 import { createHash } from 'node:crypto'
 import { hostname } from 'node:os'
 
-import { Client, Pool } from 'pg'
+import { Client, Pool, type PoolClient } from 'pg'
 
 import { migration156SeasonsToDivisions } from './migrations/156seasonsToDivisions'
 import { migration157ThinSeasons } from './migrations/157thinSeasons'
 import { migration158SeasonPlayers } from './migrations/158seasonPlayers'
 import { migration159SeasonDraftsAssessments } from './migrations/159seasonDraftsAssessments'
+import { fill, migration160Slugs, settle } from './migrations/160slugs'
 import type { Migration } from './runner'
 import { migrateUp } from './runner'
 
@@ -41,14 +42,15 @@ export async function addPlayerNamePrivacy(pool: Pool): Promise<void> {
  * replays an older migration's own SQL on the full schema: that SQL meets the
  * season tables it was written for, and every row goes back through 156 and
  * 157 afterwards, each division in no season. 157 goes first, since 156's
- * `down` names its divisions `seasons`, and 159 and 158 before 157, whose
- * seasons their rows name: 158's table comes back empty. `run` executes one SQL text on the
- * test's connection or transaction.
+ * `down` names its divisions `seasons`, and 160, 159 and 158 before 157, whose
+ * seasons their rows name: 158's table comes back empty, and 160's with new
+ * slugs. `run` executes one SQL text on the test's connection or transaction.
  */
 export async function withSeasonNames<T>(
-  run: (text: string) => Promise<unknown>,
+  run: (text: string) => Promise<{ rows: unknown[] }>,
   fn: () => Promise<T>
 ): Promise<T> {
+  await run(migration160Slugs.down)
   await run(migration159SeasonDraftsAssessments.down)
   await run(migration158SeasonPlayers.down)
   await run(migration157ThinSeasons.down)
@@ -60,6 +62,11 @@ export async function withSeasonNames<T>(
     await run(migration157ThinSeasons.up)
     await run(migration158SeasonPlayers.up)
     await run(migration159SeasonDraftsAssessments.up)
+    await run(migration160Slugs.up)
+    // Its steps without the lock: only the test writes to this database.
+    const client = { query: run } as unknown as PoolClient
+    await fill(client)
+    await settle(client, performance.now(), 60_000)
   }
 }
 

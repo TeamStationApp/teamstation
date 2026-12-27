@@ -36,13 +36,18 @@ import {
 } from '../components'
 import { ActionList, CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
+import { EasedHeader } from '../components/EasedHeader'
+import { Expanding } from '../components/Expanding'
 import { FollowButton } from '../components/FollowButton'
+import { HeroSlug } from '../components/HeroSlug'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { KindOverFollow, KindPill } from '../components/KindPill'
+import { MotionListCard } from '../components/MotionListCard'
 import { PillButton } from '../components/PillTabs'
 import { useMovedTransition } from '../components/presenceMotion'
 import { Reveal, useLeaving } from '../components/Reveal'
 import { columnSpace } from '../components/Screen'
+import { SteadyButton } from '../components/SteadyButton'
 import { StickySectionLayout } from '../components/StickySectionLayout'
 import { TabPages } from '../components/TabPages'
 import { useMotionPreference } from '../components/useMotionPreference'
@@ -73,6 +78,8 @@ const DIVISION_PAGE = 20
 
 export interface LeaguePageProps {
   client: TeamStationClient
+  /** Keeps Follow's room until the reader's follows are read. */
+  signedIn?: boolean
   detail: GroupDetail
   onOpen: (group: GroupRef) => void
   /** `seasonId`: a division made in that season of the league. */
@@ -394,6 +401,7 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
             <LeagueHeroContent
               client={client}
               detail={detail}
+              signedIn={props.signedIn}
               onSettings={() => {
                 props.onSettings(league)
               }}
@@ -485,7 +493,7 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
                 gapBefore={sectionGap}
                 layout={seasonsMoved}
               >
-                <Button
+                <SteadyButton
                   label="See more"
                   accessibilityLabel="See more seasons"
                   kind="text"
@@ -499,7 +507,7 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
           )}
           {tab === 'divisions' && (
             <View style={styles.section}>
-              <SectionHeader
+              <EasedHeader
                 title="Divisions"
                 note={String(divisions.length)}
                 actions={
@@ -532,62 +540,76 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
               >
                 <Text style={styles.muted}>Loading…</Text>
               </Reveal>
-              {everySeason != null &&
-              !unread &&
-              divisionTabRows.length === 0 &&
-              entries.entries.length === 0 ? (
+              <Reveal
+                shown={
+                  everySeason != null && !unread && divisionTabRows.length === 0
+                }
+                gapBefore={sectionGap}
+              >
                 <Card>
                   <Text style={styles.muted}>
                     No divisions in this league yet.
                   </Text>
                 </Card>
-              ) : (
-                entries.entries.map(({ key, item: entry, shown, fresh }) => (
-                  <Reveal
-                    key={key}
-                    shown={shown}
-                    appear={fresh && listedBefore.current}
-                    gapBefore={sectionGap}
-                    layout={moved}
-                    onGone={() => {
-                      entries.gone(key)
-                    }}
-                  >
-                    {entry.kind === 'division' ? (
-                      <ActionList bounded>
-                        {divisionRow(entry.division)}
-                      </ActionList>
-                    ) : (
-                      <View style={styles.season}>
-                        <View style={styles.seasonPill}>
-                          <PillButton
-                            label={entry.season.name}
-                            accessibilityLabel={`Open season ${entry.season.name}`}
-                            selected={false}
-                            onPress={() => {
-                              props.onOpenSeason?.(entry.season.id)
-                            }}
-                          />
-                        </View>
-                        {entry.season.divisions.length === 0 ? (
-                          <Card>
-                            <Text style={styles.muted}>No divisions yet</Text>
-                          </Card>
-                        ) : (
-                          <ActionList bounded>
+              </Reveal>
+              {entries.entries.map(({ key, item: entry, shown, fresh }) => (
+                <Reveal
+                  key={key}
+                  shown={shown}
+                  appear={fresh && listedBefore.current}
+                  gapBefore={sectionGap}
+                  layout={moved}
+                  onGone={() => {
+                    entries.gone(key)
+                  }}
+                >
+                  {entry.kind === 'division' ? (
+                    <ActionList bounded>
+                      {divisionRow(entry.division)}
+                    </ActionList>
+                  ) : (
+                    <View style={styles.season}>
+                      <View style={styles.seasonPill}>
+                        <PillButton
+                          label={entry.season.name}
+                          accessibilityLabel={`Open season ${entry.season.name}`}
+                          selected={false}
+                          onPress={() => {
+                            props.onOpenSeason?.(entry.season.id)
+                          }}
+                        />
+                      </View>
+                      <Expanding
+                        quiet
+                        open={entry.season.divisions.length === 0}
+                        gap={theme.rem(theme.spaceSmRem)}
+                      >
+                        <Card>
+                          <Text style={styles.muted}>No divisions yet</Text>
+                        </Card>
+                      </Expanding>
+                      {/* A division that leaves closes its row, and the last
+                          one the card. */}
+                      <Expanding
+                        quiet
+                        open={entry.season.divisions.length > 0}
+                        gap={theme.rem(theme.spaceSmRem)}
+                      >
+                        <CardThemeScope>
+                          <MotionListCard quiet>
                             {entry.season.divisions.map(division =>
                               divisionRow({
                                 ...division,
                                 imageUrl: division.logoUrl
                               })
                             )}
-                          </ActionList>
-                        )}
-                      </View>
-                    )}
-                  </Reveal>
-                ))
-              )}
+                          </MotionListCard>
+                        </CardThemeScope>
+                      </Expanding>
+                    </View>
+                  )}
+                </Reveal>
+              ))}
               {/* See more collapses out once the last entries are on show,
                   rather than leaving the Auto-Scheduler to jump up. */}
               <Reveal
@@ -622,7 +644,7 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
           )}
           {tab === 'teams' && (
             <View style={styles.section}>
-              <SectionHeader
+              <EasedHeader
                 title="Teams"
                 note={String(allTeams.length)}
                 actions={
@@ -1023,13 +1045,16 @@ function useMoreUntilGrown(left: boolean): boolean {
 function LeagueHeroContent({
   client,
   detail,
+  signedIn = false,
   onSettings
 }: {
   client: TeamStationClient
   detail: GroupDetail
+  signedIn?: boolean
   onSettings: () => void
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
   const { group } = detail
   const league: GroupRef = { kind: 'league', id: group.id }
   return (
@@ -1047,7 +1072,12 @@ function LeagueHeroContent({
           // A visitor who neither runs this league nor belongs to it
           // follows it where an administrator has the gear.
           <KindOverFollow label="League">
-            <FollowButton client={client} group={league} name={group.name} />
+            <FollowButton
+              client={client}
+              group={league}
+              name={group.name}
+              room={signedIn}
+            />
           </KindOverFollow>
         ) : (
           <KindPill label="League" />
@@ -1066,6 +1096,12 @@ function LeagueHeroContent({
           ? 'Location not set'
           : localityLabel(group.locality)}
       </Text>
+      <HeroSlug
+        of="group"
+        name={group.name}
+        slug={detail.slug}
+        gap={theme.rem(theme.spaceMdRem)}
+      />
     </>
   )
 }

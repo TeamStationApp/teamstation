@@ -249,9 +249,7 @@ describe('search socket', function () {
     expect(first).include({ type: 'results', seq: 1, stage: 'lexicographic' })
     expect(names(first)).include.members(['Demo Hawks', 'Demo Eagles'])
     expect(
-      first.results.every(
-        result => result.kind !== 'person' && result.follow == null
-      )
+      first.results.every(result => 'follow' in result && result.follow == null)
     ).equals(true)
     search(client, 2, 'mookie betts')
     expect(names(await client.next())).deep.equals([])
@@ -437,7 +435,7 @@ describe('search socket', function () {
     ).include({ kind: 'team', follow: null })
     expect(
       groups.results.every(
-        result => result.kind !== 'person' && result.follow == null
+        result => 'follow' in result && result.follow == null
       )
     ).equals(true)
     search(client, 3, 'mookie', { mode: 'people', forTeam: f.teamA })
@@ -492,7 +490,7 @@ describe('search socket', function () {
       expect(names(first)).include.members(['Demo Hawks', 'Demo Eagles'])
       expect(
         first.results.every(
-          result => result.kind !== 'person' && result.follow == null
+          result => 'follow' in result && result.follow == null
         )
       ).equals(true)
       search(client, 2, 'mookie betts')
