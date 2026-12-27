@@ -1,6 +1,7 @@
 import { expect } from 'chai'
-import { afterEach, before, describe, it } from 'mocha'
+import { afterEach, before, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
+import { Platform } from 'react-native'
 
 import { type RosterEntry, TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
@@ -16,6 +17,7 @@ import {
   inProgressGame,
   REPLAY_TEAMS,
   replayActions,
+  replaySetup,
   scored
 } from '../../test/replayGameFixture'
 import { tsBallpark } from '../theme/tsBallpark'
@@ -606,37 +608,88 @@ function smoothBox(atBatIndex: number): HTMLElement {
   return line(atBatIndex).firstElementChild as HTMLElement
 }
 
-/** Tells a line's content how tall it laid out, as a browser would. */
-async function layOut(atBatIndex: number, height: number): Promise<void> {
-  const measured = smoothBox(atBatIndex).firstElementChild as
+/** Tells the content of a `Smooth` box how tall it laid out, as a page would. */
+async function layOutIn(box: HTMLElement, height: number): Promise<void> {
+  const measured = box.firstElementChild as
     (HTMLElement & { __reactLayoutHandler?: (event: unknown) => void }) | null
   const handler = measured?.__reactLayoutHandler
-  expect(typeof handler, `line ${atBatIndex} measures`).equals('function')
+  expect(typeof handler, 'the content measures').equals('function')
   await act(async () => {
     handler!({ nativeEvent: { layout: { x: 0, y: 0, width: 320, height } } })
   })
   await settle(400)
 }
 
+async function layOut(atBatIndex: number, height: number): Promise<void> {
+  await layOutIn(smoothBox(atBatIndex), height)
+}
+
+/** The one element drawn with `testId`. */
+function drawnAs(testId: string): HTMLElement {
+  const found = document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)
+  if (found == null) throw new Error(`no ${testId}`)
+  return found
+}
+
+/** The height a box is held at, and what it does with what does not fit. */
+function held(box: HTMLElement): { height: string; overflow: string } {
+  return { height: box.style.height, overflow: box.style.overflowY }
+}
+
+/** Gerrit Cole back in to pitch for Luis Gil, once Muncy has singled. */
+function pitchingChange(): ScoringAction {
+  const { players } = replaySetup().sides.away
+  return {
+    type: 'lineup',
+    kind: 'substitute',
+    side: 'away',
+    player: players[8],
+    replaces: players[10],
+    position: 'P'
+  }
+}
+
 /**
- * `stored` played on until the half it is in ends: the bottom of the 2nd
- * is over and the top of the 3rd is up.
+ * The actions up to Muncy's single, a called strike among them, as
+ * `liveGames` stores his at-bat, and the actions left after it.
  */
-async function halfEnded(stored: StoredGame): Promise<StoredGame> {
+function aroundStored(): { stored: ScoringAction[]; left: ScoringAction[] } {
   const actions = replayActions()
   const cut = inProgressCut(actions)
-  const strike: ScoringAction = { type: 'pitch', call: 'C' }
-  for (let close = cut + 1; close < actions.length; close++) {
-    const action = actions[close]
-    if (action.type !== 'gameFlow' || action.kind !== 'closePlay') continue
-    const played = await scored([
+  const after = actions.findIndex((action, i) => i > cut && closes(action)) + 1
+  return {
+    stored: [
       ...actions.slice(0, cut + 1),
-      strike,
-      ...actions.slice(cut + 1, close + 1)
-    ])
+      { type: 'pitch', call: 'C' },
+      ...actions.slice(cut + 1, after)
+    ],
+    left: actions.slice(after)
+  }
+}
+
+function closes(action: ScoringAction): boolean {
+  return action.type === 'gameFlow' && action.kind === 'closePlay'
+}
+
+/** Muncy's at-bat stored, then the pitching change. */
+async function pitcherChanged(): Promise<StoredGame> {
+  const played = await scored([...aroundStored().stored, pitchingChange()])
+  return { ...played, ...LIVE_READ, playsDigest: 'd3' }
+}
+
+/**
+ * The game played on until the half it is in ends: the bottom of the 2nd is
+ * over and the top of the 3rd is up. `during` is scored as well, once
+ * Muncy's at-bat is stored.
+ */
+async function halfEnded(during: ScoringAction[] = []): Promise<StoredGame> {
+  const { stored, left } = aroundStored()
+  for (const [i, action] of left.entries()) {
+    if (!closes(action)) continue
+    const played = await scored([...stored, ...during, ...left.slice(0, i + 1)])
     const about = played.currentPlay?.about
     if (about?.inning === 2 && about.halfInning === 'bottom') continue
-    return { ...played, ...LIVE_READ, playsDigest: 'd3' }
+    return { ...played, ...LIVE_READ, playsDigest: 'd4' }
   }
   throw new Error('the bottom of the 2nd never ends')
 }
@@ -751,7 +804,7 @@ describe('the Plays tab stream, live', function () {
   })
 
   it('lets a line go to its own height once its half has ended', async () => {
-    const ended = await halfEnded(games.stored)
+    const ended = await halfEnded()
     const { client } = clientFor(async () => games.start)
     const { socket, send } = fakeSocket()
     await mount(
@@ -766,6 +819,11 @@ describe('the Plays tab stream, live', function () {
     // Muncy's at-bat, drawn with the stream, and the next batter's, which
     // arrives live.
     await send(change(editsBetween(games.start, games.stored)))
+    // What arrives opens from nothing, and a browser hides what does not fit.
+    expect(held(smoothBox(next()))).deep.equals({
+      height: '0px',
+      overflow: 'hidden'
+    })
     for (const atBat of [shown(), next()]) {
       await layOut(atBat, 56)
       // In the half being played, each holds the height it eases.
@@ -781,6 +839,121 @@ describe('the Plays tab stream, live', function () {
       expect(smoothBox(atBat).style.overflowY, `${atBat}`).not.equals('hidden')
     }
   })
+
+  for (const os of ['ios', 'android'] as const)
+    describe(`on ${os}`, () => {
+      const was = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+      beforeEach(() => {
+        Object.defineProperty(Platform, 'OS', { ...was, value: os })
+      })
+      // Taken down while it is still the platform it was drawn on.
+      afterEach(async () => {
+        await unmount()
+        Object.defineProperty(Platform, 'OS', was)
+      })
+
+      // Only a box that scrolls lays its content out at its own height there,
+      // so one that hid what does not fit would never open.
+      const AT_NONE = { height: '0px', overflow: 'scroll' }
+      const LET_GO = { height: 'auto', overflow: 'visible' }
+
+      async function openLive(): Promise<
+        ReturnType<typeof fakeSocket>['send']
+      > {
+        const { client } = clientFor(async () => games.start)
+        const { socket, send } = fakeSocket()
+        await mount(
+          <PlaysTab
+            client={client}
+            game={liveGame}
+            signedIn
+            onSignIn={() => undefined}
+            socket={socket}
+          />
+        )
+        return send
+      }
+
+      it('opens a line, a change, a half and its figures to their own height as they arrive', async () => {
+        const changed = await pitcherChanged()
+        const ended = await halfEnded([pitchingChange()])
+        const send = await openLive()
+        await send(change(editsBetween(games.start, games.stored)))
+        expect(held(smoothBox(next()))).deep.equals(AT_NONE)
+        await layOut(next(), 56)
+        expect(held(smoothBox(next()))).deep.equals({
+          height: '56px',
+          overflow: 'scroll'
+        })
+        await send(change(editsBetween(games.stored, changed)))
+        const pitcher = (): HTMLElement =>
+          drawnAs(`plays-change-${next()}.0`).firstElementChild as HTMLElement
+        expect(pitcher().textContent).includes('Gerrit Cole')
+        expect(held(pitcher())).deep.equals(AT_NONE)
+        await layOutIn(pitcher(), 40)
+        expect(held(pitcher())).deep.equals({
+          height: '40px',
+          overflow: 'scroll'
+        })
+        await send(change(editsBetween(changed, ended)))
+        const heading = drawnAs('plays-half-top-3')
+          .firstElementChild as HTMLElement
+        const figures = drawnAs('plays-summary-bottom-2').parentElement!
+          .parentElement!
+        for (const box of [heading, figures]) {
+          expect(held(box), box.textContent ?? '').deep.equals(AT_NONE)
+          await layOutIn(box, 32)
+          expect(held(box), box.textContent ?? '').deep.equals(LET_GO)
+        }
+      })
+
+      it('gives a line that gets longer in place its new height', async () => {
+        const send = await openLive()
+        await layOut(shown(), 56)
+        expect(held(smoothBox(shown()))).deep.equals({
+          height: '56px',
+          overflow: 'scroll'
+        })
+        await send(change(editsBetween(games.start, games.stored)))
+        await layOut(shown(), 96)
+        expect(held(smoothBox(shown()))).deep.equals({
+          height: '96px',
+          overflow: 'scroll'
+        })
+      })
+
+      it('holds the change of a final half no one batted in at its own height', async () => {
+        const final = await finalGame()
+        final.plays.push({
+          about: {
+            atBatIndex: final.plays.at(-1)!.about.atBatIndex + 1,
+            inning: 3,
+            halfInning: 'bottom',
+            isComplete: true
+          },
+          result: {
+            eventType: 'pitching_substitution',
+            description: 'Pitching Change: Gerrit Cole replaces Luis Gil.'
+          },
+          count: { outs: 0 }
+        } as unknown as StoredGame['plays'][number])
+        const { client } = clientFor(async () => final)
+        await mount(
+          <PlaysTab
+            client={client}
+            game={game}
+            signedIn
+            onSignIn={() => undefined}
+          />
+        )
+        const box = drawnAs(testIds('plays-change-').at(-1)!)
+          .firstElementChild as HTMLElement
+        expect(box.textContent).includes('Gerrit Cole')
+        expect(held(box)).deep.equals(LET_GO)
+        await layOutIn(box, 40)
+        expect(held(box)).deep.equals({ height: '40px', overflow: 'scroll' })
+      })
+    })
 
   it('reads again on a change it cannot apply, a resync, and after a refusal is lifted', async () => {
     const { client, reads } = clientFor(async () => games.start)

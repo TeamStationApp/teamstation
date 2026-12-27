@@ -79437,6 +79437,110 @@
       "file": "e2e/tests/scoring/plays/hung-socket.e2e.ts"
     },
     {
+      "id": "scoring/plays/live-arrivals-phone#arrivals",
+      "title": "A phone’s open Plays tab shows each play, half and figure as it is scored, as tall as the page opened again",
+      "kind": "e2e",
+      "covers": [
+        "src/app/plays/**",
+        "src/app/components/Expanding.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "plays-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/plays/live-arrivals-phone",
+      "file": "e2e/tests/scoring/plays/live-arrivals-phone.e2e.ts"
+    },
+    {
+      "id": "scoring/plays/live-arrivals-phone#arrivals-reduced-motion",
+      "title": "A phone’s open Plays tab shows each play, half and figure as it is scored, as tall as the page opened again",
+      "kind": "e2e",
+      "covers": [
+        "src/app/plays/**",
+        "src/app/components/Expanding.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "plays-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/plays/live-arrivals-phone",
+      "file": "e2e/tests/scoring/plays/live-arrivals-phone.e2e.ts"
+    },
+    {
       "id": "scoring/plays/live-follow#follows-scorer",
       "title": "A game's Plays tab follows the scorer live at its end, holds still once scrolled up, and drops its pill with the only pitch",
       "kind": "e2e",
