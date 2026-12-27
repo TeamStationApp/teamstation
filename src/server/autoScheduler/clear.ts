@@ -18,9 +18,9 @@ import { canScheduleFor } from '../groups/rights'
 import { divisionGameConsent } from '../schedule/divisionGameConsent'
 import {
   approvingTeams,
-  canWithdrawGameRequest,
-  noteProposalScheduleScopes
+  canWithdrawGameRequest
 } from '../schedule/gameApprovals'
+import { noteProposalScheduleScopes } from '../schedule/supersedeGameRequests'
 import { divisionRows } from '../scheduler/setup'
 import { noteScopeChange } from '../socket/syncRevision'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
