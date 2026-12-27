@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, Profiler } from 'react'
 import { Platform, Pressable, Text } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
@@ -130,16 +130,22 @@ function server(groups: CrossGroup[] = []): {
 }
 
 let notices: unknown[][] = []
-async function show(client: TeamStationClient): Promise<void> {
+/** `committed` is told of each commit, before its passive effects run. */
+async function show(
+  client: TeamStationClient,
+  committed: () => void = () => {}
+): Promise<void> {
   await mount(
-    <GroupDivisionsScreen
-      client={client}
-      leagueId={WEST}
-      runSeasonId="szn_w"
-      onNotice={(...said) => {
-        notices.push(said)
-      }}
-    />
+    <Profiler id="screen" onRender={committed}>
+      <GroupDivisionsScreen
+        client={client}
+        leagueId={WEST}
+        runSeasonId="szn_w"
+        onNotice={(...said) => {
+          notices.push(said)
+        }}
+      />
+    </Profiler>
   )
   await settle(40)
 }
@@ -655,5 +661,113 @@ describe('the rows of the grid of a run’s divisions', () => {
       expect(nameOf('G')?.paced).equals(paced)
       for (const id of ['W1', 'W2', 'E1'])
         expect(rowOf(id).paced, id).equals(paced)
+    })
+
+  for (const platform of ['ios', 'android', 'web'] as const)
+    it(`${platform === 'web' ? 'grow a name’s box by the clock' : 'grow a name’s box in step with them, however late the frames'} on ${platform}`, async () => {
+      const back = preferMotion(false)
+      const undo = layOutEach(() => 56)
+      const clock = installFrameClock()
+      try {
+        Object.defineProperty(Platform, 'OS', { ...os, value: platform })
+        await show(server([group('G', ['W1', 'E1'])]).client)
+        await runFrames(clock, 400)
+        const box = (): number =>
+          parseFloat(
+            document.querySelector<HTMLElement>(
+              '[data-testid="group-name-cell-G"]'
+            )!.parentElement!.style.height
+          )
+        // Eastside's own second row in the group, which it has none for.
+        const names = (): Element[] => [
+          ...document.querySelector(`[data-testid="group-column-${EAST}"]`)!
+            .children
+        ]
+        const stood = names()
+        expect(box()).equals(56)
+        await tap('W1', 'W2')
+        await press('Group Divisions')
+        const late = async (ms: number): Promise<void> => {
+          await act(async () => {
+            clock.frame(ms)
+            await Promise.resolve()
+          })
+        }
+        const row = (): number =>
+          parseFloat(
+            (names().find(node => !stood.includes(node)) as HTMLElement).style
+              .height
+          )
+        const steps: Array<[number, number]> = []
+        for (const ms of [16, 16, 16, 90, 90, 16, 16]) {
+          await late(ms)
+          steps.push([box() - 56, row()])
+        }
+        if (platform === 'web') {
+          // Over, in 220 ms of the clock's.
+          expect(steps.at(-1)![0]).equals(56)
+        } else {
+          for (const [name, beside] of steps) expect(name).closeTo(beside, 2)
+          const [name] = steps.at(-1)!
+          expect(name).greaterThan(20)
+          expect(name).lessThan(56)
+        }
+        await runFrames(clock, 400)
+        expect(box()).equals(112)
+      } finally {
+        clock.restore()
+        undo()
+        back()
+      }
+    })
+
+  for (const platform of ['ios', 'android'] as const)
+    it(`start with a name’s box in the frame drawn right after the render on ${platform}`, async () => {
+      const back = preferMotion(false)
+      const undo = layOutEach(() => 56)
+      const clock = installFrameClock()
+      try {
+        Object.defineProperty(Platform, 'OS', { ...os, value: platform })
+        const names = (): HTMLElement[] => [
+          ...document.querySelectorAll<HTMLElement>(
+            `[data-testid="group-column-${EAST}"] > *`
+          )
+        ]
+        const stood: HTMLElement[] = []
+        let drawn = 0
+        const came = (): HTMLElement | undefined =>
+          stood.length === 0
+            ? undefined
+            : names().find(node => !stood.includes(node))
+        await show(server([group('G', ['W1', 'E1'])]).client, () => {
+          // A phone slow to run the render's other effects draws one first.
+          if (drawn > 0 || came() == null) return
+          drawn++
+          clock.frame(16)
+        })
+        await runFrames(clock, 400)
+        stood.push(...names())
+        await tap('W1', 'W2')
+        await press('Group Divisions')
+        expect(drawn).equals(1)
+        const box = document.querySelector<HTMLElement>(
+          '[data-testid="group-name-cell-G"]'
+        )!.parentElement!
+        for (const ms of [16, 16, 16, 16]) {
+          await act(async () => {
+            clock.frame(ms)
+            await Promise.resolve()
+          })
+          expect(parseFloat(box.style.height) - 56).closeTo(
+            parseFloat(came()!.style.height),
+            0.5
+          )
+        }
+        expect(parseFloat(box.style.height)).greaterThan(76)
+      } finally {
+        clock.restore()
+        undo()
+        back()
+      }
     })
 })

@@ -158,7 +158,7 @@ async function leagueSearch(ctx: HarnessContext): Promise<void> {
 }
 
 async function groupDivisions(ctx: HarnessContext): Promise<void> {
-  const { m, world, open, photograph } = await phoneOf(ctx)
+  const { m, world, platform, open, photograph } = await phoneOf(ctx)
   await keptRun(
     ctx,
     world,
@@ -178,6 +178,148 @@ async function groupDivisions(ctx: HarnessContext): Promise<void> {
     m
   )
   await photograph('group-divisions')
+
+  // A second of Westside's joins the group, whose rows and name's box grow,
+  // then leaves it.
+  const cell = (key: LeagueKey, division: 'Majors' | 'Minors'): string =>
+    `group-division-${divisionOf(world, key, division)}`
+  const { y, height } = await boxNamed(m, cell('westside', 'Majors'))
+  const { height: tall } = await screenOf(m)
+  const row = `${Math.round((100 * (y + height / 2)) / tall)}%`
+  // Eastside's rows, which make room for it, beside the names.
+  const toEastside = async (): Promise<void> => {
+    await m.swipe({ start: `90%,${row}`, end: `55%,${row}`, duration: 500 })
+    await m.waitForAnimationToEnd()
+  }
+  const rowsFilmed = async (
+    way: string,
+    act: () => Promise<void>
+  ): Promise<void> => {
+    const name = await boxNamed(m, 'group-name-cell-grp_majors')
+    const beside = await boxNamed(m, cell('eastside', 'Majors'))
+    const { width: wide } = await screenOf(m)
+    const { file } = await recordScreen(
+      m,
+      ctx.runDir,
+      `phone-${platform}-group-name-box-${way}`,
+      async () => {
+        await delay(1500)
+        await act()
+        await delay(2500)
+      }
+    )
+    const apart = await rowsApart(file, wide, name, beside)
+    proveLog(
+      ctx,
+      `phone-${platform}-group-name-box-${way}.log`,
+      apart
+        .map(
+          ({ ms, line, gap }) =>
+            `${Math.round(ms)} ms: a row's line at ${line.toFixed(1)}, the name's ${gap.toFixed(1)} from it`
+        )
+        .join('\n') + '\n'
+    )
+    expect(apart.length, `the rows filmed as the group ${way}`).greaterThan(0)
+    expect(
+      Math.max(...apart.map(({ gap }) => gap)),
+      `a name's row and its league's, as the group ${way}, in points`
+    ).lessThan(2)
+  }
+  await m.tapOn({ id: cell('westside', 'Majors') })
+  await m.tapOn({ id: cell('westside', 'Minors') })
+  await toEastside()
+  await rowsFilmed('grows', async () => {
+    await m.tapOn({ text: 'Group Divisions' })
+  })
+  await m.swipe({ start: `55%,${row}`, end: `95%,${row}`, duration: 500 })
+  await m.waitForAnimationToEnd()
+  await m.tapOn({ id: cell('westside', 'Minors') })
+  await toEastside()
+  await rowsFilmed('shrinks', async () => {
+    await m.tapOn({ text: 'Ungroup' })
+  })
+}
+
+/** The lines across a strip of a film's frame, top to bottom, in its pixels. */
+function linesIn(
+  { data, width }: { data: Uint8Array; width: number },
+  strip: { from: number; to: number },
+  top: number,
+  foot: number,
+  reach: number
+): number[] {
+  const shade: number[] = []
+  for (let y = top; y < foot; y++) {
+    let sum = 0
+    for (let x = strip.from; x < strip.to; x++) sum += data[y * width + x]
+    shade.push(sum / (strip.to - strip.from))
+  }
+  const lines: number[] = []
+  for (let y = reach; y < shade.length - reach; y++) {
+    // Darker than the cells on both sides of it.
+    const drop = Math.min(shade[y - reach], shade[y + reach]) - shade[y]
+    const near = shade.slice(y - reach, y + reach + 1)
+    if (drop < 8 || shade[y] > Math.min(...near)) continue
+    // One two pixels high is one line.
+    if (lines.length === 0 || top + y - lines.at(-1)! > reach)
+      lines.push(top + y)
+  }
+  return lines
+}
+
+/**
+ * How far the lines between the rows of a league stand from those of the names
+ * beside them, in points, in each frame of a film in which they are on their
+ * way: `name` is the group's name's box and `beside` a division of that
+ * league's in the group's first row, on a screen this `wide`.
+ */
+async function rowsApart(
+  file: string,
+  wide: number,
+  name: Box,
+  beside: Box
+): Promise<Array<{ ms: number; line: number; gap: number }>> {
+  const size = videoSize(file)
+  const scale = size.width / wide
+  // A point in the film's pixels: Android's boxes are in the phone's own.
+  const point = size.width / 393
+  const strip = (from: number, to: number): { from: number; to: number } => ({
+    from: Math.round(from),
+    to: Math.round(to)
+  })
+  // Beside the name's box, and short of a division's name.
+  const names = strip(name.x * scale - 4 * point, name.x * scale - point)
+  const rows = strip(beside.x * scale + 2 * point, beside.x * scale + 7 * point)
+  const top = Math.round((beside.y + beside.height * 1.1) * scale)
+  // Short of the table's last row, and so of the card's round corners.
+  const foot = Math.round((beside.y + beside.height * 2.9) * scale)
+  const past = Math.round(4 * point)
+  const times = frameTimes(file).map(seconds => seconds * 1000)
+  const seen: Array<{ ms: number; lines: number[]; named: number[] }> = []
+  await eachGrayFrame(file, size, (frame, n) => {
+    const reach = Math.max(2, Math.round(point))
+    seen.push({
+      ms: times[n],
+      lines: linesIn(frame, rows, top, foot, reach),
+      // A little past both ends: a name's line just outside them is still the
+      // one beside a row's just inside.
+      named: linesIn(frame, names, top - past, foot + past, reach)
+    })
+  })
+  // The swipe before can still be settling as the film starts, a second and a
+  // half before the press.
+  const settled = seen.filter(({ ms }) => ms < 1000).at(-1) ?? seen[0]
+  const still = [settled, seen.at(-1)!].flatMap(({ lines }) => lines)
+  const moving = seen.filter(({ ms }) => ms >= 1000)
+  return moving.flatMap(({ ms, lines, named }) =>
+    lines
+      .filter(line => still.every(at => Math.abs(at - line) > 2 * point))
+      .map(line => ({
+        ms,
+        line: line / point,
+        gap: Math.min(...named.map(at => Math.abs(at - line))) / point
+      }))
+  )
 }
 
 async function fieldRanks(ctx: HarnessContext): Promise<void> {

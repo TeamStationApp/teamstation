@@ -41,8 +41,10 @@ import { DangerText } from '../components/DangerText'
 import { GroupEmblem } from '../components/GroupEmblem'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { Moved, MoveScope, useNudge } from '../components/Moved'
+import { FIRST_STEPS, ONE_FRAME, paced } from '../components/pacedMotion'
 import {
   EASE_OUT,
+  SIZE_EASE,
   useReorderedRows,
   withFirstFrameTiming
 } from '../components/presenceMotion'
@@ -87,6 +89,8 @@ const EASE_IN_MS = {
 const EASE_OUT_MS = { ...EASE_IN_MS, duration: 120 }
 /** As a row grows (`Reveal`), which the name's box does with it. */
 const GROW = { ...EASE_IN_MS, duration: 220 }
+/** On the phones, on the rows' own curve: both draw one step in each frame. */
+const GROW_WITH_ROWS = { ...GROW, easing: SIZE_EASE }
 
 interface NamedDivision {
   id: string
@@ -628,8 +632,15 @@ function GroupName({
   const reduced = useMotionPreference(true)
   const room = theme.rem(0.375)
   const tall = useSharedValue(height)
-  useEffect(() => {
-    tall.value = reduced ? height : withTiming(height, GROW)
+  // With the commit, as the rows start theirs: a phone can draw a frame before
+  // it runs the other effects, and the box would stay a step behind them.
+  useLayoutEffect(() => {
+    tall.value = reduced
+      ? height
+      : Platform.OS === 'web'
+        ? withTiming(height, GROW)
+        : // By the frames drawn, as the rows beside it (`Reveal`'s `paced`).
+          paced(withTiming(height, GROW_WITH_ROWS), ONE_FRAME, FIRST_STEPS)
   }, [height, reduced, tall])
   const eased = useAnimatedStyle(() => ({ height: tall.value }))
   const button = useRef<React.ComponentRef<typeof View>>(null)
