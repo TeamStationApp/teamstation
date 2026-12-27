@@ -2079,11 +2079,6 @@ export async function fullNameReach(
   const levels = [...leagues, ...divisions, ...teams]
   const reachQuery = sql<{ id: string }>`
     with recursive
-    parents as (
-      select division_id, team_id from division_teams
-      union
-      select division_id, team_id from division_team_parents
-    ),
     role_divisions as (
       select unnest(${divisions}::text[]) as id
       union
@@ -2092,7 +2087,10 @@ export async function fullNameReach(
     role_teams as (
       select unnest(${teams}::text[]) as id
       union
-      select team_id from parents
+      select team_id from division_teams
+        where division_id in (select id from role_divisions)
+      union
+      select team_id from division_team_parents
         where division_id in (select id from role_divisions)
       union
       select id from teams where league_id = any(${leagues}::text[])
@@ -2109,7 +2107,10 @@ export async function fullNameReach(
     level_divisions as (
       select id from role_divisions
       union
-      select division_id from parents
+      select division_id from division_teams
+        where team_id in (select id from level_teams)
+      union
+      select division_id from division_team_parents
         where team_id in (select id from level_teams)
     ),
     level_leagues as (

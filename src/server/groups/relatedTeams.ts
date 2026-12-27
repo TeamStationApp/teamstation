@@ -6,6 +6,7 @@ import type { PublicGroup, SearchRow } from '../../common/publicGroups'
 import { publicStaffName } from '../../common/publicStaffName'
 import { givenRolesOnTeams } from '../access'
 import type { Database } from '../db/database'
+import { isOpenSideTeam, isTbdPlaceholder } from '../games/namedSides'
 import type { SpaceSettings } from '../media/spacesHls'
 import { orderDivisions } from '../seasons/order'
 import { publicGroup } from './publicSummary'
@@ -39,7 +40,7 @@ export function monthsBefore(now: Date, months: number): Date {
  * The teams a game against the anchor is most likely to be with, in four
  * tiers: the same division, the same league, an opponent within six months,
  * then the same region. Each team appears once, in its first tier; merged
- * teams and the anchor itself never do.
+ * teams, TBD placeholders and the anchor itself never do.
  */
 export async function relatedTeams(
   db: Kysely<Database>,
@@ -79,6 +80,7 @@ export async function relatedTeams(
       .select('id')
       .where('id', 'in', ids)
       .where('merged_into', 'is', null)
+      .where(eb => eb.not(isTbdPlaceholder()))
       .execute()
     const kept = new Set(rows.map(row => row.id))
     return ids.filter(id => kept.has(id))
@@ -117,8 +119,10 @@ export async function relatedTeams(
           .union(
             eb
               .selectFrom('division_team_parents')
+              .innerJoin('teams', 'teams.id', 'division_team_parents.team_id')
               .select(['team_id', 'division_id'])
               .where('division_id', 'in', ids)
+              .where(eb => eb.not(isOpenSideTeam()))
           )
           .as('held')
       )
@@ -183,8 +187,14 @@ export async function relatedTeams(
             'in',
             eb
               .selectFrom('division_team_parents')
+              .innerJoin(
+                'teams as child',
+                'child.id',
+                'division_team_parents.team_id'
+              )
               .select('team_id')
               .where('division_id', 'in', leagueDivisions)
+              .where(eb => eb.not(isOpenSideTeam('child')))
           )
         ])
       )
@@ -244,6 +254,7 @@ export async function relatedTeams(
       .selectFrom('teams')
       .select('id')
       .where('merged_into', 'is', null)
+      .where(eb => eb.not(isTbdPlaceholder()))
       .where(sql<string>`locality->>'region'`, '=', place.region)
       .where(sql<string>`locality->>'country'`, '=', place.country)
       .orderBy('name')
