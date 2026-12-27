@@ -54,6 +54,7 @@ import { ActionList } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { useFollowing } from '../components/FollowButton'
 import { HeroControls } from '../components/HeroControls'
+import { heroTileId, HeroTop } from '../components/HeroTop'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { AfterRows, listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
@@ -284,22 +285,6 @@ export function DivisionPresentation(
   const styles = getStyles(theme)
   const width = usePaneWidth()
   const mayView = publicDetail?.canViewPrivate ?? true
-  // A visitor who neither runs this division nor belongs to it can follow it
-  // where an administrator has the gear.
-  const follow = useFollowing(
-    client,
-    { kind: 'division', id: division.id },
-    division.name,
-    props.onSettings == null &&
-      publicDetail != null &&
-      !publicDetail.canViewPrivate
-  )
-  const mayManage = useMayManage(
-    client,
-    'division',
-    division.id,
-    props.onSettings != null && publicDetail == null
-  )
   const management = props.management
   // Its members and role holders read the division's people, as the server
   // says on the group's page. Opened from anywhere else, such as Home, the
@@ -813,6 +798,14 @@ export function DivisionPresentation(
           ).values()
         ]
 
+  const dates =
+    publicDetail == null
+      ? `${division.year}${division.term == null ? '' : ` · ${division.term}`}${division.ageGroup == null ? '' : ` · ${division.ageGroup}`}`
+      : seasonPeriodLabel(
+          publicDetail.group.startsOn,
+          publicDetail.group.endsOn
+        )
+
   return (
     <StickySectionLayout
       pagedList
@@ -821,29 +814,15 @@ export function DivisionPresentation(
       hero={
         <Card style={styles.identity} ref={handoff.ref}>
           <View style={styles.identityHead}>
-            <View style={styles.identityTop}>
-              <GroupEmblem
-                kind="division"
-                id={division.id}
-                leagueId={leagueId}
-                name={division.name}
-                uri={mark}
-                leagueUri={leagueMark}
-                size={2.25}
-              />
-              <Text style={styles.divisionName}>{division.name}</Text>
-              <HeroControls
-                kind="Division"
-                follow={follow}
-                gear={{
-                  shown:
-                    props.onSettings != null &&
-                    (publicDetail != null || mayManage),
-                  label: 'Division settings',
-                  onPress: props.onSettings
-                }}
-              />
-            </View>
+            <DivisionHero
+              client={client}
+              division={division}
+              publicDetail={publicDetail}
+              leagueId={leagueId}
+              uri={mark}
+              leagueUri={leagueMark}
+              onSettings={props.onSettings}
+            />
             {/* A re-read that gives or takes the season grows it in or
               collapses it, the card's lines below moving with it. */}
             <Reveal
@@ -869,16 +848,12 @@ export function DivisionPresentation(
               )}
             </Reveal>
           </View>
-          <Text style={styles.divisionMeta}>
-            {publicDetail == null
-              ? `${division.year}${division.term == null ? '' : ` · ${division.term}`}${division.ageGroup == null ? '' : ` · ${division.ageGroup}`}`
-              : seasonPeriodLabel(
-                  publicDetail.group.startsOn,
-                  publicDetail.group.endsOn
-                )}
-          </Text>
-          {mayView && (
+          <InPlaceFade id={dates} hold>
+            <Text style={styles.divisionMeta}>{dates}</Text>
+          </InPlaceFade>
+          <Reveal shown={mayView} gapBefore={theme.rem(theme.spaceMdRem)}>
             <StatGrid
+              fadeValues
               columns={3}
               stats={[
                 {
@@ -897,7 +872,7 @@ export function DivisionPresentation(
                 }
               ]}
             />
-          )}
+          </Reveal>
         </Card>
       }
       sections={
@@ -1526,6 +1501,76 @@ const DivisionGameCard = memo(function DivisionGameCard(props: {
   )
 })
 
+/**
+ * The top of the division's card. It asks by itself whether this person
+ * follows or manages the division, so an answer or a press draws the card
+ * again and not the page's lists.
+ */
+function DivisionHero({
+  client,
+  division,
+  publicDetail,
+  leagueId,
+  uri,
+  leagueUri,
+  onSettings
+}: Pick<
+  DivisionPresentationProps,
+  'client' | 'division' | 'publicDetail' | 'onSettings'
+> &
+  Pick<
+    React.ComponentProps<typeof GroupEmblem>,
+    'leagueId' | 'uri' | 'leagueUri'
+  >): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  // A visitor who neither runs this division nor belongs to it can follow it
+  // where an administrator has the gear.
+  const follow = useFollowing(
+    client,
+    { kind: 'division', id: division.id },
+    division.name,
+    onSettings == null && publicDetail != null && !publicDetail.canViewPrivate
+  )
+  const mayManage = useMayManage(
+    client,
+    'division',
+    division.id,
+    onSettings != null && publicDetail == null
+  )
+  return (
+    <HeroTop
+      tile={
+        <InPlaceFade id={heroTileId(division.name, uri ?? leagueUri)} hold>
+          <GroupEmblem
+            kind="division"
+            id={division.id}
+            leagueId={leagueId}
+            name={division.name}
+            uri={uri}
+            leagueUri={leagueUri}
+            size={2.25}
+          />
+        </InPlaceFade>
+      }
+      name={division.name}
+      nameStyle={styles.divisionName}
+      gapRem={theme.spaceSmRem}
+      controls={
+        <HeroControls
+          kind="Division"
+          follow={follow}
+          gear={{
+            shown: onSettings != null && (publicDetail != null || mayManage),
+            label: 'Division settings',
+            onPress: onSettings
+          }}
+        />
+      }
+    />
+  )
+}
+
 const getStyles = cacheStyles((theme: Theme) => ({
   // One pill's sections, spaced as the screen spaces them.
   page: {
@@ -1545,14 +1590,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
   identity: { gap: theme.rem(theme.spaceMdRem) },
   // The card's own spacing, which the season row between them goes along.
   identityHead: { gap: theme.rem(theme.spaceMdRem) },
-  identityTop: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: theme.rem(theme.spaceSmRem)
-  },
   divisionName: {
-    flex: 1,
-    minWidth: 0,
     fontFamily: theme.boldTextFont,
     fontSize: theme.rem(1.5),
     fontWeight: '700',
