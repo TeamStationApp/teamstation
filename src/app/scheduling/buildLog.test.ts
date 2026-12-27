@@ -6,7 +6,9 @@ import {
   type BuildLog,
   type BuildLogAction,
   clockText,
+  CONTINUING,
   eventText,
+  FINISHING,
   leaguesText,
   limitText,
   lineText,
@@ -16,7 +18,8 @@ import {
   runningText,
   startLog,
   stoppedText,
-  ticking
+  ticking,
+  USING_FIRST
 } from './buildLog'
 
 /** The build's log after each action, from a start at 1,000,000 ms. */
@@ -244,7 +247,7 @@ describe('the schedule build log', () => {
         boundGames: 192,
         solvedMs: 9000
       }),
-      { type: 'resume', at: T0 + 20_000 },
+      { type: 'resume', choice: 'use', at: T0 + 20_000 },
       event(20_000, {
         kind: 'phase',
         phase: 'fieldPriority',
@@ -254,8 +257,9 @@ describe('the schedule build log', () => {
     )
     expect(shown(log)).deep.equals([
       '0:02  Field priorities applied (2.0 s)',
-      '0:09  Field priorities not finished (7.0 s)',
-      '0:09  Time limit reached: 192 games placed; still giving fields to the higher numbers'
+      '0:09  Time limit reached: 192 games placed; still giving fields to the higher numbers',
+      '0:09  Finishing with this schedule…',
+      '0:09  Field priorities not finished (7.0 s)'
     ])
   })
 
@@ -377,19 +381,22 @@ describe('the schedule build log', () => {
         })
       )
       expect(shown(better)).deep.equals([
-        '0:02  Finding a schedule…',
-        '0:09  Found a schedule with 330 games — at most 341 possible (2.4%)'
+        '0:09  Found a schedule with 330 games — at most 341 possible (2.4%)',
+        '0:02  Finding a schedule…'
       ])
+      // The running line is still the one it was, wherever it stands.
+      expect(better.lines.map(line => line.id)).deep.equals([1, 0])
       const later = logReducer(better, { type: 'tick', at: T0 + 12_000 })
-      expect(shown(later)[0]).equals('0:12  Finding a schedule…')
+      expect(shown(later)[1]).equals('0:12  Finding a schedule…')
       const done = logReducer(
         later,
         event(19_300, { kind: 'phase', phase: 'targets', ms: 19_300 })
       )
       expect(shown(done)).deep.equals([
-        '0:19  Games per team settled (19.3 s)',
-        '0:09  Found a schedule with 330 games — at most 341 possible (2.4%)'
+        '0:09  Found a schedule with 330 games — at most 341 possible (2.4%)',
+        '0:19  Games per team settled (19.3 s)'
       ])
+      expect(done.lines.map(line => line.id)).deep.equals([1, 0])
       expect(ticking(done)).equals(false)
       expect(logReducer(done, { type: 'tick', at: T0 + 30_000 })).equals(done)
       // Every line as it was logged: the start, the better schedule, the end.
@@ -453,7 +460,7 @@ describe('the schedule build log', () => {
         '0:01  Placing practices, week 2 of 9…'
       ])
       expect(ticking(second)).equals(true)
-      // A limit's line below stays there; the next week goes on in place.
+      // A limit's line and its answer go above; the next week goes on in place.
       const third = [
         event(3000, {
           kind: 'limit',
@@ -463,18 +470,24 @@ describe('the schedule build log', () => {
           weeks: 9,
           solvedMs: 3000
         }),
-        { type: 'resume' as const, at: T0 + 4000 },
+        {
+          type: 'resume' as const,
+          choice: 'continue' as const,
+          at: T0 + 4000
+        },
         week(5000, 3)
       ].reduce(logReducer, second)
       expect(shown(third)).deep.equals([
-        '0:04  Placing practices, week 3 of 9…',
-        '0:03  Time limit reached: placed 160 practices through week 2 of 9'
+        '0:03  Time limit reached: placed 160 practices through week 2 of 9',
+        '0:03  Continuing to process…',
+        '0:04  Placing practices, week 3 of 9…'
       ])
+      expect(third.lines.map(line => line.id)).deep.equals([1, 2, 0])
       const done = logReducer(
         third,
         event(9000, { kind: 'phase', phase: 'practices', ms: 8000 })
       )
-      expect(shown(done)[0]).equals('0:08  Practices placed (8.0 s)')
+      expect(shown(done)[2]).equals('0:08  Practices placed (8.0 s)')
       expect(ticking(done)).equals(false)
       // Every week is in the full log.
       expect(logged(done)).deep.equals([
@@ -482,6 +495,7 @@ describe('the schedule build log', () => {
         '0:00  Placing practices, week 1 of 9…',
         '0:01  Placing practices, week 2 of 9…',
         '0:03  Time limit reached: placed 160 practices through week 2 of 9',
+        '0:03  Continuing to process…',
         '0:04  Placing practices, week 3 of 9…',
         '0:08  Practices placed (8.0 s)'
       ])
@@ -574,8 +588,8 @@ describe('the schedule build log', () => {
         event(3000, limit)
       )
       expect(shown(paused)).deep.equals([
-        '0:03  Finding a schedule…',
-        '0:03  Time limit reached: best 330 games; at most 338 possible'
+        '0:03  Time limit reached: best 330 games; at most 338 possible',
+        '0:03  Finding a schedule…'
       ])
       expect(ticking(paused)).equals(false)
       // A minute's wait for the answer: the clock stays.
@@ -587,25 +601,133 @@ describe('the schedule build log', () => {
       expect(logReducer(paused, { type: 'pause', at: T0 + 4000 })).equals(
         paused
       )
-      const resumed = logReducer(paused, { type: 'resume', at: T0 + 63_000 })
+      const resumed = logReducer(paused, {
+        type: 'resume',
+        choice: 'continue',
+        at: T0 + 63_000
+      })
+      // The answer's line, with the running step under it, its clock going on.
+      expect(shown(resumed)).deep.equals([
+        '0:03  Time limit reached: best 330 games; at most 338 possible',
+        '0:03  Continuing to process…',
+        '0:03  Finding a schedule…'
+      ])
+      expect(resumed.lines.map(line => line.id)).deep.equals([1, 2, 0])
       expect(ticking(resumed)).equals(true)
       expect(logClock(resumed, T0 + 64_000)).equals(4000)
-      expect(logReducer(resumed, { type: 'resume', at: T0 + 70_000 })).equals(
-        resumed
-      )
+      // Answered once, it is answered.
+      expect(
+        logReducer(resumed, { type: 'resume', choice: 'use', at: T0 + 70_000 })
+      ).equals(resumed)
       const ticked = logReducer(resumed, { type: 'tick', at: T0 + 64_000 })
-      expect(shown(ticked)[0]).equals('0:04  Finding a schedule…')
+      expect(shown(ticked).at(-1)).equals('0:04  Finding a schedule…')
       const noted = logReducer(ticked, {
         type: 'note',
-        text: 'Using the first schedule found',
+        text: 'A line of its own',
         at: T0 + 65_000
       })
-      expect(shown(noted).at(-1)).equals('0:05  Using the first schedule found')
+      expect(shown(noted).slice(-2)).deep.equals([
+        '0:05  A line of its own',
+        '0:04  Finding a schedule…'
+      ])
       const done = logReducer(
         noted,
         event(80_000, { kind: 'phase', phase: 'targets', ms: 20_000 })
       )
-      expect(shown(done)[0]).equals('0:20  Games per team settled (20.0 s)')
+      expect(shown(done).at(-1)).equals('0:20  Games per team settled (20.0 s)')
+    })
+
+    const LIMIT: BuildEvent = {
+      kind: 'limit',
+      stage: 'targets',
+      bestGames: 330,
+      boundGames: 338,
+      solvedMs: 3000
+    }
+
+    it('says which answer was given, and a later better schedule or limit goes above the running step', () => {
+      const answers = [
+        [{ choice: 'continue' }, CONTINUING],
+        [{ choice: 'use' }, FINISHING],
+        // With no schedule yet, the first is waited for.
+        [{ choice: 'use', first: true }, USING_FIRST]
+      ] as const
+      for (const [given, words] of answers) {
+        const log = logAfter(
+          event(0, { kind: 'phase-start', phase: 'targets' }),
+          event(3000, LIMIT),
+          { type: 'resume', ...given, at: T0 + 10_000 },
+          event(12_000, {
+            kind: 'progress',
+            incumbentGames: 336,
+            boundGames: 338,
+            gap: 0.006
+          }),
+          event(13_000, { ...LIMIT, bestGames: 336 })
+        )
+        expect(shown(log)).deep.equals([
+          '0:03  Time limit reached: best 330 games; at most 338 possible',
+          `0:03  ${words}`,
+          '0:05  Found a schedule with 336 games — at most 338 possible (0.6%)',
+          '0:06  Time limit reached: best 336 games; at most 338 possible',
+          '0:06  Finding a schedule…'
+        ])
+        expect(log.lines.map(line => line.id)).deep.equals([1, 2, 3, 4, 0])
+        // The full log stays in the order things happened.
+        expect(logged(log)).deep.equals([
+          '0:00  Finding a schedule…',
+          ...shown(log).slice(0, -1)
+        ])
+      }
+    })
+
+    it('ticks the answer’s own line between two steps, until the next starts', () => {
+      const between = logAfter(
+        event(0, { kind: 'phase', phase: 'targets', ms: 3000 }),
+        event(3000, LIMIT),
+        { type: 'resume', choice: 'continue', at: T0 + 3000 }
+      )
+      expect(ticking(between)).equals(true)
+      const ticked = logReducer(between, { type: 'tick', at: T0 + 5000 })
+      expect(shown(ticked).at(-1)).equals('0:05  Continuing to process…')
+      // What comes meanwhile goes above it, as above a step's.
+      const better = logReducer(
+        ticked,
+        event(5500, {
+          kind: 'progress',
+          incumbentGames: 336,
+          boundGames: 338,
+          gap: 0.006
+        })
+      )
+      expect(shown(better).at(-1)).equals('0:05  Continuing to process…')
+      const next = logReducer(
+        better,
+        event(6000, { kind: 'phase-start', phase: 'placement' })
+      )
+      const later = logReducer(next, { type: 'tick', at: T0 + 8000 })
+      expect(shown(later).slice(-2)).deep.equals([
+        '0:06  Continuing to process…',
+        '0:08  Placing games…'
+      ])
+      // A second answer before any step takes the clock over from the first.
+      const again = [
+        event(6000, LIMIT),
+        { type: 'resume' as const, choice: 'use' as const, at: T0 + 7000 },
+        { type: 'tick' as const, at: T0 + 9000 }
+      ].reduce(logReducer, ticked)
+      expect(shown(again).slice(-3)).deep.equals([
+        '0:06  Time limit reached: best 330 games; at most 338 possible',
+        '0:06  Continuing to process…',
+        '0:08  Finishing with this schedule…'
+      ])
+      // The build's end stops it, and nothing says that a step did.
+      const stopped = logReducer(again, { type: 'stop', at: T0 + 10_000 })
+      expect(ticking(stopped)).equals(false)
+      expect(shown(stopped).at(-1)).equals(
+        '0:09  Finishing with this schedule…'
+      )
+      expect(logged(stopped)).deep.equals(logged(again))
     })
 
     it('leaves no line running once the build stops', () => {
@@ -649,8 +771,8 @@ describe('the schedule build log', () => {
       expect(shown(failed)).deep.equals([
         '0:00  Prepared (0.4 s)',
         '0:02  Building the model — stopped (1.5 s)',
-        '0:14  Finding a schedule — stopped (12.0 s)',
-        '0:09  Found a schedule with 330 games — at most 341 possible (2.4%)'
+        '0:09  Found a schedule with 330 games — at most 341 possible (2.4%)',
+        '0:14  Finding a schedule — stopped (12.0 s)'
       ])
       expect(logged(failed).slice(-2)).deep.equals([
         '0:02  Building the model — stopped (1.5 s)',

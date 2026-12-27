@@ -4414,8 +4414,6 @@
   "e2e/manifest.json:63106",
   "e2e/manifest.json:63149",
   "e2e/manifest.json:63150",
-  "e2e/rigs/schedule/autoScheduler.ts:31",
-  "e2e/rigs/schedule/autoScheduler.ts:33",
   "e2e/rigs/schedule/divisionStages.test.ts:53",
   "e2e/rigs/schedule/divisionStages.test.ts:195",
   "e2e/rigs/schedule/divisionStages.ts:68",
@@ -6417,5 +6415,7 @@
   "src/test/leagueRunWorld.ts:107",
   "src/server/routes/schedulingSetup.integration.test.ts:1744",
   "src/server/routes/schedulingSetup.integration.test.ts:1745",
-  "src/server/routes/schedulingSetup.integration.test.ts:1751"
+  "src/server/routes/schedulingSetup.integration.test.ts:1751",
+  "e2e/rigs/schedule/autoScheduler.ts:37",
+  "e2e/rigs/schedule/autoScheduler.ts:39"
 ]

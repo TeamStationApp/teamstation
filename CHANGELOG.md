@@ -285,6 +285,7 @@
 - changed: The schedule preview names each division's league in a run of several, says how many interleague games a team plays and where, and fades from one option, filter or edit to the next.
 - fixed: Tests: the date windows and field warnings browser tests wait for the calendar and the warnings they read, instead of failing on a slow page
 - changed: Each division of a division group has its own number of interleague games. The API takes one number for the whole group or one for each division, and always answers one for each.
+- changed: The schedule build window keeps the running step and its clock on the log's last line, and says when it continues or finishes with the schedule so far
 - changed: Clearing games leaves those with a league you do not administer, and the review says how many and which leagues. Waiting game requests your side sent or already accepted are withdrawn, those with such a league included, and the review says so.
 - fixed: The Auto-Scheduler publishes no game on a day its division has since left out of its dates, a day between two date windows included, and says which division is closed when a game falls on a closed day.
 - changed: In the Auto-Scheduler, Needs rescheduling lists only the games of the divisions it schedules, in the season it is on.

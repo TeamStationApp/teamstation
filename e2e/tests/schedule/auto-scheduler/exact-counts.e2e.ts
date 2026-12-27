@@ -178,7 +178,7 @@ export default defineHarness({
             !runningShot &&
             running >= 0 &&
             box.lines
-              .slice(running + 1)
+              .slice(0, running)
               .some(line => line.includes('Found a schedule with'))
           ) {
             await web.m.takeScreenshot(ctx.artifact('web-modal-running.png'))

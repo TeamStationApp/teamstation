@@ -10,8 +10,10 @@ import type { EngineLimit } from '../../common/scheduler/wire'
  * terminal shows them: each step's line appears as it starts, its time
  * counting up while it runs, and becomes its finished line, with how long it
  * took, where it is; a practice build's names the week it has come to, in
- * place; the solver's better schedules and each time limit add lines of their
- * own below. The build's clock stops while it waits at a time limit.
+ * place; the solver's better schedules, each time limit and the admin's answer
+ * to it add lines of their own above the running step's, so that the moving
+ * clock is always the last line. The build's clock stops while it waits at a
+ * time limit.
  */
 
 /**
@@ -27,10 +29,28 @@ export const FULL_LOG = 'Build log'
  */
 export const FULL_LOG_BREAK = '\u2028'
 
-/** One line of the log, timed from the build's start. */
-export interface LogLine {
+/** The log's line for going on past a time limit. */
+export const CONTINUING = 'Continuing to process…'
+
+/** The log's line for using the best schedule found at a time limit. */
+export const FINISHING = 'Finishing with this schedule…'
+
+/** The log's line for the same choice before there is a schedule. */
+export const USING_FIRST = 'Using the first schedule found'
+
+/** What a line says, and when, from the build's start. */
+export interface LoggedLine {
   atMs: number
   text: string
+}
+
+/** One line of the box. */
+export interface LogLine extends LoggedLine {
+  /**
+   * Its own through every change of its words and its place: how many lines
+   * there were when it was added.
+   */
+  id: number
   /**
    * A step still running: which (`targets`, `cause S5`). Its time is the
    * build's clock, ticking, until the step ends and the line is replaced.
@@ -49,6 +69,11 @@ export interface LogLine {
    * ran.
    */
   fromMs?: number
+  /**
+   * The answer to a time limit that came between two steps: it shows the
+   * build's clock, ticking, until the next step starts.
+   */
+  between?: boolean
 }
 
 type PhaseName = Extract<BuildEvent, { kind: 'phase' }>['phase']
@@ -195,7 +220,7 @@ export function stoppedText(running: string, ms: number): string {
 }
 
 /** A log line: `0:03  Model: 23,776 possible games, 10,685 rules (1.2 s)`. */
-export function lineText(line: LogLine): string {
+export function lineText(line: LoggedLine): string {
   return `${clockText(line.atMs)}  ${line.text}`
 }
 
@@ -231,14 +256,17 @@ export function runningText(event: StepEvent): string {
 
 /** A build's log: the box's lines, every line as logged, and its clock. */
 export interface BuildLog {
-  /** The box's lines, top to bottom; a running step's is replaced when it ends. */
+  /**
+   * The box's lines, top to bottom, the one with the moving clock last; a
+   * running step's is replaced when it ends. None is ever taken out.
+   */
   lines: readonly LogLine[]
   /**
    * Every line as it was logged, in order: each step's start (its running
    * wording) and its end, each better schedule and each limit, for tests and
    * timing logs.
    */
-  transcript: readonly LogLine[]
+  transcript: readonly LoggedLine[]
   /** When the build started, in `Date.now()` milliseconds. */
   startedAt: number
   /** The time spent waiting at earlier time limits. */
@@ -250,14 +278,18 @@ export interface BuildLog {
 /** What happens to a build's log, each at a `Date.now()` time. */
 export type BuildLogAction =
   | { type: 'event'; event: BuildEvent; at: number }
-  /** A line of the modal's own, such as the choice to use the first schedule. */
+  /** A line of the modal's own, such as how many leagues a run has. */
   | { type: 'note'; text: string; at: number }
   /** A second passes: each running step's line shows the clock. */
   | { type: 'tick'; at: number }
   /** The build waits at a time limit: the clock stops. */
   | { type: 'pause'; at: number }
-  /** The admin answered the limit: the clock goes on. */
-  | { type: 'resume'; at: number }
+  /**
+   * The admin answered the limit, to go on or to use the schedule there is:
+   * the log says so, and the clock goes on. With no schedule yet, `use` waits
+   * for the `first`.
+   */
+  | { type: 'resume'; choice: 'continue' | 'use'; first?: boolean; at: number }
   /**
    * The build failed, or this device has no solver: no line runs on, and a
    * step whose end was never heard says it stopped, and after how long.
@@ -280,15 +312,19 @@ export function logClock(log: BuildLog, at: number): number {
   return Math.max(0, (log.pausedAt ?? at) - log.startedAt - log.pausedMs)
 }
 
-/** Whether a step's line is running, and so its clock should tick. */
+/** Whether a line shows the build's clock: a running step's, or an answer's. */
+export const runs = (line: LogLine): boolean =>
+  line.step != null || line.between === true
+
+/** Whether a line shows the build's clock, and so should tick. */
 export function ticking(log: BuildLog): boolean {
-  return log.pausedAt == null && log.lines.some(line => line.step != null)
+  return log.pausedAt == null && log.lines.some(runs)
 }
 
 /**
- * The running steps' lines with their clock at `atMs` (a running line's
- * clock only goes forward, whatever time it is given); `stop` also stops
- * them, each keeping which step it was and when it started.
+ * The running lines with their clock at `atMs` (a running line's clock only
+ * goes forward, whatever time it is given); `stop` also stops them, a step's
+ * keeping which step it was and when it started.
  */
 function advanced(
   lines: readonly LogLine[],
@@ -296,11 +332,13 @@ function advanced(
   stop: boolean
 ): LogLine[] {
   return lines.map(line => {
-    if (line.step == null) return line
+    if (!runs(line)) return line
     const at = Math.max(line.atMs, atMs)
-    return stop
-      ? { atMs: at, text: line.text, stopped: line.step, fromMs: line.fromMs }
-      : { ...line, atMs: at }
+    if (!stop) return { ...line, atMs: at }
+    const { id, text, step, fromMs } = line
+    return step == null
+      ? { id, atMs: at, text }
+      : { id, atMs: at, text, stopped: step, fromMs }
   })
 }
 
@@ -311,19 +349,24 @@ const unended = (line: LogLine): boolean =>
 /** The log after `action`: a pure step, so the modal's log can be tested alone. */
 export function logReducer(log: BuildLog, action: BuildLogAction): BuildLog {
   const atMs = logClock(log, action.at)
+  // A new line goes above the running one, whose clock stays at the foot.
   const added = (
-    line: LogLine,
+    line: Omit<LogLine, 'id'>,
     lines: readonly LogLine[] = log.lines
   ): BuildLog => ({
     ...log,
-    lines: [...lines, line],
+    lines: [
+      ...lines.filter(shown => !runs(shown)),
+      { ...line, id: lines.length },
+      ...lines.filter(runs)
+    ],
     transcript: [...log.transcript, { atMs: line.atMs, text: line.text }]
   })
   switch (action.type) {
     case 'tick':
       if (
         !ticking(log) ||
-        !log.lines.some(line => line.step != null && line.atMs < atMs)
+        !log.lines.some(line => runs(line) && line.atMs < atMs)
       )
         return log
       return { ...log, lines: advanced(log.lines, atMs, false) }
@@ -334,21 +377,34 @@ export function logReducer(log: BuildLog, action: BuildLogAction): BuildLog {
         pausedAt: action.at,
         lines: advanced(log.lines, atMs, false)
       }
-    case 'resume':
+    case 'resume': {
       if (log.pausedAt == null) return log
+      const text =
+        action.choice === 'continue'
+          ? CONTINUING
+          : action.first === true
+            ? USING_FIRST
+            : FINISHING
+      // An earlier answer still waiting for a step gives its clock to this one.
+      const lines = log.lines.map(line =>
+        line.between === true ? { ...line, between: undefined } : line
+      )
+      const between = !lines.some(runs)
       return {
-        ...log,
+        ...added(between ? { atMs, text, between } : { atMs, text }, lines),
         pausedMs: log.pausedMs + Math.max(0, action.at - log.pausedAt),
         pausedAt: null
       }
+    }
     case 'stop': {
-      if (!log.lines.some(unended)) return log
+      if (!log.lines.some(line => unended(line) || runs(line))) return log
       // Each line whose end was never heard says it stopped, in the box and
       // in the full log, keeping which step it was for a late end.
       const ended: LogLine[] = []
       const lines = advanced(log.lines, atMs, true).map((line, i) => {
         if (!unended(log.lines[i])) return line
         const stopped: LogLine = {
+          id: line.id,
           atMs: line.atMs,
           text: stoppedText(line.text, line.atMs - (line.fromMs ?? line.atMs)),
           stopped: line.stopped
@@ -406,7 +462,9 @@ export function logReducer(log: BuildLog, action: BuildLogAction): BuildLog {
     if (at >= 0)
       return {
         ...log,
-        lines: log.lines.map((shown, i) => (i === at ? line : shown)),
+        lines: log.lines.map((shown, i) =>
+          i === at ? { ...line, id: shown.id } : shown
+        ),
         transcript: [...log.transcript, line]
       }
   }

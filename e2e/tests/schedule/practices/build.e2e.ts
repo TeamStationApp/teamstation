@@ -27,9 +27,13 @@ import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   BUILDING,
   buildLog,
+  CONTINUING,
+  expectGoesOn,
+  FINISHING,
   LIMIT_REACHED,
   logBox,
-  WATCH_PAGE
+  WATCH_PAGE,
+  watchLastLine
 } from '../../../rigs/schedule/autoScheduler'
 import {
   api,
@@ -1226,10 +1230,16 @@ async function pauseAndUse(world: PilotWorld): Promise<{
       await web.m.tapOn({ text: 'Continue processing' })
       await web.m.assertVisible({ text: BUILDING, timeout: 10_000 })
     }
+    // With motion on, the log's last line is read as the build goes on.
+    const read =
+      reached.length === 1 && !world.reduced
+        ? await watchLastLine(web)
+        : undefined
     if (reached.length === 1)
       await watched('the practice question goes', go, 700)
     else await go()
     reached.push(await limitShown(web))
+    if (read != null) expectGoesOn(await read(), CONTINUING)
   }
   await web.m.tapOn({ text: 'Use this schedule' })
   const preview = await previewOpen(web)
@@ -1260,6 +1270,13 @@ async function limitPause(ctx: HarnessContext): Promise<void> {
         const last = reached.at(-1)!
         expect(last.week).greaterThan(reached[0].week)
         expect(last.placed).greaterThan(reached[0].placed)
+        const said = (await buildLog(web)).map(line =>
+          line.replace(/^\d+:\d\d {2}/, '')
+        )
+        expect(said.filter(line => line === CONTINUING).length).at.least(
+          reached.length - 1
+        )
+        expect(said).includes(FINISHING)
         // Each continue goes on from the best before it.
         for (const [i, { week, placed }] of reached.slice(1).entries()) {
           expect(week).at.least(reached[i].week)

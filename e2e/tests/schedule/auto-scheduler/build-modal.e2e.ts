@@ -16,9 +16,12 @@ import {
   bodyText,
   BUILDING,
   buildLog,
+  CONTINUING,
   countsShown,
   DISCARD,
   expectExactCounts,
+  expectGoesOn,
+  FINISHING,
   firstShown,
   LIMIT_REACHED,
   MODULE,
@@ -31,7 +34,9 @@ import {
   requested,
   RESULT,
   SHORT_DIVISION_LINES,
+  USING_FIRST,
   WATCH_PAGE,
+  watchLastLine,
   WORKER
 } from '../../../rigs/schedule/autoScheduler'
 import { EMBLEMS } from '../../../rigs/tessWeb'
@@ -41,7 +46,8 @@ import { EMBLEMS } from '../../../rigs/tessWeb'
  * solver's progress, with Cancel, which discards the preparation. In the
  * `packed-league-limit` world (the packed league with a 3 s solver limit)
  * the build stops at its limit and the admin goes on, or uses the best
- * schedule found. A browser without WebAssembly is told it can't build.
+ * schedule found, and the log goes on in sight with the running step last. A
+ * browser without WebAssembly is told it can't build.
  * After a build the Auto-Scheduler offers the previous preview, and the
  * packed league's 338 games publish in seconds. In the `pilot-practices`
  * world, whose Lent2 another league owns and books, the log names each pass
@@ -181,8 +187,7 @@ const TIME_LIMIT_LINE = 'Why: Not proven optimal: stopped at the time limit.'
 /** A limit with no schedule found yet. */
 const NONE_YET = 'hasn’t found a schedule yet'
 
-/** The log's line, and the line under the title, when such a limit is used. */
-const USING_FIRST = 'Using the first schedule found'
+/** The line under the title when such a limit is used. */
 const AWAITING_FIRST =
   'Waiting for the solver’s first schedule, which will be used as soon as it is found. If none is found within another time limit, the build stops.'
 
@@ -251,13 +256,20 @@ interface Built {
 /**
  * Taps Build and answers each time limit with `answer` (at most `maxLimits`
  * times) until the preview opens, screenshotting the first limit into
- * `limitShot`, or the first that shows a best schedule.
+ * `limitShot`, or the first that shows a best schedule. After the first answer
+ * the log must go on in sight (`expectGoesOn`).
  */
 async function buildAnswering(
   ctx: HarnessContext,
   web: WebSession,
   answer: 'Continue processing' | 'Use this schedule' | null,
-  options: { maxLimits?: number; limitShot?: string; watched?: Session } = {}
+  options: {
+    maxLimits?: number
+    limitShot?: string
+    /** The window as it goes on after the first answer. */
+    answeredShot?: string
+    watched?: Session
+  } = {}
 ): Promise<Built> {
   const maxLimits = options.maxLimits ?? 0
   await web.m.tapOn({ text: 'Build schedule' })
@@ -302,12 +314,32 @@ async function buildAnswering(
       shot = said?.includes('Best found') === true
     }
     const lines = (await buildLog(web)).length
+    const usedNone = answer === 'Use this schedule' && said?.includes(NONE_YET)
     const reply = async (): Promise<void> => {
       await web.m.tapOn({ text: answer })
     }
+    const read = limits.length === 1 ? await watchLastLine(web) : undefined
     if (watched == null) await reply()
     else await motion(watched, 'the question goes', reply, LOG_LINES)
-    const usedNone = answer === 'Use this schedule' && said?.includes(NONE_YET)
+    if (read != null) {
+      // Two of its clock's seconds.
+      await new Promise(resolve => setTimeout(resolve, 1500))
+      if (options.answeredShot != null)
+        await web.m.takeScreenshot(options.answeredShot)
+      const frames = await read()
+      writeFileSync(
+        ctx.artifact('answered-frames.json'),
+        JSON.stringify(frames, null, 1)
+      )
+      expectGoesOn(
+        frames,
+        answer === 'Continue processing'
+          ? CONTINUING
+          : usedNone === true
+            ? USING_FIRST
+            : FINISHING
+      )
+    }
     if (usedNone === true) {
       const text = await modalText(web)
       awaitingFirst.push(
@@ -520,6 +552,7 @@ export default defineHarness({
       const built = await buildAnswering(ctx, web, 'Continue processing', {
         maxLimits: 10,
         limitShot: ctx.artifact('limit-reached.png'),
+        answeredShot: ctx.artifact('limit-answered.png'),
         watched
       })
       motionClean(watched)
