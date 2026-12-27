@@ -243,6 +243,16 @@ export interface PinnedHeadOptions {
   followsEnd?: () => boolean
 }
 
+/**
+ * How tall the space after the content is, kept outside the screen's own state:
+ * it changes as a box starts to ease, and drawing the screen again then would
+ * hold the phone's layout events back while the box went on moving the pills.
+ */
+export interface SpacerRoom {
+  height: () => number
+  subscribe: (heard: () => void) => () => void
+}
+
 interface Part {
   ref?: React.Ref<React.ComponentRef<typeof View>>
   handleLayout?: (event: LayoutChangeEvent) => void
@@ -257,7 +267,11 @@ export interface PinnedHead {
     onLayout?: (event: LayoutChangeEvent) => void
   }
   /** The band holding the card, and the band holding the pills. */
-  cardBand: Part & { style: BandStyle }
+  cardBand: Part & {
+    style: BandStyle
+    /** As the content's: the card's boxes tell of their eases too. */
+    ease?: EaseContent
+  }
   /**
    * `glassKey`: the band's key in `pinnedGlass`, where the head reports
    * whether its glass has started to grow (and its scene is the stack's
@@ -294,8 +308,8 @@ export interface PinnedHead {
   }
   nextRow: Part
   rowSection: Part
-  /** The space after the content. */
-  spacer: Part & { style: ViewStyleProp }
+  /** The space after the content: as tall as `room` says, where it is given. */
+  spacer: Part & { style: ViewStyleProp; room?: SpacerRoom }
   /**
    * Call as a tab is selected, before it is shown. The head holds still, and
    * the new tab is anchored once it has been laid out.

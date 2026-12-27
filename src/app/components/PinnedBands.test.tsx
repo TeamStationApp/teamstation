@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, useContext } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import {
   AccessibilityInfo,
@@ -11,7 +11,8 @@ import {
 
 import { transitionOf } from '../../test/handbackTransition'
 import { ThemeProvider } from '../theme/ThemeContext'
-import { PillBand, PinnedContent } from './PinnedBands'
+import { ContentEase, type EaseContent } from './contentEase'
+import { CardBand, PillBand, PinnedContent, PinnedSpacer } from './PinnedBands'
 import { markPinned } from './pinnedGlass'
 import type { PinnedHead } from './pinnedHead'
 import { TabPages } from './TabPages'
@@ -93,6 +94,28 @@ describe('pinned content in pill pages', function () {
     seen.length = 0
     AccessibilityInfo.isReduceMotionEnabled = query
     AccessibilityInfo.addEventListener = subscribe
+  })
+
+  it('gives the card what tells the head of an ease, as it gives the content', async function () {
+    const heard: Array<EaseContent | undefined> = []
+    function Box(): null {
+      heard.push(useContext(ContentEase))
+      return null
+    }
+    const ease: EaseContent = () => undefined
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <CardBand part={{ style: {}, ease }}>
+            <Box />
+          </CardBand>
+        </ThemeProvider>
+      )
+    })
+    expect(new Set(heard)).deep.equals(new Set([ease]))
   })
 
   it('reports where it sits in the column, and again when its page moves', async function () {
@@ -327,5 +350,56 @@ describe('pinned content in pill pages: the pill band’s glass', function () {
     expect(pane('team').children.length).equals(2)
     expect(shown(pane('team'))).equals('1')
     expect(panes.at(-1)).equals(pane('team'))
+  })
+})
+
+describe('the space after pinned content', function () {
+  it('is as tall as its room says, and drawn alone as that changes', async function () {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    const heard = new Set<() => void>()
+    let tall = 40
+    let screens = 0
+    const part: PinnedHead['spacer'] = {
+      style: { marginTop: -8 },
+      room: {
+        height: () => tall,
+        subscribe: hear => {
+          heard.add(hear)
+          return () => heard.delete(hear)
+        }
+      }
+    }
+    function Page(): React.ReactElement {
+      screens++
+      return <PinnedSpacer part={part} />
+    }
+    const spacer = (): CSSStyleDeclaration =>
+      getComputedStyle(host.querySelector('[data-testid="pinnedSpacer"]')!)
+    try {
+      await act(async () => {
+        root.render(
+          <ThemeProvider>
+            <Page />
+          </ThemeProvider>
+        )
+      })
+      expect(spacer().height).equals('40px')
+      expect(spacer().marginTop).equals('-8px')
+      const before = screens
+      await act(async () => {
+        tall = 120
+        for (const hear of heard) hear()
+      })
+      expect(spacer().height).equals('120px')
+      expect(screens).equals(before)
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
+    }
+    expect(heard.size).equals(0)
   })
 })
