@@ -292,7 +292,10 @@ export default defineHarness({
             }
             const title = reading(text => text.startsWith('Winter Wolves '))
             const record = reading(text => text.endsWith(' played'))
-            const gear = box(document.querySelector('[aria-label="Manage"]'))
+            const button = document.querySelector('[aria-label="Manage"]')
+            const gear = box(button)
+            // What shows of it: its target lies over the pill before it.
+            const disc = box(button === null ? null : button.children[0])
             const badges = [
               ...document.querySelectorAll<HTMLElement>(
                 '[data-testid="settings-pill-badge"]'
@@ -307,7 +310,7 @@ export default defineHarness({
               titleWidth: title.width,
               titleHeight: title.height,
               recordHeight: record.height,
-              gearX: gear.x,
+              discX: disc.x,
               gearY: gear.y,
               gearRight: gear.right,
               badgeRight: badge.right,
@@ -321,7 +324,7 @@ export default defineHarness({
           )
           expect(metrics.recordHeight, shown).lessThan(50)
           expect(metrics.badgeRight, `badge clears gear: ${shown}`).at.most(
-            metrics.gearX
+            metrics.discX
           )
           expect(metrics.gearRight, shown).at.most(width)
           expect(metrics.gearY, shown).lessThan(130)

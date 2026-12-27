@@ -11,6 +11,7 @@ import {
   KIND_REM,
   type Pill,
   pillOfLabel,
+  PLACE_BESIDE_FROM,
   PLACE_REM,
   rowProblems
 } from '../../../rigs/app/heroPillsLogic'
@@ -46,6 +47,9 @@ import {
  * The boxes are the view hierarchy's. In the app each pill has its own; in
  * Safari the kind pill does, and the place pill's is worked out from its
  * words', which are all Safari's tree lists of it.
+ *
+ * It needs the phone at its default text size: larger text puts a manager's
+ * place under the kind pill on a wider phone than it does here.
  *
  * Every card is photographed before it is judged, and all are judged before
  * the scenario fails, so a run on a build with the row wrong still leaves
@@ -163,6 +167,9 @@ async function read(phone: Phone, card: Card): Promise<Drawn> {
   const nodes = flatten((await phone.m.hierarchy()) as HierarchyNode)
   const scale = phone.surface === 'android' ? (barScale(nodes) ?? 1) : 1
   const screen = screenBox(nodes)
+  // A phone this narrow has no room for the place beside the gear.
+  const narrow = screen != null && screen.width / scale < PLACE_BESIDE_FROM
+  const spot = card.place === 'beside' && narrow ? 'under' : card.place
   const kind = pillReading(nodes, card.kind, KIND_REM, scale)
   const place = pillReading(nodes, '1st Place', PLACE_REM, scale)
   const gear =
@@ -176,11 +183,11 @@ async function read(phone: Phone, card: Card): Promise<Drawn> {
   return {
     scale,
     row: {
-      row: [card.place === 'beside' ? place : undefined, kind].filter(
+      row: [spot === 'beside' ? place : undefined, kind].filter(
         pill => pill != null
       ),
       under: [
-        card.place === 'under' ? place : undefined,
+        spot === 'under' ? place : undefined,
         follow == null ? undefined : { words: 'Follow', box: follow }
       ].filter(pill => pill != null),
       target: gear,

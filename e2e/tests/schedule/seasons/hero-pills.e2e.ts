@@ -21,6 +21,7 @@ import {
   discOf,
   overName,
   type Piece,
+  PLACE_BESIDE_FROM,
   rowProblems
 } from '../../../rigs/app/heroPillsLogic'
 import { sql } from '../../../rigs/eventWeb'
@@ -58,9 +59,6 @@ const WIDTHS = [
   { width: 390, height: 844 },
   { width: 1440, height: 900 }
 ] as const
-
-/** The width from which a manager's place is beside the kind pill. */
-const PLACE_BESIDE_FROM = 333
 
 /** A hero card as one of the world's people sees it. */
 interface Card extends HeroCard {

@@ -60,6 +60,12 @@ const BORDER = 1
 export const PLACE_REM = 1.5
 export const KIND_REM = 1.25
 
+/**
+ * The width from which a manager's place is beside the kind pill, in points at
+ * the default text size (`HeroControls`' 14.5rem and 6.3rem more).
+ */
+export const PLACE_BESIDE_FROM = 333
+
 const right = (box: Box): number => box.x + box.width
 const bottom = (box: Box): number => box.y + box.height
 
