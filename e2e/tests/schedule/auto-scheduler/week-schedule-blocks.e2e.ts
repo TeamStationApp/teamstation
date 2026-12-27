@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+
 import { expect } from 'chai'
 
 import {
@@ -17,6 +19,8 @@ import {
   type WebSession
 } from '../../../core/spec'
 import { readTextField } from '../../../core/typeInto'
+import { typeKeys } from '../../../rigs/app/keyboardDock'
+import { pressActionKey } from '../../../rigs/app/pageKeyboard'
 import {
   filmed,
   motion,
@@ -40,6 +44,10 @@ import {
   stagePaths,
   tapText
 } from '../../../rigs/schedule/divisionStages'
+import {
+  type FieldBorder,
+  fieldBorder
+} from '../../../rigs/schedule/fieldBorder'
 import { steer } from '../../../rigs/schedule/gridOnPhone'
 import {
   buildPracticeRun,
@@ -67,7 +75,9 @@ import {
  * runs the day buttons and then each day's start and end. A practice
  * window's week takes 30-minute steps, and the practices built keep to it.
  * In the phone app a swipe scrolls, a held drag moves Monday's end, and a
- * finger that rests on a track below the block and then drags scrolls.
+ * finger that rests on a track below the block and then drags scrolls. A
+ * field that goes to the venue's hours and back has dashed borders while it
+ * is read-only and solid ones after, and takes typing again.
  */
 
 const FIELD_WEEK = 'Field hours from Existing hours'
@@ -1291,6 +1301,92 @@ async function phoneHoldAndScroll(ctx: HarnessContext): Promise<void> {
   await m.takeScreenshot(ctx.artifact('week-phone-keyboard.png'))
 }
 
+/**
+ * On a phone, Field 1's week turns read-only and back: its time fields'
+ * borders, read from the screen, go dashed and then solid again.
+ */
+async function phoneLockAndUnlock(ctx: HarnessContext): Promise<void> {
+  const { m, ids, visit } = await openStageApp(ctx, 'setup')
+  // The field and its venue each keep one undated window with every day on,
+  // so the week stays as the hours change hands and no day is dimmed.
+  const windows = JSON.stringify([{ from: EXISTING, hours: ALL_DAY }])
+  await sqlRows(
+    ctx,
+    'update venue_fields set windows = $1, hours = $2 where id = $3',
+    [windows, JSON.stringify(ALL_DAY), must(ids.field, 'Field 1')]
+  )
+  await sqlRows(ctx, 'update venues set default_windows = $1 where id = $2', [
+    windows,
+    must(ids.venue, 'venue')
+  ])
+  await visit(stagePaths(ids).field)
+  await m.assertVisible({ text: 'Field 1', timeout: 20000 })
+  await centerOnPhone(m, node => node.id === 'week-start-mon', 'Monday’s start')
+
+  const borders = async (name: string): Promise<FieldBorder[]> => {
+    const file = ctx.artifact(`${name}.png`)
+    await m.takeScreenshot(file)
+    const picture = readFileSync(file)
+    const screen = (await nodesOf(m))[0].bounds!
+    const read: FieldBorder[] = []
+    for (const id of ['week-start-mon', 'week-start-tue'])
+      read.push(fieldBorder(picture, screen, (await nodeById(m, id)).bounds))
+    return read
+  }
+  // The hours are saved before the week changes hands, so it is read until
+  // both fields say so, or the time is up.
+  const reads = async (name: string, wanted: FieldBorder): Promise<void> => {
+    const until = Date.now() + 10000
+    for (;;) {
+      const read = await borders(name).then(String, String)
+      if (read === `${wanted},${wanted}`) return
+      if (Date.now() > until)
+        throw new Error(`${name}: wanted ${wanted} borders, read ${read}`)
+      await new Promise(resolve => setTimeout(resolve, 500))
+    }
+  }
+  const checkBorders = async (
+    name: string,
+    wanted: FieldBorder
+  ): Promise<void> => {
+    await ctx.checkpoint(
+      name,
+      {
+        readBack: async () => {
+          await reads(name, wanted)
+        }
+      },
+      m
+    )
+  }
+
+  await checkBorders('own-solid', 'solid')
+  await m.tapOn({ text: 'Venue hours' })
+  await checkBorders('locked-dashed', 'dashed')
+  await m.tapOn({ text: 'Its own hours' })
+  await checkBorders('unlocked-solid', 'solid')
+
+  // The focus selects the time, so what is typed takes its place.
+  await m.tapOn({ id: 'week-start-mon', retryTapIfNoChange: false })
+  await new Promise(resolve => setTimeout(resolve, 2500))
+  await m.eraseText({ characters: 10 })
+  await typeKeys(m, ctx.surface === 'ios-app', '9am')
+  if (ctx.surface === 'android-app') await pressActionKey(m)
+  else await m.pressKey({ key: 'Enter' })
+  await m.waitForAnimationToEnd()
+  await ctx.checkpoint(
+    'types-after-unlock',
+    {
+      readBack: async () => {
+        expect((await nodeById(m, 'week-block-mon')).text).includes(
+          'Monday, 9:00 AM to '
+        )
+      }
+    },
+    m
+  )
+}
+
 export default defineHarness({
   id: 'schedule/auto-scheduler/week-schedule-blocks',
   title:
@@ -1299,6 +1395,8 @@ export default defineHarness({
   covers: [
     'src/app/components/WeekSchedule*.tsx',
     'src/app/components/WeekScheduleBlocks.tsx',
+    'src/app/components/LockableInput.tsx',
+    'src/app/components/WeekDayDim.tsx',
     'src/app/components/weekSchedule*.ts',
     'src/app/components/weekSchedule*.tsx',
     'src/app/hooks/useLatestSave.ts',
@@ -1316,20 +1414,33 @@ export default defineHarness({
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } },
     'ios-app': {
       devices: [{ role: 'admin', needs: ['ios-phone'], simulator: 'allowed' }]
+    },
+    'android-app': {
+      devices: [
+        { role: 'admin', needs: ['android-phone'], simulator: 'allowed' }
+      ]
     }
   },
   services: [],
-  apps: ['teamstation-ios'],
+  apps: ['teamstation-ios', 'teamstation-android'],
   secrets: [],
   costUsd: 0,
   minutes: 12,
   guards: [],
   faults: [],
   manual: false,
+  scenarioOn: {
+    'type-and-correct': ['web-chromium'],
+    'drag-and-tab': ['web-chromium'],
+    'practice-hours': ['web-chromium'],
+    'phone-hold-and-scroll': ['ios-app'],
+    'phone-lock-and-unlock': ['ios-app', 'android-app']
+  },
   scenarios: {
     'type-and-correct': typeAndCorrect,
     'drag-and-tab': dragAndTab,
     'practice-hours': practiceHours,
-    'phone-hold-and-scroll': phoneHoldAndScroll
+    'phone-hold-and-scroll': phoneHoldAndScroll,
+    'phone-lock-and-unlock': phoneLockAndUnlock
   }
 })
