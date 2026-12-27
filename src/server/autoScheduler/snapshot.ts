@@ -247,8 +247,8 @@ export async function pendingSchedulerProposals(
       key: terms.proposedGameId,
       divisionId: terms.game.divisionId,
       crossDivisionId: terms.crossDivisionId ?? null,
-      homeTeamId: terms.game.homeTeamId,
-      awayTeamId: terms.game.awayTeamId,
+      homeTeamId: wireSideId(terms.game.homeTeamId),
+      awayTeamId: wireSideId(terms.game.awayTeamId),
       exhibition:
         terms.crossDivisionId == null && (terms.game.exhibition ?? false),
       fieldId: terms.game.fieldId ?? null,
