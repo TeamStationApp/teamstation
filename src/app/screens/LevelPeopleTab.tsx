@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Text } from 'react-native'
+import { Text, View } from 'react-native'
 
 import type {
   LevelPeople,
@@ -9,6 +9,7 @@ import type {
 import { Card } from '../components'
 import { peopleAdds, PeopleList } from '../components/PeopleList'
 import { useSceneReveals } from '../components/sceneShown'
+import { StateCrossFade } from '../components/StateCrossFade'
 import { lstrings } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
@@ -74,46 +75,62 @@ export function LevelPeopleTab(props: LevelPeopleTabProps): React.ReactElement {
     }
   }, [client, id, kind, reveals])
 
-  if (answer == null)
-    return (
-      <Card>
-        <Text style={styles.muted}>{error ?? lstrings.common_loading}</Text>
-      </Card>
-    )
+  // A league lists its admins and staff only: no family or spectators.
+  const people =
+    kind === 'league'
+      ? answer?.people.filter(person => LEAGUE_KEPT.includes(person.section))
+      : answer?.people
+
+  // The people take the place of what the tab said while they were read, and
+  // of the people before them when somebody has joined, left or changed role.
   return (
-    <PeopleList
-      // A league lists its admins and staff only: no family or spectators.
-      people={
-        kind === 'league'
-          ? answer.people.filter(person => LEAGUE_KEPT.includes(person.section))
-          : answer.people
+    <StateCrossFade
+      id={
+        people != null
+          ? `filled ${people.map(person => `${person.section}:${person.userId}`).join(' ')}`
+          : error != null
+            ? 'failed'
+            : 'loading'
       }
-      kept={kind === 'league' ? LEAGUE_KEPT : KEPT}
-      adds={
-        answer.admin && onAddPeople != null
-          ? leagueAdds(kind, peopleAdds(props.name ?? '', onAddPeople))
-          : undefined
-      }
-      onOpen={person => {
-        if (person.self && onOpenPerson != null)
-          return () => {
-            onOpenPerson(person.userId, person.shortName)
-          }
-        if (person.isPlayer && onOpenPlayer != null)
-          return () => {
-            onOpenPlayer(
-              person.userId,
-              person.shortName,
-              kind === 'division' ? { divisionId: id } : undefined
-            )
-          }
-        if (answer.manages && onOpenPerson != null)
-          return () => {
-            onOpenPerson(person.userId, person.shortName)
-          }
-        return undefined
-      }}
-    />
+      sequential
+    >
+      {answer == null || people == null ? (
+        <Card>
+          <Text style={styles.muted}>{error ?? lstrings.common_loading}</Text>
+        </Card>
+      ) : (
+        <View style={styles.sections}>
+          <PeopleList
+            people={people}
+            kept={kind === 'league' ? LEAGUE_KEPT : KEPT}
+            adds={
+              answer.admin && onAddPeople != null
+                ? leagueAdds(kind, peopleAdds(props.name ?? '', onAddPeople))
+                : undefined
+            }
+            onOpen={person => {
+              if (person.self && onOpenPerson != null)
+                return () => {
+                  onOpenPerson(person.userId, person.shortName)
+                }
+              if (person.isPlayer && onOpenPlayer != null)
+                return () => {
+                  onOpenPlayer(
+                    person.userId,
+                    person.shortName,
+                    kind === 'division' ? { divisionId: id } : undefined
+                  )
+                }
+              if (answer.manages && onOpenPerson != null)
+                return () => {
+                  onOpenPerson(person.userId, person.shortName)
+                }
+              return undefined
+            }}
+          />
+        </View>
+      )}
+    </StateCrossFade>
   )
 }
 
@@ -130,6 +147,8 @@ function leagueAdds(
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
+  // As the page spaces them.
+  sections: { gap: theme.rem(theme.spaceLgRem) },
   muted: {
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.9375),
