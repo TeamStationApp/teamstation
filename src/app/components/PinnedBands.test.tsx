@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, useContext } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import {
   AccessibilityInfo,
@@ -11,7 +11,8 @@ import {
 
 import { transitionOf } from '../../test/handbackTransition'
 import { ThemeProvider } from '../theme/ThemeContext'
-import { PillBand, PinnedContent } from './PinnedBands'
+import { ContentEase, type EaseContent } from './contentEase'
+import { CardBand, PillBand, PinnedContent } from './PinnedBands'
 import { markPinned } from './pinnedGlass'
 import type { PinnedHead } from './pinnedHead'
 import { TabPages } from './TabPages'
@@ -93,6 +94,28 @@ describe('pinned content in pill pages', function () {
     seen.length = 0
     AccessibilityInfo.isReduceMotionEnabled = query
     AccessibilityInfo.addEventListener = subscribe
+  })
+
+  it('gives the card what tells the head of an ease, as it gives the content', async function () {
+    const heard: Array<EaseContent | undefined> = []
+    function Box(): null {
+      heard.push(useContext(ContentEase))
+      return null
+    }
+    const ease: EaseContent = () => undefined
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <CardBand part={{ style: {}, ease }}>
+            <Box />
+          </CardBand>
+        </ThemeProvider>
+      )
+    })
+    expect(new Set(heard)).deep.equals(new Set([ease]))
   })
 
   it('reports where it sits in the column, and again when its page moves', async function () {
