@@ -31,6 +31,7 @@ import {
   layOutAll,
   preferMotion
 } from '../../test/gameFormDom'
+import { motionSettled } from '../../test/motionTesting'
 import { reachEnd } from '../../test/PagedListStandIn'
 import { pageOf, pageOfGames } from '../../test/pageOf'
 import { pageStill } from '../../test/pageStill'
@@ -188,6 +189,7 @@ describe('creation and organization interface behavior', () => {
         signedIn
         onOpenGroup={() => {}}
         onOpenPerson={() => {}}
+        onOpenSeason={() => {}}
         searchSocketFactory={server.factory}
       />
     )
@@ -502,6 +504,7 @@ describe('creation and organization interface behavior', () => {
     await press('Choose change Demo Other League')
     await press('Review all parent changes')
     expect(document.body.textContent).includes('Reviewed both changes')
+    await motionSettled()
     await press('Save')
     expect(sent)
       .property('actions')
@@ -1315,6 +1318,7 @@ describe('creation and organization interface behavior', () => {
           opened = ref.id
         }}
         onOpenPerson={() => {}}
+        onOpenSeason={() => {}}
         searchSocketFactory={server.factory}
       />
     )
@@ -1511,8 +1515,10 @@ describe('creation and organization interface behavior', () => {
     )
     await settle()
     await press('Choose Demo Hawks')
+    await motionSettled()
     await press('Save')
     expect(document.body.textContent).includes('Sending offline')
+    await motionSettled()
     api.inviteRelationship = async () => ({
       id: 'request_demo',
       status: 'accepted'
