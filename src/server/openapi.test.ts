@@ -888,7 +888,7 @@ describe('the API document', function () {
       in: 'query',
       schema: { type: 'string', enum: ['brief'] }
     })
-    expect(view.description).includes('{ group, parents, canSeePeople }')
+    expect(view.description).includes('{ group, slug, parents, canSeePeople }')
     expect(view.description).includes('400')
     for (const kind of ['leagues', 'teams'])
       expect(
