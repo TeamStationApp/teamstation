@@ -46,6 +46,7 @@
 - changed: Photos and videos in a chat message are square tiles, two or more to a row, with the file's name underneath, at the same size whatever their shape
 - changed: Dragging a file over a chat says Drop to attach, in the theme's colours
 - fixed: On an Android phone, deleting the newest photo in a chat no longer moves the messages above it up and down
+- added: A video sent in a chat carries a still frame from about its first second, encrypted like the video, so the person it is sent to sees what it is before downloading it; the message is sent without one when it cannot be made or sent in time
 - fixed: Tests: the live scoreboard's tests of a database short of connections wait for each check, instead of failing on a busy test machine
 - fixed: Tests: the rating wheel's tests turn its frames by hand, instead of failing on a busy test machine
 - fixed: Tests: the test of how long the change feed's calls wait for Valkey moves its own clock, instead of failing when the connection opens slowly

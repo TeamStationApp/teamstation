@@ -388,7 +388,11 @@ function TrayTile(props: {
   return (
     <ChatMediaTile
       testID="chat-attachment-chip"
-      pictureID="chat-draft-photo"
+      pictureID={
+        file.contentType.startsWith('video/')
+          ? 'chat-video-poster'
+          : 'chat-draft-photo'
+      }
       side={side}
       kind={
         file.contentType.startsWith('image/')
