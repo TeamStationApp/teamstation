@@ -96,6 +96,8 @@ function memory(): Memory {
       const { sql } = query
       const p = query.parameters
       if (sql.startsWith('select pg_advisory_xact_lock')) return []
+      // No team of these games is a placeholder to settle.
+      if (sql.startsWith('\n    with freed as (')) return []
       if (sql.startsWith('select pg_notify')) {
         told.push(
           ...(Array.isArray(p[1])
@@ -275,8 +277,11 @@ function changing(): Memory {
       sql.startsWith('update "notification_events" set "metadata" = metadata')
     )
       return proposing(query)
-    // No plays, no earlier answer, no newer request, and no preview's row.
+    // No plays, no side a scoring write filled, no placeholder to settle, no
+    // earlier answer, no newer request, and no preview's row.
     const nothing = [
+      '\n    with freed as (',
+      'select "id" from "teams" where "open_side_game_id" = $1',
       'select "id" from "events"',
       'select "response" from "creation_idempotency"',
       'select "id" from "group_requests"',

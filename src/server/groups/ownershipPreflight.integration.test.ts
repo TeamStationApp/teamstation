@@ -386,7 +386,8 @@ describe('ownership cutover in PostgreSQL', function () {
     expect(await listed()).deep.equals([
       { teamId, divisionId: 's10u', playsInDivisionIds: ['s'] }
     ])
-    // Neither a merged team nor a placeholder is anybody's to settle.
+    // Neither a merged team nor a placeholder is anybody's to settle, one made
+    // for a game's open side, which has a parent, among them.
     await h.db
       .insertInto('teams')
       .values([
@@ -403,6 +404,14 @@ describe('ownership cutover in PostgreSQL', function () {
           kind: 'external',
           custodian_type: 'league',
           custodian_id: 'l'
+        },
+        {
+          id: 'tem_open_side',
+          name: 'TBD',
+          kind: 'external',
+          created_from: 'openSide',
+          custodian_type: 'division',
+          custodian_id: 's'
         }
       ])
       .execute()
@@ -410,7 +419,8 @@ describe('ownership cutover in PostgreSQL', function () {
       .insertInto('division_team_parents')
       .values([
         { team_id: 'tem_merged', division_id: 's' },
-        { team_id: 'tem_guest', division_id: 's' }
+        { team_id: 'tem_guest', division_id: 's' },
+        { team_id: 'tem_open_side', division_id: 's' }
       ])
       .execute()
     expect(await listed()).length(1)

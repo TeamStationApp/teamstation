@@ -16,6 +16,7 @@ import type { Actor } from '../auth/sessions'
 import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
+import { isOpenSideTeam } from '../games/namedSides'
 import { type Clock, realClock } from '../groups/requests'
 import { requireGroupAdmin } from '../groups/rights'
 import { claimCounts } from '../venues/ownership'
@@ -166,7 +167,11 @@ function leavesOut({
   )
 }
 
-/** The preferences of the division's own teams: any other team's is dropped. */
+/**
+ * The preferences of the division's own teams: any other team's is dropped,
+ * and so is the placeholder's of a side that was open, which practices with
+ * nobody.
+ */
 async function ownPreferences(
   db: Db,
   divisionId: string,
@@ -182,8 +187,10 @@ async function ownPreferences(
     .union(
       db
         .selectFrom('division_team_parents')
+        .innerJoin('teams', 'teams.id', 'division_team_parents.team_id')
         .select('team_id')
         .where('division_id', '=', divisionId)
+        .where(eb => eb.not(isOpenSideTeam()))
     )
     .execute()
   const own = new Set(rows.map(row => row.team_id))

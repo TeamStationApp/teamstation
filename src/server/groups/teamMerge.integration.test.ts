@@ -1,6 +1,8 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
+import { makeId } from '../../common/ids'
+import { SCORING_FEATURES } from '../../common/scoring/actions'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   demoLocality,
@@ -10,6 +12,7 @@ import {
 } from '../../test/groupFixtures'
 import { actor } from '../../test/groupFixtures'
 import { mergeTeams } from '../admin/mergeTeams'
+import { fillOpenSides } from '../games/openSides'
 import { withdrawFromGame } from '../schedule/gameApprovals'
 import { mergeParents } from './teamMerge'
 
@@ -526,5 +529,145 @@ describe('parent-safe team identity merging', function () {
         .where('user_id', '=', userIdOfGumbo(102))
         .execute()
     ).length(0)
+  })
+
+  it('merges a TBD placeholder of a league’s division into a team with a division of its own', async () => {
+    await f.h.db
+      .insertInto('division_team_parents')
+      .values({ division_id: f.standaloneDivision, team_id: f.standaloneTeam })
+      .execute()
+    const gameId = makeId('game')
+    await f.h.db
+      .insertInto('games')
+      .values({
+        id: gameId,
+        home_team_id: f.teamA,
+        away_team_id: null,
+        division_id: f.divisionA,
+        start_at: new Date(Date.now() + 86_400_000)
+      })
+      .execute()
+    const filled = await fillOpenSides(
+      f.h.db,
+      gameId,
+      actor(101),
+      undefined,
+      SCORING_FEATURES
+    )
+    const placeholder = filled!.after.away
+    await mergeTeams(f.h.db, {
+      fromTeamId: placeholder,
+      intoTeamId: f.standaloneTeam,
+      apply: true
+    })
+    expect(
+      await f.h.db
+        .selectFrom('division_team_parents')
+        .select(['division_id', 'team_id'])
+        .where('team_id', 'in', [placeholder, f.standaloneTeam])
+        .execute()
+    ).deep.equals([
+      { division_id: f.standaloneDivision, team_id: f.standaloneTeam }
+    ])
+    expect(
+      (
+        await f.h.db
+          .selectFrom('games')
+          .select('away_team_id')
+          .where('id', '=', gameId)
+          .executeTakeFirstOrThrow()
+      ).away_team_id
+    ).equals(f.standaloneTeam)
+  })
+
+  /** A TBD placeholder of a game of `divisionId`, `day` days from now. */
+  const placeholderOf = async (
+    divisionId: string,
+    day: number
+  ): Promise<string> => {
+    const gameId = makeId('game')
+    await f.h.db
+      .insertInto('games')
+      .values({
+        id: gameId,
+        home_team_id: f.teamA,
+        away_team_id: null,
+        division_id: divisionId,
+        start_at: new Date(Date.now() + day * 86_400_000)
+      })
+      .execute()
+    const filled = await fillOpenSides(
+      f.h.db,
+      gameId,
+      actor(101),
+      undefined,
+      SCORING_FEATURES
+    )
+    return filled!.after.away
+  }
+  /** The divisions over `teamId`, and those it has a row of playing in. */
+  const placesOf = async (
+    teamId: string
+  ): Promise<{ parents: string[]; plays: string[] }> => {
+    const read = async (
+      table: 'division_team_parents' | 'division_teams'
+    ): Promise<string[]> =>
+      (
+        await f.h.db
+          .selectFrom(table)
+          .select('division_id')
+          .where('team_id', '=', teamId)
+          .execute()
+      ).map(row => row.division_id)
+    return {
+      parents: await read('division_team_parents'),
+      plays: await read('division_teams')
+    }
+  }
+
+  it('merges a TBD placeholder into a team another division of the season manages, which goes on playing in that one alone', async () => {
+    await seasonOfLeagueA(f)
+    const made = await f.h.request(
+      'POST',
+      '/teams',
+      {
+        name: 'Demo Named Later',
+        locality: demoLocality,
+        parent: { kind: 'division', id: f.divisionA },
+        idempotencyKey: 'named-later'
+      },
+      101
+    )
+    const into = ((await made.json()) as { id: string }).id
+    const placeholder = await placeholderOf(f.playoffs, 1)
+    expect(await placesOf(placeholder)).deep.equals({
+      parents: [f.playoffs],
+      plays: []
+    })
+    // Its division counts in neither the dry run nor the merge.
+    for (const apply of [false, true])
+      await mergeTeams(f.h.db, {
+        fromTeamId: placeholder,
+        intoTeamId: into,
+        apply
+      })
+    expect(await placesOf(into)).deep.equals({
+      parents: [f.divisionA],
+      plays: [f.divisionA]
+    })
+    expect(await placesOf(placeholder)).deep.equals({ parents: [], plays: [] })
+  })
+
+  it('merges two TBD placeholders of one season into one that plays in no division', async () => {
+    await seasonOfLeagueA(f)
+    const from = await placeholderOf(f.divisionA, 1)
+    const into = await placeholderOf(f.playoffs, 2)
+    for (const apply of [false, true])
+      await mergeTeams(f.h.db, { fromTeamId: from, intoTeamId: into, apply })
+    expect(await placesOf(into)).deep.equals({
+      parents: [f.playoffs],
+      plays: []
+    })
+    expect(await placesOf(from)).deep.equals({ parents: [], plays: [] })
   })
 })

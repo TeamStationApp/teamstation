@@ -122,6 +122,23 @@ describe('the divisions a draft adds teams from', function () {
     })
     await w.team('Demo Guests', w.otherLeague, minors)
     await w.team('Demo Leavers', w.league, minors, false)
+    // The placeholder of a game's open side is under the division for its
+    // roles alone.
+    await w.db
+      .insertInto('teams')
+      .values({
+        id: 'tem_open_side',
+        name: 'TBD',
+        kind: 'external',
+        created_from: 'openSide',
+        custodian_type: 'division',
+        custodian_id: minors
+      })
+      .execute()
+    await w.db
+      .insertInto('division_team_parents')
+      .values({ team_id: 'tem_open_side', division_id: minors })
+      .execute()
     const merged = await w.team('Demo Merged', w.league, minors)
     await w.db
       .updateTable('teams')

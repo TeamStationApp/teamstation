@@ -24,9 +24,11 @@ import {
   recordExternalId
 } from '../db/externalIds'
 import { gameHasPlays } from '../games/fenceDistance'
+import { settlePlaceholders } from '../games/openSides'
 import { scoredInTeamStation } from '../games/opponentFixed'
 import { retargetGameTeams } from '../games/retargetTeams'
 import { maySwapSides, swapGameSides } from '../games/swapSides'
+import { realClock } from '../groups/requests'
 import { currentActor, requireGroupAdmin } from '../groups/rights'
 import { teamDivisionForGame } from '../seasons/teamDivision'
 import { notifyGameChange, notifyPlaysChanged } from '../socket/gameChanges'
@@ -38,6 +40,7 @@ import { isUndeterminedName, teamNameKey } from '../teams/teamNames'
 import { recheckUmpireAssignments } from '../umpires/assignments'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
 import { materialGame, requireImmediateGameConsent } from './gameApprovals'
+import { supersedeGameRequests } from './supersedeGameRequests'
 
 /**
  * Who may write a team's schedule, and into which divisions.
@@ -291,6 +294,28 @@ export async function scheduleGames(
                   revised
                 ]
           )
+          // Cancelled, or given another opponent: a change of the game still
+          // waiting for approval can no longer be accepted, and holds no
+          // team. After the consent, which asks whoever kept the opponent as
+          // the row found it.
+          const previous = fresh.previous
+          if (previous != null) {
+            const had = [previous.homeTeamId, previous.awayTeamId]
+            const letsGo =
+              (game.status === 'cancelled' &&
+                previous.status !== 'cancelled') ||
+              had.some(
+                id =>
+                  id != null &&
+                  id !== game.home_team_id &&
+                  id !== game.away_team_id
+              )
+            if (letsGo)
+              await settlePlaceholders(trx, [
+                ...had,
+                ...(await supersedeGameRequests(trx, [game.id], realClock))
+              ])
+          }
           await recheckUmpireAssignments(trx, applied.gameId)
           await trx
             .insertInto('audit_log')

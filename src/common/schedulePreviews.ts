@@ -351,6 +351,19 @@ function asPreviewDivision(
   }
 }
 
+const asWirePreviewTeam = asObject({
+  id: asString,
+  name: asString,
+  /**
+   * True for the placeholder a game scored against TBD has, while it is named
+   * TBD: it names that game's side, and is in no list of teams.
+   */
+  tbd: asOptional(asBoolean)
+})
+type WirePreviewTeam = ReturnType<typeof asWirePreviewTeam>
+const asPreviewTeam = (raw: unknown): Sent<WirePreviewTeam> =>
+  sent(asWirePreviewTeam(raw))
+
 const asWireSchedulePreview = asObject({
   id: asString,
   leagueId: asString,
@@ -388,7 +401,7 @@ const asWireSchedulePreview = asObject({
     ),
     []
   ),
-  teams: asArray(asObject({ id: asString, name: asString })),
+  teams: asArray(asPreviewTeam),
   /**
    * The leagues it schedules together, the one it was built for first, and
    * the divisions whose teams play each other. Left out of a preview with

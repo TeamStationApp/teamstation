@@ -13,12 +13,14 @@ import {
   holdingEventChildren,
   rebuildEventChildren
 } from '../events/eventChildren'
-import { requireNamedSides } from '../games/namedSides'
+import { isOpenSideTeam, requireNamedSides } from '../games/namedSides'
+import { settlePlaceholders } from '../games/openSides'
 import { recordNamesTeam, retargetGameTeams } from '../games/retargetTeams'
 import { requireAdministrator } from '../groups/adminGuard'
 import { freeLabel, namesOnSide } from '../groups/noticePolicy'
 import { teamFormats } from '../groups/playerNamePrivacy'
 import { mergeParents } from '../groups/teamMerge'
+import { requestedSides } from '../schedule/supersedeGameRequests'
 import { withDivisionConflict } from '../seasons/divisionConflict'
 import { notifyLiveGamesRenamed } from '../socket/gameChanges'
 import { noteScopeChange } from '../socket/syncRevision'
@@ -110,7 +112,9 @@ function fixtureKey(game: GameRow): string {
  * row), the kept team is an exhibition team only if both were, so it stays a
  * participant if either side was one; a missing flag row reads as not an
  * exhibition team. Where the kept team does not take part, the source's
- * flag moves to it. Where only the kept team takes part, its flag stays.
+ * flag moves to it. Where only the kept team takes part, its flag stays. The
+ * placeholder of an open side takes part in no division: its parent row is for
+ * the division's roles alone.
  */
 async function mergeDivisionFlags(
   trx: Kysely<Database>,
@@ -119,7 +123,9 @@ async function mergeDivisionFlags(
 ): Promise<void> {
   const takesPart = (teamId: string): RawBuilder<unknown> =>
     sql`select division_id from division_teams where team_id = ${teamId}
-      union select division_id from division_team_parents where team_id = ${teamId}`
+      union select p.division_id from division_team_parents p
+        join teams t on t.id = p.team_id
+        where p.team_id = ${teamId} and not ${isOpenSideTeam('t')}`
   await sql`with both_part as (
       (${takesPart(fromTeamId)}) intersect (${takesPart(intoTeamId)})
     )
@@ -214,8 +220,9 @@ async function refuseGamesBetween(
 /**
  * Refuses a merge that would leave the surviving team in two divisions of
  * one season: it plays in every division either team plays in or is managed
- * by, as the merge below joins their rows. It names one the survivor is in,
- * where there is one.
+ * by, as the merge below joins their rows. The division over the placeholder
+ * of an open side does not count: that team plays in none, and its parent row
+ * goes with it. It names one the survivor is in, where there is one.
  */
 async function refuseTwoDivisionsOfASeason(
   db: Kysely<Database>,
@@ -229,8 +236,11 @@ async function refuseTwoDivisionsOfASeason(
         select division_id, team_id from division_teams
         where active and team_id in (${fromTeamId}, ${intoTeamId})
         union all
-        select division_id, team_id from division_team_parents
-        where team_id in (${fromTeamId}, ${intoTeamId})
+        select parent.division_id, parent.team_id
+        from division_team_parents parent
+        join teams on teams.id = parent.team_id
+        where parent.team_id in (${fromTeamId}, ${intoTeamId})
+          and not ${isOpenSideTeam()}
       ) as every_division
       group by division_id
     )
@@ -434,10 +444,11 @@ export async function mergeTeams(
     // they were: `mergeParents` is about to move the source's parent rows.
     await mergeDivisionFlags(trx, fromTeamId, intoTeamId)
     const stricter = await stricterOfTeams(trx, fromTeamId, intoTeamId)
+    // The sides of the requests it closes, whose placeholders are settled last.
     // Behind the check above, the one-division-per-season trigger.
-    await withDivisionConflict(async () => {
-      await mergeParents(trx, fromTeamId, intoTeamId, true)
-    })
+    const letGo = await withDivisionConflict(
+      async () => await mergeParents(trx, fromTeamId, intoTeamId, true)
+    )
     await keepPrivacy(trx, intoTeamId, stricter)
     // The survivor keeps its own Playing Time Rules. With none of its own it
     // takes the other team's override, which the games moved to it were
@@ -668,12 +679,14 @@ export async function mergeTeams(
           })
           .where('id', '=', fixture.keptGameId)
           .execute()
-      await trx
+      const closed = await trx
         .updateTable('group_requests')
         .set({ status: 'superseded', resolved_at: new Date() })
         .where('status', '=', 'pending')
         .where('game_id', 'in', [fixture.keptGameId, fixture.retiredGameId])
+        .returning(['kind', 'terms'])
         .execute()
+      letGo.push(...requestedSides(closed))
       // A pool add's guest goes with the game they were added to, and the
       // add with them: nothing is left for its side to reject. A withdrawal
       // of a game already played stays, on the side of the team it was for.
@@ -764,6 +777,12 @@ export async function mergeTeams(
         .set({ game_id: fixture.keptGameId })
         .where('game_id', '=', fixture.retiredGameId)
         .execute()
+      // A team made for its open side was made for the kept game now.
+      await trx
+        .updateTable('teams')
+        .set({ open_side_game_id: fixture.keptGameId })
+        .where('open_side_game_id', '=', fixture.retiredGameId)
+        .execute()
       // Its warnings go with it (they cascade); the kept game's field is
       // looked at again once the retired game is gone.
       const fields = await trx
@@ -782,6 +801,24 @@ export async function mergeTeams(
         [fixture.keptGameId]
       )
     }
+    // A fixture folded away, or cancelled by the other's withdrawal, or a
+    // request closed with the merged team, may have been what kept a
+    // placeholder it had in its division.
+    if (fixtures.length > 0) {
+      const kept = await trx
+        .selectFrom('games')
+        .select(['home_team_id', 'away_team_id'])
+        .where(
+          'id',
+          'in',
+          fixtures.map(fixture => fixture.keptGameId)
+        )
+        .execute()
+      letGo.push(
+        ...kept.flatMap(game => [game.home_team_id, game.away_team_id])
+      )
+    }
+    await settlePlaceholders(trx, letGo)
 
     await trx
       .updateTable('umpire_assignments')
