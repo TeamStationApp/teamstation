@@ -612,12 +612,16 @@ export const LIVE_SCORING_FEATURE = 'live-scoring-v1'
  * app that does not name it is refused that write (`fillOpenSides`).
  */
 export const OPEN_SIDES_FEATURE = 'open-sides-v1'
-/** Every scoring record this build can replay, as its header names them. */
+/**
+ * Every scoring record this build can replay, and that it handles an open
+ * side, as its header names them.
+ */
 export const SCORING_FEATURES = [
   DEFERRED_LINEUPS_FEATURE,
   LIVE_SCORING_FEATURE,
   RUNNER_CHAIN_FEATURE,
-  KEPT_BASES_FEATURE
+  KEPT_BASES_FEATURE,
+  OPEN_SIDES_FEATURE
 ].join(',')
 
 /**
