@@ -23,9 +23,11 @@ import {
   leagueAvailability,
   type LeagueFieldWindows
 } from '../../common/leagueFieldWindows'
+import { wireSideId } from '../../common/openSides'
 import type { ExistingGames, PreviewRun } from '../../common/schedulePreviews'
 import { asFieldSize, type FieldSize } from '../../common/venues'
 import type { Database } from '../db/database'
+import { hasNamedSides } from '../games/namedSides'
 import type { Clock } from '../groups/requests'
 import type { CrossoverFiling } from '../schedule/gameApprovals'
 import { scheduleSetup } from '../scheduler/setup'
@@ -120,8 +122,9 @@ export async function leagueTeamIds(
 
 interface GameRow {
   id: string
-  home_team_id: string
-  away_team_id: string
+  /** Null for an open side, which holds no team's time. */
+  home_team_id: string | null
+  away_team_id: string | null
   division_id: string | null
   cross_division_id: string | null
   counts_in_both: boolean
@@ -505,6 +508,8 @@ export async function snapshot(
       ? games
           .filter(
             game =>
+              // A game with an open side is no own teams' game to replace.
+              hasNamedSides(game) &&
               upcoming(game, now) &&
               (game.cross_division_id == null ||
                 (inRun.has(game.division_id ?? '') &&
@@ -532,9 +537,10 @@ export async function snapshot(
         )
     )
   )
+  // An open side is no team of a group, so its game stays as it was made.
   const counts = (game: GameRow): boolean => {
-    const home = groupOfTeam.get(game.home_team_id)
-    const away = groupOfTeam.get(game.away_team_id)
+    const home = groupOfTeam.get(wireSideId(game.home_team_id))
+    const away = groupOfTeam.get(wireSideId(game.away_team_id))
     return (
       !game.exhibition ||
       game.cross_division_id != null ||
@@ -588,8 +594,9 @@ export async function snapshot(
           {
             key: game.id,
             divisionId: game.division_id!,
-            homeTeamId: game.home_team_id,
-            awayTeamId: game.away_team_id,
+            // An open side holds no team's time: `''` is no team of the run.
+            homeTeamId: wireSideId(game.home_team_id),
+            awayTeamId: wireSideId(game.away_team_id),
             exhibition: !counts(game),
             fieldId: game.field_id,
             size: sizeOf(game.field_size),
@@ -632,8 +639,8 @@ export async function snapshot(
             .map(game => ({
               key: `replaced:${game.id}`,
               divisionId: game.division_id!,
-              homeTeamId: game.home_team_id,
-              awayTeamId: game.away_team_id,
+              homeTeamId: wireSideId(game.home_team_id),
+              awayTeamId: wireSideId(game.away_team_id),
               exhibition: game.exhibition
             }))
         ]
@@ -660,7 +667,7 @@ export async function snapshot(
       ...fixed.flatMap(game => [game.homeTeamId, game.awayTeamId]),
       ...(required ?? []).flatMap(game => [game.homeTeamId, game.awayTeamId])
     ])
-  ]
+  ].filter(teamId => teamId !== wireSideId(null))
   const avoidHeadCoachConflicts =
     request.avoidHeadCoachConflicts ??
     setups.every(setup => setup.avoidHeadCoachConflicts ?? true)

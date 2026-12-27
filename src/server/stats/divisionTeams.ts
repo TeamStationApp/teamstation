@@ -87,6 +87,8 @@ async function participantsOf(
       union all
       select cross_division_id, away_team_id, status, exhibition from games where cross_division_id = any(${divisionIds}::text[]) and counts_in_both
     ) sides
+    -- An open side is no participant.
+    where team_id is not null
     group by division_id, team_id
   `.execute(db)
   const played = byDivision(sides.rows)
@@ -226,6 +228,10 @@ export async function divisionResults(
     .where('status', '=', 'final')
     .where('home_score', 'is not', null)
     .where('away_score', 'is not', null)
+    // A game with an open side has no result: it was never scored.
+    .where('home_team_id', 'is not', null)
+    .where('away_team_id', 'is not', null)
+    .$narrowType<{ homeTeamId: string; awayTeamId: string }>()
     .orderBy('start_at')
     .orderBy('id')
     .execute()
@@ -299,7 +305,9 @@ export async function divisionParticipantCounts(
         .selectFrom('games')
         .select(['division_id as divisionId', 'home_team_id as teamId'])
         .where('division_id', 'in', divisionIds)
-        .$narrowType<{ divisionId: string }>()
+        // An open side is no participant.
+        .where('home_team_id', 'is not', null)
+        .$narrowType<{ divisionId: string; teamId: string }>()
     )
     .union(
       db
@@ -307,7 +315,8 @@ export async function divisionParticipantCounts(
         .select(['division_id as divisionId', 'away_team_id as teamId'])
         .where('division_id', 'in', divisionIds)
         .where('cross_division_id', 'is', null)
-        .$narrowType<{ divisionId: string }>()
+        .where('away_team_id', 'is not', null)
+        .$narrowType<{ divisionId: string; teamId: string }>()
     )
     .union(
       db
@@ -315,7 +324,8 @@ export async function divisionParticipantCounts(
         .select(['cross_division_id as divisionId', 'away_team_id as teamId'])
         .where('cross_division_id', 'in', divisionIds)
         .where('counts_in_both', '=', true)
-        .$narrowType<{ divisionId: string }>()
+        .where('away_team_id', 'is not', null)
+        .$narrowType<{ divisionId: string; teamId: string }>()
     )
   const rows = await db
     .selectFrom(participants.as('participants'))
