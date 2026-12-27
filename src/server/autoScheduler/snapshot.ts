@@ -27,7 +27,11 @@ import { wireSideId } from '../../common/openSides'
 import type { ExistingGames, PreviewRun } from '../../common/schedulePreviews'
 import { asFieldSize, type FieldSize } from '../../common/venues'
 import type { Database } from '../db/database'
-import { hasNamedSides } from '../games/namedSides'
+import {
+  hasNamedSides,
+  isOpenSideTeam,
+  isTbdPlaceholder
+} from '../games/namedSides'
 import type { Clock } from '../groups/requests'
 import type { CrossoverFiling } from '../schedule/gameApprovals'
 import { scheduleSetup } from '../scheduler/setup'
@@ -98,10 +102,15 @@ export interface Snapshot {
     byVenue: boolean
     sizes: FieldSize[]
   }>
-  teams: Array<{ id: string; name: string }>
+  /** `tbd`: a TBD placeholder, which names its game's side and is no choice. */
+  teams: Array<{ id: string; name: string; tbd?: boolean }>
 }
 
-/** The teams these leagues have authority over: their own, and their divisions'. */
+/**
+ * The teams these leagues have authority over: their own, and their
+ * divisions'. Never the placeholder of a side that was open: its game stays
+ * when a build replaces the leagues' own games, as one with an open side does.
+ */
 export async function leagueTeamIds(
   db: Db,
   leagueIds: string[]
@@ -114,8 +123,10 @@ export async function leagueTeamIds(
   const managed = await db
     .selectFrom('division_team_parents')
     .innerJoin('divisions', 'divisions.id', 'division_team_parents.division_id')
+    .innerJoin('teams', 'teams.id', 'division_team_parents.team_id')
     .select('division_team_parents.team_id as id')
     .where('divisions.league_id', 'in', leagueIds)
+    .where(eb => eb.not(isOpenSideTeam()))
     .execute()
   return new Set([...own, ...managed].map(row => row.id))
 }
@@ -799,7 +810,7 @@ export async function snapshot(
   )
   const teams = await db
     .selectFrom('teams')
-    .select(['id', 'name'])
+    .select(['id', 'name', isTbdPlaceholder().as('tbd')])
     .where('id', 'in', teamIds.length === 0 ? [''] : teamIds)
     .orderBy('name')
     .orderBy('id')
@@ -854,7 +865,11 @@ export async function snapshot(
       byVenue: field.byVenue,
       sizes: field.sizes
     })),
-    teams
+    teams: teams.map(({ id, name, tbd }) => ({
+      id,
+      name,
+      ...(tbd && { tbd })
+    }))
   }
   bookings.push(...visitorClosures(snap))
   if (request.keep != null && request.keep.length > 0) {
