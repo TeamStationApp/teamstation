@@ -10,6 +10,7 @@ import { asGroupDetail, asPublicGroup } from '../common/publicGroups'
 import { userIdOfGumbo } from '../common/userId'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
 import { fill, press, settle } from '../test/gameFormDom'
+import { motionSettled } from '../test/motionTesting'
 import { pageOfGames } from '../test/pageOf'
 import { App } from './App'
 
@@ -150,6 +151,7 @@ describe('direct action app completion navigation', () => {
           await settle(320)
           if (flow === 'relationship') {
             await press('Choose Demo Visitors')
+            await motionSettled()
             await press('Save')
           } else if (flow === 'promotion') {
             await fill('Administrator email', 'admin@example.test')

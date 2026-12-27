@@ -36,7 +36,12 @@ import {
   shownMatchWords
 } from '../users/rosterCandidates'
 import { cityCoordinates, countrySpellings, regionSpellings } from './locations'
-import { reachTeamsSql, type SearchReach, searchReach } from './reach'
+import {
+  emptyReach,
+  reachTeamsSql,
+  type SearchReach,
+  searchReach
+} from './reach'
 import { adminLeagueIdsOf, type ReaderReads } from './readerCache'
 
 /**
@@ -67,11 +72,12 @@ import { adminLeagueIdsOf, type ReaderReads } from './readerCache'
  * instead of the reach, and nobody for a reader who may not administer the
  * league.
  *
- * Text that is a whole slug (`findSlug`) finds the one team or person it
- * names, whatever the pill, and is then the whole answer: any full team, and
- * for a signed-in reader any person, in reach or not. Add Existing Player
- * finds only whom its add accepts (`addablePlayer`), and a league search only
- * whom it finds by name. A slug nobody may be offered by searches as words.
+ * Text that is a whole slug (`findSlug`) finds the one group or person it
+ * names, whatever the pill, and is then the whole answer: any league,
+ * division, season or full team, and for a signed-in reader any person, in
+ * reach or not. Nothing else finds a season. Mode `adminLeagues` finds only a
+ * league the reader administers, Add Existing Player only whom its add accepts
+ * (`addablePlayer`), and a league search only whom it finds by name. A slug nobody may be offered by searches as words.
  */
 export const PER_KIND = 20
 /** The most people mode `people` gathers: as many as mode `all`'s four kinds. */
@@ -162,8 +168,19 @@ export interface Gathered {
   naming: ReaderNaming | null
   /** Mode `people` with `forTeam`: where the person would be added. */
   target: CandidateTarget | null
-  /** The text was a slug, and the one candidate is what it names. */
+  /** The text was a slug, and the one candidate, or `season`, is what it names. */
   bySlug: boolean
+  /** The season a slug named; there is then no candidate. */
+  season?: SlugSeason
+}
+
+/** A season its slug found, with the league it is drawn with. */
+export interface SlugSeason {
+  id: string
+  name: string
+  leagueId: string
+  leagueName: string
+  leagueLogoPath: string | null
 }
 
 const NO_MATCH: MatchScore = { matched: 0, points: 0, coverage: 0, words: [] }
@@ -343,20 +360,53 @@ function groupCandidate(kind: SearchGroupKind, row: GroupRow): GroupCandidate {
   }
 }
 
-/** The full team a slug named; none for a placeholder. */
-async function teamBySlug(
+/** Whether the league `id` has a season, asked only of an administrator's. */
+const hasSeasonSql = (
+  admin: AdminLeagues | undefined,
+  id: RawBuilder<unknown>
+): RawBuilder<unknown> =>
+  admin == null
+    ? sql`null::boolean`
+    : sql`exists (select 1 from seasons z where z.league_id = ${id})`
+
+/**
+ * The group a slug named; none for a placeholder team, or for a league that is
+ * not one of `admin` when that is given.
+ */
+async function groupBySlug(
   db: Kysely<Database>,
-  teamId: string
+  kind: SearchGroupKind,
+  id: string,
+  admin?: AdminLeagues
 ): Promise<GroupCandidate | undefined> {
   const { rows } = await sql<GroupRow>`
     select src.id, src.name, src.locality->>'city' as city,
         src.locality->>'region' as region, src.locality->>'country' as country,
         src.logo_path, src.league_logo_path, src.league_id, src.starts_on,
         src.ends_on, src.season_id, src.season_name, true as inside, null::float8 as miles,
-        null::timestamptz as last_activity, null::boolean as has_season
-      from (${sourceOf('team')}) src
-      where src.id = ${teamId}`.execute(db)
-  return rows[0] == null ? undefined : groupCandidate('team', rows[0])
+        null::timestamptz as last_activity, ${hasSeasonSql(admin, sql`src.id`)} as has_season
+      from (${sourceOf(kind, admin)}) src
+      where src.id = ${id}`.execute(db)
+  return rows[0] == null ? undefined : groupCandidate(kind, rows[0])
+}
+
+/** The season a slug named, or none when it has just been deleted. */
+async function seasonBySlug(
+  db: Kysely<Database>,
+  id: string
+): Promise<SlugSeason | undefined> {
+  return await db
+    .selectFrom('seasons')
+    .innerJoin('leagues', 'leagues.id', 'seasons.league_id')
+    .select([
+      'seasons.id',
+      'seasons.name',
+      'leagues.id as leagueId',
+      'leagues.name as leagueName',
+      'leagues.logo_path as leagueLogoPath'
+    ])
+    .where('seasons.id', '=', id)
+    .executeTakeFirst()
 }
 
 /** One kind's organizations for this search: at most `PER_KIND`. */
@@ -440,11 +490,7 @@ async function gatherKind(
       f.locality->>'region' as region, f.locality->>'country' as country,
       f.logo_path, f.league_logo_path, f.league_id, f.starts_on, f.ends_on,
       f.season_id, f.season_name, ${inside} as inside, ${miles} as miles,
-      ${
-        admin == null
-          ? sql`null::boolean`
-          : sql`exists (select 1 from seasons z where z.league_id = f.id)`
-      } as has_season`
+      ${hasSeasonSql(admin, sql`f.id`)} as has_season`
   // Typed text ranks by words found. With a pill and nothing typed, the
   // nearest `ACTIVITY_ROWS` (by ring, distance, then name) are kept first,
   // and only theirs read for recent activity, the order they are then
@@ -1041,7 +1087,9 @@ async function leaguePeople(
  * players, leaving out who is on the team or in the game already. In mode
  * `people` with `forLeague`, people only among the league's players or
  * assessors (`leaguePeople`), and none for a reader who may not administer
- * it. A whole slug this search may answer is its one candidate (`bySlug`).
+ * it. A whole slug this search may answer is its one candidate, or its
+ * `season` (`bySlug`); in mode `adminLeagues`, only a league the reader
+ * administers.
  *
  * A slug that names nothing is a write (`findSlug`): `db` is the pool, never
  * a read transaction.
@@ -1056,16 +1104,21 @@ export async function gather(
   // The organizations need nothing of the reader's: they are read while the
   // reach, the reader's wards and then their people are.
   const asked = typed.length > 0 || ask.location != null
+  /** The leagues the reader administers, or undefined for one of none. */
+  const administered = async (): Promise<AdminLeagues | undefined> => {
+    if (actor == null) return undefined
+    const leagueIds = await (options.reader?.adminLeagueIds() ??
+      adminLeagueIdsOf(db, actor))
+    if (leagueIds?.size === 0) return undefined
+    return { leagueIds: leagueIds == null ? null : [...leagueIds] }
+  }
   const adminLeagues = async (): Promise<
     Array<ScoredMatch<GroupCandidate>>
   > => {
-    if (actor == null || !asked) return []
-    const leagueIds = await (options.reader?.adminLeagueIds() ??
-      adminLeagueIdsOf(db, actor))
-    if (leagueIds?.size === 0) return []
-    return await gatherKind(db, 'league', ask, typed, {
-      leagueIds: leagueIds == null ? null : [...leagueIds]
-    })
+    const admin = asked ? await administered() : undefined
+    return admin == null
+      ? []
+      : await gatherKind(db, 'league', ask, typed, admin)
   }
   const groups = async (): Promise<Array<ScoredMatch<GroupCandidate>>> => {
     if (ask.mode === 'adminLeagues') {
@@ -1148,22 +1201,40 @@ export async function gather(
     actor,
     ask.text,
     ask.mode === 'all'
-      ? ['team', 'user']
+      ? ['league', 'division', 'season', 'team', 'user']
       : ask.mode === 'people'
         ? ['user']
-        : []
+        : ['league']
   )
-  if (slug?.kind === 'team') {
-    const [team, reach] = await Promise.all([
-      teamBySlug(db, slug.id),
+  if (slug?.kind === 'season') {
+    const season = await seasonBySlug(db, slug.id)
+    if (season != null)
+      return {
+        typed,
+        reach: emptyReach(),
+        candidates: [],
+        naming: null,
+        target: null,
+        bySlug: true,
+        season
+      }
+  } else if (slug != null && slug.kind !== 'user') {
+    const { kind, id } = slug
+    const named = async (): Promise<GroupCandidate | undefined> => {
+      if (ask.mode !== 'adminLeagues') return await groupBySlug(db, kind, id)
+      const admin = await administered()
+      return admin == null ? undefined : await groupBySlug(db, kind, id, admin)
+    }
+    const [group, reach] = await Promise.all([
+      named(),
       options.reader?.reach() ?? searchReach(db, actor)
     ])
-    if (team != null) {
-      options.onGroups?.([team])
+    if (group != null) {
+      options.onGroups?.([group])
       return {
         typed,
         reach,
-        candidates: [{ candidate: team, score: NO_MATCH }],
+        candidates: [{ candidate: group, score: NO_MATCH }],
         naming: null,
         target: null,
         bySlug: true

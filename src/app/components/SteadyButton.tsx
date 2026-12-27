@@ -3,6 +3,7 @@ import {
   PixelRatio,
   Platform,
   type StyleProp,
+  StyleSheet,
   View,
   type ViewStyle
 } from 'react-native'
@@ -64,10 +65,29 @@ export function SteadyButton({
   )
 }
 
+/** The widths read so far, by all that decides one: each is read once. */
+const widths = new Map<string, number>()
+
+/** All that decides how wide a `Button` with one of `key`'s labels is. */
+const lookOf = (
+  key: string,
+  look: Omit<ButtonProps, 'label' | 'onPress'>
+): string =>
+  JSON.stringify([
+    key,
+    look.kind,
+    look.compact,
+    look.small,
+    look.icon,
+    StyleSheet.flatten(look.style),
+    StyleSheet.flatten(look.labelStyle)
+  ])
+
 /**
  * How wide a `Button` is with the widest of `labels`, read from a copy that is
  * drawn unseen and gone before the first frame is painted. None before that,
- * or without `labels`.
+ * or without `labels`. Another button of the same look and labels, in a list's
+ * every row say, takes the width already read and draws no copy.
  */
 export function useWidestLabel(
   labels: readonly string[] | undefined,
@@ -83,11 +103,19 @@ export function useWidestLabel(
     labels == null
       ? undefined
       : [PixelRatio.getFontScale(), ...labels].join('\n')
-  const [read, setRead] = useState<{ key?: string; width?: number }>({})
+  const [read, setRead] = useState<{ key?: string; width?: number }>(() => {
+    const width = key == null ? undefined : widths.get(lookOf(key, look))
+    return width === undefined ? {} : { key, width }
+  })
   const measuring = labels != null && read.key !== key
   const inner = useRef<React.ComponentRef<typeof View>>(null)
   useLayoutEffect(() => {
-    if (measuring) setRead({ key, width: widthNow(inner.current) })
+    if (!measuring || key == null) return
+    const width = widthNow(inner.current)
+    if (width != null && fontsLoaded()) widths.set(lookOf(key, look), width)
+    setRead({ key, width })
+    // The look is read as it was first drawn: a button keeps one width.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [measuring, key])
   return {
     width: measuring ? undefined : read.width,
@@ -107,6 +135,7 @@ export function useWidestLabel(
               compact={look.compact}
               small={look.small}
               icon={look.icon}
+              style={look.style}
               labelStyle={look.labelStyle}
               disabled
               onPress={nothing}
@@ -123,6 +152,9 @@ export function useWidestLabel(
 }
 
 const web = Platform.OS === 'web'
+
+/** In a browser a label stands in another font until its own has come. */
+const fontsLoaded = (): boolean => !web || document.fonts?.status !== 'loading'
 
 const nothing = (): void => {}
 
