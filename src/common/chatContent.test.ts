@@ -1,4 +1,5 @@
 import { expect } from 'chai'
+import { asNumber, asObject, asOptional, asString } from 'cleaners'
 import { describe, it } from 'mocha'
 import { base64url } from 'rfc4648'
 
@@ -9,11 +10,14 @@ import {
   type ChatContent,
   decodeContent,
   encodeContent,
+  isVideoPoster,
   MAX_ATTACHMENT_SIZE,
   MAX_ATTACHMENTS,
-  MAX_BODY
+  MAX_BODY,
+  MAX_POSTER_BYTES,
+  type PosterRef
 } from './chatContent'
-import { utf8 } from './chatCrypto/bytes'
+import { fromUtf8, utf8 } from './chatCrypto/bytes'
 import { signingPublicKey } from './chatCrypto/keys'
 import { openMessage, sealMessage } from './chatCrypto/seal'
 import { seed } from './chatCrypto/vectors'
@@ -42,6 +46,92 @@ const text: ChatContent = {
   },
   attachments: [attachment]
 }
+
+describe('a video’s poster', () => {
+  const poster: PosterRef = {
+    id: 'cat_poster',
+    key: key32,
+    digest: key32,
+    size: 40_000,
+    contentType: 'image/jpeg',
+    width: 480,
+    height: 270
+  }
+  const { height: _, ...unsized } = poster
+  const video: AttachmentRef = {
+    ...attachment,
+    contentType: 'video/mp4',
+    fileName: 'clip.mp4',
+    durationMs: 6000
+  }
+  const withVideo = (file: unknown): ChatContent =>
+    ({ ...text, attachments: [file] }) as unknown as ChatContent
+  const read = (content: unknown): AttachmentRef[] => {
+    const opened = decodeContent(utf8(JSON.stringify(content)))
+    if (opened.type !== 'text') throw new Error('Expected a text')
+    return opened.attachments
+  }
+
+  it('comes through with its video, which is as it was without one', () => {
+    const content = withVideo({ ...video, poster })
+    expect(decodeContent(encodeContent(content))).deep.equals(content)
+    expect(read(withVideo(video))).deep.equals([video])
+    expect(read(withVideo(video))[0]).not.has.property('poster')
+  })
+
+  it('is left off when it is damaged or too large, and its message still opens', () => {
+    for (const bad of [
+      null,
+      'poster',
+      [],
+      unsized,
+      { ...poster, key: 'short' },
+      { ...poster, id: '' },
+      { ...poster, contentType: 'image/png' },
+      { ...poster, size: 0 },
+      { ...poster, size: MAX_POSTER_BYTES + 1 },
+      { ...poster, width: 0 },
+      { ...poster, height: 481 }
+    ])
+      expect(
+        read(withVideo({ ...video, poster: bad })),
+        JSON.stringify(bad)
+      ).deep.equals([video])
+    expect(isVideoPoster({ ...poster, size: MAX_POSTER_BYTES })).equals(true)
+  })
+
+  it('belongs to a video alone, and counts for none of the ten files', () => {
+    expect(read(withVideo({ ...attachment, poster }))).deep.equals([attachment])
+    const ten = Array.from({ length: MAX_ATTACHMENTS }, () => ({
+      ...video,
+      poster
+    }))
+    expect(read({ ...text, attachments: ten })).deep.equals(ten)
+    expect(() => read({ ...text, attachments: [...ten, video] })).throws(
+      'More than 10'
+    )
+  })
+
+  it('is passed over by an app from before posters, which reads the video', () => {
+    // The fields such an app knows, by cleaners that take no notice of others.
+    const before = asObject({
+      id: asString,
+      key: asString,
+      digest: asString,
+      size: asNumber,
+      contentType: asString,
+      fileName: asString,
+      width: asOptional(asNumber),
+      height: asOptional(asNumber),
+      durationMs: asOptional(asNumber)
+    })
+    const sent = JSON.parse(
+      fromUtf8(encodeContent(withVideo({ ...video, poster })))
+    )
+    expect(sent.attachments[0].poster).deep.equals(poster)
+    expect(before(sent.attachments[0])).deep.equals(video)
+  })
+})
 
 describe('chatContent', () => {
   it('authenticates original numeric content before normalizing mentions and quoted authors', () => {

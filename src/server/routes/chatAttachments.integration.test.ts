@@ -190,6 +190,7 @@ describe('chat attachments (U10)', function () {
     kind: EnvelopeKind,
     extra: {
       attachmentIds?: string[]
+      posterAttachmentIds?: string[]
       previewAttachmentId?: string
       targetIds?: string[]
     } = {}
@@ -764,5 +765,100 @@ describe('chat attachments (U10)', function () {
       201
     )
     expect(await inSpace(attachmentKey(members, thumbnail))).equals(false)
+  })
+
+  it('keeps ten files, their ten posters and a preview with a post, for its members and as long as it stands', async function () {
+    const small = sealAttachment(utf8('fixture'))
+    const some = async (who: string, count: number): Promise<string[]> => {
+      const ids: string[] = []
+      for (let i = 0; i < count; i++)
+        ids.push(await upload(who, small.blob, small.digest))
+      return ids
+    }
+    const files = await some('B', 10)
+    const posters = await some('B', 11)
+    const [thumbnail] = await some('B', 1)
+    const [theirs] = await some('C', 1)
+    const ten = posters.slice(0, 10)
+    const refusedBodies = [
+      post('B', 'post', { attachmentIds: files, posterAttachmentIds: posters }),
+      post('B', 'post', { posterAttachmentIds: [ten[0], ten[0]] }),
+      post('B', 'post', {
+        attachmentIds: files,
+        posterAttachmentIds: [files[0]]
+      }),
+      post('B', 'post', {
+        posterAttachmentIds: ten,
+        previewAttachmentId: ten[0]
+      }),
+      post('B', 'edit', { posterAttachmentIds: ten }),
+      post('B', 'reaction', { posterAttachmentIds: ten })
+    ]
+    for (const message of refusedBodies)
+      expect((await send('B', message)).status).equals(400)
+    refused(
+      await send('B', post('B', 'post', { posterAttachmentIds: [theirs] })),
+      400,
+      'attachment'
+    )
+
+    const whole = post('B', 'post', {
+      attachmentIds: files,
+      posterAttachmentIds: ten,
+      previewAttachmentId: thumbnail
+    })
+    expect(ok(await send('B', whole), 201).attachmentIds).to.have.members([
+      ...files,
+      ...ten,
+      thumbnail
+    ])
+    // A retry of the same envelope answers the stored one.
+    expect(ok(await send('B', whole)).id).equals(whole.id)
+
+    const read = async (who: string): Promise<number> =>
+      (await fixture.call(who, 'GET', `/chat/attachments/${ten[0]}`)).status
+    expect([await read('C'), await read('F')]).deep.equals([200, 404])
+    const purged = await purgeChatAttachments({
+      db,
+      objects: spaceObjectStore(space),
+      uploadsDir: fixture.uploadsDir,
+      now: new Date(fixture.now.getTime() + 2 * ORPHAN_AFTER_MS)
+    })
+    expect(purged).includes(posters[10])
+    for (const id of [...files, ...ten]) expect(purged).not.includes(id)
+
+    ok(await send('B', post('B', 'delete', { targetIds: [whole.id] })), 201)
+    for (const id of [...files, ...ten, thumbnail])
+      expect(await inSpace(attachmentKey(members, id))).equals(false)
+    expect(await read('C')).equals(404)
+  })
+
+  it('deletes a message’s objects five at a time, and none of the message when one fails', async function () {
+    let running = 0
+    let most = 0
+    const gone: string[] = []
+    const broken = new Set<string>()
+    const store = spaceObjectStore(space, async ({ key }) => {
+      most = Math.max(most, ++running)
+      await new Promise(resolve => setTimeout(resolve, 5))
+      running -= 1
+      if (broken.has(key)) throw new Error(`Deleting ${key} answered 500`)
+      gone.push(key)
+    })
+    const keys = Array.from({ length: 20 }, (_, at) => `chat/a/${at}`)
+    await store.deleteObjects(keys)
+    expect(gone).to.have.members(keys)
+    expect(most).equals(5)
+    await store.deleteObjects([])
+
+    gone.length = 0
+    broken.add(keys[3])
+    let error: unknown
+    await store.deleteObjects(keys).catch((caught: unknown) => {
+      error = caught
+    })
+    expect(String(error)).contains('answered 500')
+    expect(running, 'those under way have ended').equals(0)
+    expect(gone.length).lessThan(19)
   })
 })
