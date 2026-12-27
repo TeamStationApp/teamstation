@@ -72,6 +72,8 @@ A scenario takes a `HarnessContext`: `ctx.attached(role)` is the maestro-d devic
 
 ## The lint
 
+Every pull request runs `validate --strict`, in the "Lint and typecheck" check's step "Validate the end-to-end tests". It reads the committed dump worlds with `pg_restore`, so it needs PostgreSQL 18's client on `PATH`, and it loads every test, so it needs `npm run chat-crypto` run once.
+
 `validate --strict` holds every source file under `tests/` and `rigs/` (`.ts`, `.tsx`, `.js`, `.mjs`, `.cjs`, `.swift`) to the `no-infra` rule: no import of `node:child_process`, `node:net`, `node:http(s)`, `node:os` or `puppeteer` (a type-only one included), no `process.env`, and no hostname, IP address, port literal, device serial or UDID shape, or home path. Mocha unit tests (`*.test.ts`) run on no runner and are outside it. Local work that is not a device step belongs to the assertion layer that owns the comparison: reference images to `visual.reference`, frames and encoding to `video.frames` and `video.encode`.
 
 It also rejects the old vocabulary (`hardware`, `stack: 'seat'`, the service names `api`, `web`, `smtp`, `tess-model`), a role without `simulator`, a spec covering the 3D screens without `gpu`, and an `ask` checkpoint. It skips a rig that no spec reaches and an unconverted legacy module does, until that module's category converts, and prints how many it skipped.
