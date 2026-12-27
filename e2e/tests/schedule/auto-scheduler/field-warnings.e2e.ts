@@ -180,6 +180,10 @@ export default defineHarness({
         'staff-told',
         {
           readBack: async () => {
+            // The two warnings are told at one moment, so either may be first,
+            // and the list draws only the rows near the screen.
+            await shown(admin.page, 'Field warning: ')
+            await scrollTo(admin.m, { css: '[aria-label^="Field warning: "]' })
             await shown(admin.page, told)
             const inbox = (await pageApiOk(
               admin.m,
