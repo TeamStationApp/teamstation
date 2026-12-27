@@ -11,7 +11,12 @@ import { defaultRadarSettings } from '../../common/nodeSettings'
 import { NO_OVERRIDES } from '../../common/scoreboard'
 import type { ScoringAction } from '../../common/scoring/actions'
 import { asScoringMutation } from '../../common/scoring/scoringMutation'
-import { type EventStore, ScoringSession } from '../../common/scoring/session'
+import {
+  type EventStore,
+  ScoringSession,
+  type SessionContext
+} from '../../common/scoring/session'
+import { importScored, rosterSetup, scoredPlays } from '../../test/importV1Seed'
 import { playsReadAgainDuring } from '../../test/playNotices'
 import {
   addGame,
@@ -40,6 +45,7 @@ describe('persisted radar speeds', function () {
   })
   async function fixture(): Promise<{
     id: string
+    context: SessionContext
     session: ScoringSession
     load: () => ReturnType<EventStore['load']>
     tick: (ms: number) => void
@@ -96,6 +102,7 @@ describe('persisted radar speeds', function () {
     )
     return {
       id,
+      context: { gamePk: id, ...context },
       session,
       load: async () => await load(id),
       tick: (ms: number) => {
@@ -489,7 +496,7 @@ describe('persisted radar speeds', function () {
     expect((await f.load()).plays).length(0)
     await refreshRadarSpeeds(db, 'missing-game')
   })
-  it('does not enrich imports, manual scoring or records with no times', async () => {
+  it('does not enrich records with no times', async () => {
     const f = await fixture()
     await f.score(
       { type: 'pitch', call: 'B' },
@@ -498,66 +505,51 @@ describe('persisted radar speeds', function () {
       { type: 'pitch', call: 'B' }
     )
     await f.score({ type: 'gameFlow', kind: 'closePlay' })
-    const source = (await f.load()).plays[0]
-    for (const system of ['manual', 'teamstation']) {
-      await db
-        .updateTable('games')
-        .set({ status: 'inProgress' })
-        .where('id', '=', f.id)
-        .execute()
-      const copy = structuredClone(source) as any
-      delete copy.teamStation.actionTimes
-      await postGamePlays(
-        db,
-        f.id,
-        asPostEventsBody({ plays: [copy], source: { system } })
+    const copy = structuredClone((await f.load()).plays[0]) as any
+    delete copy.teamStation.actionTimes
+    await db
+      .updateTable('games')
+      .set({ status: 'inProgress' })
+      .where('id', '=', f.id)
+      .execute()
+    await postGamePlays(
+      db,
+      f.id,
+      asPostEventsBody({ plays: [copy], source: { system: 'teamstation' } })
+    )
+    await f.packet({ pitchSpeed: 85 })
+    await refreshRadarSpeeds(db, f.id)
+    expect(
+      pitches((await f.load()).plays[0]).some(
+        p => p.pitchData?.startSpeed != null
       )
-      await f.packet({ pitchSpeed: 85 })
-      await refreshRadarSpeeds(db, f.id)
-      expect(
-        pitches((await f.load()).plays[0]).some(
-          p => p.pitchData?.startSpeed != null
-        )
-      ).equals(false)
-    }
+    ).equals(false)
     expect(
       await radarReadings(db, f.id, [null], defaultRadarSettings)
     ).deep.equals([])
   })
+  /** A strikeout on three called strikes, imported through import API v1. */
+  const importStrikeout = async (f: {
+    id: string
+    context: SessionContext
+  }): Promise<void> => {
+    const started = new Date(Date.parse('2026-01-01T12:00:00Z')).toISOString()
+    await rosterSetup(db, f.context.setup)
+    const plays = await scoredPlays(
+      f.context,
+      [
+        { type: 'pitch', call: 'C' },
+        { type: 'pitch', call: 'C' },
+        { type: 'pitch', call: 'C' },
+        { type: 'gameFlow', kind: 'closePlay' }
+      ],
+      () => started
+    )
+    await importScored(db, f.id, plays, f.context.teams)
+  }
   it('enriches an imported game, whose plays hold the records an import is given', async () => {
     const f = await fixture()
-    const started = new Date(Date.parse('2026-01-01T12:00:00Z')).toISOString()
-    const setup = f.session.state.liveData.boxscore.teams
-    const batter = setup.away.battingOrder[0]
-    const pitcher = setup.home.defense.P
-    const pitch = (code: string): Record<string, unknown> => ({
-      isPitch: true,
-      type: 'pitch',
-      startTime: started,
-      details: { code, call: { code }, isStrike: true, isBall: false }
-    })
-    await postGamePlays(
-      db,
-      f.id,
-      asPostEventsBody({
-        plays: [
-          {
-            about: {
-              atBatIndex: 0,
-              inning: 1,
-              halfInning: 'top',
-              startTime: started
-            },
-            result: { eventType: 'strikeout', awayScore: 0, homeScore: 0 },
-            count: { balls: 0, strikes: 3, outs: 1 },
-            matchup: { batter: { id: batter }, pitcher: { id: pitcher } },
-            runners: [],
-            playEvents: [pitch('C'), pitch('C'), pitch('C')]
-          }
-        ],
-        source: { system: 'outsideScorer' }
-      })
-    )
+    await importStrikeout(f)
     expect((await f.load()).plays[0].teamStation).not.equals(undefined)
     await f.packet({ pitchSpeed: 85 })
     await refreshRadarSpeeds(db, f.id)
@@ -569,40 +561,9 @@ describe('persisted radar speeds', function () {
   })
   it('gives an import the readings logged before it, straight from the post', async () => {
     const f = await fixture()
-    const started = new Date(Date.parse('2026-01-01T12:00:00Z')).toISOString()
-    const setup = f.session.state.liveData.boxscore.teams
-    // The radar read the pitch before the outside scorer posted it.
+    // The radar read the pitch before the import posted it.
     await f.packet({ pitchSpeed: 87 })
-    await postGamePlays(
-      db,
-      f.id,
-      asPostEventsBody({
-        plays: [
-          {
-            about: {
-              atBatIndex: 0,
-              inning: 1,
-              halfInning: 'top',
-              startTime: started
-            },
-            result: { eventType: 'strikeout', awayScore: 0, homeScore: 0 },
-            count: { balls: 0, strikes: 3, outs: 1 },
-            matchup: {
-              batter: { id: setup.away.battingOrder[0] },
-              pitcher: { id: setup.home.defense.P }
-            },
-            runners: [],
-            playEvents: ['C', 'C', 'C'].map(code => ({
-              isPitch: true,
-              type: 'pitch',
-              startTime: started,
-              details: { code, call: { code }, isStrike: true, isBall: false }
-            }))
-          }
-        ],
-        source: { system: 'outsideScorer' }
-      })
-    )
+    await importStrikeout(f)
     expect(
       pitches((await f.load()).plays[0]).some(
         p => p.pitchData?.startSpeed === 87

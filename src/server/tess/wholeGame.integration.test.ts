@@ -55,7 +55,9 @@ function gameFile(bytes?: number): string {
             atBatIndex === PLAYS - 1 ? 'x'.repeat(padding) : 'Strikes out.'
         },
         playEvents: [{ isPitch: true }]
-      }))
+      })),
+      // TeamStation's own post: another app's plays go to import v1.
+      source: { system: 'teamstation' }
     })
   const least = file(0)
   return bytes == null ? least : file(bytes - least.length)

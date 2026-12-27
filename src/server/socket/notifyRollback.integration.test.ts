@@ -97,13 +97,18 @@ describe('S2: one changed for the committed play, none for the rolled-back post'
     await f?.h.close()
   })
 
-  const post = async (homeScore: number): Promise<Response> =>
+  /** A live TeamStation post of one play, on the scoring the poster read. */
+  const post = async (
+    homeScore: number,
+    scoringBase: unknown
+  ): Promise<Response> =>
     await f.h.request(
       'POST',
       `/games/${gameId}/events`,
       {
         mode: 'live',
-        source: { system: 'manual' },
+        source: { system: 'teamstation' },
+        scoringBase,
         plays: [
           {
             about: {
@@ -146,10 +151,15 @@ describe('S2: one changed for the committed play, none for the rolled-back post'
     note('→ POST live play, home 1')
     let committed: Awaited<ReturnType<typeof post>> | undefined
     const sent = await announcedDuring(async () => {
-      committed = await post(1)
+      // A fresh game: nobody has scored it yet.
+      committed = await post(1, null)
     })
     note(`← ${committed?.status} POST live play`)
     expect(committed?.status).equals(200)
+    // The scoring as the committed post left it, which the next builds on.
+    const base =
+      ((await committed!.json()) as { scoringMutation?: unknown })
+        .scoringMutation ?? null
     note(`  pg_notify statements: ${JSON.stringify(sent)}`)
     expect(sent).length(1)
     expect(sent[0]).deep.include({ gameId, byPost: true })
@@ -168,7 +178,7 @@ describe('S2: one changed for the committed play, none for the rolled-back post'
     note('→ POST live play, home 99 (refused as it commits)')
     let refused: Awaited<ReturnType<typeof post>> | undefined
     const unsent = await announcedDuring(async () => {
-      refused = await post(99)
+      refused = await post(99, base)
     })
     note(`← ${refused?.status} POST live play`)
     expect(refused?.status).equals(500)
