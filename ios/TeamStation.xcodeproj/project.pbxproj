@@ -72,6 +72,8 @@
 		4819A5000000000000000007 /* SchedulerProvider.mm in Sources */ = {isa = PBXBuildFile; fileRef = 4819A5000000000000000001 /* SchedulerProvider.mm */; };
 		4819A5000000000000000008 /* NativeScheduler.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4819A5000000000000000002 /* NativeScheduler.cpp */; };
 		D4EEEC93B36A4D25AA681000 /* RCTHaptics.mm in Sources */ = {isa = PBXBuildFile; fileRef = E62A480C138F4F68BF682000 /* RCTHaptics.mm */; };
+		C4A7D0520000000000000004 /* ChatVideoPoster.mm in Sources */ = {isa = PBXBuildFile; fileRef = C4A7D0520000000000000001 /* ChatVideoPoster.mm */; };
+		C4A7D0520000000000000005 /* ChatVideoPosterFrame.m in Sources */ = {isa = PBXBuildFile; fileRef = C4A7D0520000000000000002 /* ChatVideoPosterFrame.m */; };
 		D4EEEC93B36A4D25AA681001 /* RCTPlanDocument.mm in Sources */ = {isa = PBXBuildFile; fileRef = E62A480C138F4F68BF682001 /* RCTPlanDocument.mm */; };
 		F831D567321D434490F52BE3 /* RCTChatBrowser.mm in Sources */ = {isa = PBXBuildFile; fileRef = F831D567321D434490F52BE4 /* RCTChatBrowser.mm */; };
 		DAF2400A14A8239C28D2D9AF /* Inter-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = D7998C265CE8CC50F1720804 /* Inter-Regular.ttf */; };
@@ -203,6 +205,9 @@
 		C9B14565B09802CB64B889F5 /* SpaceGrotesk-Medium.ttf */ = {isa = PBXFileReference; lastKnownFileType = file.ttf; name = "SpaceGrotesk-Medium.ttf"; path = "../src/app/assets/fonts/SpaceGrotesk-Medium.ttf"; sourceTree = SOURCE_ROOT; };
 		D7998C265CE8CC50F1720804 /* Inter-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file.ttf; name = "Inter-Regular.ttf"; path = "../src/app/assets/fonts/Inter-Regular.ttf"; sourceTree = SOURCE_ROOT; };
 		E62A480C138F4F68BF682000 /* RCTHaptics.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = RCTHaptics.mm; path = TeamStation/RCTHaptics.mm; sourceTree = SOURCE_ROOT; };
+		C4A7D0520000000000000001 /* ChatVideoPoster.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = ChatVideoPoster.mm; sourceTree = "<group>"; };
+		C4A7D0520000000000000002 /* ChatVideoPosterFrame.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ChatVideoPosterFrame.m; sourceTree = "<group>"; };
+		C4A7D0520000000000000003 /* ChatVideoPosterFrame.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ChatVideoPosterFrame.h; sourceTree = "<group>"; };
 		E62A480C138F4F68BF682001 /* RCTPlanDocument.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = RCTPlanDocument.mm; path = TeamStation/RCTPlanDocument.mm; sourceTree = SOURCE_ROOT; };
 		F831D567321D434490F52BE4 /* RCTChatBrowser.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = RCTChatBrowser.mm; path = TeamStation/RCTChatBrowser.mm; sourceTree = SOURCE_ROOT; };
 		C4A0E11A2B3C4D5E6F708001 /* RCTCameraOrientation.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = RCTCameraOrientation.mm; path = TeamStation/RCTCameraOrientation.mm; sourceTree = SOURCE_ROOT; };
@@ -280,6 +285,17 @@
 			path = TeamStation/ChatCrypto;
 			sourceTree = SOURCE_ROOT;
 		};
+		C4A7D0520000000000000006 /* ChatMedia */ = {
+			isa = PBXGroup;
+			children = (
+				C4A7D0520000000000000001 /* ChatVideoPoster.mm */,
+				C4A7D0520000000000000003 /* ChatVideoPosterFrame.h */,
+				C4A7D0520000000000000002 /* ChatVideoPosterFrame.m */,
+			);
+			name = ChatMedia;
+			path = TeamStation/ChatMedia;
+			sourceTree = SOURCE_ROOT;
+		};
 		13B07FAE1A68108700A75B9A /* TeamStation */ = {
 			isa = PBXGroup;
 			children = (
@@ -302,6 +318,7 @@
 				B5E0A1C10000000000000007 /* PhoneStream */,
 				C9B2E4F10000000000000003 /* QrScanner */,
 				079C0F7B05299D6A392E2536 /* ChatCrypto */,
+				C4A7D0520000000000000006 /* ChatMedia */,
 				B7A0C0DE0000000000000G02 /* Push */,
 				4819A5000000000000000006 /* Scheduler */,
 			);
@@ -844,6 +861,8 @@
 				E07C464B97F314C57E804944 /* TSGlassView.mm in Sources */,
 				202AB4F1ED324E2DBFD8A6C1 /* TSTabBarComponentView.mm in Sources */,
 				D4EEEC93B36A4D25AA681000 /* RCTHaptics.mm in Sources */,
+				C4A7D0520000000000000004 /* ChatVideoPoster.mm in Sources */,
+				C4A7D0520000000000000005 /* ChatVideoPosterFrame.m in Sources */,
 				D4EEEC93B36A4D25AA681001 /* RCTPlanDocument.mm in Sources */,
 				F831D567321D434490F52BE3 /* RCTChatBrowser.mm in Sources */,
 				C4A0E11A2B3C4D5E6F708002 /* RCTCameraOrientation.mm in Sources */,
