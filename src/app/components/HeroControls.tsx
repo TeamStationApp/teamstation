@@ -142,6 +142,10 @@ export function HeroControls({
   const settled = useAnimatedStyle(() => ({
     marginLeft: -room * progress.value
   }))
+  // Set in the same frame as the row's padding, where the slot opens at once;
+  // kept once Reduce Motion is off, as the slot keeps its sizes.
+  const set = useRef<ViewStyle | undefined>(undefined)
+  if (reduced) set.current = { marginLeft: gear.shown ? -room : 0 }
   return (
     <Animated.View
       testID={testID}
@@ -151,8 +155,7 @@ export function HeroControls({
         styles.row,
         { paddingLeft: gear.shown ? room : 0 },
         settled,
-        // Set in the same frame as that padding, where the slot opens at once.
-        reduced && { marginLeft: gear.shown ? -room : 0 }
+        set.current
       ]}
     >
       <View testID="hero-stack" style={styles.stack}>

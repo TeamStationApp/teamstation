@@ -11,6 +11,7 @@ import {
   installFrameClock,
   realFramesDone
 } from '../../test/frameClock'
+import { motionSwitch } from '../../test/gameFormDom'
 import { SlideSlot } from './SlideSlot'
 
 const query = AccessibilityInfo.isReduceMotionEnabled
@@ -157,6 +158,35 @@ describe('SlideSlot', function () {
       </SlideSlot>
     )
     expect(drawn[0]).equals('0px hidden')
+  })
+
+  it('keeps its size as Reduce Motion is turned off, open or closed, and slides from it', async function () {
+    await prefer(true)
+    const turn = motionSwitch()
+    await render(slot(false))
+    await wait(0)
+    for (const [shown, wide, before] of [
+      [true, 48, 0],
+      [false, 0, -14]
+    ] as const) {
+      await turn(true)
+      await render(slot(shown))
+      await wait(300)
+      await turn(false)
+      await wait(20)
+      expect(width()).equals(wide)
+      expect(margin()).equals(before)
+      await render(slot(shown))
+      expect(width()).equals(wide)
+    }
+    await render(slot(true))
+    await wait(60)
+    expect(width()).greaterThan(0)
+    expect(width()).lessThan(48)
+    await wait(300)
+    expect(width()).equals(48)
+    expect(margin()).equals(0)
+    expect(outer().style.overflowX).equals('visible')
   })
 
   it('with no width is as wide as its child, then slides closed from the width given', async function () {

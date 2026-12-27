@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react'
-import { View } from 'react-native'
+import React, { useEffect, useRef, useState } from 'react'
+import { View, type ViewStyle } from 'react-native'
 import Animated, {
   ReduceMotion,
   type SharedValue,
@@ -141,6 +141,18 @@ export function SlideSlot({
     // Open and at rest it clips nothing, such as the child's focus ring.
     overflow: progress.value === 1 || fadesInPlace ? 'visible' : 'hidden'
   }))
+  // At its new size in the frame that shows or hides it. Kept once the setting
+  // is off: a browser would then be given the sizes of the first draw again,
+  // which nothing writes over until the slot next slides.
+  const set = useRef<ViewStyle | undefined>(undefined)
+  if (reduced)
+    set.current = {
+      width: width == null ? undefined : shown ? width : 0,
+      height: height == null ? undefined : goal,
+      marginLeft: shown ? openMargin : -gapBefore,
+      // Closed, it clips in that frame too.
+      ...(!shown && !fadesInPlace && { overflow: 'hidden' })
+    }
   return (
     <Animated.View
       {...outOfReach}
@@ -149,18 +161,7 @@ export function SlideSlot({
       accessibilityElementsHidden={!shown}
       importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
       aria-hidden={!shown}
-      style={[
-        { alignSelf },
-        style,
-        // At its new size in the frame that shows or hides it.
-        reduced && {
-          width: width == null ? undefined : shown ? width : 0,
-          height: height == null ? undefined : goal,
-          marginLeft: shown ? openMargin : -gapBefore,
-          // Closed, it clips in that frame too.
-          ...(!shown && !fadesInPlace && { overflow: 'hidden' as const })
-        }
-      ]}
+      style={[{ alignSelf }, style, set.current]}
     >
       <View
         style={[

@@ -9,7 +9,13 @@ import {
   installFrameClock,
   realFramesDone
 } from '../../test/frameClock'
-import { mount, preferMotion, redraw, unmount } from '../../test/gameFormDom'
+import {
+  motionSwitch,
+  mount,
+  preferMotion,
+  redraw,
+  unmount
+} from '../../test/gameFormDom'
 import { heightOf, layOutInside } from '../../test/miniLayout'
 import { fakeWindowSize } from '../../test/windowSize'
 import type { Follow } from './FollowButton'
@@ -527,6 +533,22 @@ describe('HeroControls', function () {
         expect(px(slot().style.width)).equals(48 * open)
         expect(px(slot().style.height)).equals(shown ? 48 : 36)
       }
+    })
+
+    it('keeps a gear that came with Reduce Motion on as it is turned off', async function () {
+      restoreMotion()
+      restoreMotion = preferMotion(true)
+      const turn = motionSwitch()
+      await mount(controls({ shown: false }))
+      await redraw(controls())
+      await act(realFramesDone)
+      await turn(false)
+      await act(realFramesDone)
+      expect(px(row().style.paddingLeft)).equals(40)
+      expect(px(row().style.marginLeft)).equals(-40)
+      expect(px(slot().style.width)).equals(48)
+      expect(px(slot().style.height)).equals(48)
+      expect(px(slot().style.marginLeft)).equals(-8)
     })
 
     const visitor = { shown: false, follow }
