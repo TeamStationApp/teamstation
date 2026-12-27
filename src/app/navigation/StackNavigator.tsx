@@ -922,7 +922,9 @@ function SceneFrame(props: SceneFrameProps): React.ReactElement {
         styles.scene,
         { zIndex: z, pointerEvents: inactive ? 'none' : 'auto' },
         place === 'upper' && presentation === 'push' && styles.edgeShadow,
-        hidden && (Platform.OS === 'web' ? styles.gone : styles.invisible),
+        hidden &&
+          Platform.OS !== 'ios' &&
+          (Platform.OS === 'web' ? styles.gone : styles.invisible),
         moving
       ]}
     >
