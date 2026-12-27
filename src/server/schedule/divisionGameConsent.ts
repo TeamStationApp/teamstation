@@ -31,7 +31,8 @@ async function activeTeams(
 /**
  * Participation delegates game consent only inside its division, against
  * another member. A crossover has a member of each of its two divisions, so
- * it takes an administrator of both.
+ * it takes an administrator of both. An open side needs no consent: the named
+ * sides must each be an active team of the division.
  */
 export async function divisionGameConsent(
   db: Kysely<Database>,
@@ -40,7 +41,11 @@ export async function divisionGameConsent(
     crossDivisionId?: string | null
   }
 ): Promise<boolean> {
-  if (game.divisionId == null || game.homeTeamId === game.awayTeamId)
+  const { homeTeamId, awayTeamId } = game
+  if (
+    game.divisionId == null ||
+    (homeTeamId != null && homeTeamId === awayTeamId)
+  )
     return false
   const asked = [
     game.divisionId,
@@ -50,12 +55,15 @@ export async function divisionGameConsent(
     if (!(await canAdminister(db, actor, { kind: 'division', id })))
       return false
   const members = await activeTeams(db, game.divisionId)
-  if (game.crossDivisionId == null)
-    return members.has(game.homeTeamId) && members.has(game.awayTeamId)
-  const visitors = await activeTeams(db, game.crossDivisionId)
+  const visitors =
+    game.crossDivisionId == null
+      ? members
+      : await activeTeams(db, game.crossDivisionId)
+  const plays = (teams: Set<string>, teamId: string | null): boolean =>
+    teamId == null || teams.has(teamId)
   // Either way round, as a change that swaps the sides has them.
   return (
-    (members.has(game.homeTeamId) && visitors.has(game.awayTeamId)) ||
-    (members.has(game.awayTeamId) && visitors.has(game.homeTeamId))
+    (plays(members, homeTeamId) && plays(visitors, awayTeamId)) ||
+    (plays(members, awayTeamId) && plays(visitors, homeTeamId))
   )
 }
