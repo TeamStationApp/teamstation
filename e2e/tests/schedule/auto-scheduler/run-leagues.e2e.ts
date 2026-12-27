@@ -392,6 +392,110 @@ async function removedWhileSaved(
   await labelled(web, `Remove ${name}`, false)
 }
 
+/** Makes a league of the admin's with one to schedule, and says its entry in a run. */
+async function another(
+  s: Session,
+  name: string
+): Promise<CrossSchedule['leagues'][number]> {
+  const leagueId = await seasonless(s, name)
+  const { id: seasonId } = await api<{ id: string }>(
+    s.web,
+    'POST',
+    '/seasons',
+    {
+      leagueId,
+      name: 'Spring',
+      startsOn: '2027-03-01',
+      endsOn: '2027-05-31',
+      timezone: 'UTC',
+      idempotencyKey: `${name} spring`
+    }
+  )
+  return { leagueId, seasonId }
+}
+
+/** Where a word was seen outside every card, as a page drew it. */
+interface Strayed {
+  word: string
+  frame: number
+  top: number
+  cards: number[]
+}
+
+/**
+ * The run's last league is added, and the line that says it is full comes in
+ * over the cards: through every frame, "Add" and "Added" are seen only inside
+ * a card that is seen too.
+ */
+async function wordsStayInCards(
+  s: Session,
+  act: () => Promise<void>
+): Promise<void> {
+  const { page } = s.web
+  await page.evaluate(() => {
+    const store = window as unknown as {
+      strayed: unknown[]
+      frames: number
+      watching: boolean
+    }
+    store.strayed = []
+    store.frames = 0
+    store.watching = true
+    const shows = (node: Element): number => {
+      let opacity = 1
+      for (let at: Element | null = node; at !== null; at = at.parentElement) {
+        const style = getComputedStyle(at)
+        if (style.visibility === 'hidden') return 0
+        opacity *= Number(style.opacity)
+      }
+      return opacity
+    }
+    const look = (): void => {
+      const cards = Array.from(
+        document.querySelectorAll('[data-testid="group-search-card"]')
+      )
+        .filter(card => shows(card) > 0.05)
+        .map(card => card.getBoundingClientRect())
+      for (const node of document.querySelectorAll('[dir="auto"]')) {
+        const word = String(node.textContent)
+        if ((word !== 'Add' && word !== 'Added') || shows(node) <= 0.05)
+          continue
+        const box = node.getBoundingClientRect()
+        if (
+          !cards.some(
+            card =>
+              box.top >= card.top - 1 &&
+              box.bottom <= card.bottom + 1 &&
+              box.right <= card.right + 1
+          )
+        )
+          store.strayed.push({
+            word,
+            frame: store.frames,
+            top: box.top,
+            cards: cards.map(card => card.top)
+          })
+      }
+      store.frames++
+      if (store.watching) requestAnimationFrame(look)
+    }
+    requestAnimationFrame(look)
+  })
+  await act()
+  await new Promise(resolve => setTimeout(resolve, 900))
+  const { strayed, frames } = await page.evaluate(() => {
+    const store = window as unknown as {
+      strayed: Strayed[]
+      frames: number
+      watching: boolean
+    }
+    store.watching = false
+    return { strayed: store.strayed, frames: store.frames }
+  })
+  expect(frames, 'frames looked at').greaterThan(20)
+  expect(strayed, 'words outside their card').deep.equals([])
+}
+
 async function searchAndRemove(ctx: HarnessContext): Promise<void> {
   const { ids, nonce }: World = await ctx.fixture(WORLD)
   const west = ids.westsideLeague
@@ -492,6 +596,52 @@ async function searchAndRemove(ctx: HarnessContext): Promise<void> {
     if (!reduced) await filmed(s, 'league-search.mp4', changes)
     await changes()
     if (!reduced) await removedWhileSaved(s, north, ids)
+    if (reduced) {
+      // One short of full, then full: twice, as filming slows the frames.
+      const others: CrossSchedule['leagues'] = []
+      for (const name of ['Ash', 'Birch', 'Cedar', 'Elm', 'Fir', 'Oak'])
+        others.push(await another(s, `${name} ${nonce}`))
+      const fills = async (): Promise<void> => {
+        await api(
+          web,
+          'PUT',
+          `/leagues/${encodeURIComponent(west)}/schedule-setup`,
+          { crossSchedule: { leagues: others, groups: [], countInBoth: true } }
+        )
+        await visit(s, schedulerOf(west))
+        await pageHolds(web, '6 leagues added')
+        await tapUncovered(web.m, '[data-testid="search-leagues"]')
+        await at(web.page, /\/scheduler\/leagues$/)
+        await search(s, `side ${nonce}`)
+        await labelled(web, `Add ${north}`)
+        await web.m.waitForAnimationToEnd()
+        await wordsStayInCards(s, async () => {
+          await tapUncovered(web.m, labelCss(`Add ${east}`))
+          await pageHolds(web, 'A schedule holds at most 8 leagues.')
+        })
+      }
+      await filmed(s, 'add-word-reduce-motion.mp4', fills)
+      await fills()
+      await api(
+        web,
+        'PUT',
+        `/leagues/${encodeURIComponent(west)}/schedule-setup`,
+        {
+          crossSchedule: {
+            leagues: [
+              {
+                leagueId: ids.eastsideLeague,
+                seasonId: ids.eastsideCurrentSeason
+              }
+            ],
+            groups: [],
+            countInBoth: true
+          }
+        }
+      )
+      await visit(s, schedulerOf(west))
+      await pageHolds(web, '1 league added')
+    }
     // An added league's row opens its page.
     await tapUncovered(web.m, labelCss(`Open ${east}`))
     await at(web.page, new RegExp(`^/groups/league/${ids.eastsideLeague}$`))
@@ -586,7 +736,7 @@ async function seasonsAndFields(ctx: HarnessContext): Promise<void> {
           await labelled(web, `Open Westside Park ${nonce}`)
           await pageHolds(web, 'CLAIMED VENUES')
         },
-        ['Clear Search venues', 'close']
+        ['Clear search', 'close']
       )
       const order = await web.page.evaluate(() =>
         Array.from(

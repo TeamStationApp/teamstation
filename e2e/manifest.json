@@ -56543,6 +56543,8 @@
       "covers": [
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/FieldManagerScreen.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
         "src/app/screens/GroupDivisionsScreen.tsx",
         "src/app/screens/FieldRanksScreen.tsx",
         "src/app/screens/DivisionPracticesScreen.tsx",
@@ -56550,6 +56552,7 @@
         "src/app/screens/SchedulePreviewScreen.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/app/components/Reveal.tsx",
+        "src/app/components/usePinnedHead.native.ts",
         "src/app/components/CardSwap.tsx"
       ],
       "stack": "isolated",
@@ -56602,6 +56605,8 @@
       "covers": [
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/FieldManagerScreen.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
         "src/app/screens/GroupDivisionsScreen.tsx",
         "src/app/screens/FieldRanksScreen.tsx",
         "src/app/screens/DivisionPracticesScreen.tsx",
@@ -56609,6 +56614,69 @@
         "src/app/screens/SchedulePreviewScreen.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/app/components/Reveal.tsx",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/CardSwap.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/phone-sanity",
+      "file": "e2e/tests/schedule/auto-scheduler/phone-sanity.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/phone-sanity#field-manager",
+      "title": "Each new screen of the Auto-Scheduler opens whole in the phone apps",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/FieldManagerScreen.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
+        "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/FieldRanksScreen.tsx",
+        "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/ScheduleBuildModal.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/components/InPlaceFade.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/usePinnedHead.native.ts",
         "src/app/components/CardSwap.tsx"
       ],
       "stack": "isolated",
@@ -56661,6 +56729,8 @@
       "covers": [
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/FieldManagerScreen.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
         "src/app/screens/GroupDivisionsScreen.tsx",
         "src/app/screens/FieldRanksScreen.tsx",
         "src/app/screens/DivisionPracticesScreen.tsx",
@@ -56668,6 +56738,7 @@
         "src/app/screens/SchedulePreviewScreen.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/app/components/Reveal.tsx",
+        "src/app/components/usePinnedHead.native.ts",
         "src/app/components/CardSwap.tsx"
       ],
       "stack": "isolated",
@@ -56720,6 +56791,8 @@
       "covers": [
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/FieldManagerScreen.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
         "src/app/screens/GroupDivisionsScreen.tsx",
         "src/app/screens/FieldRanksScreen.tsx",
         "src/app/screens/DivisionPracticesScreen.tsx",
@@ -56727,6 +56800,7 @@
         "src/app/screens/SchedulePreviewScreen.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/app/components/Reveal.tsx",
+        "src/app/components/usePinnedHead.native.ts",
         "src/app/components/CardSwap.tsx"
       ],
       "stack": "isolated",
@@ -56779,6 +56853,8 @@
       "covers": [
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/FieldManagerScreen.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
         "src/app/screens/GroupDivisionsScreen.tsx",
         "src/app/screens/FieldRanksScreen.tsx",
         "src/app/screens/DivisionPracticesScreen.tsx",
@@ -56786,6 +56862,7 @@
         "src/app/screens/SchedulePreviewScreen.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/app/components/Reveal.tsx",
+        "src/app/components/usePinnedHead.native.ts",
         "src/app/components/CardSwap.tsx"
       ],
       "stack": "isolated",
@@ -56832,12 +56909,14 @@
       "file": "e2e/tests/schedule/auto-scheduler/phone-sanity.e2e.ts"
     },
     {
-      "id": "schedule/auto-scheduler/phone-sanity#practice-steps",
+      "id": "schedule/auto-scheduler/phone-sanity#league-search-reduced",
       "title": "Each new screen of the Auto-Scheduler opens whole in the phone apps",
       "kind": "e2e",
       "covers": [
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/FieldManagerScreen.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
         "src/app/screens/GroupDivisionsScreen.tsx",
         "src/app/screens/FieldRanksScreen.tsx",
         "src/app/screens/DivisionPracticesScreen.tsx",
@@ -56845,6 +56924,133 @@
         "src/app/screens/SchedulePreviewScreen.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/app/components/Reveal.tsx",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/CardSwap.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "appearance"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "appearance"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/phone-sanity",
+      "file": "e2e/tests/schedule/auto-scheduler/phone-sanity.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/phone-sanity#practice-steps",
+      "title": "Each new screen of the Auto-Scheduler opens whole in the phone apps",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/FieldManagerScreen.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
+        "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/FieldRanksScreen.tsx",
+        "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/ScheduleBuildModal.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/components/InPlaceFade.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/CardSwap.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/phone-sanity",
+      "file": "e2e/tests/schedule/auto-scheduler/phone-sanity.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/phone-sanity#preview-turns",
+      "title": "Each new screen of the Auto-Scheduler opens whole in the phone apps",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/FieldManagerScreen.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
+        "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/FieldRanksScreen.tsx",
+        "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/ScheduleBuildModal.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/components/InPlaceFade.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/usePinnedHead.native.ts",
         "src/app/components/CardSwap.tsx"
       ],
       "stack": "isolated",

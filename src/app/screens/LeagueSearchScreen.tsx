@@ -18,8 +18,7 @@ import {
   useScreenBottom
 } from '../components'
 import { GroupSearchCard } from '../components/GroupSearchCard'
-import { InPlaceFade } from '../components/InPlaceFade'
-import { MoveScope } from '../components/Moved'
+import { CarriedFade, MoveScope } from '../components/Moved'
 import { MovedReveal } from '../components/MovedReveal'
 import { Reveal, useLeaving } from '../components/Reveal'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
@@ -56,6 +55,11 @@ const NEEDS_SEASON = 'Needs a season first'
 /** Whether it can join a run; an older server does not say it cannot. */
 const canJoin = (result: SearchGroupResult): boolean =>
   result.hasSeason !== false
+/** What stands under its name, which sets its card's height. */
+const detailOf = (result: SearchGroupResult): string =>
+  [result.associations, canJoin(result) ? '' : NEEDS_SEASON]
+    .filter(Boolean)
+    .join('\n')
 
 /** A league found, as the search card draws a group. */
 function cardGroup({ id, name, imageUrl }: SearchGroupResult): PublicGroup {
@@ -115,20 +119,21 @@ const FoundLeague = React.memo(function FoundLeague({
 }): React.ReactElement {
   const styles = getStyles(useTheme())
   const joins = canJoin(league)
+  const detail = detailOf(league)
   return (
     <MovedReveal
       shown={listed}
       appear={fresh}
       gapBefore={gap}
+      resizes
+      size={detail}
       onGone={() => {
         steps.gone(league.id)
       }}
     >
       <GroupSearchCard
         group={cardGroup(league)}
-        detail={[league.associations, joins ? '' : NEEDS_SEASON]
-          .filter(Boolean)
-          .join('\n')}
+        detail={detail}
         muted={!joins}
         accessibilityLabel={
           !joins
@@ -145,11 +150,11 @@ const FoundLeague = React.memo(function FoundLeague({
         action={
           joins && (
             <View style={styles.action}>
-              <InPlaceFade id={added ? 'added' : 'add'} anchor="end">
+              <CarriedFade id={added ? 'added' : 'add'} anchor="end">
                 <Text style={added ? styles.added : styles.add}>
                   {added ? 'Added' : 'Add'}
                 </Text>
-              </InPlaceFade>
+              </CarriedFade>
             </View>
           )
         }
@@ -379,7 +384,7 @@ export function LeagueSearchScreen({
     loadError,
     none ? nothing.current : '',
     full && results.length > 0,
-    results.map(idOf).join(' '),
+    results.map(result => `${result.id} ${detailOf(result)}`).join('\n'),
     run.leagues.map(league => league.leagueId).join(' ')
   ].join('\n')
   // Each row calls the latest of these through steps kept for the page's

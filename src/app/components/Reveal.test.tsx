@@ -33,7 +33,7 @@ import {
 } from '../../test/frameClock'
 import { onSteadyClock, steadily } from '../../test/steadyClock'
 import { LeavingCards } from '../scoring/RosterLists'
-import { ContentEase } from './contentEase'
+import { ContentEase, type EaseContent } from './contentEase'
 import { FieldRowsCard } from './FieldRowsCard'
 import { InPlaceFade } from './InPlaceFade'
 import { Moved, MoveScope } from './Moved'
@@ -2040,7 +2040,7 @@ describe('Reveal, on the phones', () => {
       })
     )
 
-  it('asked to hold the page, tells it once how much shorter it gets as it goes, for longer than its ease takes, and nothing with Reduce Motion on', async () => {
+  it('asked to hold the page, tells it once how much shorter it gets as it goes, for at least longer than its ease takes, and nothing with Reduce Motion on', async () => {
     const drawn = laidOutAsDrawn({ r: 100, plain: 60 })
     const web = onPhone()
     restore = () => {
@@ -2050,8 +2050,9 @@ describe('Reveal, on the phones', () => {
     for (const reduced of [false, true]) {
       await prefer(reduced)
       const told: Array<[number, number]> = []
-      const ease = (change: number, ms: number): void => {
+      const ease: EaseContent = (change, ms) => {
         told.push([change, ms])
+        return undefined
       }
       const view = (shown: boolean): React.ReactElement => (
         <ContentEase.Provider value={ease}>
@@ -2151,8 +2152,9 @@ describe('Reveal, on the phones', () => {
 describe('Reveal, under a pinned head on the phones', () => {
   let restore: () => void = () => undefined
   let told: Array<[change: number, ms: number]> = []
-  const hear = (change: number, ms: number): void => {
+  const hear: EaseContent = (change, ms) => {
     told.push([change, ms])
+    return undefined
   }
   let toggle: (shown: boolean) => void = () => undefined
   beforeEach(holdTime)
@@ -2292,6 +2294,86 @@ describe('Reveal, under a pinned head on the phones', () => {
     }
     expect(outer()).equals(null)
     expect(told).to.have.length(2)
+  })
+
+  describe('asked to hold the page', () => {
+    let freed = 0
+    /** Each that was told, and whether it holds the page. */
+    let asked: Array<boolean | undefined> = []
+    const holding: EaseContent = (_change, _ms, holds) => {
+      asked.push(holds)
+      return () => {
+        freed++
+      }
+    }
+    const view = (shown: boolean, around = false): React.ReactElement => {
+      const goes = (
+        <Reveal testID="r" shown={shown} holdsPage paced>
+          <Text>Publish this option</Text>
+        </Reveal>
+      )
+      return (
+        <ContentEase.Provider value={holding}>
+          {around ? <Reveal testID="around">{goes}</Reveal> : goes}
+        </ContentEase.Provider>
+      )
+    }
+    beforeEach(() => {
+      freed = 0
+      asked = []
+    })
+
+    it('lets it go with the end of its paced ease, on slow frames too, and not before', async () => {
+      for (const around of [false, true]) {
+        freed = 0
+        asked = []
+        await prefer(false)
+        phone({ r: 100, around: 100 })
+        await render(view(true, around))
+        await layOut(100)
+        await render(view(false, around))
+        expect(asked).deep.equals([true])
+        // Ten frames a second, each a frame's time of the ease: by the clock
+        // it was over long ago.
+        for (let slow = 0; slow < 8; slow++) {
+          await act(async () => {
+            frames!.frame(100)
+            mock.timers.tick(100)
+          })
+          expect(outer(), `slow frame ${slow}`).not.equals(null)
+          expect(freed, `slow frame ${slow}`).equals(0)
+        }
+        for (let frame = 0; frame < 40 && outer() != null; frame++) {
+          expect(freed).equals(0)
+          await pass(16)
+        }
+        expect(outer()).equals(null)
+        expect(freed).greaterThan(0)
+        restore()
+        restore = () => undefined
+        await render(<Reveal key="settling">{null}</Reveal>)
+      }
+    })
+
+    it('lets it go as it turns back, and as it is removed on its way', async () => {
+      await prefer(false)
+      phone({ r: 100 })
+      await render(view(true))
+      await layOut(100)
+      await render(view(false))
+      await pass(48)
+      expect(freed).equals(0)
+      await render(view(true))
+      await pass(32)
+      expect(freed).greaterThan(0)
+      await pass(400)
+      freed = 0
+      await render(view(false))
+      await pass(48)
+      expect(freed).equals(0)
+      await render(<Reveal key="settling">{null}</Reveal>)
+      expect(freed).greaterThan(0)
+    })
   })
 
   it('H3 tells nothing when it only fades, or leaves at once', async () => {

@@ -901,6 +901,68 @@ describe('native pinned schedule anchoring', () => {
     }
   })
 
+  it('follows an ease that holds it past its time to its end, and sizes the page only then, once the last has ended', async () => {
+    const page = await landAtTop({ followEnd: false })
+    try {
+      const at = page.end()
+      await page.scroll(at)
+      const sent = page.sent.length
+      let ends: Array<(() => void) | undefined> = []
+      await act(async () => {
+        ends = [
+          page.head().content.ease!(-68, 100, true),
+          page.head().content.ease!(-60, 100, true)
+        ]
+      })
+      expect(ends.every(end => end != null)).equals(true)
+      expect(page.room()).equals(128)
+      // The time told is long over: the page is still held, frame by frame.
+      await page.wait(300)
+      const renders = page.renders()
+      for (const height of [1480, 1430]) {
+        await page.resize(height)
+        expect(page.room()).equals(128)
+      }
+      // Ended twice, it counts once.
+      ends[0]!()
+      ends[0]!()
+      await page.wait(100)
+      await page.resize(1400)
+      expect(page.room()).equals(128)
+      expect(page.renders()).equals(renders)
+      await page.resize(1372)
+      ends[1]!()
+      await page.wait(100)
+      expect(page.room()).equals(128)
+      expect(page.sent.length).equals(sent)
+      // Let go, it is sized as the content lays out.
+      await page.scroll(0)
+      await page.resize(1300)
+      expect(page.room()).not.equals(128)
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  it('holds the page for the time told when the ease ends sooner', async () => {
+    const page = await landAtTop({ followEnd: false })
+    try {
+      await page.scroll(page.end())
+      let end: (() => void) | undefined
+      await act(async () => {
+        end = page.head().content.ease!(-200, 300, true)
+      })
+      end!()
+      await page.wait(100)
+      const renders = page.renders()
+      await page.resize(1400)
+      expect(page.renders(), 'still held').equals(renders)
+      expect(page.room()).equals(200)
+    } finally {
+      await page.cleanup()
+    }
+  })
+
   it('ignores an ease told before the first anchor', async () => {
     const page = await landAtTop({
       followEnd: false,

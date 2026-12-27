@@ -1,6 +1,7 @@
 import React, {
   createContext,
   memo,
+  startTransition,
   useCallback,
   useContext,
   useEffect,
@@ -19,6 +20,7 @@ import {
   type StyleProp,
   Text,
   type TextStyle,
+  useWindowDimensions,
   View,
   type ViewStyle
 } from 'react-native'
@@ -72,7 +74,7 @@ import { NameLine } from '../components/NameLine'
 import { PickerDialog, useKeptDialog } from '../components/PickerDialog'
 import { Reveal, useLeaving } from '../components/Reveal'
 import { useScheduleBuild } from '../components/ScheduleBuildModal'
-import { TabPages } from '../components/TabPages'
+import { PAGE_MS, TabPages } from '../components/TabPages'
 import { useConfirmedAction } from '../components/useConfirmedAction'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { warningCardStyles } from '../components/warningCard'
@@ -525,6 +527,21 @@ const PreviewWeek = memo(
 
 const mondayOf = (week: WeekWords): string => week.monday
 
+/** How many of the weeks, the first ones, are sure to fill `height`. */
+function weeksFilling(
+  weeks: WeekWords[],
+  height: number,
+  theme: Theme
+): number {
+  let left = height
+  const count = weeks.findIndex(({ rows }) => {
+    // Its rows at their least, less than it takes with its head.
+    left -= rows.length * theme.rem(ROW_REM + COLUMN_GAP_REM)
+    return left <= 0
+  })
+  return count < 0 ? weeks.length : count + 1
+}
+
 /**
  * The weeks of a schedule, one under another. Each week's day headers and
  * rows scroll sideways in a scroller of their own, outside which the header
@@ -532,17 +549,24 @@ const mondayOf = (week: WeekWords): string => week.monday
  * place starts where that one stood (`scrollX`). A game that comes or goes
  * changes its own week alone, and a week comes with its first game and goes
  * with its last.
+ *
+ * On a phone, drawing them all holds up the turn to their page (`turning`):
+ * it draws those that fill the screen, and the rest under them once it has
+ * turned.
  */
 const PreviewCalendar = memo(function PreviewCalendar({
   weeks,
   width,
   scrollX,
+  turning,
   headPin,
   onReject
 }: {
   weeks: WeekWords[]
   width: number
   scrollX: React.RefObject<number>
+  /** Set as its tab is chosen; the first calendar drawn since clears it. */
+  turning: React.RefObject<boolean>
   /** What holds a week's header under the pinned rows. */
   headPin?: StyleProp<ViewStyle>
   onReject: (gameKey: string) => void
@@ -554,9 +578,30 @@ const PreviewCalendar = memo(function PreviewCalendar({
   // One that has gone keeps its place, empty, should a game come back to it.
   const { entries } = useLeaving(weeks, mondayOf)
   const last = weeks.at(-1)?.monday
+  const theme = useTheme()
+  const { height } = useWindowDimensions()
+  const [first, setFirst] = useState(() =>
+    turning.current && Platform.OS !== 'web'
+      ? weeksFilling(weeks, height, theme)
+      : undefined
+  )
+  useEffect(() => {
+    turning.current = false
+  }, [turning])
+  useEffect(() => {
+    if (first == null) return
+    const timer = setTimeout(() => {
+      startTransition(() => {
+        setFirst(undefined)
+      })
+    }, PAGE_MS)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [first])
   return (
     <View>
-      {entries.map(({ key, item, shown, fresh }) => (
+      {entries.slice(0, first).map(({ key, item, shown, fresh }) => (
         <PreviewWeek
           key={key}
           week={item}
@@ -614,6 +659,7 @@ export function SchedulePreviewScreen({
   // A tab chosen slides its page in, or with Reduce Motion on fades it in, as
   // the first page comes.
   const [turned, setTurned] = useState(false)
+  const turning = useRef(false)
   const reduced = useMotionPreference(true)
   const [chosen, setChosen] = useState<PreviewFilter>(ALL_GAMES)
   const [fairnessDivision, setFairnessDivision] = useState<string>()
@@ -874,6 +920,7 @@ export function SchedulePreviewScreen({
     selectTab(next)
     setTab(next)
     setTurned(true)
+    turning.current = next === 'schedule' && tab !== next
   }
   const recalculate = (): void => {
     setSaid({ notice: '' })
@@ -996,8 +1043,9 @@ export function SchedulePreviewScreen({
         <Reveal still appear glass>
           {/* Fairness has fewer rows: the band, and all under it, ease to them.
             The rows are measured at once, for the weeks' headers. Drawing the
-            new rows can hold a phone for most of the ease: it waits for them. */}
-          <Reveal resizes waits>
+            new rows can hold a phone for most of the ease: it plays by the
+            frames drawn, from the first. */}
+          <Reveal resizes paced={Platform.OS !== 'web'}>
             <View
               testID="previewPinnedRows"
               onLayout={event => {
@@ -1214,6 +1262,7 @@ export function SchedulePreviewScreen({
                                         weeks={weeks}
                                         width={calendarWidth}
                                         scrollX={scrollX}
+                                        turning={turning}
                                         headPin={weekHeadPin}
                                         onReject={handleReject}
                                       />
@@ -1614,6 +1663,8 @@ function AddGameSheet({
 /** The narrowest a day's column gets before the weeks scroll sideways. */
 const COLUMN_REM = 6.75
 const COLUMN_GAP_REM = 0.375
+/** The least a row of games is tall. */
+const ROW_REM = 5
 /** Between a game box's lines. */
 const BOX_GAP_REM = 0.125
 
@@ -1716,7 +1767,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
   // A day with no game in a row, as tall as the row.
   emptyCell: {
     ...columnOf(theme),
-    minHeight: theme.rem(5),
+    minHeight: theme.rem(ROW_REM),
     borderRadius: theme.rem(0.5),
     borderWidth: 1,
     borderStyle: 'dashed' as const,

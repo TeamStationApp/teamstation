@@ -3,18 +3,37 @@ import { ActivityIndicator, Pressable, Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type { VenueSummary } from '../../common/venues'
-import { Badge, Button, Card, Screen, TextField } from '../components'
+import {
+  Badge,
+  Button,
+  Card,
+  Screen,
+  useDockBottom,
+  useScreenBottom
+} from '../components'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { Moved, MoveScope } from '../components/Moved'
 import { MovedReveal } from '../components/MovedReveal'
 import { NameLine } from '../components/NameLine'
 import { Reveal, useLeaving } from '../components/Reveal'
-import { useSceneReveals } from '../components/sceneShown'
+import { useSceneReveals, useSceneShown } from '../components/sceneShown'
+import { useColumnSide } from '../components/Screen'
+import { SEARCH_FIELD_HEIGHT, SearchField } from '../components/SearchField'
+import { useDebouncedValue } from '../hooks/useDebouncedValue'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { currentPosition, type Position } from '../platform/currentPosition'
 import { markLeagueChanged } from '../scheduling/schedulerRun'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { dismissKeyboard } from './SearchDock'
+import {
+  SearchFieldClearance,
+  SearchFieldDock,
+  searchFieldOnTop
+} from './SearchFieldDock'
+
+/** How long typing pauses before it is searched for. */
+const SEARCH_PAUSE_MS = 500
 
 type Group = VenueSummary['group']
 const GROUPS = ['yours', 'claimed', 'unclaimed'] as const
@@ -63,7 +82,16 @@ export function FieldManagerScreen({
   const theme = useTheme()
   const styles = getStyles(theme)
   const gap = theme.rem(1)
+  const bottom = useDockBottom()
+  const pageBottom = useScreenBottom()
+  const side = useColumnSide()
+  const shown = useSceneShown()
+  const [dockHeight, setDockHeight] = useState(SEARCH_FIELD_HEIGHT)
+  // A browser has no keyboard to rise over: the field is on top.
+  const top = searchFieldOnTop()
   const [query, setQuery] = useState('')
+  // Cleared, the first list comes back at once.
+  const asked = useDebouncedValue(query, query === '' ? 0 : SEARCH_PAUSE_MS)
   const [position, setPosition] = useState<Position | null | undefined>()
   /** The last answer, and what was searched for. */
   const [answer, setAnswer] = useState<{
@@ -74,7 +102,6 @@ export function FieldManagerScreen({
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
   const begin = useLatestRequest()
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => {
     let active = true
     locate().then(
@@ -127,17 +154,8 @@ export function FieldManagerScreen({
   // again on coming back from a venue, which may have been claimed there.
   const reveals = useSceneReveals()
   useEffect(() => {
-    clearTimeout(timer.current)
-    timer.current = setTimeout(
-      () => {
-        load(query, position ?? null)
-      },
-      query === '' ? 0 : 300
-    )
-    return () => {
-      clearTimeout(timer.current)
-    }
-  }, [query, position, revision, reveals, load])
+    load(asked, position ?? null)
+  }, [asked, position, revision, reveals, load])
   const forLeague = leagueId != null
   const items = answer?.items
   const searching = query.trim() !== ''
@@ -180,84 +198,101 @@ export function FieldManagerScreen({
       : 'No venues match. Try another name or an address.'
   const nearbyNote = !forLeague && position === null && query === ''
   const loading = items == null && error === ''
+  const field = (
+    <SearchField
+      testID="Field Manager search field"
+      placeholder="Search venues"
+      value={query}
+      onChangeText={setQuery}
+      autoCapitalize="words"
+    />
+  )
   return (
-    <Screen>
-      <MoveScope
-        style={styles.page}
-        // What comes and goes above something else on the page.
-        arrangement={[
-          leagueName,
-          nearbyNote,
-          error,
-          loading,
-          items?.length === 0 && none,
-          ...groups.map(({ rows }) => rows.map(keyOf).join(' '))
-        ].join('\n')}
-      >
-        <View>
-          <Text accessibilityRole="header" style={styles.title}>
-            Field Manager
-          </Text>
-          {forLeague && <NameLine name={leagueName} style={styles.note} />}
-        </View>
-        <Moved>
-          <TextField
-            label="Search venues"
-            value={query}
-            onChangeText={setQuery}
-            placeholder="A park, school or address"
-            leadingIcon="search"
-            autoCapitalize="words"
-          />
-        </Moved>
-        <Reveal shown={nearbyNote} gapBefore={gap}>
-          <Text style={styles.note}>
-            Allow location access to see claimed venues near you. Your leagues’
-            venues are listed either way.
-          </Text>
-        </Reveal>
-        <MovedReveal
-          shown={error !== ''}
-          gapBefore={gap}
-          style={styles.errorRow}
+    <View style={styles.fill}>
+      <Screen onScrollBeginDrag={top ? undefined : dismissKeyboard}>
+        <MoveScope
+          style={styles.page}
+          // What comes and goes above something else on the page.
+          arrangement={[
+            leagueName,
+            nearbyNote,
+            error,
+            loading,
+            items?.length === 0 && none,
+            ...groups.map(({ rows }) => rows.map(keyOf).join(' '))
+          ].join('\n')}
         >
-          <Text accessibilityRole="alert" style={styles.error}>
-            {error}
-          </Text>
-          <Button
-            label="Retry"
-            kind="secondary"
-            small
-            onPress={() => {
-              setRevision(value => value + 1)
-            }}
-          />
-        </MovedReveal>
-        <MovedReveal still appear shown={loading} gapBefore={gap}>
-          <ActivityIndicator accessibilityLabel="Loading venues" />
-        </MovedReveal>
-        <MovedReveal
-          resizes
-          shown={items?.length === 0}
-          size={none}
-          gapBefore={gap}
-        >
-          <InPlaceFade id={none}>
-            <Text style={styles.note}>{none}</Text>
-          </InPlaceFade>
-        </MovedReveal>
-        <View style={styles.groups}>
-          {groups.map(({ group, rows }) => (
-            <VenueGroup
-              key={group}
-              title={titleOf(group)}
-              rows={rows}
-              onOpen={open}
+          <View>
+            <Text accessibilityRole="header" style={styles.title}>
+              Field Manager
+            </Text>
+            {forLeague && <NameLine name={leagueName} style={styles.note} />}
+          </View>
+          {top && <Moved>{field}</Moved>}
+          <Reveal shown={nearbyNote} gapBefore={gap}>
+            <Text style={styles.note}>
+              Allow location access to see claimed venues near you. Your
+              leagues’ venues are listed either way.
+            </Text>
+          </Reveal>
+          <MovedReveal
+            shown={error !== ''}
+            gapBefore={gap}
+            style={styles.errorRow}
+          >
+            <Text accessibilityRole="alert" style={styles.error}>
+              {error}
+            </Text>
+            <Button
+              label="Retry"
+              kind="secondary"
+              small
+              onPress={() => {
+                setRevision(value => value + 1)
+              }}
             />
-          ))}
-        </View>
-      </MoveScope>
-    </Screen>
+          </MovedReveal>
+          <MovedReveal still appear shown={loading} gapBefore={gap}>
+            <ActivityIndicator accessibilityLabel="Loading venues" />
+          </MovedReveal>
+          <MovedReveal
+            resizes
+            shown={items?.length === 0}
+            size={none}
+            gapBefore={gap}
+          >
+            <InPlaceFade id={none}>
+              <Text style={styles.note}>{none}</Text>
+            </InPlaceFade>
+          </MovedReveal>
+          <View style={styles.groups}>
+            {groups.map(({ group, rows }) => (
+              <VenueGroup
+                key={group}
+                title={titleOf(group)}
+                rows={rows}
+                onOpen={open}
+              />
+            ))}
+          </View>
+          {!top && (
+            <SearchFieldClearance
+              dockHeight={dockHeight}
+              under={bottom - pageBottom}
+            />
+          )}
+        </MoveScope>
+      </Screen>
+      {!top && (
+        <SearchFieldDock
+          bottom={bottom}
+          active={shown}
+          side={side}
+          field={field}
+          onHeight={setDockHeight}
+        />
+      )}
+    </View>
   )
 }
 
@@ -361,6 +396,7 @@ export function VenueCard({
 }
 
 export const getStyles = cacheStyles((theme: Theme) => ({
+  fill: { flex: 1 },
   page: { gap: theme.rem(1) },
   title: {
     fontFamily: theme.primaryTextFont,

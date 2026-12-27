@@ -829,7 +829,8 @@ interface Typing extends Driver {
 
 /**
  * Types `value` into the field labelled `label` (on the top scene when a
- * pushed screen is over another), clearing it first with its Clear button.
+ * pushed screen is over another), clearing it first with its Clear button,
+ * which a search field calls "Clear search".
  */
 export async function fill(
   m: Typing,
@@ -848,7 +849,15 @@ export async function fill(
   const valueIs = (wanted: string): string =>
     `(() => { const input = document.querySelector(${scriptLiteral(selector)}); return input !== null && input.value === ${scriptLiteral(wanted)} })()`
   if ((await page.evaluate(valueIs(''))) !== true) {
-    await m.tapOn({ text: `Clear ${label}`, role: 'button', timeout: STEP_MS })
+    const named =
+      (await page.evaluate(
+        `document.querySelector(${scriptLiteral(`[aria-label="${cssString(`Clear ${label}`)}"]`)}) !== null`
+      )) === true
+    await m.tapOn({
+      text: named ? `Clear ${label}` : 'Clear search',
+      role: 'button',
+      timeout: STEP_MS
+    })
     await until(page, valueIs(''), STEP_MS, `${label} cleared`)
     await m.tapOn({ css: selector, timeout: STEP_MS })
   }
