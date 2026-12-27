@@ -10,6 +10,14 @@
 - fixed: In the phone apps, buttons draw their icons whole, instead of losing a sliver off the bottom of icons such as Share and the settings gear
 - changed: On the web, what fades in place of something else, such as an icon, a label or a message, slows to a stop instead of fading at a constant rate
 - changed: Test infrastructure: the runner uses Mason's 2.14.0 client, and a test can set reduced motion and a phone's safe-area insets on a shared mesh browser through Mason's own emulation; a test that also reads the page's network log stays blocked until Mason releases one
+- changed: A single notice eases as it changes: from loading to its words, an answer's buttons going, an error opening and closing, its status word and a device approval's code and buttons; a button on its way out takes no press
+- changed: Notifications fades from one list to another, and from Loading to the first page, and eases a device approval's actions and the pressed Pending, Sent or History pill; a card's pressed button keeps its width while it works, so the one beside it stays where it was
+- fixed: Notifications says its title once: on the page, and in the header only after the page has scrolled past it
+- fixed: Notifications stays where it is scrolled to when Pending, Sent or History is pressed, and eases to its place when the new list is too short for it, instead of jumping to the top
+- fixed: Notifications keeps saying why an answer was refused until another answer is taken or the list is asked for again, instead of losing it a moment later
+- fixed: In a browser, the last card of Notifications shows its whole shadow, instead of having it cut off along the bottom
+- fixed: Notifications says a list is empty below the reason its last request could not be answered
+- fixed: Notifications and a single notice draw all their text in the app's font, and so does the line a long list shows when its next page cannot load
 - fixed: Team, League and Division management in settings have a line between their rows
 - fixed: A badge in a list row, such as League admin in a division's People, sits on the middle of its row instead of at the top
 - changed: In a week of hours, a day's button eases between its on and off colours; in the phone app the day's column dims and brightens smoothly too, and a typed time eases the day's block to its new size
