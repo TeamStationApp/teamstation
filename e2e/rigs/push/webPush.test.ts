@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
@@ -71,18 +73,20 @@ async function withGlobals<T>(
 /**
  * Runs `run` on a clock that moves only when it sleeps, and answers what it
  * answered or threw, and what it logged. A timer of 5 s or more is
- * `web.evaluate`'s own bound, and is left alone.
+ * `web.evaluate`'s own bound, and is left alone, as is a timer of anything
+ * but `run`: a page another test left open must not move the clock.
  */
 async function clocked<T>(
   run: (clock: { now: number }) => Promise<T>
 ): Promise<{ value?: T; error?: unknown; lines: string[] }> {
   const clock = { now: 1000 }
   const lines: string[] = []
+  const inRun = new AsyncLocalStorage<boolean>()
   const native = globalThis.setTimeout
   const { log } = console
   const { now } = Date
   globalThis.setTimeout = ((done: () => void, ms = 0) => {
-    if (ms >= 5000) return native(done, ms)
+    if (ms >= 5000 || inRun.getStore() !== true) return native(done, ms)
     return native(() => {
       clock.now += ms
       done()
@@ -93,7 +97,7 @@ async function clocked<T>(
     lines.push(String(line))
   }
   try {
-    return { value: await run(clock), lines }
+    return { value: await inRun.run(true, async () => await run(clock)), lines }
   } catch (error) {
     return { error, lines }
   } finally {
@@ -215,6 +219,35 @@ describe('the web push rig', function () {
     expect(lines).deep.equals([
       `follows ${MESSAGES} on: 3 read(s), mean 40 ms a read`
     ])
+  })
+
+  it('counts only its own waits, not a timer another page left running', async function () {
+    const other = fakeWeb('')
+    let ticked = (): void => undefined
+    other.dom.window.setInterval(() => {
+      ticked()
+    }, 5)
+    try {
+      const { value } = await clocked(async clock => {
+        const web = fakeWeb(`<input type="checkbox" aria-label="${MESSAGES}">`)
+        const input = web.dom.window.document.querySelector('input')!
+        slowed(web, clock, 40, read => {
+          if (read === 3) input.checked = true
+        })
+        const { evalBrowserScript } = web.m
+        web.m.evalBrowserScript = async (asked: { script: string }) => {
+          // The other page's timer runs again before each read.
+          await new Promise<void>(resolve => {
+            ticked = resolve
+          })
+          return await evalBrowserScript(asked)
+        }
+        return await follows(web, MESSAGES, true)
+      })
+      expect(value).equals(320)
+    } finally {
+      other.dom.window.close()
+    }
   })
 
   it('says the same of a switch that never turned', async function () {

@@ -1,5 +1,5 @@
 import { expect } from 'chai'
-import { describe, it } from 'mocha'
+import { afterEach, describe, it } from 'mocha'
 
 import type { Emulation } from '../../core/browserCdp'
 import { BlockedError } from '../../core/result'
@@ -243,8 +243,19 @@ describe('the scoring page over Mason', function () {
 describe("the field's scene, found after the page has loaded", function () {
   this.timeout(20000)
 
-  it('is found in the next frame the field draws, and the list put back', async function () {
+  const opened: FakeMason[] = []
+  /** A page with a field, closed after the test: a field that always draws would run its timer on through every later test of the process. */
+  const fieldPage = (): FakeMason => {
     const web = fakeMason(FIELD)
+    opened.push(web)
+    return web
+  }
+  afterEach(() => {
+    for (const web of opened.splice(0)) web.dom.window.close()
+  })
+
+  it('is found in the next frame the field draws, and the list put back', async function () {
+    const web = fieldPage()
     drawField(web, 'always')
     const page = readerPage(web.session.web)
     expect(await page.evaluate(SCENE_NAME)).equals('the scene')
@@ -258,7 +269,7 @@ describe("the field's scene, found after the page has loaded", function () {
   })
 
   it('asks a field at rest for a frame, and leaves its box as it was', async function () {
-    const web = fakeMason(FIELD)
+    const web = fieldPage()
     drawField(web, 'asked')
     expect(await fieldDriver(web.m).evaluate(SCENE_NAME)).equals('the scene')
     expect(
@@ -267,7 +278,7 @@ describe("the field's scene, found after the page has loaded", function () {
   })
 
   it('looks again when the field is drawn on another canvas, or is gone', async function () {
-    const web = fakeMason(FIELD)
+    const web = fieldPage()
     drawField(web, 'always')
     const page = readerPage(web.session.web)
     expect(await page.evaluate(SCENE_NAME)).equals('the scene')
@@ -283,7 +294,7 @@ describe("the field's scene, found after the page has loaded", function () {
   })
 
   it('fails on a drawn field it cannot read, and has no scene before one is drawn', async function () {
-    const web = fakeMason(FIELD)
+    const web = fieldPage()
     drawField(web, 'never')
     const find = `(${findScene.toString()})(150)`
     expect(
@@ -300,7 +311,7 @@ describe("the field's scene, found after the page has loaded", function () {
   })
 
   it('leaves the roots a probe set before the page alone', async function () {
-    const web = fakeMason(FIELD)
+    const web = fieldPage()
     web.window.qaRoots = ['kept by the hook']
     await web.window.eval(`(${findScene.toString()})(1)`)
     expect(web.window.qaRoots).deep.equals(['kept by the hook'])
