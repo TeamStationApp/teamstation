@@ -21,6 +21,7 @@ import { KindPill } from './KindPill'
 import { Reveal } from './Reveal'
 import { SettingsGear } from './SettingsGear'
 import { SlideSlot } from './SlideSlot'
+import { usePaneWidth } from './useBreakpoint'
 import { useMotionPreference } from './useMotionPreference'
 
 /** `SettingsGear`'s press target, and the disc drawn at its top right. */
@@ -31,10 +32,12 @@ const PLACE_REM = 1.5
 /** The smallest tile a hero card has: its row is never lower. */
 const TILE_REM = 2.25
 /**
- * From this text size on, past the largest that is not an accessibility size,
- * the place, the kind pill and the gear are wider than a phone's card in one row.
+ * The narrowest pane with room for the place, the kind pill and the gear in
+ * one row, on a team's card with its tile: this much, and as much again for
+ * each step of text size as the two pills' words take ("22nd Place", "Team").
  */
-const LARGE_TEXT = 1.5
+const BESIDE_REM = 14.5
+const BESIDE_WORDS_REM = 6.3
 /** The room Follow's shadow needs around it: twice its blur, and its offset. */
 const SHADOW_ROOM = 20
 /**
@@ -56,8 +59,8 @@ export interface HeroControlsProps {
   /** Where it stands in its standings, as worded: "1st Place". */
   place?: string
   /**
-   * The place goes before the kind pill, rather than under it, but for text so
-   * large that the gear would leave the card.
+   * The place goes before the kind pill, rather than under it, where the pane
+   * is wide enough for the text size: elsewhere the gear would leave the card.
    */
   placeBeside?: boolean
   /** Follow, for a visitor (`useFollowing`). */
@@ -92,7 +95,10 @@ export function HeroControls({
 }: HeroControlsProps): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
-  const placeBeside = useWindowDimensions().fontScale < LARGE_TEXT && asksBeside
+  const pane = usePaneWidth()
+  const { fontScale } = useWindowDimensions()
+  const placeBeside =
+    asksBeside && pane >= theme.rem(BESIDE_REM + BESIDE_WORDS_REM * fontScale)
   const gap = theme.rem(theme.spaceSmRem)
   // What an open gear adds to the row: its disc and the gap before it.
   const room = theme.rem(DISC_REM) + gap
@@ -121,7 +127,10 @@ export function HeroControls({
   const stack =
     theme.rem(COMPACT_PILL_REM) +
     (place != null && !placeBeside ? above + theme.rem(PLACE_REM) : 0) +
-    (follow?.shown === true ? above + COMPACT_BUTTON_HEIGHT : 0)
+    // One whose answer never came takes none.
+    (follow?.shown === true && (follow.asking || follow.following != null)
+      ? above + COMPACT_BUTTON_HEIGHT
+      : 0)
   const target = theme.rem(TARGET_REM)
   const heldHeight = keepsHeight
     ? Math.max(target, gear.shown ? 0 : stack)

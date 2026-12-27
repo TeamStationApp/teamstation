@@ -11,6 +11,7 @@ import {
 } from '../../test/frameClock'
 import { mount, preferMotion, redraw, unmount } from '../../test/gameFormDom'
 import { heightOf, layOutInside } from '../../test/miniLayout'
+import { fakeWindowSize } from '../../test/windowSize'
 import type { Follow } from './FollowButton'
 import { HeroControls, type HeroControlsProps } from './HeroControls'
 
@@ -72,12 +73,15 @@ const boxOf = (label: string): HTMLElement =>
 
 describe('HeroControls', function () {
   let restoreMotion: () => void
+  let restoreWindow: () => void
   beforeEach(() => {
     restoreMotion = preferMotion(false)
+    restoreWindow = fakeWindowSize({ width: 390 })
   })
   afterEach(async () => {
     await unmount()
     restoreMotion()
+    restoreWindow()
   })
 
   it('draws the place, the kind and the gear in one row from the top, evenly spaced', async function () {
@@ -144,24 +148,30 @@ describe('HeroControls', function () {
     }
   })
 
-  it('puts the place under the kind pill at the accessibility text sizes, for the gear to stay on the card', async function () {
+  it('puts the place under the kind pill where the pane is too narrow for the text size, for the gear to stay on the card', async function () {
     const saved = Object.getOwnPropertyDescriptor(Dimensions, 'get')!
     const get = Dimensions.get.bind(Dimensions)
     try {
-      for (const [fontScale, beside] of [
-        [1.353, true],
-        [1.786, false]
+      for (const [width, fontScale, beside] of [
+        [320, 1, false],
+        [360, 1, true],
+        [360, 1.353, false],
+        [375, 1.353, true],
+        [393, 1.786, false],
+        [1024, 3.118, true]
       ] as const) {
         Object.defineProperty(Dimensions, 'get', {
           configurable: true,
           value: (key: Parameters<typeof Dimensions.get>[0]) => ({
             ...get(key),
+            width,
             fontScale
           })
         })
         await mount(controls({ place: '1st Place', placeBeside: true }))
-        expect(level().contains(leaf('1st Place')!)).equals(beside)
-        expect(words(stack())).deep.equals(
+        const at = `${width} at ${fontScale}`
+        expect(level().contains(leaf('1st Place')!), at).equals(beside)
+        expect(words(stack()), at).deep.equals(
           beside ? ['1st PlaceTeam'] : ['Team', '1st Place']
         )
         await unmount()
@@ -479,6 +489,29 @@ describe('HeroControls', function () {
         clock.restore()
         await unmount()
       }
+    })
+
+    it('goes to the height of a place alone where no answer for Follow came', async function () {
+      const failed = { ...follow, following: undefined }
+      const place = '1st Place'
+      await mount(controls({ place, follow: { ...failed, shown: false } }))
+      await laid!.tell()
+      await act(realFramesDone)
+      clock = installFrameClock(performance.now())
+      await redraw(
+        controls({ place, shown: false, follow: { ...failed, asking: true } })
+      )
+      const run = async (): Promise<number> => {
+        for (let frame = 0; frame < 40; frame++)
+          await act(async () => {
+            clock!.advance(16)
+          })
+        return heightOf(slot())
+      }
+      // The kind pill 20, the place and its gap 28, Follow and its gap 40.
+      expect(await run()).closeTo(88, 0.5)
+      await redraw(controls({ place, shown: false, follow: failed }))
+      expect(await run()).closeTo(48, 0.5)
     })
 
     it('opens the row and the slot in one frame with Reduce Motion on', async function () {

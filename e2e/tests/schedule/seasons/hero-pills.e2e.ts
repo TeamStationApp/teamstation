@@ -59,6 +59,9 @@ const WIDTHS = [
   { width: 1440, height: 900 }
 ] as const
 
+/** The width from which a manager's place is beside the kind pill. */
+const PLACE_BESIDE_FROM = 333
+
 /** A hero card as one of the world's people sees it. */
 interface Card extends HeroCard {
   role: string
@@ -907,7 +910,12 @@ export default defineHarness({
         const web = await ctx.browser(size)
         await web.m.openLink({ link: `${origin}/sign-in` })
         let signedIn: string | undefined
-        for (const card of cards) {
+        for (const given of cards) {
+          // A phone this narrow has no room for the place beside the gear.
+          const card: Card =
+            given.place === 'beside' && size.width < PLACE_BESIDE_FROM
+              ? { ...given, place: 'under' }
+              : given
           const at = `${card.file}-${size.width}`
           if (signedIn !== card.role) {
             if (signedIn == null) await ctx.signIn(card.role, web.m)

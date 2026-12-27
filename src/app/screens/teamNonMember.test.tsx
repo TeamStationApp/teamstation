@@ -29,6 +29,7 @@ import { preferMotion } from '../../test/gameFormDom'
 import { heightOf, heroTopWidths, layOutInside } from '../../test/miniLayout'
 import { pageOfGames } from '../../test/pageOf'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
+import { fakeWindowSize } from '../../test/windowSize'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -457,6 +458,14 @@ describe('a team’s Orgs tab', function () {
 })
 
 describe('the team card’s right-hand column', function () {
+  let restoreWindow: () => void
+  beforeEach(() => {
+    restoreWindow = fakeWindowSize({ width: 390 })
+  })
+  afterEach(() => {
+    restoreWindow()
+  })
+
   /** Whether a view can be pressed: one that is leaving cannot. */
   const inReach = (node: Element): boolean =>
     node.closest('[inert], [aria-hidden="true"]') == null
@@ -628,6 +637,7 @@ describe('the team card as things arrive', function () {
   }
 
   let restoreMotion: () => void
+  let restoreWindow: () => void
   let laid: ReturnType<typeof layOutInside> | undefined
   let clock: FrameClock | undefined
   let client: TeamStationClient
@@ -636,6 +646,7 @@ describe('the team card as things arrive', function () {
   let width = 0
   beforeEach(async () => {
     restoreMotion = preferMotion(false)
+    restoreWindow = fakeWindowSize({ width: 390 })
     revision = 0
     const made = nonMemberClient()
     client = made.client
@@ -652,6 +663,7 @@ describe('the team card as things arrive', function () {
     laid?.restore()
     clock = laid = undefined
     restoreMotion()
+    restoreWindow()
   })
 
   const end = (): HTMLElement =>
