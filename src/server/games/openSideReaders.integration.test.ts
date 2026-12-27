@@ -1,23 +1,34 @@
 import { expect } from 'chai'
 import { sql } from 'kysely'
-import { after, before, describe, it } from 'mocha'
+import { after, afterEach, before, beforeEach, describe, it } from 'mocha'
 import { Client } from 'pg'
 
 import { makeId } from '../../common/ids'
 import { OPEN_SIDE_NAME } from '../../common/openSides'
+import type { ClearReview } from '../../common/scheduleClearing'
+import { SCORING_FEATURES } from '../../common/scoring/actions'
 import { userIdOfGumbo } from '../../common/userId'
 import { testDatabaseUrlOf } from '../../migrate/testDatabase'
 import { actor, type GroupFixture } from '../../test/groupFixtures'
 import { umpireFixture } from '../../test/umpireFixture'
-import { adminScopes, canSeeGame, visibleScopes } from '../access'
+import {
+  adminScopes,
+  canScore,
+  canSeeGame,
+  roleScopes,
+  visibleScopes
+} from '../access'
 import { mergeTeams } from '../admin/mergeTeams'
 import { clearSchedule } from '../autoScheduler/clear'
 import { sendSchedules } from '../autoScheduler/send'
+import { atomic } from '../db/atomic'
 import { findCandidates } from '../dev/mergeTeam'
 import { mayRunGame, runGamesQuery } from '../director/runGames'
 import { publicGames } from '../groups/publicSummary'
 import { followRoutes } from '../routes/follows'
 import { graphqlRoutes } from '../routes/graphql'
+import { scheduleRoutes } from '../routes/schedule'
+import { scheduleGames } from '../schedule/scheduleGames'
 import { gameStatistics, playbackLine } from '../scoring/gameStatistics'
 import { gameTeamDivisions } from '../seasons/crossDivision'
 import {
@@ -27,6 +38,7 @@ import {
 import { teamRecords } from '../stats/records'
 import { schedule as umpireSchedule } from '../umpires/schedule'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
+import { fillOpenSides, settlePlaceholders } from './openSides'
 
 /**
  * A game's side may be open (a null team): every reader of a game's teams
@@ -45,6 +57,7 @@ describe('readers of a game with an open side', function () {
   before(async function () {
     f = await umpireFixture({}, (app, { db, media }) => {
       app.use('/api/v1', followRoutes(db, media))
+      app.use('/api/v1', scheduleRoutes(db))
       app.use('/api/v1', graphqlRoutes({ db, origin: () => origin }))
     })
     origin = f.h.origin
@@ -119,6 +132,627 @@ describe('readers of a game with an open side', function () {
     expect(rowOf(page.items, openAway)).deep.include({
       awayTeamId: '',
       awayTeamName: OPEN_SIDE_NAME
+    })
+  })
+
+  it("answers where the game counts by its named team's division alone", async () => {
+    await f.h.db
+      .insertInto('division_teams')
+      .values({ division_id: f.divisionA, team_id: f.teamA })
+      .onConflict(oc =>
+        oc.columns(['division_id', 'team_id']).doUpdateSet({ active: true })
+      )
+      .execute()
+    expect(await get(`/games/${openAway}/division`)).deep.include({
+      divisionId: f.divisionA
+    })
+    const named = await get(`/games/${openAway}/division`)
+    expect(
+      named.options.map((option: any) => [option.divisionId, option.teamId])
+    ).deep.equals([[f.divisionA, f.teamA]])
+    // An open side has no team, so no division of its own to move to.
+    const both = await get(`/games/${bothOpen}/division`)
+    expect(both).deep.include({
+      divisionId: f.divisionA,
+      options: [],
+      canMove: false
+    })
+  })
+
+  describe('as a filled game moves to its team’s division', () => {
+    /** A cup of the season Demo Regular is in, and no team’s own division. */
+    let cup: string
+    const seasonId = makeId('season')
+    let games: string[] = []
+    before(async () => {
+      const made = await f.h.request(
+        'POST',
+        '/divisions',
+        {
+          name: 'Demo Cup',
+          idempotencyKey: 'open-sides-cup',
+          startsOn: '2027-03-01',
+          endsOn: '2027-05-31',
+          timezone: 'UTC',
+          parent: { kind: 'league', id: f.leagueA }
+        },
+        101
+      )
+      const text = await made.text()
+      expect(made.status, text).equals(201)
+      cup = (JSON.parse(text) as { id: string }).id
+      await f.h.db
+        .insertInto('seasons')
+        .values({
+          id: seasonId,
+          league_id: f.leagueA,
+          name: 'Demo Spring',
+          starts_on: '2027-03-01',
+          ends_on: '2027-05-31',
+          timezone: 'UTC'
+        })
+        .execute()
+      await f.h.db
+        .insertInto('division_teams')
+        .values({ division_id: f.divisionA, team_id: f.teamA })
+        .onConflict(oc =>
+          oc.columns(['division_id', 'team_id']).doUpdateSet({ active: true })
+        )
+        .execute()
+      await f.h.db
+        .updateTable('divisions')
+        .set({ season_id: seasonId })
+        .where('id', 'in', [f.divisionA, cup])
+        .execute()
+    })
+    afterEach(async () => {
+      if (games.length > 0)
+        await f.h.db.deleteFrom('games').where('id', 'in', games).execute()
+      games = []
+    })
+    after(async () => {
+      await f.h.db
+        .updateTable('divisions')
+        .set({ season_id: null })
+        .where('season_id', '=', seasonId)
+        .execute()
+    })
+
+    /** A game of Demo Hawks on an April day. */
+    const game = async (
+      day: number,
+      away: string | null,
+      divisionId = cup
+    ): Promise<string> => {
+      const id = makeId('game')
+      await f.h.db
+        .insertInto('games')
+        .values({
+          id,
+          home_team_id: f.teamA,
+          away_team_id: away,
+          division_id: divisionId,
+          start_at: new Date(`2027-04-${day}T18:00:00Z`),
+          timezone: 'UTC'
+        })
+        .execute()
+      games.push(id)
+      return id
+    }
+    /** The placeholder the game's first scoring write gives it. */
+    const fill = async (gameId: string): Promise<string> =>
+      (await fillOpenSides(
+        f.h.db,
+        gameId,
+        actor(101),
+        undefined,
+        SCORING_FEATURES
+      ))!.after.away
+    const move = async (gameId: string): Promise<void> => {
+      const moved = await f.h.request(
+        'PUT',
+        `/games/${gameId}/division`,
+        { divisionId: f.divisionA },
+        101
+      )
+      expect(moved.status, await moved.text()).equals(200)
+    }
+    const keptBy = async (team: string, divisionId: string): Promise<void> => {
+      expect(
+        await f.h.db
+          .selectFrom('teams')
+          .leftJoin(
+            'division_team_parents as parent',
+            'parent.team_id',
+            'teams.id'
+          )
+          .select(['custodian_type', 'custodian_id', 'parent.division_id'])
+          .where('teams.id', '=', team)
+          .execute()
+      ).deep.equals([
+        {
+          custodian_type: 'division',
+          custodian_id: divisionId,
+          division_id: divisionId
+        }
+      ])
+    }
+
+    it('takes its placeholder along', async () => {
+      const gameId = await game(13, null)
+      const placeholder = await fill(gameId)
+      await keptBy(placeholder, cup)
+      await move(gameId)
+      await keptBy(placeholder, f.divisionA)
+    })
+
+    it('leaves a renamed placeholder with the game it was made for, as a game before or after it moves', async () => {
+      const first = await game(13, null)
+      const earlier = await game(12, null)
+      const placeholder = await fill(first)
+      await f.h.db
+        .updateTable('teams')
+        .set({ name: 'Demo Comets' })
+        .where('id', '=', placeholder)
+        .execute()
+      await f.h.db
+        .updateTable('games')
+        .set({ away_team_id: placeholder })
+        .where('id', '=', earlier)
+        .execute()
+      const later = await game(14, placeholder)
+      // In a third division, it holds nothing in the cup.
+      await game(15, placeholder, f.playoffs)
+      await move(earlier)
+      await keptBy(placeholder, cup)
+      await move(later)
+      await keptBy(placeholder, cup)
+      // It plays its own game alone in the cup now, and goes with it.
+      await move(first)
+      await keptBy(placeholder, f.divisionA)
+    })
+
+    for (const order of ['its own game first', 'its own game last'])
+      it(`moves a placeholder with the last of its games to leave, ${order}`, async () => {
+        const own = await game(13, null)
+        const placeholder = await fill(own)
+        const other = await game(14, placeholder)
+        const [first, last] =
+          order === 'its own game first' ? [own, other] : [other, own]
+        await move(first)
+        await keptBy(placeholder, cup)
+        await move(last)
+        await keptBy(placeholder, f.divisionA)
+      })
+
+    it('gives a placeholder the division of its own game, not of the game that left last', async () => {
+      const own = await game(13, null)
+      const placeholder = await fill(own)
+      const other = await game(14, placeholder)
+      await f.h.db
+        .updateTable('games')
+        .set({ division_id: f.playoffs })
+        .where('id', '=', own)
+        .execute()
+      await move(other)
+      await keptBy(placeholder, f.playoffs)
+    })
+
+    it('takes a placeholder along from a division where only a cancelled game of it is left', async () => {
+      const own = await game(13, null)
+      const placeholder = await fill(own)
+      const cancelled = await game(14, placeholder)
+      await f.h.db
+        .updateTable('games')
+        .set({ status: 'cancelled' })
+        .where('id', '=', cancelled)
+        .execute()
+      await move(own)
+      await keptBy(placeholder, f.divisionA)
+    })
+
+    it('leaves a placeholder where it is once its own game is deleted', async () => {
+      const first = await game(13, null)
+      const placeholder = await fill(first)
+      const later = await game(14, placeholder)
+      await f.h.db.deleteFrom('games').where('id', '=', first).execute()
+      await move(later)
+      await keptBy(placeholder, cup)
+    })
+
+    it('leaves the placeholder another was merged into with its own game', async () => {
+      const first = await game(13, null)
+      const second = await game(14, null)
+      const merged = await fill(first)
+      const kept = await fill(second)
+      await mergeTeams(f.h.db, {
+        fromTeamId: merged,
+        intoTeamId: kept,
+        apply: true
+      })
+      await move(first)
+      await keptBy(kept, cup)
+      await move(second)
+      await keptBy(kept, f.divisionA)
+    })
+
+    describe('after another game of it held it back', () => {
+      // 102 administers the cup alone and 106 keeps its scores; 104
+      // administers Demo Regular, whose Demo Hawks 103 administers.
+      const grants = [
+        [102, 'cup', 'admin'],
+        [106, 'cup', 'scorekeeper'],
+        [104, 'regular', 'admin'],
+        [103, 'hawks', 'admin']
+      ] as const
+      const granted: string[] = []
+      /** The placeholder’s own game, of Demo Regular since it moved. */
+      let own: string
+      /** Another game of it, still in the cup. */
+      let other: string
+      let placeholder: string
+      let key = 0
+
+      before(async () => {
+        const scopes = {
+          cup: ['division', cup],
+          regular: ['division', f.divisionA],
+          hawks: ['team', f.teamA]
+        } as const
+        for (const [user, scope, role] of grants) {
+          const id = makeId('scopeRole')
+          await f.h.db
+            .insertInto('scope_roles')
+            .values({
+              id,
+              user_id: userIdOfGumbo(user),
+              scope_type: scopes[scope][0],
+              scope_id: scopes[scope][1],
+              role
+            })
+            .execute()
+          granted.push(id)
+        }
+      })
+      after(async () => {
+        await f.h.db
+          .deleteFrom('scope_roles')
+          .where('id', 'in', granted)
+          .execute()
+      })
+      beforeEach(async () => {
+        own = await game(13, null)
+        placeholder = await fill(own)
+        other = await game(14, placeholder)
+        // A person renames it as the opponent they chose for the other game.
+        await f.h.db
+          .updateTable('teams')
+          .set({ name: 'Demo Comets' })
+          .where('id', '=', placeholder)
+          .execute()
+      })
+
+      afterEach(async () => {
+        // The requests hold their games, one that replaced another included.
+        const cupGames = await f.h.db
+          .selectFrom('games')
+          .select('id')
+          .where('division_id', '=', cup)
+          .execute()
+        games = [...new Set([...games, ...cupGames.map(row => row.id)])]
+        await f.h.db
+          .deleteFrom('group_requests')
+          .where('game_id', 'in', games)
+          .execute()
+      })
+
+      const post = async (
+        path: string,
+        body: object,
+        user: number
+      ): Promise<{ status: number; body: any }> => {
+        const response = await f.h.request('POST', path, body, user)
+        const text = await response.text()
+        return {
+          status: response.status,
+          body: text === '' ? undefined : JSON.parse(text)
+        }
+      }
+      /** A change of a game’s settings, sent for Demo Hawks. */
+      const change = async (
+        gameId: string,
+        fields: object,
+        user = 103,
+        sender = f.teamA
+      ): Promise<{ id: string; status: string }> => {
+        const state = await get(`/games/${gameId}/scheduling`, user)
+        const sent = await post(
+          '/game-requests',
+          {
+            sender: { kind: 'team', id: sender },
+            game: { ...state.game, ...fields },
+            gameId,
+            expected: state.version,
+            idempotencyKey: `placeholder-change-${++key}`
+          },
+          user
+        )
+        expect(sent.status, JSON.stringify(sent.body)).equals(201)
+        return sent.body
+      }
+      const accept = async (id: string, user: number): Promise<any> =>
+        await post(`/game-requests/${id}/accept`, {}, user)
+      const accepted = async (id: string, user: number): Promise<void> => {
+        const answer = await accept(id, user)
+        expect(answer.status, JSON.stringify(answer.body)).equals(200)
+        expect(answer.body.status).equals('accepted')
+      }
+      const statusOf = async (id: string): Promise<string | undefined> =>
+        (
+          await f.h.db
+            .selectFrom('games')
+            .select('status')
+            .where('id', '=', id)
+            .executeTakeFirst()
+        )?.status
+      /**
+       * The division keeps the placeholder: its scorekeepers score that side,
+       * and its administrators, not the other division’s, approve a change of
+       * its own game that Demo Hawks ask for.
+       */
+      const answersTo = async (divisionId: string): Promise<void> => {
+        await keptBy(placeholder, divisionId)
+        const inCup = divisionId === cup
+        const scores = async (user: number): Promise<boolean> =>
+          canScore(
+            await roleScopes(f.h.db, userIdOfGumbo(user), false),
+            placeholder
+          )
+        expect(await scores(106), 'the cup’s scorekeeper').equals(inCup)
+        expect(await scores(104), 'Demo Regular’s administrator').equals(!inCup)
+        const asked = await change(own, {
+          startAt: `2027-04-13T19:${String(key % 60).padStart(2, '0')}:00.000Z`
+        })
+        expect(asked.status).equals('pending')
+        const [keeper, stranger] = inCup ? [102, 104] : [104, 102]
+        const refused = await accept(asked.id, stranger)
+        expect(refused.body.status, 'the other division').not.equals('accepted')
+        await accepted(asked.id, keeper)
+      }
+      const cancelOther = async (): Promise<void> => {
+        await accepted((await change(other, { status: 'cancelled' })).id, 102)
+        expect(await statusOf(other)).equals('cancelled')
+      }
+      /** Another opponent, whom Demo Hawks keep. */
+      const opponent = async (): Promise<string> => {
+        const id = makeId('team')
+        await f.h.db
+          .insertInto('teams')
+          .values({
+            id,
+            name: 'Demo Opponent',
+            kind: 'external',
+            created_from: 'manual',
+            custodian_type: 'team',
+            custodian_id: f.teamA
+          })
+          .execute()
+        return id
+      }
+      /** A row of a schedule Demo Hawks import, for the other game. */
+      const importOther = async (fields: object): Promise<void> => {
+        const id = `ext-${other}`
+        await f.h.db
+          .insertInto('external_ids')
+          .values({
+            id: makeId('externalId'),
+            entity_type: 'game',
+            entity_id: other,
+            system: 'demoSchedule',
+            kind: 'game',
+            external_id: id
+          })
+          .execute()
+        // 102, given Demo Hawks here, administers all the row asks for as it
+        // finds the game, and nothing of Demo Regular.
+        const role = makeId('scopeRole')
+        await f.h.db
+          .insertInto('scope_roles')
+          .values({
+            id: role,
+            user_id: userIdOfGumbo(102),
+            scope_type: 'team',
+            scope_id: f.teamA,
+            role: 'admin'
+          })
+          .execute()
+        const done = await scheduleGames(f.h.db, {
+          teamId: f.teamA,
+          actor: actor(102),
+          rows: [
+            {
+              externalId: { system: 'demoSchedule', kind: 'game', id },
+              startAt: '2027-04-14T18:00:00Z',
+              ...fields
+            }
+          ]
+        })
+        await f.h.db.deleteFrom('scope_roles').where('id', '=', role).execute()
+        expect(done.counts, JSON.stringify(done.results)).deep.include({
+          updated: 1,
+          error: 0
+        })
+      }
+
+      /** Every way the other game lets the placeholder go. */
+      const releases: Record<string, () => Promise<void>> = {
+        'is cancelled in Game Settings': cancelOther,
+        'is withdrawn from': async () => {
+          const done = await post(
+            `/games/${other}/withdrawals`,
+            { teamId: f.teamA },
+            103
+          )
+          expect(done.status, JSON.stringify(done.body)).equals(200)
+        },
+        'is given another team': async () => {
+          // 101 administers both teams, so it is changed in place.
+          const done = await change(
+            other,
+            { awayTeamId: await opponent() },
+            101
+          )
+          expect(done.status).equals('accepted')
+          expect(await statusOf(other)).equals('scheduled')
+        },
+        'is replaced by a game with another team': async () => {
+          await change(other, { awayTeamId: await opponent() })
+          expect(await statusOf(other)).equals('cancelled')
+        },
+        'is cleared by the Auto-Scheduler': async () => {
+          const choice = {
+            divisionIds: [cup],
+            from: '2027-04-14',
+            until: '2027-04-14',
+            games: true,
+            practices: false
+          }
+          const clear = async (token?: string): Promise<ClearReview> =>
+            await clearSchedule(
+              f.h.db,
+              actor(101),
+              f.leagueA,
+              choice,
+              token,
+              f.clock
+            )
+          const review = await clear()
+          expect(review.games).deep.equals({ cleared: 1, kept: 0 })
+          await clear(review.reviewToken)
+          expect(await statusOf(other)).equals('cancelled')
+        },
+        'is cancelled by an imported schedule': async () => {
+          await importOther({ status: 'cancelled' })
+          expect(await statusOf(other)).equals('cancelled')
+        },
+        'is given another team by an imported schedule': async () => {
+          await importOther({ opponent: { name: 'Demo Meteors' } })
+          expect(await statusOf(other)).equals('scheduled')
+        },
+        'is folded into its cancelled twin by a merge': async () => {
+          const double = await opponent()
+          // Scored, so it is the one of the two that stays.
+          const twin = makeId('game')
+          await f.h.db
+            .insertInto('games')
+            .values({
+              id: twin,
+              home_team_id: double,
+              away_team_id: placeholder,
+              division_id: cup,
+              start_at: new Date('2027-04-14T18:00:00Z'),
+              timezone: 'UTC',
+              home_score: 1,
+              away_score: 0,
+              status: 'cancelled'
+            })
+            .execute()
+          games.push(twin)
+          await mergeTeams(f.h.db, {
+            fromTeamId: double,
+            intoTeamId: f.teamA,
+            apply: true
+          })
+          expect(await statusOf(other)).equals(undefined)
+          expect(await statusOf(twin)).equals('cancelled')
+        }
+      }
+      for (const [how, release] of Object.entries(releases))
+        it(`follows its own game once the other ${how}`, async () => {
+          await move(own)
+          await answersTo(cup)
+          await release()
+          await answersTo(f.divisionA)
+          // The rule reads what is stored, so again changes nothing.
+          await atomic(f.h.db, async trx => {
+            await settlePlaceholders(trx, [placeholder], own)
+          })
+          await keptBy(placeholder, f.divisionA)
+        })
+
+      it('ends the same whether the other game is cancelled before its own moves or after', async () => {
+        await cancelOther()
+        // Its own game still counts in the cup.
+        await answersTo(cup)
+        await move(own)
+        await answersTo(f.divisionA)
+      })
+
+      it('stays for the game that replaces the other at once', async () => {
+        await move(own)
+        const host = await opponent()
+        await f.h.db
+          .updateTable('teams')
+          .set({ custodian_type: 'division', custodian_id: cup })
+          .where('id', '=', host)
+          .execute()
+        // 102 keeps both its teams, and not Demo Hawks, whom it leaves out.
+        const sent = await change(other, { homeTeamId: host }, 102, placeholder)
+        expect(sent.status).equals('accepted')
+        expect(await statusOf(other)).equals('cancelled')
+        await answersTo(cup)
+      })
+
+      it('stays while a third game of the division has it', async () => {
+        const third = await game(15, placeholder)
+        await move(own)
+        await cancelOther()
+        await answersTo(cup)
+        await move(third)
+        await answersTo(f.divisionA)
+      })
+
+      it('is held back again by a game restored before its own moves', async () => {
+        await cancelOther()
+        await accepted((await change(other, { status: 'scheduled' })).id, 102)
+        expect(await statusOf(other)).equals('scheduled')
+        await move(own)
+        await answersTo(cup)
+      })
+
+      it('stays with its own game when a game is restored after it left, and approves the restoring from there', async () => {
+        await move(own)
+        await cancelOther()
+        await answersTo(f.divisionA)
+        const restored = await change(other, { status: 'scheduled' })
+        expect(restored.status).equals('pending')
+        expect((await accept(restored.id, 102)).status).equals(403)
+        await accepted(restored.id, 104)
+        expect(await statusOf(other)).equals('scheduled')
+        await answersTo(f.divisionA)
+        // Its own game goes back to the cup, by hand as no route moves it to
+        // a division of neither team, and the placeholder with it.
+        await f.h.db
+          .updateTable('games')
+          .set({ division_id: cup })
+          .where('id', '=', own)
+          .execute()
+        await atomic(f.h.db, async trx => {
+          await settlePlaceholders(trx, [placeholder])
+        })
+        await answersTo(cup)
+      })
+
+      it('follows its own game even once that game has another team', async () => {
+        await cancelOther()
+        await f.h.db
+          .updateTable('games')
+          .set({ away_team_id: await opponent() })
+          .where('id', '=', own)
+          .execute()
+        await move(own)
+        await keptBy(placeholder, f.divisionA)
+      })
     })
   })
 
@@ -704,11 +1338,19 @@ describe('readers of a game with an open side', function () {
     )
     const told = await f.h.db
       .selectFrom('notification_events')
-      .select(['metadata'])
+      .select(['metadata', 'recorded_recipients'])
       .where('source_type', '=', 'fieldWarning')
       .execute()
-    const titles = told.map(row => (row.metadata as { title: string }).title)
-    expect(titles).includes(`Field warning: ${OPEN_SIDE_NAME} at Demo Hawks`)
+    const heard = (title: string): string[] =>
+      told.find(row => (row.metadata as { title: string }).title === title)
+        ?.recorded_recipients ?? []
+    expect(heard(`Field warning: ${OPEN_SIDE_NAME} at Demo Hawks`)).includes(
+      userIdOfGumbo(101)
+    )
+    // With no team to tell, its division's administrators hear it.
+    expect(
+      heard(`Field warning: ${OPEN_SIDE_NAME} at ${OPEN_SIDE_NAME}`)
+    ).includes(userIdOfGumbo(101))
     await f.h.db.deleteFrom('games').where('id', 'in', games).execute()
   })
 

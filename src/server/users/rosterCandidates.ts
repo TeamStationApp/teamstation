@@ -281,6 +281,43 @@ export function heldSql(target: CandidateTarget): RawBuilder<unknown> {
 }
 
 /**
+ * The divisions of a target (its game's, or those its team is in or under) and
+ * every team in or under one of them, as the CTEs `target_divisions` and
+ * `division_held_teams`. Each half reads by its own index, so the read is as
+ * large as those divisions, not as the site.
+ */
+export function targetDivisionsSql(
+  target: CandidateTarget
+): RawBuilder<unknown> {
+  return sql`target_divisions as (${
+    target.gameDivisionId != null
+      ? sql`select ${target.gameDivisionId}::text as division_id`
+      : sql`select division_id from division_teams
+          where active and team_id = ${target.teamId}
+        union
+        select division_id from division_team_parents
+          where team_id = ${target.teamId}`
+  }),
+    division_held_teams as (
+      select team_id from division_teams
+        where active and division_id in (select division_id from target_divisions)
+      union
+      select team_id from division_team_parents
+        where division_id in (select division_id from target_divisions)
+    )`
+}
+
+/**
+ * The divisions a team is in or under, `t` being the team's row, for a lateral
+ * join: read by the team's index in each table.
+ */
+const TEAM_DIVISIONS = sql`lateral (
+        select division_id from division_teams where active and team_id = t.id
+        union all
+        select division_id from division_team_parents where team_id = t.id
+      ) ts`
+
+/**
  * Whether a person is somebody this team has a reason to know, as the search's
  * tiers read it: on a team of the caller's, in the team's division or league, or
  * somebody the caller guards. Anybody else is a stranger, and an add of a
@@ -300,21 +337,12 @@ export async function hasTie(
   const own = await onePerson(db, actor.userId)
   if (userIds.some(id => own.userIds.includes(id))) return true
   const target = await candidateTarget(db, actor, teamId, gameId)
-  const divisions =
-    target.gameDivisionId != null
-      ? sql`select ${target.gameDivisionId}::text as division_id`
-      : sql`select division_id from team_divisions where team_id = ${target.teamId}`
   const ids = sql.join(userIds)
   // A team holding them only by an open add is no tie to them yet.
   const held = sql.join(['', ...(await openAddTeams(db, userIds))])
   const { rows } = await sql`
     with recursive
-    team_divisions as (
-      select division_id, team_id from division_teams where active
-      union
-      select division_id, team_id from division_team_parents
-    ),
-    target_divisions as (${divisions}),
+    ${targetDivisionsSql(target)},
     caller_teams as (
       select team_id from memberships where user_id = ${actor.userId}
       union
@@ -326,10 +354,7 @@ export async function hasTie(
       where m.is_player and m.user_id in (${ids})
         and m.team_id not in (${held})
         and (m.team_id in (select team_id from caller_teams)
-          or m.team_id in (
-            select team_id from team_divisions
-              where division_id in (select division_id from target_divisions)
-          )
+          or m.team_id in (select team_id from division_held_teams)
           or t.league_id = ${target.leagueId})
     union all
     select 1 from user_links
@@ -547,12 +572,7 @@ async function currentDivisionTeams(
   userIds: string[]
 ): Promise<Set<string>> {
   const rows = await sql<{ team_id: string }>`
-    with team_divisions as (
-      select division_id, team_id from division_teams where active
-      union
-      select division_id, team_id from division_team_parents
-    ),
-    family as (
+    with family as (
       select unnest(array[${sql.join(userIds)}]::text[]) as user_id
       union
       select related_user_id from user_links
@@ -562,7 +582,7 @@ async function currentDivisionTeams(
     select distinct t.id as team_id
       from memberships m
       join teams t on t.id = m.team_id and t.merged_into is null
-      join team_divisions ts on ts.team_id = t.id
+      cross join ${TEAM_DIVISIONS}
       join divisions s on s.id = ts.division_id
       where m.user_id in (select user_id from family)
         and s.ends_on >= current_date
@@ -576,15 +596,10 @@ async function currentTeams(
   userIds: string[]
 ): Promise<Map<string, Array<{ teamId: string; name: string }>>> {
   const rows = await sql<{ user_id: string; team_id: string; name: string }>`
-    with team_divisions as (
-      select division_id, team_id from division_teams where active
-      union
-      select division_id, team_id from division_team_parents
-    )
     select distinct m.user_id, t.id as team_id, t.name
       from memberships m
       join teams t on t.id = m.team_id and t.merged_into is null
-      join team_divisions ts on ts.team_id = t.id
+      cross join ${TEAM_DIVISIONS}
       join divisions s on s.id = ts.division_id
       where m.is_player
         and m.user_id in (${sql.join(userIds)})

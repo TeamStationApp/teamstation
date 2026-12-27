@@ -2,6 +2,7 @@ import type { Kysely } from 'kysely'
 
 import { namedTeamIds } from '../../common/openSides'
 import type { Database } from '../db/database'
+import { settlePlaceholders } from '../games/openSides'
 import type { Clock } from '../groups/requests'
 import { notifyGameChanges } from '../socket/gameChanges'
 import { noteScopeChange } from '../socket/syncRevision'
@@ -73,6 +74,10 @@ export async function cancelAsRescheduled(
     .execute()
   if (cancelled.length === 0) return []
   const ids = cancelled.map(game => game.id)
+  await settlePlaceholders(
+    trx,
+    cancelled.flatMap(game => [game.home_team_id, game.away_team_id])
+  )
   // A clearing supersedes only the request IDs bound to its confirmation.
   if (reason !== 'cleared')
     await trx

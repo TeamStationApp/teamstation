@@ -3,13 +3,16 @@ import type { Kysely } from 'kysely'
 import { describe, it } from 'mocha'
 
 import { type Role, ROLES } from '../../common/roles'
+import { withQueryReplies } from '../../test/queryReplies'
 import { canCoach, type RoleScopes } from '../access'
+import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import {
   mayScoreOpenSide,
   NAMED_GAMES_KEPT,
   namedSideMay,
-  seenOpen
+  seenOpen,
+  settlePlaceholders
 } from './openSides'
 
 /** Roles holding nothing, but `held` on the teams and divisions named. */
@@ -157,5 +160,53 @@ describe('whether a game read without a lock has an open side', () => {
     expect(reads).length(NAMED_GAMES_KEPT + 1)
     await seenOpen(db, `${prefix}0`)
     expect(reads).length(NAMED_GAMES_KEPT + 2)
+  })
+})
+
+describe('settling the placeholders of games let go', () => {
+  /** The statements, and what is told, as `moved` own games answer it. */
+  const settle = async (
+    teamIds: Array<string | null>,
+    moved: string[] = []
+  ): Promise<{ rules: unknown[][]; told: string[] }> => {
+    const rules: unknown[][] = []
+    const told: string[] = []
+    await withQueryReplies(
+      query => {
+        if (query.sql.includes('with freed as')) {
+          rules.push([...query.parameters])
+          return moved.map(id => ({ game_id: id }))
+        }
+        if (query.parameters[0] === 'game_changes')
+          told.push(...(query.parameters[1] as string[]))
+        return []
+      },
+      async db => {
+        await atomic(db, async trx => {
+          await settlePlaceholders(trx, teamIds)
+        })
+      }
+    )
+    return { rules, told }
+  }
+
+  it('asks nothing for a game with both sides open', async () => {
+    expect(await settle([null, null])).deep.equals({ rules: [], told: [] })
+  })
+
+  it('settles any number of teams in one statement, each named once', async () => {
+    const teams = Array.from({ length: 40 }, (_, at) => `tem_${at}`)
+    const { rules, told } = await settle([...teams, null, ...teams])
+    expect(rules).length(1)
+    expect(rules[0]).deep.include(teams)
+    expect(told).deep.equals([])
+  })
+
+  it('tells the screens of the game each moved placeholder was made for', async () => {
+    const { told } = await settle(['tem_a', 'tem_b'], ['gam_1', 'gam_2'])
+    expect(told.map(each => JSON.parse(each))).deep.equals([
+      { game: 'gam_1', kind: 'game' },
+      { game: 'gam_2', kind: 'game' }
+    ])
   })
 })

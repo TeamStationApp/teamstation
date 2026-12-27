@@ -56,8 +56,8 @@ import { nameOnce, readOnce, withRolesRead } from '../db/readOnce'
 import { runsOf } from '../db/runs'
 import { atBatOf } from '../events/atBatInProgress'
 import { playsDigest, readPlays } from '../events/postPlays'
-import { hasNamedSides } from '../games/namedSides'
-import { mayScoreOpenSide } from '../games/openSides'
+import { hasNamedSides, sideWasFilled } from '../games/namedSides'
+import { mayScoreOpenSide, settlePlaceholders } from '../games/openSides'
 import { gameSwapEffect } from '../games/swapEffect'
 import { maySwapSides, SWAP_REFUSED, swapGameSides } from '../games/swapSides'
 import {
@@ -422,7 +422,8 @@ async function scorerSwap(
 /**
  * Home and away may swap until the first pitch. Another team may replace
  * one, or be given an open side, only while nothing has been scored: no
- * play, no at-bat open, not under way. A named side never becomes open.
+ * play, no at-bat open, not under way, and no side filled by a first scoring
+ * write of any kind. A named side never becomes open.
  */
 async function requireEditableTeams(
   db: Kysely<Database>,
@@ -453,7 +454,8 @@ async function requireEditableTeams(
     old.currentPlay != null ||
     old.pregame != null ||
     old.status === 'inProgress' ||
-    old.status === 'final'
+    old.status === 'final' ||
+    (await sideWasFilled(db, old.id))
   )
     throw conflict(
       'Keep played games on their original teams; use an administrative identity correction when necessary'
@@ -1032,6 +1034,11 @@ export async function finishGameRequest(
       })
       .where('id', '=', gameId)
       .execute()
+    if (removed.length > 0 || terms.game.status === 'cancelled')
+      await settlePlaceholders(trx, [
+        current.home_team_id,
+        current.away_team_id
+      ])
   }
   await recheckUmpireAssignments(trx, gameId)
   await trx
@@ -1570,6 +1577,9 @@ export async function proposeGame(
       .execute()
     if ((await finishGameRequest(trx, id, clock)) && terms.gameId != null)
       acceptedGame = terms.gameId
+    // Once the game in its place, if approved at once, is there to hold them.
+    if (replacement && old != null)
+      await settlePlaceholders(trx, [old.home_team_id, old.away_team_id])
     // A proposal left pending holds its field too. The game it places or
     // moves is named, so a game it lands on was there first.
     await refreshFieldWarnings(
@@ -1966,6 +1976,7 @@ export async function withdrawFromGame(
       .where('id', '=', gameId)
       .returningAll()
       .executeTakeFirstOrThrow()
+    await settlePlaceholders(trx, [game.home_team_id, game.away_team_id])
     await trx
       .updateTable('group_requests')
       .set({

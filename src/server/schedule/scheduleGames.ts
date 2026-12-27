@@ -24,6 +24,7 @@ import {
   recordExternalId
 } from '../db/externalIds'
 import { gameHasPlays } from '../games/fenceDistance'
+import { settlePlaceholders } from '../games/openSides'
 import { scoredInTeamStation } from '../games/opponentFixed'
 import { retargetGameTeams } from '../games/retargetTeams'
 import { maySwapSides, swapGameSides } from '../games/swapSides'
@@ -291,6 +292,13 @@ export async function scheduleGames(
                   revised
                 ]
           )
+          // Cancelled, or given another opponent. After the consent, which
+          // asks whoever kept the opponent as the row found it.
+          if (fresh.previous != null)
+            await settlePlaceholders(trx, [
+              fresh.previous.homeTeamId,
+              fresh.previous.awayTeamId
+            ])
           await recheckUmpireAssignments(trx, applied.gameId)
           await trx
             .insertInto('audit_log')
