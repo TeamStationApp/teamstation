@@ -50,8 +50,8 @@ const AUTO = -1
 
 /**
  * On the phones, the room a box that stands at its children's height leaves
- * around them, for a card's elevation or a pill's shadow, which it would
- * otherwise cut.
+ * around them unless told otherwise (`room`), for a card's elevation or a
+ * pill's shadow, which it would otherwise cut.
  */
 const ROOM = 8
 
@@ -82,6 +82,8 @@ const GROW = { ...SIZE, duration: FADE_IN_MS }
 const GENTLE = { duration: 320, easing: easeInOutCubic }
 /** How long a page is held for one that goes: its ease, on a phone slow to draw. */
 const PAGE_HELD_MS = SIZE.duration + 180
+/** About as long as `START_FRAMES` take on a phone busy drawing. */
+const WAIT_MS = 100
 // As long as it takes to open, and slower to start: what sits at its foot is
 // still faint as the box uncovers it, never drawn whole in one frame.
 const SHOW = {
@@ -368,6 +370,11 @@ export interface RevealProps {
    */
   resizes?: boolean
   /**
+   * With `resizes`, the room it leaves around its children on the phones, for
+   * a shadow that reaches further than most.
+   */
+  room?: number
+  /**
    * On the phones, comes and goes easing in and out, on a clock slow frames
    * cannot skip (`steadyTiming`): for a tall block and what it takes the place
    * of. Easing out alone, a week's grid is past the foot of the screen in its
@@ -382,6 +389,8 @@ export interface RevealProps {
    * drawn (`START_FRAMES`), and it comes and goes paced by the frames drawn:
    * for what comes with a keyboard, or in a heavy render, which would
    * otherwise be most of the way when first seen. Its going starts at once.
+   * With `resizes`, a change of its children's height waits as well, and what
+   * is around it is told of either before the wait.
    */
   waits?: boolean
   /**
@@ -423,6 +432,13 @@ export interface RevealProps {
    * fade of its own, with Reduce Motion on, would take it out of that.
    */
   fadesOut?: boolean
+  /**
+   * It gives height to another `Reveal` near it, or takes some, in one render,
+   * so that the page grows and shrinks by little. On the web each is held as
+   * it stood while the other is measured: with one grown not yet and the other
+   * shrunk already, a page at its end would be cut to that height, and jump.
+   */
+  trades?: boolean
   /** Once it has gone, after `shown` turned off. */
   onGone?: () => void
   /** Given a function that answers how much of its height it has still to lose. */
@@ -478,6 +494,7 @@ function MovingReveal({
   glass = false,
   eases = false,
   resizes = false,
+  room: roomAsked = ROOM,
   gentle = false,
   waits = false,
   leavesAtOnce = false,
@@ -486,6 +503,7 @@ function MovingReveal({
   holdsPage = false,
   paced = false,
   fadesOut = true,
+  trades = false,
   gapBefore = 0,
   gapAfter = 0,
   layout,
@@ -513,7 +531,7 @@ function MovingReveal({
   // comes only after.
   const autoAtRest = Platform.OS === 'web' || !resizes
   const steady = gentle && Platform.OS !== 'web'
-  const room = autoAtRest ? 0 : ROOM
+  const room = autoAtRest ? 0 : roomAsked
   // As short as it gets: its margins take its room off the page, above and
   // below, so at this height it adds nothing, and at none it would pull what
   // is below it up.
@@ -637,6 +655,8 @@ function MovingReveal({
     },
     [held, height, opacity, start]
   )
+  // The height the head was told of before a wait, until the move starts.
+  const toldOf = useRef<number | undefined>(undefined)
   // Until when it follows a `Reveal` inside it, which the head was told of.
   const followsUntil = useRef(0)
   // What a `Reveal` inside it tells. Standing as tall as its children, it
@@ -667,9 +687,24 @@ function MovingReveal({
     (to: number, from?: number, shows = false, following = false) => {
       target.current = to
       standing.current = false
+      const early = held && !autoAtRest
       // A move that still waits goes to the last height asked for.
-      if (from == null && waiting.current) return
+      if (from == null && waiting.current) {
+        if (toldOf.current != null && Math.abs(to - toldOf.current) >= 1) {
+          tell?.(to - toldOf.current, WAIT_MS + SIZE.duration)
+          toldOf.current = to
+        }
+        return
+      }
+      // Told before it waits, the head has made its room by the time this
+      // moves: made as it starts, that would hold up its first frames.
+      if (from != null && early) {
+        tell?.(to - from, WAIT_MS + SIZE.duration)
+        toldOf.current = to
+      }
       const begin = (): void => {
+        const told = toldOf.current != null
+        toldOf.current = undefined
         const end = target.current ?? to
         const gently = steady && from != null
         // To a shorter card, only once the old one has faded.
@@ -678,14 +713,16 @@ function MovingReveal({
             ? Math.max(0, fadedAt.current - Date.now())
             : 0
         // One that comes fades in whole, as long as another goes: the two then
-        // move what is under them one way.
+        // move what is under them one way. One that `trades` takes as long as
+        // the other does, for the same.
         const grows =
           !held &&
           (swaps || (Platform.OS === 'web' && resizes)) &&
+          !trades &&
           sizing.current &&
           end > height.value
         const size = grows ? GROW : SIZE
-        if (from != null || Date.now() >= followsUntil.current)
+        if (!told && (from != null || Date.now() >= followsUntil.current))
           tell?.(
             end - (from ?? height.value),
             wait + (gently ? GENTLE : size).duration
@@ -730,6 +767,7 @@ function MovingReveal({
       swaps,
       tell,
       timing,
+      trades,
       waitsForSwap
     ]
   )
@@ -795,14 +833,15 @@ function MovingReveal({
     [ease, least, waitsForSwap]
   )
 
-  // With `swaps`, on the web, the box is held at the height it stands at
-  // before anything in it is measured: laid out at its new card's own height
-  // even for that reading, a page now shorter would lose its place at once.
+  // With `swaps` or `trades`, on the web, the box is held at the height it
+  // stands at before anything in it is measured: laid out at its new card's own
+  // height even for that reading, a page now shorter would lose its place at
+  // once.
   const heldBox = useRef<HTMLElement | null>(null)
   useInsertionEffect(() => {
     if (
       Platform.OS !== 'web' ||
-      !swaps ||
+      !(swaps || trades) ||
       !shown ||
       !moving ||
       last.current?.shown !== true ||
@@ -838,6 +877,7 @@ function MovingReveal({
       fading.current = !moving
       start.drop()
       waiting.current = false
+      toldOf.current = undefined
       if (moving) fades.value = false
       else
         scheduleOnUI(() => {
@@ -855,6 +895,7 @@ function MovingReveal({
       if (moving && Platform.OS !== 'web') {
         start.drop()
         waiting.current = false
+        toldOf.current = undefined
         height.value = least
         opacity.value = faint
       }
@@ -922,7 +963,10 @@ function MovingReveal({
         // it stood at their height: it eases to their new one.
         if (Math.abs((target.current ?? now) - now) >= 1) {
           if (!autoAtRest) sizing.current = true
-          ease(now)
+          const at = height.value
+          // One at rest may wait; one on its way goes on to the new end.
+          const waitsHere = held && !autoAtRest && at === target.current
+          ease(now, waitsHere ? at : undefined)
         }
         return
       }
@@ -938,9 +982,9 @@ function MovingReveal({
       if (before == null || Math.abs(now - before) < 1) return
       if (Platform.OS !== 'web') return
       sizing.current = true
-      // One that `swaps` was held as tall as before.
+      // One that `swaps` or `trades` was held as tall as before.
       const pulled =
-        now < before && !swaps
+        now < before && !swaps && !trades
           ? pulledBack(inner.current as unknown as HTMLElement, before - now)
           : undefined
       pin(inner.current, before, cut)
@@ -973,6 +1017,7 @@ function MovingReveal({
     // A coming that still waits gives way to it.
     start.drop()
     waiting.current = false
+    toldOf.current = undefined
     if (from > least)
       tell?.(
         least - from,
