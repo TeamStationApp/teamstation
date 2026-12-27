@@ -34,7 +34,8 @@ import {
   type PinnedHeadOptions,
   rowAnchored,
   scrolled,
-  spacerFor
+  spacerFor,
+  type SpacerRoom
 } from './pinnedHead'
 
 export type { PinnedHead, PinnedHeadOptions }
@@ -45,6 +46,24 @@ export type { PinnedHead, PinnedHeadOptions }
  * two and the room then shrinks to what it needs.
  */
 const PROVISIONAL_ROOM = 20000
+
+/** The room after the content, heard by the one view that draws it. */
+function makeSpacerRoom(): SpacerRoom & { set: (height: number) => void } {
+  const heard = new Set<() => void>()
+  let now = 0
+  return {
+    height: () => now,
+    subscribe(hear) {
+      heard.add(hear)
+      return () => heard.delete(hear)
+    },
+    set(height) {
+      if (height === now) return
+      now = height
+      for (const hear of heard) hear()
+    }
+  }
+}
 
 /** Where the last scroll left the page, as `onPosition` is told. */
 const UNPLACED = 0
@@ -139,9 +158,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   const growing = useRef<{ room: number; jump: () => void } | undefined>(
     undefined
   )
-  const [space, setSpace] = useState(0)
-  const spaceNow = useRef(0)
-  spaceNow.current = space
+  const [spacerRoom] = useState(makeSpacerRoom)
+  const { set: setSpace, height: spaceNow } = spacerRoom
   const [, setGeneration] = useState(0)
   /** The last anchor's sizes, for sizing the room again after a drag. */
   const lastAnchor = useRef<
@@ -184,13 +202,20 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
    * The page was taken in hand before its tab was anchored, and has come to
    * rest: the room shrinks now, sized for wherever the finger left it.
    */
-  const settleRoom = useCallback((at: number): void => {
-    const sizes = lastAnchor.current
-    if (sizes == null) return
-    setSpace(
-      spacerFor(Math.max(sizes.reach, at), sizes.contentBottom, sizes.viewport)
-    )
-  }, [])
+  const settleRoom = useCallback(
+    (at: number): void => {
+      const sizes = lastAnchor.current
+      if (sizes == null) return
+      setSpace(
+        spacerFor(
+          Math.max(sizes.reach, at),
+          sizes.contentBottom,
+          sizes.viewport
+        )
+      )
+    },
+    [setSpace]
+  )
   const settleSoon = useCallback((): void => {
     timers.current.push(
       setTimeout(() => {
@@ -226,6 +251,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
 
   /** When the last ease told by the content ends, and the timer for it. */
   const easingUntil = useRef(0)
+  /** What the boxes told to shrink since then take off the page, below 0. */
+  const shrinking = useRef(0)
   const easeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(
     () => () => {
@@ -271,7 +298,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         if (!easingNow()) releaseRef.current(false)
         return
       }
-      const room = spaceNow.current + lost
+      const room = spaceNow() + lost
       const jump = (): void => {
         growing.current = undefined
         // Kept, and sent again, as an anchor's jump is: the room can be
@@ -312,7 +339,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         }, 250)
       )
     },
-    [dragging, easingNow, jumpTo, scrollRef]
+    [dragging, easingNow, jumpTo, scrollRef, setSpace, spaceNow]
   )
 
   const onScroll = useAnimatedScrollHandler({
@@ -553,7 +580,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         spacerFor(y.value, contentBottom, viewport)
       )
     )
-  }, [contentEnd, reanchor, roomAfterDrag, y])
+  }, [contentEnd, reanchor, roomAfterDrag, setSpace, y])
 
   /** The hand-off's ref, forwarded as it is now, whatever it was before. */
   const cardRef = useCallback((node: unknown): void => {
@@ -686,8 +713,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     const room = spacerFor(reach, contentBottom, viewport)
     // Room for the jump first, then the jump. Room within a pixel of what is
     // laid out already lays out to nothing new, so no layout would say so.
-    const needed = Math.max(spaceNow.current, room)
-    if (needed - spaceNow.current < 1) {
+    const needed = Math.max(spaceNow(), room)
+    if (needed - spaceNow() < 1) {
       jump()
     } else {
       growing.current = { room: needed, jump }
@@ -710,7 +737,9 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     notify,
     roomAfterDrag,
     scrollRef,
+    setSpace,
     settleSoon,
+    spaceNow,
     takenOver,
     touched,
     y
@@ -813,27 +842,38 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       report,
       roomAfterDrag,
       scrollRef,
+      setSpace,
       y
     ]
   )
   releaseRef.current = release
 
   /**
-   * A box in the content starts to ease its height by `change` over `ms`.
-   * A shrink gets its room now, so the page is not pulled up under the
-   * viewer as the content goes, and boxes that shrink in one commit each add
-   * theirs; once the last ease ends, the room is sized once for where
-   * everything came to rest.
+   * A box in the card or the content starts to ease its height by `change`
+   * over `ms`.
+   * A shrink gets the room the page will lack now, so the page is not pulled
+   * up under the viewer as the content goes; once the last ease ends, the room
+   * is sized once for where everything came to rest.
+   * Told while a tab waits to be anchored, it is only remembered: the anchor
+   * is not held back, and what is left of the ease after it goes as any other.
    */
   const easeContent = useCallback(
     (change: number, ms: number): void => {
-      if (pending.current != null || lastAnchor.current == null) return
+      const anchor = lastAnchor.current
       easingUntil.current = Math.max(easingUntil.current, Date.now() + ms)
-      const following = followingEnd()
-      if (change < 0 && !following) {
-        // Counted here as well: the next box may tell before a render does.
-        spaceNow.current -= change
-        setSpace(spaceNow.current)
+      const waiting = pending.current != null || anchor == null
+      const following = !waiting && followingEnd()
+      if (!waiting && change < 0 && !following) {
+        // With every other box told to shrink in the same ease.
+        shrinking.current += change
+        const bottom = anchor.contentBottom + shrinking.current
+        setSpace(
+          Math.max(
+            spaceNow(),
+            spacerFor(anchor.reach, bottom, anchor.viewport),
+            spacerFor(y.value, bottom, anchor.viewport)
+          )
+        )
       }
       if (following) {
         // A release's re-sends would take the page back to the end it knew.
@@ -853,6 +893,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           return
         }
         easeTimer.current = undefined
+        shrinking.current = 0
         followEase.value = false
         tryAnchor()
         resizeRoom()
@@ -862,13 +903,22 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         easingUntil.current - Date.now() + EASE_SETTLE_MS
       )
     },
-    [clearTimers, followEase, jumpTo, resizeRoom, tryAnchor]
+    [
+      clearTimers,
+      followEase,
+      jumpTo,
+      resizeRoom,
+      setSpace,
+      spaceNow,
+      tryAnchor,
+      y
+    ]
   )
 
   /**
    * During an ease the page's end is kept up to date, frame by frame, on the
-   * UI thread alone, and a page that follows its end is kept at it: no room
-   * is sized and nothing is told.
+   * UI thread alone, and a page that follows its end is kept at it, or one
+   * held on its row on that row: no room is sized and nothing is told.
    */
   const followGrowth = useCallback((): void => {
     const anchor = lastAnchor.current
@@ -883,9 +933,32 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     runOnUI((to: number, follow: boolean) => {
       'worklet'
       contentEnd.value = to
-      if (follow && !dragging.value) scrollTo(scrollRef, 0, to, false)
+      if (!follow) return
+      // A release's own jump, sent again while it settles, goes there too.
+      if (jumpTo.value >= 0) jumpTo.value = to
+      if (!dragging.value) scrollTo(scrollRef, 0, to, false)
     })(end, followingEnd())
-  }, [contentEnd, dragging, scrollRef])
+    if (rowFrom.current == null) return
+    // A row the page's end keeps lower than the pills moves with that end.
+    const { sectionY = 0, rowY = 0 } = measured.current
+    const row = rowAnchored(
+      rowFrom.current,
+      sectionY + rowY,
+      pin,
+      contentBottom,
+      viewport
+    )
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- as above
+    runOnUI((to: number, held: number) => {
+      'worklet'
+      if (!holdRow.value || Math.abs(to - y.value) < 1) return
+      y.value = to
+      collapse.value = held
+      // The anchor's own jump, sent again while it settles, goes there too.
+      if (jumpTo.value >= 0) jumpTo.value = to
+      scrollTo(scrollRef, 0, to, false)
+    })(row.y, row.collapse)
+  }, [collapse, contentEnd, dragging, holdRow, jumpTo, scrollRef, y])
 
   const scrollToEnd = useCallback((animated: boolean): void => {
     if (pending.current != null) {
@@ -943,6 +1016,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       placed,
       releasing,
       roomAfterDrag,
+      setSpace,
       takenOver,
       y
     ]
@@ -958,7 +1032,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           tryAnchor()
         }
       },
-      cardBand: { ref: cardRef, style: cardStyle },
+      cardBand: { ref: cardRef, style: cardStyle, ease: easeContent },
       pillBand: {
         style: pillStyle,
         glassKey,
@@ -1006,7 +1080,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         }
       },
       spacer: {
-        style: { height: space },
+        style: undefined,
+        room: spacerRoom,
         handleLayout: (event: LayoutChangeEvent) => {
           const grow = growing.current
           if (
@@ -1039,7 +1114,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       scrollToEnd,
       select,
       setTop,
-      space,
+      spacerRoom,
       tryAnchor
     ]
   )
