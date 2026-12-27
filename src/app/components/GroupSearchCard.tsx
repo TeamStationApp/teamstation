@@ -47,18 +47,30 @@ function Highlight({ on }: { on: boolean }): React.ReactElement {
 export function GroupSearchCard({
   group,
   note,
+  staff,
+  staffTestID,
+  testID,
   accessibilityLabel,
+  selected,
   disabled,
   highlighted,
   muted,
   detail,
+  detailLines = 0,
   onPress,
   action
 }: {
   group: PublicGroup
   /** A last line of its own, for what choosing it does. */
   note?: string
+  /** A line under those, cut to one: a team's staff. */
+  staff?: string
+  staffTestID?: string
+  /** The row's, inside the card. */
+  testID?: string
   accessibilityLabel: string
+  /** The one chosen now. */
+  selected?: boolean
   disabled?: boolean
   /** The one the keyboard would choose; left out, it can never be. */
   highlighted?: boolean
@@ -66,6 +78,8 @@ export function GroupSearchCard({
   muted?: boolean
   /** What stands under the name, in place of what the group tells. */
   detail?: string
+  /** How many lines of that are shown; all of them by default. */
+  detailLines?: number
   onPress: () => void
   action?: React.ReactNode
 }): React.ReactElement {
@@ -87,6 +101,7 @@ export function GroupSearchCard({
     <Card flush style={styles.card} testID="group-search-card">
       <View style={styles.identity}>
         <ListRow
+          testID={testID}
           title={group.name}
           group={{
             kind: group.kind,
@@ -97,7 +112,9 @@ export function GroupSearchCard({
             leagueUri: group.leaguePictureUrl
           }}
           subtitle={details.length === 0 ? undefined : details.join('\n')}
-          subtitleNumberOfLines={0}
+          subtitleNumberOfLines={detailLines}
+          detail={staff}
+          detailTestID={staffTestID}
           accessibilityLabel={accessibilityLabel}
           // The name says what a press does; where the group belongs and its
           // dates tell it from one named alike.
@@ -108,7 +125,7 @@ export function GroupSearchCard({
           describedBy={details.length === 0 ? undefined : detailsId}
           disabled={disabled}
           muted={muted}
-          selected={highlighted}
+          selected={selected ?? highlighted}
           onPress={onPress}
         />
       </View>

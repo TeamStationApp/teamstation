@@ -866,6 +866,19 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   )
 
   /**
+   * A box in the card eases its height, pushing the pills and the content
+   * down or up on each frame: work for the page's room as the content's own
+   * ease is. A page held on its row is anchored on every frame instead, or
+   * its rows would leave with the card.
+   */
+  const easeCard = useCallback(
+    (change: number, ms: number): void => {
+      if (!holdRow.value) easeContent(change, ms)
+    },
+    [easeContent, holdRow]
+  )
+
+  /**
    * During an ease the page's end is kept up to date, frame by frame, on the
    * UI thread alone, and a page that follows its end is kept at it: no room
    * is sized and nothing is told.
@@ -958,7 +971,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           tryAnchor()
         }
       },
-      cardBand: { ref: cardRef, style: cardStyle },
+      cardBand: { ref: cardRef, style: cardStyle, ease: easeCard },
       pillBand: {
         style: pillStyle,
         glassKey,
@@ -971,8 +984,9 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           measured.current.pinAt = at
           pinAt.value = at
           tryAnchor()
-          // Sized once the ease is over: until then the room it was given
-          // for a shrink would be taken back from under it.
+          // Sized once the ease is over, the card's own that pushes the pills
+          // too: until then the room it was given for a shrink would be taken
+          // back from under it.
           if (!easingNow()) resizeRoom()
         }
       },
@@ -1024,6 +1038,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       cardRef,
       bandHeight,
       cardStyle,
+      easeCard,
       easeContent,
       easingNow,
       followGrowth,
