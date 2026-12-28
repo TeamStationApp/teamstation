@@ -17,13 +17,8 @@ function redact(value: unknown, key = ''): unknown {
   return value
 }
 
-/** Optional synthetic HTTP proof. Credentials and binary image data never enter it. */
-export async function traceHttp(
-  method: string,
-  route: string,
-  request: unknown,
-  response: Response
-): Promise<void> {
+/** Adds `text` to the proving log; does nothing when no log is asked for. */
+function appendTrace(text: string): void {
   const selected = process.env.TS_CREATION_HTTP_LOG
   if (selected == null) return
   const file = resolve(selected)
@@ -37,6 +32,25 @@ export async function traceHttp(
     )
     opened.add(file)
   }
+  appendFileSync(file, text)
+}
+
+/**
+ * One line of the proving log for what its requests cannot show: a case's
+ * title, a client address, a row read. Never a hash or a credential.
+ */
+export function traceNote(text: string): void {
+  appendTrace(`# ${text}\n`)
+}
+
+/** Optional synthetic HTTP proof. Credentials and binary image data never enter it. */
+export async function traceHttp(
+  method: string,
+  route: string,
+  request: unknown,
+  response: Response
+): Promise<void> {
+  if (process.env.TS_CREATION_HTTP_LOG == null) return
   const text = await response.clone().text()
   let result: unknown
   try {
@@ -44,8 +58,7 @@ export async function traceHttp(
   } catch {
     result = '[non-JSON response]'
   }
-  appendFileSync(
-    file,
+  appendTrace(
     `$ ${method} /api/v1${route}\n${request == null ? '' : 'Input: ' + JSON.stringify(redact(request)) + '\n'}HTTP ${response.status}: ${JSON.stringify(redact(result))}\n\n`
   )
 }

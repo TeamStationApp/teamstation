@@ -11,11 +11,8 @@ import {
   testDatabaseUrl
 } from '../../../migrate/testDatabase'
 import { LEADERBOARD_RANKED } from '../../../test/leaderboardFixture'
-import {
-  nativeArgon,
-  passwordMatches,
-  readPasswordRecord
-} from '../../auth/passwords'
+import { passwordMatches } from '../../../test/passwordRecords'
+import { nativeArgon, readPasswordRecord } from '../../auth/passwords'
 import { type Database, makeDatabase } from '../../db/database'
 import { serverConfig } from '../../serverConfig'
 import { leaderboard } from '../../umpires/assignments'

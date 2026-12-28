@@ -68,7 +68,7 @@ async function holdsCanonical(
 ): Promise<boolean> {
   const { passwordBytes } =
     await import('../../../../src/common/passwordProtocol')
-  const { matchingClientHash, nativeArgon } =
+  const { matchingClientHash, nativeArgon, readPasswordRecord } =
     await import('../../../../src/server/auth/passwords')
   const { rows } = await ctx.stack.control!.sql(
     'SELECT password_hash FROM users WHERE id = $1',
@@ -78,9 +78,9 @@ async function holdsCanonical(
     passwordBytes(COMPOSED),
     VECTOR_PARAMETERS
   )
+  const record = readPasswordRecord(String(rows[0]?.password_hash))
   return (
-    (await matchingClientHash([canonical], String(rows[0]?.password_hash)))
-      .found === 0
+    record != null && (await matchingClientHash([canonical], record)) != null
   )
 }
 

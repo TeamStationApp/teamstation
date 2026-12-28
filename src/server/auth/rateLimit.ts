@@ -119,33 +119,6 @@ export async function checkLimits(
 }
 
 /**
- * How many more attempts every rule still has room for now: the least left
- * among them, never below 0. For a caller that does as much as fits instead of
- * refusing (a sign-in's legacy candidates).
- */
-export async function attemptsLeft(
-  db: Kysely<Database>,
-  rules: LimitRule[]
-): Promise<number> {
-  const now = Date.now()
-  const scale = await rateLimitScale(db)
-  let left = Infinity
-  for (const rule of rules) {
-    const limit = rule.fixed === true ? rule.limit : scaled(rule.limit, scale)
-    const rows = await db
-      .selectFrom('rate_events')
-      .select('at')
-      .where('scope', '=', rule.scope)
-      .where('key', '=', rule.key)
-      .where('at', '>=', new Date(now - rule.windowSec * 1000))
-      .limit(limit)
-      .execute()
-    left = Math.min(left, limit - rows.length)
-  }
-  return Math.max(0, left)
-}
-
-/**
  * Records `cost` attempts against each rule, and drops that key's attempts
  * that have fallen out of the window.
  *

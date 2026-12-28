@@ -36,6 +36,7 @@ import {
 } from '../account/passwordReset'
 import { requireSignedInNodeAdmin } from '../admin/nodeAdministration'
 import {
+  clientHashDigest,
   createPasswordRecord,
   matchingClientHash,
   passwordCandidates,
@@ -569,7 +570,10 @@ export function accountRoutes(
         held !== '' &&
         (record == null ||
           body.currentClientHash == null ||
-          (await matchingClientHash(candidates, held, userId)).found < 0)
+          (await matchingClientHash(candidates, record, {
+            digestOf: async (clientHash, against) =>
+              await clientHashDigest(clientHash, against, userId)
+          })) == null)
       )
         throw invalidAuthorization()
       // Native work owns no database connection or row lock. The final phase
