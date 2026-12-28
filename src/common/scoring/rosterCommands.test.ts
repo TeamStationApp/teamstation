@@ -1307,3 +1307,57 @@ describe('resolving a misheard last name of several words (dictation)', function
     finds(top, "O'Neil")
   })
 })
+
+describe('what a refusal between two equally near names asks for (dictation)', function () {
+  const jersey = (state: GameState, player: number, number: string): void => {
+    state.gameData.players[player].jersey = number
+  }
+  /** A place in the order, with no team said: before the game, either team's. */
+  const place = (player: {
+    jersey?: string
+    name: string
+  }): ChosenRosterCommand[] => [
+    { type: 'placeInLineup', places: [{ player, slot: 1 }] }
+  ]
+
+  it('"#7 Bets" is asked for the team when each team has a near name wearing 7', function () {
+    const state = pregame()
+    rename(state, id('Witt'), 'Bobby', 'Bett')
+    jersey(state, id('Betts'), '7')
+    jersey(state, id('Witt'), '7')
+    expect(problem(state, place({ name: 'Bets', jersey: '7' }))).equals(
+      'Bets could be Betts (#7) on the Visitors or Bett (#7) on the Hosts: say the team'
+    )
+  })
+
+  it('"Bets" is asked for the full name when two on one team have no number', function () {
+    const top = live()
+    rename(top, id('Lindor'), 'Francisco', 'Bett')
+    jersey(top, id('Betts'), '')
+    jersey(top, id('Lindor'), '')
+    expect(
+      problem(top, [{ type: 'pinchHitter', player: { name: 'Bets' } }])
+    ).equals('Bets could be Betts or Bett: say the full name')
+  })
+
+  it('"Bets" is asked for the team when one on each team has no number', function () {
+    const state = pregame()
+    rename(state, id('Witt'), 'Bobby', 'Bett')
+    jersey(state, id('Betts'), '')
+    jersey(state, id('Witt'), '')
+    expect(problem(state, place({ name: 'Bets' }))).equals(
+      'Bets could be Betts on the Visitors or Bett on the Hosts: say the team'
+    )
+  })
+
+  it('"Bets" is asked for the full name when two on one team and one on the other have no number', function () {
+    const state = pregame()
+    rename(state, id('Lindor'), 'Francisco', 'Bett')
+    rename(state, id('Witt'), 'Bobby', 'Beets')
+    for (const player of ['Betts', 'Lindor', 'Witt'])
+      jersey(state, id(player), '')
+    expect(problem(state, place({ name: 'Bets' }))).equals(
+      'Bets could be Betts on the Visitors, Bett on the Visitors or Beets on the Hosts: say the full name'
+    )
+  })
+})
