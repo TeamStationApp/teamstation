@@ -58,6 +58,13 @@ video.mp4
 #EXT-X-ENDLIST
 `
 
+/** Playlist text with the line that offers delta updates, as it is served open. */
+const offered = (text: string): string =>
+  text.replace(
+    '#EXT-X-TARGETDURATION:4\n',
+    '$&#EXT-X-SERVER-CONTROL:CAN-SKIP-UNTIL=120.0\n'
+  )
+
 describe('a Space read that hangs', function () {
   /** A fetch that answers only when its signal aborts it. */
   const hanging =
@@ -237,7 +244,7 @@ describe('live playlists through Valkey', function () {
     }
   }
   const rewritten = (text: string): string =>
-    rewriteMediaPlaylist(text, uri => playback.sign(video, uri))
+    offered(rewriteMediaPlaylist(text, uri => playback.sign(video, uri)))
   const served = async (): Promise<string | undefined> =>
     await playback.live(video)
   const gen = async (): Promise<number> =>
@@ -407,9 +414,7 @@ describe('live playlists through Valkey', function () {
     expect(await clocked.live(video)).contains('#EXT-X-ENDLIST')
     expect(spaceReads).equals(0)
     time += 31_000
-    expect(await clocked.live(video)).equals(
-      clocked.rewrite(video, 'index.m3u8', body(1))
-    )
+    expect(await clocked.live(video)).equals(rewritten(body(1)))
     expect(spaceReads).equals(1)
     // The missing list is asked about again only after a second.
     const asked = reloads
@@ -425,9 +430,9 @@ describe('live playlists through Valkey', function () {
     let time = 0
     const clocked = followingPlayback(undefined, () => time)
     await following(clocked)
-    const fromSpace = clocked.rewrite(video, 'index.m3u8', body(1))
+    const fromSpace = rewritten(body(1))
     await sink.replace(video.id, body(2))
-    const copy = rewriteMediaPlaylist(body(2), uri => clocked.sign(video, uri))
+    const copy = rewritten(body(2))
     expect(await clocked.live(video)).equals(copy)
     time += 15_000
     expect(await clocked.live(video)).equals(copy)
@@ -442,7 +447,7 @@ describe('live playlists through Valkey', function () {
     expect(await clocked.live(video)).equals(fromSpace)
     // Once it grows, the copy is served again.
     await sink.append(video.id, piece(2), body(3))
-    const grown = rewriteMediaPlaylist(body(3), uri => clocked.sign(video, uri))
+    const grown = rewritten(body(3))
     await until('the growth', async () => (await clocked.live(video)) === grown)
     // A closed list never grows, and is served until it goes.
     await sink.append(
@@ -482,9 +487,7 @@ describe('live playlists through Valkey', function () {
     )
     const other = { id: 'vid_other', spaceSecret: SECRET }
     for (let n = 0; n < 5; n++) {
-      expect(await offline.live(video)).equals(
-        offline.rewrite(video, 'index.m3u8', body(1))
-      )
+      expect(await offline.live(video)).equals(rewritten(body(1)))
       await offline.live(other)
     }
     expect(spaceReads).equals(2)
@@ -541,6 +544,70 @@ describe('live playlists through Valkey', function () {
     expect(await served()).equals(rewritten(body(3)))
     expect(reloads).equals(2)
     expect(spaceReads).equals(0)
+  })
+
+  it('answers with a delta of what the notices added, and in full after a replaced list, a reconnect and forget (I1)', async function () {
+    const pieces = (from: number, to: number): string =>
+      Array.from({ length: to - from }, (_, i) => piece(from + i)).join('')
+    const asked = async (): Promise<string> =>
+      (await playback.live(video, 'dated')) ?? ''
+    await sink.replace(video.id, body(1))
+    // The first read of a video is whole, whatever it asks.
+    expect(await asked()).equals(rewritten(body(1)))
+    await sink.append(video.id, pieces(1, 60), body(60))
+    await until('a delta', async () => (await asked()).includes('#EXT-X-SKIP:'))
+    let delta = await asked()
+    expect(delta).contains('#EXT-X-SKIP:SKIPPED-SEGMENTS=30\n')
+    expect(delta.endsWith(rewritten(pieces(30, 60)))).equals(true)
+    expect(await served()).equals(rewritten(body(60)))
+    await sink.append(video.id, piece(60), body(61))
+    await until('the next piece', async () =>
+      (await asked()).includes('SKIPPED-SEGMENTS=31\n')
+    )
+    // Only what each notice added was read, once.
+    expect(ranges).deep.equals([
+      [1, 1],
+      [2, 2]
+    ])
+    expect(reloads).equals(1)
+
+    // A reconnect rewrote the header: 61 is the count to pass.
+    const replaced = (count: number): string =>
+      body(count).replace('VERSION:7', 'VERSION:8')
+    await sink.replace(video.id, replaced(61))
+    await until('the reload', () => reloads === 2)
+    expect(await asked()).equals(rewritten(replaced(61)))
+    await sink.append(video.id, pieces(61, 91), replaced(91))
+    await until(
+      'the growth',
+      async () => (await served()) === rewritten(replaced(91))
+    )
+    expect(await asked()).equals(rewritten(replaced(91)))
+    await sink.append(video.id, piece(91), replaced(92))
+    await until('a delta again', async () =>
+      (await asked()).includes('SKIPPED-SEGMENTS=62\n')
+    )
+
+    // What a subscriber reconnect does: the list is read again, whole.
+    playback.following!.drop()
+    expect(await asked()).equals(rewritten(replaced(92)))
+    await sink.append(video.id, pieces(92, 123), replaced(123))
+    await until('a delta once more', async () =>
+      (await asked()).includes('SKIPPED-SEGMENTS=93\n')
+    )
+
+    // Closed and forgotten: whole, then from the Space.
+    await sink.append(video.id, '#EXT-X-ENDLIST\n', replaced(123))
+    await until('the close', async () =>
+      (await asked()).includes('#EXT-X-ENDLIST')
+    )
+    delta = await asked()
+    expect(delta).not.contains('#EXT-X-SKIP:')
+    expect(delta).not.contains('SERVER-CONTROL')
+    await sink.forget(video.id)
+    playback.following!.drop()
+    expect(await asked()).equals(rewritten(body(1)))
+    expect(spaceReads).equals(1)
   })
 
   it('signs again a copy of a video with no secret once its window turns', async function () {
@@ -601,7 +668,8 @@ describe('live playlists when Valkey stalls', function () {
     // The subscribe's reply.
     await new Promise(resolve => setImmediate(resolve))
   })
-  const fromSpace = (): string => playback.rewrite(video, 'index.m3u8', body(1))
+  const fromSpace = (): string =>
+    offered(rewriteMediaPlaylist(body(1), uri => playback.sign(video, uri)))
 
   it('answers from the Space within about a second when Valkey does not', async function () {
     const started = Date.now()

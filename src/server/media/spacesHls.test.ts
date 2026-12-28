@@ -54,6 +54,13 @@ video.m3u8
 /** An open live video's master: its variant is the playlist that grows. */
 const OPEN_MASTER = MASTER_PLAYLIST.replace('video.m3u8', 'index.m3u8')
 
+/** Playlist text with the line that offers delta updates, as it is served open. */
+const offered = (text: string): string =>
+  text.replace(
+    '#EXT-X-TARGETDURATION:4\n',
+    '$&#EXT-X-SERVER-CONTROL:CAN-SKIP-UNTIL=120.0\n'
+  )
+
 describe('serving HLS out of a Space', function () {
   it('is not attempted without a key', function () {
     expect(spaceConfigured(SPACE)).equals(true)
@@ -697,9 +704,9 @@ describe('live playlists when Valkey stalls', function () {
     // The subscribe's reply.
     await new Promise(resolve => setImmediate(resolve))
   })
-  const fromSpace = (): string => playback.rewrite(video, 'index.m3u8', body(1))
   const rewritten = (text: string): string =>
-    rewriteMediaPlaylist(text, uri => playback.sign(video, uri))
+    offered(rewriteMediaPlaylist(text, uri => playback.sign(video, uri)))
+  const fromSpace = (): string => rewritten(body(1))
 
   it('ignores a late answer, and serves what the next read finds', async function () {
     const stalled = new SpacePlayback(
@@ -798,5 +805,236 @@ describe('live playlists when Valkey stalls', function () {
     // Still served from the copy, with no second of Space reads.
     expect(await stalled.live(video)).equals(rewritten(body(3)))
     expect(logged).length(1)
+  })
+})
+
+describe('delta updates of an open playlist', function () {
+  const HEADER =
+    '#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-MAP:URI="init.mp4"\n'
+  const name = (n: number): string => `seg${String(n).padStart(6, '0')}.m4s`
+  const pieces = (from: number, to: number): string =>
+    Array.from(
+      { length: to - from },
+      (_, i) => `#EXTINF:4,\n${name(from + i)}\n`
+    ).join('')
+  const body = (count: number): string => HEADER + pieces(0, count)
+  const END = '#EXT-X-ENDLIST\n'
+  const WINDOW_MS = 15 * 60_000
+  const video = { id: 'vid_delta', spaceSecret: SECRET }
+  const space = { ...SPACE, mediaBaseUrl: 'https://media.example.test' }
+  /** The same bucket, with one of the video's pieces lent by another. */
+  const lending = {
+    ...space,
+    readOnlySource: {
+      endpoint: 'https://nyc3.digitaloceanspaces.com',
+      region: 'nyc3',
+      bucket: 'shared-media-bkt',
+      accessKeyId: 'AKIAREADONLYEXAMPLE0',
+      secretAccessKey: 'readonly',
+      keys: [`videos/vid_delta-${SECRET}/${name(0)}`]
+    }
+  }
+
+  let time: number
+  let held: string
+  beforeEach(function () {
+    time = WINDOW_MS
+    held = body(1)
+  })
+
+  /** Answers from the Space alone. */
+  function fromSpace(settings: SpaceSettings = space): SpacePlayback {
+    return new SpacePlayback(
+      {
+        space: settings,
+        expiresSec: 3600,
+        fetch: async () => new Response(held)
+      },
+      () => time
+    )
+  }
+  /** Puts `next` in the Space, and moves past the second it is read once in. */
+  function put(next: string, afterMs = 1000): void {
+    held = next
+    time += afterMs
+  }
+  const copiesOf = (playback: SpacePlayback): Map<string, unknown> =>
+    (playback as unknown as { copies: Map<string, unknown> }).copies
+  const tick = async (): Promise<void> => {
+    await new Promise(resolve => setImmediate(resolve))
+  }
+
+  it('answers from the Space with a delta once the playlist has grown past the boundary, and in full when not asked (U9)', async function () {
+    const playback = fromSpace()
+    const rewritten = (text: string): string =>
+      rewriteMediaPlaylist(text, uri => playback.sign(video, uri))
+    expect(await playback.live(video, 'dated')).equals(
+      offered(rewritten(body(1)))
+    )
+    put(body(60))
+    const delta = await playback.live(video, 'dated')
+    expect(delta).contains('#EXT-X-SKIP:SKIPPED-SEGMENTS=30\n')
+    expect(delta!.endsWith(rewritten(pieces(30, 60)))).equals(true)
+    expect(await playback.live(video)).equals(offered(rewritten(body(60))))
+    // Closed: whole, and offering nothing.
+    put(body(60) + END)
+    expect(await playback.live(video, 'dated')).equals(
+      rewritten(body(60) + END)
+    )
+    // Open again: a replacement, so whole until it grows past the boundary.
+    put(body(61))
+    expect(await playback.live(video, 'dated')).equals(
+      offered(rewritten(body(61)))
+    )
+    put(body(92))
+    expect(await playback.live(video, 'dated')).contains(
+      'SKIPPED-SEGMENTS=62\n'
+    )
+  })
+
+  it('answers in full after the Space’s copy went unread too long to have seen every change (U9)', async function () {
+    const playback = fromSpace()
+    await playback.live(video)
+    put(body(40), 60_000)
+    expect(await playback.live(video, 'plain')).contains('#EXT-X-SKIP:')
+    put(body(60), 60_001)
+    expect(await playback.live(video, 'plain')).not.contains('#EXT-X-SKIP:')
+    put(body(91))
+    expect(await playback.live(video, 'plain')).contains(
+      'SKIPPED-SEGMENTS=61\n'
+    )
+  })
+
+  it('answers from Valkey with a delta, and in full when not asked (U9)', async function () {
+    const valkey = stalledValkey(video.id)
+    const playback = new SpacePlayback(
+      { space, expiresSec: 3600, fetch: async () => new Response(held) },
+      () => time,
+      {
+        client: valkey.client,
+        subscriber: valkey.subscriber,
+        prefix: 'ts:delta'
+      }
+    )
+    await tick()
+    const first = playback.live(video, 'plain')
+    await tick()
+    valkey.reloads[0].resolve([[body(1)], '1'])
+    expect(await first).not.contains('#EXT-X-SKIP:')
+    valkey.notify(2, 1)
+    await tick()
+    valkey.reloads[1].resolve([[pieces(1, 60)], '1'])
+    expect(await playback.live(video, 'plain')).contains(
+      'SKIPPED-SEGMENTS=30\n'
+    )
+    expect(await playback.live(video)).equals(
+      offered(rewriteMediaPlaylist(body(60), uri => playback.sign(video, uri)))
+    )
+    expect(copiesOf(playback).size).equals(0)
+  })
+
+  for (const [what, path, settings] of [
+    ['a video with no secret path', old('vid_delta'), space],
+    ['a secret-path video lent an object', video, lending]
+  ] as const) {
+    const presigned = (text: string): string =>
+      /https:\S*X-Amz-Signature=\S*seg|https:\S*seg000000\.m4s\?\S+/.exec(
+        text
+      )![0]
+
+    it(`answers in full from the Space for ${what}, signed again when the window turns (U9)`, async function () {
+      const playback = fromSpace(settings)
+      const first = (await playback.live(path, 'plain'))!
+      expect(first).not.contains('SERVER-CONTROL')
+      put(body(60))
+      const grown = (await playback.live(path, 'plain'))!
+      expect(grown).not.contains('SERVER-CONTROL')
+      expect(grown).not.contains('#EXT-X-SKIP:')
+      expect(presigned(grown)).equals(presigned(first))
+      // The body is the same; its URLs are not.
+      put(body(60), WINDOW_MS)
+      const later = (await playback.live(path, 'plain'))!
+      expect(later).not.contains('SERVER-CONTROL')
+      expect(presigned(later)).not.equals(presigned(first))
+    })
+
+    it(`answers in full from Valkey for ${what}, signed again when the window turns (U9)`, async function () {
+      const valkey = stalledValkey(video.id)
+      const playback = new SpacePlayback(
+        {
+          space: settings,
+          expiresSec: 3600,
+          fetch: async () => {
+            throw new Error('The Space is not read')
+          }
+        },
+        () => time,
+        {
+          client: valkey.client,
+          subscriber: valkey.subscriber,
+          prefix: 'ts:delta'
+        }
+      )
+      await tick()
+      const reading = playback.live(path, 'plain')
+      await tick()
+      valkey.reloads[0].resolve([[body(1)], '1'])
+      const first = (await reading)!
+      valkey.notify(2, 1)
+      await tick()
+      valkey.reloads[1].resolve([[pieces(1, 60)], '1'])
+      const grown = (await playback.live(path, 'plain'))!
+      expect(grown).not.contains('SERVER-CONTROL')
+      expect(grown).not.contains('#EXT-X-SKIP:')
+      expect(presigned(grown)).equals(presigned(first))
+      time += WINDOW_MS
+      const again = playback.live(path, 'plain')
+      await tick()
+      expect(valkey.reloads).length(3)
+      // It grew too, or it would be read from the Space as one gone still.
+      valkey.reloads[2].resolve([[body(1), pieces(1, 60), pieces(60, 61)], '1'])
+      const later = (await again)!
+      expect(later).not.contains('SERVER-CONTROL')
+      expect(presigned(later)).not.equals(presigned(first))
+    })
+  }
+
+  it('goes on answering a public video with deltas from the Space as the signing window turns (U9)', async function () {
+    time = WINDOW_MS * 2 - 1500
+    const playback = fromSpace()
+    await playback.live(video)
+    put(body(60))
+    expect(await playback.live(video, 'plain')).contains('#EXT-X-SKIP:')
+    put(body(61))
+    expect(time).above(WINDOW_MS * 2)
+    expect(await playback.live(video, 'plain')).contains(
+      'SKIPPED-SEGMENTS=31\n'
+    )
+  })
+
+  it('drops a copy nobody has asked for in ten minutes, and one a minute after it closed (U9)', async function () {
+    const playback = fromSpace()
+    const other = { id: 'vid_other', spaceSecret: SECRET }
+    const keys = (): string[] =>
+      [...copiesOf(playback).keys()].map(key => key.split('-')[0])
+    await playback.live(video)
+    time += 10 * 60_000
+    await playback.live(other)
+    expect(keys()).deep.equals(['videos/vid_delta', 'videos/vid_other'])
+    time += 1000
+    await playback.live(other)
+    expect(keys()).deep.equals(['videos/vid_other'])
+
+    put(body(1) + END)
+    await playback.live(video)
+    time += 60_000
+    await playback.live(video)
+    const closed = copiesOf(playback).get(
+      `videos/vid_delta-${SECRET}/index.m3u8`
+    )
+    expect(closed).not.equals(undefined)
+    time += 1000
+    await playback.live(other)
+    expect(keys()).not.contain('videos/vid_delta')
   })
 })

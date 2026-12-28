@@ -56,6 +56,13 @@ const playlist = (count: number): string =>
     ''
   )
 
+/** Playlist text with the line that offers delta updates, as it is served open. */
+const offered = (text: string): string =>
+  text.replace(
+    '#EXT-X-TARGETDURATION:4\n',
+    '$&#EXT-X-SERVER-CONTROL:CAN-SKIP-UNTIL=120.0\n'
+  )
+
 /**
  * The same database as `db`, through a pool that records every statement and,
  * while `refuse.on`, refuses any `pg_notify`.
@@ -265,11 +272,12 @@ describe('the playlist route, through Valkey and a row cache', function () {
     id: string,
     file: string,
     mount = '',
-    token = signQueryToken(media.mediaSecret, `hls:${id}`)
+    token = signQueryToken(media.mediaSecret, `hls:${id}`),
+    query = ''
   ): Promise<Response> =>
     await f.h.request(
       'GET',
-      `${mount}/videos/${id}/hls/${file}?t=${token}`,
+      `${mount}/videos/${id}/hls/${file}?t=${token}${query}`,
       undefined,
       null
     )
@@ -284,7 +292,7 @@ describe('the playlist route, through Valkey and a row cache', function () {
       .execute()
   }
 
-  it('serves what rewriteMediaPlaylist makes of the Space body, byte for byte, without reading it', async () => {
+  it('serves what rewriteMediaPlaylist makes of the Space body and the line that offers deltas, byte for byte, without reading it', async () => {
     const dir = join(root, 'local')
     await mkdir(dir, { recursive: true })
     const publisher = new OriginPublisher({
@@ -322,8 +330,8 @@ describe('the playlist route, through Valkey and a row cache', function () {
         join(root, 'space', videoPrefix(live), 'index.m3u8'),
         'utf8'
       )
-      const expected = rewriteMediaPlaylist(spaceBody, uri =>
-        signer.sign(live, uri)
+      const expected = offered(
+        rewriteMediaPlaylist(spaceBody, uri => signer.sign(live, uri))
       )
       let body = ''
       await until(`piece ${count}`, async () => {
@@ -382,6 +390,78 @@ describe('the playlist route, through Valkey and a row cache', function () {
       'the programme back',
       async () => (await hls(programme.id, 'master.m3u8')).status === 200
     )
+  })
+
+  it('answers a player that asks with a delta once the sink has pushed past the boundary, at no more reads of the database (I2, I4)', async () => {
+    const id = 'vid_delta'
+    // No two videos share a secret.
+    const secret = '00112233445566778899aabbccddeeff'
+    await f.h.db
+      .insertInto('videos')
+      .values({
+        id,
+        title: 'Demo recording',
+        game_id: 'gam_playlist',
+        kind: 'live',
+        status: 'ready',
+        storage: 'spaces',
+        space_secret: secret
+      })
+      .execute()
+    const skipping = async (token?: string): Promise<Response> =>
+      await hls(id, 'index.m3u8', '', token, '&_HLS_skip=YES')
+    const signer = new SpacePlayback({
+      space: f.h.space,
+      expiresSec: MEDIA_TOKEN_TTL_SEC
+    })
+    const whole = (count: number): string =>
+      offered(
+        rewriteMediaPlaylist(playlist(count), uri =>
+          signer.sign({ id, spaceSecret: secret }, uri)
+        )
+      )
+    await sink.replace(id, playlist(1))
+    const first = await skipping()
+    expect(first.status).equals(200)
+    expect(await first.text()).equals(whole(1))
+    await sink.append(id, playlist(60).slice(playlist(1).length), playlist(60))
+    await until(
+      'the growth',
+      async () => (await (await hls(id, 'index.m3u8')).text()) === whole(60)
+    )
+    const before = watched.statements.length
+    const plain = await hls(id, 'index.m3u8')
+    const delta = await skipping()
+    expect(watched.statements.length, 'database statements').equals(before)
+    expect(await plain.text()).equals(whole(60))
+    const text = await delta.text()
+    expect(text).contains('#EXT-X-SKIP:SKIPPED-SEGMENTS=30\n')
+    expect(whole(60).endsWith(text.slice(text.indexOf('#EXTINF:')))).equals(
+      true
+    )
+    expect(delta.status).equals(200)
+    for (const header of ['content-type', 'cache-control'])
+      expect(delta.headers.get(header), header).equals(
+        plain.headers.get(header)
+      )
+    expect(delta.headers.get('cache-control')).equals('private, max-age=1')
+
+    // The same checks stand in front of either answer.
+    expect((await skipping('bad.token')).status).equals(403)
+    await setHidden(id, true)
+    await until(
+      'the hidden video refused',
+      async () => (await skipping()).status === 404
+    )
+    // With no row kept, each form reads the row once and nothing else.
+    const unkept = watched.statements.length
+    expect((await hls(id, 'index.m3u8', '/bare')).status).equals(404)
+    const each = watched.statements.length - unkept
+    expect(
+      (await hls(id, 'index.m3u8', '/bare', undefined, '&_HLS_skip=YES')).status
+    ).equals(404)
+    expect(each).equals(1)
+    expect(watched.statements.length - unkept).equals(2)
   })
 
   it('reads the row per request, and the Space once a second, before the feed holder is filled', async () => {

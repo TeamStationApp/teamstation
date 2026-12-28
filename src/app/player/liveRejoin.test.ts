@@ -102,6 +102,18 @@ describe('rejoining a live game whose playlist was closed', function () {
     expect(isOpenPlaylist(MULTIVARIANT)).equals(false)
   })
 
+  it('reads one that offers delta updates the same (U21)', function () {
+    const offering = (text: string): string =>
+      text.replace(
+        '#EXTM3U\n',
+        '#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-SERVER-CONTROL:CAN-SKIP-UNTIL=120.0\n'
+      )
+    expect(isOpenPlaylist(offering(OPEN))).equals(true)
+    expect(isOpenPlaylist(offering(CLOSED))).equals(false)
+    // The header alone lists nothing yet.
+    expect(isOpenPlaylist(offering('#EXTM3U\n'))).equals(false)
+  })
+
   it('lets a video the game no longer lists as live end, as it always has', async function () {
     const state = rig({ live: [false], playlists: [OPEN] })
     state.waiter.ended()

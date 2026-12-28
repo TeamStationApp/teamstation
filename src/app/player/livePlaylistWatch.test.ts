@@ -343,6 +343,16 @@ describe('reading a playlist', function () {
     expect(targetSeconds(playlist(3, 8))).equals(8)
     expect(targetSeconds('#EXTM3U\n')).equals(4)
   })
+
+  it('reads the same from a playlist that offers delta updates (U21)', function () {
+    const offering = playlist(3, 8).replace(
+      'DURATION:8\n',
+      'DURATION:8\n#EXT-X-SERVER-CONTROL:CAN-SKIP-UNTIL=120.0\n'
+    )
+    expect(offering).contains('SERVER-CONTROL')
+    expect(playlistSeconds(offering)).equals(24)
+    expect(targetSeconds(offering)).equals(8)
+  })
 })
 
 describe('presigned live origin timing', function () {
