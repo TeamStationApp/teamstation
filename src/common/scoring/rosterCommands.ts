@@ -801,6 +801,28 @@ const onSide = (
     : { ...command, side }
 
 /**
+ * What a scorer says to settle a tie between players equally near: the number
+ * when one of them wears a number no other does, the team when there is one
+ * on each, and otherwise the full name.
+ */
+function settledBy(
+  state: GameState,
+  tied: ReadonlyArray<{ side: Side; id: number }>
+): string {
+  const jerseys = tied.map(({ id }) => state.gameData.players[id].jersey.trim())
+  if (
+    jerseys.some(
+      jersey =>
+        jersey !== '' && jerseys.filter(other => other === jersey).length === 1
+    )
+  )
+    return 'say the number'
+  return tied.length === 2 && tied[0].side !== tied[1].side
+    ? 'say the team'
+    : 'say the full name'
+}
+
+/**
  * Finds the players of a sentence said, by fixed rules, and answers the
  * commands with their ids, a question when a player fits two or more, or why
  * a player fits nobody.
@@ -817,7 +839,8 @@ const onSide = (
  *    across every team searched. A last name of several words is compared
  *    without its spaces and punctuation ("O'Nell" for O'Neill).
  * 3. One fit is the player. None refuses the sentence, and so do two equally
- *    near fits. Two or more exact fits ask which, about the first player
+ *    near fits, saying what would settle them: the number, the team or the
+ *    full name. Two or more exact fits ask which, about the first player
  *    said who fits more than one.
  *
  * A sentence of two kinds of change (roster, lineup, defense) is refused
@@ -863,7 +886,7 @@ export function resolveRosterCommands(
   for (const { player, sides, found } of fits.flat()) {
     if (found.length > 0) continue
     // Two or more equally near are nobody, but the scorer is told who they
-    // were, so he can say the number instead.
+    // were and what would tell them apart.
     const name = typeof player === 'number' ? undefined : player.name?.trim()
     const near =
       name == null
@@ -887,7 +910,7 @@ export function resolveRosterCommands(
       return {
         problem: `${name} could be ${names
           .slice(0, -1)
-          .join(', ')} or ${names.at(-1)}: say the number`
+          .join(', ')} or ${names.at(-1)}: ${settledBy(state, near)}`
       }
     }
     return {
