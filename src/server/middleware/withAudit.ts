@@ -14,6 +14,12 @@ export interface AuditSubject {
   entityId?: string | number
   before?: unknown
   after?: unknown
+  /**
+   * Who made the change, when that is not whoever the request came from: a
+   * sign-in is made by the person signing in, whatever session or token was
+   * sent along. The row then names no token and no API key.
+   */
+  actorUserId?: string
 }
 
 export function setAudit(
@@ -38,11 +44,21 @@ function auditRow(
   req: Request,
   subject: AuditSubject
 ): Insertable<AuditLogTable> {
+  const actor =
+    subject.actorUserId == null
+      ? {
+          actor_user_id: req.actor?.userId ?? null,
+          api_token_id: req.actor?.apiTokenId ?? null,
+          user_api_key_id: req.actor?.apiKey?.id ?? null
+        }
+      : {
+          actor_user_id: subject.actorUserId,
+          api_token_id: null,
+          user_api_key_id: null
+        }
   return {
     id: makeId('audit'),
-    actor_user_id: req.actor?.userId ?? null,
-    api_token_id: req.actor?.apiTokenId ?? null,
-    user_api_key_id: req.actor?.apiKey?.id ?? null,
+    ...actor,
     method: req.method,
     path: req.originalUrl.split('?')[0],
     entity_type: subject.entityType ?? null,
@@ -64,7 +80,7 @@ export async function auditInTransaction(
   subject: AuditSubject
 ): Promise<void> {
   await tx.insertInto('audit_log').values(auditRow(req, subject)).execute()
-  skipAudit(locals)
+  locals.audited = true
 }
 
 /**
@@ -84,7 +100,12 @@ export function withAudit(db: Kysely<Database>): RequestHandler {
     }
 
     res.on('finish', () => {
-      if (res.statusCode >= 400 || res.locals.skipAudit === true) return
+      if (
+        res.statusCode >= 400 ||
+        res.locals.skipAudit === true ||
+        res.locals.audited === true
+      )
+        return
       const subject = (res.locals.audit ?? {}) as AuditSubject
       db.insertInto('audit_log')
         .values(auditRow(req, subject))

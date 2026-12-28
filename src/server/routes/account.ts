@@ -267,14 +267,21 @@ async function readAdministeredAccount(
   }
 }
 
+/**
+ * Charges an account's action, or refuses it past `maximum` in the window (15
+ * minutes unless given). `email` also counts it against that address, and
+ * `cost` is how many attempts it uses.
+ */
 async function limit(
   db: Kysely<Database>,
   userId: string,
   action: string,
   maximum: number,
-  email?: string,
-  windowSec = 900,
-  cost = 1
+  {
+    email,
+    windowSec = 900,
+    cost = 1
+  }: { email?: string; windowSec?: number; cost?: number } = {}
 ): Promise<void> {
   const rules: LimitRule[] = [
     {
@@ -547,15 +554,10 @@ export function accountRoutes(
         // A guess at the current password is the one thing to hold down hard. An
         // email code has its own attempt count, and whoever forgot should get in.
         if (body.reset == null) {
-          await limit(
-            tx,
-            userId,
-            'passwordGuess',
-            3,
-            undefined,
-            3600,
-            Math.max(1, candidates.length)
-          )
+          await limit(tx, userId, 'passwordGuess', 3, {
+            windowSec: 3600,
+            cost: Math.max(1, candidates.length)
+          })
         } else await limit(tx, userId, 'password', 10)
         const allowed =
           body.reset == null ||
@@ -635,7 +637,7 @@ export function accountRoutes(
       const body = cleanBody(asAccountEmailRequest, req.body)
       const pending = await db.transaction().execute(async tx => {
         await lockAccount(tx, userId)
-        await limit(tx, userId, 'emailRequest', 10, body.email)
+        await limit(tx, userId, 'emailRequest', 10, { email: body.email })
         return await requestAccountEmail(
           tx,
           userId,

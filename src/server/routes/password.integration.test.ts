@@ -3,6 +3,7 @@ import type { KyselyPlugin } from 'kysely'
 import { after, before, beforeEach, describe, it } from 'mocha'
 
 import { TeamStationClient } from '../../common/api'
+import { makeId } from '../../common/ids'
 import {
   asArgonParameters,
   legacyPasswordForms
@@ -38,6 +39,7 @@ import {
   unknownHashDigest
 } from '../auth/passwords'
 import { clientNetwork, recordAttempts } from '../auth/rateLimit'
+import { hashToken, makeToken } from '../auth/tokens'
 import { authRoutes } from './auth'
 
 const legacy = '$2b$11$legacy-fixture-not-a-live-password'
@@ -197,6 +199,15 @@ describe('password hashing and email-reset HTTP protocol', function () {
         .orderBy('at')
         .execute()
     ).map(row => (row.after as { password?: unknown } | null)?.password)
+  /** A client signed in as Alex, which prepares a new password at once. */
+  const signedInClient = (): TeamStationClient =>
+    new TeamStationClient({
+      baseUrl: h.origin + '/api/v1',
+      token: h.tokens.get(101),
+      passwordKdf: testPasswordKdf,
+      passwordCosts: testPasswordCosts,
+      passwordTargetMs: 1
+    })
   const waitForPasswordAttempt = async (): Promise<void> => {
     for (let attempt = 0; attempt < 200; attempt++) {
       const charged = await h.db
@@ -299,12 +310,7 @@ describe('password hashing and email-reset HTTP protocol', function () {
       .set({ password_hash: storedOld })
       .where('id', '=', userIdOfGumbo(101))
       .execute()
-    const client = new TeamStationClient({
-      baseUrl: h.origin + '/api/v1',
-      token: h.tokens.get(101),
-      passwordKdf: testPasswordKdf,
-      passwordTargetMs: 1
-    })
+    const client = signedInClient()
     expect(
       (await client.signInWithPassword('alex@example.com', oldSecret)).user.id
     ).equals(userIdOfGumbo(101))
@@ -531,13 +537,7 @@ describe('password hashing and email-reset HTTP protocol', function () {
       .set({ password_hash: null })
       .where('id', '=', userIdOfGumbo(101))
       .execute()
-    const client = new TeamStationClient({
-      baseUrl: h.origin + '/api/v1',
-      token: h.tokens.get(101),
-      passwordKdf: testPasswordKdf,
-      passwordCosts: testPasswordCosts,
-      passwordTargetMs: 1
-    })
+    const client = signedInClient()
     // Every way a password is set gives the record a fresh server salt,
     // which is what identifies the credential: setting the first one,
     // changing it with the current one, and resetting it with a code.
@@ -960,12 +960,7 @@ describe('password hashing and email-reset HTTP protocol', function () {
 
     it('marks a password an updated client sets, and not one an older client sets', async () => {
       await withRecordOf(legacyHash)
-      const signedIn = new TeamStationClient({
-        baseUrl: h.origin + '/api/v1',
-        token: h.tokens.get(101),
-        passwordKdf: testPasswordKdf,
-        passwordTargetMs: 1
-      })
+      const signedIn = signedInClient()
       await signedIn.setAccountPassword(
         'new lowercase passphrase',
         composed,
@@ -1005,12 +1000,7 @@ describe('password hashing and email-reset HTTP protocol', function () {
 
     it("accepts the current password's legacy hash when changing it, each hash a guess", async () => {
       await withRecordOf(legacyHash)
-      const signedIn = new TeamStationClient({
-        baseUrl: h.origin + '/api/v1',
-        token: h.tokens.get(101),
-        passwordKdf: testPasswordKdf,
-        passwordTargetMs: 1
-      })
+      const signedIn = signedInClient()
       await signedIn.setAccountPassword(
         'new lowercase passphrase',
         composed,
@@ -1470,6 +1460,120 @@ describe('password hashing and email-reset HTTP protocol', function () {
       expect(response.status).equals(413)
       expect(await noteAttempts()).equals(0)
       expect(hashes).equals(0)
+    })
+  })
+
+  describe('sign-in audit', () => {
+    beforeEach(function () {
+      traceNote(this.currentTest?.title ?? '')
+    })
+    /** A machine token of the other person's, by its row's id. */
+    const machineToken = async (): Promise<{ id: string; token: string }> => {
+      const token = makeToken()
+      const id = makeId('apiToken')
+      await h.db
+        .insertInto('api_tokens')
+        .values({
+          id,
+          user_id: userIdOfGumbo(102),
+          token_hash: hashToken(token),
+          label: 'fixture',
+          scopes: []
+        })
+        .execute()
+      return { id, token }
+    }
+    /**
+     * Every row a sign-in's path has, whatever it names, once the middleware,
+     * which writes after the answer, has had time to add one.
+     */
+    const rows = async (): Promise<unknown[]> => {
+      await new Promise(resolve => setTimeout(resolve, 100))
+      const written = await h.db
+        .selectFrom('audit_log')
+        .select([
+          'actor_user_id',
+          'api_token_id',
+          'user_api_key_id',
+          'entity_id'
+        ])
+        .where('path', '=', '/api/v1/auth/password')
+        .execute()
+      traceNote(`audit rows: ${JSON.stringify(written)}`)
+      return written
+    }
+    const alex = userIdOfGumbo(101)
+    const body = {
+      email: 'alex@example.com',
+      clientHash: canonicalHash,
+      legacyClientHashes: [legacyHash],
+      normalized: true
+    }
+
+    it("names the account signed in to for an upgrade, with no token or key, though another person's session or machine token sent it", async () => {
+      const machine = await machineToken()
+      for (const [sender, token] of [
+        ['session', h.tokens.get(102)!],
+        [`machine token ${machine.id}`, machine.token]
+      ]) {
+        traceNote(
+          `${alex} signs in, sent with ${userIdOfGumbo(102)}'s ${sender}`
+        )
+        await h.db
+          .deleteFrom('audit_log')
+          .where('path', '=', '/api/v1/auth/password')
+          .execute()
+        await withRecordOf(legacyHash)
+        expect(
+          (await h.request('POST', '/auth/password', body, token)).status
+        ).equals(200)
+        expect(await rows(), sender).deep.equals([
+          {
+            actor_user_id: alex,
+            api_token_id: null,
+            user_api_key_id: null,
+            entity_id: alex
+          }
+        ])
+      }
+    })
+
+    it('leaves a sign-in that upgrades nothing to the middleware, which names the token that sent it and its person', async () => {
+      const machine = await machineToken()
+      await withRecordOf(canonicalHash, true)
+      expect(
+        (await h.request('POST', '/auth/password', body, machine.token)).status
+      ).equals(200)
+      expect(await rows()).deep.equals([
+        {
+          actor_user_id: userIdOfGumbo(102),
+          api_token_id: machine.id,
+          user_api_key_id: null,
+          entity_id: null
+        }
+      ])
+    })
+
+    it('refuses an email of 255 characters on both password routes, and takes one of 254', async () => {
+      const email = (length: number): string =>
+        'a'.repeat(length - '@example.com'.length) + '@example.com'
+      for (const [route, sent, answered] of [
+        ['/auth/password', { clientHash: proof }, 401],
+        ['/auth/password/parameters', {}, 200]
+      ] as const)
+        for (const [length, status] of [
+          [255, 400],
+          [254, answered]
+        ]) {
+          traceNote(`${route} with an email of ${length} characters`)
+          const response = await h.request(
+            'POST',
+            route,
+            { ...sent, email: email(length) },
+            null
+          )
+          expect(response.status, `${route} ${length}`).equals(status)
+        }
     })
   })
 })

@@ -4580,7 +4580,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                   type: 'object',
                   required: ['email', 'clientHash'],
                   properties: {
-                    email: { type: 'string' },
+                    email: { type: 'string', maxLength: 254 },
                     clientHash: clientHashSchema,
                     legacyClientHashes: {
                       ...legacyClientHashesSchema,
