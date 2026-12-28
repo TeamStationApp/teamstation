@@ -1,9 +1,8 @@
 import { expect } from 'chai'
-import { sql } from 'kysely'
+import type { KyselyPlugin } from 'kysely'
 import { after, before, beforeEach, describe, it } from 'mocha'
 
 import { TeamStationClient } from '../../common/api'
-import { makeId } from '../../common/ids'
 import {
   asArgonParameters,
   legacyPasswordForms
@@ -14,26 +13,29 @@ import {
   VECTOR_PARAMETERS
 } from '../../common/passwordVectors'
 import { userIdOfGumbo } from '../../common/userId'
-import { type AccountHarness, accountHarness } from '../../test/accountHarness'
+import {
+  type AccountHarness,
+  accountHarness,
+  HarnessHasher
+} from '../../test/accountHarness'
+import { traceHttp, traceNote } from '../../test/httpTrace'
 import {
   signInTestAccount,
   testPasswordCosts,
   testPasswordKdf,
   testPasswordParameters
 } from '../../test/passwordFixtures'
+import { withNormalizedMark } from '../../test/passwordRecords'
 import { createEmailCode } from '../auth/emailCodes'
 import {
   clientHashDigest,
-  countMarkedShare,
   createPasswordRecord,
   credentialKey,
-  databaseShareStore,
-  MarkedShare,
+  hashPassword,
   nativeArgon,
-  readPasswordRecord,
-  withNormalizedMark
+  readPasswordRecord
 } from '../auth/passwords'
-import { serverConfig } from '../serverConfig'
+import { recordAttempts } from '../auth/rateLimit'
 import { authRoutes } from './auth'
 
 const legacy = '$2b$11$legacy-fixture-not-a-live-password'
@@ -48,8 +50,15 @@ const body = (): {
 describe('password hashing and email-reset HTTP protocol', function () {
   this.timeout(60000)
   let h: AccountHarness
+  /** The hasher of the routes at /worker-2, as another worker has its own. */
+  const secondWorker = new HarnessHasher()
   before(async () => {
-    h = await accountHarness()
+    h = await accountHarness(undefined, (app, { db, sendCode }) => {
+      // The app trusts its loopback proxy's X-Forwarded-For for the client,
+      // as production's does (src/server/index.ts).
+      app.set('trust proxy', 'loopback')
+      app.use('/worker-2', authRoutes(db, { sendCode, hasher: secondWorker }))
+    })
   })
   after(async () => {
     await h?.close()
@@ -57,11 +66,12 @@ describe('password hashing and email-reset HTTP protocol', function () {
   beforeEach(async () => {
     await h.resetLimits()
     await h.db
-      .deleteFrom('system_settings')
-      .where('key', '=', 'password.markedShare')
+      .deleteFrom('audit_log')
+      .where('path', 'like', '%/auth/password')
       .execute()
-    await h.markedShare.forget()
     h.controls.failMail = false
+    h.hasher.controls.digest = nativeArgon
+    secondWorker.controls.digest = nativeArgon
     await h.db
       .updateTable('users')
       .set({ password_hash: legacy, login_enabled: true, merged_into: null })
@@ -99,6 +109,92 @@ describe('password hashing and email-reset HTTP protocol', function () {
   /** The names of the parameters the handshake answers an address with. */
   const handshakeKeys = async (email: string): Promise<string[]> =>
     Object.keys(asArgonParameters(await (await handshake(email)).json()))
+  // Fixed vectors, with their client hashes under VECTOR_PARAMETERS: a record
+  // made with those parameters is what a client signs in against, since it
+  // derives with the record's own saved parameters.
+  const vector = (id: string): PasswordVector =>
+    PASSWORD_VECTORS.find(v => v.id === id)!
+  /** The canonical hash of either form of the accented password. */
+  const canonicalHash = vector('accent-nfc').canonicalHash
+  /** The hash of its decomposed form, which an older record can hold. */
+  const legacyHash = vector('accent-nfd').legacyHash
+  /** Gives Alex a record of `hash`, unmarked unless asked. */
+  const withRecordOf = async (
+    hash: string,
+    marked = false
+  ): Promise<string> => {
+    const unmarked = await createPasswordRecord(hash, VECTOR_PARAMETERS)
+    const record = marked ? withNormalizedMark(unmarked) : unmarked
+    await h.db
+      .updateTable('users')
+      .set({ password_hash: record })
+      .where('id', '=', userIdOfGumbo(101))
+      .execute()
+    return record
+  }
+  /** The attempts charged against a sign-in rule's key: by default Alex's address. */
+  const charged = async (
+    key = 'alex@example.com',
+    scope = 'password.address'
+  ): Promise<number> =>
+    (
+      await h.db
+        .selectFrom('rate_events')
+        .select('id')
+        .where('scope', '=', scope)
+        .where('key', '=', key)
+        .execute()
+    ).length
+  /** Empties every window, then leaves `count` attempts in this one. */
+  const seedAttempts = async (
+    count: number,
+    key = 'alex@example.com',
+    scope = 'password.address'
+  ): Promise<void> => {
+    await h.resetLimits()
+    await recordAttempts(
+      h.db,
+      [{ scope, key, limit: count, windowSec: 3600 }],
+      count
+    )
+  }
+  /**
+   * A password sign-in's answer, for Alex unless `body` names somebody else,
+   * from a client at `address` when one is given, in the proving log.
+   */
+  const signIn = async (
+    body: Record<string, unknown>,
+    address?: string,
+    base = '/api/v1'
+  ): Promise<Response> => {
+    const sent = { email: 'alex@example.com', ...body }
+    const response = await fetch(`${h.origin}${base}/auth/password`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...(address == null ? {} : { 'x-forwarded-for': address })
+      },
+      body: JSON.stringify(sent)
+    })
+    if (address != null) traceNote(`from the client at ${address}`)
+    await traceHttp('POST', '/auth/password', sent, response)
+    return response
+  }
+  /** What the audit log says sign-ins did to Alex's stored password. */
+  const audited = async (): Promise<unknown[]> =>
+    (
+      await h.db
+        .selectFrom('audit_log')
+        .select('after')
+        .where('entity_type', '=', 'user')
+        .where('entity_id', '=', userIdOfGumbo(101))
+        .where('path', 'in', [
+          '/api/v1/auth/password',
+          '/worker-2/auth/password'
+        ])
+        .orderBy('at')
+        .execute()
+    ).map(row => (row.after as { password?: unknown } | null)?.password)
   const waitForPasswordAttempt = async (): Promise<void> => {
     for (let attempt = 0; attempt < 200; attempt++) {
       const charged = await h.db
@@ -271,7 +367,7 @@ describe('password hashing and email-reset HTTP protocol', function () {
       })
       .where('id', '=', userIdOfGumbo(101))
       .execute()
-    const signIn = async (deviceModel: unknown): Promise<Response> =>
+    const signInOn = async (deviceModel: unknown): Promise<Response> =>
       await fetch(h.origin + '/api/v1/auth/password', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -281,8 +377,8 @@ describe('password hashing and email-reset HTTP protocol', function () {
           deviceModel
         })
       })
-    expect((await signIn('x'.repeat(81))).status).equals(400)
-    expect((await signIn('Google Pixel 8')).status).equals(200)
+    expect((await signInOn('x'.repeat(81))).status).equals(400)
+    expect((await signInOn('Google Pixel 8')).status).equals(200)
     const session = await h.db
       .selectFrom('auth_sessions')
       .select(['device_name', 'created_at', 'expires_at'])
@@ -597,49 +693,49 @@ describe('password hashing and email-reset HTTP protocol', function () {
     // An unknown address does a decoy's Argon2 work in a hasher slot of its
     // own, exactly as a real account does in its account's slot: while that
     // slot is held, the address is told to retry, and another address (or
-    // account) is not held up. The slot is held from this process (the app
-    // runs in it and shares the hasher) by a deliberately slow verification
-    // under the same key the sign-in route uses; taking the slot is
-    // synchronous, so "busy" does not depend on two requests racing.
+    // account) is not held up. The slot is held from here, in the routes' own
+    // hasher, by a check that ends when this test lets it, under the same key
+    // the sign-in route uses; taking the slot is synchronous, so "busy" does
+    // not depend on two requests racing.
     await h.resetLimits()
     await h.db
       .updateTable('users')
       .set({ password_hash: invalid, merged_into: null })
       .where('id', '=', userIdOfGumbo(101))
       .execute()
-    const signIn = async (email: string): Promise<number> =>
-      (
-        await h.request(
-          'POST',
-          '/auth/password',
-          { email, clientHash: 'cd'.repeat(32) },
-          null
-        )
-      ).status
+    const wrong = async (email: string): Promise<number> =>
+      (await signIn({ email, clientHash: 'cd'.repeat(32) })).status
     const slow = readPasswordRecord(invalid)!
     const holding = async (
       accountKey: string,
       during: () => Promise<number[]>
     ): Promise<number[]> => {
       let released = false
-      const held = clientHashDigest(
-        proof,
-        { ...slow, server: { ...slow.server, iterations: 400 } },
-        accountKey
-      ).finally(() => {
-        released = true
-      })
+      let release!: () => void
+      h.hasher.controls.digest = async () => {
+        await new Promise<void>(resolve => {
+          release = resolve
+        })
+        return 'ff'.repeat(32)
+      }
+      const held = clientHashDigest(proof, slow, accountKey, h.hasher).finally(
+        () => {
+          released = true
+        }
+      )
+      h.hasher.controls.digest = nativeArgon
       try {
         const statuses = await during()
         expect(released, 'the held slot outlasted the requests').equals(false)
         return statuses
       } finally {
+        release()
         await held
       }
     }
     const pair = async (busy: string, free: string): Promise<number[]> => [
-      await signIn(busy),
-      await signIn(free)
+      await wrong(busy),
+      await wrong(free)
     ]
     const forAlex = await holding(
       userIdOfGumbo(101),
@@ -658,113 +754,35 @@ describe('password hashing and email-reset HTTP protocol', function () {
   })
 
   it('caps one client spraying unknown addresses, each of which costs a verify', async function () {
-    // Every unknown address now costs an Argon2 verify (a decoy), so the cap
-    // on a client's attempts across every address is what bounds the work.
-    // The app trusts its loopback proxy's X-Forwarded-For for the client, as
-    // production's does (src/server/index.ts).
+    // Every unknown address costs an Argon2 check, so the cap on a client's
+    // attempts across every address is what bounds the work.
     this.timeout(240000)
-    const proxied = await accountHarness(undefined, app => {
-      app.set('trust proxy', 'loopback')
-    })
-    try {
-      const attempt = async (client: string, email: string): Promise<number> =>
-        (
-          await fetch(proxied.origin + '/api/v1/auth/password', {
-            method: 'POST',
-            headers: {
-              'content-type': 'application/json',
-              'x-forwarded-for': client
-            },
-            body: JSON.stringify({ email, clientHash: proof })
-          })
-        ).status
-      let refusedAt = -1
-      for (let i = 0; i < 80 && refusedAt < 0; i++) {
-        const status = await attempt('203.0.113.9', `spray-${i}@example.com`)
-        if (status === 429) refusedAt = i
-        else expect(status, `address ${i}`).equals(401)
-      }
-      // Refused within the client's cap (50 an hour), though each address
-      // was tried once, far under its own limit.
-      expect(refusedAt).within(1, 50)
-      const byClient = await proxied.db
-        .selectFrom('rate_events')
-        .select('id')
-        .where('scope', '=', 'password.ip')
-        .where('key', '=', '203.0.113.9')
-        .execute()
-      expect(byClient).length(refusedAt)
-      // Another client is not held up by it.
-      expect(await attempt('203.0.113.10', 'spray-x@example.com')).equals(401)
-    } finally {
-      await proxied.close()
+    const attempt = async (client: string, email: string): Promise<number> =>
+      (await signIn({ email, clientHash: proof }, client)).status
+    let refusedAt = -1
+    for (let i = 0; i < 80 && refusedAt < 0; i++) {
+      const status = await attempt('203.0.113.9', `spray-${i}@example.com`)
+      if (status === 429) refusedAt = i
+      else expect(status, `address ${i}`).equals(401)
     }
+    // Refused at the client's cap (50 an hour), though each address was
+    // tried once, far under its own limit.
+    expect(refusedAt).equals(50)
+    expect(await charged('203.0.113.9', 'password.ip')).equals(50)
+    // Another client is not held up by it.
+    expect(await attempt('203.0.113.10', 'spray-x@example.com')).equals(401)
   })
 
   describe('passwords with more than one Unicode form', () => {
-    // Fixed vectors, with their client hashes under VECTOR_PARAMETERS: a
-    // record made with those parameters is what a client signs in against,
-    // since it derives with the record's own saved parameters.
-    const vector = (id: string): PasswordVector =>
-      PASSWORD_VECTORS.find(v => v.id === id)!
     const ascii = vector('ascii')
-    const nfc = vector('accent-nfc')
-    const nfd = vector('accent-nfd')
-    const composed = nfc.password
-    const decomposed = nfd.password
-    /** The canonical hash of either form, and the decomposed form's legacy one. */
-    const canonicalHash = nfc.canonicalHash
-    const legacyHash = nfd.legacyHash
-    const withRecordOf = async (hash: string): Promise<string> => {
-      const record = await createPasswordRecord(hash, VECTOR_PARAMETERS)
-      await h.db
-        .updateTable('users')
-        .set({ password_hash: record })
-        .where('id', '=', userIdOfGumbo(101))
-        .execute()
-      return record
-    }
-    const post = async (body: Record<string, unknown>): Promise<Response> =>
-      await h.request(
-        'POST',
-        '/auth/password',
-        { email: 'alex@example.com', ...body },
-        null
-      )
+    const composed = vector('accent-nfc').password
+    const decomposed = vector('accent-nfd').password
+    const post = signIn
     const client = (): TeamStationClient =>
       new TeamStationClient({
         baseUrl: h.origin + '/api/v1',
         passwordKdf: testPasswordKdf
       })
-    const charged = async (): Promise<number> =>
-      (
-        await h.db
-          .selectFrom('rate_events')
-          .select('id')
-          .where('scope', '=', 'password.address')
-          .where('key', '=', 'alex@example.com')
-          .execute()
-      ).length
-
-    // Each test reads the audit rows of its own sign-ins.
-    beforeEach(async () => {
-      await h.db
-        .deleteFrom('audit_log')
-        .where('path', '=', '/api/v1/auth/password')
-        .execute()
-    })
-    /** What the audit log says sign-ins did to Alex's stored password. */
-    const audited = async (): Promise<unknown[]> =>
-      (
-        await h.db
-          .selectFrom('audit_log')
-          .select('after')
-          .where('entity_type', '=', 'user')
-          .where('entity_id', '=', userIdOfGumbo(101))
-          .where('path', '=', '/api/v1/auth/password')
-          .orderBy('at')
-          .execute()
-      ).map(row => (row.after as { password?: unknown } | null)?.password)
 
     it('signs in a decomposed record from either form, then holds the canonical one', async () => {
       expect(legacyPasswordForms(composed)).deep.equals([decomposed])
@@ -790,8 +808,8 @@ describe('password hashing and email-reset HTTP protocol', function () {
       const canonical = canonicalHash
       expect((await post({ clientHash: canonical })).status).equals(200)
       expect((await post({ clientHash: legacyHash })).status).equals(401)
-      // A marked record takes no legacy hash: the right one beside a wrong
-      // canonical hash signs nobody in and stores nothing.
+      // A marked record is matched by no legacy hash: the right one beside a
+      // wrong canonical hash signs nobody in and stores nothing.
       expect(
         (
           await post({
@@ -809,7 +827,7 @@ describe('password hashing and email-reset HTTP protocol', function () {
       expect(await stored()).equals(upgraded)
     })
 
-    it('charges every candidate before checking, and upgrades nothing it refuses', async () => {
+    it('charges every candidate it checks, and upgrades nothing it refuses', async () => {
       const legacy = await withRecordOf(legacyHash)
       const wrong = await post({
         clientHash: 'ab'.repeat(32),
@@ -856,22 +874,16 @@ describe('password hashing and email-reset HTTP protocol', function () {
       expect(await stored()).equals(legacy)
     })
 
-    it('costs one attempt per candidate, one once the record is marked, and marks an unmarked record the canonical hash matches without changing its credential', async () => {
+    it('marks an unmarked record the canonical hash matches, without changing its credential', async () => {
       // An unmarked record that already holds the canonical hash (set by an
-      // earlier client from a composed password): the client offers legacy
-      // hashes, the canonical one matches, and the record is marked.
+      // earlier client from a composed password).
       const unmarked = await withRecordOf(canonicalHash)
-      expect(readPasswordRecord(unmarked)!.client.normalized).equals(undefined)
-      await client().signInWithPassword('alex@example.com', composed)
-      expect(await charged()).equals(2)
+      const canonical = { clientHash: canonicalHash, normalized: true }
+      expect((await post(canonical)).status).equals(200)
       expect(await stored()).equals(withNormalizedMark(unmarked))
       expect(credentialKey(await stored())).equals(credentialKey(unmarked))
       expect(await audited()).deep.equals(['marked canonical'])
-      // Marked: no legacy hash offered, one attempt.
-      await client().signInWithPassword('alex@example.com', composed)
-      expect(await charged()).equals(3)
-      await client().signInWithPassword('alex@example.com', decomposed)
-      expect(await charged()).equals(4)
+      expect((await post(canonical)).status).equals(200)
       expect(await audited()).deep.equals(['marked canonical'])
     })
 
@@ -900,148 +912,40 @@ describe('password hashing and email-reset HTTP protocol', function () {
       expect(readPasswordRecord(await stored())!.client.normalized).equals(true)
     })
 
-    it('charges each candidate against both the address and the client limits', async function () {
-      this.timeout(120000)
-      const proxied = await accountHarness(undefined, app => {
-        app.set('trust proxy', 'loopback')
-      })
-      try {
-        await proxied.db
-          .updateTable('users')
-          .set({
-            password_hash: await createPasswordRecord(
-              legacyHash,
-              VECTOR_PARAMETERS
-            )
-          })
-          .where('id', '=', userIdOfGumbo(101))
-          .execute()
-        const response = await fetch(proxied.origin + '/api/v1/auth/password', {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            'x-forwarded-for': '203.0.113.21'
-          },
-          body: JSON.stringify({
-            email: 'alex@example.com',
-            clientHash: 'ab'.repeat(32),
-            legacyClientHashes: ['cd'.repeat(32), 'ef'.repeat(32)]
-          })
-        })
-        expect(response.status).equals(401)
-        const events = async (scope: string, key: string): Promise<number> =>
-          (
-            await proxied.db
-              .selectFrom('rate_events')
-              .select('id')
-              .where('scope', '=', scope)
-              .where('key', '=', key)
-              .execute()
-          ).length
-        expect(await events('password.address', 'alex@example.com')).equals(3)
-        expect(await events('password.ip', '203.0.113.21')).equals(3)
-      } finally {
-        await proxied.close()
-      }
-    })
-
-    it('keeps a reset code asked for before a legacy record was upgraded', async () => {
-      const legacy = await withRecordOf(legacyHash)
-      const pending = await reset()
-      await client().signInWithPassword('alex@example.com', composed)
-      const upgraded = await stored()
-      expect(upgraded).not.equals(legacy)
-      expect(readPasswordRecord(upgraded)!.hash).not.equals(
-        readPasswordRecord(legacy)!.hash
-      )
-      expect(credentialKey(upgraded)).equals(credentialKey(legacy))
-      expect((await update(pending)).status).equals(200)
-    })
-
-    it('verifies only the candidates its limit has room for, canonical first, and never refuses after the first charge', async () => {
-      const legacy = await withRecordOf(legacyHash)
-      const used = async (count: number): Promise<void> => {
-        await h.resetLimits()
-        await h.db
-          .insertInto('rate_events')
-          .values(
-            Array.from({ length: count }, () => ({
-              id: makeId('rateEvent'),
-              scope: 'password.address',
-              key: 'alex@example.com'
-            }))
-          )
-          .execute()
-      }
-      const guess = {
+    it('charges each candidate against both the address and the client limits', async () => {
+      await withRecordOf(legacyHash)
+      const wrong = {
         clientHash: 'ab'.repeat(32),
-        legacyClientHashes: [legacyHash]
+        legacyClientHashes: ['cd'.repeat(32), 'ef'.repeat(32)]
       }
-      // Room for both: the legacy hash is charged, verified and signs in.
-      await used(8)
-      expect((await post(guess)).status).equals(200)
-      expect(await charged()).equals(10)
-      // Room for one: only the canonical hash is charged and verified, so
-      // the legacy one, though right, is not tried: the usual refusal, and
-      // no charge left behind by a second step that could not be paid.
-      await used(9)
-      expect((await post(guess)).status).equals(401)
-      expect(await charged()).equals(10)
-      expect(await stored()).equals(legacy)
-      // The window is full now: refused before anything is looked up.
-      expect((await post(guess)).status).equals(429)
-      expect(await charged()).equals(10)
-      // With every limit scaled down to two attempts, three candidates on
-      // an empty window verify the first two.
-      const saved = serverConfig.testSettings
-      serverConfig.testSettings = true
-      await h.db
-        .insertInto('system_settings')
-        .values({ key: 'test.rateLimitScale', value: JSON.stringify(0.2) })
-        .execute()
-      try {
-        await h.resetLimits()
-        expect(
-          (
-            await post({
-              clientHash: 'ab'.repeat(32),
-              legacyClientHashes: [legacyHash, 'cd'.repeat(32)]
-            })
-          ).status
-        ).equals(200)
-        expect(await charged()).equals(2)
-      } finally {
-        serverConfig.testSettings = saved
-        await h.db
-          .deleteFrom('system_settings')
-          .where('key', '=', 'test.rateLimitScale')
-          .execute()
-      }
+      expect((await post(wrong, '203.0.113.21')).status).equals(401)
+      expect(await charged()).equals(3)
+      expect(await charged('203.0.113.21', 'password.ip')).equals(3)
     })
 
-    it('looks nothing up for a sign-in already over its limit', async function () {
-      this.timeout(120000)
-      // The share is read once for every lookup, known address or not.
-      let reads = 0
+    it('looks nothing up for a sign-in already over its limit', async () => {
+      let lookups = 0
+      const counting: KyselyPlugin = {
+        transformQuery: ({ node }) => {
+          if (JSON.stringify(node).includes('"user_emails"')) lookups++
+          return node
+        },
+        transformResult: async ({ result }) => result
+      }
       const probe = await accountHarness(undefined, (app, { db, sendCode }) => {
-        const store = databaseShareStore(db)
         app.use(
           '/probe',
-          authRoutes(db, {
+          authRoutes(db.withPlugin(counting), {
             sendCode,
-            markedShare: new MarkedShare({
-              ...store,
-              read: async () => {
-                reads++
-                return await store.read()
-              }
+            hasher: new HarnessHasher({
+              digest: async () => 'ff'.repeat(32)
             })
           })
         )
       })
       try {
         for (const email of ['alex@example.com', 'nobody@example.com']) {
-          reads = 0
+          lookups = 0
           const attempt = async (): Promise<number> =>
             (
               await fetch(probe.origin + '/probe/auth/password', {
@@ -1050,14 +954,13 @@ describe('password hashing and email-reset HTTP protocol', function () {
                 body: JSON.stringify({ email, clientHash: 'ab'.repeat(32) })
               })
             ).status
-          let refused = -1
-          for (let i = 0; i < 20 && refused < 0; i++)
-            if ((await attempt()) === 429) refused = i
           // Ten an address: the eleventh is refused, having looked nothing up.
-          expect(refused, email).equals(10)
-          expect(reads, email).equals(10)
+          for (let i = 0; i < 10; i++)
+            expect(await attempt(), email).equals(401)
+          const looked = lookups
+          expect(looked, email).at.least(10)
           expect(await attempt(), email).equals(429)
-          expect(reads, email).equals(10)
+          expect(lookups, email).equals(looked)
         }
       } finally {
         await probe.close()
@@ -1117,92 +1020,6 @@ describe('password hashing and email-reset HTTP protocol', function () {
       expect(readPasswordRecord(await stored())!.client.normalized).equals(true)
     })
 
-    it('answers an unknown address like a never-touched account, however many records are marked', async () => {
-      // Alex: a record no updated client has signed in with (ASCII, unmarked).
-      await withRecordOf(ascii.canonicalHash)
-      const markAll = async (normalized: boolean): Promise<void> => {
-        await sql`update users set password_hash = (case when ${normalized} then jsonb_set(password_hash::jsonb, '{client,normalized}', 'true') else password_hash::jsonb #- '{client,normalized}' end)::text where password_hash like '{%'`.execute(
-          h.db
-        )
-        // Counted afresh from nothing kept: one handshake starts the count,
-        // and the next one answers with it.
-        await h.db
-          .deleteFrom('system_settings')
-          .where('key', '=', 'password.markedShare')
-          .execute()
-        await h.markedShare.forget()
-        await handshake('nobody@example.com')
-        await h.markedShare.counted()
-      }
-      // Today: no record marked yet, as after the release.
-      await markAll(false)
-      expect(await handshakeKeys('nobody@example.com')).deep.equals(
-        await handshakeKeys('alex@example.com')
-      )
-      expect(await handshakeKeys('nobody@example.com')).not.includes(
-        'normalized'
-      )
-      // Every record marked: an unknown address is marked too.
-      await markAll(true)
-      expect(await handshakeKeys('nobody@example.com')).deep.equals(
-        await handshakeKeys('alex@example.com')
-      )
-      expect(await handshakeKeys('nobody@example.com')).includes('normalized')
-      await markAll(false)
-    })
-
-    it('counts the marked share over the records a sign-in can reach', async () => {
-      await h.db
-        .updateTable('users')
-        .set({
-          password_hash: withNormalizedMark(await withRecordOf(canonicalHash))
-        })
-        .where('id', '=', userIdOfGumbo(101))
-        .execute()
-      await sql`update users set password_hash = (password_hash::jsonb #- '{client,normalized}')::text where password_hash like '{%' and id <> ${userIdOfGumbo(101)}`.execute(
-        h.db
-      )
-      expect(await countMarkedShare(h.db)).greaterThan(0)
-      // Disabled, Alex's marked record no longer counts.
-      await h.db
-        .updateTable('users')
-        .set({ login_enabled: false })
-        .where('id', '=', userIdOfGumbo(101))
-        .execute()
-      expect(await countMarkedShare(h.db)).equals(0)
-    })
-
-    it('keeps the marked share for every worker, so a fresh one never answers below it', async () => {
-      const markAll = async (normalized: boolean): Promise<void> => {
-        await sql`update users set password_hash = (case when ${normalized} then jsonb_set(password_hash::jsonb, '{client,normalized}', 'true') else password_hash::jsonb #- '{client,normalized}' end)::text where password_hash like '{%'`.execute(
-          h.db
-        )
-      }
-      const store = databaseShareStore(h.db)
-      // The one account with a readable record, so there is a share to count.
-      await withRecordOf(canonicalHash)
-      try {
-        await markAll(true)
-        const first = new MarkedShare(store)
-        // The first answer starts the count without waiting on it.
-        await first.current()
-        await first.counted()
-        expect(await first.current()).equals(1)
-        expect(await store.read()).equals(1)
-        // Fewer marked now (as in a restored copy): a worker started later
-        // still answers the kept share, and its own count does not lower it.
-        await markAll(false)
-        const second = new MarkedShare(store)
-        expect(await second.current()).equals(1)
-        await second.counted()
-        expect(await second.current()).equals(1)
-        await store.raise(0.5)
-        expect(await store.read()).equals(1)
-      } finally {
-        await markAll(false)
-      }
-    })
-
     it("accepts the current password's legacy hash when changing it, each hash a guess", async () => {
       await withRecordOf(legacyHash)
       const signedIn = new TeamStationClient({
@@ -1218,16 +1035,9 @@ describe('password hashing and email-reset HTTP protocol', function () {
         Promise.resolve(testPasswordCosts)
       )
       // The canonical and the legacy hash: two guesses.
-      expect(
-        (
-          await h.db
-            .selectFrom('rate_events')
-            .select('id')
-            .where('scope', '=', 'account.passwordGuess')
-            .where('key', '=', userIdOfGumbo(101))
-            .execute()
-        ).length
-      ).equals(2)
+      expect(await charged(userIdOfGumbo(101), 'account.passwordGuess')).equals(
+        2
+      )
       expect(
         (
           await client().signInWithPassword(
@@ -1236,6 +1046,314 @@ describe('password hashing and email-reset HTTP protocol', function () {
           )
         ).user.id
       ).equals(userIdOfGumbo(101))
+    })
+  })
+
+  describe('public sign-in', () => {
+    beforeEach(function () {
+      traceNote(this.currentTest?.title ?? '')
+    })
+    const composed = vector('accent-nfc').password
+    /** Hashes of no password here. */
+    const wrong = 'ab'.repeat(32)
+    const others = ['cd'.repeat(32), 'ef'.repeat(32)]
+    const unknown = 'missing@example.com'
+    const noteAttempts = async (
+      email = 'alex@example.com'
+    ): Promise<number> => {
+      const used = await charged(email)
+      traceNote(`${email} has used ${used} attempts`)
+      return used
+    }
+
+    it('answers the same seven parameters for a marked account, an unmarked one, a disabled one, one with an unreadable password and an unknown address', async () => {
+      const seven = [
+        'algorithm',
+        'version',
+        'memoryKiB',
+        'iterations',
+        'parallelism',
+        'hashLength',
+        'salt'
+      ]
+      const answer = async (email: string): Promise<Record<string, unknown>> =>
+        (await (await handshake(email)).json()) as Record<string, unknown>
+      const setAlex = async (patch: {
+        password_hash?: string
+        login_enabled?: boolean
+      }): Promise<void> => {
+        await h.db
+          .updateTable('users')
+          .set(patch)
+          .where('id', '=', userIdOfGumbo(101))
+          .execute()
+      }
+      for (const marked of [true, false]) {
+        await withRecordOf(canonicalHash, marked)
+        traceNote(`alex@example.com has a record, marked: ${marked}`)
+        const answered = await answer('alex@example.com')
+        expect(Object.keys(answered)).deep.equals(seven)
+        expect(answered).deep.equals({ ...VECTOR_PARAMETERS })
+      }
+      const made: Array<Record<string, unknown>> = []
+      traceNote('alex@example.com has sign-in switched off')
+      await setAlex({ login_enabled: false })
+      made.push(await answer('alex@example.com'))
+      traceNote('alex@example.com has a password that cannot be read')
+      await setAlex({ login_enabled: true, password_hash: legacy })
+      made.push(await answer('alex@example.com'))
+      traceNote(`${unknown} has no account`)
+      made.push(await answer(unknown), await answer(unknown))
+      for (const answered of made) {
+        expect(Object.keys(answered)).deep.equals(seven)
+        expect(answered.iterations).within(160, 250)
+      }
+      // Made up from the address: the same each time, whatever became of it.
+      expect(made[0]).deep.equals(made[1])
+      expect(made[2]).deep.equals(made[3])
+      expect(made[0].salt).not.equals(made[2].salt)
+    })
+
+    it('signs in an account hashPassword seeded, through the client the rigs use, for one attempt', async () => {
+      const password = 'invented seed password'
+      await h.db
+        .updateTable('users')
+        .set({ password_hash: await hashPassword(password) })
+        .where('id', '=', userIdOfGumbo(101))
+        .execute()
+      expect(
+        await signInTestAccount(h.origin + '/api/v1', {
+          email: 'alex@example.com',
+          password
+        })
+      ).to.be.a('string')
+      expect(await noteAttempts()).equals(1)
+    })
+
+    it('says too many attempts, not a wrong password, when a hash could not be checked, for an account and an unknown address alike', async () => {
+      const older = await withRecordOf(legacyHash)
+      const answers: unknown[] = []
+      for (const email of ['alex@example.com', unknown]) {
+        await seedAttempts(9, email)
+        await noteAttempts(email)
+        const response = await signIn({
+          email,
+          clientHash: wrong,
+          legacyClientHashes: [legacyHash],
+          normalized: true
+        })
+        expect(response.status, email).equals(429)
+        const { code, message } = (await response.json()) as {
+          code: string
+          message: string
+        }
+        expect(message, email).matches(
+          /^Too many attempts\. Try again in \d+ (second|minute)s?\.$/
+        )
+        answers.push(code)
+        expect(await noteAttempts(email)).equals(10)
+      }
+      expect(answers).deep.equals(['rateLimited', 'rateLimited'])
+      expect(await stored()).equals(older)
+      // With room for both, the older hash signs in.
+      await seedAttempts(8)
+      expect(
+        (await signIn({ clientHash: wrong, legacyClientHashes: [legacyHash] }))
+          .status
+      ).equals(200)
+      expect(await noteAttempts()).equals(10)
+    })
+
+    it('uses one attempt for a right canonical hash with two older ones beside it', async () => {
+      for (const marked of [true, false]) {
+        await h.resetLimits()
+        await withRecordOf(canonicalHash, marked)
+        expect(
+          (
+            await signIn({
+              clientHash: canonicalHash,
+              legacyClientHashes: others,
+              normalized: true
+            })
+          ).status
+        ).equals(200)
+        expect(await noteAttempts()).equals(1)
+      }
+    })
+
+    it('uses three attempts for a wrong password with two older hashes, on a marked record, an unmarked one and an unknown address', async () => {
+      const answers: unknown[] = []
+      const wrongPassword = async (email: string): Promise<void> => {
+        await h.resetLimits()
+        const response = await signIn({
+          email,
+          clientHash: wrong,
+          legacyClientHashes: others,
+          normalized: true
+        })
+        answers.push([
+          response.status,
+          await response.json(),
+          await noteAttempts(email)
+        ])
+      }
+      for (const marked of [true, false]) {
+        await withRecordOf(canonicalHash, marked)
+        traceNote(`alex@example.com has a record, marked: ${marked}`)
+        await wrongPassword('alex@example.com')
+      }
+      await wrongPassword(unknown)
+      expect(answers[0]).to.include.members([401, 3])
+      expect(answers[1]).deep.equals(answers[0])
+      expect(answers[2]).deep.equals(answers[0])
+    })
+
+    it("uses three attempts for a new app's two requests to a record in an older form, and upgrades it once", async () => {
+      await withRecordOf(legacyHash)
+      const canonical = { clientHash: canonicalHash, normalized: true }
+      expect((await signIn(canonical)).status).equals(401)
+      expect(await noteAttempts()).equals(1)
+      expect(
+        (await signIn({ ...canonical, legacyClientHashes: [legacyHash] }))
+          .status
+      ).equals(200)
+      expect(await noteAttempts()).equals(3)
+      expect(await audited()).deep.equals(['rehashed canonical'])
+      // The canonical hash alone from then on.
+      expect((await signIn(canonical)).status).equals(200)
+      expect(await noteAttempts()).equals(4)
+    })
+
+    it('signs in the bodies older and newer apps send, and upgrades only for one that hashes the NFC form', async () => {
+      const both = {
+        clientHash: canonicalHash,
+        legacyClientHashes: [legacyHash],
+        normalized: true
+      }
+      const cases: Array<{
+        app: string
+        body: Record<string, unknown>
+        held: string
+        attempts: number
+        marks: boolean
+      }> = [
+        {
+          app: 'before the NFC change, typed composed, on a canonical record',
+          body: { clientHash: canonicalHash },
+          held: canonicalHash,
+          attempts: 1,
+          marks: false
+        },
+        {
+          app: 'before the NFC change, typed decomposed, on a record saved so',
+          body: { clientHash: legacyHash },
+          held: legacyHash,
+          attempts: 1,
+          marks: false
+        },
+        {
+          app: 'from the NFC change on, on a canonical record',
+          body: both,
+          held: canonicalHash,
+          attempts: 1,
+          marks: true
+        },
+        {
+          app: 'from the NFC change on, on a record in an older form',
+          body: both,
+          held: legacyHash,
+          attempts: 2,
+          marks: true
+        },
+        {
+          app: 'new, on a canonical record',
+          body: { clientHash: canonicalHash, normalized: true },
+          held: canonicalHash,
+          attempts: 1,
+          marks: true
+        }
+      ]
+      for (const { app, body, held, attempts, marks } of cases) {
+        traceNote(`an app ${app}`)
+        await h.resetLimits()
+        const before = await withRecordOf(held)
+        expect((await signIn(body)).status, app).equals(200)
+        expect(await noteAttempts(), app).equals(attempts)
+        const after = await stored()
+        expect(
+          readPasswordRecord(after)!.client.normalized === true,
+          app
+        ).equals(marks)
+        if (!marks) expect(after, app).equals(before)
+      }
+    })
+
+    it('signs in both of two devices that upgrade one record at once, and records one upgrade', async () => {
+      await withRecordOf(legacyHash)
+      // Each worker's second check (the matching one) waits for the other's,
+      // so both requests have matched the unmarked record before either
+      // stores anything.
+      let matched = 0
+      let release!: () => void
+      const both = new Promise<void>(resolve => {
+        release = resolve
+      })
+      for (const { controls } of [h.hasher, secondWorker]) {
+        let checks = 0
+        controls.digest = async (input, parameters) => {
+          const digest = await nativeArgon(input, parameters)
+          if (++checks === 2) {
+            if (++matched === 2) release()
+            await both
+          }
+          return digest
+        }
+      }
+      const body = {
+        clientHash: canonicalHash,
+        legacyClientHashes: [legacyHash],
+        normalized: true
+      }
+      const answers = await Promise.all([
+        signIn(body),
+        signIn(body, undefined, '/worker-2')
+      ])
+      expect(answers.map(r => r.status)).deep.equals([200, 200])
+      const rows = await audited()
+      traceNote(`audit rows for the upgrade: ${JSON.stringify(rows)}`)
+      expect(rows).deep.equals(['rehashed canonical'])
+      expect(readPasswordRecord(await stored())!.client.normalized).equals(true)
+    })
+
+    it('signs in a client that sends one hash as both, for one attempt, and leaves the record as it was', async () => {
+      const older = await withRecordOf(legacyHash)
+      expect(
+        (
+          await signIn({
+            clientHash: legacyHash,
+            legacyClientHashes: [legacyHash],
+            normalized: true
+          })
+        ).status
+      ).equals(200)
+      expect(await noteAttempts()).equals(1)
+      expect(await stored()).equals(older)
+      expect(await audited()).deep.equals([])
+    })
+
+    it('keeps a reset code asked for before an upgrade', async () => {
+      const older = await withRecordOf(legacyHash)
+      const pending = await reset()
+      await new TeamStationClient({
+        baseUrl: h.origin + '/api/v1',
+        passwordKdf: testPasswordKdf
+      }).signInWithPassword('alex@example.com', composed)
+      const upgraded = await stored()
+      expect(readPasswordRecord(upgraded)!.hash).not.equals(
+        readPasswordRecord(older)!.hash
+      )
+      expect(credentialKey(upgraded)).equals(credentialKey(older))
+      expect((await update(pending)).status).equals(200)
     })
   })
 })

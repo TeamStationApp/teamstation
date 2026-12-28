@@ -288,18 +288,24 @@ describe('the API document', function () {
     const change = bodyOf(paths['/me/account/password'].put)
     expect(change.properties.currentLegacyClientHashes).deep.includes(legacy)
     expect(change.required).not.to.include('currentLegacyClientHashes')
-    for (const parameters of [
-      change.properties.clientParameters,
+    const changed = change.properties.clientParameters
+    expect(changed.properties.normalized).deep.includes({
+      type: 'boolean',
+      enum: [true]
+    })
+    expect(changed.required).not.to.include('normalized')
+    // The handshake answers every address alike, with no mark to tell by.
+    const handshake =
       paths['/auth/password/parameters'].post.responses[200].content[
         'application/json'
       ].schema
-    ]) {
-      expect(parameters.properties.normalized).deep.includes({
-        type: 'boolean',
-        enum: [true]
-      })
-      expect(parameters.required).not.to.include('normalized')
-    }
+    expect(handshake.required).deep.equals(changed.required)
+    expect(Object.keys(handshake.properties)).deep.equals(handshake.required)
+    expect(paths['/auth/password'].post.responses).to.include.keys(
+      '401',
+      '429',
+      '503'
+    )
   })
   it('describes every route the server answers', function () {
     const mounted = [

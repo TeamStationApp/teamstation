@@ -18,12 +18,9 @@ import {
   dropScratchDatabase,
   testDatabaseUrl
 } from '../../../migrate/testDatabase'
+import { passwordMatches } from '../../../test/passwordRecords'
 import { buildPractices } from '../../../test/practiceSolver'
-import {
-  nativeArgon,
-  passwordMatches,
-  readPasswordRecord
-} from '../../auth/passwords'
+import { nativeArgon, readPasswordRecord } from '../../auth/passwords'
 import { clearSchedule } from '../../autoScheduler/clear'
 import {
   completePracticePreview,

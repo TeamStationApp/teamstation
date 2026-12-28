@@ -10,12 +10,9 @@ import { migrations } from '../../migrate/migrations'
 import { migrateUp } from '../../migrate/runner'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
 import { readSeedTable } from '../../test/chatSeedTable'
+import { passwordMatches } from '../../test/passwordRecords'
 import { findUserByEmail } from '../auth/emails'
-import {
-  nativeArgon,
-  passwordMatches,
-  readPasswordRecord
-} from '../auth/passwords'
+import { nativeArgon, readPasswordRecord } from '../auth/passwords'
 import { type Database, makeDatabase } from '../db/database'
 import {
   birthMonthOf,

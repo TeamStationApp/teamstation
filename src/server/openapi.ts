@@ -262,6 +262,12 @@ const argonParameters = {
     }
   }
 }
+const { normalized: _mark, ...handshakeProperties } = argonParameters.properties
+/** What the sign-in handshake answers: no mark, for any address. */
+const handshakeParameters = {
+  ...argonParameters,
+  properties: handshakeProperties
+}
 /** What make of device a sign-in is on, from the native app (`asDeviceModel`). */
 const deviceModelSchema = {
   type: 'string',
@@ -4529,7 +4535,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         post: {
           summary: 'Get client Argon2id parameters for password sign-in',
           description:
-            'Apply these saved parameters to UTF-8 password bytes on the client. Unknown or unavailable credentials return a decoy; no final hash or server salt is exposed.',
+            'Apply these saved parameters to UTF-8 password bytes on the client. An address with no account that can sign in with a password is answered the same way, with made-up parameters that stay the same for that address; no final hash or server salt is exposed.',
           requestBody: {
             required: true,
             content: {
@@ -4545,7 +4551,9 @@ export function openApiDocument(version: string): OpenApiDocument {
           responses: {
             200: {
               description: 'Client parameters',
-              content: { 'application/json': { schema: argonParameters } }
+              content: {
+                'application/json': { schema: handshakeParameters }
+              }
             },
             429: errorResponse
           }
@@ -4558,7 +4566,11 @@ export function openApiDocument(version: string): OpenApiDocument {
             'An address of an account that has been merged into another ' +
             'signs in to the account it was merged into (following every ' +
             'merge after it), with that account\u2019s password; the merged ' +
-            'account\u2019s own password no longer signs anybody in.',
+            'account\u2019s own password no longer signs anybody in. ' +
+            'Each hash that is checked costs one attempt: clientHash first, ' +
+            'then each different legacy hash until one matches. 429 when no ' +
+            'attempt is left for the next one, saying how long to wait; 503 while ' +
+            'password checks are busy.',
           requestBody: {
             required: true,
             content: {
@@ -4600,7 +4612,9 @@ export function openApiDocument(version: string): OpenApiDocument {
                 }
               }
             },
-            401: errorResponse
+            401: errorResponse,
+            429: errorResponse,
+            503: errorResponse
           }
         }
       },

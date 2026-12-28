@@ -150,8 +150,10 @@ const NO_MATCH = 'none of the candidates'
 async function matchingForm(stored: string, password: string): Promise<string> {
   const { legacyPasswordBytes } =
     await import('../../../../src/common/passwordProtocol')
-  const { nativeArgon, passwordMatches, readPasswordRecord } =
+  const { nativeArgon, readPasswordRecord } =
     await import('../../../../src/server/auth/passwords')
+  const { passwordMatches } =
+    await import('../../../../src/test/passwordRecords')
   const record = readPasswordRecord(stored)
   if (record == null)
     throw new Error('the stored password record is unreadable')
