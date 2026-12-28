@@ -210,13 +210,22 @@ export async function foldSafariToolbar(
   await hideSafariToolbar(phone)
 }
 
+const isPageMenu = (node: BrowserNode): boolean =>
+  node.text === 'Page Menu' || node.id === 'PageFormatMenuButton'
+
+/** Whether Safari shows its toolbar: the bar with the Page Menu button, which a hidden one lacks. */
+export async function safariToolbarShown(
+  phone: Pick<MaestroDevice, 'hierarchy'>
+): Promise<boolean> {
+  return descendants(
+    (await phone.hierarchy()) as BrowserNode | BrowserNode[]
+  ).some(node => sized(node.bounds) && isPageMenu(node))
+}
+
 /** iOS 26 puts Hide Toolbar inside the page menu’s More button. On iOS 27
  * it is visible in the first menu. Its ID and location also change by layout. */
 export async function hideSafariToolbar(phone: MaestroDevice): Promise<void> {
-  const menu = await tapBrowserControl(
-    phone,
-    node => node.text === 'Page Menu' || node.id === 'PageFormatMenuButton'
-  )
+  const menu = await tapBrowserControl(phone, isPageMenu)
   if (!menu) {
     if (await safariFolded(phone)) return
     throw new Error('Safari did not show its Page Menu button')
@@ -290,6 +299,39 @@ export async function reopenSafariToolbar(
   })
 }
 
+/** Where the phone draws the scoring menu's button, the page's first control. */
+function scoringMenuBox(nodes: BrowserNode[]): Box | undefined {
+  return nodes.find(
+    node =>
+      (node.id === 'Open scoring menu' || node.text === 'Open scoring menu') &&
+      (node.bounds?.height ?? 0) > 0
+  )?.bounds
+}
+
+/**
+ * Where the phone draws the scoring menu's button (`y`), and where a page
+ * that is in its place has it (`expected`), in the phone's own points. The
+ * page can report a scroll of 0 and still be drawn too high, so its reading
+ * alone is no proof. `expected` holds where the visible page ends at the
+ * foot of the screen, as it does while Safari's toolbar is hidden.
+ */
+export async function drawnMenu(
+  phone: Pick<MaestroDevice, 'hierarchy'>,
+  reading: { top: number; bottom: number; menu?: { top: number } }
+): Promise<{ y: number; expected: number }> {
+  const nodes = descendants(
+    (await phone.hierarchy()) as BrowserNode | BrowserNode[]
+  )
+  const screen = nodes.find(node => node.type === 'Application')?.bounds
+  const menu = scoringMenuBox(nodes)
+  if (screen == null || menu == null || reading.menu == null)
+    throw new Error('Cannot place the scoring menu’s button on the screen')
+  return {
+    y: menu.y,
+    expected: screen.height - (reading.bottom - reading.top) + reading.menu.top
+  }
+}
+
 /** Number of eligible screenshot rows below the actual web content. In
  * landscape Safari puts the toolbar above the page and the field can fill
  * the screenshot all the way to its foot. */
@@ -304,11 +346,7 @@ export async function nativeFooterRows(
   }
 ): Promise<number> {
   const nodes = descendants((await phone.hierarchy()) as BrowserNode)
-  const menu = nodes.find(
-    node =>
-      (node.id === 'Open scoring menu' || node.text === 'Open scoring menu') &&
-      (node.bounds?.height ?? 0) > 0
-  )?.bounds
+  const menu = scoringMenuBox(nodes)
   const app = nodes.find(node => {
     const b = node.bounds
     return (
@@ -390,5 +428,52 @@ export function footColours(
       if (length === BACKGROUND_ROWS) return anchor
     }
     return result
+  })
+}
+
+/**
+ * The height, in the screenshot's pixels, of the page below the scorer: the
+ * field's own grass, which shows while the browser's toolbar is hidden.
+ */
+export function grassRows(
+  png: { width: number },
+  reading: { width: number; bottom: number; root?: { bottom: number } }
+): number {
+  if (reading.root == null) throw new Error('The reading has no scorer')
+  const below = reading.bottom - reading.root.bottom
+  return Math.max(0, Math.floor((below * png.width) / reading.width))
+}
+
+/** The share of a column's rows that must have the foot's colour: a phone draws its "◀ Settings" link in the band. */
+const BAND_SHARE = 0.8
+
+/**
+ * Whether the band above the page, the screenshot's top `height` rows, has
+ * the colours of the page's `foot` (`footColours` of the same picture). Two
+ * columns at the screen's edges, clear of the clock, the battery and the
+ * address pill.
+ */
+export function bandMatchesFoot(
+  png: { width: number; height: number; data: Uint8Array },
+  height: number,
+  foot: number[][]
+): boolean {
+  const rows = Math.min(png.height, Math.floor(height))
+  if (rows < 1) throw new Error('There is no band above the page to compare')
+  if (foot.length === 0) throw new Error('There is no foot to compare with')
+  return [0.02, 0.98].every(fraction => {
+    const x = Math.floor(fraction * png.width)
+    let matching = 0
+    for (let y = 0; y < rows; y++) {
+      const i = 4 * (png.width * y + x)
+      const rgb = png.data.subarray(i, i + 3)
+      if (
+        foot.some(colour =>
+          colour.every((value, j) => Math.abs(value - rgb[j]) <= 16)
+        )
+      )
+        matching++
+    }
+    return matching >= rows * BAND_SHARE
   })
 }

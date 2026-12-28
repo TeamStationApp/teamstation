@@ -1251,10 +1251,13 @@ export async function eachToolbarLayout(
     appId: string
     evidence: SaveEvidence
     clock?: Clock
+    /** The layouts to run in, by default all the platform's browser has. */
+    layouts?: ToolbarLayout[]
   },
   body: (layout: ToolbarLayout) => Promise<void>
 ): Promise<void> {
   const { platform, appId, evidence, clock } = phone
+  const layouts = phone.layouts ?? TOOLBAR_LAYOUTS[platform]
   const shoot = async (name: string): Promise<void> => {
     if (
       platform === 'android' &&
@@ -1270,7 +1273,7 @@ export async function eachToolbarLayout(
   let maybeIn: ToolbarLayout[] = []
   const failures: unknown[] = []
   try {
-    for (const wanted of TOOLBAR_LAYOUTS[platform]) {
+    for (const wanted of layouts) {
       const { now } = await setToolbarLayout(m, platform, wanted, {
         evidence,
         clock,
