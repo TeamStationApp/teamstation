@@ -428,18 +428,25 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
       await pinToPixel(m, 'Create Player', { header: ['Back'], drawnAt: 150 })
     },
     compare: async () => {
+      const varying = await seedGolden(m, {
+        nonce: p.world.nonce,
+        ids: ['emblem'],
+        // The initials on a tile, whose tint comes from its group's id, and
+        // the proposed game's day, which follows the seed's week. Anchored:
+        // the iPhone's driver finds a pattern anywhere in a text, so two bare
+        // capitals are in MANAGE PLAYERS too.
+        patterns: [/^[A-Z]{2}$/, /[0-9/]{8,10}, .*/]
+      })
       await ctx.checkpoint(
         'team-management',
         {
           expect: [{ text: 'Create Player' }, { text: 'Leave division .*' }],
           golden: {
-            ...(await seedGolden(m, {
-              nonce: p.world.nonce,
-              ids: ['emblem'],
-              // The initials on a tile, whose tint comes from its group's id,
-              // and the proposed game's day, which follows the seed's week.
-              patterns: [/[A-Z]{2}/, /[0-9/]{8,10}, .*/]
-            })),
+            ...varying,
+            // The division's tile once more, the first of the three emblems
+            // on the screen, counted from the last: for an id at index 0 the
+            // iPhone's driver answers with the account's picture instead.
+            mask: [...(varying.mask ?? []), { id: 'emblem', index: '-3' }],
             excludeIosStatusBar: true
           }
         },
