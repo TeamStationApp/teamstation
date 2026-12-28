@@ -2159,7 +2159,15 @@ describe('the Auto-Scheduler setup', () => {
         await press('Remove Eastside')
         const moved = movedViews()
         expect(moved).includes('Step 7: Select division schedule constraints')
-        expect(moved.filter(words => words.includes('Demo Regular'))).length(1)
+        const warnings = document.querySelector(
+          '[data-testid="early-warnings"]'
+        )!.textContent
+        expect(moved.filter(words => words === warnings)).length(1)
+        expect(
+          moved.filter(
+            words => words !== warnings && words.includes('Demo Regular')
+          )
+        ).length(1)
         expect(moved).includes(BUTTONS)
       } finally {
         back()
@@ -3556,7 +3564,7 @@ describe('the Auto-Scheduler setup', () => {
     }
   })
 
-  it('moves the early warnings under one that goes with Reduce Motion on, and never with their card', async () => {
+  it('moves the early warnings’ card whole with Reduce Motion on, its lines easing also as what is above it changes with them', async () => {
     const check = (message: string): SchedulingCheck => ({
       kind: 'oddTotal',
       divisionId: 'sea_a',
@@ -3593,22 +3601,75 @@ describe('the Auto-Scheduler setup', () => {
         draw({ checks: messages.map(check), above })
       })
       await settle(50)
-      return movedViews()
+      const moved = movedViews()
+      const card = document.querySelector('[data-testid="early-warnings"]')
+      // The card's own box, not a line in it.
+      expect(card?.closest('[style*="REA-LAYOUT"]') != null).equals(
+        moved.length > 0
+      )
+      await settle(600)
+      return moved
     }
     await mount(<Host />)
     const back = movingEverything()
     try {
+      // As tall as it was in the render that changes its lines: it moves whole,
+      // and they change once it is out of sight.
+      expect(await change(['Two.'], 'An alert')).deep.equals(['One.Two.'])
       expect(await change(['Two.'])).deep.equals(['Two.'])
-      // The card is as tall as it was: it moves whole.
-      expect(await change(['Two.'], 'An alert')).deep.equals(['Two.'])
-      expect(
-        document.querySelector<HTMLElement>('[data-testid="early-warnings"]')!
-          .style.animationName
-      ).equals('')
       expect(await change(['Two.', 'Three.'], 'An alert')).deep.equals(['Two.'])
+      expect(text()).equals('Two.Three.')
+      const lines = propsOf<RevealProps>(Reveal).filter(
+        ({ layout, eases }) => layout == null && eases === true
+      )
+      expect(lines).length(2)
       expect(await change([], 'An alert')).deep.equals([])
     } finally {
       back()
+    }
+  })
+
+  it('leaves the early warnings’ card where the page puts it as its lines change, on a phone with Reduce Motion on', async () => {
+    let draw: (state: { messages: string[]; above: string }) => void = () =>
+      undefined
+    function Host(): React.ReactElement {
+      const [{ messages, above }, setState] = React.useState({
+        messages: ['One.', 'Two.'],
+        above: ''
+      })
+      draw = setState
+      return (
+        <MoveScope arrangement={[above, ...messages].join(' ')}>
+          <EarlyWarnings
+            checks={messages.map(message => ({
+              kind: 'oddTotal',
+              divisionId: 'sea_a',
+              message,
+              blocking: false
+            }))}
+            gap={16}
+          />
+        </MoveScope>
+      )
+    }
+    const change = async (messages: string[], above: string): Promise<void> => {
+      await act(async () => {
+        draw({ messages, above })
+      })
+    }
+    /** Whether the card's own box is given a move. */
+    const carried = (): boolean =>
+      propsOf<RevealProps>(Reveal).some(({ layout }) => layout != null)
+    const undo = [preferMotion(true), onPhone(), layOutEach(() => 40)]
+    try {
+      await mount(<Host />)
+      await change(['One.', 'Two.'], 'An alert')
+      expect(carried()).equals(true)
+      await settle(600)
+      await change(['Two.'], 'Another')
+      expect(carried()).equals(false)
+    } finally {
+      for (const one of undo.reverse()) one()
     }
   })
 

@@ -5,6 +5,7 @@ import { Moved, MoveScope } from '../../src/app/components/Moved'
 import { MovedReveal } from '../../src/app/components/MovedReveal'
 import { Screen } from '../../src/app/components/Screen'
 import { SectionHeader } from '../../src/app/components/SectionHeader'
+import { WarningLines } from '../../src/app/components/WarningLines'
 import {
   InterleagueGamesTable,
   interleagueGroups,
@@ -36,6 +37,10 @@ export interface Run {
   second?: boolean
   /** Whether a block stands above the step, as steps 1 to 5 do. */
   above?: boolean
+  /** Whether Westside asks for more interleague games than the others have. */
+  asks?: boolean
+  /** The lines of the card under the step, as the early warnings' are. */
+  early?: string[]
 }
 type LeagueName = 'Westside' | 'Eastside' | 'Northside'
 type GroupName = 'Majors' | 'Minors'
@@ -80,7 +85,7 @@ const leagueOf = (name: LeagueName): InterleagueLeague => ({
   ]
 })
 
-function groupOf(name: GroupName, { leagues, second }: Run): CrossGroup {
+function groupOf(name: GroupName, { leagues, second, asks }: Run): CrossGroup {
   const divisionIds = leagues.map(league => `${league}-${name}`)
   if (name === 'Majors' && second === true)
     divisionIds.push('Westside-Majors-2')
@@ -89,7 +94,9 @@ function groupOf(name: GroupName, { leagues, second }: Run): CrossGroup {
     name,
     tint: name === 'Majors' ? '#1D4ED8' : '#B91C1C',
     divisionIds,
-    interleagueGames: Object.fromEntries(divisionIds.map(id => [id, 2])),
+    interleagueGames: Object.fromEntries(
+      divisionIds.map((id, n) => [id, asks === true && n === 0 ? 10 : 2])
+    ),
     exhibition: false
   }
 }
@@ -113,6 +120,7 @@ function Page(): React.ReactElement {
       <MoveScope
         arrangement={[
           run.above,
+          run.early?.join(' '),
           ...groups.map(({ id }) => id),
           leagueLines(leagues, groups).join(' '),
           balance.messages.map(({ text }) => text).join(' ')
@@ -142,6 +150,11 @@ function Page(): React.ReactElement {
         <Moved>
           <SectionHeader title="The next step" />
         </Moved>
+        <WarningLines
+          testID="early-warnings"
+          gap={GAP}
+          lines={(run.early ?? []).map(text => ({ key: text, text }))}
+        />
       </MoveScope>
     </Screen>
   )

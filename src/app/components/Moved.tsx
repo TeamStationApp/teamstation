@@ -454,6 +454,46 @@ const fadesOut = (view: React.ComponentRef<typeof View> | null): boolean =>
 /** How soon words look again whether their card has faded out, in ms. */
 const LOOK_AGAIN_MS = 16
 
+/**
+ * What a card in a view that a change elsewhere on the page may move
+ * (`useMoved`) says, by a word for it: on the web with Reduce Motion on, what
+ * it said before until the card has faded out where it was, and `said` from
+ * then on, so that lines that ease in it do so unseen rather than against the
+ * card's own move. At once in a card that stays where it is, and anywhere
+ * else. `box` is a view in the card.
+ */
+export function useCarriedWords(
+  said: string,
+  box: React.RefObject<React.ComponentRef<typeof View> | null>
+): string {
+  const waits = useMotionPreference(true) && Platform.OS === 'web'
+  const [drawn, setDrawn] = useState(said)
+  const held = drawn !== said
+  if (held && !waits) setDrawn(said)
+  const before = useRef('')
+  // Effects run from the inside out: a move of the card has not started yet.
+  useLayoutEffect(() => {
+    before.current = moveOf(box.current)
+  }, [said, box])
+  // By now it has, if the change moved the card.
+  useEffect(() => {
+    if (!waits || !held) return
+    if (moveOf(box.current) === before.current && !fadesOut(box.current)) {
+      setDrawn(said)
+      return
+    }
+    const look = (): void => {
+      if (fadesOut(box.current)) timer = setTimeout(look, LOOK_AGAIN_MS)
+      else setDrawn(said)
+    }
+    let timer = setTimeout(look, HIDDEN_MS)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [said, held, waits, box])
+  return waits ? drawn : said
+}
+
 /** What a `WebCarriedFade` draws. */
 interface Carried {
   id: string

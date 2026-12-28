@@ -26,14 +26,16 @@ import type { Run } from './interleagueTableScreens'
  * what the Auto-Scheduler's step 6 never does while it is on show, as groups
  * are made on a page of their own: a group, a league's row and a second
  * division of a league coming and going, each by itself and with what is above
- * the table, and the table coming for the line that stands in its place. It
+ * the table, a card under it changing its lines as the step's warning comes or
+ * goes, and the table coming for the line that stands in its place. It
  * bundles the table over invented leagues (`interleagueTableScreens.tsx`), so
  * it needs no stack, and removes the bundle as the process ends.
  *
  * A league's line eases open and closed with Reduce Motion on too, and what is
  * below it makes room, which the motion check calls a `reduced-slide`. Run by
- * itself the job drops that flag, for a slide no longer than the table grew or
- * shrank by; every other flag stands. `motion-check` runs it without that.
+ * itself the job drops that flag, for a slide no longer than the table and the
+ * card under it grew or shrank by; every other flag stands. `motion-check`
+ * runs it without that.
  */
 const out = mkdtempSync(join(tmpdir(), 'interleague-table-'))
 process.once('exit', () => {
@@ -53,13 +55,18 @@ const url = pathToFileURL(join(out, 'index.html')).href
 
 const TWO: Run = { leagues: ['Westside', 'Eastside'], groups: ['Majors'] }
 
+/** Lines of the card under the step. */
+const ONE = 'Must fix: Westside Majors asks for more games than there are.'
+const OTHER = 'Westside Majors plays few games on weekdays.'
+const THIRD = 'Eastside Majors has a day with no field.'
+
 const settled = async (page: JobPage): Promise<void> => {
   await page.evaluate(
     async () => await new Promise(resolve => setTimeout(resolve, 800))
   )
 }
 
-/** How much the table's height changes by, in the steps whose own line comes or goes. */
+/** How much the table's and the card's heights change by, in the steps whose own lines come or go. */
 const grown = new Map<string, number>()
 
 const open = async (page: JobPage, run: Run): Promise<void> => {
@@ -68,11 +75,17 @@ const open = async (page: JobPage, run: Run): Promise<void> => {
   await settled(page)
 }
 
-const heightOf = async (page: JobPage): Promise<number> =>
-  await page.$eval(
+/** The heights of the table and, where there is one, of the card under it. */
+const heightsOf = async (page: JobPage): Promise<number[]> => {
+  const table = await page.$eval(
     '[data-testid="interleague-table"]',
-    table => table.getBoundingClientRect().height
+    node => node.getBoundingClientRect().height
   )
+  const cards = await page.$$eval('[data-testid="early-warnings"]', nodes =>
+    nodes.map(node => node.getBoundingClientRect().height)
+  )
+  return [table, cards.reduce((sum, height) => sum + height, 0)]
+}
 
 /** One change of the run, the page opened on what it was. */
 const change = (label: string, from: Run, to: Run): MotionStep => ({
@@ -95,16 +108,20 @@ const both = (
   more: Run
 ): MotionStep[] => [change(coming, less, more), change(going, more, less)]
 
-/** The same for a line of the table: how much it changes the table's height by is measured first. */
+/** The same for lines that ease: how much they change the heights by is measured first. */
 const line = (...args: Parameters<typeof both>): MotionStep[] => {
   const [, , less, more] = args
   return both(...args).map(step => ({
     ...step,
     prepare: async page => {
       await open(page, more)
-      const height = await heightOf(page)
+      const tall = await heightsOf(page)
       await open(page, less)
-      grown.set(step.label, height - (await heightOf(page)))
+      const short = await heightsOf(page)
+      grown.set(
+        step.label,
+        tall.reduce((sum, height, n) => sum + Math.abs(height - short[n]), 0)
+      )
       await step.prepare?.(page)
     }
   }))
@@ -141,6 +158,12 @@ const job: MotionJob = {
       'a group and a block above go',
       TWO,
       { ...TWO, groups: ['Majors', 'Minors'], above: true }
+    ),
+    ...line(
+      'a warning goes and the card below changes',
+      'a warning comes and the card below changes',
+      { ...TWO, asks: true, early: [ONE] },
+      { ...TWO, early: [OTHER, THIRD] }
     ),
     change('the table comes', { ...TWO, groups: [] }, TWO)
   ]
@@ -190,7 +213,7 @@ async function main(): Promise<void> {
       const eased =
         dropped === 0
           ? ''
-          : ` (${dropped} slides of the line's own ${grown.get(result.label) ?? 0} px dropped)`
+          : ` (${dropped} slides of its lines' own ${grown.get(result.label) ?? 0} px dropped)`
       console.log(
         `${result.error !== undefined ? 'ERR ' : flags.length > 0 ? 'FLAG' : 'ok  '} ${result.mode.padEnd(7)} ${result.label}: ${said}${eased}`
       )
