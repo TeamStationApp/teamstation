@@ -41,8 +41,11 @@ interface Rows extends Opened {
  * The world as `settingsCleanup4` saw it: Winter Weekends' participants are
  * Winter Wolves, the standalone team and an external team with a long name.
  */
-async function rows(ctx: HarnessContext): Promise<Rows> {
-  const opened = await openSettings(ctx)
+async function rows(
+  ctx: HarnessContext,
+  size?: { width: number; height: number }
+): Promise<Rows> {
+  const opened = await openSettings(ctx, { size })
   const { web, ids, nonce } = opened
   await go(opened, web, '/account', 'EMAIL ADDRESSES')
   const long = `Willow Woods Westward Wanderers ${nonce}`
@@ -411,9 +414,8 @@ export default defineHarness({
       }
     },
     'leave-centred': async ctx => {
-      const opened = await rows(ctx)
+      const opened = await rows(ctx, { width: 320, height: 874 })
       const { web, ids } = opened
-      await web.resize({ width: 320, height: 874 })
       const centred = async (atLeast: number): Promise<void> => {
         const found = await actionsOffMiddle(web)
         expect(found.length).at.least(atLeast)
