@@ -1297,8 +1297,9 @@ describe('the server process', function () {
     })
 
     it(`runs background jobs only where the flag is on, with ${workers === 1 ? 'one process' : 'a primary and two workers'}`, async function () {
-      // Worst case: two starts (35 s each), the 2 s pause, the drain wait
-      // (30 s), the stats build (90 s) and the reminder (30 s): 222 s.
+      // Worst case: two starts (35 s each), the 2 s pause, the push sender's
+      // connection (120 s, with the drain and the stats build beside it) and
+      // the reminder (30 s): 222 s.
       this.timeout(scaledBudgetMs(240_000))
       const scratch = new Pool({ connectionString: scratchUrl })
       try {
@@ -1444,17 +1445,27 @@ describe('the server process', function () {
         const on = await start(
           workers,
           async (_base, said) => {
-            await waitFor(
-              'the chat mark drained',
-              async () => (await marks()) === 0
-            )
-            // The stats builder runs: the owed game gets built.
-            await eventually(
-              `the stats builder built ${gameId}`,
-              built,
-              state => state.built === state.requested,
-              { timeoutMs: scaledBudgetMs(90_000), pollMs: 100 }
-            )
+            await Promise.all([
+              // Watched from the start: the pool closes a connection idle for
+              // ten seconds, and the stats build can take longer than that.
+              eventually(
+                'the push sender connected',
+                senders,
+                count => count > 0,
+                { timeoutMs: scaledBudgetMs(120_000), pollMs: 100 }
+              ),
+              waitFor(
+                'the chat mark drained',
+                async () => (await marks()) === 0
+              ),
+              // The stats builder runs: the owed game gets built.
+              eventually(
+                `the stats builder built ${gameId}`,
+                built,
+                state => state.built === state.requested,
+                { timeoutMs: scaledBudgetMs(90_000), pollMs: 100 }
+              )
+            ])
             // The primary queues the event's start; its push sender, forked
             // and supervised, reminds of it.
             await waitFor('the RSVP reminder', async () =>
@@ -1462,7 +1473,6 @@ describe('the server process', function () {
                 `push sender: sent 1 RSVP reminder(s) for teamEvent ${eventId}`
               )
             )
-            expect(await senders()).greaterThan(0)
             expect(await reminded()).equals(1)
             stopped = said
           },
