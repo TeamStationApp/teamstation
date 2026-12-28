@@ -38,7 +38,8 @@ function unplaced(file: string, text: string): string[] {
     'ScoringMenuIcon',
     'TransportMark',
     'StreamGlyph',
-    'UmpireMaskDrawing'
+    'UmpireMaskDrawing',
+    'GoogleMark'
   ])
   const source = ts.createSourceFile(
     file,
@@ -69,6 +70,13 @@ function unplaced(file: string, text: string): string[] {
       let action = false
       let placed = false
       while (parent != null) {
+        // `Button` draws its `leading` artwork in a `ButtonIcon`.
+        if (
+          ts.isJsxAttribute(parent) &&
+          parent.name.getText(source) === 'leading' &&
+          parent.parent.parent.tagName.getText(source) === 'Button'
+        )
+          placed = true
         if (ts.isJsxElement(parent) || ts.isJsxSelfClosingElement(parent)) {
           const opening = ts.isJsxElement(parent)
             ? parent.openingElement
@@ -209,5 +217,19 @@ describe('button icon placement source audit', function () {
         'const details = <ButtonIcon name="music_note"/>; <Pressable>{details}</Pressable>'
       )
     ).has.length(0)
+  })
+  it('takes a Button’s leading artwork as placed, and no other use of it', function () {
+    expect(
+      unplaced('example.tsx', '<Button label="Go" leading={<GoogleMark />} />')
+    ).has.length(0)
+    for (const text of [
+      '<ActionRow leading={<GoogleMark />} />',
+      '<Button label="Go" badge={<GoogleMark />} />',
+      '<Pressable><GoogleMark /></Pressable>'
+    ])
+      expect(unplaced('example.tsx', text), text).has.length(1)
+    expect(readFileSync('src/app/components/Button.tsx', 'utf8')).includes(
+      '<ButtonIcon>{leading}</ButtonIcon>'
+    )
   })
 })

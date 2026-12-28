@@ -298,6 +298,7 @@ export { HARNESS_MAILBOX }
 export const POOL_SERVICES = [
   'mail-capture',
   'push-capture',
+  'google-sign-in',
   'real-model',
   'real-dictation',
   'google-maps',
@@ -873,6 +874,10 @@ export function stackControl(
     jev: {
       read: async () => await call('GET', 'jev'),
       set: async next => await call('PUT', 'jev', next)
+    },
+    google: {
+      read: async () => await call('GET', 'google'),
+      set: async next => await call('PUT', 'google', next)
     },
     remux: async body => await call('POST', 'remux', body),
     mail: async (address, since) =>

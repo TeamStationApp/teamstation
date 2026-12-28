@@ -42,6 +42,11 @@ export interface ButtonProps {
   block?: boolean
   /** Drawn before the label. */
   icon?: IconName
+  /**
+   * Vector artwork drawn where `icon` would be, at the 1.125 rem it has: for a
+   * mark `Icon` has no glyph of.
+   */
+  leading?: React.ReactElement
   style?: StyleProp<ViewStyle>
   /** Allows a bounded label to shrink without changing other buttons. */
   labelStyle?: StyleProp<TextStyle>
@@ -95,6 +100,7 @@ export function Button(props: ButtonProps): React.ReactElement {
     busyLabel,
     block = false,
     icon,
+    leading,
     style,
     labelStyle,
     testID,
@@ -186,6 +192,7 @@ export function Button(props: ButtonProps): React.ReactElement {
           {icon != null && (
             <ButtonIcon name={icon} size={1.125} color={markColor} />
           )}
+          {leading != null && <ButtonIcon>{leading}</ButtonIcon>}
           {fadeLabel == null ? (
             words
           ) : (

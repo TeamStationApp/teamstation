@@ -4639,6 +4639,8 @@ describe('the stack control client', function () {
     ])
     await control.jev.read()
     await control.jev.set({ passThrough: true })
+    await control.google.read()
+    await control.google.set({ people: [] })
     await control.remux({ id: 1 })
     await control.mail('a+b@example.test', 7)
     await control.push(8)
@@ -4656,6 +4658,8 @@ describe('the stack control client', function () {
       'GET https://s/__e2e/api-log?since=6',
       'GET https://s/__e2e/jev',
       'PUT https://s/__e2e/jev',
+      'GET https://s/__e2e/google',
+      'PUT https://s/__e2e/google',
       'POST https://s/__e2e/remux',
       'GET https://s/__e2e/mail?to=a%2Bb%40example.test&since=7',
       'GET https://s/__e2e/push?since=8',

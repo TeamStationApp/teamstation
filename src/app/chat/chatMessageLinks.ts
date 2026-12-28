@@ -305,6 +305,8 @@ export function chatLinkRoute(
       appOrigin: verifiedOrigin
     })
     if (!matchesRoute(path, route)) return
+    // Only Google's own return finishes a sign-in: from a chat it is the form.
+    if (route.name === 'googleSignIn') return { name: 'signIn' }
     if (url.origin !== verifiedOrigin) {
       if (route.name === 'signInLink') return { name: 'signIn' }
       if (route.name === 'teamStationTv') return { name: 'teamStationTv' }

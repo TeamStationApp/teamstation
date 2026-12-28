@@ -29,6 +29,12 @@ import {
 } from './database'
 import { stackGeneratedMedia } from './generatedMedia'
 import {
+  asGoogleControl,
+  GOOGLE_AUTHORIZE_ROUTE,
+  type GoogleClient,
+  GoogleStandIn
+} from './googleStandIn'
+import {
   MailStore,
   signInLogger,
   type SmtpCapture,
@@ -56,7 +62,12 @@ import {
   stackServerConfig
 } from './remux'
 import { RequestRules, rulesRoute } from './requestRules'
-import { captureOf, mapSettings, readLivePlacesProfile } from './stackConfig'
+import {
+  captureOf,
+  googleClientOf,
+  mapSettings,
+  readLivePlacesProfile
+} from './stackConfig'
 import {
   indexReader,
   type MediaCatalogue,
@@ -111,6 +122,13 @@ import { stackTestPatternLive } from './testPatternLive'
  *   GET  /__e2e/jev                       the Jev stand-in's script and requests
  *   PUT  /__e2e/jev    { passThrough?, rule?, queries? }
  *                                         replaces the script, forgetting the requests
+ *   GET  /__e2e/google/authorize?<Google's own query>
+ *                                         no token: the Google sign-in stand-in's
+ *                                         account page (`googleStandIn.ts`)
+ *   GET  /__e2e/google                    its script, the scopes asked and the
+ *                                         codes traded
+ *   PUT  /__e2e/google { people?, fault? }
+ *                                         replaces the script, forgetting both
  *   POST /__e2e/seed   { world, mailbox } seeds a scripted world on the stack's
  *                                         database and answers its manifest
  *   POST /__e2e/sql    { text, values? }  runs a statement on the stack's database
@@ -392,11 +410,15 @@ export interface Captures {
   push?: PushCapture
 }
 
-/** The services the captures supply, as the health check names them. */
-export function capturedServices(captures: Captures | undefined): string[] {
+/** The services the captures and the Google stand-in supply, as the health check names them. */
+export function capturedServices(
+  captures: Captures | undefined,
+  google?: GoogleStandIn
+): string[] {
   return [
     ...(captures?.mail == null ? [] : ['mail-capture']),
-    ...(captures?.push == null ? [] : ['push-capture'])
+    ...(captures?.push == null ? [] : ['push-capture']),
+    ...(google == null ? [] : ['google-sign-in'])
   ]
 }
 
@@ -711,7 +733,8 @@ export function controlRoutes(
   rules?: RequestRules,
   recording?: ChatRecording,
   logs?: CollectorLink,
-  stream?: StreamInjector
+  stream?: StreamInjector,
+  google?: GoogleStandIn
 ): (req: IncomingMessage, res: ServerResponse) => boolean {
   return (req, res) => {
     if (pages != null && isPagesRequest(req)) {
@@ -723,7 +746,15 @@ export function controlRoutes(
     if (!url.pathname.startsWith(CONTROL)) return false
     const route = url.pathname.slice(CONTROL.length)
     if (route === 'health' && req.method === 'GET') {
-      json(res, 200, { ok: true, services: capturedServices(captures) })
+      json(res, 200, { ok: true, services: capturedServices(captures, google) })
+      return true
+    }
+    if (
+      google != null &&
+      route === GOOGLE_AUTHORIZE_ROUTE &&
+      req.method === 'GET'
+    ) {
+      google.authorize(req, res)
       return true
     }
     const streamed = /^stream\/([0-9a-f]+)\/(\d+)(?:\/[^/]+)?$/.exec(route)
@@ -819,6 +850,21 @@ export function controlRoutes(
         }
         json(res, 200, jev!.set(control))
       })
+    } else if (route === 'google' && google == null) {
+      json(res, 404, { error: 'this fault server has no Google stand-in' })
+    } else if (route === 'google' && req.method === 'GET') {
+      json(res, 200, google!.view())
+    } else if (route === 'google' && req.method === 'PUT') {
+      withJson(req, res, body => {
+        let control
+        try {
+          control = asGoogleControl(body)
+        } catch (error) {
+          json(res, 400, { error: (error as Error).message })
+          return
+        }
+        json(res, 200, google!.set(control))
+      })
     } else if (
       standIns == null ||
       !standInRoute(standIns, route, req, res, url)
@@ -836,6 +882,12 @@ export interface FaultServerOptions {
   setMapProfile?: ReturnType<typeof mapSettings>
   readLivePlaces?: () => ReturnType<typeof readLivePlacesProfile>
   token: string
+  /**
+   * The stack's Google sign-in settings, for the stand-in on the Places
+   * listener; without them its routes answer 404 and the health check names
+   * no `google-sign-in`.
+   */
+  google?: GoogleClient
   /** The stand-ins' ports, their own fixed ones by default (tests use 0). */
   modelPort?: number
   speechPort?: number
@@ -919,6 +971,11 @@ export async function startFaultServer(
             ? {}
             : { speechPort: options.speechPort })
         })
+  // It answers on the Places listener, so only with one.
+  const google =
+    options.places == null || options.google == null
+      ? undefined
+      : new GoogleStandIn(options.google)
   const pages = new PagesStandIn()
   const apiLog =
     options.apiLog == null ? undefined : new ApiLogTail(options.apiLog)
@@ -992,7 +1049,8 @@ export async function startFaultServer(
       rules,
       recording,
       options.logs == null ? undefined : collectorLink(options.logs),
-      stream
+      stream,
+      google
     ),
     rules,
     recording,
@@ -1019,7 +1077,8 @@ export async function startFaultServer(
           PLACES_ANSWERS,
           options.places.port,
           jev,
-          standIns == null ? undefined : placesOverride(standIns)
+          standIns == null ? undefined : placesOverride(standIns),
+          google
         )
   return {
     proxy,
@@ -1093,6 +1152,23 @@ export function capturesFromConfig(
     ...(mail == null ? {} : { mail }),
     ...(wired.pushLog == null ? {} : { pushLog: wired.pushLog })
   }
+}
+
+/** The stack's Google sign-in settings, when its serverConfig.json names the stand-in at `places`. */
+export function googleFromConfig(
+  checkout: string,
+  places: string
+): Pick<FaultServerOptions, 'google'> {
+  let config: unknown
+  try {
+    config = JSON.parse(
+      readFileSync(join(checkout, 'serverConfig.json'), 'utf8')
+    )
+  } catch {
+    return {}
+  }
+  const google = googleClientOf(config, places)
+  return google == null ? {} : { google }
 }
 
 /** The stack's Valkey, as its checkout's serverConfig.json names it (`redis.url`), or none. */
@@ -1171,6 +1247,9 @@ export function parseFaultServerArgs(
     token: readFileSync(values['--token-file'], 'utf8').trim(),
     apiLog: values['--api-log'] ?? join(checkout, '..', 'log', 'api.log'),
     logs: values['--logs'] ?? join(checkout, '..', 'logs'),
+    ...(values['--places'] == null
+      ? {}
+      : googleFromConfig(checkout, values['--places'])),
     ...valkeyFromConfig(checkout),
     ...(database == null
       ? {}

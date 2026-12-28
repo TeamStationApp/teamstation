@@ -388,6 +388,12 @@ describe('chat message links', () => {
     }
   })
 
+  it('opens the sign-in form for Google’s return, whoever’s link it is', () => {
+    const path = '/google-sign-in?request=r1&code=c1'
+    for (const start of [active, origin])
+      expect(route(start + path), start).deep.equals({ name: 'signIn' })
+  })
+
   it('honors the verified origin for sign-in and TV links', () => {
     expect(
       chatLinkRoute(

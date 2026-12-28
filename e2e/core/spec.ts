@@ -1,3 +1,4 @@
+import type { GoogleControl, GoogleView } from '../faults/googleStandIn'
 import type { AttachedHandle } from './attach'
 import type { BrowserPage, Emulation } from './browserCdp'
 import type { CheckpointSpec } from './checkpoint'
@@ -58,6 +59,8 @@ export type HarnessStackKind = 'isolated' | 'none'
 export const SERVICES = [
   'mail-capture',
   'push-capture',
+  // Google for sign-in: an issuer on the stack whose accounts a scenario scripts.
+  'google-sign-in',
   'real-model',
   'dictation-model',
   // xAI's real model and recogniser for dictation, with the caller's `speech` key.
@@ -331,6 +334,11 @@ export interface StackControl {
   jev: {
     read: () => Promise<JevView>
     set: (control: Partial<JevControl>) => Promise<JevView>
+  }
+  /** The Google sign-in stand-in: its accounts, its fault and what it was asked. */
+  google: {
+    read: () => Promise<GoogleView>
+    set: (control: Partial<GoogleControl>) => Promise<GoogleView>
   }
   remux: (body: unknown) => Promise<unknown>
   mail: (address: string, since: number) => Promise<unknown>

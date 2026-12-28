@@ -443,6 +443,13 @@ export type Route =
    * server. Absent on the web, where the link is the server's own.
    */
   | { name: 'signInLink'; token: string; server?: string }
+  /**
+   * Where Google sends somebody back, with what finishes the sign-in or with
+   * why there is nothing to finish. Read, never written: `routePath` leaves
+   * all three out, so the one-time code goes from the address with the first
+   * write.
+   */
+  | { name: 'googleSignIn'; request?: string; code?: string; error?: string }
   | { name: 'chatBench' }
   /** Chat devices: this device's enrolment, the others, and link requests. */
   | { name: 'chatDevices' }
@@ -951,6 +958,14 @@ export function parseRoute(askedPath: string, askedSearch = ''): Route {
       // address is enough to hand out.
       if (parts[1] !== 'invite' || parts[2] == null) return { name: 'home' }
       return { name: 'join', code: parts[2] }
+    case 'google-sign-in': {
+      const route: Route = { name: 'googleSignIn' }
+      for (const key of ['request', 'code', 'error'] as const) {
+        const value = query.get(key)
+        if (value != null && value !== '') route[key] = value
+      }
+      return route
+    }
     case 'signin-browser':
     case 'signin':
       if (id == null) return { name: 'signIn' }
@@ -1496,6 +1511,8 @@ export function routePath(route: Route): string {
       return route.server == null
         ? `/signin/${route.token}`
         : `/signin/${route.token}?server=${encodeURIComponent(route.server)}`
+    case 'googleSignIn':
+      return '/google-sign-in'
     case 'team':
       return route.tab == null || route.tab === 'videos'
         ? `/teams/${route.teamId}`

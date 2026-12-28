@@ -27,6 +27,8 @@ async function openSignIn(ctx: HarnessContext): Promise<void> {
   await pointAtStack(m, ctx.stack.origin, appId)
 }
 
+const GOOGLE = 'Continue with Google'
+
 /** An accented password, composed (é is U+00E9) and decomposed (e U+0301). */
 const COMPOSED = 'Accent parity 9 \u00e9'
 const DECOMPOSED = 'Accent parity 9 e\u0301'
@@ -137,7 +139,7 @@ export default defineHarness({
       ]
     }
   },
-  services: [],
+  services: ['google-sign-in'],
   apps: ['teamstation-ios', 'teamstation-android'],
   secrets: [],
   costUsd: 0,
@@ -176,14 +178,22 @@ export default defineHarness({
         () => true
       )
       expect(refused).equals(true)
+      const web = ctx.surface === 'web-chromium'
+      if (web) {
+        // The whole form at rest: the way in with Google comes with the
+        // server's answer, and the error line grows open.
+        await ctx.lastDevice().assertVisible({ text: GOOGLE, timeout: 20000 })
+        await ctx.lastDevice().waitForAnimationToEnd()
+      }
       await ctx.checkpoint('still-signed-out', {
-        expect: [{ text: 'Wrong e-mail or password.*' }],
+        expect: [
+          { text: 'Wrong e-mail or password.*' },
+          ...(web ? [{ text: GOOGLE }] : [])
+        ],
         // The sign-in page's words are the same every run, so on the web its
         // golden is what a lost font is caught by; the fields hold the
         // world's e-mail, new each run.
-        ...(ctx.surface === 'web-chromium'
-          ? { golden: { mask: [{ css: 'input', every: true }] } }
-          : {})
+        ...(web ? { golden: { mask: [{ css: 'input', every: true }] } } : {})
       })
     },
     // A record saved decomposed, before passwords were normalized, signs in

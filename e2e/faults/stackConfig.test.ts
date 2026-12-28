@@ -22,7 +22,9 @@ import { MAIL_PORT } from './mailCapture'
 import {
   captureOf,
   fixedLength,
+  GOOGLE_CLIENT_ID,
   GOOGLE_DOWN_URL,
+  googleClientOf,
   MAIL_CAPTURE_DIR,
   MAIL_FROM,
   makeMailCert,
@@ -129,6 +131,72 @@ describe('a stack’s server config, pointed at the captures', function () {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it('takes Google sign-in off, whatever Places is, and puts it back', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'google-settings-'))
+    const file = join(dir, 'serverConfig.json')
+    const config = {
+      googlePlaces: { apiKey: 'configured' },
+      googleSignIn: { clientId: 'c', clientSecret: 's', web: true }
+    }
+    const read = (): unknown => JSON.parse(readFileSync(file, 'utf8'))
+    try {
+      writeFileSync(file, JSON.stringify(config), { mode: 0o600 })
+      const set = mapSettings(file, PLACES)
+      expect(set('no-google-sign-in')).equals(true)
+      expect(read()).deep.equals({ googlePlaces: config.googlePlaces })
+      expect(set('no-google-sign-in')).equals(false)
+      expect(set('restore')).equals(true)
+      expect(read()).deep.equals(config)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('points Google sign-in at the issuer beside Places, on every platform', () => {
+    const made = standInConfig(
+      { ...written, primaryUrlOverride: 'https://stack.example.test/' },
+      PLACES
+    )
+    expect(asServerConfig(made).googleSignIn).deep.equals({
+      clientId: GOOGLE_CLIENT_ID,
+      clientSecret: 'stub',
+      issuer: `http://${PLACES}/google`,
+      web: true,
+      ios: true,
+      android: true
+    })
+    expect(googleClientOf(made, PLACES)).deep.equals({
+      clientId: GOOGLE_CLIENT_ID,
+      clientSecret: 'stub',
+      issuer: `http://${PLACES}/google`,
+      publicUrl: 'https://stack.example.test'
+    })
+  })
+
+  it('makes no client of a config that is not the stand-in’s', () => {
+    const made = standInConfig(
+      { ...written, primaryUrlOverride: 'stack.example.test' },
+      PLACES
+    )
+    const google = made.googleSignIn as Record<string, unknown>
+    for (const [why, config] of [
+      ['nothing', undefined],
+      ['no section', { ...made, googleSignIn: undefined }],
+      ['no address', { ...made, primaryUrlOverride: '' }],
+      ['no id', { ...made, googleSignIn: { ...google, clientId: undefined } }],
+      ['no secret', { ...made, googleSignIn: { ...google, clientSecret: 1 } }],
+      [
+        'Google’s own issuer',
+        {
+          ...made,
+          googleSignIn: { ...google, issuer: 'https://accounts.google.com' }
+        }
+      ]
+    ] as const)
+      expect(googleClientOf(config, PLACES), why).equals(undefined)
+    expect(googleClientOf(made, '127.0.0.1:1')).equals(undefined)
   })
 
   it('takes Google Places down at a refused port and restores the stand-in', () => {

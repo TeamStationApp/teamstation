@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { join } from 'node:path'
 
+import type { GoogleStandIn } from '../faults/googleStandIn'
 import { JEV_PATH, type JevStub } from './jevStub'
 import { ROOT } from './manifest'
 
@@ -42,25 +43,30 @@ export type PlacesOverride = (
  * Google's Places answers from `file`, and, with `jev`, the Jev stand-in's
  * `POST /v1/systemone` on the same listener, which the stack's
  * `jev.baseUrl` names. With `override`, a request it answers gets its
- * answer instead (the fault server's scripted places, `standIns.ts`).
+ * answer instead (the fault server's scripted places, `standIns.ts`), and
+ * with `google` everything under `/google/` is the Google sign-in stand-in's
+ * (`googleStandIn.ts`).
  */
 export async function startPlacesStub(
   host: string,
   file = PLACES_ANSWERS,
   port = 0,
   jev?: JevStub,
-  override?: PlacesOverride
+  override?: PlacesOverride,
+  google?: GoogleStandIn
 ): Promise<{ server: Server; url: string }> {
   const answers = JSON.parse(readFileSync(file, 'utf8')) as Record<
     string,
     unknown
   >
   const server = createServer((req, res) => {
-    if (
-      jev != null &&
-      new URL(req.url ?? '/', 'http://places').pathname === JEV_PATH
-    ) {
+    const { pathname } = new URL(req.url ?? '/', 'http://places')
+    if (jev != null && pathname === JEV_PATH) {
       jev.handle(req, res)
+      return
+    }
+    if (google?.owns(pathname) === true) {
+      google.handle(req, res)
       return
     }
     const reply = (body: unknown): void => {

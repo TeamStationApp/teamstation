@@ -111,6 +111,7 @@ export function analyticsPage(name: string): string {
   if (
     name === 'signIn' ||
     name === 'signInLink' ||
+    name === 'googleSignIn' ||
     name === 'oauthApprove' ||
     name === 'oauthNative'
   )

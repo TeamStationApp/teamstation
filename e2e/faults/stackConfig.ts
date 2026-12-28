@@ -10,7 +10,9 @@ import {
 } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 
+import { asAuthority, httpOrigin } from '../../src/common/primaryUrl'
 import type { LivePlacesFixture } from '../fixtures/livePlaces'
+import { GOOGLE_ISSUER_PATH, type GoogleClient } from './googleStandIn'
 import { MAIL_PORT } from './mailCapture'
 import { selfSignedCert } from './selfSignedCert'
 import { MODEL_PORT, SPEECH_PATH, SPEECH_PORT } from './standIns'
@@ -23,7 +25,8 @@ import { MODEL_PORT, SPEECH_PATH, SPEECH_PORT } from './standIns'
  *     --places 127.0.0.1:9300
  *
  * The runner's stack (`e2e/runner/stacks/pool.mjs`) runs it when the ref
- * ships it. Places goes to the Places stand-in on the port the stack names; Tess's model and dictation's model and
+ * ships it. Places goes to the Places stand-in on the port the stack names, and
+ * Google sign-in to the issuer on the same port (`googleStandIn.ts`); Tess's model and dictation's model and
  * recogniser go to the stand-ins on their own loopback ports. The keys are
  * placeholders the stand-ins never check. Mail goes to the fault server's
  * mail capture and pushes to its push capture (`rewriteConfigFile`). Every
@@ -61,6 +64,14 @@ export function standInConfig(
     ...config,
     googlePlaces: { apiKey: 'stub', baseUrl: `http://${places}` },
     eventGeocoderUrl: `http://${places}/photon/api`,
+    googleSignIn: {
+      clientId: GOOGLE_CLIENT_ID,
+      clientSecret: 'stub',
+      issuer: `http://${places}${GOOGLE_ISSUER_PATH}`,
+      web: true,
+      ios: true,
+      android: true
+    },
     tess: {
       ...((config.tess ?? {}) as Record<string, unknown>),
       apiKey: 'stub',
@@ -98,6 +109,39 @@ export function standInConfig(
             logOnly: true
           }
         })
+  }
+}
+
+/** The client the stack's server is to the Google sign-in stand-in. */
+export const GOOGLE_CLIENT_ID = 'web-client.example.test'
+
+/**
+ * The client a server config makes of the stack for the Google sign-in
+ * stand-in, or none: a config with no Google sign-in, no address of its own, or
+ * whose issuer is not the stand-in's own on the Places listener at `places`.
+ */
+export function googleClientOf(
+  config: unknown,
+  places: string
+): GoogleClient | undefined {
+  const { googleSignIn, primaryUrlOverride } = (config ?? {}) as {
+    googleSignIn?: Record<string, unknown>
+    primaryUrlOverride?: unknown
+  }
+  const { clientId, clientSecret, issuer } = googleSignIn ?? {}
+  if (
+    typeof clientId !== 'string' ||
+    typeof clientSecret !== 'string' ||
+    issuer !== `http://${places}${GOOGLE_ISSUER_PATH}` ||
+    typeof primaryUrlOverride !== 'string' ||
+    primaryUrlOverride === ''
+  )
+    return undefined
+  return {
+    clientId,
+    clientSecret,
+    issuer,
+    publicUrl: httpOrigin(asAuthority(primaryUrlOverride))
   }
 }
 
@@ -148,13 +192,15 @@ export function readLivePlacesProfile(file: string): {
 /** A loopback port nothing listens on, so every Google Places request is refused. */
 export const GOOGLE_DOWN_URL = 'http://127.0.0.1:9'
 
-export type MapProfile = 'keyless' | 'unconfigured' | 'google-down' | 'restore'
+export type MapProfile =
+  'keyless' | 'unconfigured' | 'google-down' | 'no-google-sign-in' | 'restore'
 
 /**
  * Temporarily changes the keys a map scenario exercises, preserving the
  * stack's original settings: `keyless` omits the Maps web key,
- * `unconfigured` both Google keys, and `google-down` points Google Places at
- * a port that refuses it, as an outage would.
+ * `unconfigured` both Google keys, `google-down` points Google Places at a
+ * port that refuses it, as an outage would, and `no-google-sign-in` leaves
+ * out the whole sign-in section, as a server with no Google registration has it.
  */
 export function mapSettings(
   file: string,
@@ -183,6 +229,7 @@ export function mapSettings(
       const stood = (next.googlePlaces?.original as Places) ?? places
       if (
         profile !== 'keyless' &&
+        profile !== 'no-google-sign-in' &&
         stood != null &&
         (stood.apiKey !== 'stub' || stood.baseUrl !== `http://${address}`)
       )
@@ -192,7 +239,9 @@ export function mapSettings(
           ? { googleMaps: undefined }
           : profile === 'unconfigured'
             ? { googleMaps: undefined, googlePlaces: undefined }
-            : { googlePlaces: { ...places, baseUrl: GOOGLE_DOWN_URL } }
+            : profile === 'no-google-sign-in'
+              ? { googleSignIn: undefined }
+              : { googlePlaces: { ...places, baseUrl: GOOGLE_DOWN_URL } }
       let any = false
       for (const [key, value] of Object.entries(values)) {
         if (

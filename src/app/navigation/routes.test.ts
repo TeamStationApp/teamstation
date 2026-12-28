@@ -1410,6 +1410,30 @@ describe('an old division address', function () {
   })
 })
 
+describe('where Google sends somebody back', function () {
+  it('is read with its code or its error, and nothing else', function () {
+    expect(
+      parseRoute('/google-sign-in', 'request=r1&code=c1&next=/games/g1')
+    ).deep.equals({ name: 'googleSignIn', request: 'r1', code: 'c1' })
+    expect(parseRoute('/google-sign-in', 'error=unverified')).deep.equals({
+      name: 'googleSignIn',
+      error: 'unverified'
+    })
+    expect(parseRoute('/google-sign-in', 'request=&code=')).deep.equals({
+      name: 'googleSignIn'
+    })
+  })
+
+  it('is written without them, so the code leaves the address', function () {
+    expect(
+      routePath({ name: 'googleSignIn', request: 'r1', code: 'c1' })
+    ).equals('/google-sign-in')
+    expect(routePath({ name: 'googleSignIn', error: 'failed' })).equals(
+      '/google-sign-in'
+    )
+  })
+})
+
 describe('where sign-in sends you afterwards', function () {
   it('accepts a path on this site', function () {
     expect(safeNext('/games/gam_1')).equals('/games/gam_1')

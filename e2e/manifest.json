@@ -3873,6 +3873,307 @@
       "file": "e2e/tests/account/sign-in/email-link.e2e.ts"
     },
     {
+      "id": "account/sign-in/google#account-under-13",
+      "title": "A person signs in with Google: a new account, an existing one after one tap, and every refusal with a way on",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/LoginScreen.tsx",
+        "src/app/screens/GoogleSignInScreen.tsx",
+        "src/app/platform/googleSignIn.ts",
+        "src/app/hooks/useGoogleHealth.ts",
+        "src/server/routes/googleSignIn.ts",
+        "src/server/auth/google/attempts.ts",
+        "src/server/auth/google/provider.ts",
+        "src/server/auth/google/settleGoogle.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster",
+        "streaming"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "google-sign-in",
+        "mail-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "account/sign-in/google",
+      "file": "e2e/tests/account/sign-in/google.e2e.ts"
+    },
+    {
+      "id": "account/sign-in/google#cancelled",
+      "title": "A person signs in with Google: a new account, an existing one after one tap, and every refusal with a way on",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/LoginScreen.tsx",
+        "src/app/screens/GoogleSignInScreen.tsx",
+        "src/app/platform/googleSignIn.ts",
+        "src/app/hooks/useGoogleHealth.ts",
+        "src/server/routes/googleSignIn.ts",
+        "src/server/auth/google/attempts.ts",
+        "src/server/auth/google/provider.ts",
+        "src/server/auth/google/settleGoogle.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster",
+        "streaming"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "google-sign-in",
+        "mail-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "account/sign-in/google",
+      "file": "e2e/tests/account/sign-in/google.e2e.ts"
+    },
+    {
+      "id": "account/sign-in/google#hidden-when-off",
+      "title": "A person signs in with Google: a new account, an existing one after one tap, and every refusal with a way on",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/LoginScreen.tsx",
+        "src/app/screens/GoogleSignInScreen.tsx",
+        "src/app/platform/googleSignIn.ts",
+        "src/app/hooks/useGoogleHealth.ts",
+        "src/server/routes/googleSignIn.ts",
+        "src/server/auth/google/attempts.ts",
+        "src/server/auth/google/provider.ts",
+        "src/server/auth/google/settleGoogle.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster",
+        "streaming"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "google-sign-in",
+        "mail-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "account/sign-in/google",
+      "file": "e2e/tests/account/sign-in/google.e2e.ts"
+    },
+    {
+      "id": "account/sign-in/google#link-existing",
+      "title": "A person signs in with Google: a new account, an existing one after one tap, and every refusal with a way on",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/LoginScreen.tsx",
+        "src/app/screens/GoogleSignInScreen.tsx",
+        "src/app/platform/googleSignIn.ts",
+        "src/app/hooks/useGoogleHealth.ts",
+        "src/server/routes/googleSignIn.ts",
+        "src/server/auth/google/attempts.ts",
+        "src/server/auth/google/provider.ts",
+        "src/server/auth/google/settleGoogle.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster",
+        "streaming"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "google-sign-in",
+        "mail-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "account/sign-in/google",
+      "file": "e2e/tests/account/sign-in/google.e2e.ts"
+    },
+    {
+      "id": "account/sign-in/google#motion",
+      "title": "A person signs in with Google: a new account, an existing one after one tap, and every refusal with a way on",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/LoginScreen.tsx",
+        "src/app/screens/GoogleSignInScreen.tsx",
+        "src/app/platform/googleSignIn.ts",
+        "src/app/hooks/useGoogleHealth.ts",
+        "src/server/routes/googleSignIn.ts",
+        "src/server/auth/google/attempts.ts",
+        "src/server/auth/google/provider.ts",
+        "src/server/auth/google/settleGoogle.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster",
+        "streaming"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "google-sign-in",
+        "mail-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "account/sign-in/google",
+      "file": "e2e/tests/account/sign-in/google.e2e.ts"
+    },
+    {
+      "id": "account/sign-in/google#new-account",
+      "title": "A person signs in with Google: a new account, an existing one after one tap, and every refusal with a way on",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/LoginScreen.tsx",
+        "src/app/screens/GoogleSignInScreen.tsx",
+        "src/app/platform/googleSignIn.ts",
+        "src/app/hooks/useGoogleHealth.ts",
+        "src/server/routes/googleSignIn.ts",
+        "src/server/auth/google/attempts.ts",
+        "src/server/auth/google/provider.ts",
+        "src/server/auth/google/settleGoogle.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster",
+        "streaming"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "google-sign-in",
+        "mail-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "account/sign-in/google",
+      "file": "e2e/tests/account/sign-in/google.e2e.ts"
+    },
+    {
+      "id": "account/sign-in/google#refused-returns",
+      "title": "A person signs in with Google: a new account, an existing one after one tap, and every refusal with a way on",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/LoginScreen.tsx",
+        "src/app/screens/GoogleSignInScreen.tsx",
+        "src/app/platform/googleSignIn.ts",
+        "src/app/hooks/useGoogleHealth.ts",
+        "src/server/routes/googleSignIn.ts",
+        "src/server/auth/google/attempts.ts",
+        "src/server/auth/google/provider.ts",
+        "src/server/auth/google/settleGoogle.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster",
+        "streaming"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "google-sign-in",
+        "mail-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "account/sign-in/google",
+      "file": "e2e/tests/account/sign-in/google.e2e.ts"
+    },
+    {
       "id": "account/sign-in/password#baseline-account",
       "title": "A person signs in with a password on each surface, and sees only their own team",
       "kind": "e2e",
@@ -3918,7 +4219,9 @@
           ]
         }
       },
-      "services": [],
+      "services": [
+        "google-sign-in"
+      ],
       "apps": [
         "teamstation-ios",
         "teamstation-android"
@@ -3980,7 +4283,9 @@
           ]
         }
       },
-      "services": [],
+      "services": [
+        "google-sign-in"
+      ],
       "apps": [
         "teamstation-ios",
         "teamstation-android"
@@ -4031,7 +4336,9 @@
           ]
         }
       },
-      "services": [],
+      "services": [
+        "google-sign-in"
+      ],
       "apps": [
         "teamstation-ios",
         "teamstation-android"
@@ -4093,7 +4400,9 @@
           ]
         }
       },
-      "services": [],
+      "services": [
+        "google-sign-in"
+      ],
       "apps": [
         "teamstation-ios",
         "teamstation-android"
@@ -4155,7 +4464,9 @@
           ]
         }
       },
-      "services": [],
+      "services": [
+        "google-sign-in"
+      ],
       "apps": [
         "teamstation-ios",
         "teamstation-android"

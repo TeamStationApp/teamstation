@@ -112,6 +112,17 @@ describe('routeOfUrl', function () {
     ).deep.equals({ name: 'signInLink', token: 'T' })
   })
 
+  it('takes Google’s return, from the web or by the app’s own scheme', function () {
+    for (const start of ['https://app.teamstation.app', 'teamstation:/']) {
+      expect(
+        routeOfUrl(`${start}/google-sign-in?request=r1&code=c1`)
+      ).deep.equals({ name: 'googleSignIn', request: 'r1', code: 'c1' })
+      expect(routeOfUrl(`${start}/google-sign-in?error=cancelled`)).deep.equals(
+        { name: 'googleSignIn', error: 'cancelled' }
+      )
+    }
+  })
+
   it('takes an invite link in either form', function () {
     expect(routeOfUrl('https://app.teamstation.app/i/demo2026')).deep.equals({
       name: 'join',

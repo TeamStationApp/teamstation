@@ -241,6 +241,7 @@ describe('the stack stand-ins', function () {
         'keyless',
         'unconfigured',
         'google-down',
+        'no-google-sign-in',
         'restore'
       ])
         expect((await call(endpoint, 'PUT', profile)).body).deep.equals({
@@ -251,6 +252,7 @@ describe('the stack stand-ins', function () {
         'keyless',
         'unconfigured',
         'google-down',
+        'no-google-sign-in',
         'restore'
       ])
     } finally {

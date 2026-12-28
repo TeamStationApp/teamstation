@@ -553,6 +553,13 @@
       ]
     },
     {
+      "name": "googleSignIn",
+      "path": "/google-sign-in",
+      "title": "Google sign in",
+      "tabs": [],
+      "settings": []
+    },
+    {
       "name": "group",
       "path": "/groups/league/:id",
       "title": "Group",

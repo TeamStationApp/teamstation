@@ -78,6 +78,17 @@ export const enUs = {
   login_code_sent: 'If that address has an account, a code is on its way.',
   login_wrong: 'That e-mail address or password is wrong.',
   login_code_wrong: 'That code is wrong or has expired.',
+  google_continue: 'Continue with Google',
+  google_working: 'Signing you in…',
+  google_confirm_title: 'Link Google to your account?',
+  google_confirm_link: 'Link and sign in',
+  google_failed_title: 'Couldn’t sign you in',
+  google_expired:
+    'That Google sign-in has expired or was already used. Please start again.',
+  google_unverified:
+    'Google hasn’t verified that account’s email address. Use a sign-in code instead.',
+  google_failed: 'Google could not sign you in. Please try again.',
+  google_other_way: 'Sign in another way',
 
   // Home
   home_title: 'TeamStation',
@@ -1632,6 +1643,7 @@ export const enUs = {
   common_done: 'Done',
   common_back: 'Back',
   common_retry: 'Try again',
+  common_or: 'or',
   common_loading: 'Loading…',
   common_not_found: 'That game is not here',
   common_not_found_detail:

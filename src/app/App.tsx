@@ -221,6 +221,7 @@ import {
 } from './screens/GameFormScreen'
 import { type GamePlaybackReturn, GameScreen } from './screens/GameScreen'
 import { GamesFeedScreen } from './screens/GamesFeedScreen'
+import { GoogleSignInScreen } from './screens/GoogleSignInScreen'
 import { GroupDivisionsScreen } from './screens/GroupDivisionsScreen'
 import { GroupLinkScreen } from './screens/GroupLinkScreen'
 import { GroupLocationPage } from './screens/GroupLocationPage'
@@ -789,6 +790,11 @@ function Shell(props: AppProps): React.ReactElement {
    * following a link there is a navigation.
    */
   const [route, setRoute] = useState<Route>(() => currentRoute())
+  // Google's one-time code leaves the address, and the history, as soon as it
+  // is read: `routePath` does not write it.
+  useEffect(() => {
+    if (route.name === 'googleSignIn') showRoute(route, true)
+  }, [route])
   useEffect(() => {
     analytics?.identify(
       session?.user.id,
@@ -2757,6 +2763,22 @@ function Shell(props: AppProps): React.ReactElement {
                     showRoute(destination, linkSpent)
                   }}
                 />
+              ) : route.name === 'googleSignIn' ? (
+                <GoogleSignInScreen
+                  key={route.request}
+                  client={client}
+                  request={route.request}
+                  code={route.code}
+                  error={route.error}
+                  onSignedIn={signedIn}
+                  onSignInAgain={next => {
+                    // In the return's place: its code is gone from the
+                    // address, so Back would find nothing to finish.
+                    const destination: Route = { name: 'signIn', next }
+                    goToRoute(destination)
+                    showRoute(destination, true)
+                  }}
+                />
               ) : (
                 <>
                   {route.name === 'teamStationTv' &&
@@ -2776,6 +2798,9 @@ function Shell(props: AppProps): React.ReactElement {
                     }
                     client={client}
                     onSignedIn={signedIn}
+                    onGoogleReturn={(request, code) => {
+                      goToRoute({ name: 'googleSignIn', request, code })
+                    }}
                     onDiscover={() => {
                       goToRoute({ name: 'discover' })
                       showRoute({ name: 'discover' })

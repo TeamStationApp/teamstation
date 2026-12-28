@@ -124,6 +124,39 @@ describe('a button’s label after its spinner', function () {
   })
 })
 
+describe('a button with artwork of its own', function () {
+  afterEach(unmount)
+
+  it('draws it before the label, where an icon goes, and gives way to the spinner', async function () {
+    const draw = async (busy: boolean): Promise<void> => {
+      await unmount()
+      await mount(
+        <Button
+          label="Continue"
+          kind="secondary"
+          busy={busy}
+          leading={<svg data-testid="mark" />}
+          onPress={() => undefined}
+        />
+      )
+    }
+    await draw(false)
+    const mark = button().querySelector('[data-testid="mark"]')!
+    expect(mark).not.equals(null)
+    expect(button().textContent).equals('Continue')
+    const label = [...button().querySelectorAll('[dir="auto"]')].find(
+      node => node.textContent === 'Continue'
+    )!
+    expect(
+      mark.compareDocumentPosition(label) &
+        window.Node.DOCUMENT_POSITION_FOLLOWING
+    ).not.equals(0)
+    await draw(true)
+    expect(button().querySelector('[data-testid="mark"]')).equals(null)
+    expect(button().querySelector('[role="progressbar"]')).not.equals(null)
+  })
+})
+
 describe('a button whose words fade', function () {
   afterEach(unmount)
 

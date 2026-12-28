@@ -638,6 +638,7 @@ export function standInRoute(
         (body !== 'keyless' &&
           body !== 'unconfigured' &&
           body !== 'google-down' &&
+          body !== 'no-google-sign-in' &&
           body !== 'restore') ||
         standIns.setMapProfile == null
       )
