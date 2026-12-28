@@ -176,7 +176,7 @@ const sameColor = (a: string, b: string): boolean =>
  * `secondaryTextColor`, `tertiaryTextColor` and `clearButtonColor`, must read
  * on that light card.
  */
-function cardThemeOf(theme: Theme): Theme {
+export function cardThemeOf(theme: Theme): Theme {
   if (!sameColor(theme.primaryTextColor, theme.cardBackgroundColor))
     return theme
   let cardTheme = cardThemes.get(theme)

@@ -3,9 +3,27 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { AccessibilityInfo, Platform } from 'react-native'
 
+import {
+  borderInkOf,
+  cssColor,
+  eachFrame,
+  expectEased,
+  inkOf
+} from '../../test/easedColors'
 import { copyOf } from '../../test/fadingCopy'
-import { fill, find, mount, settle, unmount } from '../../test/gameFormDom'
+import { installFrameClock } from '../../test/frameClock'
+import {
+  fill,
+  find,
+  layOutAll,
+  mount,
+  redraw,
+  settle,
+  unmount
+} from '../../test/gameFormDom'
+import { getTheme } from '../theme/ThemeContext'
 import { TextField } from './TextField'
+import { SharedMotionPreference } from './useMotionPreference'
 
 const input = (): HTMLInputElement => document.querySelector('input')!
 /** The views beside the input: its Clear, while there is one. */
@@ -57,6 +75,8 @@ describe('the text field while it is typed into', function () {
     await act(async () => {
       typing.focus()
     })
+    // Its border's colour is part of what is compared: let it settle.
+    await settle(250)
     const empty = geometry()
     await fill('E-mail address', 'j')
     expect(input()).equals(typing)
@@ -203,6 +223,250 @@ describe('the text field while it is typed into', function () {
       />
     )
     expect(find('Clear E-mail address')).equals(undefined)
+  })
+})
+
+describe('the text field as it locks and unlocks', function () {
+  afterEach(unmount)
+
+  it('goes dashed and names a solid border again, its text colour eased, on the same input', async function () {
+    const field = (locked: boolean): React.ReactElement => (
+      <TextField
+        label="Venue"
+        value="Riverside Park"
+        locked={locked}
+        onChangeText={() => {}}
+      />
+    )
+    const theme = getTheme()
+    const [open, shut] = [theme.inputTextColor, theme.secondaryTextColor].map(
+      cssColor
+    )
+    const editable = {
+      border: 'solid',
+      width: '1px',
+      padding: `${theme.rem(2.5)}px`
+    }
+    const readOnly = {
+      border: 'dashed',
+      width: '1px',
+      padding: `${theme.rem(theme.spaceMdRem)}px`
+    }
+    /** The border style is the one the field names itself. */
+    const look = (): typeof editable => ({
+      border: input().style.borderTopStyle,
+      width: getComputedStyle(input()).borderTopWidth,
+      padding: getComputedStyle(input()).paddingRight
+    })
+    await mount(field(false))
+    const node = input()
+    expect(look()).deep.equals(editable)
+    expect(inkOf(node)).equals(open)
+    const clock = installFrameClock(performance.now())
+    try {
+      for (const [locked, looks, from, to] of [
+        [true, readOnly, open, shut],
+        [false, editable, shut, open]
+      ] as const) {
+        await redraw(field(locked))
+        expect(look()).deep.equals(looks)
+        // Not in the frame that turned it.
+        expect(inkOf(node)).equals(from)
+        expectEased(await eachFrame(clock, 20, () => inkOf(node)), from, to)
+        expect(look()).deep.equals(looks)
+        expect(input()).equals(node)
+      }
+    } finally {
+      clock.restore()
+    }
+  })
+})
+
+describe('the text field’s border as it takes focus', function () {
+  afterEach(unmount)
+
+  const theme = getTheme()
+  const [plain, focus] = [
+    theme.inputBorderColor,
+    theme.inputFocusBorderColor
+  ].map(cssColor)
+  const width = (): string => getComputedStyle(input()).borderTopWidth
+
+  for (const locked of [false, true])
+    it(`eases to the focus colour and back${locked ? ', dashed while it is locked' : ''}, its width changing at once`, async function () {
+      const style = locked ? 'dashed' : 'solid'
+      await mount(
+        <TextField
+          label="Venue"
+          value="Riverside Park"
+          locked={locked}
+          onChangeText={() => {}}
+        />
+      )
+      expect(borderInkOf(input())).equals(plain)
+      expect(width()).equals('1px')
+      const clock = installFrameClock(performance.now())
+      try {
+        for (const [focused, points, from, to] of [
+          [true, '2px', plain, focus],
+          [false, '1px', focus, plain]
+        ] as const) {
+          await act(async () => {
+            if (focused) input().focus()
+            else input().blur()
+          })
+          expect(width()).equals(points)
+          // Not in the frame that turned it.
+          expect(borderInkOf(input())).equals(from)
+          const seen = await eachFrame(clock, 20, () => [
+            borderInkOf(input()),
+            width(),
+            input().style.borderTopStyle
+          ])
+          expectEased(
+            seen.map(([color]) => color),
+            from,
+            to
+          )
+          for (const [, wide, drawn] of seen)
+            expect([wide, drawn]).deep.equals([points, style])
+        }
+      } finally {
+        clock.restore()
+      }
+    })
+})
+
+describe('the text field’s error', function () {
+  afterEach(unmount)
+
+  const LONG = 'That name is too long.'
+  const DASH = 'That name has a dash in it.'
+  const theme = getTheme()
+  const [plain, focus, danger] = [
+    theme.inputBorderColor,
+    theme.inputFocusBorderColor,
+    theme.dangerColor
+  ].map(cssColor)
+
+  /** With motion on, whatever the test page prefers. */
+  const field = (error?: string): React.ReactElement => (
+    <SharedMotionPreference.Provider value={false}>
+      <TextField
+        label="Camera name"
+        value="Home"
+        error={error}
+        onChangeText={() => {}}
+      />
+    </SharedMotionPreference.Provider>
+  )
+  /** The lines that say `words`, leaving ones included. */
+  const lines = (words: string): HTMLElement[] =>
+    [...document.querySelectorAll<HTMLElement>('div')].filter(
+      node => node.children.length === 0 && node.textContent === words
+    )
+  const hidden = (node: Element): boolean =>
+    node.closest('[aria-hidden="true"]') != null
+  /** How much of `node` shows through all it is drawn in. */
+  const shade = (node: Element): number => {
+    let product = 1
+    for (let at: Element | null = node; at != null; at = at.parentElement) {
+      const { opacity } = getComputedStyle(at)
+      if (opacity !== '') product *= Number(opacity)
+    }
+    return product
+  }
+  /** What the field draws under its label and its input. */
+  const under = (): Element[] =>
+    [...input().parentElement!.parentElement!.children].slice(2)
+
+  it('eases the border to the error colour and back, over focus as well', async function () {
+    await mount(field())
+    const clock = installFrameClock(performance.now())
+    const read = (): string => borderInkOf(input())
+    const turn = async (
+      error: string | undefined,
+      from: string,
+      to: string
+    ): Promise<void> => {
+      await redraw(field(error))
+      // Not in the frame that turned it.
+      expect(read()).equals(from)
+      expectEased(await eachFrame(clock, 20, read), from, to)
+    }
+    try {
+      await turn(LONG, plain, danger)
+      await turn(undefined, danger, plain)
+      await act(async () => {
+        input().focus()
+      })
+      await eachFrame(clock, 20, read)
+      await turn(LONG, focus, danger)
+      expect(getComputedStyle(input()).borderTopWidth).equals('2px')
+      await turn(undefined, danger, focus)
+    } finally {
+      clock.restore()
+    }
+  })
+
+  it('draws nothing for an error it has never had', async function () {
+    await mount(field())
+    expect(under()).deep.equals([])
+  })
+
+  it('fades its line in, and keeps its words, out of reach, while it leaves', async function () {
+    await mount(field())
+    await redraw(field(LONG))
+    const [line] = lines(LONG)
+    expect(shade(line), 'not whole at once').lessThan(1)
+    expect(hidden(line)).equals(false)
+    expect(line.getAttribute('role')).equals(null)
+    expect(line.getAttribute('aria-live')).equals(null)
+    // jsdom lays nothing out: tell the line how tall it is.
+    await layOutAll(20)
+    await settle(400)
+    expect(shade(line)).equals(1)
+
+    await redraw(field())
+    expect(lines(LONG)).deep.equals([line])
+    expect(hidden(line)).equals(true)
+    expect(line.closest('[inert]')).not.equals(null)
+    await settle(400)
+    expect(lines(LONG)).deep.equals([])
+    expect(under()).deep.equals([])
+  })
+
+  it('gives one message’s place to the next, only the current one within a reader’s reach', async function () {
+    await mount(field(LONG))
+    await layOutAll(20)
+    await redraw(field(DASH))
+    const [[before], [after]] = [lines(LONG), lines(DASH)]
+    expect(hidden(before)).equals(true)
+    expect(hidden(after)).equals(false)
+    expect(shade(after), 'not whole at once').lessThan(1)
+    await settle(400)
+    expect(lines(LONG)).deep.equals([])
+    expect(lines(DASH)).deep.equals([after])
+    expect(shade(after)).equals(1)
+  })
+
+  it('stands with an error it is first drawn with', async function () {
+    // No frame is drawn but by hand: this is what the first render drew.
+    const clock = installFrameClock(performance.now())
+    try {
+      await mount(field(LONG))
+      const [line] = lines(LONG)
+      const look = (): unknown[] => [
+        shade(line),
+        hidden(line),
+        borderInkOf(input())
+      ]
+      expect(look()).deep.equals([1, false, danger])
+      for (const seen of await eachFrame(clock, 20, look))
+        expect(seen).deep.equals([1, false, danger])
+    } finally {
+      clock.restore()
+    }
   })
 })
 
@@ -559,5 +823,34 @@ describe("the text field's input ref", function () {
     expect(held.current).equals(input())
     await unmount()
     expect(held.current).equals(null)
+  })
+
+  it('gives the input to a ref that takes another’s place, and lets go of the one before', async function () {
+    const field = (inputRef: React.Ref<never>): React.ReactElement => (
+      <TextField
+        label="E-mail address"
+        value=""
+        onChangeText={() => {}}
+        inputRef={inputRef}
+      />
+    )
+    const calls: unknown[] = []
+    const plain = (node: unknown): void => {
+      calls.push(node)
+    }
+    const held: { current: unknown } = { current: undefined }
+    await mount(field(plain))
+    const node = input()
+    expect(calls).deep.equals([node])
+    // Drawn again with the same ref, it is told nothing.
+    await redraw(field(plain))
+    expect(calls).deep.equals([node])
+    await redraw(field(held as React.RefObject<never>))
+    expect(calls).deep.equals([node, null])
+    expect(held.current).equals(node)
+    await redraw(field(plain))
+    expect(held.current).equals(null)
+    expect(calls).deep.equals([node, null, node])
+    expect(input()).equals(node)
   })
 })

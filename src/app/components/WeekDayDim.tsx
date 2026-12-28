@@ -1,6 +1,8 @@
 import React from 'react'
-import { View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
+import { startFrames } from './drawnStart'
+import { useEasedOpacity } from './presenceMotion'
 import { OFF_OPACITY } from './weekScheduleTrackParts'
 
 export interface WeekDayDimProps {
@@ -9,12 +11,14 @@ export interface WeekDayDimProps {
   children: React.ReactNode
 }
 
-const GREYED = { opacity: OFF_OPACITY }
-
-/** A day's start or end field, greyed while its day is off. */
+/**
+ * A day's start or end field, which dims as its day turns off and brightens
+ * as it turns on.
+ */
 export function WeekDayDim({
   off,
   children
 }: WeekDayDimProps): React.ReactElement {
-  return <View style={off && GREYED}>{children}</View>
+  const dim = useEasedOpacity(off ? OFF_OPACITY : 1, startFrames())
+  return <Animated.View style={dim}>{children}</Animated.View>
 }

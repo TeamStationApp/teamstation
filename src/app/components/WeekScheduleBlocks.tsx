@@ -11,7 +11,7 @@ import {
   Platform,
   Pressable,
   Text,
-  TextInput,
+  type TextInput,
   View
 } from 'react-native'
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
@@ -20,10 +20,17 @@ import { clockLabel, compactClockLabel } from '../../common/clockText'
 import type { WeekdayHours } from '../../common/weeklyHours'
 import { pillPadding, pillShadow } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
-import { START_FRAMES } from './drawnStart'
+import { cardThemeOf } from './ActionRow'
+import { startFrames } from './drawnStart'
 import { revealAboveKeyboard, selectAllAfterFocus } from './GridNumberCell'
 import { useHeaderSlot } from './headerSlot'
 import { FIELD_HEIGHT_REM } from './keyboardGap'
+import {
+  LockableInput,
+  type LockedInk,
+  useBorderInk,
+  useLockedInk
+} from './LockableInput'
 import { useEasedValue } from './presenceMotion'
 import {
   SharedMotionPreference,
@@ -241,6 +248,10 @@ export const WeekScheduleBlocks = React.memo(function WeekScheduleBlocks({
   scrollToKeyboard
 }: WeekScheduleBlocksProps): React.ReactElement {
   const { headerHeight } = useHeaderSlot()
+  // One for the fourteen fields, which lock together, in the colours of the
+  // card they are drawn on: the host's, or the one the frame adds.
+  const theme = useTheme()
+  const ink = useLockedInk(readOnly, inCard ? theme : cardThemeOf(theme))
   const [draft, setDraft] = useState(() => draftOf(value))
   const current = useRef(draft)
   const update = (next: WeekDraft): void => {
@@ -583,6 +594,7 @@ export const WeekScheduleBlocks = React.memo(function WeekScheduleBlocks({
         focused={isFocused}
         off={times.off}
         readOnly={readOnly}
+        ink={ink}
         last={last}
         columnX={span.x}
         columnWidth={span.width}
@@ -758,14 +770,11 @@ export const WeekDayButton = React.memo(function WeekDayButton({
   )
 })
 
-/** Frames a change here waits before it eases: none on the web. */
-const startFrames = (): number => (Platform.OS === 'web' ? 0 : START_FRAMES)
-
 /** A 48-point target around the 36-point pill. */
 const DAY_HIT_SLOP = { top: 6, bottom: 6 }
 
 /**
- * A start or end field: `TextField`'s frame on a bare `TextInput`, narrow
+ * A start or end field: `TextField`'s frame on a bare `LockableInput`, narrow
  * enough for a 4.5 rem column. Locked as `TextField`'s `locked` when the week
  * is read-only, and greyed with its day when the day is off.
  */
@@ -777,6 +786,8 @@ export interface WeekTimeFieldProps {
   focused: boolean
   off: boolean
   readOnly: boolean
+  /** The week's text colour, eased as it turns read-only and back. */
+  ink: LockedInk
   /** The last field that is on: its return key reads Done and blurs it. */
   last: boolean
   /** The column's left edge along the sideways table, and its width. */
@@ -798,6 +809,7 @@ export const WeekTimeField = React.memo(function WeekTimeField({
   focused,
   off,
   readOnly,
+  ink,
   last,
   columnX,
   columnWidth,
@@ -808,14 +820,22 @@ export const WeekTimeField = React.memo(function WeekTimeField({
   onKeyPress,
   onSubmitEditing
 }: WeekTimeFieldProps): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const border = useBorderInk(
+    theme,
+    useEasedValue(focused ? 1 : 0, startFrames())
+  )
   const hold = useWideTableHold()
   const editable = !readOnly && !off
   return (
     // An off day greys the field's wrapper, so the input keeps its own look.
     <WeekDayDim off={off}>
-      <TextInput
+      <LockableInput
         ref={inputRef}
+        locked={readOnly}
+        ink={ink}
+        border={border}
         testID={`week-${role}-${day.key}`}
         accessibilityLabel={`${label}: ${day.name} ${role === 'start' ? 'starts' : 'ends'}`}
         value={text}
@@ -838,11 +858,7 @@ export const WeekTimeField = React.memo(function WeekTimeField({
         onChangeText={onChangeText}
         onSubmitEditing={onSubmitEditing}
         {...(Platform.OS === 'web' ? { onKeyPress } : {})}
-        style={[
-          styles.field,
-          focused && styles.fieldFocused,
-          readOnly && styles.fieldLocked
-        ]}
+        style={styles.field}
       />
     </WeekDayDim>
   )
@@ -877,20 +893,12 @@ const getStyles = cacheStyles((theme: Theme) => ({
     minHeight: theme.rem(FIELD_HEIGHT_REM),
     paddingHorizontal: theme.rem(theme.spaceXsRem),
     borderRadius: theme.rem(theme.radiusRem),
+    // One point, focused or not, so the text does not shift.
     borderWidth: 1,
-    borderColor: theme.inputBorderColor,
     backgroundColor: theme.inputBackgroundColor,
-    color: theme.inputTextColor,
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.875),
     textAlign: 'center' as const
-  },
-  /** One point, as `ScoringTextInput`'s, so the text does not shift. */
-  fieldFocused: { borderColor: theme.inputFocusBorderColor },
-  /** `TextField`'s `inputLocked`. */
-  fieldLocked: {
-    color: theme.secondaryTextColor,
-    borderStyle: 'dashed' as const
   },
   message: {
     padding: theme.rem(theme.spaceXsRem),

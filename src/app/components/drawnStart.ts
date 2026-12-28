@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { Platform } from 'react-native'
 
 /**
  * Frames a change waits on the phones before it moves. What changes is drawn
@@ -9,6 +10,10 @@ import { useEffect, useRef } from 'react'
  * the phone up later than that.
  */
 export const START_FRAMES = 4
+
+/** Frames a change waits before it eases: `START_FRAMES`, or none on the web. */
+export const startFrames = (): number =>
+  Platform.OS === 'web' ? 0 : START_FRAMES
 
 /** Starts a motion once its commits are drawn. */
 export interface DrawnStart {

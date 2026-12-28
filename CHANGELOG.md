@@ -10,6 +10,9 @@
 - changed: On the web, what fades in place of something else, such as an icon, a label or a message, slows to a stop instead of fading at a constant rate
 - changed: Test infrastructure: the runner uses Mason's 2.14.0 client, and a test can set reduced motion and a phone's safe-area insets on a shared mesh browser through Mason's own emulation; a test that also reads the page's network log stays blocked until Mason releases one
 - changed: In a week of hours, a day's button eases between its on and off colours; in the phone app the day's column dims and brightens smoothly too, and a typed time eases the day's block to its new size
+- changed: A field's text colour eases as the field turns read-only and back, on every platform
+- changed: A text field's border eases as the field takes focus or shows an error, its error line grows in and closes, and on the web the time fields of a day turned off in a week of hours dim smoothly
+- fixed: In the Android app, a field that can be edited again after being read-only gets its solid border back, instead of staying dashed
 - fixed: In the phone apps, with Reduce Motion turned on while a screen is open, a message or panel that comes again on it stays, instead of fading in and then vanishing
 - fixed: In the iPhone app, a schedule block's edge held and dragged in a week of hours stays under the finger, instead of ending up to an hour short of it
 - changed: In a chat, deleting your own message removes it at once instead of after the server answers; if the delete fails, the message comes back and the chat says it did not go through

@@ -58151,6 +58151,8 @@
       "covers": [
         "src/app/components/WeekSchedule*.tsx",
         "src/app/components/WeekScheduleBlocks.tsx",
+        "src/app/components/LockableInput.tsx",
+        "src/app/components/WeekDayDim.tsx",
         "src/app/components/weekSchedule*.ts",
         "src/app/components/weekSchedule*.tsx",
         "src/app/hooks/useLatestSave.ts",
@@ -58173,22 +58175,12 @@
             "role": "browser",
             "needs": []
           }
-        },
-        "ios-app": {
-          "devices": [
-            {
-              "role": "admin",
-              "needs": [
-                "ios-phone"
-              ],
-              "simulator": "allowed"
-            }
-          ]
         }
       },
       "services": [],
       "apps": [
-        "teamstation-ios"
+        "teamstation-ios",
+        "teamstation-android"
       ],
       "secrets": [],
       "costUsd": 0,
@@ -58206,6 +58198,8 @@
       "covers": [
         "src/app/components/WeekSchedule*.tsx",
         "src/app/components/WeekScheduleBlocks.tsx",
+        "src/app/components/LockableInput.tsx",
+        "src/app/components/WeekDayDim.tsx",
         "src/app/components/weekSchedule*.ts",
         "src/app/components/weekSchedule*.tsx",
         "src/app/hooks/useLatestSave.ts",
@@ -58222,13 +58216,6 @@
       ],
       "exclusive": false,
       "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        },
         "ios-app": {
           "devices": [
             {
@@ -58243,7 +58230,70 @@
       },
       "services": [],
       "apps": [
-        "teamstation-ios"
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/week-schedule-blocks",
+      "file": "e2e/tests/schedule/auto-scheduler/week-schedule-blocks.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/week-schedule-blocks#phone-lock-and-unlock",
+      "title": "Hours are set in a week of schedule blocks: typed times autocorrect, blocks drag by touch after a hold and by mouse at once, Tab runs the day buttons then the times, and a day turned on is open all day",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/WeekSchedule*.tsx",
+        "src/app/components/WeekScheduleBlocks.tsx",
+        "src/app/components/LockableInput.tsx",
+        "src/app/components/WeekDayDim.tsx",
+        "src/app/components/weekSchedule*.ts",
+        "src/app/components/weekSchedule*.tsx",
+        "src/app/hooks/useLatestSave.ts",
+        "src/app/components/DateWindowsEditor.tsx",
+        "src/common/clockText.ts",
+        "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/VenueScreen.tsx",
+        "src/app/screens/ScheduleDivisionScreen.tsx",
+        "src/app/screens/DivisionPracticesScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-division"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "admin",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "admin",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
       ],
       "secrets": [],
       "costUsd": 0,
@@ -58261,6 +58311,8 @@
       "covers": [
         "src/app/components/WeekSchedule*.tsx",
         "src/app/components/WeekScheduleBlocks.tsx",
+        "src/app/components/LockableInput.tsx",
+        "src/app/components/WeekDayDim.tsx",
         "src/app/components/weekSchedule*.ts",
         "src/app/components/weekSchedule*.tsx",
         "src/app/hooks/useLatestSave.ts",
@@ -58283,22 +58335,12 @@
             "role": "browser",
             "needs": []
           }
-        },
-        "ios-app": {
-          "devices": [
-            {
-              "role": "admin",
-              "needs": [
-                "ios-phone"
-              ],
-              "simulator": "allowed"
-            }
-          ]
         }
       },
       "services": [],
       "apps": [
-        "teamstation-ios"
+        "teamstation-ios",
+        "teamstation-android"
       ],
       "secrets": [],
       "costUsd": 0,
@@ -58316,6 +58358,8 @@
       "covers": [
         "src/app/components/WeekSchedule*.tsx",
         "src/app/components/WeekScheduleBlocks.tsx",
+        "src/app/components/LockableInput.tsx",
+        "src/app/components/WeekDayDim.tsx",
         "src/app/components/weekSchedule*.ts",
         "src/app/components/weekSchedule*.tsx",
         "src/app/hooks/useLatestSave.ts",
@@ -58338,22 +58382,12 @@
             "role": "browser",
             "needs": []
           }
-        },
-        "ios-app": {
-          "devices": [
-            {
-              "role": "admin",
-              "needs": [
-                "ios-phone"
-              ],
-              "simulator": "allowed"
-            }
-          ]
         }
       },
       "services": [],
       "apps": [
-        "teamstation-ios"
+        "teamstation-ios",
+        "teamstation-android"
       ],
       "secrets": [],
       "costUsd": 0,

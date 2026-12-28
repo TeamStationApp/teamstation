@@ -1,11 +1,16 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Platform, Pressable, Text, TextInput, View } from 'react-native'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Platform, Pressable, Text, type TextInput, View } from 'react-native'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ButtonIcon } from './ButtonIcon'
+import { startFrames } from './drawnStart'
 import { FadeSlot } from './FadeSlot'
 import type { IconName } from './Icon'
+import { LockableInput, useBorderInk, useLockedInk } from './LockableInput'
+import { useEasedValue } from './presenceMotion'
+import { Reveal } from './Reveal'
 import { moveScreenReader, useScreenReaderWatch } from './screenReader'
+import { Swapped } from './Swapped'
 
 export interface TextFieldProps {
   label: string
@@ -76,33 +81,33 @@ export function TextField(props: TextFieldProps): React.ReactElement {
   } = props
   const theme = useTheme()
   const styles = getStyles(theme)
+  const ink = useLockedInk(props.locked === true, theme)
   const [focused, setFocused] = useState(false)
+  const border = useBorderInk(
+    theme,
+    useEasedValue(focused ? 1 : 0, startFrames()),
+    useEasedValue(error != null ? 1 : 0, startFrames())
+  )
   const input = useRef<React.ComponentRef<typeof TextInput> | null>(null)
   const { inputRef } = props
-  // The input, kept here and given to the caller's ref. A callback ref's own
-  // cleanup runs when the input goes, as it would given the ref itself: the
-  // input's own ref merging calls this with null rather than running a
-  // returned cleanup.
-  const refCleanup = useRef<(() => void) | null>(null)
-  const setInput = useCallback(
-    (node: React.ComponentRef<typeof TextInput> | null) => {
-      input.current = node
-      if (typeof inputRef !== 'function') {
-        if (inputRef != null) inputRef.current = node
-        return
+  // The caller's ref is given the input here: the animated input reads the ref
+  // it was given only as it comes and goes, and would miss one that changes.
+  useLayoutEffect(() => {
+    const node = input.current
+    if (inputRef == null) return
+    if (typeof inputRef !== 'function') {
+      inputRef.current = node
+      return () => {
+        inputRef.current = null
       }
-      if (node == null) {
-        const cleanup = refCleanup.current
-        refCleanup.current = null
-        if (cleanup != null) cleanup()
-        else inputRef(null)
-        return
-      }
-      const cleanup = inputRef(node)
-      refCleanup.current = typeof cleanup === 'function' ? cleanup : null
-    },
-    [inputRef]
-  )
+    }
+    const cleanup = inputRef(node)
+    return typeof cleanup === 'function'
+      ? cleanup
+      : () => {
+          inputRef(null)
+        }
+  }, [inputRef])
   // The input and its Clear are one place for focus. The caller's onFocus
   // hears focus reach the input from outside them, once, even by way of the
   // Clear (Shift+Tab from the next control), and never focus moving between
@@ -200,8 +205,11 @@ export function TextField(props: TextFieldProps): React.ReactElement {
             <ButtonIcon name={props.leadingIcon} size={1.25} />
           </View>
         )}
-        <TextInput
-          ref={setInput}
+        <LockableInput
+          ref={input}
+          locked={props.locked === true}
+          ink={ink}
+          border={border}
           testID={props.testID}
           accessibilityLabel={label}
           value={value}
@@ -257,9 +265,7 @@ export function TextField(props: TextFieldProps): React.ReactElement {
             // Room for the Clear disc whether or not it shows, so the field
             // keeps its size as the first key lands and when it is cleared.
             props.locked !== true && styles.inputWithClear,
-            focused && styles.inputFocused,
-            error != null && styles.inputError,
-            props.locked === true && styles.inputLocked
+            focused && styles.inputFocused
           ]}
         />
         {/* A Clear disc there when the field is first drawn stands; one that
@@ -293,7 +299,11 @@ export function TextField(props: TextFieldProps): React.ReactElement {
           </Pressable>
         </FadeSlot>
       </View>
-      {error != null && <Text style={styles.error}>{error}</Text>}
+      <Reveal shown={error != null} gapBefore={theme.rem(theme.spaceSmRem)}>
+        <Swapped swapKey={error ?? ''}>
+          <Text style={styles.error}>{error}</Text>
+        </Swapped>
+      </Reveal>
     </View>
   )
 }
@@ -352,9 +362,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     paddingHorizontal: theme.rem(theme.spaceMdRem),
     borderRadius: theme.rem(theme.radiusRem),
     borderWidth: 1,
-    borderColor: theme.inputBorderColor,
     backgroundColor: theme.inputBackgroundColor,
-    color: theme.inputTextColor,
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(1)
   },
@@ -363,15 +371,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     paddingRight: theme.rem(2.5)
   },
   inputFocused: {
-    borderWidth: 2,
-    borderColor: theme.inputFocusBorderColor
-  },
-  inputError: {
-    borderColor: theme.dangerColor
-  },
-  inputLocked: {
-    color: theme.secondaryTextColor,
-    borderStyle: 'dashed' as const
+    borderWidth: 2
   },
   error: {
     fontFamily: theme.regularTextFont,
