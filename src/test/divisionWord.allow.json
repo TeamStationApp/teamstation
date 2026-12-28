@@ -6380,7 +6380,7 @@
   "src/server/search/queries.integration.test.ts:667",
   "src/server/search/queries.integration.test.ts:670",
   "src/server/socket/gameFigures.unit.test.ts:8",
-  "src/server/socket/gameSocket.ts:45",
+  "src/server/socket/gameSocket.ts:43",
   "src/server/socket/syncRevision.integration.test.ts:435",
   "src/server/socket/syncRevision.ts:8",
   "src/server/socket/syncRevision.ts:30",

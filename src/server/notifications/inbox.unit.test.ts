@@ -13,7 +13,8 @@ import {
   hasPendingNotifications,
   inbox,
   notificationDetail,
-  notificationFor
+  notificationFor,
+  requestAnswerers
 } from './inbox'
 import type { Candidate } from './inboxPage'
 import * as pages from './inboxPage'
@@ -348,5 +349,128 @@ describe('inbox orchestration keeps wording behind selection', () => {
         })
       }
     )
+  })
+})
+
+describe('who may answer requests beyond their sides’ staff', () => {
+  afterEach(() => {
+    mock.restoreAll()
+  })
+  it('reads nothing for no request', async () => {
+    await withQueryReplies([], async db => {
+      expect(await requestAnswerers(db, [])).deep.equals({
+        userIds: [],
+        divisionIds: []
+      })
+    })
+  })
+  it('names nobody for a request that is gone', async () => {
+    await withQueryReplies([['from "group_requests"', []]], async db => {
+      expect(await requestAnswerers(db, ['gone'])).deep.equals({
+        userIds: [],
+        divisionIds: []
+      })
+    })
+  })
+  it('names each one’s people and division once, a statement a table for them all', async () => {
+    const guardians = mock.method(access, 'guardiansOf', async () => [
+      'usr_guardian',
+      'usr_added'
+    ])
+    await withQueryReplies(
+      [
+        [
+          'from "group_requests"',
+          [
+            { id: 'g1', kind: 'game', terms: { game: { divisionId: 'd1' } } },
+            // As text, as a driver without the JSON parser returns it.
+            {
+              id: 'g2',
+              kind: 'game',
+              terms: JSON.stringify({ game: { divisionId: 'd1' } })
+            },
+            {
+              id: 'guard',
+              kind: 'guardian',
+              terms: { playerUserId: 'usr_child' }
+            },
+            { id: 'add', kind: 'playerAdd', terms: { userId: 'usr_added' } },
+            { id: 'plain', kind: 'membership', terms: null }
+          ],
+          q => {
+            expect(q.parameters).deep.equals([
+              ['g1', 'g2', 'guard', 'add', 'plain', 'gone']
+            ])
+          }
+        ],
+        [
+          'from "group_request_sides"',
+          [{ scope_id: 'email:Owner@Example.test' }],
+          q => {
+            expect(q.parameters).deep.include([
+              'g1',
+              'g2',
+              'guard',
+              'add',
+              'plain'
+            ])
+          }
+        ],
+        [
+          'from "user_emails"',
+          [{ user_id: 'usr_owner' }],
+          q => {
+            expect(q.parameters).deep.equals([['owner@example.test']])
+          }
+        ],
+        [
+          'from "notification_events"',
+          [
+            { recorded_recipients: ['usr_told', 'usr_owner'] },
+            { recorded_recipients: ['usr_told'] }
+          ]
+        ]
+      ],
+      async db => {
+        const { userIds, divisionIds } = await requestAnswerers(db, [
+          'g1',
+          'g2',
+          'guard',
+          'add',
+          'plain',
+          'gone'
+        ])
+        expect(userIds).to.have.members([
+          'usr_added',
+          'usr_owner',
+          'usr_told',
+          'usr_guardian'
+        ])
+        expect(divisionIds).deep.equals(['d1'])
+      }
+    )
+    expect(guardians.mock.calls.map(call => call.arguments[1])).deep.equals([
+      ['usr_child', 'usr_added']
+    ])
+  })
+  it('reads no address and no guardian when nothing asks for one', async () => {
+    const guardians = mock.method(access, 'guardiansOf', async () => [])
+    await withQueryReplies(
+      [
+        [
+          'from "group_requests"',
+          [{ id: 'plain', kind: 'membership', terms: {} }]
+        ],
+        ['from "group_request_sides"', []],
+        ['from "notification_events"', []]
+      ],
+      async db => {
+        expect(await requestAnswerers(db, ['plain'])).deep.equals({
+          userIds: [],
+          divisionIds: []
+        })
+      }
+    )
+    expect(guardians.mock.callCount()).equals(0)
   })
 })

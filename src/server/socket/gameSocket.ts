@@ -23,7 +23,6 @@ import {
   type GameScope,
   gameScope,
   nonMemberTeam,
-  roleScopesForUsers,
   type VisibleScopes,
   visibleScopes,
   visibleScopesForUsers
@@ -41,9 +40,9 @@ import type { ChangeFeed } from '../changeFeed/feed'
 import { PostgresFeed } from '../changeFeed/postgresFeed'
 import { mayPost, type PostingStanding } from '../chat/messages'
 import { type Database, isConnectionUnavailable } from '../db/database'
-import { requestAnswerers } from '../notifications/inbox'
 import { statDivision } from '../seasons/crossDivision'
 import { ageBandOfUser } from '../users/age'
+import { badgeAudienceOf, badgeReach } from './badgePasses'
 import { claimUpgrade, leaveUpgrade } from './bindUpgrades'
 import { BoundaryTimers } from './boundaries'
 import {
@@ -882,11 +881,15 @@ export function attachGameSocket(
     })
   }
 
+  /** The sockets holding a topic. */
+  const holdingTopic = (topic: UserTopic): Connection[] =>
+    [...connections].filter(connection => connection.topics.has(topic))
+
   /**
    * A user notice: a moment armed for the people it names, or a change
    * told to the sockets it concerns. A person named by id is told; a
-   * request's sides reach whoever sees the scopes they ask; a game's or a
-   * link's teams reach those given the scorekeeper role on them.
+   * request and its sides reach whoever may answer it (`badgeReach`); a
+   * game's or a link's teams reach those given the scorekeeper role on them.
    */
   const deliverUserNotice = async (
     payload: UserNoticePayload
@@ -898,15 +901,22 @@ export function attachGameSocket(
       for (const userId of payload.u ?? []) armMoment(userId, topic, at)
       return
     }
-    const named = new Set(payload.u ?? [])
-    const sides = [...(payload.s ?? [])]
-    // A request also reaches the people it names beyond its sides' staff.
-    if (payload.r != null && connections.size > 0) {
-      const more = await requestAnswerers(db, payload.r)
-      for (const userId of more.userIds) named.add(userId)
-      for (const divisionId of more.divisionIds)
-        sides.push(['division', divisionId])
+    if (
+      topic === 'badge' &&
+      (payload.r != null || (payload.s ?? []).length > 0)
+    ) {
+      if (connections.size === 0) return
+      await badgeReach(
+        db,
+        badgeAudienceOf([payload]),
+        () => holdingTopic(topic),
+        connection => {
+          tellTopic(connection, topic)
+        }
+      )
+      return
     }
+    const named = new Set(payload.u ?? [])
     // Roles carried down may have moved: every scorer's teams are read again,
     // and whoever held the team before is told as well as whoever holds it now.
     const before = new Map<Connection, Promise<Set<string>> | undefined>()
@@ -915,9 +925,7 @@ export function attachGameSocket(
         before.set(connection, connection.scorerTeams)
         connection.scorerTeams = undefined
       }
-    const holding = [...connections].filter(connection =>
-      connection.topics.has(topic)
-    )
+    const holding = holdingTopic(topic)
     for (const connection of holding)
       if (named.has(connection.actor.userId)) {
         if (topic === 'offlineSet') connection.scorerTeams = undefined
@@ -926,58 +934,6 @@ export function attachGameSocket(
     const rest = holding.filter(
       connection => !named.has(connection.actor.userId)
     )
-    if (sides.length > 0 && rest.length > 0) {
-      // A request reaches whoever may answer it: the staff of its sides (a
-      // team's admins and coaches, or the admins of the team that keeps an
-      // external one; a division's or a league's admins), a person it names,
-      // and every site admin. Not everybody who can see a side: a member's
-      // bell reads nothing for a request they cannot answer.
-      const teamSides = sides
-        .filter(([kind]) => kind === 'team')
-        .map(([, id]) => id)
-      const custodians =
-        teamSides.length === 0
-          ? []
-          : await db
-              .selectFrom('teams')
-              .select(['custodian_type', 'custodian_id'])
-              .where('id', 'in', teamSides)
-              .where('custodian_type', 'is not', null)
-              .execute()
-      const roles = await roleScopesForUsers(db, [
-        ...new Set(rest.map(connection => connection.actor.userId))
-      ])
-      for (const connection of rest) {
-        const held = roles.get(connection.actor.userId)
-        if (
-          connection.actor.isAdmin ||
-          held?.isAdmin === true ||
-          sides.some(([kind, id]) =>
-            kind === 'user'
-              ? id === connection.actor.userId
-              : held != null &&
-                (kind === 'team'
-                  ? held.admin.teamIds.has(id) ||
-                    held.coach.teamIds.has(id) ||
-                    held.assistant.teamIds.has(id)
-                  : kind === 'division'
-                    ? held.admin.divisionIds.has(id)
-                    : held.admin.leagueIds.has(id))
-          ) ||
-          (held != null &&
-            custodians.some(({ custodian_type: kind, custodian_id: id }) =>
-              id == null
-                ? false
-                : kind === 'team'
-                  ? held.admin.teamIds.has(id)
-                  : kind === 'division'
-                    ? held.admin.divisionIds.has(id)
-                    : held.admin.leagueIds.has(id)
-            ))
-        )
-          tellTopic(connection, topic)
-      }
-    }
     const teams = payload.g ?? []
     if (teams.length > 0 && topic === 'offlineSet')
       await Promise.all(
