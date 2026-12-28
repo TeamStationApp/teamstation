@@ -51,6 +51,7 @@
     "coverage.tabBar": "node scripts/tab-bar-coverage.mjs",
     "coverage.assessmentsDraft": "node scripts/assessments-draft-coverage.mjs",
     "coverage.googleSignIn": "node scripts/schedulerBuild.mjs node && node scripts/chatCryptoBuild.mjs node wasm && node scripts/google-sign-in-coverage.mjs",
+    "coverage.googleSignIn.native": "node scripts/google-sign-in-native-coverage.mjs",
     "coverage.uiTweaks": "node scripts/ui-tweaks-coverage.mjs",
     "coverage.sync": "node scripts/sync-changed-coverage.mjs",
     "coverage.cacheScope": "node scripts/cache-scope-coverage.mjs",
