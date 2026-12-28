@@ -7,6 +7,7 @@ import { SafeAreaInsetsContext } from 'react-native-safe-area-context'
 import { watchOverscroll } from '../../test/overscrollStyle'
 import type { Insets } from '../platform/insets'
 import {
+  scoringBand,
   useFieldInsets,
   useFieldSurface,
   usePullContained
@@ -45,6 +46,10 @@ describe('field insets on a phone', function () {
     })
     expect(seen).deep.equals(phone)
     expect(safe).deep.include({ paddingTop: 59, paddingBottom: 42 })
+  })
+
+  it('leave no strip above the scorer to fill', function () {
+    expect(scoringBand('#4f7938')).deep.equals({})
   })
 
   it('have no pull of the page to contain', async function () {

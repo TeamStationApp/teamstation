@@ -183,6 +183,10 @@ export function FieldCanvas(props: FieldCanvasProps): React.ReactElement {
           <Canvas
             eventSource={eventHost}
             frameloop="demand"
+            // It measures its box on a scroll too, unless told not to, and
+            // draws the scene again when the box has moved. Only its size
+            // matters here, and the scorer moves with Safari's toolbar.
+            resize={{ scroll: false }}
             shadows={
               mobileInput && props.basicTouchShadows === true ? 'basic' : true
             }

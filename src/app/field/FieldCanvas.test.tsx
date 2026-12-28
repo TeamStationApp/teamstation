@@ -11,15 +11,21 @@ import type { FieldScene } from './FieldScene'
 import { watchFieldContext } from './watchFieldContext'
 
 describe('web field visibility', function () {
-  it('enables active motion time on the web canvas and pauses the scene while the page is hidden or play is paused', async function () {
+  it('enables active motion time on the web canvas, measures it on no scroll and pauses the scene while the page is hidden or play is paused', async function () {
     // Observe the props at the WebGL boundary, with no GPU needed.
     const fiber: { Canvas: typeof Canvas } = require('@react-three/fiber')
     const scene: Array<React.ComponentProps<typeof FieldScene>> = []
-    const canvas = mock.method(fiber, 'Canvas', ({ children }: CanvasProps) => {
-      if (isValidElement<React.ComponentProps<typeof FieldScene>>(children))
-        scene.push(children.props)
-      return null
-    })
+    const measured: Array<CanvasProps['resize']> = []
+    const canvas = mock.method(
+      fiber,
+      'Canvas',
+      ({ children, resize }: CanvasProps) => {
+        if (isValidElement<React.ComponentProps<typeof FieldScene>>(children))
+          scene.push(children.props)
+        measured.push(resize)
+        return null
+      }
+    )
     const context = mock.method(
       HTMLCanvasElement.prototype,
       'getContext',
@@ -42,6 +48,7 @@ describe('web field visibility', function () {
         root.render(field(false))
       })
       expect(scene.at(-1)?.activeMotionTime).equals(true)
+      expect(measured.at(-1)).deep.equals({ scroll: false })
       expect(scene.at(-1)?.presentationPaused).equals(false)
       await act(async () => {
         hidden.mock.mockImplementation(() => true)
