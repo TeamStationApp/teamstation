@@ -251,6 +251,8 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'GET /invites',
     'POST /invites',
     'DELETE /invites/{id}',
+    // Lets people into one game, as an invite lets them into a group.
+    'POST /games/{gameId}/highlight-links',
     // Read only: linking and unlinking a guardian is `KEPT_REFUSED`.
     'GET /teams/{teamId}/players/{userId}/guardians'
   ],
@@ -289,6 +291,8 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'GET /videos/{videoId}/stills/{file}',
     'GET /videos/{videoId}/wall-timeline',
     'GET /videos/{videoId}/highlights',
+    'GET /highlight-links/{key}',
+    'POST /highlight-links/{key}/viewers',
     'GET /videos/{videoId}/download',
     'GET /videos/{videoId}/download/file',
     'DELETE /videos/{videoId}',

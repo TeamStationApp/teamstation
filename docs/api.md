@@ -222,9 +222,22 @@ wrote, in place of every play.
 
 ## Public video previews and membership requests
 
-Game metadata and `/videos/:videoId/highlights` expose posters and signed stills
-to guests and nonmembers. Hidden videos remain unavailable and playback keeps
-its membership check. These previews never grant a media playback token.
+Game metadata exposes a video's poster to everybody, signed in or not.
+`GET /videos/:videoId/highlights`, the list with its signed stills, needs
+login: anybody signed in reads it, nonmembers included, and nobody signed in is
+401 before the video is looked up. Hidden videos remain unavailable and playback
+keeps its membership check. These previews never grant a media playback token.
+
+A shared highlight is the one exception. `POST /games/:gameId/highlight-links`
+with `{videoId, atBatIndex}`, for a player of either team, their guardian or
+anybody with a role on one, answers `{key, url, expiresAt}`. Every call makes a
+new link, good for the node's `highlights.shareDays` from then.
+`GET /highlight-links/:key` needs no login and answers where the highlight
+starts and stops, its still, its playback and when the link ends, and names no
+person, team, score or game. `POST /highlight-links/:key/viewers`, signed in,
+lets the caller into that one game for good and answers `{gameId, videoId,
+startOffsetSec}`. An unknown or expired key, a hidden video, a play no longer on
+show and a game whose highlights are withheld are all the same 404.
 
 Sign-in requests carry a local `next` path, including the selected game, tab
 and video. Email-link verification and approved-request claims return it in

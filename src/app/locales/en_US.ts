@@ -374,6 +374,9 @@ export const enUs = {
   // Highlights
   highlight_jump: 'Jump to this play',
   highlights_none: 'No highlights for this video.',
+  highlights_loading: 'Loading highlights',
+  highlights_login: "Log in to see this game's highlights.",
+  highlights_login_button: 'Log in / Sign up',
   highlights_none_named:
     'No highlights we can name for this video. The plays are there, but the players on them are not in our records.',
   /**

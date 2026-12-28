@@ -1,11 +1,15 @@
-import type { Selectable } from 'kysely'
+import type { Kysely, Selectable } from 'kysely'
 
 import { describePlay } from '../common/describePlay'
 import { completedPlayTag, type TagDocument } from '../common/eventTags'
 import { eventTypeName } from '../common/gumboEventTypes'
 import { creditLabel, type NameOf } from '../common/scoring/storedNames'
-import type { EventsTable } from './db/database'
-import type { HighlightSettings } from './settings'
+import type { Database, EventsTable } from './db/database'
+import { teamStandings } from './db/teamLookups'
+import { creditsForHighlight } from './events/credits'
+import { type HighlightSettings, highlightSettings } from './settings'
+import { gameNames } from './users/nameBook'
+import type { Reader } from './users/readerNames'
 
 /**
  * Highlights are never stored. They are worked out from the plays and the
@@ -224,6 +228,11 @@ export interface HighlightVideo {
   durationSec: number | null
 }
 
+/** A video of a game, as its highlights are worked out from it. */
+export interface GameVideo extends HighlightVideo {
+  gameId: string
+}
+
 export interface Highlight {
   tag?: string | null
   eventId: string
@@ -378,6 +387,60 @@ export function withDropped(
 
   highlights.sort((a, b) => a.atBatIndex - b.atBatIndex)
   return { highlights, dropped }
+}
+
+/** One game's stored plays, and what one of its videos shows of them. */
+export interface VideoHighlights {
+  events: Array<{ id: string; startTime: Date | null }>
+  credits: Map<string, CreditedOutcome[] | undefined>
+  highlights: Highlight[]
+  /** How many plays were left out because nobody could be named on them. */
+  dropped: number
+}
+
+/**
+ * The highlights of one video, worked out now: every play of its game, with
+ * its people named for `reader`, or the one play at `atBatIndex`.
+ *
+ * One play is read alone, and names nobody. Whether it is on show turns on
+ * its credits' ids and typed names and never on a name read for them
+ * (`worthShowing`), and its times on no name either, so both agree about it.
+ */
+export async function highlightsOfVideo(
+  db: Kysely<Database>,
+  video: GameVideo,
+  wanted: { reader: Reader | undefined } | { atBatIndex: number }
+): Promise<VideoHighlights> {
+  const one = 'atBatIndex' in wanted
+  let query = db
+    .selectFrom('events')
+    .select(HIGHLIGHT_EVENT_COLUMNS)
+    .where('gameId', '=', video.gameId)
+  if (one) query = query.where('atBatIndex', '=', wanted.atBatIndex)
+  const events = await query.orderBy('atBatIndex').execute()
+
+  const credits = await creditsForHighlight(
+    db,
+    events.map(row => row.id)
+  )
+  // Each credit names its people by id, read from the game's book.
+  const book = one
+    ? undefined
+    : (await gameNames(db, [video.gameId], wanted)).get(video.gameId)
+  const nameOf: NameOf = book?.nameOf ?? ((): undefined => undefined)
+  const teams = new Set<string>()
+  for (const outcome of [...credits.values()].flatMap(each => each ?? []))
+    if (outcome.teamId != null) teams.add(outcome.teamId)
+
+  const { highlights, dropped } = withDropped(
+    // `undefined` keeps a play nobody has looked at; `[]` drops one that
+    // was looked at and credited to nobody.
+    events.map(row => highlightEvent(row, credits.get(row.id), nameOf)),
+    video,
+    await highlightSettings(db),
+    await teamStandings(db, [...teams])
+  )
+  return { events, credits, highlights, dropped }
 }
 
 export function leadFor(
