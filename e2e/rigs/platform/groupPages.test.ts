@@ -8,6 +8,8 @@ import { type FakeWeb, fakeWeb, here, meshSession } from '../umpires/web.test'
 import {
   absent,
   contains,
+  GLOW,
+  maskGlow,
   open,
   PHONE,
   readGroup,
@@ -94,6 +96,28 @@ describe('stableGolden', function () {
   })
 })
 
+describe('maskGlow', function () {
+  it('covers the header’s near corner with a box that draws and takes nothing', async function () {
+    const web = fakeWeb('<p>Demo Hawks</p>')
+    expect(await maskGlow(web)).equals(`#${GLOW}`)
+    const covers = Array.from(web.dom.window.document.querySelectorAll('div'))
+    expect(covers.map(cover => cover.id)).deep.equals([GLOW])
+    const { style } = covers[0]
+    expect([style.position, style.left, style.top]).deep.equals([
+      'fixed',
+      '0px',
+      '0px'
+    ])
+    expect([style.width, style.height]).deep.equals(['130px', '104px'])
+    expect(style.pointerEvents).equals('none')
+    expect([style.background, style.border, style.boxShadow]).deep.equals([
+      '',
+      '',
+      ''
+    ])
+  })
+})
+
 describe('the group pages', function () {
   it('waits for shown text, and runs out as a failed check', async function () {
     const web = fakeWeb('<p>Demo Hawks</p>')
@@ -158,18 +182,22 @@ describe('the group pages', function () {
     } as unknown as HarnessContext
     expect(await signedInPage(ctx, 'leagueAdmin')).equals(web)
     await signedInPage(ctx, 'coach', PHONE, { still: true })
+    await signedInPage(ctx, 'member', PHONE, { timeZone: 'UTC' })
     expect(asked).deep.equals([
       [PHONE, { touch: PHONE }],
-      [PHONE, { touch: PHONE, reducedMotion: true }]
+      [PHONE, { touch: PHONE, reducedMotion: true }],
+      [PHONE, { touch: PHONE, timeZone: 'UTC' }]
     ])
     expect(signed).deep.equals([
       ['leagueAdmin', true],
-      ['coach', true]
+      ['coach', true],
+      ['member', true]
     ])
     await open(ctx, web, '/teams/t_1', 'Home')
     expect(
       web.calls.filter(([name]) => name === 'openLink').map(([, link]) => link)
     ).deep.equals([
+      { link: 'https://stack.example.test/sign-in' },
       { link: 'https://stack.example.test/sign-in' },
       { link: 'https://stack.example.test/sign-in' },
       { link: 'https://stack.example.test/teams/t_1' }

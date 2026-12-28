@@ -9,6 +9,7 @@ import { makeId } from '../../../../src/common/ids'
 import type { FixtureManifest } from '../../../core/fixtures'
 import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import type { Web } from '../../../core/webReads'
 import {
   giveLeaguePicture,
   leavesReading,
@@ -28,6 +29,7 @@ import {
   absent,
   contains,
   control,
+  maskGlow,
   PHONE,
   scrollTo,
   signedInPage,
@@ -36,23 +38,25 @@ import {
 
 /**
  * How the app names people and draws tiles, on the `display-names` world: a
- * league administrator reads Lakes's other administrator, Cal Ripken, in
- * full on the people list and in the new-message picker, while the league's
- * plain member reads `Cal R`; Josh Smith and Josh Staumont both read
+ * league administrator reads the league's other administrator, Cal Ripken,
+ * in full on the people list and in the new-message picker, while the
+ * league's plain member reads `Cal R`; Josh Smith and Josh Staumont both read
  * `Josh S` to the member on the division's people list, told apart by their
  * affiliation lines; every person, team and league tile sits on its tint; the
- * division, which has no picture, draws the league's; a Demo Hawks practice names its coach in full
- * for the administrator and short for the member; and the division's coach
- * reads a player Demo Owls holds only by an open add short, with no guardian
- * of his. Each scenario seeds its own world and signs in as its reader.
+ * division, which has no picture, draws the league's; a Demo Hawks practice
+ * names its coach in full for the administrator and short for the member; and
+ * the division's coach reads a player Demo Owls holds only by an open add
+ * short, with no guardian of his. Each scenario seeds its own world and signs
+ * in as its reader.
  */
 
 /**
  * Every page here asks for reduced motion: a person's affiliation line that
  * is too long for its row scrolls through itself as a ticker, which a
- * golden would catch part way.
+ * golden would catch part way. And every page draws its hours in one zone,
+ * not in that of the machine its browser runs on.
  */
-const STILL = { still: true }
+const STILL = { still: true, timeZone: 'UTC' }
 
 /**
  * A desktop's window, for the division's people: a spectator's row there has
@@ -79,11 +83,11 @@ async function reader(
 }
 
 /**
- * Makes the two Joshes members of Lakes, so its division's list holds them,
- * among its spectators: nobody is on that list only for playing, and a
+ * Makes the two Joshes members of the league, so its division's list holds
+ * them, among its spectators: nobody is on that list only for playing, and a
  * league's own list holds its admins and staff alone.
  */
-async function joshesJoinLakes(
+async function joshesJoinLeague(
   ctx: HarnessContext,
   world: FixtureManifest
 ): Promise<void> {
@@ -94,6 +98,37 @@ async function joshesJoinLakes(
     )
 }
 
+/**
+ * Makes Lou Piniella a coach of the league itself, so its list has a Staff
+ * row. Not part of the world: the role is carried down to every division and
+ * team of the league, whose own lists would change with it.
+ */
+async function louCoachesLeague(
+  ctx: HarnessContext,
+  world: FixtureManifest
+): Promise<void> {
+  await control(ctx).sql(
+    `insert into scope_roles (id, user_id, scope_type, scope_id, role, granted_by, granted_at)
+       values ($1, $2, 'league', $3, 'coach', $4, now())`,
+    [
+      makeId('scopeRole'),
+      world.ids.louPiniella,
+      world.ids.leagueA,
+      world.accounts.leagueAdmin.userId
+    ]
+  )
+}
+
+/** Checks that the row of the person named `name` holds each of `lines`. */
+async function rowHolds(
+  web: Web,
+  name: string,
+  lines: string[]
+): Promise<void> {
+  const row = await rowOf(web, name)
+  for (const line of lines) expect(row, `the row of ${name}`).includes(line)
+}
+
 export default defineHarness({
   id: 'platform/display-names/labels-and-tiles',
   title:
@@ -102,11 +137,15 @@ export default defineHarness({
   covers: [
     'src/server/users/readerNames.ts',
     'src/server/users/nameBook.ts',
+    'src/server/users/personAffiliations.ts',
     'src/common/names.ts',
     'src/app/components/teamTile.ts',
     'src/app/components/initials.ts',
     'src/app/components/FittedInitials.tsx',
-    'src/app/screens/OrgsTab.tsx'
+    'src/app/components/PeopleList.tsx',
+    'src/app/screens/LevelPeopleTab.tsx',
+    'src/app/screens/OrgsTab.tsx',
+    'src/app/screens/eventAttendance.ts'
   ],
   stack: 'isolated',
   fixtures: ['display-names'],
@@ -124,13 +163,20 @@ export default defineHarness({
   manual: false,
   scenarios: {
     'admin-reads-full-name': async ctx => {
-      const { world, web } = await reader(ctx, 'leagueAdmin')
+      const world = await ctx.fixture('display-names')
+      await louCoachesLeague(ctx, world)
+      const web = await signedInPage(ctx, 'leagueAdmin', PHONE, STILL)
       await openSettled(ctx, web, screens(world).leaguePeople, 'Cal Ripken')
       await scrollTo(web, 'Cal Ripken')
       await ctx.checkpoint('league-admins', {
         expect: [{ text: 'Cal Ripken' }],
         readBack: async () => {
           expect(await leavesReading(web, 'Cal R'), 'no Cal R').equals(0)
+          await rowHolds(web, 'Cal Ripken', [named(world, 'Demo Owls')])
+          await rowHolds(web, 'Lou Piniella', [
+            'Coach',
+            named(world, 'Demo Hawks')
+          ])
         },
         golden: await stableGolden(web, world.nonce)
       })
@@ -144,6 +190,7 @@ export default defineHarness({
         expect: [{ text: 'Cal Ripken' }],
         readBack: async () => {
           expect(await leavesReading(web, 'Cal R'), 'no Cal R').equals(0)
+          await rowHolds(web, 'Cal Ripken', [named(world, 'Demo Owls')])
         },
         golden: await stableGolden(web, world.nonce)
       })
@@ -162,7 +209,7 @@ export default defineHarness({
           for (const line of guardians)
             expect(line).not.include(named(world, 'Demo Hawks'))
         },
-        golden: await stableGolden(web, world.nonce)
+        golden: await stableGolden(web, world.nonce, [await maskGlow(web)])
       })
     },
 
@@ -305,19 +352,29 @@ export default defineHarness({
           expect(lou).length.greaterThan(0)
           for (const name of lou) expect(name).equals('Lou Piniella')
           expect(await leavesWith(web, 'Coach')).length.greaterThan(0)
+          await rowHolds(web, 'Josh Smith', ['B:R • T:R'])
+          // The practice's hours, in the page's own zone.
+          const hours = await leavesWith(web, 'PM')
+          expect(hours.map(text => text.replace(/\s/g, ' '))).include(
+            '5:00 PM – 8:00 PM'
+          )
         },
         golden: await stableGolden(web, world.nonce)
       })
     },
 
     'member-reads-short-names': async ctx => {
-      const { world, web } = await reader(ctx, 'member')
+      const world = await ctx.fixture('display-names')
+      await louCoachesLeague(ctx, world)
+      const web = await signedInPage(ctx, 'member', PHONE, STILL)
       await openSettled(ctx, web, screens(world).leaguePeople, 'Cal R')
       await scrollTo(web, 'Cal R')
       await ctx.checkpoint('member-admins', {
         expect: [{ text: 'Cal R' }],
         readBack: async () => {
           await absent(web, 'Cal Ripken')
+          await rowHolds(web, 'Cal R', [named(world, 'Demo Owls')])
+          await rowHolds(web, 'Lou P', ['Coach', named(world, 'Demo Hawks')])
           holds(
             tileTint(
               await tilesOf(web, 'CR'),
@@ -332,7 +389,7 @@ export default defineHarness({
 
     'twin-names-with-lines': async ctx => {
       const world = await ctx.fixture('display-names')
-      await joshesJoinLakes(ctx, world)
+      await joshesJoinLeague(ctx, world)
       const web = await signedInPage(ctx, 'member', DESKTOP, STILL)
       await openSettled(ctx, web, screens(world).divisionPeople, 'Josh S')
       await scrollTo(web, 'Josh S')
@@ -348,6 +405,18 @@ export default defineHarness({
           expect(lines).include(
             `Guardians: Tony G · ${named(world, 'Demo Owls')}`
           )
+          // The reader's own row, by its whole label: the sidebar, which a
+          // page this wide has, shows the reader's name too.
+          expect(
+            await web.web.evaluate(
+              (label: string) =>
+                Array.from(document.querySelectorAll('[aria-label]')).filter(
+                  node => node.getAttribute('aria-label') === label
+                ).length,
+              `Barry Larkin, ${named(world, 'Demo Owls')}`
+            ),
+            'the reader’s row, with his team'
+          ).equals(1)
         },
         golden: await stableGolden(web, world.nonce)
       })
@@ -408,7 +477,7 @@ export default defineHarness({
           expect(line).not.include('Guardian')
           expect(line).not.include('Dave')
         },
-        golden: await stableGolden(web, world.nonce)
+        golden: await stableGolden(web, world.nonce, [await maskGlow(web)])
       })
     }
   }
