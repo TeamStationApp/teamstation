@@ -17,6 +17,7 @@ import { baseOutWordsSaid } from '../../common/scoring/baseOutWords'
 import { unplacedCaughtFoul } from '../../common/scoring/caughtFoul'
 import {
   fieldingIds,
+  positionSaid,
   TAGGED_IDS,
   taggedIds,
   taggedNames,
@@ -118,6 +119,12 @@ function isRosterCommand(
 ): item is SaidRosterCommand {
   return (ROSTER_COMMAND_TYPES as readonly string[]).includes(item.type)
 }
+
+const lowered = (text: string): string => text.trim().toLowerCase()
+
+/** A name's letters and digits alone: "Remy C." and "RemyC" are the same. */
+const lettersOf = (name: string): string =>
+  name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
 
 /**
  * The game as the model reads it: an app from before player tags wrote each
@@ -1902,9 +1909,11 @@ export class Interpretation {
 
   /**
    * A player the model wrote by his whole name, as GAME gives it, in place
-   * of his tag: his tag, when no one else has that name. Only in the fields
-   * that name a player: a player written "B" leaves a ball's call "B" alone.
-   * Not for a roster command, which may name a player by name on purpose.
+   * of his tag: his tag, when no one else has that name. The name is compared
+   * by its letters and digits, so "RemyC" is Remy C.; a position ("SS") is
+   * one, not the initials of a player written S. S. Only in the fields that
+   * name a player: a player written "B" leaves a ball's call "B" alone. Not
+   * for a roster command, which may name a player by name on purpose.
    */
   private withTagsForNames(
     args: Record<string, unknown> | null
@@ -1912,8 +1921,11 @@ export class Interpretation {
     if (args == null) return args
     const tagOf = (value: unknown): unknown => {
       if (typeof value !== 'string') return value
+      const asCompared = positionSaid(value) == null ? lettersOf : lowered
+      const said = asCompared(value)
+      if (said === '') return value
       const tags = [...this.names]
-        .filter(([, name]) => name.toLowerCase() === value.trim().toLowerCase())
+        .filter(([, name]) => asCompared(name) === said)
         .map(([tag]) => tag)
       return tags.length === 1 ? tags[0] : value
     }
