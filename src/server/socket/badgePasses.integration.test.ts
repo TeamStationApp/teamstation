@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 
 import { expect } from 'chai'
 import { Kysely, PostgresDialect } from 'kysely'
-import { after, before, beforeEach, describe, it } from 'mocha'
+import { after, afterEach, before, beforeEach, describe, it } from 'mocha'
 import { Pool } from 'pg'
 import { WebSocket } from 'ws'
 
@@ -20,6 +20,8 @@ import { badgeAudienceOf, type BadgeNotice, badgeReach } from './badgePasses'
 import { attachGameSocket, type GameSocketHandle } from './gameSocket'
 
 const MANY = 200
+/** A packed league's games, each of whose requests sends two notices. */
+const GAMES = 338
 
 type Side = NonNullable<BadgeNotice['s']>[number]
 
@@ -59,8 +61,15 @@ describe('the bell notices of requests, answered together', function () {
   const said = handFeed()
   const open: WebSocket[] = []
   const statements: string[] = []
-  /** While set, every statement's answer waits for it. */
-  let holdAnswers: Promise<void> | undefined
+  /** What each statement was asked with, as JSON. */
+  const asked: string[] = []
+  const logged: string[] = []
+  /** While set, the answers of statements that read `table` wait for it. */
+  let holding: { table: string; until: Promise<void> } | undefined
+  /** The table whose next read fails. */
+  let failing: string | undefined
+  /** What a statement running now does with its answer. */
+  const answering = new WeakMap<object, () => Promise<void>>()
 
   const league = makeId('league')
   const division = makeId('division')
@@ -221,16 +230,79 @@ describe('the bell notices of requests, answered together', function () {
     }
   }
 
-  /** Holds every statement's answer until the returned function is called. */
-  function hold(): () => void {
+  /** Holds what `table`'s reads answer until the returned function is called. */
+  function hold(table: string): () => void {
     let release = (): void => undefined
-    holdAnswers = new Promise(resolve => {
-      release = resolve
-    })
+    holding = {
+      table,
+      until: new Promise(resolve => {
+        release = resolve
+      })
+    }
     return () => {
-      holdAnswers = undefined
+      holding = undefined
       release()
     }
+  }
+
+  /** Waits until a read of `table` has run. */
+  async function readOf(table: string): Promise<void> {
+    await until(
+      () => statements.some(sql => sql.includes(`from "${table}"`)),
+      `a read of ${table}`
+    )
+  }
+
+  /** A person's socket that holds their bell. */
+  async function bell(
+    label: string
+  ): Promise<Awaited<ReturnType<typeof connect>>> {
+    const connected = await connect(label)
+    await connected.ask({ type: 'subscribe', topic: 'badge' })
+    return connected
+  }
+
+  /** The two notices each of these requests' triggers send, in one turn. */
+  function burst(requests: BadgeNotice[]): void {
+    for (const { r, u } of requests)
+      said.say('user_notices', { t: 'badge', r, u, s: [] })
+    for (const notice of requests)
+      said.say('user_notices', { t: 'badge', ...notice })
+  }
+
+  /** Attaches a game socket that hears `feed` and reads through the counted pool. */
+  async function attach(feed: ChangeFeed): Promise<{
+    server: Server
+    socket: GameSocketHandle
+    url: string
+  }> {
+    const made = createServer()
+    await new Promise<void>(resolve => {
+      made.listen(0, '127.0.0.1', resolve)
+    })
+    return {
+      server: made,
+      socket: attachGameSocket(made, counting, scratch.url, {
+        feed,
+        stopSignals: null,
+        resyncSpreadMs: 0,
+        screenNoticeSpreadMs: 0,
+        badgeRetryMs: 5,
+        log: message => {
+          logged.push(message)
+        },
+        fanout: { coalesceMs: 0, log: () => undefined },
+        screenScopes: { coalesceMs: 0, log: () => undefined }
+      }),
+      url: `ws://127.0.0.1:${(made.address() as AddressInfo).port}/socket`
+    }
+  }
+
+  async function shut(listening: Server): Promise<void> {
+    await new Promise(resolve => {
+      listening.close(resolve)
+      listening.closeAllConnections()
+    })
   }
 
   before(async function () {
@@ -242,15 +314,29 @@ describe('the bell notices of requests, answered together', function () {
       }),
       plugins: [
         {
-          transformQuery: ({ node }) => node,
-          transformResult: async ({ result }) => {
-            await holdAnswers
+          transformQuery: ({ node, queryId }) => {
+            const reads = (table: string | undefined): boolean =>
+              table != null && JSON.stringify(node).includes(`"${table}"`)
+            const held = holding
+            if (reads(held?.table))
+              answering.set(queryId, async () => await held?.until)
+            if (reads(failing)) {
+              failing = undefined
+              answering.set(queryId, async () => {
+                throw new Error('the read failed')
+              })
+            }
+            return node
+          },
+          transformResult: async ({ result, queryId }) => {
+            await answering.get(queryId)?.()
             return result
           }
         }
       ],
       log: event => {
         statements.push(event.query.sql)
+        asked.push(JSON.stringify(event.query.parameters))
       }
     })
     const { db } = scratch
@@ -293,7 +379,8 @@ describe('the bell notices of requests, answered together', function () {
       'leagueAdmin',
       'recorded',
       'member',
-      'outsider'
+      'outsider',
+      'newCoach'
     ])
       await person(label)
     await db
@@ -345,35 +432,29 @@ describe('the bell notices of requests, answered together', function () {
       )
       .execute()
 
-    server = createServer()
-    await new Promise<void>(resolve => {
-      server.listen(0, '127.0.0.1', resolve)
-    })
-    socketUrl = `ws://127.0.0.1:${(server.address() as AddressInfo).port}/socket`
-    socket = attachGameSocket(server, counting, scratch.url, {
-      feed: said.feed,
-      stopSignals: null,
-      resyncSpreadMs: 0,
-      screenNoticeSpreadMs: 0,
-      fanout: { coalesceMs: 0, log: () => undefined },
-      screenScopes: { coalesceMs: 0, log: () => undefined }
-    })
+    const attached = await attach(said.feed)
+    server = attached.server
+    socket = attached.socket
+    socketUrl = attached.url
   })
 
   after(async function () {
     for (const ws of open) ws.terminate()
     await socket?.close()
-    if (server != null)
-      await new Promise(resolve => {
-        server.close(resolve)
-        server.closeAllConnections()
-      })
+    if (server != null) await shut(server)
     await counting?.destroy()
     await scratch?.drop()
   })
 
   beforeEach(function () {
     statements.length = 0
+    asked.length = 0
+    logged.length = 0
+  })
+
+  afterEach(async function () {
+    for (const ws of open.splice(0)) ws.terminate()
+    await until(() => socket.size() === 0, 'every socket gone')
   })
 
   describe('whom they reach', function () {
@@ -415,17 +496,13 @@ describe('the bell notices of requests, answered together', function () {
     it('tell a person named, and a side’s coach, whose sockets take the bell while the request is read', async function () {
       const sender = await connect('sender')
       const coach = await connect('coach')
-      const outsider = await connect('outsider')
-      await outsider.ask({ type: 'subscribe', topic: 'badge' })
+      const outsider = await bell('outsider')
       const notice = await request('participation', {}, [['team', team]])
       statements.length = 0
-      const release = hold()
+      const release = hold('group_requests')
       try {
         said.say('user_notices', { t: 'badge', ...notice })
-        await until(
-          () => statements.some(sql => sql.includes('"group_requests"')),
-          'the read of the request'
-        )
+        await readOf('group_requests')
         await sender.ask({ type: 'subscribe', topic: 'badge' })
         await coach.ask({ type: 'subscribe', topic: 'badge' })
       } finally {
@@ -437,7 +514,199 @@ describe('the bell notices of requests, answered together', function () {
       )
       await wait(50)
       expect(outsider.told()).equals(0)
-      for (const each of [sender, coach, outsider]) each.ws.terminate()
+    })
+
+    it('answer a league’s, arrived together, in the statements of one, and tell each person concerned once', async function () {
+      const concerned = [
+        await bell('sender'),
+        await bell('coach'),
+        await bell('divisionAdmin')
+      ]
+      const others = [await bell('member'), await bell('outsider')]
+      const requests: BadgeNotice[] = []
+      for (let i = 0; i < GAMES; i++)
+        requests.push(
+          await request('participation', {}, [
+            ['team', team],
+            ['team', keptTeam]
+          ])
+        )
+      statements.length = 0
+      said.say('user_notices', { t: 'badge', ...requests[0] })
+      await until(
+        () => concerned.every(each => each.told() === 1),
+        'everybody told of one'
+      )
+      await wait(50)
+      const ran = [...statements]
+      expect(ran.length).within(1, 20)
+      statements.length = 0
+      burst(requests)
+      await until(
+        () => concerned.every(each => each.told() >= 2),
+        'everybody told of the burst'
+      )
+      await wait(100)
+      expect(statements).deep.equals(ran)
+      for (const each of concerned) expect(each.told()).equals(2)
+      for (const other of others) expect(other.told()).equals(0)
+    })
+
+    it('answer one that arrives during a pass from reads begun after it', async function () {
+      const newCoach = await bell('newCoach')
+      const coach = await bell('coach')
+      const first = await request('participation', {}, [['team', team]])
+      const second = await request('participation', {}, [['team', team]])
+      statements.length = 0
+      asked.length = 0
+      const release = hold('scope_roles')
+      try {
+        said.say('user_notices', { t: 'badge', ...first })
+        // What it answers is from before the role, whatever comes after.
+        await readOf('scope_roles')
+        await scratch.db
+          .insertInto('scope_roles')
+          .values({
+            id: makeId('scopeRole'),
+            user_id: people.newCoach,
+            scope_type: 'team',
+            scope_id: team,
+            role: 'coach',
+            granted_by: people.sender
+          })
+          .execute()
+        const ran = statements.length
+        said.say('user_notices', { t: 'badge', ...second })
+        await wait(50)
+        expect(statements, 'nothing beside the pass').to.have.length(ran)
+        expect(newCoach.told()).equals(0)
+      } finally {
+        release()
+      }
+      await until(() => coach.told() === 2, 'the coach told by both passes')
+      await until(() => newCoach.told() > 0, 'the new coach told')
+      await wait(50)
+      expect(newCoach.told(), 'by the second pass alone').equals(1)
+      expect(asked.join(), 'which read the second request').contains(second.r)
+    })
+
+    it('leave people named alone, offline scoring and moments to be told meanwhile', async function () {
+      const member = await bell('member')
+      const outsider = await bell('outsider')
+      const child = await connect('child')
+      await child.ask({ type: 'subscribe', topic: 'offlineSet' })
+      const coach = await bell('coach')
+      const notice = await request('participation', {}, [['team', team]])
+      statements.length = 0
+      const release = hold('group_requests')
+      try {
+        said.say('user_notices', { t: 'badge', ...notice })
+        await readOf('group_requests')
+        said.say('user_notices', { t: 'badge', u: [people.member] })
+        said.say('user_notices', { t: 'offlineSet', u: [people.child] })
+        said.say('user_notices', {
+          t: 'badge',
+          u: [people.outsider],
+          at: new Date(Date.now() + 100).toISOString()
+        })
+        await until(
+          () =>
+            member.told() === 1 &&
+            child.told('offlineSet') === 1 &&
+            outsider.told() === 1,
+          'the three told'
+        )
+        expect(coach.told(), 'the pass is still held').equals(0)
+      } finally {
+        release()
+      }
+      await until(() => coach.told() === 1, 'the coach told')
+      await wait(50)
+      expect(member.told()).equals(1)
+      expect(child.told('offlineSet')).equals(1)
+      expect(outsider.told()).equals(1)
+    })
+
+    it('tell a person one notice names and another’s side has as coach once', async function () {
+      const coach = await bell('coach')
+      const recorded = await request('membership', {}, [], [people.coach])
+      const sided = await request('participation', {}, [['team', team]])
+      said.say('user_notices', { t: 'badge', ...recorded })
+      said.say('user_notices', { t: 'badge', ...sided })
+      said.say('user_notices', {
+        t: 'badge',
+        ...sided,
+        u: [people.sender, people.coach]
+      })
+      await until(() => coach.told() > 0, 'the coach told')
+      await wait(100)
+      expect(coach.told()).equals(1)
+    })
+
+    it('tell everybody from the pass after one whose read failed', async function () {
+      const coach = await bell('coach')
+      const outsider = await bell('outsider')
+      const notice = await request('participation', {}, [['team', team]])
+      failing = 'group_requests'
+      said.say('user_notices', { t: 'badge', ...notice })
+      await until(() => coach.told() > 0, 'the coach told')
+      await wait(50)
+      expect(coach.told()).equals(1)
+      expect(outsider.told()).equals(0)
+      expect(logged).to.have.length(1)
+      expect(logged[0]).contains('the read failed')
+    })
+
+    it('read nothing for what waits once the socket is closed', async function () {
+      const own = handFeed()
+      const attached = await attach(own.feed)
+      const shared = socketUrl
+      socketUrl = attached.url
+      try {
+        await bell('coach')
+        const running = await request('participation', {}, [['team', team]])
+        const waiting = [
+          await request('participation', {}, [['team', team]]),
+          await request('participation', {}, [['team', keptTeam]])
+        ]
+        statements.length = 0
+        asked.length = 0
+        const release = hold('group_requests')
+        try {
+          own.say('user_notices', { t: 'badge', ...running })
+          await readOf('group_requests')
+          for (const notice of waiting)
+            own.say('user_notices', { t: 'badge', ...notice })
+          await attached.socket.close()
+        } finally {
+          release()
+        }
+        await wait(200)
+        expect(
+          statements.filter(sql => sql.includes('from "group_requests"')),
+          'one pass'
+        ).to.have.length(1)
+        expect(asked.join()).contains(running.r)
+        for (const notice of waiting)
+          expect(asked.join()).not.contains(notice.r)
+        expect(logged).deep.equals([])
+      } finally {
+        socketUrl = shared
+        await shut(attached.server)
+      }
+    })
+
+    it('read nothing with no socket on the worker', async function () {
+      const requests = [
+        await request('participation', {}, [['team', team]]),
+        await request('participation', {}, [['team', keptTeam]])
+      ]
+      expect(socket.size()).equals(0)
+      statements.length = 0
+      burst(requests)
+      await wait(200)
+      expect(statements).deep.equals([])
+      expect(logged).deep.equals([])
     })
   })
 })
