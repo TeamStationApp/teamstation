@@ -1,11 +1,19 @@
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
 import type { Notification } from '../../../../src/common/notifications'
 import { NETWORK_LOG_GAP, pageFor } from '../../../core/masonGap'
 import { eventually, readJson } from '../../../core/readback'
-import { defineE2e } from '../../../core/spec'
+import { defineE2e, type E2eContext, type WebSession } from '../../../core/spec'
+import { recordScreen } from '../../../core/video'
+import { exists } from '../../../core/webReads'
+import {
+  type CardBox,
+  pixelsBelow,
+  shadowDepths,
+  widestApart
+} from '../../../rigs/app-shell/cardShadowLogic'
 import { clearSignInLimits, PHONE_WINDOW } from '../../../rigs/coach/coachApp'
 
 const PENDING = '/api/v1/me/notifications'
@@ -19,6 +27,273 @@ const PENDING = '/api/v1/me/notifications'
 const menuRow = (label: string): { css: string } => ({
   css: `[data-testid="header-menu-panel"] [role="button"][aria-label="${label}"]`
 })
+
+/** What the page says of its title: on the page, and in the header. */
+interface Titles {
+  /** How much of the page's own title shows below the header, 0 to 1. */
+  page: number
+  /** How strongly the header draws its copy, 0 to 1. */
+  header: number
+  /** Whether the header has a title of its own beside the copy. */
+  own: boolean
+  /** Where the page's title and its mode pills end, from the window's top. */
+  titleBottom: number
+  pillsBottom: number
+}
+
+async function titlesOf(session: WebSession): Promise<Titles> {
+  return await session.web.evaluate(() => {
+    const said = [...document.querySelectorAll<HTMLElement>('body *')].filter(
+      node =>
+        node.childElementCount === 0 &&
+        node.textContent === 'Notifications' &&
+        node.getBoundingClientRect().width > 0 &&
+        getComputedStyle(node).visibility !== 'hidden'
+    )
+    const copy = document.querySelector('#headerHandoff')
+    const isCopy = (node: Element): boolean =>
+      node.closest('#headerHandoff') !== null
+    const page = said.find(node => node.getAttribute('role') === 'heading')
+    const pill = [
+      ...document.querySelectorAll<HTMLElement>('[role="button"]')
+    ].find(node => node.textContent === 'History')
+    const box = page === undefined ? null : page.getBoundingClientRect()
+    // The header is 48 px of glass over the top of the page.
+    const shown =
+      box === null ? 0 : (box.bottom - Math.max(box.top, 48)) / box.height
+    return {
+      page: Math.max(0, shown),
+      header: said.some(isCopy) ? Number(getComputedStyle(copy!).opacity) : 0,
+      own: said.some(node => node !== page && !isCopy(node)),
+      titleBottom: box === null ? 0 : box.bottom,
+      pillsBottom: pill === undefined ? 0 : pill.getBoundingClientRect().bottom
+    }
+  })
+}
+
+/** The words in view drawn in a font that is not the app's, icons aside. */
+async function otherFonts(session: WebSession): Promise<string[]> {
+  return await session.web.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>('body *')]
+      .filter(
+        node =>
+          [...node.childNodes].some(
+            child => child.nodeType === 3 && child.textContent!.trim() !== ''
+          ) &&
+          node.getBoundingClientRect().width > 0 &&
+          getComputedStyle(node).visibility !== 'hidden'
+      )
+      .map(node => ({
+        font: getComputedStyle(node).fontFamily.replace(/["']/g, ''),
+        words: node.textContent
+      }))
+      .filter(({ font }) => !/^(Space Grotesk|Material Symbols)/.test(font))
+      .map(({ font, words }) => `${words}: ${font}`)
+  )
+}
+
+/** Moves the page's scroller by `px` over a few frames, as a finger does. */
+async function scrollPage(session: WebSession, px: number): Promise<void> {
+  await session.web.evaluate((far: number) => {
+    let scroller: HTMLElement | null =
+      document.querySelector('[role="heading"]')
+    while (
+      scroller !== null &&
+      !/auto|scroll/.test(getComputedStyle(scroller).overflowY)
+    )
+      scroller = scroller.parentElement
+    scroller!.scrollBy({ top: far, behavior: 'smooth' })
+  }, px)
+  await session.m.waitForAnimationToEnd()
+}
+
+/**
+ * Notifications' title: once on the page at its top, handed to the header as
+ * the page scrolls up, and handed back when a mode with less in it clamps the
+ * page to its top. A single notice's header says Notifications. The list and
+ * the notice draw every word in the app's font.
+ */
+async function titleHandoff(ctx: E2eContext): Promise<void> {
+  await ctx.fixture('pending-history')
+  await clearSignInLimits(ctx)
+  const session = await ctx.browser(PHONE_WINDOW)
+  const { m } = session
+  await m.openLink({ link: `${ctx.stack.origin}/` })
+  await ctx.signIn('empty', m)
+  await m.openLink({ link: `${ctx.stack.origin}/notifications` })
+  await m.assertVisible({ text: 'No approvals are waiting for you.' })
+  const says = async (page: number, header: number): Promise<void> => {
+    await eventually(async () => {
+      const titles = await titlesOf(session)
+      expect(titles.page, 'the title on the page').closeTo(page, 0.02)
+      expect(titles.header, 'its copy in the header').closeTo(header, 0.02)
+      expect(titles.own, 'another title in the header').equals(false)
+    })
+  }
+  await recordScreen(m, ctx.runDir, 'notifications-title', async () => {
+    await m.tapOn({ text: '^History$' })
+    await eventually(async () => {
+      expect(
+        await exists(session, '[data-testid^="notification-row-"]')
+      ).equals(true)
+    })
+    await m.waitForAnimationToEnd()
+    await ctx.checkpoint(
+      'title-on-page',
+      {
+        expect: [{ text: '^Notifications$' }],
+        readBack: async () => {
+          await says(1, 0)
+          expect(await otherFonts(session)).deep.equals([])
+        }
+      },
+      m
+    )
+    // Just past the hand-off, which ends 24 px after the title has gone: the
+    // pills are still partly in view.
+    const { titleBottom } = await titlesOf(session)
+    await scrollPage(session, titleBottom - 48 + 26)
+    await ctx.checkpoint(
+      'title-in-header',
+      {
+        expect: [{ text: '^Notifications$' }],
+        readBack: async () => {
+          await says(0, 1)
+          expect((await titlesOf(session)).pillsBottom).above(60)
+        }
+      },
+      m
+    )
+    await m.tapOn({ text: '^Pending$' })
+    await m.assertVisible({ text: 'No approvals are waiting for you.' })
+    await m.waitForAnimationToEnd()
+    await ctx.checkpoint(
+      'title-handed-back',
+      {
+        expect: [{ text: 'No approvals are waiting for you.' }],
+        readBack: async () => {
+          await says(1, 0)
+        }
+      },
+      m
+    )
+    await m.tapOn({ text: '^History$' })
+    await m.waitForAnimationToEnd()
+    await m.tapOn({
+      css: '[data-testid^="notification-row-"] [role="button"]',
+      timeout: 30000
+    })
+    await eventually(async () => {
+      expect(await session.web.url()).match(/\/notifications\/.+/)
+    })
+    await m.waitForAnimationToEnd()
+    await ctx.checkpoint(
+      'one-notice',
+      {
+        expect: [{ text: '^Notifications$' }],
+        readBack: async () => {
+          expect((await titlesOf(session)).own).equals(true)
+          expect(await otherFonts(session)).deep.equals([])
+        }
+      },
+      m
+    )
+  })
+  await session.close()
+}
+
+/** The end of the page: its cards from the top down, and what is below them. */
+interface PageEnd {
+  cards: CardBox[]
+  /** Where the tab bar starts and the page's content ends, from the window's top. */
+  bar: number
+  end: number
+}
+
+/** Scrolls the page to its end, and reads what is there. */
+async function toPageEnd(session: WebSession): Promise<PageEnd> {
+  return await session.web.evaluate(() => {
+    let scroller: HTMLElement | null =
+      document.querySelector('[role="heading"]')
+    while (
+      scroller !== null &&
+      !/auto|scroll/.test(getComputedStyle(scroller).overflowY)
+    )
+      scroller = scroller.parentElement
+    const page = scroller!
+    page.scrollTop = page.scrollHeight
+    const top = page.getBoundingClientRect().top - page.scrollTop
+    const rows = [
+      ...document.querySelectorAll('[data-testid^="notification-row-"]')
+    ]
+    return {
+      cards: rows
+        .map(row => {
+          const box = row.getBoundingClientRect()
+          return { left: box.left, right: box.right, bottom: box.bottom }
+        })
+        .filter(box => box.right > box.left)
+        .sort((a, b) => a.bottom - b.bottom),
+      bar: document
+        .querySelector('[data-testid="tab-bar-capsule"]')!
+        .getBoundingClientRect().top,
+      end: top + page.scrollHeight
+    }
+  })
+}
+
+/**
+ * The last card of the list shows the bottom shadow the card above it shows,
+ * in the pixels the browser drew, and the page ends one card margin over the
+ * tab bar. A row draws nothing outside its own box, so the shadow is there
+ * only while the last row holds the space below its card.
+ */
+async function lastCardShadow(ctx: E2eContext): Promise<void> {
+  await ctx.fixture('pending-history')
+  await clearSignInLimits(ctx)
+  const session = await ctx.browser(PHONE_WINDOW)
+  const { m } = session
+  await m.openLink({ link: `${ctx.stack.origin}/` })
+  await ctx.signIn('small', m)
+  await m.openLink({ link: `${ctx.stack.origin}/notifications` })
+  await eventually(async () => {
+    expect((await toPageEnd(session)).cards).has.length(3)
+  }, 30000)
+  await m.waitForAnimationToEnd()
+  // The list measures its rows as they show, which can move the page's end.
+  let found = await toPageEnd(session)
+  await eventually(async () => {
+    const was = found
+    found = await toPageEnd(session)
+    expect(found, 'the page’s end holds still').deep.equals(was)
+  })
+  const path = ctx.artifact('last-card.png')
+  await m.takeScreenshot({ path })
+  expect(await toPageEnd(session), 'as it was drawn').deep.equals(found)
+  const shot = readFileSync(path)
+  const [above, last] = found.cards
+    .slice(-2)
+    .map(card => pixelsBelow(shot, PHONE_WINDOW.width, card))
+  writeFileSync(
+    ctx.artifact('last-card.json'),
+    JSON.stringify({ ...found, above, last }, null, 2)
+  )
+  const { bottom } = found.cards[2]
+  expect(found.bar - bottom, 'the last card to the tab bar').closeTo(16, 1)
+  expect(found.end - bottom, 'the last card to the page’s end').closeTo(
+    PHONE_WINDOW.height - found.bar + 16,
+    1
+  )
+  for (const depth of shadowDepths(above))
+    expect(depth, 'the shadow of the card above').least(8)
+  for (const depth of shadowDepths(last))
+    expect(depth, 'the last card’s shadow').least(8)
+  expect(
+    widestApart(last, above),
+    'the last card’s shadow against the one above'
+  ).most(3)
+  await session.close()
+}
 
 export default defineE2e({
   id: 'app-shell/notifications/pending-history',
@@ -45,6 +320,8 @@ export default defineE2e({
   manual: false,
   sendsNoMail: true,
   scenarios: {
+    'title-handoff': titleHandoff,
+    'last-card-shadow': lastCardShadow,
     'resolved-history': async ctx => {
       const world = await ctx.fixture('pending-history')
       const { signInTestAccount } =

@@ -34,6 +34,7 @@ import {
 } from '../../test/gameFormDom'
 import { reachEnd } from '../../test/PagedListStandIn'
 import { pageOf, pageOfGames } from '../../test/pageOf'
+import { pageStill } from '../../test/pageStill'
 import { visibleOf } from '../../test/revealDom'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
 import { Button, type ButtonProps } from '../components/Button'
@@ -772,22 +773,26 @@ describe('creation and organization interface behavior', () => {
         onChanged={() => {}}
       />
     )
+    await pageStill()
     api.notification = async () => {
       throw new HttpError('offline', 'Offline read')
     }
     await notices.notify()
+    await pageStill()
     expect(document.body.textContent).includes(notification.description)
     expect(document.body.textContent).includes('Showing the saved invitation')
     await press('Accept invitation')
     expect(decisions).equals(0)
     api.notification = async () => notification
     await press('Retry invitation')
+    await pageStill()
     await press('Accept invitation')
     expect(decisions).equals(1)
     api.notification = async () => {
       throw new HttpError('forbidden', 'Access removed')
     }
     await notices.notify()
+    await pageStill()
     expect(document.body.textContent).not.includes(notification.description)
   })
   it('does not show or submit a previous invitation while a different route is loading or offline', async () => {
@@ -812,6 +817,7 @@ describe('creation and organization interface behavior', () => {
         onChanged={() => {}}
       />
     )
+    await pageStill()
     expect(document.body.textContent).includes(notification.title)
     await act(async () => {
       root!.render(
@@ -826,6 +832,7 @@ describe('creation and organization interface behavior', () => {
         </ThemeProvider>
       )
     })
+    await pageStill()
     expect(document.body.textContent).not.includes(notification.title)
     expect(document.body.textContent).not.includes('Accept invitation')
     expect(decisions).deep.equals([])
@@ -838,6 +845,7 @@ describe('creation and organization interface behavior', () => {
     await act(async () => {
       resolveNext(next)
     })
+    await pageStill()
     api.notification = async () => next
     await press('Accept invitation')
     expect(decisions).deep.equals(['request_next'])
@@ -850,15 +858,18 @@ describe('creation and organization interface behavior', () => {
       hasPending: true
     })
     await mount(<NotificationsScreen client={api} onOpen={() => {}} />)
+    await settle()
     api.notifications = async () => {
       throw new HttpError('offline', 'Offline read')
     }
     await notices.notify()
+    await settle()
     expect(document.body.textContent).includes(notification.title)
     api.notifications = async () => {
       throw new HttpError('forbidden', 'Access removed')
     }
     await notices.notify()
+    await settle()
     expect(document.body.textContent).not.includes(notification.title)
   })
   it('discards an older private invitation response after a newer refusal and preserves resend retry identity', async () => {
@@ -880,11 +891,14 @@ describe('creation and organization interface behavior', () => {
         onChanged={() => {}}
       />
     )
+    await pageStill()
     await notices.notify()
+    await pageStill()
     expect(document.body.textContent).includes('Permission removed')
     await act(async () => {
       resolveOld(notification)
     })
+    await pageStill()
     expect(document.body.textContent).not.includes(notification.title)
     await act(async () => {
       root!.unmount()
@@ -902,6 +916,7 @@ describe('creation and organization interface behavior', () => {
         onChanged={() => {}}
       />
     )
+    await pageStill()
     await press('Submit again')
     await press('Submit again')
     expect(keys[0]).equals(keys[1])
@@ -1596,17 +1611,20 @@ describe('creation and organization interface behavior', () => {
         }}
       />
     )
+    await pageStill()
     expect(document.body.textContent).includes(
       'Opening this invitation does not approve it'
     )
     await press('Submit again')
     expect(replacement).equals('request_new')
     await press('Accept invitation')
+    await pageStill()
     expect(document.body.textContent).includes('Accepted')
     api.notification = async () => {
       throw new HttpError('notFound', 'Not found')
     }
     await notices.notify()
+    await pageStill()
     expect(document.body.textContent).not.includes(notification.description)
   })
   it('paginates shared notifications and retries loading while keeping pending separate from sent and history', async () => {
@@ -1623,6 +1641,7 @@ describe('creation and organization interface behavior', () => {
         }}
       />
     )
+    await pageStill()
     expect(document.body.textContent).includes('Inbox offline')
     api.notifications = async options => ({
       items:
@@ -1640,6 +1659,7 @@ describe('creation and organization interface behavior', () => {
       nextCursor: options?.cursor == null ? 'next' : null
     })
     await press('Retry notifications')
+    await settle()
     await act(async () => {
       reachEnd()
     })

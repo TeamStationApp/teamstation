@@ -466,6 +466,7 @@ describe('shared chat device approvals', function () {
         document.querySelector('[data-testid="chat-device-approval-prompt"]') ==
         null
     )
+    await until('its card', () => button('Approve chat device') != null)
     await press('Approve chat device')
     expect(opened).equals('aud_request')
     await press('Approve Test phone')
@@ -753,7 +754,11 @@ describe('shared chat device approvals', function () {
       released = true
       release()
     })
-    await until('slow inbox result', () => button('Approve Test phone') != null)
+    // Its card fades in. `until` would ring the bell meanwhile, a read of its own.
+    await settle(300)
+    expect(button('Approve Test phone'), 'slow inbox result').not.equals(
+      undefined
+    )
     expect(calls).equals(initialCalls)
     expect(controller.snapshot().revision).equals(revision)
     await press('Decline Test phone')

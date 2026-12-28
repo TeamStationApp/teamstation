@@ -870,6 +870,8 @@ describe("Tess in the app's shell", () => {
         userId: 'u1',
         title: 'Mike Trout'
       }),
+      screenTitle('home', { name: 'notifications' }),
+      screenTitle('home', { name: 'notification', id: 'n1' }),
       screenTitle('home', { name: 'gameReplay', gameId: 'g1' }),
       // A team reached by its address: its loaded name, else the route's.
       screenTitle(
@@ -896,12 +898,52 @@ describe("Tess in the app's shell", () => {
       'Demo Regular',
       'Hawks at Eagles',
       'Mike Trout',
+      'Notifications',
+      'Notifications',
       'gameReplay',
       'Demo Hawks',
       'team',
       'game',
       200
     ])
+  })
+
+  it("names Notifications once at its top, and keeps a single notice's header", async () => {
+    const api = TeamStationClient.prototype
+    api.notifications = async () => ({
+      items: [],
+      hasPending: false,
+      nextCursor: null
+    })
+    api.notification = async () => await new Promise(() => undefined)
+    api.viewNotification = async () => undefined
+    const titles = (): string[] =>
+      [...document.querySelectorAll<HTMLElement>('body *')]
+        .filter(
+          node =>
+            node.childElementCount === 0 && node.textContent === 'Notifications'
+        )
+        .map(node =>
+          node.closest('#headerHandoff') != null
+            ? 'hand-off'
+            : node.getAttribute('role') === 'heading'
+              ? 'page'
+              : 'header'
+        )
+        .sort((a, b) => a.localeCompare(b))
+    showRoute({ name: 'notifications' }, true)
+    await mount(<App />)
+    await settle(100)
+    // The header's own copy is drawn, transparent until the page scrolls.
+    expect(titles()).deep.equals(['hand-off', 'page'])
+    expect(
+      getComputedStyle(document.querySelector('#headerHandoff')!).opacity
+    ).equals('0')
+    await unmount()
+    showRoute({ name: 'notification', id: 'n1' }, true)
+    await mount(<App />)
+    await settle(100)
+    expect(titles()).deep.equals(['header'])
   })
 
   describe('screens that take the whole window', () => {
