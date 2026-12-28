@@ -73,37 +73,57 @@ function nonceOf(search: string): string {
 /**
  * A text mask for each drawn text that carries `nonce`, with an index for a
  * text drawn more than once, since maestro-d masks the one element a
- * selector finds.
+ * selector finds. A text of the form wholly under the results is not seen,
+ * and gets no mask: it would cover part of a result.
  */
 async function nonceMasks(
   web: WebSession,
   nonce: string
 ): Promise<Array<Record<string, unknown>>> {
-  const texts = await web.web.evaluate((wanted: string) => {
-    const found: string[] = []
-    for (const node of Array.from(document.querySelectorAll('div, span'))) {
-      if (node.children.length > 0) continue
-      const text = node.textContent
-      if (text === null) continue
-      if (!text.includes(wanted)) continue
-      // Only what maestro-d's hierarchy holds: drawn, not hidden by style,
-      // and outside any aria-hidden part of the page.
-      if (node.closest('[aria-hidden="true"]') !== null) continue
-      if (
-        !node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
-      )
-        continue
-      const box = node.getBoundingClientRect()
-      if (box.width === 0 || box.height === 0) continue
-      if (box.bottom <= 0 || box.top >= window.innerHeight) continue
-      found.push(text)
-    }
-    return found
-  }, nonce)
+  const texts = await web.web.evaluate(
+    (wanted: string, results: string) => {
+      const panel = document.querySelector(results)
+      const over = panel === null ? null : panel.getBoundingClientRect()
+      const found: Array<{ text: string; under: boolean }> = []
+      for (const node of Array.from(document.querySelectorAll('div, span'))) {
+        if (node.children.length > 0) continue
+        const text = node.textContent
+        if (text === null) continue
+        if (!text.includes(wanted)) continue
+        // Only what maestro-d's hierarchy holds: drawn, not hidden by style,
+        // and outside any aria-hidden part of the page.
+        if (node.closest('[aria-hidden="true"]') !== null) continue
+        if (
+          !node.checkVisibility({
+            checkOpacity: true,
+            checkVisibilityCSS: true
+          })
+        )
+          continue
+        const box = node.getBoundingClientRect()
+        if (box.width === 0 || box.height === 0) continue
+        if (box.bottom <= 0 || box.top >= window.innerHeight) continue
+        const under =
+          panel !== null &&
+          over !== null &&
+          !panel.contains(node) &&
+          box.top >= over.top &&
+          box.bottom <= over.bottom &&
+          box.left >= over.left &&
+          box.right <= over.right
+        found.push({ text, under })
+      }
+      return found
+    },
+    nonce,
+    RESULTS
+  )
   const seen = new Map<string, number>()
-  return texts.map(text => {
+  return texts.flatMap(({ text, under }) => {
+    // One under the results still counts: the hierarchy holds it too.
     const index = seen.get(text) ?? 0
     seen.set(text, index + 1)
+    if (under) return []
     const pattern = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     return index === 0
       ? { text: pattern }
