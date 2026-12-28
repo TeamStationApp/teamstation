@@ -52,7 +52,7 @@ async function signedInWeb(
   await web.m.inputText({ text: account.password })
   await web.m.pressKey({ key: 'Enter' })
   await eventually(async () => {
-    const signedIn = await web.page.evaluate(
+    const signedIn = await web.web.evaluate(
       () => document.querySelector('input[aria-label="Password"]') == null
     )
     expect(signedIn, 'the password form has gone').equals(true)
@@ -73,7 +73,7 @@ async function shows(
 ): Promise<void> {
   await web.m.openLink({ link: `${ctx.stack.origin}${path}` })
   await eventually(async () => {
-    const text = await web.page.evaluate(() => document.body.innerText)
+    const text = await web.web.evaluate(() => document.body.innerText)
     const places = order.map(each => text.indexOf(each))
     expect(places, `${order.join(' < ')} on ${path}`).not.includes(-1)
     expect([...places].sort((a, b) => a - b)).deep.equals(places)
@@ -84,7 +84,7 @@ async function shows(
 
 /** The rows a page draws, by title. */
 async function rowTitles(web: WebSession): Promise<string[]> {
-  return await web.page.evaluate(() =>
+  return await web.web.evaluate(() =>
     [
       ...document.querySelectorAll('[data-testid="sponsored-schedule-row"]')
     ].map(node => String(node.getAttribute('aria-label')))
@@ -97,7 +97,7 @@ async function rowTitles(web: WebSession): Promise<string[]> {
  */
 async function croppedUpperRight(web: WebSession): Promise<void> {
   await eventually(async () => {
-    const boxes = await web.page.evaluate(() => {
+    const boxes = await web.web.evaluate(() => {
       const row = document.querySelector(
         '[data-testid="sponsored-schedule-row"]'
       )
@@ -239,7 +239,7 @@ async function tapOpensUrl(ctx: HarnessContext): Promise<void> {
     '@ Red Sox',
     AL_ROW.title
   ])
-  await web.page.evaluate(() => {
+  await web.web.evaluate(() => {
     const opened: unknown[][] = []
     ;(window as unknown as { opened: unknown[][] }).opened = opened
     window.open = (...args: unknown[]) => {
@@ -249,7 +249,7 @@ async function tapOpensUrl(ctx: HarnessContext): Promise<void> {
   })
   await web.m.tapOn({ css: '[data-testid="sponsored-schedule-row"]' })
   await eventually(async () => {
-    const opened = await web.page.evaluate(
+    const opened = await web.web.evaluate(
       () => (window as unknown as { opened: unknown[][] }).opened
     )
     expect(opened).deep.equals([[AL_ROW.url, '_blank', 'noopener']])

@@ -180,7 +180,7 @@ async function openSettings(run: Run, web: WebSession): Promise<void> {
 
 /** Waits until the page shows `text`. */
 async function shows(web: WebSession, text: string): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (wanted: string) => document.body.innerText.includes(wanted),
     { timeout: STEP_MS },
     text
@@ -191,7 +191,7 @@ async function shows(web: WebSession, text: string): Promise<void> {
 async function choices(
   web: WebSession
 ): Promise<Record<string, { checked: boolean; disabled: boolean }>> {
-  return await web.page.evaluate(() => {
+  return await web.web.evaluate(() => {
     const found: Record<string, { checked: boolean; disabled: boolean }> = {}
     for (const node of Array.from(
       document.querySelectorAll('[role="radio"]')
@@ -212,7 +212,7 @@ async function choices(
 async function choose(web: WebSession, division: string): Promise<void> {
   const css = `[role="radio"][aria-label="Counts in ${division}"]`
   await web.m.tapOn({ css, timeout: STEP_MS })
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (selector: string) => {
       const node = document.querySelector(selector)
       return node !== null && node.getAttribute('aria-checked') === 'true'

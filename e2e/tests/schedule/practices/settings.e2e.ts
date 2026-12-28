@@ -12,11 +12,13 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { waitForCss } from '../../../core/webReads'
 import {
   filmed,
   motion,
   motionClean,
-  type Session
+  type Session,
+  sessionOf
 } from '../../../rigs/motionSession'
 import {
   api,
@@ -45,6 +47,7 @@ import {
   DESKTOP,
   element,
   gone,
+  readerOf,
   scrollTo,
   setDay,
   tapUncovered,
@@ -54,13 +57,14 @@ import {
 } from '../../../rigs/schedule/schedulerSteps'
 
 async function date(web: WebSession, day: string): Promise<void> {
-  await calendarOpen(web.page)
-  const first = await web.page.evaluate(() =>
+  const page = readerOf(web)
+  await calendarOpen(page)
+  const first = await web.web.evaluate(() =>
     Array.from(document.querySelectorAll('[aria-label]'))
       .map(el => String(el.getAttribute('aria-label')))
       .find(s => /^\d{4}-\d{2}-\d{2}$/.test(s))
   )
-  await calendarTo(web.m, web.page, day, first != null && day < first)
+  await calendarTo(web.m, page, day, first != null && day < first)
   await tapLabel(web, day)
 }
 async function range(
@@ -72,7 +76,7 @@ async function range(
   await date(web, until)
   await tapText(web, 'Use this range')
   // The closed calendar gives its focus back, which can scroll the page.
-  await gone(web.page, 'Use this range')
+  await gone(readerOf(web), 'Use this range')
 }
 const blockCss = (n: number): string => `[data-testid="practice-block-${n}"]`
 /** The section's header, as the page shows it. */
@@ -86,14 +90,14 @@ async function setHours(
 ): Promise<void> {
   // Each window's week carries one label, so its day button names it.
   const button = `${blockCss(n)} [data-testid="week-day-${weekKey(weekday)}"]`
-  await web.page.waitForSelector(button, { timeout: 15000 })
-  const named = await web.page.evaluate(
+  await waitForCss(web, button, { timeout: 15000 })
+  const named = await web.web.evaluate(
     (css: string) =>
       String(document.querySelector(css)!.getAttribute('aria-label')),
     button
   )
   const list = named.slice(0, named.length - `: ${weekday}`.length)
-  await setDay(web.m, web.page, list, weekday, start, end, blockCss(n))
+  await setDay(web.m, readerOf(web), list, weekday, start, end, blockCss(n))
 }
 async function getBlock(
   web: WebSession,
@@ -106,7 +110,7 @@ async function blocksAndBlackouts(ctx: HarnessContext): Promise<void> {
   const { web, ids, names, visit } = await openStageWeb(ctx, 'setup', {
     size: DESKTOP
   })
-  await web.resize(DESKTOP)
+  const page = readerOf(web)
   const paths = stagePaths(ids)
   const fieldId = must(ids.field, 'field')
   const venueId = must(ids.venue, 'venue')
@@ -157,13 +161,13 @@ async function blocksAndBlackouts(ctx: HarnessContext): Promise<void> {
   await tapLabel(web, 'Practice length')
   await tapText(web, '90 minutes')
   // The sheet gives its focus back once it has gone, from a field tapped before.
-  await gone(web.page, 'Cancel')
+  await gone(readerOf(web), 'Cancel')
   // A window starts with every day on, all day.
   const sunday = `${blockCss(1)} [data-testid="week-day-sun"]`
-  await element(web.page, `${sunday}[aria-checked="true"]`)
-  await atRest(web.page, sunday)
+  await element(page, `${sunday}[aria-checked="true"]`)
+  await atRest(page, sunday)
   await tapUncovered(web.m, sunday)
-  await element(web.page, `${sunday}[aria-checked="false"]`)
+  await element(page, `${sunday}[aria-checked="false"]`)
   for (const day of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'])
     await setHours(web, 1, day, '16:00', '19:00')
   await setHours(web, 1, 'Saturday', '08:00', '13:00')
@@ -188,12 +192,12 @@ async function blocksAndBlackouts(ctx: HarnessContext): Promise<void> {
   await tapLabel(web, 'Blackout end time')
   await tapText(web, '5:30 PM')
   await tapText(web, 'Use this range')
-  await gone(web.page, 'Use this range')
+  await gone(readerOf(web), 'Use this range')
   await pageHolds(web, 'Apr 14, 4:00 PM – 5:30 PM')
   await tapUncovered(web.m, `${blockCss(2)} [aria-label^="Dates of "]`)
   await range(web, '2027-03-06', '2027-05-15')
   await pageHolds(web, 'Practice date windows can’t overlap')
-  await web.page.reload({ waitUntil: 'domcontentloaded' })
+  await web.web.reload()
   await pageHolds(web, 'Apr 14, 4:00 PM – 5:30 PM')
   await ctx.checkpoint('practice-blocks-survive-reload', {
     readBack: async () => {
@@ -256,7 +260,7 @@ async function setCount(
   label: string,
   count: number
 ): Promise<void> {
-  const current = await web.page.evaluate(
+  const current = await web.web.evaluate(
     ({ container, name }: { container: string; name: string }) => {
       const elements = document.querySelectorAll(container + ' [aria-label]')
       for (const element of Array.from(elements)) {
@@ -316,7 +320,7 @@ async function blackoutsApart(ctx: HarnessContext): Promise<void> {
   ].map(on)
   await visit(stagePaths(ids).division(division))
   await openPractices(web)
-  await web.page.waitForSelector(blockCss(2), { timeout: 15000 })
+  await waitForCss(web, blockCss(2), { timeout: 15000 })
   await pageHolds(web, PRACTICE_BLACKOUTS)
   await tapText(web, 'Add blackout dates')
   await range(web, closed[0], closed[4])
@@ -332,12 +336,12 @@ async function blackoutsApart(ctx: HarnessContext): Promise<void> {
     [closed[0], closed[4]]
       .map(day => spoken.format(new Date(day + 'T12:00:00Z')))
       .join(' – ')
-  await web.page.waitForSelector(labelCss(label), { timeout: 15000 })
+  await waitForCss(web, labelCss(label), { timeout: 15000 })
   // The windows' weeks read busy until the save is answered.
-  await weekSaved(web.page)
+  await weekSaved(readerOf(web))
   await ctx.checkpoint('blackouts-apart', {
     readBack: async () => {
-      const shown = await web.page.evaluate((last: string) => {
+      const shown = await web.web.evaluate((last: string) => {
         const open = (node: Element): boolean =>
           node.closest('[aria-hidden="true"]') === null
         const windows = Array.from(
@@ -428,7 +432,7 @@ async function topHolds(
   text: string,
   timeout = 15000
 ): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (wanted: string) => {
       // No `??` or `?.` in here: this runs in the page, which has no helper
       // for them.
@@ -449,7 +453,7 @@ async function topHolds(
  * over another keeps the one beneath mounted, with texts of its own.
  */
 async function toTop(web: WebSession, text: string): Promise<void> {
-  const found = await web.page.evaluate((wanted: string) => {
+  const found = await web.web.evaluate((wanted: string) => {
     let root: Element = document.body
     const scene = document.querySelector('[data-scene-role="top"]')
     if (scene !== null) root = scene
@@ -478,7 +482,7 @@ const SAME_DAY = 'Prefer same day each week'
 
 /** Whether the control with this label is disabled. */
 async function disabled(web: WebSession, label: string): Promise<boolean> {
-  return await web.page.evaluate((css: string) => {
+  return await web.web.evaluate((css: string) => {
     const control = document.querySelector(css)
     return control !== null && control.getAttribute('aria-disabled') === 'true'
   }, labelCss(label))
@@ -490,7 +494,7 @@ async function sharesSaved(
   path: string,
   count: number
 ): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     async ({ route, wanted }: { route: string; wanted: number }) => {
       const r = await fetch('/api/v1' + route)
       return r.ok && (await r.json()).blocks[0].shareTeams === wanted
@@ -537,7 +541,7 @@ async function titleAndOrder(ctx: HarnessContext): Promise<void> {
       expect(await disabled(web, `Increase ${SHARE}`)).equals(false)
       // The stepper comes straight after the switch: nothing labelled
       // stands between them.
-      const between = await web.page.evaluate(
+      const between = await web.web.evaluate(
         ({ after, share }: { after: string; share: string }) => {
           let root: Element = document.body
           const scene = document.querySelector('[data-scene-role="top"]')
@@ -584,7 +588,10 @@ async function titleAndOrder(ctx: HarnessContext): Promise<void> {
  * summary on Send names the team it shares with.
  */
 async function shareTeams(ctx: HarnessContext): Promise<void> {
-  const world = await openPracticeWorld(ctx, { size: PHONE })
+  const world = await openPracticeWorld(ctx, {
+    size: PHONE,
+    observeNetwork: true
+  })
   const { web, ids, manifest, names, on, visit } = world
   const division = ids.playoffs
   await selectDivisions(world, [division])
@@ -629,7 +636,7 @@ async function shareTeams(ctx: HarnessContext): Promise<void> {
   log.push(`${name(left[0])}: short of field time`)
   await topHolds(web, name(first.teamId))
   const partners = async (): Promise<string[]> =>
-    await web.page.evaluate(() => {
+    await web.web.evaluate(() => {
       let root: Element = document.body
       const scene = document.querySelector('[data-scene-role="top"]')
       if (scene !== null) root = scene
@@ -693,13 +700,13 @@ async function shareTeams(ctx: HarnessContext): Promise<void> {
 
   await visit(stagePaths(ids).division(division))
   const practicesStep = async (): Promise<string> =>
-    await web.page.evaluate(() => {
+    await web.web.evaluate(() => {
       const row = document.querySelector(
         '[role="button"][aria-label^="Schedule practices"]'
       )
       return row === null ? '' : String(row.getAttribute('aria-label'))
     })
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     () => {
       const row = document.querySelector(
         '[role="button"][aria-label^="Schedule practices"]'
@@ -729,7 +736,7 @@ async function shareTeams(ctx: HarnessContext): Promise<void> {
     [names.regular, false]
   ] as Array<[string, boolean]>) {
     const selector = '[data-testid="schedule-send-sheet"] ' + labelCss(label)
-    const checked = await web.page.evaluate((css: string) => {
+    const checked = await web.web.evaluate((css: string) => {
       const box = document.querySelector(css)
       return box === null ? null : box.getAttribute('aria-checked')
     }, selector)
@@ -790,7 +797,7 @@ async function thumbTravels(
   web: WebSession,
   css: string
 ): Promise<void> {
-  await web.page.evaluate((selector: string) => {
+  await web.web.evaluate((selector: string) => {
     const thumb = document.querySelector(selector)!.previousElementSibling!
     const seen: number[] = []
     Object.assign(window, { __thumb: seen })
@@ -804,7 +811,7 @@ async function thumbTravels(
   await tapUncovered(web.m, css)
   await new Promise(resolve => setTimeout(resolve, 600))
   if (s.filming === true) return
-  const seen = await web.page.evaluate(
+  const seen = await web.web.evaluate(
     () => (window as unknown as { __thumb: number[] }).__thumb
   )
   const [from, to] = [seen[0], seen[seen.length - 1]]
@@ -844,7 +851,7 @@ async function windowSettings(ctx: HarnessContext): Promise<void> {
   await topHolds(web, 'Step 4: Preferred practice times')
   await ctx.checkpoint('four-steps', {
     readBack: async () => {
-      const steps = await web.page.evaluate(() => {
+      const steps = await web.web.evaluate(() => {
         // The division's own screen stays mounted beneath this one.
         let root: Element = document.body
         const scene = document.querySelector('[data-scene-role="top"]')
@@ -867,19 +874,19 @@ async function windowSettings(ctx: HarnessContext): Promise<void> {
   })
   await tapText(web, 'Add date window')
   await range(web, '2027-03-01', '2027-03-31')
-  await web.page.waitForSelector(blockCss(1), { timeout: 15000 })
+  await waitForCss(web, blockCss(1), { timeout: 15000 })
   const choose = async (n: number, minutes: number): Promise<void> => {
     await tapUncovered(web.m, inBlock(n, 'Practice length'))
     await tapText(web, `${minutes} minutes`)
-    await gone(web.page, 'Cancel')
+    await gone(readerOf(web), 'Cancel')
   }
   await choose(1, 120)
   await tapUncovered(web.m, inBlock(1, SAME_DAY))
   await tapUncovered(web.m, inBlock(1, `Increase ${SHARE}`))
   await tapText(web, 'Add date window')
   await range(web, '2027-04-01', '2027-04-30')
-  await web.page.waitForSelector(blockCss(2), { timeout: 15000 })
-  await weekSaved(web.page)
+  await waitForCss(web, blockCss(2), { timeout: 15000 })
+  await weekSaved(readerOf(web))
   await ctx.checkpoint('second-copies-first', {
     readBack: async () => {
       expect(await own()).deep.equals([
@@ -890,16 +897,16 @@ async function windowSettings(ctx: HarnessContext): Promise<void> {
   })
   await choose(2, 60)
   await tapUncovered(web.m, inBlock(2, SAME_DAY))
-  await weekSaved(web.page)
-  await web.page.reload({ waitUntil: 'domcontentloaded' })
-  await web.page.waitForSelector(blockCss(2), { timeout: 15000 })
+  await weekSaved(readerOf(web))
+  await web.web.reload()
+  await waitForCss(web, blockCss(2), { timeout: 15000 })
   await ctx.checkpoint('each-keeps-its-own', {
     readBack: async () => {
       expect(await own()).deep.equals([
         ['2027-03-01', 120, false, 1],
         ['2027-04-01', 60, true, 1]
       ])
-      const shown = await web.page.evaluate(
+      const shown = await web.web.evaluate(
         (blocks: string[]) =>
           blocks.map(css =>
             String(document.querySelector<HTMLElement>(css)!.innerText)
@@ -918,7 +925,7 @@ async function windowSettings(ctx: HarnessContext): Promise<void> {
       size: { width: DESKTOP.width, height: 3200 },
       emulation: reduced ? { reducedMotion: true } : {}
     })
-    const s: Session = { ctx, web: other.web, reduced, reports: [] }
+    const s = sessionOf(ctx, other.web, reduced)
     // A world of its own, with one window. The whole page is in the browser's
     // window: what comes and goes moves the rest, and nothing scrolls.
     await api(
@@ -930,7 +937,7 @@ async function windowSettings(ctx: HarnessContext): Promise<void> {
     await other.visit(
       stagePaths(other.ids).division(other.ids.division) + '/practices'
     )
-    await other.web.page.waitForSelector(blockCss(1), { timeout: 15000 })
+    await waitForCss(other.web, blockCss(1), { timeout: 15000 })
     const changes = async (): Promise<void> => {
       await tapText(other.web, 'Add date window')
       await date(other.web, '2027-05-01')
@@ -940,11 +947,11 @@ async function windowSettings(ctx: HarnessContext): Promise<void> {
         'practice window added',
         async () => {
           await tapText(other.web, 'Use this range')
-          await other.web.page.waitForSelector(blockCss(2), { timeout: 15000 })
+          await waitForCss(other.web, blockCss(2), { timeout: 15000 })
         },
         WEEK_EDGE
       )
-      await weekSaved(other.web.page)
+      await weekSaved(readerOf(other.web))
       for (let taps = 0; taps < 2; taps++)
         await thumbTravels(s, other.web, inBlock(1, SAME_DAY))
       await motion(
@@ -955,11 +962,11 @@ async function windowSettings(ctx: HarnessContext): Promise<void> {
             other.web.m,
             `${blockCss(2)} [aria-label^="Remove "]`
           )
-          await gone(other.web.page, 'May 1, 2027 – May 31, 2027')
+          await gone(readerOf(other.web), 'May 1, 2027 – May 31, 2027')
         },
         WEEK_EDGE
       )
-      await weekSaved(other.web.page)
+      await weekSaved(readerOf(other.web))
     }
     if (!reduced) await filmed(s, 'practice-windows.mp4', changes)
     await changes()

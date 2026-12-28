@@ -6,9 +6,16 @@ import { describe, it } from 'mocha'
 
 import { clockLabel, parseClock } from '../../../src/common/clockText'
 import * as world from '../../../src/server/dev/fixtures/autoSchedulerDivision'
+import { isWaitTimeout } from '../../core/masonPage'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext } from '../../core/spec'
 import { scriptLiteral } from '../pageScript'
+import {
+  fakeWeb,
+  here,
+  type MeshSession,
+  meshSession
+} from '../umpires/web.test'
 import {
   apiScript,
   at,
@@ -54,6 +61,7 @@ import {
   pillChosen,
   prepareAndBuild,
   readAnswer,
+  readerOf,
   scrollTo,
   setDay,
   setNumber,
@@ -69,6 +77,7 @@ import {
   tapTarget,
   tapText,
   tapUncovered,
+  toPageEnd,
   typeTime,
   until,
   visit,
@@ -77,6 +86,7 @@ import {
   weekSaved,
   wheel,
   wheelScript,
+  wheelTo,
   WORLD,
   worldNames
 } from './schedulerSteps'
@@ -297,6 +307,18 @@ function weekPage(
   }
 }
 
+/** What a poll out of time tells of a last read that failed. */
+const WENT = '; the last read failed: Error: the document went'
+
+/** A read that fails `times` times, then answers `value`. */
+function failsFirst<T>(times: number, value: T): () => Promise<T> {
+  let reads = 0
+  return async () => {
+    if (reads++ < times) throw new Error('the document went')
+    return value
+  }
+}
+
 describe('scheduler steps: the world', function () {
   it('names what the world names, from its nonce', function () {
     const ours = worldNames('1a2b3c4d')
@@ -382,6 +404,17 @@ describe('scheduler steps: selectors', function () {
       message = (error as Error).message
     })
     expect(message).equals('Nothing to tap: {"css":"p"}')
+    // A failed read is not yet; the last one's error is told.
+    const failing = {
+      ...none.m,
+      evalBrowserScript: failsFirst(2, { data: '1' })
+    }
+    await tapTarget(failing, { css: 'div' }, 5000, 1)
+    failing.evalBrowserScript = failsFirst(Infinity, { data: '1' })
+    await tapTarget(failing, { css: 'p' }, 0, 1).catch((error: unknown) => {
+      message = (error as Error).message
+    })
+    expect(message).equals(`Nothing to tap: {"css":"p"}${WENT}`)
   })
 
   it('taps by label, the last button, enabled text and the last label', async function () {
@@ -482,6 +515,18 @@ describe('scheduler steps: reading the page', function () {
       message = (error as Error).message
     })
     expect(message).equals('Never true: the y')
+    await until(
+      { ...page([]), evaluate: failsFirst(2, true) },
+      'x',
+      5000,
+      'x',
+      1
+    )
+    const gone = { ...page([]), evaluate: failsFirst(Infinity, true) }
+    await until(gone, 'y', 0, 'the y', 1).catch((error: unknown) => {
+      message = (error as Error).message
+    })
+    expect(message).equals(`Never true: the y${WENT}`)
   })
 
   it('waits until a control stops moving, or says it never did', async function () {
@@ -493,6 +538,21 @@ describe('scheduler steps: reading the page', function () {
       message = (error as Error).message
     })
     expect(message).equals('Never at rest: p')
+    // A failed read between two equal ones is not rest.
+    const tops: unknown[] = [80, new Error('the document went'), 80, 80]
+    let reads = 0
+    const evaluate = async (): Promise<unknown> => {
+      const top = tops[reads++]
+      if (top instanceof Error) throw top
+      return top
+    }
+    await atRest({ ...page([]), evaluate }, 'p', 5000, 1)
+    expect(reads).equals(4)
+    const gone = { ...page([]), evaluate: failsFirst(Infinity, 80) }
+    await atRest(gone, 'p', 0, 1).catch((error: unknown) => {
+      message = (error as Error).message
+    })
+    expect(message).equals(`Never at rest: p${WENT}`)
   })
 
   it('reads texts, elements, buttons, boxes and labels from the page', async function () {
@@ -545,6 +605,23 @@ describe('scheduler steps: reading the page', function () {
       }
     )
     expect(message).equals('Never at /\\/scheduler$/: at /home')
+    // A read that fails is not yet there; the last one's error is told.
+    let reads = 0
+    const replaced = {
+      ...page([]),
+      url: async () => {
+        reads++
+        if (reads < 3) throw new Error('the document went')
+        return 'https://app.test/scheduler'
+      }
+    }
+    expect(await at(replaced, /\/scheduler$/, 5000, 1)).equals('/scheduler')
+    expect(reads).equals(3)
+    reads = -Infinity
+    await at(replaced, /\/scheduler$/, 0, 1).catch((error: unknown) => {
+      message = (error as Error).message
+    })
+    expect(message).equals(`Never at /\\/scheduler$/${WENT}`)
     expect(lastSegment('/a/previews/sp%3A1')).equals('sp:1')
   })
 })
@@ -588,6 +665,142 @@ describe('scheduler steps: scrolling', function () {
     window.document.elementFromPoint = () => window.document.body
     web.run(wheelScript(30))
     expect(scrolled).deep.equals(['list', 'HTML'])
+  })
+
+  it('wheels down a list until its row is drawn, or the turns run out', async function () {
+    const { m, calls } = device(['0'])
+    // A failed read is not yet.
+    const failing = { ...page([]), evaluate: failsFirst(1, 'Hawks') }
+    await wheelTo(m, failing, 'Hawks', 15, 0)
+    expect(calls).length(1)
+    await wheelTo(m, page(['x Hawks y']), 'Hawks', 15, 0)
+    expect(calls).length(1)
+    await wheelTo(m, page(['', 'Jays', 'Hawks']), 'Hawks', 15, 0)
+    expect(calls).length(3)
+    await wheelTo(m, page(['Jays']), 'Hawks', 4, 0)
+    expect(calls).length(7)
+    expect(String(calls[6][1])).includes('scrollBy(0, 700)')
+  })
+})
+
+describe('scheduler steps: a Mason browser’s page', function () {
+  // A mesh session's `page` getter throws, so a read of it fails a case.
+  const venue = (html = ''): MeshSession =>
+    meshSession(fakeWeb(html, 'https://app.test/venues/ven_1?tab=a'))
+
+  it('evaluates an expression, and fails with the script’s own error', async function () {
+    const reader = readerOf(venue('<p>Claim pending</p>'))
+    expect(await reader.evaluate('1 + 1')).equals(2)
+    expect(await reader.evaluate('undefined')).equals(null)
+    expect(await pageText(reader)).equals('Claim pending')
+    let error: unknown
+    await reader
+      .evaluate(`(() => { throw new Error('the page broke') })()`)
+      .catch((thrown: unknown) => {
+        error = thrown
+      })
+    expect(String(error)).contains('the page broke')
+  })
+
+  it('waits for an expression and for the address bar', async function () {
+    const web = venue('<p id="a"></p>')
+    const reader = readerOf(web)
+    const node = web.dom.window.document.getElementById('a')!
+    setTimeout(() => {
+      node.textContent = 'Saved'
+    }, 20)
+    await until(reader, `document.body.textContent === 'Saved'`, 5000, 'x', 5)
+    expect(await at(reader, /^\/venues\/ven_/)).equals('/venues/ven_1')
+    let message = ''
+    await at(reader, /\/scheduler$/, 0, 1).catch((error: unknown) => {
+      message = (error as Error).message
+    })
+    expect(message).equals('Never at /\\/scheduler$/: at /venues/ven_1')
+    await until(reader, 'false', 0, 'the save', 1).catch((error: unknown) => {
+      message = (error as Error).message
+    })
+    expect(message).equals('Never true: the save')
+  })
+
+  it('samples each frame', async function () {
+    const web = venue('<p>1</p>')
+    const frames: Array<() => void> = []
+    Object.assign(web.dom.window, {
+      requestAnimationFrame: (run: () => void) => frames.push(run)
+    })
+    const node = web.dom.window.document.querySelector('p')!
+    const seen = await eachFrame<string>(
+      readerOf(web),
+      `() => document.querySelector('p').textContent`,
+      async () => {
+        frames.shift()!()
+        node.textContent = '2'
+        frames.shift()!()
+      }
+    )
+    expect(seen).deep.equals(['1', '2'])
+  })
+
+  it('chooses a range by its two days', async function () {
+    const web = venue(`<div aria-label="Previous month"></div>
+      <div aria-label="Next month"></div>
+      <div id="days"><div aria-label="2027-06-01"></div></div>
+      <div role="button">Use this range</div>`)
+    const { document } = web.dom.window
+    const taps: string[] = []
+    web.m.tapOn = async ({ css }: { css: string }) => {
+      const node = document.querySelector(css)!
+      const name = node.getAttribute('aria-label') ?? String(node.textContent)
+      taps.push(name)
+      if (name === 'Previous month')
+        document.getElementById('days')!.innerHTML =
+          '<div aria-label="2027-05-01"></div><div aria-label="2027-05-09"></div>'
+    }
+    await chooseRange(web.m, readerOf(web), '2027-05-01', '2027-05-09')
+    expect(taps).deep.equals([
+      'Previous month',
+      '2027-05-01',
+      '2027-05-09',
+      'Use this range'
+    ])
+  })
+
+  /** A page whose list scrolls, 100 px of its 500 in view, `top` px down at the end of a wheel. */
+  const listAt = (top: number, page = venue): MeshSession => {
+    const web = page('<div id="list" style="overflow-y: auto"><p>a</p></div>')
+    const { window } = web.dom
+    const list = window.document.getElementById('list')!
+    Object.defineProperty(list, 'scrollHeight', { value: 500 })
+    Object.defineProperty(list, 'clientHeight', { value: 100 })
+    window.document.elementFromPoint = () => list.firstElementChild
+    window.Element.prototype.scrollBy = function (this: Element) {
+      this.scrollTop = top
+    }
+    web.m.waitForAnimationToEnd = async () => {
+      web.calls.push(['waitForAnimationToEnd', undefined])
+    }
+    return web
+  }
+
+  it('wheels to the page’s end, then lets it settle', async function () {
+    const web = listAt(400)
+    await toPageEnd(web)
+    expect(web.clock.now).equals(0)
+    expect(web.calls.at(-1)?.[0]).equals('waitForAnimationToEnd')
+    // Its page function, run here.
+    await toPageEnd(listAt(400, html => meshSession(here(fakeWeb(html!)))))
+  })
+
+  it('fails when the page never gets to its end', async function () {
+    const web = listAt(200)
+    let error: unknown
+    await toPageEnd(web).catch((thrown: unknown) => {
+      error = thrown
+    })
+    expect(isWaitTimeout(error)).equals(true)
+    expect(error).to.have.property('lastError', undefined)
+    expect(web.clock.now).equals(15000)
+    expect(web.calls.at(-1)?.[0]).equals('evalBrowserScript')
   })
 })
 

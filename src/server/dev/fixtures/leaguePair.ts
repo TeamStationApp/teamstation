@@ -369,6 +369,32 @@ export async function seedLeaguePair(
   return { accounts, ids }
 }
 
+/** Adds a team to a division of `seedLeaguePair`'s, made by `by`, and returns its id. */
+export async function addDivisionTeam(
+  { db, nonce }: WorldContext,
+  world: string,
+  by: FixtureAccount,
+  divisionId: string,
+  name: string
+): Promise<string> {
+  const team = await createGroup(
+    db,
+    actorOf(by),
+    {
+      kind: 'team',
+      name,
+      idempotencyKey: `${world}-${nonce}-${name}`,
+      locality: LOCALITY,
+      startsOn: STARTS_ON,
+      endsOn: ENDS_ON,
+      timezone: 'UTC',
+      parent: { kind: 'division', id: divisionId }
+    },
+    NO_MEDIA
+  )
+  return team.id
+}
+
 /** `league-pair`: the creation checks' two leagues and six people. */
 export async function runLeaguePair(
   context: WorldContext

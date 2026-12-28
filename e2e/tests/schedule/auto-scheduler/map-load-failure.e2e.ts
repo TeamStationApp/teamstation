@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 
+import { FRAME_SCRIPT_GAP, pageFor } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
@@ -57,14 +58,15 @@ async function failedThenRetry(ctx: HarnessContext): Promise<void> {
   await control.call('PUT', 'google-maps', { refuse: true })
   await visit(path)
   await pageHolds(web, 'Step 1: Where it is')
-  await waitInMapFrame(web.page, `${PANEL}.shown`)
+  const page = pageFor(web, FRAME_SCRIPT_GAP)
+  await waitInMapFrame(page, `${PANEL}.shown`)
   await ctx.checkpoint('map-failed-panel', {
     readBack: async () => {
       const panel = await inMapFrame<{
         text: string
         retry: string
         mapHidden: boolean
-      }>(web.page, PANEL)
+      }>(page, PANEL)
       expect(panel.text).includes('The map couldn’t load')
       expect(panel.text).includes(
         `${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}`
@@ -76,13 +78,13 @@ async function failedThenRetry(ctx: HarnessContext): Promise<void> {
   await web.m.takeScreenshot(ctx.artifact('field-map-failed.png'))
   // Retry loads the map again, and it draws.
   await control.call('PUT', 'google-maps', null)
-  const retry = await pointInMapFrame(web.page, '#retry')
+  const retry = await pointInMapFrame(page, '#retry')
   await web.m.tapOn({ point: `${Math.round(retry.x)},${Math.round(retry.y)}` })
-  await waitInMapFrame(web.page, 'window.pinMarker != null')
+  await waitInMapFrame(page, 'window.pinMarker != null')
   await ctx.checkpoint('map-drawn-again', {
     readBack: async () => {
       const lat = await inMapFrame<number>(
-        web.page,
+        page,
         `(() => { const p = window.pinMarker.position; return typeof p.lat === 'function' ? p.lat() : p.lat })()`
       )
       expect(lat).equals(point.latitude)

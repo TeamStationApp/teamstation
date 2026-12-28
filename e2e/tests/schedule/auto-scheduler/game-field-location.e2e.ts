@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 
+import { FRAME_SCRIPT_GAP, pageFor } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { inMapFrame, waitInMapFrame } from '../../../rigs/eventWeb'
@@ -66,12 +67,13 @@ async function webInfo(ctx: HarnessContext): Promise<void> {
     centerElement: true,
     timeout: 20000
   })
-  await waitInMapFrame(web.page, 'window.eventMapCenter != null')
+  const page = pageFor(web, FRAME_SCRIPT_GAP)
+  await waitInMapFrame(page, 'window.eventMapCenter != null')
   await ctx.checkpoint('field-on-the-map', {
     readBack: async () => {
       expect(await gamePin(ctx, ids.g1)).deep.equals(FIELD_ONE_PIN)
       const center = await inMapFrame<{ latitude: number; longitude: number }>(
-        web.page,
+        page,
         'window.eventMapCenter'
       )
       expect(center.latitude, 'the map pin').closeTo(
@@ -83,7 +85,7 @@ async function webInfo(ctx: HarnessContext): Promise<void> {
         1e-6
       )
       // The title sits above the address.
-      const card = await web.page.evaluate(() => {
+      const card = await web.web.evaluate(() => {
         const place = document.querySelector('[data-testid="event-place"]')
         const address = document.querySelector('[data-testid="event-address"]')
         return {
@@ -106,14 +108,14 @@ async function webInfo(ctx: HarnessContext): Promise<void> {
   await web.m.takeScreenshot(ctx.artifact('game-info-field-after.png'))
   // Tapping the address opens directions: the URL it opens is kept.
   await tapLabel(web, 'Open directions')
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     () =>
       (window as unknown as { __directions: string[] }).__directions.length > 0,
     { timeout: 15000 }
   )
   await ctx.checkpoint('directions-to-field', {
     readBack: async () => {
-      const opened = await web.page.evaluate(
+      const opened = await web.web.evaluate(
         () => (window as unknown as { __directions: string[] }).__directions
       )
       expect(opened).deep.equals([

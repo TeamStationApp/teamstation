@@ -1,3 +1,4 @@
+import { answeredWithin, EVALUATE_TIMEOUT_MS } from './masonPage'
 import type { WebSession } from './spec'
 
 /**
@@ -19,14 +20,25 @@ const POLL_MS = 250
 
 /**
  * Evaluates `source`, a script expression given as a string, in the page and
- * answers its value, null when it has none.
+ * answers its value, null when it has none. A page that does not answer
+ * within `timeoutMs` fails the read, as it does `web.evaluate`.
  */
-export async function expression<T>(web: Web, source: string): Promise<T> {
+export async function expression<T>(
+  web: Web,
+  source: string,
+  timeoutMs = EVALUATE_TIMEOUT_MS
+): Promise<T> {
   let reply: { data: string }
   try {
-    reply = await web.m.evalBrowserScript({
-      script: `return JSON.stringify((${source}) ?? null)`
-    })
+    reply = await answeredWithin(
+      'evalBrowserScript',
+      timeoutMs,
+      async timeout =>
+        await web.m.evalBrowserScript({
+          script: `return JSON.stringify((${source}) ?? null)`,
+          timeout
+        })
+    )
   } catch (error) {
     throw brokenRead('expression', error)
   }

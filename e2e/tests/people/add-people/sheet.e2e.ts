@@ -8,18 +8,21 @@ import {
   type WebSession
 } from '../../../core/spec'
 import { exists, waitForCss } from '../../../core/webReads'
+import { overlayScrollbars } from '../../../rigs/motionSession'
 import { addedNotice, missingPeople } from '../../../rigs/people/addPeopleLogic'
 
 /**
  * Add People's account search on Demo Hawks, as its administrator
- * (`add-people`'s `leagueAdmin`) meets it in a desktop browser: the six
- * Mookies of the world play for Demo Eagles, which he does not administer,
- * so he reads them short (`Mookie<nonce>0 B`) and their affiliation line
- * names no team of league B. What is added is read back through the API as
- * him, and the invitation from the mail capture.
+ * (`add-people`'s `leagueAdmin`) meets it in a desktop browser. Of the
+ * world's six Mookies he reads five in full (`Mookie<nonce>0 Betts`), each
+ * over a line of the teams, guardians, family or players he may see. The
+ * sixth plays only for Demo Eagles, in league B, so he reads him short
+ * (`Mookie<nonce>5 B`) with no line. What is added is read back through the
+ * API as him, and the invitation from the mail capture.
  */
 
 const RESULTS = '[data-testid="account-search-results"]'
+const ROWS = `${RESULTS} [role="button"]`
 const WINDOW = { width: 1280, height: 900 }
 
 interface Sheet {
@@ -29,6 +32,8 @@ interface Sheet {
   search: string
   /** Member `n`'s name as the search lists it. */
   name: (n: number) => string
+  /** Member `n`'s affiliation line, as Demo Hawks' administrator may read it. */
+  line: (n: number) => string
 }
 
 /** Demo Hawks' Add People, open for its administrator. */
@@ -46,7 +51,8 @@ async function openSheet(ctx: HarnessContext): Promise<Sheet> {
     world,
     web,
     search: world.ids.memberSearch,
-    name: n => world.ids[`member${n}Name`]
+    name: n => world.ids[`member${n}Name`],
+    line: n => world.ids[`member${n}Line`]
   }
 }
 
@@ -67,42 +73,89 @@ function nonceOf(search: string): string {
 /**
  * A text mask for each drawn text that carries `nonce`, with an index for a
  * text drawn more than once, since maestro-d masks the one element a
- * selector finds.
+ * selector finds. A text of the form wholly under the results is not seen,
+ * and gets no mask: it would cover part of a result.
  */
 async function nonceMasks(
   web: WebSession,
   nonce: string
 ): Promise<Array<Record<string, unknown>>> {
-  const texts = await web.web.evaluate((wanted: string) => {
-    const found: string[] = []
-    for (const node of Array.from(document.querySelectorAll('div, span'))) {
-      if (node.children.length > 0) continue
-      const text = node.textContent
-      if (text === null) continue
-      if (!text.includes(wanted)) continue
-      // Only what maestro-d's hierarchy holds: drawn, not hidden by style,
-      // and outside any aria-hidden part of the page.
-      if (node.closest('[aria-hidden="true"]') !== null) continue
-      if (
-        !node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
-      )
-        continue
-      const box = node.getBoundingClientRect()
-      if (box.width === 0 || box.height === 0) continue
-      if (box.bottom <= 0 || box.top >= window.innerHeight) continue
-      found.push(text)
-    }
-    return found
-  }, nonce)
+  const texts = await web.web.evaluate(
+    (wanted: string, results: string) => {
+      const panel = document.querySelector(results)
+      const over = panel === null ? null : panel.getBoundingClientRect()
+      const found: Array<{ text: string; under: boolean }> = []
+      for (const node of Array.from(document.querySelectorAll('div, span'))) {
+        if (node.children.length > 0) continue
+        const text = node.textContent
+        if (text === null) continue
+        if (!text.includes(wanted)) continue
+        // Only what maestro-d's hierarchy holds: drawn, not hidden by style,
+        // and outside any aria-hidden part of the page.
+        if (node.closest('[aria-hidden="true"]') !== null) continue
+        if (
+          !node.checkVisibility({
+            checkOpacity: true,
+            checkVisibilityCSS: true
+          })
+        )
+          continue
+        const box = node.getBoundingClientRect()
+        if (box.width === 0 || box.height === 0) continue
+        if (box.bottom <= 0 || box.top >= window.innerHeight) continue
+        const under =
+          panel !== null &&
+          over !== null &&
+          !panel.contains(node) &&
+          box.top >= over.top &&
+          box.bottom <= over.bottom &&
+          box.left >= over.left &&
+          box.right <= over.right
+        found.push({ text, under })
+      }
+      return found
+    },
+    nonce,
+    RESULTS
+  )
   const seen = new Map<string, number>()
-  return texts.map(text => {
+  return texts.flatMap(({ text, under }) => {
+    // One under the results still counts: the hierarchy holds it too.
     const index = seen.get(text) ?? 0
     seen.set(text, index + 1)
+    if (under) return []
     const pattern = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     return index === 0
       ? { text: pattern }
       : { text: pattern, index: String(index) }
   })
+}
+
+/** The results on show, top to bottom: each row's label, tile, name and affiliation line. */
+async function resultRows(
+  web: WebSession
+): Promise<
+  Array<{ label: string | null; tile: string; name: string; line: string }>
+> {
+  return await web.web.evaluate(
+    (rows: string) =>
+      Array.from(document.querySelectorAll(rows)).map(row => {
+        const tile = row.querySelector('[data-testid="emblem"]')
+        const words = row.lastElementChild
+        if (tile === null || words === null || words.children.length === 0)
+          throw new Error(`A result row of another shape: ${row.outerHTML}`)
+        const [name, ...lines] = Array.from(words.children).map(
+          child => (child as HTMLElement).innerText
+        )
+        return {
+          label: row.getAttribute('aria-label'),
+          tile: (tile as HTMLElement).innerText,
+          name,
+          line: lines.join('\n')
+        }
+      }),
+    ROWS
+  )
 }
 
 /** Waits until nothing matches `css`. */
@@ -210,59 +263,71 @@ export default defineHarness({
   scenarios: {
     overlay: async ctx => {
       const sheet = await openSheet(ctx)
-      const { web, name } = sheet
+      const { web, name, line } = sheet
       const emailTop = async (): Promise<number> =>
         await web.web.evaluate((selector: string) => {
           const field = document.querySelector(selector)
           if (field === null) throw new Error(`No element at ${selector}`)
           return field.getBoundingClientRect().top
         }, '[aria-label="E-mail addresses"]')
-      const before = await emailTop()
-      await fill(web, 'Search users', sheet.search)
-      await web.m.assertVisible({ text: `Select ${name(0)}`, timeout: 10000 })
-      const shown = await web.web.evaluate(
-        (rows: string) => document.querySelectorAll(rows).length,
-        `${RESULTS} [role="button"]`
-      )
-      const top = await emailTop()
-      const identity = await web.web.evaluate(
-        (row: string) => {
-          const found = document.querySelector(row)
-          if (found === null) throw new Error(`No row at ${row}`)
-          return found.textContent
-        },
-        `[aria-label="Select ${name(0)}"]`
-      )
-      await ctx.checkpoint('account-results', {
-        expect: [
-          { text: `Select ${name(0)}` },
-          { id: 'account-search-results' }
-        ],
-        // The sheet's form and the overlay around the rows. Everything that
-        // carries this run's names is masked: the search, each result row,
-        // every control labelled with a name (the account row and its
-        // emblem, whose colour follows the account), and every drawn text
-        // that names the world's team or people.
-        golden: {
-          mask: [
-            { css: '[aria-label="Search users"]' },
-            { css: `${RESULTS} [role="button"]`, every: true },
-            {
-              css: `[aria-label*="${nonceOf(sheet.search)}"]`,
-              every: true
-            },
-            ...(await nonceMasks(web, nonceOf(sheet.search)))
-          ]
-        },
-        readBack: async () => {
-          // Five of the six, over the form: the address field stays put.
-          expect(shown, 'results').equals(5)
-          expect(top, 'the address field').equals(before)
-          // The row's initials, and an affiliation line that names only
-          // teams the searcher may see: not Demo Eagles, in league B.
-          expect(identity).includes('MB')
-          expect(identity).not.includes('Demo Eagles')
-        }
+      // Browsers differ in whether a scrollbar takes width, and one that does
+      // moves the whole form; the results keep the place measured as they open.
+      await overlayScrollbars(web, async () => {
+        const before = await emailTop()
+        await fill(web, 'Search users', sheet.search)
+        await web.m.assertVisible({ text: `Select ${name(0)}`, timeout: 10000 })
+        const shown = await resultRows(web)
+        const top = await emailTop()
+        await ctx.checkpoint('account-results', {
+          expect: [
+            { text: `Select ${name(0)}` },
+            { id: 'account-search-results' }
+          ],
+          // The sheet's form, and the overlay with each row's affiliation
+          // line. Everything that carries this run's names is masked: the
+          // search, each result's tile, whose colour follows the account, and
+          // its name, every other control labelled with a name (the account
+          // row and its emblem), and every drawn text that names the world's
+          // team or people.
+          golden: {
+            mask: [
+              { css: '[aria-label="Search users"]' },
+              { css: `${ROWS} [data-testid="emblem"]`, every: true },
+              {
+                css: `${ROWS} > :last-child > :first-child`,
+                every: true
+              },
+              {
+                css: `[aria-label*="${nonceOf(sheet.search)}"]:not(${ROWS})`,
+                every: true
+              },
+              ...(await nonceMasks(web, nonceOf(sheet.search)))
+            ]
+          },
+          readBack: async () => {
+            // Five of the six, over the form: the address field stays put.
+            // Each has its initials, and under its name the line of its
+            // teams, guardians, family or players. The first also plays on
+            // Demo Eagles, in league B, which the searcher may not see and
+            // so does not read.
+            expect(shown, 'results').deep.equals(
+              [0, 1, 2, 3, 4].map(n => ({
+                label: `Select ${name(n)}`,
+                tile: 'MB',
+                name: name(n),
+                line: line(n)
+              }))
+            )
+            expect([0, 1, 2, 3, 4].map(line)).deep.equals([
+              'Demo Owls, Demo Robins',
+              'Guardian of Cal Ripken · Demo Owls',
+              'Guardians: Freddie Freeman · Demo Owls',
+              'Family of Cal Ripken · Demo Owls',
+              'Family: Dusty Baker · Demo Robins'
+            ])
+            expect(top, 'the address field').equals(before)
+          }
+        })
       })
       await tap(web, `Select ${name(0)}`)
       expect(await valueOf(web, '[aria-label="Search users"]')).equals('')
@@ -284,6 +349,12 @@ export default defineHarness({
           { id: 'account-search-results', absent: true }
         ]
       })
+      // The sixth plays only on Demo Eagles, so has no line at all.
+      await fill(web, 'Search users', `${sheet.search}5`)
+      await web.m.assertVisible({ text: `Select ${name(5)}`, timeout: 10000 })
+      expect(await resultRows(web)).deep.equals([
+        { label: `Select ${name(5)}`, tile: 'MB', name: name(5), line: '' }
+      ])
       // Nothing found says so; Escape and Close each put the results away.
       await fill(web, 'Search users', 'Nobody matching')
       await contains(web, 'No accounts match')

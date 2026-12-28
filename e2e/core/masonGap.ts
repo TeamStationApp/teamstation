@@ -96,6 +96,12 @@ export const CHROME_MEMORY_GAP = masonGap(
   "no Mason step reads a browser's renderer and heap memory"
 )
 
+/** The workers a page runs, each with its script's address (puppeteer's `page.workers()`). */
+export const WORKER_LIST_GAP = masonGap(
+  'browser-worker-list',
+  "no step lists a page's running workers"
+)
+
 /**
  * The session's puppeteer page, for a read Mason cannot serve yet. A mesh
  * browser has none: its getter throws a `BlockedError`

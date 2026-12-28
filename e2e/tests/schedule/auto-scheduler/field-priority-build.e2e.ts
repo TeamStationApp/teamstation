@@ -9,6 +9,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { waitForCss } from '../../../core/webReads'
 import {
   apiGet,
   bodyText,
@@ -144,7 +145,7 @@ async function askedOrOpen(
   const until = Date.now() + timeoutMs
   for (;;) {
     // The question heads the window; the log keeps a line of each limit.
-    const said = await web.page.evaluate(() => {
+    const said = await web.web.evaluate(() => {
       const modal = document.querySelector<HTMLElement>(
         '[data-testid="schedule-build-modal"]'
       )
@@ -210,7 +211,7 @@ async function build(
     on[key] = (on[key] ?? 0) + 1
   }
   const log = await buildLog(web)
-  const [limitMs] = await web.page.evaluate(
+  const [limitMs] = await web.web.evaluate(
     () => (window as unknown as { __solverLimits: number[] }).__solverLimits
   )
   const built = {
@@ -272,10 +273,10 @@ async function typeTable(world: World, ranks: Ranks): Promise<void> {
     `[data-testid="rank-${division}-${field}-input"]`
   for (const field of ['f1', 'f2', 'lent1', 'lent2']) {
     const first = `[data-testid="rank-${divisions[0].id}-${ids[field]}"]`
-    await web.page.waitForSelector(first, { timeout: 30_000 })
+    await waitForCss(web, first, { timeout: 30_000 })
     await tapUncovered(web.m, first)
     for (const { id, name } of divisions) {
-      await web.page.waitForFunction(
+      await web.web.waitFor(
         (css: string) => {
           const open = document.querySelector(css)
           return (
@@ -290,7 +291,7 @@ async function typeTable(world: World, ranks: Ranks): Promise<void> {
       await web.m.inputText({ text: String(ranks[name][field]) })
       await web.m.pressKey({ key: 'ENTER' })
     }
-    await web.page.keyboard.press('Escape')
+    await web.m.pressKey({ key: 'ESCAPE' })
   }
   // Every number is with the server before the build reads them. One left out
   // is 1: typing 1 there changes nothing.
@@ -409,7 +410,7 @@ async function limitInALevel(ctx: HarnessContext): Promise<void> {
   )
   const [, seconds] = /\((\d+\.\d) s\)$/.exec(settled ?? '')!
   const limitMs = Math.round((Number(seconds) * 1000) / 3)
-  await web.page.evaluate((ms: number) => {
+  await web.web.evaluate((ms: number) => {
     localStorage.setItem('e2e-limit', String(ms))
   }, limitMs)
   await store(world, OVER)

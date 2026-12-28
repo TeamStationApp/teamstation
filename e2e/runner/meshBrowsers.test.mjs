@@ -112,6 +112,54 @@ describe('mesh browsers', () => {
     )
   })
 
+  it('names the gpu a video need lacks when a listed browser decodes without it, on the pinned build for a golden need, and only then', () => {
+    const video = { role: 'browser', needs: ['video'] }
+    const decoder = meshBrowser('browser-video-1', {
+      features: ['videoDecode']
+    })
+    assert.equal(
+      browserGap([decoder], video),
+      'runner:needs-mason-browser:videoDecode: no free Mason browser carries videoDecode and gpu, which the runner requires of a browser for a row with features (the mesh lists browser-video-1@node-m [videoDecode])'
+    )
+    // A golden need: the decoding gpu browser is of another build, the pinned build's has no gpu.
+    const otherGpu = meshBrowser('browser-video-2', {
+      features: ['gpu', 'videoDecode'],
+      model: `Chrome/${OTHER}.0.1.0`
+    })
+    const pinnedDecoder = meshBrowser('browser-video-1', {
+      features: ['videoDecode'],
+      model: PINNED_MODEL
+    })
+    const golden = `runner:needs-mason-browser:videoDecode@chromium-${GOLDEN_CHROMIUM_BUILD}: no free Mason browser carries videoDecode`
+    const onBuild = `on Chromium ${GOLDEN_CHROMIUM_BUILD} (a golden row runs only on GOLDEN_CHROMIUM_BUILD)`
+    assert.equal(
+      browserGap([otherGpu, pinnedDecoder], goldenNeed(video)),
+      `${golden} and gpu ${onBuild}, which the runner requires of a browser for a row with features (the mesh lists browser-video-2@node-m chromium-${OTHER} [gpu, videoDecode], browser-video-1@node-m chromium-${GOLDEN_CHROMIUM_BUILD} [videoDecode])`
+    )
+    // No decoding browser of the pinned build: the build is what is missing.
+    const otherDecoder = meshBrowser('browser-video-3', {
+      features: ['videoDecode'],
+      model: `Chrome/${OTHER}.0.1.0`
+    })
+    assert.equal(
+      browserGap([otherGpu, otherDecoder], goldenNeed(video)),
+      `${golden} ${onBuild} (the mesh lists browser-video-2@node-m chromium-${OTHER} [gpu, videoDecode], browser-video-3@node-m chromium-${OTHER} [videoDecode])`
+    )
+    // No decoding browser at all, a gpu need and a generic need: gpu is not what a decoder lacks.
+    assert.equal(
+      browserGap([meshBrowser('browser-gpu-1', { features: ['gpu'] })], video),
+      'runner:needs-mason-browser:videoDecode: no free Mason browser carries videoDecode (the mesh lists browser-gpu-1@node-m [gpu])'
+    )
+    assert.equal(
+      browserGap([decoder], { role: 'browser', needs: ['gpu'] }),
+      'runner:needs-mason-browser:gpu: no free Mason browser carries gpu (the mesh lists browser-video-1@node-m [videoDecode])'
+    )
+    assert.equal(
+      browserGap([otherGpu], { role: 'browser', needs: [] }),
+      `runner:needs-mason-browser:generic: no free Mason browser carries generic (the mesh lists browser-video-2@node-m [gpu, videoDecode])`
+    )
+  })
+
   it('leases the first browser on open, hands it to the first lease, leases the next one after, and releases each once', async () => {
     const maestro = fakeMaestro({
       devices: [

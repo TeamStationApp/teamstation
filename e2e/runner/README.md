@@ -86,13 +86,15 @@ npm run e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
    browser row's browsers, leased from the Mason mesh through the same
    target (`meshBrowsers.mjs`): the free `platform web` browser carrying
    every feature the need names (`gpu`; `videoDecode` for video or a
-   codec; `hevc`), the fewest other features first, never a GPU browser
-   for a generic row (its pixels differ; Mason's decoding browsers all
-   carry `gpu`, so a video row gets one), never an excluded
-   one. The mesh is asked before the stack is made, and the first browser
-   is leased before the scenario starts, so a row the mesh cannot serve is
-   Blocked `runner:needs-mason-browser:<features>`, naming the mesh's
-   browsers; the harness leases each further `ctx.browser()`
+   codec; `hevc`), the fewest other features first, never an excluded
+   one. The runner requires a GPU browser for a row with features (a video
+   row never takes a decoding browser without `gpu`) and never gives a GPU
+   browser to a generic row (its pixels differ). The mesh is asked before
+   the stack is made, and the first browser is leased before the scenario
+   starts, so a row the mesh cannot serve is Blocked
+   `runner:needs-mason-browser:<features>`, naming the mesh's browsers,
+   and `gpu` when that is all one of them lacks; the harness leases each
+   further `ctx.browser()`
    from the same pool. A golden row (a pin of the mesh class, `…-mesh` or
    `…-mesh-gpu` of any build, under its scenario, or a run or sweep that
    accepts goldens, `goldens.mjs` goldenRows) takes only a browser of

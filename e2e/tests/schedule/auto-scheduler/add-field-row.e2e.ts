@@ -18,7 +18,7 @@ import {
   tapLabel,
   tapText
 } from '../../../rigs/schedule/divisionStages'
-import { weekSaved } from '../../../rigs/schedule/schedulerSteps'
+import { readerOf, weekSaved } from '../../../rigs/schedule/schedulerSteps'
 
 /**
  * A venue's fields end with a whole "Add field" row, and its header has no Add
@@ -33,7 +33,7 @@ type Web = Parameters<typeof api>[0]
 
 /** What each control labelled "Add field" reads, in page order. */
 async function addFieldControls(web: Web): Promise<string[]> {
-  return await web.page.evaluate(() =>
+  return await web.web.evaluate(() =>
     [...document.querySelectorAll('[aria-label="Add field"]')].map(node =>
       String(node.textContent)
     )
@@ -77,7 +77,7 @@ async function webVenue(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint('field-sizes', {
     readBack: async () => {
       expect(
-        await web.page.evaluate(() =>
+        await web.web.evaluate(() =>
           [...document.querySelectorAll('[role="checkbox"]')].map(node =>
             node.getAttribute('aria-label')
           )
@@ -114,7 +114,7 @@ async function webVenue(ctx: HarnessContext): Promise<void> {
     'Default hours from Existing hours: Monday, 12:00 AM to 12:00 AM'
   )
   await web.m.takeScreenshot(ctx.artifact('hours-default-after.png'))
-  await weekSaved(web.page)
+  await weekSaved(readerOf(web))
   await pageHolds(web, 'Hours saved.')
   await ctx.checkpoint('monday-all-day', {
     readBack: async () => {

@@ -20,6 +20,7 @@ import {
 import {
   DESKTOP,
   gone,
+  readerOf,
   tapUncovered
 } from '../../../rigs/schedule/schedulerSteps'
 
@@ -27,7 +28,6 @@ async function addWithoutSize(ctx: HarnessContext): Promise<void> {
   const { web, ids, names, visit } = await openStageWeb(ctx, 'setup', {
     size: DESKTOP
   })
-  await web.resize(DESKTOP)
   const venuePath = '/venues/' + must(ids.venue, 'venue')
   const name = 'North practice area'
   const park = names.park + ' practice grounds'
@@ -42,7 +42,7 @@ async function addWithoutSize(ctx: HarnessContext): Promise<void> {
   await visit(paths.scheduler)
   await tapUncovered(web.m, fieldsRowCss(ids.league))
   await tapUncovered(web.m, labelCss('Open ' + park))
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (path: string) => location.pathname === path,
     { timeout: 15000 },
     paths.venue
@@ -85,7 +85,7 @@ async function addWithoutSize(ctx: HarnessContext): Promise<void> {
   // The venue offers one game field, Field 1, so its tap chooses it; the
   // sizeless practice area is never offered for games.
   await tapLabel(web, park + ', ' + venue.address)
-  await gone(web.page, 'Choose field')
+  await gone(readerOf(web), 'Choose field')
   await labelled(web, park + '/Field 1')
   await ctx.checkpoint('game-picker-omits-sizeless-field', {
     readBack: async () => {
@@ -99,7 +99,7 @@ async function addWithoutSize(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint('division-practice-list-includes-sizeless-field', {
     readBack: async () => {
       await pageHolds(web, 'Step 1: Select practice fields')
-      const checked = await web.page.evaluate(
+      const checked = await web.web.evaluate(
         (label: string) => {
           const field = document.querySelector(
             '[role="checkbox"][aria-label="' + label + '"]'

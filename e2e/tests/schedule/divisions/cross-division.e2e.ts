@@ -332,7 +332,7 @@ async function boxScorePlayerAgree(ctx: HarnessContext): Promise<void> {
     expect: [{ text: holding('.500') }],
     readBack: async () => {
       const search = new URLSearchParams(
-        await web.page.evaluate(() => location.search)
+        await web.web.evaluate(() => location.search)
       )
       expect(search.get('division')).equals(c)
       expect(search.get('team')).equals(null)
@@ -428,7 +428,7 @@ async function crossoverSettings(ctx: HarnessContext): Promise<void> {
     await visit(ctx, web, `/games/${gameId}/settings`)
     await contains(web, 'Swap home and away')
     // Each division under Counts in: whether chosen, and whether it takes a tap.
-    const counts = await web.page.evaluate(() =>
+    const counts = await web.web.evaluate(() =>
       Array.from(document.querySelectorAll('[role="radio"]'))
         .map(node => [
           String(node.getAttribute('aria-label')),

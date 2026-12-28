@@ -2,7 +2,9 @@ import { expect } from 'chai'
 
 import { makeId } from '../../../../src/common/ids'
 import type { FixtureManifest } from '../../../core/fixtures'
+import { pageFor, REQUEST_HOLD_GAP } from '../../../core/masonGap'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { waitForCss } from '../../../core/webReads'
 import {
   filmed,
   motion,
@@ -231,7 +233,7 @@ async function selectorSwitched(s: Session, division: string): Promise<void> {
     'standings of the season',
     async () => {
       await tapText(web, 'In-Season')
-      await web.page.waitForFunction(
+      await web.web.waitFor(
         () => !String(document.body.innerText).includes('2–0'),
         { timeout: 10_000 }
       )
@@ -261,9 +263,10 @@ async function selectorSwitched(s: Session, division: string): Promise<void> {
 
 /** Whether the Send sheet's row of a division is ticked. */
 async function ticked(s: Session, label: string): Promise<boolean> {
-  return await s.web.page.$eval(
-    `[data-testid="schedule-send-sheet"] ${labelCss(label)}`,
-    node => node.getAttribute('aria-checked') === 'true'
+  return await s.web.web.evaluate(
+    (css: string) =>
+      document.querySelector(css)!.getAttribute('aria-checked') === 'true',
+    `[data-testid="schedule-send-sheet"] ${labelCss(label)}`
   )
 }
 
@@ -280,13 +283,13 @@ async function sendTried(
   sent: boolean
 ): Promise<void> {
   const { web } = s
-  const { page } = web
+  const page = pageFor(web, REQUEST_HOLD_GAP)
   await visit(s, schedulerPath(world))
   await pageHolds(web, 'Changes not sent')
   await behindLoaded(s)
   await tapText(web, 'Send notifications…')
   const eastside = `Majors · Eastside ${world.nonce}`
-  await page.waitForSelector('[data-testid="schedule-send-sheet"]')
+  await waitForCss(web, '[data-testid="schedule-send-sheet"]')
   for (const league of ['Westside', 'Eastside'])
     for (const name of ['Majors', 'Minors'])
       expect(
@@ -337,7 +340,7 @@ async function sendTried(
       'sent again',
       async () => {
         await tapLabel(web, 'Send divisional notifications')
-        await page.waitForFunction(
+        await web.web.waitFor(
           (words: string) => !String(document.body.innerText).includes(words),
           { timeout: 10_000 },
           SEND_FAILED
@@ -514,7 +517,7 @@ async function openClearing(s: Session, world: World): Promise<void> {
   await pageHolds(s.web, 'Clear games and practices…')
   await behindLoaded(s)
   await tapText(s.web, 'Clear games and practices…')
-  await s.web.page.waitForSelector('[data-testid="schedule-clear-sheet"]')
+  await waitForCss(s.web, '[data-testid="schedule-clear-sheet"]')
   await s.web.m.waitForAnimationToEnd()
 }
 
@@ -524,11 +527,11 @@ async function sheetSwapped(s: Session, world: World): Promise<void> {
   await openClearing(s, world)
   await motion(s, 'dates opened', async () => {
     await tapLabel(web, 'Clear date range')
-    await web.page.waitForSelector(labelCss('Next month'))
+    await waitForCss(web, labelCss('Next month'))
   })
   await motion(s, 'dates closed', async () => {
     await tapText(web, 'Cancel')
-    await web.page.waitForSelector(labelCss('Clear date range'))
+    await waitForCss(web, labelCss('Clear date range'))
   })
   await motion(
     s,
@@ -541,14 +544,14 @@ async function sheetSwapped(s: Session, world: World): Promise<void> {
   )
   await motion(s, 'edited again', async () => {
     await tapText(web, 'Edit selection')
-    await web.page.waitForSelector(labelCss('Clear date range'))
+    await waitForCss(web, labelCss('Clear date range'))
   })
 }
 
 /** Clears what the review lists: the sheet goes once it is done. */
 async function confirmed(s: Session): Promise<void> {
   await tapLabel(s.web, 'Confirm clearing')
-  await s.web.page.waitForFunction(
+  await s.web.web.waitFor(
     () =>
       document.querySelector('[data-testid="schedule-clear-review"]') === null,
     { timeout: 30_000 }
@@ -610,9 +613,11 @@ async function clearKeepsOtherLeague(ctx: HarnessContext): Promise<void> {
   await one.web.m.waitForAnimationToEnd()
   await ctx.checkpoint('interleague-left', {
     readBack: async () => {
-      const review = await one.web.page.$eval(
-        '[data-testid="schedule-clear-review"]',
-        node => (node as HTMLElement).innerText
+      const review = await one.web.web.evaluate(
+        () =>
+          document.querySelector<HTMLElement>(
+            '[data-testid="schedule-clear-review"]'
+          )!.innerText
       )
       expect(review).matches(new RegExp(`Games to clear\\s+${planned.own}\\b`))
       expect(review).includes(`You are not an admin of Westside ${world.nonce}`)

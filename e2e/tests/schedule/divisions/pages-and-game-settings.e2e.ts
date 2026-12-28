@@ -2,12 +2,14 @@
 import { expect } from 'chai'
 
 import { makeId } from '../../../../src/common/ids'
+import { isWaitTimeout } from '../../../core/masonPage'
 import {
   defineHarness,
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
 import type { HTTPRequest, HTTPResponse } from '../../../core/web'
+import { exists, waitForCss } from '../../../core/webReads'
 import { navTabCss } from '../../../rigs/app/navTab'
 import { stackControl, stackMedia } from '../../../rigs/media/stackSpace'
 import {
@@ -119,7 +121,7 @@ async function choose(
 
 /** Waits for a button whose label starts `Choose <name>`, and taps it. */
 async function chooseListed(web: WebSession, name: string): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (start: string) =>
       Array.from(document.querySelectorAll('[role="button"]')).some(n => {
         const label = n.getAttribute('aria-label')
@@ -135,7 +137,7 @@ async function chooseListed(web: WebSession, name: string): Promise<void> {
 
 /** Scrolls the schedule until every game its header counts is loaded. */
 async function allGames(web: WebSession): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     () => {
       const counted = /(\d+) games?/.exec(document.body.innerText)
       const listed = document.querySelectorAll(
@@ -143,7 +145,7 @@ async function allGames(web: WebSession): Promise<void> {
       )
       return counted !== null && listed.length >= Number(counted[1])
     },
-    { timeout: 30000, polling: 500 }
+    { timeout: 30000, pollMs: 500 }
   )
 }
 
@@ -175,7 +177,7 @@ async function openPublicProposal(
   const rowName = `${s.names.Visitors} @ ${s.names.Eagles}`
   await visit(s.ctx, visitor, `${s.divisionPath}?tab=schedule&when=upcoming`)
   await contains(visitor, 'Pending approval')
-  const projection = await visitor.page.evaluate(async (path: string) => {
+  const projection = await visitor.web.evaluate(async (path: string) => {
     const response = await fetch(path)
     return await response.json()
   }, `/api/v1/divisions/${s.ids.division}`)
@@ -185,7 +187,7 @@ async function openPublicProposal(
     ),
     'the session authorizes the proposal'
   ).equals(true)
-  await visitor.page.waitForFunction(
+  await visitor.web.waitFor(
     (wanted: string) =>
       Array.from(
         document.querySelectorAll(
@@ -266,9 +268,10 @@ async function publicGame(
   })
   await visit(ctx, guest, `${s.divisionPath}?tab=schedule&when=all`)
   const selector = `[data-testid="public-game-${game}"] [role="button"]`
-  await guest.page.waitForSelector(selector, { timeout: 30000 })
-  const label = await guest.page.$eval(selector, row =>
-    row.getAttribute('aria-label')
+  await waitForCss(guest, selector, { timeout: 30000 })
+  const label = await guest.web.evaluate(
+    (css: string) => document.querySelector(css)!.getAttribute('aria-label'),
+    selector
   )
   if (label == null) throw new Error('Public schedule row has no label')
   await scrollTo(guest, label)
@@ -293,16 +296,16 @@ async function publicGame(
       (detail.videos as Array<{ id: string }>).map(video => video.id)
     ).includes(recording)
     expect(privateRequests).deep.equals([])
-    expect(await guest.page.$('video')).equals(null)
+    expect(await exists(guest, 'video')).equals(false)
     await tap(guest, 'Videos', 'tab')
-    await guest.page.waitForSelector('[data-testid="gameVideoPreview"]')
+    await waitForCss(guest, '[data-testid="gameVideoPreview"]')
     // A guest gets a real recording preview, never a playable media element.
-    expect(await guest.page.$('video')).equals(null)
-    expect(await guest.page.$('[data-testid="warningSheet"]')).equals(null)
+    expect(await exists(guest, 'video')).equals(false)
+    expect(await exists(guest, '[data-testid="warningSheet"]')).equals(false)
     await tap(guest, 'Play game video')
     await contains(guest, 'Log in / Sign up')
-    expect(await guest.page.$('[data-testid="warningSheet"]')).not.equals(null)
-    expect(await guest.page.$('video')).equals(null)
+    expect(await exists(guest, '[data-testid="warningSheet"]')).equals(true)
+    expect(await exists(guest, 'video')).equals(false)
   }
   await ctx.checkpoint(`public-game-${state}`, {
     expect: [{ text: holding(s.names.Hawks) }],
@@ -370,14 +373,14 @@ export default defineHarness({
       const s = await seed(ctx)
       const admin = await signedIn(ctx, 'admin', WIDE)
       await contains(admin, 'YOUR LEAGUES')
-      const home = await admin.page.evaluate(() =>
+      const home = await admin.web.evaluate(() =>
         String(document.body.textContent)
       )
       expect(home.indexOf('YOUR LEAGUES')).greaterThan(
         home.indexOf('DIVISIONS')
       )
       await absent(admin, 'Discover leagues, divisions and teams')
-      const navOrder = await admin.page.evaluate(() =>
+      const navOrder = await admin.web.evaluate(() =>
         Array.from(document.querySelectorAll('[aria-label]'))
           .map(n => n.getAttribute('aria-label'))
           .filter(
@@ -420,7 +423,8 @@ export default defineHarness({
       await visit(ctx, admin, '/')
       // Demo Regular's season shares its name, so its row has no second
       // line: its label is the name alone.
-      await admin.page.waitForSelector(
+      await waitForCss(
+        admin,
         `[role="button"][aria-label=${JSON.stringify(s.names.regular)}]`,
         { timeout: 15000 }
       )
@@ -428,7 +432,7 @@ export default defineHarness({
       await contains(admin, 'Include Exhibitions')
       await visit(ctx, admin, s.divisionPath)
       await contains(admin, s.names.Foxes)
-      const tabs = await admin.page.evaluate(() =>
+      const tabs = await admin.web.evaluate(() =>
         Array.from(document.querySelectorAll('[role="tab"]')).map(
           n => n.textContent
         )
@@ -437,7 +441,7 @@ export default defineHarness({
         expect(tabs).includes(name)
       await visit(ctx, admin, `/divisions/${s.ids.division}?tab=invalid`)
       await contains(admin, 'Include Exhibitions')
-      expect(new URL(admin.page.url()).searchParams.get('tab')).equals(
+      expect(new URL(await admin.web.url()).searchParams.get('tab')).equals(
         'standings'
       )
       await visit(
@@ -495,15 +499,16 @@ export default defineHarness({
       await tap(fresh, 'Retry division')
       // Retrying the division removes its error panel and moves the standings
       // retry control: wait for that reflow before finding the second one.
-      await fresh.page
-        .waitForFunction(
+      await fresh.web
+        .waitFor(
           () => !String(document.body.textContent).includes('Retry division'),
           { timeout: 30000 }
         )
         .catch((error: unknown) => {
-          throw new Error(
-            `"Retry division" stayed after its tap: ${String(error)}`
-          )
+          // A page that never answered is the test breaking, as it came.
+          if (!isWaitTimeout(error) || error.lastError !== undefined)
+            throw error
+          expect.fail(`"Retry division" stayed after its tap: ${String(error)}`)
         })
       await fresh.m.waitForAnimationToEnd()
       await tap(fresh, 'Retry standings')
@@ -633,7 +638,7 @@ export default defineHarness({
       )
       expect(teamPage.split(s.names.Hawks).length - 1).equals(1)
       await scrollTo(admin, 'These teams are in the division.*')
-      const sticky = await admin.page.evaluate(() => {
+      const sticky = await admin.web.evaluate(() => {
         const node = document.querySelector(
           '[data-testid="sticky-division-sections"]'
         )
@@ -995,7 +1000,7 @@ export default defineHarness({
       await tap(admin, 'Exhibition', 'switch')
       await tap(admin, 'Save')
       await contains(admin, 'Game changes saved')
-      const toast = await admin.page.evaluate(() => {
+      const toast = await admin.web.evaluate(() => {
         const node = Array.from(
           document.querySelectorAll('[role="alert"]')
         ).find(
@@ -1038,7 +1043,7 @@ export default defineHarness({
           timeZone: 'America/Los_Angeles'
         })
       ).equals(`${day} 20:15:00`)
-      await admin.page.waitForFunction(
+      await admin.web.waitFor(
         () => !String(document.body.textContent).includes('Game changes saved'),
         { timeout: 8000 }
       )

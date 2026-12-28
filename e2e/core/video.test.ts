@@ -38,6 +38,7 @@ import {
   PICTURE_STATE_SCRIPT,
   type PictureState,
   pictureStateScript,
+  recordPage,
   recordScreen,
   runFfmpeg,
   type RunTool,
@@ -320,10 +321,16 @@ describe('the video layer', function () {
         run
       )
       expect(calls[0].args.at(-1)).equals('/run/web-build.mp4')
+      expect(calls[0].args).not.includes('-t')
       expect(list).matches(/frame-00000\.jpg'\nduration 0\.250\n/)
       expect(list).matches(/frame-00001\.jpg'\nduration 0\.500\n/)
       expect(list.trim().split('\n').at(-1)).matches(/frame-00001\.jpg'$/)
       expect(readdirSync(dir)).deep.equals([])
+      const still = [{ image: Buffer.from('a'), at: 0 }]
+      encode(still, '/run/clip.mp4', dir, run, 12)
+      expect(calls[1].args.slice(-5).join(' ')).equals(
+        '-t 12 -pix_fmt yuv420p /run/clip.mp4'
+      )
       expect(() => {
         encode([], '/run/none.mp4', dir, run)
       }).throws('No frames were painted')
@@ -335,6 +342,82 @@ describe('the video layer', function () {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('the video layer: a page’s recording', function () {
+  for (const { named, data } of [
+    {
+      named: 'the artifact the stop names',
+      // As a browser's stop answers: the file, its length and its frames.
+      data: {
+        path: 'recordings/web-build-2.mp4',
+        durationMs: 1200,
+        frames: 12
+      }
+    },
+    { named: 'its own name’s when the stop names none', data: undefined }
+  ])
+    it(`records the page through Mason, and writes ${named}`, async function () {
+      const path = join(mkdtempSync(join(tmpdir(), 'record-')), 'web-build.mp4')
+      const steps: unknown[] = []
+      const m = {
+        startRecording: async (step: unknown) => {
+          steps.push(['start', step])
+        },
+        stopRecording: async (step: unknown) => {
+          steps.push(['stop', step])
+          return { data }
+        },
+        artifact: async (file: string) => {
+          steps.push(['artifact', file])
+          return Buffer.from('movie')
+        }
+      }
+      const recording = await recordPage({ m }, path)
+      expect(steps).deep.equals([['start', { path: 'web-build' }]])
+      await recording.stop()
+      expect(steps.slice(1)).deep.equals([
+        ['stop', { path: 'web-build' }],
+        ['artifact', data?.path ?? 'recordings/web-build.mp4']
+      ])
+      expect(readFileSync(path, 'utf8')).equals('movie')
+    })
+
+  it('says that a recording could not be stopped', async function () {
+    const m = {
+      startRecording: async () => undefined,
+      stopRecording: async () => {
+        throw new Error('no recording')
+      },
+      artifact: async () => Buffer.from('')
+    }
+    const recording = await recordPage({ m }, '/run/web-build.mp4')
+    let failed: unknown
+    await recording.stop().catch((error: unknown) => {
+      failed = error
+    })
+    expect(String(failed)).equals('Error: no recording')
+  })
+
+  it('notes a recording lost after a failure, and never rejects', async function () {
+    const m = {
+      startRecording: async () => undefined,
+      stopRecording: async () => {
+        throw new Error('no recording')
+      },
+      artifact: async () => Buffer.from('')
+    }
+    const dir = mkdtempSync(join(tmpdir(), 'record-'))
+    const path = join(dir, 'web-build.mp4')
+    await (await recordPage({ m }, path)).stopAfterFailure()
+    expect(readFileSync(`${path}.log`, 'utf8')).equals(
+      'No recording: Error: no recording\n'
+    )
+    // No directory to write the note in.
+    const nowhere = join(dir, 'gone', 'web-build.mp4')
+    await (await recordPage({ m }, nowhere)).stopAfterFailure()
+    expect(existsSync(`${nowhere}.log`)).equals(false)
   })
 })
 

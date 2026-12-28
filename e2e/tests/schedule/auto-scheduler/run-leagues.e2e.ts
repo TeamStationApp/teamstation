@@ -5,8 +5,10 @@ import type {
   ScheduleSetup
 } from '../../../../src/common/divisionScheduling'
 import { MOST_SEASONS } from '../../../../src/common/seasons'
+import { pageFor, REQUEST_HOLD_GAP } from '../../../core/masonGap'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import type { HTTPRequest } from '../../../core/web'
+import { waitForCss } from '../../../core/webReads'
 import {
   filmed,
   motion,
@@ -22,7 +24,11 @@ import {
   pageHolds
 } from '../../../rigs/schedule/divisionStages'
 import { behindLoaded } from '../../../rigs/schedule/runWorld'
-import { at, tapUncovered } from '../../../rigs/schedule/schedulerSteps'
+import {
+  at,
+  readerOf,
+  tapUncovered
+} from '../../../rigs/schedule/schedulerSteps'
 
 /**
  * The leagues, seasons and fields of a schedule, on the `run-leagues` world:
@@ -66,7 +72,7 @@ async function rowSays(
   league: string,
   ...words: string[]
 ): Promise<void> {
-  await s.web.page.waitForFunction(
+  await s.web.web.waitFor(
     (css: string, wanted: string[]) => {
       const row = document.querySelector(css)
       return (
@@ -113,7 +119,7 @@ async function emptyRun(s: Session, league: string): Promise<void> {
 
 /** The path and query of the page. */
 async function address(s: Session): Promise<string> {
-  return await s.web.page.evaluate(() => location.pathname + location.search)
+  return await s.web.web.evaluate(() => location.pathname + location.search)
 }
 
 async function seasonEntry(ctx: HarnessContext): Promise<void> {
@@ -132,7 +138,7 @@ async function seasonEntry(ctx: HarnessContext): Promise<void> {
   await visit(s, `/seasons/${encodeURIComponent(past)}`)
   await labelled(web, AUTO_SCHEDULER)
   await tapUncovered(web.m, labelCss(AUTO_SCHEDULER))
-  await at(web.page, /\/scheduler$/)
+  await at(readerOf(web), /\/scheduler$/)
   expect(await address(s)).equals(`${schedulerOf(west)}?seasonId=${past}`)
   const seasons = (
     await api<{ seasons: Array<{ id: string; name: string }> }>(
@@ -148,7 +154,7 @@ async function seasonEntry(ctx: HarnessContext): Promise<void> {
     readBack: async () => {
       // Its own season is fixed: the row opens nothing.
       expect(
-        await web.page.evaluate(
+        await web.web.evaluate(
           (css: string) => document.querySelector(css) === null,
           `[data-testid="run-season-${west}"] [role="button"]`
         )
@@ -208,7 +214,7 @@ async function spinnerGaveWay(
   path: string,
   says: string
 ): Promise<void> {
-  const { page } = s.web
+  const page = pageFor(s.web, REQUEST_HOLD_GAP)
   const held: HTTPRequest[] = []
   const intercept = (request: HTTPRequest): void => {
     const { pathname, searchParams } = new URL(request.url())
@@ -266,7 +272,7 @@ async function seasonless(s: Session, name: string): Promise<string> {
 async function found(
   s: Session
 ): Promise<{ names: string[]; lit: string | null }> {
-  return await s.web.page.evaluate(() => {
+  return await s.web.web.evaluate(() => {
     const cards = Array.from(
       document.querySelectorAll('[data-testid="group-search-card"]')
     ).filter(card => card.closest('[aria-hidden="true"]') === null)
@@ -298,7 +304,7 @@ async function finds(s: Session, names: string[]): Promise<void> {
 async function search(s: Session, words: string): Promise<void> {
   const css = `input[aria-label="${FIELD}"]`
   await tapUncovered(s.web.m, css)
-  await s.web.page.evaluate((selector: string) => {
+  await s.web.web.evaluate((selector: string) => {
     const field = document.querySelector(selector)
     if (field instanceof HTMLInputElement) field.select()
   }, css)
@@ -306,7 +312,7 @@ async function search(s: Session, words: string): Promise<void> {
 }
 
 const cursorInField = async (s: Session): Promise<boolean> =>
-  await s.web.page.evaluate(
+  await s.web.web.evaluate(
     (label: string) =>
       document.activeElement !== null &&
       document.activeElement.getAttribute('aria-label') === label,
@@ -350,9 +356,9 @@ async function removedWhileSaved(
   { westsideLeague: west, eastsideLeague: east }: World['ids']
 ): Promise<void> {
   const { web } = s
-  const { page } = web
+  const page = pageFor(web, REQUEST_HOLD_GAP)
   await tapUncovered(web.m, '[data-testid="search-leagues"]')
-  await at(page, /\/scheduler\/leagues$/)
+  await at(readerOf(web), /\/scheduler\/leagues$/)
   await search(s, name)
   const add = async (): Promise<void> => {
     await tapUncovered(web.m, labelCss(`Add ${name}`))
@@ -413,7 +419,7 @@ async function searchAndRemove(ctx: HarnessContext): Promise<void> {
       await visit(s, schedulerOf(west))
       await pageHolds(web, 'Only your league is in this schedule')
       await tapUncovered(web.m, '[data-testid="search-leagues"]')
-      await at(web.page, /\/scheduler\/leagues$/)
+      await at(readerOf(web), /\/scheduler\/leagues$/)
       await pageHolds(web, 'Only leagues you administer are listed.')
       expect(await cursorInField(s), 'the cursor as it opens').equals(true)
       // Every league is some "side": Southside is not the admin's.
@@ -422,8 +428,8 @@ async function searchAndRemove(ctx: HarnessContext): Promise<void> {
       await finds(s, [`Add ${east}`, cannot, `Add ${north}`])
       expect((await found(s)).lit).equals(`Add ${east}`)
       await motion(s, 'highlight moved', async () => {
-        await web.page.keyboard.press('ArrowDown')
-        await web.page.waitForFunction(
+        await web.m.pressKey({ key: 'DOWN' })
+        await web.web.waitFor(
           (label: string) => {
             const row = document.querySelector(`[aria-label="${label}"]`)
             return row !== null && row.getAttribute('aria-selected') === 'true'
@@ -435,7 +441,7 @@ async function searchAndRemove(ctx: HarnessContext): Promise<void> {
       // It passed the league that cannot be added, which a tap does not add
       // either. Past the last one it stays.
       expect(
-        await web.page.evaluate((label: string) => {
+        await web.web.evaluate((label: string) => {
           const row = document.querySelector<HTMLElement>(
             `[aria-label="${label}"]`
           )!
@@ -443,7 +449,7 @@ async function searchAndRemove(ctx: HarnessContext): Promise<void> {
           return row.getAttribute('aria-disabled')
         }, cannot)
       ).equals('true')
-      await web.page.keyboard.press('ArrowDown')
+      await web.m.pressKey({ key: 'DOWN' })
       expect((await found(s)).lit).equals(`Add ${north}`)
       // Only what a card is called changes at once: its words cross-fade. The
       // cards of the league that joined are called anew once its divisions
@@ -452,7 +458,7 @@ async function searchAndRemove(ctx: HarnessContext): Promise<void> {
         s,
         'league added',
         async () => {
-          await web.page.keyboard.press('Enter')
+          await web.m.pressKey({ key: 'ENTER' })
           await labelled(web, `Remove ${north}`)
         },
         names.northside
@@ -476,8 +482,8 @@ async function searchAndRemove(ctx: HarnessContext): Promise<void> {
         await search(s, 'zzz')
         await pageHolds(web, 'No league you administer matches.')
       })
-      await web.page.goBack()
-      await at(web.page, /\/scheduler$/)
+      await web.m.back()
+      await at(readerOf(web), /\/scheduler$/)
       await pageHolds(web, '2 leagues added')
       await rowSays(s, 'run-season', ids.eastsideLeague, '2 divisions')
       await motion(s, 'league removed', async () => {
@@ -494,7 +500,10 @@ async function searchAndRemove(ctx: HarnessContext): Promise<void> {
     if (!reduced) await removedWhileSaved(s, north, ids)
     // An added league's row opens its page.
     await tapUncovered(web.m, labelCss(`Open ${east}`))
-    await at(web.page, new RegExp(`^/groups/league/${ids.eastsideLeague}$`))
+    await at(
+      readerOf(web),
+      new RegExp(`^/groups/league/${ids.eastsideLeague}$`)
+    )
     sessions.push(s)
   }
   for (const s of sessions) motionClean(s)
@@ -537,9 +546,9 @@ async function seasonsAndFields(ctx: HarnessContext): Promise<void> {
         web.m,
         `[data-testid="run-season-${east}"] [role="button"]`
       )
-      await at(web.page, /\/scheduler\/seasons\/[^/]+$/)
-      await web.page.waitForSelector(pastRow, { timeout: 20_000 })
-      const listed = await web.page.evaluate(() =>
+      await at(readerOf(web), /\/scheduler\/seasons\/[^/]+$/)
+      await waitForCss(web, pastRow, { timeout: 20_000 })
+      const listed = await web.web.evaluate(() =>
         Array.from(document.querySelectorAll('[role="radio"]')).map(row => [
           String(row.getAttribute('aria-label')).split(', ')[0],
           row.getAttribute('aria-checked')
@@ -555,7 +564,7 @@ async function seasonsAndFields(ctx: HarnessContext): Promise<void> {
       )
       const choose = async (): Promise<void> => {
         await tapUncovered(web.m, pastRow)
-        await at(web.page, /\/scheduler$/)
+        await at(readerOf(web), /\/scheduler$/)
         await rowSays(s, 'run-season', east, past.name, '2 divisions')
       }
       // The marks alone: the pages change with the navigator's own move. With
@@ -564,7 +573,7 @@ async function seasonsAndFields(ctx: HarnessContext): Promise<void> {
       else await motion(s, 'season chosen', choose, [/^(?!season-mark)/])
       await rowSays(s, 'run-fields', east, '2 fields')
       await tapUncovered(web.m, fieldsRowCss(east))
-      await at(web.page, /\/scheduler\/fields$/)
+      await at(readerOf(web), /\/scheduler\/fields$/)
       expect(await address(s)).equals(
         `${schedulerOf(west)}/fields?seasonId=${ids.westsideCurrentSeason}&fieldsLeagueId=${east}`
       )
@@ -588,7 +597,7 @@ async function seasonsAndFields(ctx: HarnessContext): Promise<void> {
         },
         ['Clear Search venues', 'close']
       )
-      const order = await web.page.evaluate(() =>
+      const order = await web.web.evaluate(() =>
         Array.from(
           document.querySelectorAll(
             '[data-scene-role="top"] [aria-label^="Open "]'
@@ -599,14 +608,14 @@ async function seasonsAndFields(ctx: HarnessContext): Promise<void> {
       expect(parks[0]).equals(`Open ${park}`)
       expect(parks).length(4)
       await motion(s, 'other venues gone', async () => {
-        await web.page.evaluate((css: string) => {
+        await web.web.evaluate((css: string) => {
           const input = document.querySelector(css)
           if (input instanceof HTMLInputElement) {
             input.focus()
             input.select()
           }
         }, field)
-        await web.page.keyboard.press('Backspace')
+        await web.m.pressKey({ key: 'BACKSPACE' })
         await labelled(web, `Open Westside Park ${nonce}`, false)
       })
       await labelled(web, `Open ${park}`)
@@ -616,13 +625,13 @@ async function seasonsAndFields(ctx: HarnessContext): Promise<void> {
     sessions.push(s)
 
     // Reloaded, Eastside's Field Manager is still Westside's run's.
-    await web.page.reload({ waitUntil: 'domcontentloaded' })
+    await web.web.reload()
     await labelled(web, `Open ${park}`)
     await tapUncovered(web.m, labelCss('Back'))
-    await at(web.page, /\/scheduler$/)
+    await at(readerOf(web), /\/scheduler$/)
     expect(await address(s)).equals(at0)
     await rowSays(s, 'run-season', east, past.name)
-    await web.page.reload({ waitUntil: 'domcontentloaded' })
+    await web.web.reload()
     await rowSays(s, 'run-season', east, past.name, '2 divisions')
     await ctx.checkpoint(reduced ? 'run-kept-reduced' : 'run-kept', {
       readBack: async () => {

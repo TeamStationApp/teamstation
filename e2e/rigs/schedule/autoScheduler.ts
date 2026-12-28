@@ -3,7 +3,7 @@ import { expect } from 'chai'
 import { FULL_LOG, FULL_LOG_BREAK } from '../../../src/app/scheduling/buildLog'
 import { eventually } from '../../core/readback'
 import type { E2eContext, WebSession } from '../../core/spec'
-import { encode, type PaintedFrame } from '../../core/video'
+import { polled } from './schedulerSteps'
 
 /**
  * The Auto-Scheduler's packed league on the web, for the specs that build
@@ -153,7 +153,7 @@ export async function apiGet(
   web: WebSession,
   path: string
 ): Promise<{ status: number; body: unknown }> {
-  return await web.page.evaluate(async (route: string) => {
+  return await web.web.evaluate(async (route: string) => {
     const response = await fetch(`/api/v1${route}`, { credentials: 'include' })
     const text = await response.text()
     return {
@@ -168,7 +168,7 @@ export async function requested(
   web: WebSession,
   pattern: RegExp
 ): Promise<string[]> {
-  const names = await web.page.evaluate(() =>
+  const names = await web.web.evaluate(() =>
     performance.getEntriesByType('resource').map(entry => entry.name)
   )
   return names.filter(name => pattern.test(new URL(name).pathname))
@@ -189,16 +189,20 @@ export async function previewRequested(
 ): Promise<string> {
   const until = Date.now() + timeoutMs
   for (;;) {
-    const [sent] = await requested(web, pattern)
+    const { value, failed } = await polled(
+      async () => await requested(web, pattern)
+    )
+    const sent = value?.[0]
     const id = sent == null ? null : pattern.exec(new URL(sent).pathname)?.[1]
     if (id != null) return decodeURIComponent(id)
-    if (Date.now() > until) throw new Error(`No request matched ${pattern}`)
+    if (Date.now() > until)
+      throw new Error(`No request matched ${pattern}${failed}`)
     await new Promise(resolve => setTimeout(resolve, 1000))
   }
 }
 
 export async function warnings(web: WebSession): Promise<string[]> {
-  return await web.page.evaluate(
+  return await web.web.evaluate(
     () => (window as unknown as { __warnings: string[] }).__warnings
   )
 }
@@ -208,7 +212,7 @@ export async function warnings(web: WebSession): Promise<string[]> {
  * step's start and end among them.
  */
 export async function buildLog(web: WebSession): Promise<string[]> {
-  return await web.page.evaluate(() =>
+  return await web.web.evaluate(() =>
     (window as unknown as { __buildLog: () => string[] }).__buildLog()
   )
 }
@@ -228,7 +232,7 @@ export async function logBox(web: WebSession): Promise<{
 } | null> {
   // Runs in the page from its source text, so no `?.` or `??`: the test
   // transform turns them into helpers the page doesn't have.
-  return await web.page.evaluate(() => {
+  return await web.web.evaluate(() => {
     const box = document.querySelector<HTMLElement>(
       '[data-testid="schedule-build-log"]'
     )
@@ -255,42 +259,6 @@ export async function logBox(web: WebSession): Promise<{
 }
 
 /**
- * Records the page's screen into an MP4 at `path` through Chrome's
- * screencast (any Chromium has it): each frame as Chrome paints it, shown
- * until the next, put together at `stop` by the video layer, whose scratch
- * is under `scratch` (the run's directory).
- */
-export async function recordPage(
-  web: WebSession,
-  path: string,
-  scratch: string,
-  encodeFrames: typeof encode = encode
-): Promise<{ stop: () => Promise<void> }> {
-  const painted: PaintedFrame[] = []
-  let stopped = false
-  const cdp = await web.page.createCDPSession()
-  cdp.on('Page.screencastFrame', frame => {
-    if (stopped) return
-    painted.push({
-      image: Buffer.from(frame.data, 'base64'),
-      at: frame.metadata.timestamp ?? Date.now() / 1000
-    })
-    cdp
-      .send('Page.screencastFrameAck', { sessionId: frame.sessionId })
-      .catch(() => undefined)
-  })
-  await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 80 })
-  return {
-    stop: async () => {
-      stopped = true
-      await cdp.send('Page.stopScreencast').catch(() => undefined)
-      await cdp.detach().catch(() => undefined)
-      encodeFrames(painted, path, scratch)
-    }
-  }
-}
-
-/**
  * A running step's line in the box: `0:04  Finding a schedule…`. A step the
  * build stopped before its end says so instead, never in its running
  * wording: STOPPED_LINE.
@@ -305,7 +273,7 @@ export const STOPPED_LINE =
   /^(\d+:\d\d) {2}(.+) — stopped \((\d+(?:\.\d+)?) s\)$/
 
 export async function bodyText(web: WebSession): Promise<string> {
-  return await web.page.evaluate(() => document.body.innerText)
+  return await web.web.evaluate(() => document.body.innerText)
 }
 
 /**
@@ -320,11 +288,13 @@ export async function firstShown(
   const until = Date.now() + timeoutMs
   for (;;) {
     // A heading's text-transform reaches innerText, so case is ignored.
-    const text = (await bodyText(web)).toLowerCase()
+    const { value: text = '', failed } = await polled(async () =>
+      (await bodyText(web)).toLowerCase()
+    )
     const found = texts.find(wanted => text.includes(wanted.toLowerCase()))
     if (found != null) return found
     if (Date.now() > until)
-      throw new Error(`None of ${JSON.stringify(texts)} showed`)
+      throw new Error(`None of ${JSON.stringify(texts)} showed${failed}`)
     await new Promise(resolve => setTimeout(resolve, 250))
   }
 }
@@ -345,11 +315,11 @@ export async function countsShown(
     await web.m.tapOn({ text: name })
     await eventually(async () => {
       // A team's row is labelled "S4 Team 1: 14 games · Sat 4, …".
-      const labels = (await web.page.evaluate(
-        `[...document.querySelectorAll('[aria-label]')]
+      const labels = await web.web.evaluate(() =>
+        [...document.querySelectorAll('[aria-label]')]
           .filter(node => node.closest('[aria-hidden="true"]') === null)
-          .map(node => node.getAttribute('aria-label'))`
-      )) as string[]
+          .map(node => String(node.getAttribute('aria-label')))
+      )
       const rows = labels.flatMap(label => {
         const row = /^(.+): (\d+) games? · /.exec(label)
         return row == null ? [] : [{ team: row[1], games: Number(row[2]) }]

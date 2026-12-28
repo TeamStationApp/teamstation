@@ -19,13 +19,14 @@ import {
   type WebSession
 } from '../../../core/spec'
 import { readTextField } from '../../../core/typeInto'
+import { waitForCss } from '../../../core/webReads'
 import { typeKeys } from '../../../rigs/app/keyboardDock'
 import { pressActionKey } from '../../../rigs/app/pageKeyboard'
 import {
   filmed,
   motion,
   motionClean,
-  type Session
+  sessionOf
 } from '../../../rigs/motionSession'
 import {
   api,
@@ -59,6 +60,7 @@ import {
   disabled,
   FIELD_ONE_HOURS,
   leaveWeek,
+  readerOf,
   scrollTo,
   tapUncovered,
   typeTime,
@@ -150,8 +152,8 @@ async function seedWeeks(web: WebSession, ids: StageIds): Promise<void> {
 
 /** The box of the first element `css` finds outside a hidden scene. */
 async function boxOf(web: WebSession, css: string): Promise<Box> {
-  await web.page.waitForSelector(css, { timeout: 15000 })
-  return await web.page.evaluate((selector: string) => {
+  await waitForCss(web, css, { timeout: 15000 })
+  return await web.web.evaluate((selector: string) => {
     const node = [...document.querySelectorAll(selector)].find(
       item => item.closest('[aria-hidden="true"]') === null
     )
@@ -183,7 +185,7 @@ async function fieldsRead(
   end: string,
   scope = ''
 ): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (from: string, to: string, first: string, last: string) => {
       const read = (css: string): string | null => {
         const node = document.querySelector<HTMLInputElement>(css)
@@ -201,7 +203,7 @@ async function fieldsRead(
 
 /** The test id of the element with the focus, or ''. */
 async function focusedId(web: WebSession): Promise<string> {
-  return await web.page.evaluate(() => {
+  return await web.web.evaluate(() => {
     const node = document.activeElement
     if (node === null) return ''
     const id = node.getAttribute('data-testid')
@@ -217,7 +219,7 @@ async function keyTo(
   testId: string
 ): Promise<void> {
   await web.m.pressKey({ key })
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (wanted: string) =>
       document.activeElement !== null &&
       document.activeElement.getAttribute('data-testid') === wanted,
@@ -242,7 +244,7 @@ async function keyUntil(
 
 /** Whether a day's button reads on. */
 async function dayOn(web: WebSession, day: string): Promise<boolean> {
-  return await web.page.evaluate(
+  return await web.web.evaluate(
     (css: string) => {
       const node = document.querySelector(css)
       return node !== null && node.getAttribute('aria-checked') === 'true'
@@ -257,7 +259,8 @@ async function dayTurns(
   day: string,
   on: boolean
 ): Promise<void> {
-  await web.page.waitForSelector(
+  await waitForCss(
+    web,
     shown(`[data-testid="week-day-${day}"][aria-checked="${String(on)}"]`),
     { timeout: 15000 }
   )
@@ -265,7 +268,7 @@ async function dayTurns(
 
 /** The opacity a day's block is drawn at, its ancestors' included. */
 async function blockOpacity(web: WebSession, day: string): Promise<number> {
-  return await web.page.evaluate(
+  return await web.web.evaluate(
     (css: string) => {
       let node: Element | null = document.querySelector(css)
       let opacity = 1
@@ -285,8 +288,8 @@ async function blockOpacity(web: WebSession, day: string): Promise<number> {
  */
 async function scrolled(
   web: WebSession
-): Promise<{ page: number; week: number }> {
-  return await web.page.evaluate(
+): Promise<{ screen: number; week: number }> {
+  return await web.web.evaluate(
     ({ root, monday }: { root: string; monday: string }) => {
       const scroller = (from: Element | null, axis: 'x' | 'y'): Element => {
         let node = from
@@ -307,7 +310,7 @@ async function scrolled(
       }
       const week = document.querySelector(root)
       return {
-        page: scroller(week, 'y').scrollTop,
+        screen: scroller(week, 'y').scrollTop,
         week: scroller(document.querySelector(monday), 'x').scrollLeft
       }
     },
@@ -322,7 +325,7 @@ async function scrolled(
 async function columnsInView(
   web: WebSession
 ): Promise<{ days: string[]; axis: number }> {
-  return await web.page.evaluate(
+  return await web.web.evaluate(
     (css: { monday: string; days: string; axis: string }) => {
       const monday = document.querySelector(css.monday)
       let node = monday === null ? null : monday.parentElement
@@ -448,6 +451,7 @@ async function typeAndCorrect(ctx: HarnessContext): Promise<void> {
   const { web, ids, visit } = await openStageWeb(ctx, 'setup', {
     size: DESKTOP
   })
+  const page = readerOf(web)
   const paths = stagePaths(ids)
   const venuePath = `/venues/${must(ids.venue, 'venue')}`
   const fieldId = must(ids.field, 'Field 1')
@@ -495,10 +499,10 @@ async function typeAndCorrect(ctx: HarnessContext): Promise<void> {
   await web.m.takeScreenshot(ctx.artifact('field-hours-after.png'))
 
   // Typed times autocorrect.
-  await typeTime(web.m, web.page, `${FIELD_WEEK}: Monday starts`, '4')
-  await typeTime(web.m, web.page, `${FIELD_WEEK}: Monday ends`, '1630', 'tab')
-  await typeTime(web.m, web.page, `${FIELD_WEEK}: Tuesday ends`, '9pm')
-  await typeTime(web.m, web.page, `${FIELD_WEEK}: Wednesday starts`, '4:30p')
+  await typeTime(web.m, page, `${FIELD_WEEK}: Monday starts`, '4')
+  await typeTime(web.m, page, `${FIELD_WEEK}: Monday ends`, '1630', 'tab')
+  await typeTime(web.m, page, `${FIELD_WEEK}: Tuesday ends`, '9pm')
+  await typeTime(web.m, page, `${FIELD_WEEK}: Wednesday starts`, '4:30p')
   await leaveWeek(web.m)
   const typed = async (): Promise<void> => {
     await fieldsRead(web, 'mon', '4:00 AM', '4:30 PM')
@@ -528,7 +532,7 @@ async function typeAndCorrect(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint('typed-times', { readBack: typed })
   await frameWeek()
   await web.m.takeScreenshot(ctx.artifact('typed-times.png'))
-  await weekSaved(web.page)
+  await weekSaved(page)
   await visit(paths.field)
   await labelled(web, `${FIELD_WEEK}: Monday, 4:00 AM to 4:30 PM`)
   await ctx.checkpoint('typed-times-saved', {
@@ -544,11 +548,11 @@ async function typeAndCorrect(ctx: HarnessContext): Promise<void> {
   })
 
   // What is not a time is refused, and Escape puts the last time back.
-  await typeTime(web.m, web.page, `${FIELD_WEEK}: Thursday starts`, '25')
+  await typeTime(web.m, page, `${FIELD_WEEK}: Thursday starts`, '25')
   await web.m.pressKey({ key: 'Tab' })
   await ctx.checkpoint('refused-time', {
     readBack: async () => {
-      await web.page.waitForFunction(
+      await web.web.waitFor(
         (css: string) => {
           const error = document.querySelector(css)
           return (
@@ -573,7 +577,7 @@ async function typeAndCorrect(ctx: HarnessContext): Promise<void> {
   // A field on the venue's hours shows them read-only.
   await tapText(web, 'Venue hours')
   await pageHolds(web, 'This field now uses the venue’s hours.')
-  await weekSaved(web.page)
+  await weekSaved(page)
   await ctx.checkpoint('field-venue-hours', {
     readBack: async () => {
       for (const name of DAY_NAMES.slice(0, 5))
@@ -581,7 +585,7 @@ async function typeAndCorrect(ctx: HarnessContext): Promise<void> {
       await labelled(web, `${FIELD_WEEK}: Saturday, 8:00 AM to 6:00 PM`)
       expect(await dayOn(web, 'sun'), 'Sunday off').equals(false)
       expect(await blockOpacity(web, 'sun'), 'Sunday greyed').lessThan(1)
-      const look = await web.page.evaluate(
+      const look = await web.web.evaluate(
         (css: string) =>
           [...document.querySelectorAll(css)]
             .filter(node =>
@@ -606,9 +610,9 @@ async function typeAndCorrect(ctx: HarnessContext): Promise<void> {
           expect(part.readOnly, `${part.id} not editable`).equals(true)
           expect(part.border, `${part.id} dashed`).equals('dashed')
         }
-      expect(await disabled(web.page, 'Add date window')).equals(true)
+      expect(await disabled(page, 'Add date window')).equals(true)
       expect(
-        await web.page.evaluate(
+        await web.web.evaluate(
           (css: string) => {
             const remove = document.querySelector(css)
             return remove === null ? null : remove.getAttribute('aria-disabled')
@@ -629,7 +633,7 @@ async function typeAndCorrect(ctx: HarnessContext): Promise<void> {
   await tapUncovered(web.m, '[data-testid="week-day-sun"]')
   await labelled(web, `${VENUE_WEEK}: Sunday, 12:00 AM to 12:00 AM`)
   await fieldsRead(web, 'sun', '12:00 AM', '12:00 AM')
-  await weekSaved(web.page)
+  await weekSaved(page)
   await pageHolds(web, 'Hours saved.')
   await ctx.checkpoint('venue-day-on', {
     readBack: async () => {
@@ -644,12 +648,10 @@ async function typeAndCorrect(ctx: HarnessContext): Promise<void> {
   await frameWeek()
   await web.m.takeScreenshot(ctx.artifact('venue-hours-after.png'))
   await visit(paths.division(ids.division))
-  await web.page.waitForSelector('[data-testid="week-day-sun"]', {
-    timeout: 15000
-  })
+  await waitForCss(web, '[data-testid="week-day-sun"]', { timeout: 15000 })
   await tapUncovered(web.m, '[data-testid="week-day-sun"]')
   await fieldsRead(web, 'sun', '12:00 AM', '12:00 AM')
-  await weekSaved(web.page)
+  await weekSaved(page)
   await pageHolds(web, 'Time windows saved.')
   await ctx.checkpoint('division-day-on', {
     readBack: async () => {
@@ -707,7 +709,7 @@ async function dragAndTab(ctx: HarnessContext): Promise<void> {
   await flick(web.m, await grip(web, 'mon', 'middle'), { x: 0, y: -200 })
   await ctx.checkpoint('flick-on-block-scrolls', {
     readBack: async () => {
-      expect((await scrolled(web)).page).greaterThan(before.page)
+      expect((await scrolled(web)).screen).greaterThan(before.screen)
       await fieldsRead(web, 'mon', '12a', '12a')
     }
   })
@@ -719,7 +721,7 @@ async function dragAndTab(ctx: HarnessContext): Promise<void> {
   await flick(web.m, above, { x: 0, y: -Math.min(200, above.y - 8) })
   await ctx.checkpoint('flick-above-days-scrolls', {
     readBack: async () => {
-      expect((await scrolled(web)).page).greaterThan(before.page)
+      expect((await scrolled(web)).screen).greaterThan(before.screen)
       await fieldsRead(web, 'mon', '12a', '12a')
     }
   })
@@ -786,7 +788,7 @@ async function dragAndTab(ctx: HarnessContext): Promise<void> {
     }
   })
   await web.m.takeScreenshot(ctx.artifact('field-hours-phone.png'))
-  await weekSaved(web.page)
+  await weekSaved(readerOf(web))
 
   // A mouse and the keyboard, in a second browser with touch off.
   const second = await ctx.browser(DESKTOP)
@@ -803,7 +805,7 @@ async function dragAndTab(ctx: HarnessContext): Promise<void> {
     { touch: false }
   )
   await fieldsRead(second, 'tue', '12:00 AM', '5:00 PM')
-  await weekSaved(second.page)
+  await weekSaved(readerOf(second))
   await second.m.openLink({ link: ctx.stack.origin + paths.field })
   await ctx.checkpoint(
     'mouse-drag-saved',
@@ -873,7 +875,7 @@ async function dragAndTab(ctx: HarnessContext): Promise<void> {
   // Off again and saved, it shows all day greyed once the screen is left.
   await second.m.pressKey({ key: 'Space' })
   await dayTurns(second, 'tue', false)
-  await weekSaved(second.page)
+  await weekSaved(readerOf(second))
   await second.m.openLink({ link: ctx.stack.origin + paths.venue })
   await labelled(second, `${VENUE_WEEK}: Monday`)
   await second.m.openLink({ link: ctx.stack.origin + paths.field })
@@ -902,8 +904,8 @@ async function dayPills(
   settings: PracticeSettings
 ): Promise<void> {
   const pill = '[data-testid="practice-block-1"] [data-testid="week-pill-tue"]'
-  const opacity = async (page: WebSession['page']): Promise<number> =>
-    await page.evaluate(
+  const opacity = async (at: WebSession): Promise<number> =>
+    await at.web.evaluate(
       (css: string) =>
         Number(getComputedStyle(document.querySelector(css)!).opacity),
       pill
@@ -924,11 +926,11 @@ async function dayPills(
       })
       await world.visit(`${stagePaths(world.ids).division(division)}/practices`)
     }
-    const s: Session = { ctx, web: other, reduced, reports: [] }
-    await other.page.waitForSelector(pill, { timeout: 15000 })
+    const s = sessionOf(ctx, other, reduced)
+    await waitForCss(other, pill, { timeout: 15000 })
     await scrollTo(other.m, { css: pill })
     const changes = async (): Promise<void> => {
-      expect(await opacity(other.page)).equals(0.5)
+      expect(await opacity(other)).equals(0.5)
       for (const [to, drawn] of [
         ['on', 1],
         ['off', 0.5]
@@ -939,9 +941,9 @@ async function dayPills(
             pill.replace('week-pill-tue', 'week-day-tue')
           )
         })
-        expect(await opacity(other.page)).equals(drawn)
+        expect(await opacity(other)).equals(drawn)
       }
-      await weekSaved(other.page)
+      await weekSaved(readerOf(other))
     }
     if (!reduced) await filmed(s, 'day-pills.mp4', changes)
     await changes()
@@ -955,6 +957,7 @@ async function practiceHours(ctx: HarnessContext): Promise<void> {
     throw new BlockedError(`runs on web-chromium, not ${ctx.surface}`)
   const world = await openPracticeWorld(ctx)
   const { web, ids, manifest, visit, on } = world
+  const page = readerOf(web)
   const division = ids.playoffs
   await selectDivisions(world, [division])
   const path = `/divisions/${division}/practice-settings`
@@ -978,14 +981,14 @@ async function practiceHours(ctx: HarnessContext): Promise<void> {
   await openPractices(web)
   const block = '[data-testid="practice-block-1"]'
   const button = shown(`${block} [data-testid="week-day-mon"]`)
-  await web.page.waitForSelector(button, { timeout: 15000 })
-  const monday = await web.page.evaluate(
+  await waitForCss(web, button, { timeout: 15000 })
+  const monday = await web.web.evaluate(
     (css: string) =>
       String(document.querySelector(css)!.getAttribute('aria-label')),
     button
   )
-  await typeTime(web.m, web.page, `${monday} starts`, '4pm', 'tap', block)
-  await typeTime(web.m, web.page, `${monday} ends`, '6:20 pm', 'tab', block)
+  await typeTime(web.m, page, `${monday} starts`, '4pm', 'tap', block)
+  await typeTime(web.m, page, `${monday} ends`, '6:20 pm', 'tab', block)
   await leaveWeek(web.m)
   await fieldsRead(web, 'mon', '4:00 PM', '6:30 PM', block)
   // A mouse drags at once; dragged times snap to the half hour.
@@ -998,7 +1001,7 @@ async function practiceHours(ctx: HarnessContext): Promise<void> {
     { touch: false }
   )
   await fieldsRead(web, 'mon', '4:00 PM', '7:30 PM', block)
-  await weekSaved(web.page)
+  await weekSaved(page)
   await ctx.checkpoint('practice-hours', {
     readBack: async () => {
       const saved = await api<PracticeSettings>(web, 'GET', path)

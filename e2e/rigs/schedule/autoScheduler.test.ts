@@ -1,16 +1,25 @@
-import { runInNewContext } from 'node:vm'
-
 import { expect } from 'chai'
 import { JSDOM } from 'jsdom'
 import { describe, it } from 'mocha'
 
 import * as modalLog from '../../../src/app/scheduling/buildLog'
-import type { WebSession } from '../../core/spec'
+import type { E2eContext } from '../../core/spec'
 import {
+  fakeWeb,
+  here,
+  type MeshSession,
+  meshSession
+} from '../umpires/web.test'
+import {
+  apiGet,
+  bodyText,
+  buildLog,
   COUNTS,
   countsShown,
   DAY_HEADER,
+  DISCARD,
   editDistance,
+  firstShown,
   FULL_LOG,
   FULL_LOG_BREAK,
   fullLogLines,
@@ -18,124 +27,211 @@ import {
   hierarchyTexts,
   LOG_LINE,
   logBox,
+  openScheduler,
   phaseTimingsText,
+  previewRequested,
   recordedPhaseLines,
-  recordPage,
+  requested,
   RUNNING_LINE,
   stepTimings,
   STOPPED_LINE,
-  WATCH_PAGE
+  warnings,
+  WATCH_PAGE,
+  WORKER
 } from './autoScheduler'
 
-/**
- * A page whose screencast paints `frames` (not real JPEGs) when it starts,
- * and one more after it stops.
- */
-function screencastPage(frames: number): {
-  web: WebSession
-  late: () => void
-} {
-  let paint: ((frame: unknown) => void) | undefined
-  const cdp = {
-    on: (_event: string, listener: (frame: unknown) => void) => {
-      paint = listener
-    },
-    send: async (method: string) => {
-      if (method === 'Page.startScreencast')
-        for (let i = 0; i < frames; i++)
-          paint?.({
-            data: Buffer.from(`frame ${i}`).toString('base64'),
-            metadata: { timestamp: i / 10 },
-            sessionId: i
-          })
-    },
-    detach: async () => undefined
-  }
-  return {
-    web: {
-      page: { createCDPSession: async () => cdp }
-    } as unknown as WebSession,
-    late: () =>
-      paint?.({
-        data: Buffer.from('late').toString('base64'),
-        metadata: {},
-        sessionId: 99
-      })
-  }
+/** A mesh browser's session on a page made of `html`: it has no puppeteer page. */
+function webOn(html: string, url?: string): MeshSession {
+  return meshSession(fakeWeb(html, url), 'schedule/fake/spec')
 }
 
 describe('the Auto-Scheduler rig', function () {
-  for (const frames of [0, 2])
-    it(`hands the video layer every frame painted before the stop, and its failure (${frames} frames)`, async function () {
-      const { web, late } = screencastPage(frames)
-      const encoded: Array<{ count: number; out: string; scratch: string }> = []
-      const recording = await recordPage(
-        web,
-        '/run/web-build.mp4',
-        '/run/scratch',
-        (painted, out, scratch) => {
-          encoded.push({ count: painted.length, out, scratch })
-          if (painted.length === 0) throw new Error('No frames were painted')
-        }
-      )
-      let failed: unknown
-      await recording.stop().catch((error: unknown) => {
-        failed = error
+  it('opens the scheduler signed in, with the page watched from its first script', async function () {
+    const web = webOn('')
+    Object.assign(web.dom.window, {
+      fetch: async () => ({
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            divisionIds: Object.keys(COUNTS),
+            fieldIds: ['1', '2', '3', '4', '5']
+          })
       })
-      // A frame painted after the stop is not kept.
-      late()
-      expect(encoded).deep.equals([
-        { count: frames, out: '/run/web-build.mp4', scratch: '/run/scratch' }
-      ])
-      expect(failed === undefined).equals(frames > 0)
     })
+    const asked: unknown[] = []
+    const ctx = {
+      stack: { origin: 'https://stack.example.test' },
+      fixture: async (world: string) => {
+        asked.push(world)
+        return { nonce: 'n1', ids: { league: 'lea 1' } }
+      },
+      browser: async (size: unknown, emulation: unknown) => {
+        asked.push([size, emulation])
+        return web
+      },
+      signIn: async (role: string) => {
+        asked.push(role)
+      },
+      checkpoint: async (
+        name: string,
+        { readBack }: { readBack: () => Promise<void> }
+      ) => {
+        asked.push(name)
+        await readBack()
+      }
+    } as unknown as E2eContext
+    const opened = await openScheduler(ctx, { beforeLoad: 'window.mine = 1' })
+    expect(opened.web).equals(web)
+    expect(opened.leagueName).equals('Packed League n1')
+    expect(asked).deep.equals([
+      'packed-league',
+      [
+        { width: 390, height: 844 },
+        { beforeLoad: `${WATCH_PAGE}window.mine = 1` }
+      ],
+      'admin',
+      'divisions-chosen'
+    ])
+    expect(web.calls.filter(([name]) => name === 'openLink')).deep.equals([
+      ['openLink', { link: 'https://stack.example.test' }],
+      [
+        'openLink',
+        {
+          link: 'https://stack.example.test/groups/league/lea%201/scheduler'
+        }
+      ]
+    ])
+  })
+
+  it('reads the page’s text, requests, warnings, build log and API', async function () {
+    const web = webOn(
+      `<p>Build schedule</p><div data-testid="schedule-build-log-full">${FULL_LOG}</div>`
+    )
+    const { window } = web.dom
+    window.eval(WATCH_PAGE)
+    window.eval("console.warn('slow', 'frame')")
+    const full = window.document.querySelector(
+      '[data-testid="schedule-build-log-full"]'
+    )!
+    full.textContent = [FULL_LOG, '0:00  Preparing…'].join('\n')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    Object.defineProperty(window, 'performance', {
+      value: {
+        getEntriesByType: (type: string) =>
+          type === 'resource'
+            ? [
+                { name: 'https://stack.example.test/scheduler-worker-A1.js' },
+                { name: 'https://stack.example.test/app.js' }
+              ]
+            : []
+      }
+    })
+    const fetched: unknown[] = []
+    Object.assign(window, {
+      fetch: async (url: string, init: { credentials: string }) => {
+        fetched.push([url, init.credentials])
+        return {
+          status: url.endsWith('/none') ? 204 : 200,
+          text: async () => (url.endsWith('/none') ? '' : '{"ok":true}')
+        }
+      }
+    })
+    expect(await bodyText(web)).contains('Build schedule')
+    expect(await requested(web, WORKER)).deep.equals([
+      'https://stack.example.test/scheduler-worker-A1.js'
+    ])
+    expect(await warnings(web)).deep.equals(['slow frame'])
+    expect(await buildLog(web)).deep.equals(['0:00  Preparing…'])
+    expect(await apiGet(web, '/leagues')).deep.equals({
+      status: 200,
+      body: { ok: true }
+    })
+    expect(await apiGet(web, '/none')).deep.equals({ status: 204, body: null })
+    expect(fetched).deep.equals([
+      ['/api/v1/leagues', 'include'],
+      ['/api/v1/none', 'include']
+    ])
+  })
+
+  it('waits for the first text shown, a failed read being not yet', async function () {
+    let failures = 1
+    const web = {
+      web: {
+        evaluate: async () => {
+          if (failures-- > 0) throw new Error('the document went')
+          return 'BUILDING SCHEDULE'
+        }
+      }
+    } as unknown as MeshSession
+    expect(await firstShown(web, ['No', 'Building schedule'], 5000)).equals(
+      'Building schedule'
+    )
+    failures = Infinity
+    let message = ''
+    await firstShown(web, ['No'], 0).catch((error: unknown) => {
+      message = (error as Error).message
+    })
+    expect(message).equals(
+      'None of ["No"] showed; the last read failed: Error: the document went'
+    )
+  })
+
+  it('waits for a preview’s request, a failed read being not yet', async function () {
+    const sent = 'https://app.test/api/v1/schedule-previews/p%201/preparation'
+    let failures = 1
+    const web = {
+      web: {
+        evaluate: async () => {
+          if (failures-- > 0) throw new Error('the document went')
+          return [sent]
+        }
+      }
+    } as unknown as MeshSession
+    expect(await previewRequested(web, DISCARD, 5000)).equals('p 1')
+    failures = Infinity
+    let message = ''
+    await previewRequested(web, DISCARD, -1).catch((error: unknown) => {
+      message = (error as Error).message
+    })
+    expect(message).equals(
+      `No request matched ${DISCARD}; the last read failed: Error: the document went`
+    )
+  })
 
   it('reads the log box in the page from its source alone, with no helper of the test transform', async function () {
-    const rect = (top: number): { top: number } => ({ top })
-    const row = {
-      innerText: '0:02  Finding a schedule…',
-      closest: () => null,
-      getBoundingClientRect: () => rect(90)
-    }
-    // The words it had, fading out over it.
-    const leaving = {
-      ...row,
-      innerText: '0:02  Model (1.0 s)',
-      closest: (selector: string) =>
-        selector === '[aria-hidden="true"]' ? {} : null
-    }
-    const box = {
+    // The page has only its document: a function the transform gave a helper
+    // fails here as it does in the browser.
+    const plain = fakeWeb(`
+      <div data-testid="schedule-build-modal">
+        <h2 role="heading">Building schedule</h2>
+        <div data-testid="schedule-build-log"><div dir="auto">0:02  Finding a schedule…</div><div aria-hidden="true"><div dir="auto">0:02  Model (1.0 s)</div></div></div>
+      </div>`)
+    const web = meshSession(plain)
+    // The hidden words are those the row had, fading out over it.
+    const { document } = web.dom.window
+    const box = document.querySelector('[data-testid="schedule-build-log"]')!
+    for (const [name, value] of Object.entries({
       clientHeight: 80,
       scrollHeight: 160,
       scrollTop: 80,
-      querySelectorAll: () => [row, leaving],
-      getBoundingClientRect: () => rect(20)
-    }
-    // The page has only its document: a function the transform gave a helper
-    // fails here as it does in the browser.
-    const page = (
-      heading: unknown
-    ): { evaluate: (fn: () => unknown) => Promise<unknown> } => ({
-      evaluate: async (fn: () => unknown) =>
-        runInNewContext(`(${fn.toString()})()`, {
-          document: {
-            querySelector: (selector: string) =>
-              selector.includes('heading') ? heading : box
-          }
-        })
+      getBoundingClientRect: () => ({ top: 20 })
+    }))
+      Object.defineProperty(box, name, { value })
+    Object.defineProperty(box.firstElementChild, 'getBoundingClientRect', {
+      value: () => ({ top: 90 })
     })
-    const read = async (
-      heading: unknown
-    ): Promise<Awaited<ReturnType<typeof logBox>>> =>
-      await logBox({ page: page(heading) } as unknown as WebSession)
-    expect(await read({ innerText: 'Building schedule' })).deep.equals({
-      heading: 'Building schedule',
-      lines: ['0:02  Finding a schedule…'],
-      height: 80,
-      fromFoot: 0,
-      firstLineTop: 70
-    })
-    expect((await read(null))?.heading).equals(null)
+    for (const read of [web, meshSession(here(plain))])
+      expect(await logBox(read)).deep.equals({
+        heading: 'Building schedule',
+        lines: ['0:02  Finding a schedule…'],
+        height: 80,
+        fromFoot: 0,
+        firstLineTop: 70
+      })
+    document.querySelector('h2')!.remove()
+    expect((await logBox(web))?.heading).equals(null)
+    box.remove()
+    expect(await logBox(web)).equals(null)
   })
 
   it('knows the packed league’s exact counts', function () {
@@ -296,9 +392,9 @@ describe('the Auto-Scheduler rig', function () {
           if (text !== 'Fairness') tapped = text
         }
       },
-      page: {
-        evaluate: async (script: string) => {
-          const read = dom.window.eval(script)
+      web: {
+        evaluate: async (script: () => string[]) => {
+          const read = dom.window.eval(`(${script.toString()})()`)
           // The tapped division is drawn after this read, over the one before.
           if (tapped !== drawn && slow)
             document.body.innerHTML = `${list(tapped)}<div aria-hidden="true">${drawn === '' ? '' : list(drawn)}</div>`
@@ -306,12 +402,20 @@ describe('the Auto-Scheduler rig', function () {
           return read
         }
       }
-    } as unknown as WebSession
+    } as unknown as MeshSession
     expect(await countsShown(web)).deep.equals(
       Object.fromEntries(
         Object.entries(COUNTS).map(([name, games]) => [name, [games]])
       )
     )
+    // A read called in Node, on the same page.
+    const teams = fakeWeb('<b></b>')
+    teams.m.tapOn = async ({ text }: { text: string }) => {
+      if (text !== 'Fairness')
+        teams.dom.window.document.body.innerHTML = list(text)
+    }
+    const counts = await countsShown(meshSession(here(teams)))
+    expect(counts.S6).deep.equals([COUNTS.S6])
     // A list that never comes is an error, never the one before it.
     slow = false
     let message = ''

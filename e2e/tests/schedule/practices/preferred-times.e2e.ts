@@ -11,11 +11,13 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { waitForCss } from '../../../core/webReads'
 import {
   filmed,
   motion,
   motionClean,
-  type Session
+  type Session,
+  sessionOf
 } from '../../../rigs/motionSession'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import {
@@ -98,7 +100,7 @@ async function timeText(
   team: string,
   weekday: number
 ): Promise<string> {
-  return await web.page.evaluate(
+  return await web.web.evaluate(
     (css: string) =>
       String(document.querySelector<HTMLElement>(css)!.innerText),
     timeCss(team, weekday)
@@ -111,7 +113,7 @@ async function stored(
   team: string,
   wanted: TeamPreference[]
 ): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     async ({
       route,
       id,
@@ -132,7 +134,7 @@ async function stored(
 
 /** Waits for the entry to be open with all of its text selected. */
 async function entrySelected(web: WebSession): Promise<string> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (css: string) => {
       const input = document.querySelector(css)
       return (
@@ -145,10 +147,17 @@ async function entrySelected(web: WebSession): Promise<string> {
     { timeout: 15000 },
     ENTRY
   )
-  return await web.page.evaluate(
+  return await web.web.evaluate(
     (css: string) => document.querySelector<HTMLTextAreaElement>(css)!.value,
     ENTRY
   )
+}
+
+/** Puts the focus on what `css` names. */
+async function focusCss(web: WebSession, css: string): Promise<void> {
+  await web.web.evaluate((selector: string) => {
+    document.querySelector<HTMLElement>(selector)!.focus()
+  }, css)
 }
 
 /** A clipboard event on what has the focus, as the shortcut sends it. */
@@ -196,7 +205,7 @@ async function cells(ctx: HarnessContext): Promise<void> {
   await web.m.pressKey({ key: 'ENTER' })
   await web.m.inputText({ text: '7:30' })
   await web.m.pressKey({ key: 'ENTER' })
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (css: string) => document.querySelector(css) === null,
     { timeout: 15000 },
     ENTRY
@@ -211,12 +220,12 @@ async function cells(ctx: HarnessContext): Promise<void> {
   })
   // The cell keeps the focus, so a copy takes it.
   await clipboard(web, 'copy')
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     () => (window as unknown as { __copied: string[] }).__copied.length === 1,
     { timeout: 15000 }
   )
   expect(
-    await web.page.evaluate(
+    await web.web.evaluate(
       () => (window as unknown as { __copied: string[] }).__copied[0]
     )
   ).equals('4:30 PM - 7:30 PM')
@@ -224,11 +233,11 @@ async function cells(ctx: HarnessContext): Promise<void> {
   await tapUncovered(web.m, tick)
   await stored(world, first.id, [day(TUESDAY, '16:30', '19:30', false)])
   // Into another cell, on again.
-  await web.page.focus(cellCss(second.id, TUESDAY))
+  await focusCss(web, cellCss(second.id, TUESDAY))
   await clipboard(web, 'paste', '4:30 PM - 7:30 PM')
   await stored(world, second.id, [day(TUESDAY, '16:30', '19:30')])
   // A block of two days for two teams, one of them no time.
-  await web.page.focus(cellCss(first.id, FRIDAY))
+  await focusCss(web, cellCss(first.id, FRIDAY))
   await clipboard(web, 'paste', '4-6\t5-7\n4-6\tx')
   await pageHolds(web, '1 pasted value is not a time and was left out.')
   await stored(world, first.id, [
@@ -240,8 +249,8 @@ async function cells(ctx: HarnessContext): Promise<void> {
     day(TUESDAY, '16:30', '19:30'),
     day(FRIDAY, '16:00', '18:00')
   ])
-  await web.page.reload({ waitUntil: 'domcontentloaded' })
-  await web.page.waitForSelector(timeCss(first.id, TUESDAY), { timeout: 30000 })
+  await web.web.reload()
+  await waitForCss(web, timeCss(first.id, TUESDAY), { timeout: 30000 })
   await scrollTo(web.m, { css: '[data-testid="preferred-times"]' }, 'start')
   await ctx.checkpoint('preferred-times-survive-reload', {
     readBack: async () => {
@@ -249,14 +258,14 @@ async function cells(ctx: HarnessContext): Promise<void> {
         '4:30 PM\n7:30 PM'
       )
       expect(
-        await web.page.evaluate(
+        await web.web.evaluate(
           (css: string) =>
             document.querySelector(css)!.getAttribute('aria-checked'),
           tick
         )
       ).equals('false')
       // Every time fits its cell, `4:30 PM` and its like whole.
-      const clipped = await web.page.evaluate(() =>
+      const clipped = await web.web.evaluate(() =>
         Array.from(
           document.querySelectorAll('[data-testid^="preferred-time-"] *')
         )
@@ -292,17 +301,17 @@ async function cellsMove(
   const emptied = async (): Promise<void> => {
     const saved = await api<PracticeSettings>(web, 'GET', path)
     await api(web, 'PUT', path, { ...saved, teamPreferences: {} })
-    await web.page.reload({ waitUntil: 'domcontentloaded' })
-    await web.page.waitForSelector(cellCss(first.id, TUESDAY), {
+    await web.web.reload()
+    await waitForCss(web, cellCss(first.id, TUESDAY), {
       timeout: 30000
     })
     await scrollTo(web.m, { css: '[data-testid="preferred-times"]' }, 'start')
   }
-  const s: Session = { ctx, web, reduced, reports: [] }
+  const s = sessionOf(ctx, web, reduced)
   const changes = async (): Promise<void> => {
     await motion(s, 'cell tapped', async () => {
       await tapUncovered(web.m, cellCss(first.id, TUESDAY))
-      await web.page.waitForSelector(timeCss(first.id, TUESDAY), {
+      await waitForCss(web, timeCss(first.id, TUESDAY), {
         timeout: 15000
       })
     })
@@ -325,7 +334,7 @@ async function cellsMove(
     await motion(s, 'time kept', async () => {
       await web.m.pressKey({ key: 'ENTER' })
     })
-    await web.page.focus(cellCss(second.id, WEDNESDAY))
+    await focusCss(web, cellCss(second.id, WEDNESDAY))
     await motion(s, 'block pasted', async () => {
       await clipboard(web, 'paste', '4-6\t5-7\tx')
       await pageHolds(web, '1 pasted value is not a time and was left out.')
@@ -345,7 +354,7 @@ async function cellsMove(
 async function onPhone(ctx: HarnessContext): Promise<void> {
   const { web } = await openTimes(ctx, PHONE)
   const days = async (): Promise<string[]> =>
-    await web.page.evaluate(() => {
+    await web.web.evaluate(() => {
       const table = document.querySelector('[data-testid="preferred-times"]')!
       const names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
       const heads = Array.from(table.querySelectorAll('div')).filter(
@@ -429,11 +438,11 @@ async function buildHonours(ctx: HarnessContext): Promise<void> {
       link: `${ctx.stack.origin}/groups/league/${encodeURIComponent(ids.league)}/scheduler`
     })
     await web.m.tapOn({ text: 'Build practices', timeout: 30_000 })
-    await web.page.waitForFunction(
+    await web.web.waitFor(
       () => location.pathname.includes('/practice-previews/'),
       { timeout: 240_000 }
     )
-    const id = await web.page.evaluate(() =>
+    const id = await web.web.evaluate(() =>
       location.pathname.slice(location.pathname.lastIndexOf('/') + 1)
     )
     const preview = await api<PracticePreview>(

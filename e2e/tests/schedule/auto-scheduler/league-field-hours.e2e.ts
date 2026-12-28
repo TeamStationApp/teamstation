@@ -36,6 +36,7 @@ import {
   datesRow,
   DESKTOP,
   element,
+  readerOf,
   tapUncovered,
   weekSaved
 } from '../../../rigs/schedule/schedulerSteps'
@@ -96,14 +97,14 @@ async function build(
     link: `${ctx.stack.origin}/groups/league/${league}/scheduler`
   })
   await tapText(web, 'Build schedule')
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     () =>
       location.pathname.includes('/scheduler/previews/') ||
       document.body.innerText.includes('Work around them'),
     { timeout: 120000 }
   )
   if (
-    await web.page.evaluate(
+    await web.web.evaluate(
       () => !location.pathname.includes('/scheduler/previews/')
     )
   )
@@ -114,6 +115,7 @@ async function build(
 
 async function narrowAndBuild(ctx: HarnessContext): Promise<void> {
   const { web, ids, names, visit, manifest, on } = await openPracticeWorld(ctx)
+  const page = readerOf(web)
   const from = on('2027-03-01')
   const until = on('2027-03-31')
   const closes = on('2027-03-12')
@@ -128,7 +130,7 @@ async function narrowAndBuild(ctx: HarnessContext): Promise<void> {
   await tapUncovered(web.m, fieldsRowCss(ids.league))
   // Each fixture stage has a park with this name. The admin's own is first.
   await tapUncovered(web.m, labelCss(`Open ${names.park}`))
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (path: string) => location.pathname === path,
     { timeout: 15000 },
     stagePaths(ids).venue
@@ -142,17 +144,17 @@ async function narrowAndBuild(ctx: HarnessContext): Promise<void> {
   // Wednesday turned off with its day button.
   const wednesday = 'League hours from ' + longDay(from) + ': Wednesday'
   await tapLabel(web, wednesday)
-  await element(web.page, labelCss(wednesday) + '[aria-checked="false"]')
+  await element(page, labelCss(wednesday) + '[aria-checked="false"]')
   const leagueWindow = 'League hours from ' + longDay(from)
   await tapUncovered(web.m, datesRow(leagueWindow))
-  await chooseRange(web.m, web.page, from, closes)
+  await chooseRange(web.m, page, from, closes)
   await element(
-    web.page,
+    page,
     labelCss(`Dates of ${leagueWindow}: ${formatDateRange(from, closes)}`)
   )
   // Wednesday's burst waits for its idle, and the new end shows before
   // either save answers.
-  await weekSaved(web.page)
+  await weekSaved(page)
   await ctx.checkpoint('league-hours-saved', {
     readBack: async () => {
       const saved = await api<{ windows: unknown }>(web, 'GET', leagueHours)

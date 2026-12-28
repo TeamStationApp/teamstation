@@ -320,11 +320,18 @@ export interface RecordableDevice {
   artifact: (file: string) => Promise<Uint8Array>
 }
 
-/** The recording a `stopRecording` step names in its data, or the name asked for. */
-function recordingOf(result: unknown, name: string): string {
+/**
+ * The recording a `stopRecording` step names in its data, or the name asked
+ * for. A phone answers the file itself, a browser `{ path, durationMs, frames }`.
+ */
+export function recordingOf(result: unknown, name: string): string {
   const data = (result as { data?: unknown } | null)?.data
-  return typeof data === 'string' && data !== ''
-    ? data
+  const file =
+    data != null && typeof data === 'object'
+      ? (data as { path?: unknown }).path
+      : data
+  return typeof file === 'string' && file !== ''
+    ? file
     : `recordings/${name}.mp4`
 }
 
@@ -356,6 +363,47 @@ export async function recordScreen(
   writeFileSync(file, await device.artifact(recordingOf(stopped, name)))
   if (failure !== undefined) throw failure
   return { file, startedAtMs }
+}
+
+/** A page being recorded: how it stops and its recording is written. */
+export interface PageRecording {
+  /** Fails when the recording is lost. */
+  stop: () => Promise<void>
+  /**
+   * For a scenario that failed: a recording lost is noted beside it, as
+   * `<path>.log`, so it never hides why the scenario failed. Never rejects.
+   */
+  stopAfterFailure: () => Promise<void>
+}
+
+/**
+ * Records the page's screen through Mason and, at `stop`, writes the
+ * recording to `path` (an `.mp4`, whose file name names the recording).
+ */
+export async function recordPage(
+  web: { m: RecordableDevice },
+  path: string
+): Promise<PageRecording> {
+  const name = basename(path, '.mp4')
+  await web.m.startRecording({ path: name })
+  const stop = async (): Promise<void> => {
+    const stopped = await web.m.stopRecording({ path: name })
+    writeFileSync(path, await web.m.artifact(recordingOf(stopped, name)))
+  }
+  return {
+    stop,
+    stopAfterFailure: async () => {
+      try {
+        await stop()
+      } catch (error) {
+        try {
+          writeFileSync(`${path}.log`, `No recording: ${String(error)}\n`)
+        } catch {
+          // A disk that takes no note either: the scenario's error says more.
+        }
+      }
+    }
+  }
 }
 
 /** The reason's prefix for a phone whose screen Mason does not stream at the rate asked. */
@@ -699,14 +747,17 @@ export interface PaintedFrame {
 
 /**
  * Puts painted frames together into an MP4 at `out`, each shown until the
- * next (the last for half a second), at 30 frames a second. The pictures
- * are written under `scratch` and removed after, whatever FFmpeg does.
+ * next (the last for half a second), at 30 frames a second. With `seconds`
+ * the video is cut there, for a clip whose length matters: how long FFmpeg
+ * shows the last picture depends on its version. The pictures are written
+ * under `scratch` and removed after, whatever FFmpeg does.
  */
 export function encode(
   painted: PaintedFrame[],
   out: string,
   scratch: string,
-  run: RunTool = runTool
+  run: RunTool = runTool,
+  seconds?: number
 ): void {
   if (painted.length === 0) throw new Error('No frames were painted')
   mkdirSync(scratch, { recursive: true })
@@ -728,6 +779,7 @@ export function encode(
       ...['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0'],
       ...['-i', join(dir, 'frames.txt')],
       ...['-vf', 'fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2'],
+      ...(seconds == null ? [] : ['-t', String(seconds)]),
       ...['-pix_fmt', 'yuv420p', out]
     ])
     if (made.status !== 0) throw new Error(`FFmpeg failed: ${made.stderr}`)

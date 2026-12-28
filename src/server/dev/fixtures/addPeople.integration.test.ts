@@ -10,6 +10,7 @@ import {
   testDatabaseUrl
 } from '../../../migrate/testDatabase'
 import { type Database, makeDatabase } from '../../db/database'
+import { peopleCandidates } from '../../users/peopleCandidates'
 import type { FixtureManifest, WorldContext } from './accounts'
 import { ADD_PEOPLE_MEMBERS, runAddPeople } from './addPeople'
 import { refuseRealAddresses } from './baseline'
@@ -86,7 +87,9 @@ describe('add-people world', function () {
       expect(row?.first_name).equals(`Mookie${nonce}${n}`)
       expect(row?.last_name).equals('Betts')
       expect(row?.login_enabled).equals(true)
-      expect(ids[`${role}Name`]).equals(`Mookie${nonce}${n} B`)
+      expect(ids[`${role}Name`]).equals(
+        `Mookie${nonce}${n} ${n === 5 ? 'B' : 'Betts'}`
+      )
     })
     const emails = await the()
       .selectFrom('user_emails')
@@ -100,11 +103,24 @@ describe('add-people world', function () {
       .select(['user_id', 'team_id', 'is_player'])
       .where('user_id', 'in', users)
       .execute()
-    expect(memberships).length(ADD_PEOPLE_MEMBERS)
-    expect(memberships.every(row => row.team_id === ids.teamB)).equals(true)
+    const teamsOf = (n: number): string[] =>
+      memberships
+        .filter(row => row.user_id === users[n])
+        .map(row => row.team_id)
+        .sort()
+    const { teamB, owls, robins } = ids
+    expect(MEMBERS.map((_, n) => teamsOf(n))).deep.equals([
+      [teamB, owls, robins].sort(),
+      [],
+      [owls],
+      [],
+      [robins],
+      [teamB]
+    ])
     expect(memberships.every(row => row.is_player)).equals(true)
     // Demo Hawks' administrator administers Demo Hawks and nothing of
-    // Demo Eagles', so the six are his to add and read short.
+    // Demo Eagles', so its people are his to add, and Demo Eagles is named
+    // in nobody's line.
     const grants = await the()
       .selectFrom('scope_roles')
       .select(['scope_type', 'scope_id'])
@@ -114,6 +130,36 @@ describe('add-people world', function () {
     expect(grants).deep.includes({ scope_type: 'team', scope_id: ids.teamA })
     expect(grants.some(row => row.scope_id === ids.teamB)).equals(false)
     expect(grants.some(row => row.scope_id === ids.leagueB)).equals(false)
+    // The search answers him the names and lines the manifest promises.
+    const { leagueAdmin } = accounts
+    const search = async (
+      q: string
+    ): Promise<Array<{ name: string; line: string }>> =>
+      (
+        await peopleCandidates(
+          the(),
+          { userId: leagueAdmin.userId, isAdmin: false, scopes: [] },
+          {
+            group: { kind: 'team', id: ids.teamA },
+            q: q.toLowerCase(),
+            exclude: []
+          }
+        )
+      ).map(row => ({ name: row.displayName, line: row.affiliations }))
+    const promised = MEMBERS.map(role => ({
+      name: ids[`${role}Name`],
+      line: ids[`${role}Line`]
+    }))
+    expect(await search(ids.memberSearch)).deep.equals(promised.slice(0, 5))
+    expect(await search(`${ids.memberSearch}5`)).deep.equals([promised[5]])
+    expect(promised.map(row => row.line)).deep.equals([
+      'Demo Owls, Demo Robins',
+      'Guardian of Cal Ripken · Demo Owls',
+      'Guardians: Freddie Freeman · Demo Owls',
+      'Family of Cal Ripken · Demo Owls',
+      'Family: Dusty Baker · Demo Robins',
+      ''
+    ])
   }
 
   it('seeds the six members twice without sharing a person or a team', async function () {

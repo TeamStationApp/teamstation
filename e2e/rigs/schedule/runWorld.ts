@@ -47,7 +47,7 @@ export async function visit(s: Session, path: string): Promise<void> {
  * behind reads must not be held back meanwhile.
  */
 export async function behindLoaded({ web }: Session): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     () => !String(document.body.textContent).includes('Loading…'),
     { timeout: 30_000 }
   )
@@ -128,7 +128,7 @@ export async function scrolledTo(s: Session, css: string): Promise<void> {
 
 /** Waits until the scheduler offers a build. */
 export async function waitForBuild(s: Session): Promise<void> {
-  await s.web.page.waitForFunction(
+  await s.web.web.waitFor(
     () => {
       const button = Array.from(
         document.querySelectorAll('[role="button"]')

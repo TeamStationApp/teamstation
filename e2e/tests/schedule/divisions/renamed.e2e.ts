@@ -10,6 +10,8 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { exists, waitForCss } from '../../../core/webReads'
+import { overlayScrollbars } from '../../../rigs/motionSession'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   apiAs,
@@ -109,7 +111,7 @@ function teamNames(s: Division): Map<string, string> {
  * neither its attributes nor its descendants' are read.
  */
 async function oldWords(web: WebSession): Promise<string[]> {
-  const shown = await web.page.evaluate((exempt: string) => {
+  const shown = await web.web.evaluate((exempt: string) => {
     let text = document.body.innerText
     for (const node of Array.from(document.querySelectorAll(exempt))) {
       // An exempt element inside another is cut with it.
@@ -159,7 +161,7 @@ async function tabsOnTop(
   web: WebSession,
   list: string
 ): Promise<{ names: string[]; selected: string[] }> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (label: string) =>
       Array.from(
         document.querySelectorAll('[data-scene-role="top"] [role="tablist"]')
@@ -171,7 +173,7 @@ async function tabsOnTop(
     { timeout: 15000 },
     list
   )
-  return await web.page.evaluate((label: string) => {
+  return await web.web.evaluate((label: string) => {
     const names: string[] = []
     const selected: string[] = []
     const tablist = Array.from(
@@ -230,7 +232,7 @@ async function cancelSheet(web: WebSession, title: string): Promise<void> {
 async function scheduleRows(
   web: WebSession
 ): Promise<Array<{ label: string; text: string }>> {
-  return await web.page.evaluate(() =>
+  return await web.web.evaluate(() =>
     Array.from(
       document.querySelectorAll(
         '[data-scene-role="top"] [data-testid="schedule-display-row"]'
@@ -247,7 +249,7 @@ async function standingsShown(
   web: WebSession,
   teams: ReadonlySet<string>
 ): Promise<string[]> {
-  const labels = await web.page.evaluate(() =>
+  const labels = await web.web.evaluate(() =>
     Array.from(
       document.querySelectorAll(
         '[data-scene-role="top"] [role="button"][aria-label^="Open "]'
@@ -402,10 +404,10 @@ async function leagueToGame(ctx: HarnessContext): Promise<void> {
 
   // Discover, its search field empty.
   await web.m.tapOn({ id: navTabId('search') })
-  await web.page.waitForSelector(`input[placeholder="${SEARCH_PLACEHOLDER}"]`, {
+  await waitForCss(web, `input[placeholder="${SEARCH_PLACEHOLDER}"]`, {
     timeout: 15000
   })
-  const fields = await web.page.evaluate(() =>
+  const fields = await web.web.evaluate(() =>
     Array.from(document.querySelectorAll('input')).map(input => ({
       placeholder: input.getAttribute('placeholder'),
       value: input.value
@@ -427,7 +429,8 @@ async function leagueToGame(ctx: HarnessContext): Promise<void> {
   await pathMatches(web, exactly(`/groups/league/${ids.league}`))
   await tap(web, 'Divisions', 'tab')
   // The row's open action is named only in its label, never in its text.
-  await web.page.waitForSelector(
+  await waitForCss(
+    web,
     `[role="button"][aria-label=${JSON.stringify(`Open ${names.regular}`)}]`,
     { timeout: 30000 }
   )
@@ -469,19 +472,23 @@ async function leagueToGame(ctx: HarnessContext): Promise<void> {
     expect(divisionTabs.names).includes(name)
   expect(divisionTabs.selected).deep.equals(['Standings'])
   expect(
-    await web.page.$('[role="tablist"][aria-label="Division sections"]')
-  ).not.equals(null)
+    await exists(web, '[role="tablist"][aria-label="Division sections"]')
+  ).equals(true)
   await readsDivision(web, "Demo Regular's screen")
   await web.m.waitForAnimationToEnd()
   await markNames(web, s.world.nonce)
   try {
-    await ctx.checkpoint('division-screen', {
-      expect: [
-        { text: holding(names.regular) },
-        { text: 'Division settings' },
-        { text: 'Standings' }
-      ],
-      golden: { mask: [...EMBLEMS, ...NAMES] }
+    // Browsers differ in whether a scrollbar takes width, and one that does
+    // moves the whole page.
+    await overlayScrollbars(web, async () => {
+      await ctx.checkpoint('division-screen', {
+        expect: [
+          { text: holding(names.regular) },
+          { text: 'Division settings' },
+          { text: 'Standings' }
+        ],
+        golden: { mask: [...EMBLEMS, ...NAMES] }
+      })
     })
     await web.m.takeScreenshot(ctx.artifact('division-screen-after.png'))
   } finally {
@@ -490,7 +497,7 @@ async function leagueToGame(ctx: HarnessContext): Promise<void> {
 
   // Its schedule: the six results, as they are stored.
   await tap(web, 'Schedule', 'tab')
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     () =>
       document.querySelectorAll(
         '[data-scene-role="top"] [data-testid="schedule-display-row"]'
@@ -673,7 +680,8 @@ async function leagueToGame(ctx: HarnessContext): Promise<void> {
   // search field below the fold.
   await visit(ctx, web, `/games/${ids.managedGame}/coach/${ids.Hawks}`)
   await tap(web, 'Roster', 'tab')
-  await web.page.waitForSelector(
+  await waitForCss(
+    web,
     '[role="tab"][aria-label="Roster"][aria-selected="true"]',
     { timeout: 15000 }
   )
@@ -693,7 +701,7 @@ async function leagueToGame(ctx: HarnessContext): Promise<void> {
   })
   await web.m.takeScreenshot(ctx.artifact('existing-player-empty-after.png'))
   await cancelSheet(web, 'Add Existing Player')
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (text: string) => !document.body.innerText.includes(text),
     { timeout: 15000 },
     NO_CANDIDATES

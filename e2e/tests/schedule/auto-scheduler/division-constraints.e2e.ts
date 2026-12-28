@@ -25,7 +25,11 @@ import {
   tapText
 } from '../../../rigs/schedule/divisionStages'
 import { scrollToGrid } from '../../../rigs/schedule/gridOnPhone'
-import { gone, tapUncovered } from '../../../rigs/schedule/schedulerSteps'
+import {
+  gone,
+  readerOf,
+  tapUncovered
+} from '../../../rigs/schedule/schedulerSteps'
 
 /**
  * A division's constraints live in one grid row and its own page (legacy
@@ -40,7 +44,7 @@ import { gone, tapUncovered } from '../../../rigs/schedule/schedulerSteps'
 
 /** Waits for a grid cell to be open with all of its number selected. */
 async function numberSelected(web: WebSession, label: string): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (selector: string) => {
       const input = document.querySelector(selector)
       return (
@@ -87,12 +91,12 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint('one-table', {
     readBack: async () => {
       const body = String(
-        await web.page.evaluate(() => document.body.textContent)
+        await web.web.evaluate(() => document.body.textContent)
       ).toLowerCase()
       expect(body).not.includes('fields for this run')
       expect(body).not.includes('schedule settings')
       expect(
-        await web.page.evaluate(
+        await web.web.evaluate(
           () =>
             document.querySelectorAll('[data-testid="division-schedule-grid"]')
               .length
@@ -182,7 +186,7 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint('size-disables-field', {
     readBack: async () => {
       expect(
-        await web.page.evaluate(
+        await web.web.evaluate(
           (label: string) =>
             document
               .querySelector(`[aria-label="${label}"]`)!
@@ -197,7 +201,7 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
   await pageHolds(web, 'Fields saved.')
   // Each save's notice is the toast over the page, which fades: a notice
   // the next save repeats is waited out first, so the one read is its own.
-  await gone(web.page, 'Fields saved.')
+  await gone(readerOf(web), 'Fields saved.')
   await tapLabel(web, fieldOne)
   await pageHolds(web, 'Fields saved.')
   await ctx.checkpoint('no-field-chosen', {
@@ -227,7 +231,7 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
     direction: 'DOWN',
     timeout: 20000
   })
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     () =>
       [...document.querySelectorAll('div')].some(
         node =>

@@ -2,6 +2,7 @@ import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
+import { pageFor, WORKER_LIST_GAP } from '../../../core/masonGap'
 import { eventually } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import {
@@ -9,7 +10,12 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import { motion, motionClean, type Session } from '../../../rigs/motionSession'
+import {
+  motion,
+  motionClean,
+  type Session,
+  sessionOf
+} from '../../../rigs/motionSession'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   apiGet,
@@ -34,6 +40,7 @@ import {
   WATCH_PAGE,
   WORKER
 } from '../../../rigs/schedule/autoScheduler'
+import { polled } from '../../../rigs/schedule/schedulerSteps'
 import { EMBLEMS } from '../../../rigs/tessWeb'
 
 /**
@@ -82,7 +89,7 @@ const WORLD_LIMIT = `
 
 /** The limits the server sent the page's builds, before the stand-in. */
 async function sentLimits(web: WebSession): Promise<number[]> {
-  return await web.page.evaluate(
+  return await web.web.evaluate(
     () => (window as unknown as { __solverLimits: number[] }).__solverLimits
   )
 }
@@ -130,10 +137,10 @@ const FAIL_NEXT = `
 
 /** Lets the held upload go, and waits for the preview it opens. */
 async function letResultGo(web: WebSession, path: string): Promise<void> {
-  await web.page.evaluate(() => {
+  await web.web.evaluate(() => {
     ;(window as unknown as { __letGo: () => void }).__letGo()
   })
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (wanted: string) => location.pathname.includes(wanted),
     { timeout: 60_000 },
     path
@@ -188,7 +195,7 @@ const AWAITING_FIRST =
 
 /** The modal's title, or null while no modal shows. */
 async function modalTitle(web: WebSession): Promise<string | null> {
-  return await web.page.evaluate(() => {
+  return await web.web.evaluate(() => {
     const heading = document.querySelector(
       '[data-testid="schedule-build-modal"] [role="heading"]'
     )
@@ -198,7 +205,7 @@ async function modalTitle(web: WebSession): Promise<string | null> {
 
 /** The modal's text, line by line. */
 async function modalText(web: WebSession): Promise<string[]> {
-  return await web.page.evaluate(() => {
+  return await web.web.evaluate(() => {
     const modal = document.querySelector('[data-testid="schedule-build-modal"]')
     return modal == null ? [] : (modal as HTMLElement).innerText.split('\n')
   })
@@ -212,16 +219,17 @@ async function modalOrPreview(
 ): Promise<string> {
   const until = Date.now() + timeoutMs
   for (;;) {
-    const title = await modalTitle(web)
-    if (title != null && titles.includes(title)) return title
-    if (
-      title == null &&
-      (await bodyText(web)).toLowerCase().includes(PREVIEW_OPEN.toLowerCase())
-    )
-      return PREVIEW_OPEN
+    const { value: title, failed } = await polled(async () => {
+      const now = await modalTitle(web)
+      if (now != null) return now
+      const text = (await bodyText(web)).toLowerCase()
+      return text.includes(PREVIEW_OPEN.toLowerCase()) ? PREVIEW_OPEN : null
+    })
+    if (title === PREVIEW_OPEN || (title != null && titles.includes(title)))
+      return title
     if (Date.now() > until)
       throw new Error(
-        `Neither ${JSON.stringify(titles)} nor the preview showed`
+        `Neither ${JSON.stringify(titles)} nor the preview showed${failed}`
       )
     await new Promise(resolve => setTimeout(resolve, 250))
   }
@@ -229,7 +237,7 @@ async function modalOrPreview(
 
 /** The scheduler workers the page is running. */
 function schedulerWorkers(web: WebSession): string[] {
-  return web.page
+  return pageFor(web, WORKER_LIST_GAP)
     .workers()
     .map(worker => worker.url())
     .filter(url => WORKER.test(new URL(url).pathname))
@@ -516,7 +524,7 @@ export default defineHarness({
         world: 'packed-league-limit',
         beforeLoad: WORLD_LIMIT
       })
-      const watched: Session = { ctx, web, reduced: false, reports: [] }
+      const watched = sessionOf(ctx, web)
       const built = await buildAnswering(ctx, web, 'Continue processing', {
         maxLimits: 10,
         limitShot: ctx.artifact('limit-reached.png'),
@@ -658,7 +666,7 @@ export default defineHarness({
       await still.m.openLink({
         link: `${ctx.stack.origin}/groups/league/${encodeURIComponent(ids.league)}/scheduler`
       })
-      const reduced: Session = { ctx, web: still, reduced: true, reports: [] }
+      const reduced = sessionOf(ctx, still, true)
       await still.m.tapOn({ text: 'Build schedule', timeout: 30_000 })
       await still.m.assertVisible({ text: BUILDING, timeout: 10_000 })
       await motion(
@@ -680,7 +688,7 @@ export default defineHarness({
       )
       await still.m.tapOn({ text: 'Cancel' })
       await still.m.assertNotVisible({ text: BUILDING, timeout: 10_000 })
-      await still.page.evaluate(() => {
+      await still.web.evaluate(() => {
         ;(window as unknown as { __failNext: boolean }).__failNext = true
       })
       await still.m.tapOn({ text: 'Build schedule' })
@@ -689,7 +697,7 @@ export default defineHarness({
         reduced,
         'the build fails',
         async () => {
-          await still.page.evaluate(() => {
+          await still.web.evaluate(() => {
             ;(window as unknown as { __fail: () => void }).__fail()
           })
           await modalOrPreview(still, [FAILED], 10_000)
@@ -769,7 +777,7 @@ export default defineHarness({
         ],
         readBack: async () => {
           // The button sits above Build schedule.
-          const tops = await web.page.evaluate(() => {
+          const tops = await web.web.evaluate(() => {
             const top = (label: string): number | null => {
               const found = [...document.querySelectorAll('[role="button"]')]
                 .filter(element => (element as HTMLElement).innerText === label)
@@ -796,7 +804,7 @@ export default defineHarness({
       await ctx.checkpoint('same-preview', {
         expect: [{ text: PREVIEW_OPEN, timeout: 30_000 }],
         readBack: async () => {
-          expect(decodeURIComponent(web.page.url())).includes(
+          expect(decodeURIComponent(await web.web.url())).includes(
             `/previews/${built.previewId}`
           )
         }
@@ -817,7 +825,7 @@ export default defineHarness({
       await firstShown(web, ['338 games scheduled.'], 300_000)
       const publishMs = Date.now() - tapped
       // The publish request's own time, from the page's resource timing.
-      const requestMs = await web.page.evaluate(() =>
+      const requestMs = await web.web.evaluate(() =>
         performance
           .getEntriesByType('resource')
           .filter(entry => entry.name.endsWith('/publications'))

@@ -8,6 +8,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { waitForCss, waitForExpression } from '../../../core/webReads'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   apiAs,
@@ -128,7 +129,7 @@ const FIND_NAMED = `function (named) {
 /** Waits for the button `named` describes, and presses it through maestro-d. */
 async function press(web: WebSession, named: Named): Promise<void> {
   const find = `(${FIND_NAMED})(${scriptLiteral(named)})`
-  await web.page.waitForFunction(`${find} !== null`, { timeout: 15000 })
+  await waitForExpression(web, `${find} !== null`, { timeout: 15000 })
   await web.m.evalBrowserScript({
     script: `var node = ${find}
       if (node !== null) node.setAttribute('data-e2e-tap', 'named')`
@@ -151,7 +152,7 @@ interface Shown {
 
 /** The shown buttons and tabs on the screen on top, outside the sidebar, in page order. */
 async function shownButtons(web: WebSession): Promise<Shown[]> {
-  return await web.page.evaluate(() => {
+  return await web.web.evaluate(() => {
     const top = document.querySelector('[data-scene-role="top"]')
     const root = top === null ? document.body : top
     return Array.from(root.querySelectorAll('[role="button"], [role="tab"]'))
@@ -182,7 +183,7 @@ function named(button: Shown, name: string): boolean {
 
 /** Waits for a shown element labelled exactly `label`. */
 async function labelShown(web: WebSession, label: string): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (wanted: string) =>
       Array.from(document.querySelectorAll('[aria-label]')).some(
         node =>
@@ -200,7 +201,7 @@ async function ordered(
   wanted: string[],
   order: string[]
 ): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (labels: string[], expected: string[]) => {
       const top = document.querySelector('[data-scene-role="top"]')
       const root = top === null ? document.body : top
@@ -222,7 +223,7 @@ async function shows(
   text: string,
   not = false
 ): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (wanted: string, negate: boolean) => {
       const top = document.querySelector('[data-scene-role="top"]')
       const root = top === null ? document.body : top
@@ -236,7 +237,7 @@ async function shows(
 
 /** Waits for an enabled shown button on the screen on top named `name`. */
 async function enabled(web: WebSession, name: string): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (wanted: string) => {
       const top = document.querySelector('[data-scene-role="top"]')
       const root = top === null ? document.body : top
@@ -264,7 +265,7 @@ async function drawnWhole(
   web: WebSession,
   names: string[]
 ): Promise<boolean[]> {
-  return await web.page.evaluate((wanted: string[]) => {
+  return await web.web.evaluate((wanted: string[]) => {
     const top = document.querySelector('[data-scene-role="top"]')
     const root = top === null ? document.body : top
     const shown = Array.from(
@@ -303,7 +304,7 @@ async function drawnWhole(
 async function tabsOnTop(
   web: WebSession
 ): Promise<{ names: string[]; selected: string[] }> {
-  return await web.page.evaluate(() => {
+  return await web.web.evaluate(() => {
     const names: string[] = []
     const selected: string[] = []
     for (const node of Array.from(
@@ -323,7 +324,7 @@ async function tabsOnTop(
  */
 async function calendarTo(web: WebSession, day: string): Promise<void> {
   for (let step = 0; step < 36; step++) {
-    const shown = await web.page.evaluate(() => {
+    const shown = await web.web.evaluate(() => {
       for (const node of Array.from(
         document.querySelectorAll('[role="button"][aria-label]')
       )) {
@@ -344,7 +345,7 @@ async function calendarTo(web: WebSession, day: string): Promise<void> {
       role: 'button',
       timeout: 10000
     })
-    await web.page.waitForFunction(
+    await web.web.waitFor(
       (was: string) =>
         document.querySelector(`[role="button"][aria-label="${was}"]`) === null,
       { timeout: 10000 },
@@ -378,7 +379,7 @@ async function periodShown(
 ): Promise<string> {
   const preset = presetOf(startsOn, endsOn)
   if (preset != null) return `${preset.season} ${preset.year}`
-  return await web.page.evaluate(
+  return await web.web.evaluate(
     (start: string, end: string) => {
       const format = (day: string): string =>
         new Date(day + 'T12:00:00Z').toLocaleDateString(undefined, {
@@ -396,7 +397,7 @@ async function periodShown(
 
 /** The label of the first shown button on top whose label ends with `end`. */
 async function labelEnding(web: WebSession, end: string): Promise<string> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (wanted: string) =>
       Array.from(
         document.querySelectorAll('[data-scene-role="top"] [role="button"]')
@@ -420,7 +421,7 @@ async function dragAbove(
   moving: string,
   onto: string
 ): Promise<void> {
-  const points = await web.page.evaluate(
+  const points = await web.web.evaluate(
     (from: string, to: string) => {
       const top = document.querySelector('[data-scene-role="top"]')
       const root = top === null ? document.body : top
@@ -455,7 +456,7 @@ async function dragAbove(
     holdDuration: 200,
     duration: 1000
   })
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     () =>
       document.querySelector('[data-testid="Roster dragged card"]') === null,
     { timeout: 15000 }
@@ -644,7 +645,7 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
   await shows(web, names.regular)
   // Home's list beside the League page names the same seasons, so wait for
   // the League page itself: its tab bar comes once the league has loaded.
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     () =>
       document.querySelectorAll('[data-scene-role="top"] [role="tab"]').length >
       0,
@@ -686,8 +687,8 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
   // 2. Create Season asks a name, then dates: Spring 2027.
   await press(web, { exact: ['Create Season'] })
   await pathMatches(web, /^\/create\/season$/)
-  await web.page.waitForSelector('input[aria-label]', { timeout: 15000 })
-  const nameField = await web.page.evaluate(() => {
+  await waitForCss(web, 'input[aria-label]', { timeout: 15000 })
+  const nameField = await web.web.evaluate(() => {
     const top = document.querySelector('[data-scene-role="top"]')
     const root = top === null ? document.body : top
     const input = root.querySelector('input[aria-label]')
@@ -704,7 +705,7 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
       const buttons = await shownButtons(web)
       expect(buttons.some(b => named(b, 'Cancel'))).equals(true)
       expect(buttons.some(b => named(b, 'Continue'))).equals(true)
-      const typed = await web.page.evaluate(
+      const typed = await web.web.evaluate(
         (label: string) =>
           Array.from(document.querySelectorAll('input'))
             .filter(input => input.getAttribute('aria-label') === label)
@@ -747,7 +748,7 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
 
   // Sort, C dragged above B, Done: C then B, an order no name sort gives.
   await press(web, { exact: ['Sort'] })
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     () => document.querySelectorAll('[data-roster-grip]').length === 2,
     { timeout: 15000 }
   )
@@ -755,7 +756,7 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
   await web.m.waitForAnimationToEnd()
   await dragAbove(web, 'C', 'B')
   await press(web, { exact: ['Done'] })
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     () => document.querySelectorAll('[data-roster-grip]').length === 0,
     { timeout: 15000 }
   )
@@ -833,7 +834,7 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
       { text: AUTO_SCHEDULER }
     ],
     readBack: async () => {
-      const shown = await web.page.evaluate((label: string) => {
+      const shown = await web.web.evaluate((label: string) => {
         const text = document.body.innerText.toLowerCase()
         const row = document.querySelector(`[aria-label="${label}"]`)!
         const last = Array.from(
@@ -858,13 +859,13 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
   // after them, then the world's two with no position, by name.
   const order = [springC, springB, summerC, summerB, ids.playoffs, ids.division]
   await visit(ctx, web, `${leaguePath}/umpire-requirements`)
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     () =>
       document.querySelectorAll('[data-testid^="division-requirements-"]')
         .length >= 6,
     { timeout: 30000 }
   )
-  const umpireRows = await web.page.evaluate(() =>
+  const umpireRows = await web.web.evaluate(() =>
     Array.from(
       document.querySelectorAll<HTMLElement>(
         '[data-testid^="division-requirements-"]'
@@ -1127,7 +1128,7 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
   await visit(ctx, web, `/seasons/${empty.id}/settings`)
   await press(web, { exact: ['Delete season'] })
   // A confirmation, where the app asks one, says Delete again.
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (league: string) =>
       location.pathname === league ||
       document.querySelector(

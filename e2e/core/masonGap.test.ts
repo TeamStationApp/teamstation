@@ -14,7 +14,8 @@ import {
   PUSH_DELIVERY_GAP,
   REDUCED_TRANSPARENCY_GAP,
   REQUEST_HOLD_GAP,
-  TAB_LOG_GAP
+  TAB_LOG_GAP,
+  WORKER_LIST_GAP
 } from './masonGap'
 import { BlockedError } from './result'
 import type { WebSession } from './spec'
@@ -138,9 +139,12 @@ describe('pageFor: the page for a read Mason cannot serve yet', function () {
     // Merged is not released: the reason says what the row waits for.
     for (const gap of [NETWORK_LOG_GAP, TAB_LOG_GAP])
       expect(gap).includes('it waits for the next Mason release')
-    // Its capability has no Mason issue to name.
+    // These capabilities have no Mason issue to name.
     expect(
       MOTION_FRAMES_GAP.startsWith('mason-gap:browser-screencast: ')
+    ).equals(true)
+    expect(
+      WORKER_LIST_GAP.startsWith('mason-gap:browser-worker-list: ')
     ).equals(true)
     expect(new Set(gaps.map(([gap]) => gap)).size).equals(gaps.length)
   })

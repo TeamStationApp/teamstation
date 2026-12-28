@@ -1,11 +1,18 @@
 import { expect } from 'chai'
 
+import {
+  FRAME_SCRIPT_GAP,
+  NETWORK_LOG_GAP,
+  pageFor
+} from '../../../core/masonGap'
 import { eventually } from '../../../core/readback'
 import { defineHarness, type WebSession } from '../../../core/spec'
+import { expression } from '../../../core/webReads'
 import {
   openMapRequests,
   PIN_MAP_WATCH,
   pinMapSettled,
+  readerOf,
   shown,
   signedIn,
   sqlOf,
@@ -33,7 +40,7 @@ const START = { latitude: 40.0212, longitude: -75.2191 }
 async function pinPoint(
   web: WebSession
 ): Promise<{ x: number; y: number } | null> {
-  const frame = web.page
+  const frame = pageFor(web, FRAME_SCRIPT_GAP)
     .frames()
     .find(candidate => candidate.url().includes('/mapFrame.html'))
   if (frame == null) return null
@@ -44,10 +51,13 @@ async function pinPoint(
     return box.width === 0 ? null : { x: box.left + box.width / 2, y: box.top + box.height / 2 }
   })()`)) as { x: number; y: number } | null
   if (inFrame == null) return null
-  const offset = (await web.page.evaluate(`(() => {
+  const offset = await expression<{ x: number; y: number }>(
+    web,
+    `(() => {
     const box = document.querySelector('iframe[data-testid="pin-map"]').getBoundingClientRect()
     return { x: box.left, y: box.top }
-  })()`)) as { x: number; y: number }
+  })()`
+  )
   return { x: offset.x + inFrame.x, y: offset.y + inFrame.y }
 }
 
@@ -102,7 +112,7 @@ export default defineHarness({
         observeNetwork: true,
         beforeLoad: PIN_MAP_WATCH
       })
-      const openRequests = openMapRequests(admin.page)
+      const openRequests = openMapRequests(pageFor(admin, NETWORK_LOG_GAP))
       await visit(ctx, admin, `/venues/${venueId}/fields/${fieldId}`)
       let from: { x: number; y: number } | null = null
       const until = Date.now() + 30_000
@@ -123,7 +133,7 @@ export default defineHarness({
       })
       // The notice shows in the toast over the page while it lasts: it is
       // read as it comes, not after the checkpoint's own reads.
-      await shown(admin.page, 'Pin saved.')
+      await shown(readerOf(admin), 'Pin saved.')
       let dropped = START
       await ctx.checkpoint(
         'pin-saved',
@@ -140,10 +150,10 @@ export default defineHarness({
       await admin.m.takeScreenshot(ctx.artifact('field-screen-photo-pin.png'))
       // The saved pin's new frame is still loading Google's map: leaving the
       // page now cuts its loader off, and it throws into the console.
-      await pinMapSettled(admin.page, openRequests)
+      await pinMapSettled(pageFor(admin, FRAME_SCRIPT_GAP), openRequests)
       // The pin is where it was dropped after a reload.
       await visit(ctx, admin, `/venues/${venueId}/fields/${fieldId}`)
-      await pinMapSettled(admin.page, openRequests)
+      await pinMapSettled(pageFor(admin, FRAME_SCRIPT_GAP), openRequests)
       await ctx.checkpoint(
         'pin-kept',
         {

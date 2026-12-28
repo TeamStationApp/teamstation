@@ -7,11 +7,13 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { waitForCss } from '../../../core/webReads'
 import {
   filmed,
   motion,
   motionClean,
-  type Session
+  type Session,
+  sessionOf
 } from '../../../rigs/motionSession'
 import { api, labelCss, pageHolds } from '../../../rigs/schedule/divisionStages'
 import { DESKTOP, tapUncovered } from '../../../rigs/schedule/schedulerSteps'
@@ -73,7 +75,7 @@ const OPEN = '[data-testid="field-ranks"] input'
 async function openTable(world: World, kind: Kind): Promise<void> {
   const { web, ids } = world
   await world.visit(`${schedulerPath(world)}/ranks/${kind}/${ids.league}`)
-  await web.page.waitForSelector(cellCss(ids.Juniors, ids.f1), {
+  await waitForCss(web, cellCss(ids.Juniors, ids.f1), {
     timeout: 30000
   })
 }
@@ -84,7 +86,7 @@ async function opened(
   division: string,
   field: string
 ): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (css: string) => {
       const input = document.querySelector(css)
       return (
@@ -114,7 +116,7 @@ async function type(
 /** The text of the cell the cursor is in, or null when it is in none. */
 async function draft({ web }: World): Promise<string | null> {
   // A cell just left still fades out beside it.
-  return await web.page.evaluate(() => {
+  return await web.web.evaluate(() => {
     const input = document.activeElement
     return input instanceof HTMLInputElement ? input.value : null
   })
@@ -122,8 +124,8 @@ async function draft({ web }: World): Promise<string | null> {
 
 /** Presses Esc, and waits until no cell is open, nor its field fading out. */
 async function escape({ web }: World): Promise<void> {
-  await web.page.keyboard.press('Escape')
-  await web.page.waitForFunction(
+  await web.m.pressKey({ key: 'ESCAPE' })
+  await web.web.waitFor(
     (css: string) => document.querySelector(css) === null,
     { timeout: 15000 },
     OPEN
@@ -136,7 +138,7 @@ async function reads(
   field: string,
   wanted: Record<string, string>
 ): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (pairs: Array<[string, string]>) =>
       pairs.every(([css, text]) => {
         const cell = document.querySelector(css)
@@ -195,7 +197,7 @@ async function shape({
   web,
   divisions
 }: World): Promise<{ divisions: string[]; fields: string[] }> {
-  const cells = await web.page.evaluate(() =>
+  const cells = await web.web.evaluate(() =>
     Array.from(
       document.querySelectorAll<HTMLElement>(
         '[data-testid="field-ranks"] [data-testid^="rank-"]'
@@ -256,12 +258,12 @@ async function typing(ctx: HarnessContext): Promise<void> {
     web,
     'Tap on the cell for a division or field to edit its priority ranking. The higher the number, the higher priority a division has to get scheduled for a field. Tap on a field header or a division to see its fields or divisions in ranked order'
   )
-  await web.page.waitForSelector(cellCss(ids.Juniors, ids.f1), {
+  await waitForCss(web, cellCss(ids.Juniors, ids.f1), {
     timeout: 30000
   })
   await ctx.checkpoint('all-ones', {
     readBack: async () => {
-      const numbers = await web.page.evaluate(() =>
+      const numbers = await web.web.evaluate(() =>
         Array.from(
           document.querySelectorAll(
             '[data-testid="field-ranks"] [data-testid^="rank-"]'
@@ -270,7 +272,7 @@ async function typing(ctx: HarnessContext): Promise<void> {
       )
       expect(numbers).deep.equals(Array(20).fill('1'))
       // Every header fits its column.
-      const cut = await web.page.evaluate(
+      const cut = await web.web.evaluate(
         () =>
           Array.from(
             document.querySelectorAll('[data-testid="field-ranks"] [title] *')
@@ -296,7 +298,7 @@ async function typing(ctx: HarnessContext): Promise<void> {
   // A second decimal is no number a field has: the key is refused, and the
   // border flashes.
   await type(world, ids.Juniors, ids.lent2, '2.5')
-  await web.page.evaluate((css: string) => {
+  await web.web.evaluate((css: string) => {
     const border = document.querySelector(css)!.parentElement!
     const page = window as unknown as { __borders: string[] }
     page.__borders = []
@@ -309,23 +311,21 @@ async function typing(ctx: HarnessContext): Promise<void> {
     note()
   }, `[data-testid="rank-${ids.Juniors}-${ids.lent2}-input"]`)
   await web.m.inputText({ text: '5' })
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     () => (window as unknown as { __borders: string[] }).__borders.length > 2,
     { timeout: 15000 }
   )
   expect(await draft(world)).equals('2.5')
-  await web.page.keyboard.press('Tab')
+  await web.m.pressKey({ key: 'TAB' })
   await opened(world, ids.Juniors, ids.f1)
-  await web.page.keyboard.down('Shift')
-  await web.page.keyboard.press('Tab')
-  await web.page.keyboard.up('Shift')
+  await web.m.pressKey({ key: 'Shift+Tab' })
   await opened(world, ids.Juniors, ids.lent2)
   await web.m.inputText({ text: '9' })
   await escape(world)
   await reads(world, ids.lent2, { [ids.Juniors]: '2.5' })
   await stored(world, ids.lent2, { [ids.Juniors]: 2.5 })
-  await web.page.reload({ waitUntil: 'domcontentloaded' })
-  await web.page.waitForSelector(cellCss(ids.Juniors, ids.f1), {
+  await web.web.reload()
+  await waitForCss(web, cellCss(ids.Juniors, ids.f1), {
     timeout: 30000
   })
   await ctx.checkpoint('numbers-survive-reload', {
@@ -341,7 +341,7 @@ async function typing(ctx: HarnessContext): Promise<void> {
     const at = reduced ? await open(ctx, true) : world
     // Each session has a league of its own.
     const { Juniors, AA, f1 } = at.ids
-    const s: Session = { ctx, web: at.web, reduced, reports: [] }
+    const s = sessionOf(ctx, at.web, reduced)
     const changes = async (): Promise<void> => {
       await type(at, Juniors, f1, '5')
       await motion(s, 'number kept', async () => {
@@ -374,7 +374,7 @@ async function focus(ctx: HarnessContext): Promise<void> {
   for (const reduced of [false, true]) {
     const world = await open(ctx, reduced)
     const { web, ids, divisions } = world
-    const s: Session = { ctx, web, reduced, reports: [] }
+    const s = sessionOf(ctx, web, reduced)
     const all = divisions.map(division => division.id)
     const ranked = [ids.Majors, ids.AA]
     const rest = all.filter(id => !ranked.includes(id))

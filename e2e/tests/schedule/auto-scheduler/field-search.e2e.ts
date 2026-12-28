@@ -103,7 +103,8 @@ async function webSearch(ctx: HarnessContext): Promise<void> {
   const stage = await openStageWeb(ctx, 'park')
   const { web, ids, names, visit } = stage
   await scriptParks(ctx, stage)
-  await web.m.grantPermissions({ permissions: ['location'] })
+  // Grants the page its position too; a leased browser refuses the grant on
+  // its own.
   await web.m.setLocation({
     latitude: String(NEAR.latitude),
     longitude: String(NEAR.longitude)
@@ -115,7 +116,7 @@ async function webSearch(ctx: HarnessContext): Promise<void> {
   // meanwhile, and sorts what a search finds.
   await labelled(web, `Open ${names.park}`)
   await fillLabel(web, 'Search venues', names.park)
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     () =>
       document.querySelector('[aria-label="Loading venues"]') === null &&
       document.querySelector('[aria-label="Open Linden Park"]') !== null,
@@ -125,7 +126,7 @@ async function webSearch(ctx: HarnessContext): Promise<void> {
     readBack: async () => {
       // The scene on top: the Auto-Scheduler beneath it stays mounted, with
       // its "Open <division>" links (a86703d7e).
-      const rows = await web.page.evaluate(() =>
+      const rows = await web.web.evaluate(() =>
         [
           ...document.querySelectorAll(
             '[data-scene-role="top"] [aria-label^="Open "]'
@@ -139,7 +140,7 @@ async function webSearch(ctx: HarnessContext): Promise<void> {
       )
       expect(rows).deep.equals([names.park, ...MORE_PARKS])
       expect(rows.length).greaterThanOrEqual(10)
-      const headers = await web.page.evaluate(() =>
+      const headers = await web.web.evaluate(() =>
         [...document.querySelectorAll('[role="heading"]')].map(node =>
           String(node.textContent)
         )
@@ -147,7 +148,7 @@ async function webSearch(ctx: HarnessContext): Promise<void> {
       expect(headers).includes(`${names.league} venues`)
       expect(headers).includes('Unclaimed venues')
       // The registry's Example Park leads, under the league's own venues.
-      const own = await web.page.evaluate((label: string) => {
+      const own = await web.web.evaluate((label: string) => {
         const row = document.querySelector(`[aria-label="${label}"]`)
         return row === null ? '' : String(row.textContent)
       }, `Open ${names.park}`)

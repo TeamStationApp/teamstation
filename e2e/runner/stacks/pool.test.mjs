@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   existsSync,
@@ -77,6 +77,7 @@ import {
   openRtmpBench,
   originOf,
   ORPHAN_MS,
+  PACK_CERTIFICATES,
   pagesOriginOf,
   pagesSiteOf,
   parseUpArgs,
@@ -4221,6 +4222,31 @@ describe('an e2e stack, piece by piece', () => {
       }
     )
     rmSync(at, { recursive: true, force: true })
+  })
+
+  it('packs the certificate store again when a file changed as tar read it, five times at most', () => {
+    // Run with a tar that fails its first `failures` times, saying what each was asked, and no waiting.
+    const pack = failures => {
+      const { stdout, status } = spawnSync(
+        'bash',
+        [
+          '-c',
+          `set -euo pipefail
+tries=0
+cd() { :; }
+ls() { echo certificates; }
+sleep() { :; }
+tar() { tries=$((tries + 1)); echo "$*"; [ "$tries" -gt ${failures} ]; }
+${PACK_CERTIFICATES}`
+        ],
+        { encoding: 'utf8' }
+      )
+      return { packed: status === 0, tries: stdout.trim().split('\n') }
+    }
+    const once = '-czf /root/caddy-certs.tgz certificates'
+    assert.deepEqual(pack(0), { packed: true, tries: [once] })
+    assert.deepEqual(pack(2), { packed: true, tries: [once, once, once] })
+    assert.deepEqual(pack(9), { packed: false, tries: Array(5).fill(once) })
   })
 
   it("gives the fault server the dev Space's bucket for the stack-media catalogue, and only a bucket's name", () => {

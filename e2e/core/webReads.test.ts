@@ -98,6 +98,19 @@ describe('webReads: the generic page readers', function () {
     expect(await expression(web, 'window.nothingHere')).equals(null)
   })
 
+  it('expression gives up on a page that never answers, naming its bound', async function () {
+    const web = fakeWeb('')
+    const bounds: unknown[] = []
+    web.m.evalBrowserScript = async (step: { timeout?: number }) => {
+      bounds.push(step.timeout)
+      return await new Promise(() => {})
+    }
+    const error = await thrown(expression(web, '1', 20))
+    expect(error.message).contains('the page did not answer within 20 ms')
+    expect(isAssertion(error)).equals(false)
+    expect(bounds).deep.equals([20])
+  })
+
   it('waitForExpression resolves once the expression is truthy, and rejects with a WaitTimeout when it never is', async function () {
     const web = fakeWeb('<p>1</p>')
     const answer = web.m.evalBrowserScript
