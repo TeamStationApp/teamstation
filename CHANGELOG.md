@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- fixed: On the web, following or unfollowing just before leaving the page is counted in the analytics, instead of being lost when the page went before the server answered
 - changed: Test infrastructure: an end-to-end stack is made on one of our own VM hosts when one has room, and goes on to the next place when a host is full, away or fails to make it
 - fixed: Tests: the roster editor's test bundles build in batches that read the app once, instead of once a bundle, so the check of those bundles no longer runs out of time
 - fixed: Tests: the live scoreboard's tests of a database short of connections wait for each check, instead of failing on a busy test machine

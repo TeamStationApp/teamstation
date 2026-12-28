@@ -208,3 +208,207 @@ describe('Private API analytics', () => {
     expect(events).deep.equals(['event_created'])
   })
 })
+
+/** A page's sink: what it was sent, and what runs when the page goes away. */
+class Page {
+  readonly rows: Array<{
+    event: EventName
+    properties: Record<string, Property>
+  }> = []
+
+  readonly underWay = new Set<() => void>()
+  registered = 0
+
+  readonly capture = (): AnalyticsSink => {
+    const sink: AnalyticsSink = (event, properties) => {
+      this.rows.push({ event, properties })
+    }
+    sink.onLeaving = record => {
+      this.registered++
+      this.underWay.add(record)
+      return () => {
+        this.underWay.delete(record)
+      }
+    }
+    return sink
+  }
+
+  leave(): void {
+    for (const record of this.underWay) record()
+  }
+}
+
+/** A request the test answers or refuses when it likes. */
+function held(): {
+  work: () => Promise<string>
+  answer: () => void
+  refuse: (error: unknown) => void
+} {
+  let answer = (): void => {}
+  let refuse = (_error: unknown): void => {}
+  const settled = new Promise<string>((resolve, reject) => {
+    answer = () => {
+      resolve('answered')
+    }
+    refuse = reject
+  })
+  return { work: async () => await settled, answer, refuse }
+}
+
+async function refusal(work: Promise<unknown>): Promise<unknown> {
+  try {
+    await work
+  } catch (error) {
+    return error
+  }
+  throw new Error('nothing was refused')
+}
+
+describe('A follow in flight when the page goes away', () => {
+  for (const [method, ok] of [
+    ['PUT', true],
+    ['DELETE', false]
+  ] as const)
+    for (const [ty, id] of [
+      ['team', 'tem_example'],
+      ['division', 'sea_example'],
+      ['league', 'lea_example']
+    ])
+      it(`records a ${ty}'s ${method} once on leaving; an answer that reaches a page already left (restored from the back/forward cache) adds no second row`, async () => {
+        const page = new Page()
+        const request = held()
+        const result = observeApi(
+          method,
+          `/me/follows/${ty}/${id}`,
+          request.work,
+          page.capture
+        )
+        expect(page.rows).deep.equals([])
+        page.leave()
+        const once = [{ event: 'follow_changed', properties: { id, ty, ok } }]
+        expect(page.rows).deep.equals(once)
+        page.leave()
+        expect(page.rows).deep.equals(once)
+        request.answer()
+        expect(await result).equals('answered')
+        page.leave()
+        expect(page.rows).deep.equals(once)
+      })
+
+  it('records a follow answered while the page is up once, and nothing on leaving', async () => {
+    const page = new Page()
+    await observeApi(
+      'PUT',
+      '/me/follows/team/tem_example',
+      async () => {},
+      page.capture
+    )
+    expect(page.registered).equals(1)
+    expect(page.underWay.size).equals(0)
+    page.leave()
+    expect(page.rows).deep.equals([
+      {
+        event: 'follow_changed',
+        properties: { id: 'tem_example', ty: 'team', ok: true }
+      }
+    ])
+  })
+
+  it('a follow refused while the page is up sends api_failed and no follow_changed, then or on leaving', async () => {
+    const page = new Page()
+    const error = new HttpError('forbidden', 'canary')
+    expect(
+      await refusal(
+        observeApi(
+          'PUT',
+          '/me/follows/team/tem_example',
+          async () => {
+            throw error
+          },
+          page.capture
+        )
+      )
+    ).equals(error)
+    page.leave()
+    expect(page.rows).deep.equals([
+      {
+        event: 'api_failed',
+        properties: { op: 'follow', ec: 'invalid', status: 403 }
+      }
+    ])
+  })
+
+  it('a follow refused after the page was left keeps its one follow_changed, and api_failed follows', async () => {
+    const page = new Page()
+    const request = held()
+    const result = observeApi(
+      'PUT',
+      '/me/follows/team/tem_example',
+      request.work,
+      page.capture
+    )
+    page.leave()
+    const error = new HttpError('offline', 'canary')
+    request.refuse(error)
+    expect(await refusal(result)).equals(error)
+    expect(page.rows.map(row => row.event)).deep.equals([
+      'follow_changed',
+      'api_failed'
+    ])
+  })
+
+  it('changes neither the result nor the error when asking or taking back throws', async () => {
+    const broken = new Error('observer failure')
+    const error = new Error('refused')
+    const events: string[] = []
+    for (const onLeaving of [
+      () => {
+        throw broken
+      },
+      () => () => {
+        throw broken
+      }
+    ]) {
+      const capture = (): AnalyticsSink => {
+        const sink: AnalyticsSink = event => {
+          events.push(event)
+        }
+        sink.onLeaving = onLeaving
+        return sink
+      }
+      const path = '/me/follows/team/tem_example'
+      expect(await observeApi('PUT', path, async () => 1, capture)).equals(1)
+      expect(
+        await refusal(
+          observeApi(
+            'PUT',
+            path,
+            async () => {
+              throw error
+            },
+            capture
+          )
+        )
+      ).equals(error)
+    }
+    expect(events).deep.equals([
+      'follow_changed',
+      'api_failed',
+      'follow_changed',
+      'api_failed'
+    ])
+  })
+
+  it('asks for nothing on leaving but for a follow or an unfollow', async () => {
+    const page = new Page()
+    for (const [method, path] of [
+      ['GET', '/teams?query=example'],
+      ['POST', '/join/example/redeem'],
+      ['POST', '/teams'],
+      ['GET', '/me/follows/team/tem_example'],
+      ['PUT', '/me/follows/team/not-a-team']
+    ])
+      await observeApi(method, path, async () => ({}), page.capture)
+    expect(page.registered).equals(0)
+  })
+})
