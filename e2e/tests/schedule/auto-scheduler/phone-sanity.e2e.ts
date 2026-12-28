@@ -328,18 +328,7 @@ async function interleagueGames(ctx: HarnessContext): Promise<void> {
     off[n] < 2 ? [] : [{ n, ms: Math.round(ms), off: off[n], scrolled }]
   )
   const moved = `the frames the group’s name moved in: ${JSON.stringify(late)}`
-  if (platform === 'ios') expect(late.length, moved).equals(0)
-  else {
-    // Android tells of a scroll once it is drawn, so the name can follow its
-    // columns a frame late: by what they moved in it, for one filmed frame,
-    // now and then.
-    expect(late.length, moved).at.most(Math.max(2, places.length * 0.05))
-    for (const { n, off: far } of late) {
-      expect(far, moved).at.most(places[n].scrolled + 2)
-      expect(off[n - 1], `${moved}, the one before`).lessThan(2)
-      expect(off[n + 1], `${moved}, the one after`).lessThan(2)
-    }
-  }
+  expect(late.length, moved).equals(0)
   expect(
     (await boxNamed(m, cell)).x,
     'the first group’s last column, scrolled'
@@ -411,8 +400,10 @@ async function interleagueGames(ctx: HarnessContext): Promise<void> {
   await m.waitForAnimationToEnd()
   await m.assertVisible(warnings)
   await m.takeScreenshot(ctx.artifact(`step-6-${platform}-warned.png`))
+  // To the step's title: the cell alone could be in sight yet under the
+  // page's header, which would take the tap.
   await m.scrollUntilVisible({
-    element: { id: cell },
+    element: { text: '.*Step 6:.*' },
     direction: 'UP',
     maxScrolls: 30
   })
