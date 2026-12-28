@@ -6,10 +6,16 @@ import {
   teamTint
 } from '../../../../src/app/components/teamTile'
 import { makeId } from '../../../../src/common/ids'
+import type { CheckpointSpec } from '../../../core/checkpoint'
 import type { FixtureManifest } from '../../../core/fixtures'
 import { eventually } from '../../../core/readback'
-import { defineHarness, type HarnessContext } from '../../../core/spec'
+import {
+  defineHarness,
+  type HarnessContext,
+  type WebSession
+} from '../../../core/spec'
 import type { Web } from '../../../core/webReads'
+import { overlayScrollbars } from '../../../rigs/motionSession'
 import {
   giveLeaguePicture,
   leavesReading,
@@ -129,6 +135,35 @@ async function rowHolds(
   for (const line of lines) expect(row, `the row of ${name}`).includes(line)
 }
 
+/**
+ * Checkpoint `id` with its picture, the page scrolled to `at` when given.
+ * Mason's browsers differ in whether a scrollbar takes width, and one that
+ * does cuts names short, so the page is scrolled, read and pictured with
+ * scrollbars that take none, as on a phone and a Mac. `also` names more to
+ * mask; `glow` masks what shines through the header from tiles under it.
+ */
+async function pictured(
+  ctx: HarnessContext,
+  web: WebSession,
+  world: FixtureManifest,
+  id: string,
+  options: Omit<CheckpointSpec, 'golden'> & {
+    at?: string
+    also?: string[]
+    glow?: boolean
+  }
+): Promise<void> {
+  const { at, also = [], glow = false, ...checks } = options
+  await overlayScrollbars(web, async () => {
+    if (at != null) await scrollTo(web, at)
+    const mask = glow ? [...also, await maskGlow(web)] : also
+    await ctx.checkpoint(id, {
+      ...checks,
+      golden: await stableGolden(web, world.nonce, mask)
+    })
+  })
+}
+
 export default defineHarness({
   id: 'platform/display-names/labels-and-tiles',
   title:
@@ -167,8 +202,8 @@ export default defineHarness({
       await louCoachesLeague(ctx, world)
       const web = await signedInPage(ctx, 'leagueAdmin', PHONE, STILL)
       await openSettled(ctx, web, screens(world).leaguePeople, 'Cal Ripken')
-      await scrollTo(web, 'Cal Ripken')
-      await ctx.checkpoint('league-admins', {
+      await pictured(ctx, web, world, 'league-admins', {
+        at: 'Cal Ripken',
         expect: [{ text: 'Cal Ripken' }],
         readBack: async () => {
           expect(await leavesReading(web, 'Cal R'), 'no Cal R').equals(0)
@@ -177,8 +212,7 @@ export default defineHarness({
             'Coach',
             named(world, 'Demo Hawks')
           ])
-        },
-        golden: await stableGolden(web, world.nonce)
+        }
       })
     },
 
@@ -186,21 +220,20 @@ export default defineHarness({
       const { world, web } = await reader(ctx, 'leagueAdmin')
       await openPicker(ctx, web, 'Ripken')
       await contains(web, 'Cal Ripken')
-      await ctx.checkpoint('chat-picker', {
+      await pictured(ctx, web, world, 'chat-picker', {
         expect: [{ text: 'Cal Ripken' }],
         readBack: async () => {
           expect(await leavesReading(web, 'Cal R'), 'no Cal R').equals(0)
           await rowHolds(web, 'Cal Ripken', [named(world, 'Demo Owls')])
-        },
-        golden: await stableGolden(web, world.nonce)
+        }
       })
     },
 
     'roster-guardian-line': async ctx => {
       const { world, web } = await reader(ctx, 'leagueAdmin')
       await openSettled(ctx, web, screens(world).hawks, 'Josh Smith')
-      await scrollTo(web, 'Josh Smith')
-      await ctx.checkpoint('team-roster', {
+      await pictured(ctx, web, world, 'team-roster', {
+        at: 'Josh Smith',
         expect: [{ text: 'Josh Smith' }],
         readBack: async () => {
           // His guardian's line names her, and no team.
@@ -209,7 +242,7 @@ export default defineHarness({
           for (const line of guardians)
             expect(line).not.include(named(world, 'Demo Hawks'))
         },
-        golden: await stableGolden(web, world.nonce, [await maskGlow(web)])
+        glow: true
       })
     },
 
@@ -225,20 +258,19 @@ export default defineHarness({
         screens(world).division,
         named(world, 'Demo Hawks')
       )
-      await ctx.checkpoint('division-picture', {
+      await pictured(ctx, web, world, 'division-picture', {
         readBack: async () => {
           await eventually(async () => {
             const tile = await tileBeside(web, division, picture)
             expect(tile.pictures.length, 'the league’s picture').greaterThan(0)
             expect(tile.letters, 'no initials').deep.equals([])
           }, 15000)
-        },
-        golden: await stableGolden(web, world.nonce)
+        }
       })
       // And its chats, in the chat list.
       await openChat(ctx, web, '/chat', division)
       const chatRows = `[aria-label*="${division}"]`
-      await ctx.checkpoint('division-chat', {
+      await pictured(ctx, web, world, 'division-chat', {
         readBack: async () => {
           expect(
             await web.web.evaluate(
@@ -255,9 +287,7 @@ export default defineHarness({
         },
         // The division's, league's and teams' chats are listed in an order
         // their ids set: each row of this world's is masked whole.
-        golden: await stableGolden(web, world.nonce, [
-          `[aria-label*="${world.nonce}"]`
-        ])
+        also: [`[aria-label*="${world.nonce}"]`]
       })
     },
 
@@ -320,7 +350,7 @@ export default defineHarness({
         screens(world).tournamentOrgs,
         named(world, 'Demo League B')
       )
-      await ctx.checkpoint('tiles', {
+      await pictured(ctx, web, world, 'tiles', {
         readBack: async () => {
           holds(
             tileTint(
@@ -336,16 +366,17 @@ export default defineHarness({
               'the reader himself'
             )
           )
-        },
-        golden: await stableGolden(web, world.nonce)
+        }
       })
     },
 
     'practice-coach-full': async ctx => {
       const { world, web } = await reader(ctx, 'leagueAdmin')
       await openSettled(ctx, web, screens(world).practice, 'Lou Piniella')
-      await scrollTo(web, 'Lou Piniella')
-      await ctx.checkpoint('event-attendance', {
+      await pictured(ctx, web, world, 'event-attendance', {
+        // The last row, so the page stands at its end: part way down it stops
+        // where the header's title is half faded in.
+        at: 'Ken Griffey',
         expect: [{ text: 'Lou Piniella' }],
         readBack: async () => {
           const lou = await leavesWith(web, 'Lou ')
@@ -353,13 +384,14 @@ export default defineHarness({
           for (const name of lou) expect(name).equals('Lou Piniella')
           expect(await leavesWith(web, 'Coach')).length.greaterThan(0)
           await rowHolds(web, 'Josh Smith', ['B:R • T:R'])
+          await rowHolds(web, 'Ken Griffey', ['Guardian of Josh Smith'])
           // The practice's hours, in the page's own zone.
           const hours = await leavesWith(web, 'PM')
           expect(hours.map(text => text.replace(/\s/g, ' '))).include(
             '5:00 PM – 8:00 PM'
           )
         },
-        golden: await stableGolden(web, world.nonce)
+        glow: true
       })
     },
 
@@ -368,8 +400,8 @@ export default defineHarness({
       await louCoachesLeague(ctx, world)
       const web = await signedInPage(ctx, 'member', PHONE, STILL)
       await openSettled(ctx, web, screens(world).leaguePeople, 'Cal R')
-      await scrollTo(web, 'Cal R')
-      await ctx.checkpoint('member-admins', {
+      await pictured(ctx, web, world, 'member-admins', {
+        at: 'Cal R',
         expect: [{ text: 'Cal R' }],
         readBack: async () => {
           await absent(web, 'Cal Ripken')
@@ -382,8 +414,7 @@ export default defineHarness({
               'Cal Ripken, to the member'
             )
           )
-        },
-        golden: await stableGolden(web, world.nonce)
+        }
       })
     },
 
@@ -392,8 +423,8 @@ export default defineHarness({
       await joshesJoinLeague(ctx, world)
       const web = await signedInPage(ctx, 'member', DESKTOP, STILL)
       await openSettled(ctx, web, screens(world).divisionPeople, 'Josh S')
-      await scrollTo(web, 'Josh S')
-      await ctx.checkpoint('twin-names', {
+      await pictured(ctx, web, world, 'twin-names', {
+        at: 'Josh S',
         readBack: async () => {
           expect(await leavesReading(web, 'Josh S'), 'two Josh S').equals(2)
           await absent(web, 'Josh Sm')
@@ -417,8 +448,7 @@ export default defineHarness({
             ),
             'the reader’s row, with his team'
           ).equals(1)
-        },
-        golden: await stableGolden(web, world.nonce)
+        }
       })
     },
 
@@ -465,8 +495,8 @@ export default defineHarness({
       // Rickey Henderson, held only by an open add, short, and no guardian
       // of his.
       await openSettled(ctx, web, pages.owls, 'Rickey H')
-      await scrollTo(web, 'Rickey H')
-      await ctx.checkpoint('held-player', {
+      await pictured(ctx, web, world, 'held-player', {
+        at: 'Rickey H',
         expect: [{ text: 'Rickey H' }, { text: 'Josh Staumont' }],
         readBack: async () => {
           await absent(web, 'Rickey Henderson')
@@ -477,7 +507,7 @@ export default defineHarness({
           expect(line).not.include('Guardian')
           expect(line).not.include('Dave')
         },
-        golden: await stableGolden(web, world.nonce, [await maskGlow(web)])
+        glow: true
       })
     }
   }
