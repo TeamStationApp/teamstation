@@ -1,4 +1,5 @@
 import { MAX_ASK_OPTIONS } from '../../common/api'
+import { OUTFIELD_POSITIONS } from '../../common/gamePlan'
 import {
   type BallInPlayAction,
   cleanAction,
@@ -15,7 +16,10 @@ import {
   withoutBlankPlayers
 } from '../../common/scoring/actions'
 import { baseOutWordsSaid } from '../../common/scoring/baseOutWords'
-import { unplacedCaughtFoul } from '../../common/scoring/caughtFoul'
+import {
+  caughtFoulReading,
+  fieldersSaid
+} from '../../common/scoring/caughtFoul'
 import {
   fieldingIds,
   positionSaid,
@@ -34,6 +38,10 @@ import {
   type RosterTool,
   type SaidRosterCommand
 } from '../../common/scoring/rosterCommands'
+import {
+  type ListedPlayer,
+  rosterNames
+} from '../../common/scoring/rosterNames'
 import { DICTATION_VOCABULARY, heardAs } from '../../common/scoring/vocabulary'
 import {
   type Choice,
@@ -419,15 +427,54 @@ function doublePlayBy(
   return transcript => said.test(transcript)
 }
 
+/** A pitch fouled off, which "a foul pop off the end of the bat" is not. */
+const FOULED_OFF =
+  /\bfoul(?:s|ed)?\s+(?:(?!pop|fly|flies|out)[\w'’-]+\s+){0,4}?off\b(?!\s+(?:the|his|her)\s+(?:end\s+of\s+(?:the|his|her)\s+)?bat\b)/gi
+/** "Foul ball, he pops out": a pitch, then the out of a later one. */
+const FOUL_THEN_HE_IS_OUT =
+  /\bfoul(?:\s+ball)?\s*,\s*(?:and\s+)?(?:he|she|they)\s+(?:pop(?:s|ped)?|fl(?:y|ies|ied))\s+(?:out|up)\b(?!.*\bfoul)/i
+/** A ball hit in the air. A foul tip and the foul line are none. */
+const BALL_IN_THE_AIR =
+  /\b(?:pop(?:s|ped|[\s-]?ups?|[\s-]?outs?)?|fl(?:y|ies|ied)(?:[\s-]?outs?)?|line[\s-]drives?|liners?|lines|lined|foul(?:s|ed)?(?![\s-]+(?:tip|line|territory)))\b/i
+const BALL_ON_THE_GROUND =
+  /\b(?:ground(?:s|ed|er|ers)?|bunt(?:s|ed)?|choppers?|rollers?|dribblers?)\b/i
+/** A throw, or a runner out or tagging: what a later clause gives a base. */
+const THROW_OR_RUNNER_OUT =
+  /\b(?:throw(?:s|n|ing)?|threw|tag(?:s|ged|ging)?|doubled\s+(?:off|up)|out\s+at\s+(?:first|second|third|home|the\s+plate)|runner(?:['’]s|\s+(?:is|was|gets|got))\s+(?:\w+\s+)?out)\b/i
+
+/**
+ * Whether the words give a ball in the air to a fielder and also say what
+ * draws the model to another: a pitch fouled off, a throw, or a runner out
+ * or tagging. An outfielder said by his position is never taken for the
+ * fielder at a base.
+ */
+function fielderAmongOthers(
+  transcript: string,
+  names: readonly ListedPlayer[]
+): boolean {
+  const batted = transcript.replace(FOULED_OFF, ' ')
+  return (
+    (batted !== transcript || THROW_OR_RUNNER_OUT.test(batted)) &&
+    BALL_IN_THE_AIR.test(batted) &&
+    !BALL_ON_THE_GROUND.test(batted) &&
+    fieldersSaid(transcript, names).some(
+      said =>
+        !('position' in said) ||
+        !(OUTFIELD_POSITIONS as readonly string[]).includes(said.position)
+    )
+  )
+}
+
 /**
  * Rules given only to a sentence whose words call for them, in its game
  * message, so every other sentence is read with the same prompt as before:
  * each is a reading the model got wrong, and as a standing rule each moved
- * how it read sentences it had nothing to do with.
+ * how it read sentences it had nothing to do with. `said` is given the
+ * players the game lists beside the sentence.
  */
 export const SENTENCE_RULES: ReadonlyArray<{
   name: string
-  said: (transcript: string) => boolean
+  said: (transcript: string, names: readonly ListedPlayer[]) => boolean
   rule: string
   /** Given only with `InterpreterConfig.keepsBases`. */
   keepsBases?: true
@@ -504,15 +551,47 @@ export const SENTENCE_RULES: ReadonlyArray<{
     // empty gameFlow override (e2e dictation E21, 3 of 7 runs).
     // What places a caught foul, or names its fielder, is read as the app
     // reads it (common/scoring/caughtFoul), so the two agree.
-    said: unplacedCaughtFoul,
+    said: (transcript, names) => caughtFoulReading(transcript, names).unplaced,
     rule: `- A caught foul the scorer does not place (no part of the field, no base
   it came down near, no fielder) is ballInPlay with trajectory popup and no
   direction, depth or fielder, then result field_out with outBy catch and
-  foulCaught, then any runner's move. Never invent a direction: the game
-  credits the catch. The out is that result call, never a gameFlow call.
+  foulCaught, then a runnerMovement for each runner the words move or put
+  out: "the catcher throws to second and the runner is out" is the "On first"
+  runner to 2B, out, a second out. Never invent a direction or a fielder:
+  leave both fields out, with no "None" or "unknown" in them, and the game
+  credits the catch. "Fouls out to end the inning" says when, not to whom.
+  The out is that result call, never a gameFlow call.
   "The runner on second tags up to third on the foul popout" is ballInPlay
   popup, result field_out with outBy catch and foulCaught, and
   runnerMovement of the "On second" runner to 3B.`
+  },
+  {
+    name: 'A FOUL BALL AND THEN AN OUT',
+    // Said with a comma, the foul and the out were read as one caught foul.
+    said: transcript => FOUL_THEN_HE_IS_OUT.test(transcript),
+    rule: `- "Foul ball, he pops out" is two pitches: pitch F for the foul ball, then
+  a later pitch he pops out on, a fair ball. That is pitch F, ballInPlay
+  popup, and result field_out with outBy catch and no foulCaught. A foul ball
+  is a strike, never the ball that was caught.`
+  },
+  {
+    name: 'THE FIELDER A BALL WAS HIT TO',
+    // The model gave the catch to the fielder at the base a later clause
+    // names, or wrote him by name, which can lose the play.
+    said: fielderAmongOthers,
+    rule: `- The fielder or the base said with the batted ball is who caught it,
+  whatever base a later clause names. Set the ballInPlay fielder to his tag,
+  never his name. Each entry of the Fielders line is a position, a name, a
+  number and last his tag, so "pops up to second" is the tag that ends the
+  entry starting "2B", not the one written before "2B". A batter or a runner
+  is never the fielder, though ROSTERS gives him the same position.
+- Pitches fouled off before it are pitch F. They make no caught foul: leave
+  foulCaught off the result.
+- The calls keep their order: ballInPlay, its result, then the runner's own
+  runnerMovement, out or safe. "Pop up to third. The runner tags and is
+  thrown out at second" is ballInPlay popup to the third baseman, result
+  field_out with outBy catch, and runnerMovement of the "On first" runner to
+  2B, out, with fielders left off.`
   },
   {
     name: "A FIELDER'S CHOICE AND NO KIND OF BALL",
@@ -546,11 +625,16 @@ export const SENTENCE_RULES: ReadonlyArray<{
 
 /**
  * The sentence rules a sentence's words call for, each after a blank line.
- * `keepsBases` is the config's.
+ * `keepsBases` is the config's, and `names` the players the game lists.
  */
-export function sentenceRules(transcript: string, keepsBases = false): string {
+export function sentenceRules(
+  transcript: string,
+  keepsBases = false,
+  names: readonly ListedPlayer[] = []
+): string {
   return SENTENCE_RULES.filter(
-    rule => (rule.keepsBases !== true || keepsBases) && rule.said(transcript)
+    rule =>
+      (rule.keepsBases !== true || keepsBases) && rule.said(transcript, names)
   )
     .map(rule => `\n\n${rule.name}\n${rule.rule}`)
     .join('')
@@ -1448,7 +1532,7 @@ export class Interpretation {
       !(choiceRules !== '' && /\bthr(?:ows?|ew|own)\b/i.test(transcript))
         ? `\n\nBASE OUTS AND THE THIRD OUT\n${BASE_OUT_INSTRUCTIONS}`
         : ''
-    const game = `${gamePrompt(context)}${choiceRules}${baseOutRules}${placeSections(transcript)}${sentenceRules(transcript, config.keepsBases)}`
+    const game = `${gamePrompt(context)}${choiceRules}${baseOutRules}${placeSections(transcript)}${sentenceRules(transcript, config.keepsBases, rosterNames(context))}`
     this.players = {
       ids: taggedIds(context),
       fielding: fieldingIds(context),

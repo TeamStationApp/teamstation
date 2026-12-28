@@ -6,7 +6,7 @@ import {
   toolSchema,
   toolsWithoutKeptBases
 } from '../../common/scoring/actions'
-import { unplacedCaughtFoul } from '../../common/scoring/caughtFoul'
+import { caughtFoulReading } from '../../common/scoring/caughtFoul'
 import { PITCH_TYPE_NAMES } from '../../common/scoring/pitchType'
 import { tagOf, writtenTag } from '../../common/scoring/playerTags'
 import {
@@ -14,7 +14,13 @@ import {
   rosterToolSchema,
   type SaidRosterCommand
 } from '../../common/scoring/rosterCommands'
+import type { ListedPlayer } from '../../common/scoring/rosterNames'
 import { DICTATION_VOCABULARY } from '../../common/scoring/vocabulary'
+import {
+  caughtFoulPhrases,
+  caughtFoulPlayers,
+  caughtFoulRoster
+} from '../../test/dictationCaughtFouls'
 import { placePhrases } from '../../test/dictationPlacePhrases'
 import {
   ASK_SCORER,
@@ -104,10 +110,13 @@ function config(
 }
 
 describe('rules given only to the sentences that call for them', function () {
-  const given = (transcript: string): string[] =>
-    [...sentenceRules(transcript).matchAll(/\n\n([A-Z' ]+)\n/g)].map(
-      match => match[1]
-    )
+  const given = (
+    transcript: string,
+    names: readonly ListedPlayer[] = caughtFoulPlayers
+  ): string[] =>
+    [
+      ...sentenceRules(transcript, false, names).matchAll(/\n\n([A-Z' ]+)\n/g)
+    ].map(match => match[1])
   it('gives each rule to its own sentences and to no other', function () {
     expect(
       given('Double to left center, and the runner on second holds at third')
@@ -181,8 +190,6 @@ describe('rules given only to the sentences that call for them', function () {
       'Foul ball, the runner is caught off second.',
       'Foul ball, the runner is caught trying to steal second.',
       'Foul ball, and the runner is caught in a rundown between first and second.',
-      // A foul tipped off is a pitch; the pop up is fair.
-      'Fouled off two pitches, then pops up to second.',
       // Behind the plate is a place: the catcher's.
       'Foul popup behind the plate, caught.',
       // So is the edge of foul ground: a wall, a fence, the stands.
@@ -191,25 +198,145 @@ describe('rules given only to the sentences that call for them', function () {
       'Foul pop caught in front of the dugout.',
       // A foul pitch, then a fair ball out to a fielder or a base.
       'Foul ball, strike two. Kai pops out to Remy.',
-      'Fouled one off, then pops up to second.',
       'Foul ball. Fly out to second.',
       'Foul ball, strike one. Then he pops out to first.'
     ])
       expect(given(plain), plain).deep.equals([])
   })
 
-  it('gives the caught-foul rule exactly where the shared reading finds an unplaced caught foul', function () {
-    for (const said of [
-      'Foul pop up, caught.',
-      'Foul popout retires the side.',
-      'Foul ball, then he pops out.',
-      'Foul pop caught by Remy.',
-      'Foul tip, caught.',
-      'Foul popout, the runner on third tags and crosses the plate.'
-    ])
-      expect(given(said).includes('A CAUGHT FOUL AND NO PLACE'), said).equals(
-        unplacedCaughtFoul(said)
+  describe('of a caught foul nobody placed', function () {
+    const rosters = (['away', 'home'] as const)
+      .map(side =>
+        [
+          `${side.toUpperCase()} — ${side === 'away' ? 'Hawks' : 'Owls'}`,
+          ...caughtFoulRoster[side].map(
+            ({ name, jersey }) =>
+              `  ${name}${jersey === '' ? '' : ` #${jersey}`} — bench`
+          )
+        ].join('\n')
       )
+      .join('\n')
+    const gameSent = async (
+      context: string,
+      transcript: string
+    ): Promise<string> => {
+      const stub = provider([])
+      await new Interpretation(config(stub.fetch), context, transcript).start()
+      return stub.sent[0].body.messages[1].content ?? ''
+    }
+    const rule = 'A CAUGHT FOUL AND NO PLACE'
+
+    for (const { said, unplaced } of caughtFoulPhrases)
+      it(`${unplaced ? 'is sent' : 'is not sent'} for "${said}"`, async function () {
+        expect(caughtFoulReading(said, caughtFoulPlayers).unplaced).equals(
+          unplaced
+        )
+        const sent = await gameSent(
+          `Top of the 1st, 0 outs.\nROSTERS\n${rosters}`,
+          said
+        )
+        expect(sent.includes(rule)).equals(unplaced)
+      })
+
+    it('reads a context with no ROSTERS, which names nobody', async function () {
+      const context = 'Top of the 1st, 0 outs.'
+      expect(await gameSent(context, 'Foul pop caught by Remy.')).includes(rule)
+      expect(
+        await gameSent(context, 'Foul pop caught by the catcher.')
+      ).not.includes(rule)
+    })
+  })
+
+  describe('of a foul ball and then an out', function () {
+    const rule = 'A FOUL BALL AND THEN AN OUT'
+    for (const said of [
+      'Foul ball, he pops out.',
+      'Foul ball, and he flies out.',
+      'Foul, she popped up.'
+    ])
+      it(`is the only one sent for "${said}"`, function () {
+        expect(given(said)).deep.equals([rule])
+      })
+
+    for (const said of [
+      'Foul ball, then he pops out.',
+      'Two fouls and he pops out.',
+      'Foul ball, he pops out foul.',
+      'Foul ball, caught.',
+      'Foul ball, the runner is caught off second.'
+    ])
+      it(`is not sent for "${said}"`, function () {
+        expect(given(said)).not.includes(rule)
+      })
+
+    it('makes the foul a pitch and the out a fair ball', function () {
+      expect(sentenceRules('Foul ball, he pops out.')).match(
+        /pitch F, ballInPlay\s+popup, and result field_out with outBy catch and no foulCaught/
+      )
+    })
+  })
+
+  describe('of the fielder a ball was hit to', function () {
+    const rule = 'THE FIELDER A BALL WAS HIT TO'
+    for (const said of [
+      'Fouled off two pitches, then pops up to second.',
+      'Fouled one off, then pops up to second.',
+      'Pop up to third. The runner tags and is thrown out at second.'
+    ])
+      it(`is the only one sent for "${said}"`, function () {
+        expect(given(said)).deep.equals([rule])
+      })
+
+    for (const said of [
+      'Fouls it off, then lines out to short.',
+      'Line drive to short, the runner is doubled off.',
+      'Pops out to Remy, and the runner is out at second.',
+      'Fly ball caught by the shortstop. The runner at third tags up and scores.'
+    ])
+      it(`is sent for "${said}"`, function () {
+        expect(given(said)).includes(rule)
+      })
+
+    for (const said of [
+      'Pops up to second.',
+      // No fielder said with the ball.
+      'Fouled off two pitches, then pops out.',
+      'Pop fly to left. The runner tags and is thrown out at second.',
+      'Fly out to center sends Evan to third.',
+      // An outfielder is at no base.
+      'Fly ball caught by the left fielder. The runner at third tags up and scores.',
+      // A ball on the ground.
+      'Fouled one off, then grounds out to second.',
+      'Grounds out to short, the runner is out at second.',
+      // No pitch fouled off, and no batted ball.
+      'Foul pop off the end of the bat, caught by the catcher.',
+      'Foul tip caught by the catcher, who throws to second.'
+    ])
+      it(`is not sent for "${said}"`, function () {
+        expect(given(said)).not.includes(rule)
+      })
+
+    it('knows a fielder by name only when the game lists him', function () {
+      const said = 'Pops out to Remy, and the runner is out at second.'
+      expect(given(said, [])).not.includes(rule)
+    })
+
+    it('gives the catch to the fielder said with the ball, and keeps the out', function () {
+      const text = sentenceRules('Fouled one off, then pops up to second.')
+      expect(text).match(
+        /The fielder or the base said with the batted ball is who caught it,\s+whatever base a later clause names/
+      )
+      expect(text).match(
+        /"pops up to second" is the tag that ends the\s+entry starting "2B", not the one written before "2B"/
+      )
+      expect(text).match(/A batter or a runner\s+is never the fielder/)
+      expect(text).match(
+        /Pitches fouled off before it are pitch F\. They make no caught foul/
+      )
+      expect(text).match(
+        /"Pop up to third\. The runner tags and is\s+thrown out at second" is ballInPlay popup to the third baseman, result\s+field_out with outBy catch, and runnerMovement of the "On first" runner to\s+2B, out/
+      )
+    })
   })
 
   it('corrects the outs only for a sentence with an out count that asks for a change, and only for an app that keeps the runners', function () {
