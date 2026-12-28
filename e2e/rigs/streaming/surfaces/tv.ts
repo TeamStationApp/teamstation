@@ -1,4 +1,5 @@
 import { BlockedError, HarnessError } from '../../../core/result'
+import { readClock, type TileClock } from '../clockReader'
 import { type HierarchyNode, readScreen } from './hierarchy'
 import { decodePng, type Rect, regionAdvancing } from './regions'
 import {
@@ -100,6 +101,27 @@ export function tvHierarchy(elements: TvElement[]): HierarchyNode {
         }
       })
   }
+}
+
+/**
+ * Each tile's burned-in clock, from a picture of the TV and the dump that
+ * places the tiles in it. One picture holds every tile, so their clocks were
+ * showing at the same moment.
+ */
+export function tvClocks(dump: string, png: Uint8Array): TileClock[] {
+  const { screen, tiles } = readScreen(tvHierarchy(parseTvDump(dump)))
+  if (screen == null) return []
+  const picture = decodePng(png)
+  const scale = picture.width / (screen.x + screen.width)
+  return tiles.map(({ angle, bounds }) => ({
+    angle,
+    reading: readClock(picture, {
+      x: bounds.x * scale,
+      y: bounds.y * scale,
+      w: bounds.width * scale,
+      h: bounds.height * scale
+    })
+  }))
 }
 
 export interface TvOptions {

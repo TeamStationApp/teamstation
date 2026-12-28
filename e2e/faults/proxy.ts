@@ -11,6 +11,7 @@ import type { Duplex } from 'node:stream'
 import { sendReply, upstreamFailed } from '../core/forward'
 import type { ServerError } from '../core/invariants'
 import type { ChatRecording } from './chatRecording'
+import type { PlaylistRecord } from './playlistRecord'
 import { PersonLookup } from './requestPerson'
 import {
   type ClassedRequest,
@@ -51,6 +52,8 @@ export interface FaultProxyOptions {
    * (`watchLoggedRequest`).
    */
   logRequest?: (row: LoggedRequest) => void
+  /** Keeps what each playlist a player reads was answered; none by default. */
+  playlists?: PlaylistRecord
   /**
    * Request rules (`requestRules.ts`), asked about each request after the
    * gates and before the delay, and about each socket upgrade; none by default.
@@ -384,6 +387,7 @@ export async function startFaultProxy(
   const server: Server = createServer((req, res) => {
     if (options.logRequest != null)
       watchLoggedRequest(req, res, options.logRequest)
+    options.playlists?.watch(req, res)
     if (
       options.control?.(req, res) === true ||
       options.scoringOutage?.request(req) === true

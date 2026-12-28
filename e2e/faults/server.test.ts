@@ -23,6 +23,7 @@ import { stackControl } from '../core/harness'
 import { stackDatabase } from './database'
 import { MAIL_PORT } from './mailCapture'
 import { PagesStandIn } from './pages'
+import type { PlaylistRow } from './playlistRecord'
 import type { CollectorLink, ValkeyReader } from './server'
 import {
   capturesFromConfig,
@@ -1102,6 +1103,47 @@ describe('the fault server’s request log', function () {
         /^analytics POST \/api\/v1\/analytics\/events 409 \d+ms at /
       )
       expect(started.proxy.errors).deep.equals([])
+    } finally {
+      await started.close()
+      api.close()
+    }
+  })
+})
+
+describe('the fault server’s playlist record', function () {
+  it('answers what each player was sent since a moment, to the token’s holder alone', async function () {
+    const playlist = '#EXTM3U\n#EXTINF:4.000,\nseg0.m4s\n'
+    const api = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/vnd.apple.mpegurl' })
+      res.end(playlist)
+    })
+    const apiPort = await listen(api)
+    const started = await startFaultServer({
+      listen: { host: '127.0.0.1', port: 0 },
+      target: `http://127.0.0.1:${apiPort}`,
+      token: TOKEN,
+      log: () => undefined
+    })
+    try {
+      const base = started.proxy.url
+      const rows = async (since: number): Promise<PlaylistRow[]> => {
+        const reply = await fetch(`${base}/__e2e/playlists?since=${since}`, {
+          headers: { authorization: `Bearer ${TOKEN}` }
+        })
+        return ((await reply.json()) as { playlists: PlaylistRow[] }).playlists
+      }
+      const read = async (video: string): Promise<string> =>
+        await (
+          await fetch(`${base}/api/v1/videos/${video}/hls/index.m3u8?t=secret`)
+        ).text()
+      expect(await read('v1')).equals(playlist)
+      await new Promise(resolve => setTimeout(resolve, 5))
+      const between = Date.now()
+      expect(await read('v2')).equals(playlist)
+      expect((await rows(0)).map(row => row.video)).deep.equals(['v1', 'v2'])
+      expect((await rows(between)).map(row => row.video)).deep.equals(['v2'])
+      expect(JSON.stringify(await rows(0))).not.includes('secret')
+      expect((await fetch(`${base}/__e2e/playlists`)).status).equals(401)
     } finally {
       await started.close()
       api.close()

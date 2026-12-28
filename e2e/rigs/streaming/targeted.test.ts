@@ -552,11 +552,13 @@ describe('running a targeted scenario', function () {
         expect(session.takeStartMs).equals(T0)
         expect(session.now()).equals(T0 + 60_000)
         // Each phone watcher carries its leased device; Chrome and the TV do not.
+        // The TV's kit takes its own steps; the browser and the phone are attached.
         expect(session.watchers.map(w => w.device != null)).deep.equals([
-          false,
+          true,
           false,
           true
         ])
+        expect(session.watchers[1].tv!.picture).equals(undefined)
         expect(session.clockBase('SynthA')).deep.equals(benchClock())
         expect(session.clockBase('SynthZ')).equals(undefined)
         expect(session.streamId('SynthB')).equals('st-b')
@@ -1093,6 +1095,24 @@ describe('a TV that never signs in', function () {
     const steps = readFileSync(join(r.dir, 'targeted.jsonl'), 'utf8')
     expect(steps).contains('"step":"sign-in","surface":"tv"')
     expect(steps).contains('the TV is still signing in after 8 looks')
+  })
+
+  it('hands on a picture of the TV from a kit that takes one', async function () {
+    const r = rig()
+    const kit = r.deps.tvKit
+    const shot = png(2, 2)
+    r.deps.tvKit = ctx => ({ ...kit(ctx), capture: async () => shot })
+    await runTargeted(
+      r.ctx,
+      '/repo',
+      { synthetic: ['SynthA'], watchers: ['tv'], leadMs: 0 },
+      async session => {
+        const [tv] = session.watchers
+        expect(await tv.tv!.picture!()).equals(shot)
+        await session.record.check(tv, 'look', 'moving', 'moving', true)
+      },
+      r.deps
+    )
   })
 
   it('keeps what its screen last held and a picture of it', async function () {

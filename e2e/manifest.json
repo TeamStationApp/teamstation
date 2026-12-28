@@ -48765,6 +48765,178 @@
       "file": "e2e/tests/playback/live-buffer/player-on-live-hls.e2e.ts"
     },
     {
+      "id": "playback/live-origin/delta-playlist#contract",
+      "title": "A reload of a live playlist costs a player the same however old the game is, and the grid stays in step through a cut and a scrub",
+      "kind": "e2e",
+      "covers": [
+        "src/server/media/skippablePlaylist.ts",
+        "src/server/media/livePlaylists.ts",
+        "src/server/media/spacesHls.ts",
+        "src/server/routes/media.ts",
+        "src/app/player/attachHls.ts",
+        "src/app/player/wallMapping.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "streaming"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ]
+          }
+        }
+      },
+      "services": [
+        "stream-publisher"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "playback/live-origin/delta-playlist",
+      "file": "e2e/tests/playback/live-origin/delta-playlist.e2e.ts"
+    },
+    {
+      "id": "playback/live-origin/delta-playlist#cut-scrub",
+      "title": "A reload of a live playlist costs a player the same however old the game is, and the grid stays in step through a cut and a scrub",
+      "kind": "e2e",
+      "covers": [
+        "src/server/media/skippablePlaylist.ts",
+        "src/server/media/livePlaylists.ts",
+        "src/server/media/spacesHls.ts",
+        "src/server/routes/media.ts",
+        "src/app/player/attachHls.ts",
+        "src/app/player/wallMapping.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "streaming"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ]
+          }
+        }
+      },
+      "services": [
+        "stream-publisher"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "playback/live-origin/delta-playlist",
+      "file": "e2e/tests/playback/live-origin/delta-playlist.e2e.ts"
+    },
+    {
+      "id": "playback/live-origin/delta-playlist#web-grid",
+      "title": "A reload of a live playlist costs a player the same however old the game is, and the grid stays in step through a cut and a scrub",
+      "kind": "e2e",
+      "covers": [
+        "src/server/media/skippablePlaylist.ts",
+        "src/server/media/livePlaylists.ts",
+        "src/server/media/spacesHls.ts",
+        "src/server/routes/media.ts",
+        "src/app/player/attachHls.ts",
+        "src/app/player/wallMapping.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "streaming"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ]
+          }
+        }
+      },
+      "services": [
+        "stream-publisher"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "playback/live-origin/delta-playlist",
+      "file": "e2e/tests/playback/live-origin/delta-playlist.e2e.ts"
+    },
+    {
+      "id": "playback/live-origin/delta-playlist-tv#cut-camera",
+      "title": "TeamStation TV keeps four live angles in step after a cut older than a delta playlist lists",
+      "kind": "e2e",
+      "covers": [
+        "src/server/media/skippablePlaylist.ts",
+        "src/server/media/livePlaylists.ts",
+        "src/server/media/spacesHls.ts",
+        "src/server/routes/media.ts",
+        "src/app/tv/TvPlayer.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [
+            {
+              "role": "tv",
+              "needs": [
+                "apple-tv",
+                "tv-picture"
+              ],
+              "simulator": "never"
+            }
+          ],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ]
+          }
+        }
+      },
+      "services": [
+        "stream-publisher"
+      ],
+      "apps": [
+        "teamstation-tvos"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "playback/live-origin/delta-playlist-tv",
+      "file": "e2e/tests/playback/live-origin/delta-playlist-tv.e2e.ts"
+    },
+    {
       "id": "playback/live-origin/phone-playback#plays-to-the-end",
       "title": "An iPhone plays a live stream from the Space, in Safari and in the app, on to the recording’s end",
       "kind": "e2e",

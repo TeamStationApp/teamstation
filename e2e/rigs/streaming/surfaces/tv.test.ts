@@ -1,13 +1,16 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
+import { PNG } from 'pngjs'
 
 import { BlockedError, HarnessError } from '../../../core/result'
+import { drawnPicture } from '../clockReader.test'
 import { awaitable, fakeDevice, fixture, noSleep, png } from './fakes.test'
 import { readScreen } from './hierarchy'
 import {
   masonTvCapture,
   masonTvRemote,
   parseTvDump,
+  tvClocks,
   type TvDevice,
   tvDumpText,
   type TvElement,
@@ -76,6 +79,37 @@ describe('the TV surface', function () {
       ['SynthA', 0],
       ['SynthB', 960]
     ])
+  })
+
+  it('reads each tile’s clock from one picture, where the dump places it', function () {
+    // Two half-size frames side by side on a picture twice the dump's scale.
+    const at = Date.UTC(2026, 10, 14, 17, 4, 5, 678)
+    const left = drawnPicture('SYNTHA', 2, at)
+    const right = drawnPicture('SYNTHB', 2, at + 400)
+    const { width, height } = left
+    const wide = new PNG({ width: width * 2, height })
+    for (let y = 0; y < height; y++) {
+      const from = y * width * 4
+      const row = y * width * 8
+      wide.data.set(left.data.slice(from, from + width * 4), row)
+      wide.data.set(right.data.slice(from, from + width * 4), row + width * 4)
+    }
+    const tile = (n: number, angle: string): string =>
+      `Button, 0x${n}, {{${((n - 2) * width) / 2}, 0.0}, {${width / 2}, ${height / 2}}}, identifier: 'tv-angle-${n - 2}', label: 'Camera ${angle}'`
+    const clocks = tvClocks(
+      [
+        `Other, 0x1, {{0.0, 0.0}, {${width}, ${height / 2}}}, identifier: 'tv-player'`,
+        tile(2, 'SynthA'),
+        tile(3, 'SynthB')
+      ].join('\n'),
+      PNG.sync.write(wide)
+    )
+    expect(clocks.map(one => [one.angle, one.reading?.label])).deep.equals([
+      ['SynthA', 'SYNTHA'],
+      ['SynthB', 'SYNTHB']
+    ])
+    expect(clocks[1].reading!.msOfDay - clocks[0].reading!.msOfDay).equals(400)
+    expect(tvClocks('', PNG.sync.write(wide))).deep.equals([])
   })
 
   function tv(

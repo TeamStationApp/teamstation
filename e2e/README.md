@@ -147,7 +147,11 @@ A scenario never reaches a stack's Space itself, and runs FFmpeg only through `c
 
 ## Request rules and the recording
 
-The stack's fault server (`faults/server.ts`, the proxy in `faults/proxy.ts`) sits between Caddy and the API, so it sees every API request and every `/socket` upgrade. It applies request rules and keeps a recording of the chat's traffic.
+The stack's fault server (`faults/server.ts`, the proxy in `faults/proxy.ts`) sits between Caddy and the API, so it sees every API request and every `/socket` upgrade. It applies request rules, and keeps a record of the live playlists it answered and a recording of the chat's traffic.
+
+### The playlist record
+
+The fault server also keeps what each player asked of a video's `index.m3u8` and was answered (`faults/playlistRecord.ts`), since a leased browser, a TV and a phone give no network log. `GET /__e2e/playlists?since=<ms>` answers `{ playlists }`: for each whole answer, `at`, `video`, `player` (`chrome`, `safari`, `applecoremedia`, `media3` or `other`), `asked` (for a delta update), `form` (`full`, `plain` or `dated`), `skipped` and `listed` segments, and `bytes`. It keeps the newest 5,000, and never a token, an address or a user agent. `rigs/streaming/deltaPlaylist.ts` reads and judges them.
 
 ### Request rules
 

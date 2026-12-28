@@ -78,6 +78,8 @@ export interface TvControl {
   dump: () => Promise<string>
   /** Approves a sign-in code the TV shows; says whether one was shown. */
   approve: () => Promise<boolean>
+  /** A picture of the TV, on a kit that takes one. */
+  picture?: TvCapture
 }
 
 export interface Watcher {
@@ -90,7 +92,7 @@ export interface Watcher {
   /** Opens a link in this watcher's page or app. */
   open?: (link: string) => Promise<void>
   tv?: TvControl
-  /** The phone or tablet leased through Mason that this watcher is attached to. */
+  /** The phone, tablet or browser leased through Mason that this watcher is attached to. */
   device?: MaestroDevice
   /** The TV's memory sampler commands, on the TV attached through Mason when first asked. */
   memoryDevice?: MemoryDevice
@@ -585,7 +587,8 @@ export async function runTargeted(
           evaluate,
           open: async link => {
             await web.m.openLink({ link })
-          }
+          },
+          device: web.m
         })
       } else if (role === 'tv') {
         const { tv, remote, capture, device } = deps.tvKit(ctx)
@@ -618,7 +621,8 @@ export async function runTargeted(
               await m.launchApp({ appId: TV_APP, stopApp: false })
             },
             dump: async () => await remote([`app:${TV_APP}`, 'wait:1', 'dump']),
-            approve: async () => await deps.signInTv(remote, world)
+            approve: async () => await deps.signInTv(remote, world),
+            ...(capture == null ? {} : { picture: capture })
           },
           memoryDevice: {
             startSampler: async options =>

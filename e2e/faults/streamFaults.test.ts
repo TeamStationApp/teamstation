@@ -412,6 +412,39 @@ describe('the stream injector', function () {
     }
   }
 
+  it('rewrites a delta update’s map and segments, and leaves its skip and date lines as they came', async function () {
+    const kept = [
+      '#EXT-X-SERVER-CONTROL:CAN-SKIP-UNTIL=120',
+      '#EXT-X-PROGRAM-DATE-TIME:2026-11-27T10:00:00.000Z',
+      '#EXT-X-SKIP:SKIPPED-SEGMENTS=40',
+      '#EXT-X-PROGRAM-DATE-TIME:2026-11-27T10:02:40.000Z'
+    ]
+    playlists.set(
+      '/api/v1/videos/v1/hls/index.m3u8',
+      [
+        '#EXTM3U',
+        '#EXT-X-VERSION:9',
+        '#EXT-X-TARGETDURATION:4',
+        ...kept.slice(0, 3),
+        `#EXT-X-MAP:URI="${signed('init.mp4')}"`,
+        kept[3],
+        '#EXTINF:4.0,',
+        signed('src40.m4s'),
+        ''
+      ].join('\n')
+    )
+    proxy.setFault('frozen-video')
+    const text = (
+      await get('/api/v1/videos/v1/hls/index.m3u8?_HLS_skip=YES')
+    ).body.toString()
+    expect(text.split('\n').filter(line => kept.includes(line))).deep.equals(
+      kept
+    )
+    expect(text).includes(`#EXT-X-MAP:URI="${injector.uri(0)}/init.mp4"`)
+    expect(streamUris(text)).deep.equals([`${injector.uri(1)}/src40.m4s`])
+    expect(text).not.includes('http')
+  })
+
   it('keeps one <n> per source when a live playlist is read again', async function () {
     serveSegments(false)
     proxy.setFault('no-audio')

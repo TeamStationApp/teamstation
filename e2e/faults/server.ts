@@ -45,6 +45,7 @@ import {
   PagesStandIn,
   scriptProblem
 } from './pages'
+import { PlaylistRecord } from './playlistRecord'
 import { type FaultProxy, requestLogLine, startFaultProxy } from './proxy'
 import { PushCapture } from './pushCapture'
 import {
@@ -106,6 +107,9 @@ import { stackTestPatternLive } from './testPatternLive'
  *                                         catalogue, or none
  *   GET  /__e2e/errors?since=<ms>         { errors } newer than `since`
  *   GET  /__e2e/injections?since=<ms>     { injections } newer than `since`
+ *   GET  /__e2e/playlists?since=<ms>      { playlists } what each player asked of
+ *                                         a video's playlist and was answered
+ *                                         (`playlistRecord.ts`)
  *   GET  /__e2e/api-log?since=<ms>        { lines: [{ at, text }] } the API's log
  *                                         lines read since then (`apiLog.ts`)
  *   GET  /__e2e/jev                       the Jev stand-in's script and requests
@@ -711,7 +715,8 @@ export function controlRoutes(
   rules?: RequestRules,
   recording?: ChatRecording,
   logs?: CollectorLink,
-  stream?: StreamInjector
+  stream?: StreamInjector,
+  playlists?: PlaylistRecord
 ): (req: IncomingMessage, res: ServerResponse) => boolean {
   return (req, res) => {
     if (pages != null && isPagesRequest(req)) {
@@ -759,6 +764,12 @@ export function controlRoutes(
       json(res, 200, {
         injections: proxy().injections.filter(row => row.at >= since)
       })
+    } else if (
+      playlists != null &&
+      route === 'playlists' &&
+      req.method === 'GET'
+    ) {
+      json(res, 200, { playlists: playlists.since(since) })
     } else if (route === 'api-log' && req.method === 'GET') {
       apiLogRoute(res, apiLog, since)
     } else if ((route === 'mail' || route === 'push') && req.method === 'GET') {
@@ -969,6 +980,7 @@ export async function startFaultServer(
       ;(options.log ?? console.log)(line)
     }
   })
+  const playlists = new PlaylistRecord()
   const proxy = await startFaultProxy({
     target: options.target,
     host: options.listen.host,
@@ -992,8 +1004,10 @@ export async function startFaultServer(
       rules,
       recording,
       options.logs == null ? undefined : collectorLink(options.logs),
-      stream
+      stream,
+      playlists
     ),
+    playlists,
     rules,
     recording,
     stream,
