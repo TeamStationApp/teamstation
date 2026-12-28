@@ -23,6 +23,7 @@ import { expectEases, layOutAll, pass, untilGone } from '../../test/easedIn'
 import { preferMotion } from '../../test/gameFormDom'
 import { leaveRosters } from '../../test/rosterSheet'
 import { scoringRoster, scoringSession } from '../../test/scoringSession'
+import { steadily } from '../../test/steadyClock'
 import { testCachingClient } from '../../test/testCachingClient'
 import { CachingClient } from '../sync/cachingClient'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -167,29 +168,34 @@ describe('local scoring controls', function () {
     )
     await untilGone('OK')
   })
-  it('takes one press on the help, and none while it fades out', async function () {
-    await mount(clientForSwitchHitter())
-    // Faded in, so that it has a way out.
-    await pass(200)
-    const shown = async (): Promise<number> =>
-      (await scoringPreferences.read('scorer')).shown
-    const score = (): string | null => document.body.textContent
-    const before = score()
-    await click('OK')
-    const leaving = document.querySelector('[aria-label="OK"]')!
-    const fading = leaving.closest('[aria-hidden="true"]')
-    expect(fading, 'fading').not.equals(null)
-    // A finger passes through it; `click` here would reach it all the same.
-    expect(window.getComputedStyle(fading!).pointerEvents).equals('none')
-    await click('OK')
-    expect(await shown()).equals(1)
-    expect(score()).equals(before)
-    await untilGone('OK')
-    expect(await shown()).equals(1)
-    expect(document.body.textContent).includes(
-      '0 balls 0 strikes 0 outs · Pitches 0'
-    )
-  })
+  it(
+    'takes one press on the help, and none while it fades out',
+    steadily(async () => {
+      await mount(clientForSwitchHitter())
+      // Faded in, so that it has a way out.
+      await pass(200)
+      const shown = async (): Promise<number> =>
+        (await scoringPreferences.read('scorer')).shown
+      const score = (): string | null => document.body.textContent
+      const before = score()
+      await click('OK')
+      const leaving = document.querySelector('[aria-label="OK"]')!
+      const fading = leaving.closest('[aria-hidden="true"]')
+      expect(fading, 'fading').not.equals(null)
+      // A finger passes through it; `click` here would reach it all the same.
+      expect(window.getComputedStyle(fading!).pointerEvents).equals('none')
+      // And through the OK in it: under `box-none` the box alone lets it by.
+      expect(window.getComputedStyle(leaving).pointerEvents).equals('none')
+      await click('OK')
+      expect(await shown()).equals(1)
+      expect(score()).equals(before)
+      await untilGone('OK')
+      expect(await shown()).equals(1)
+      expect(document.body.textContent).includes(
+        '0 balls 0 strikes 0 outs · Pitches 0'
+      )
+    })
+  )
   it('reserves the limited batting-side tutorial for switch profiles', async function () {
     for (const side of ['left', 'right'] as const) {
       await scoringPreferences.write('scorer', { help: true, shown: 0 })
@@ -1418,63 +1424,66 @@ describe('swapping from the scoring menu', function () {
     expect(queued.session().state.gameData.teams.home.id).equals('away')
   })
 
-  it('on a phone, opens the sheet again to say why a swap could not be queued', async function () {
-    const restoreMotion = preferMotion(false)
-    const queued = await swappable({ phone: { chains: {}, games: {} } })
-    const client = queued.client()
-    let refuse: () => void = () => undefined
-    client.queueSwap = async () =>
-      await new Promise<never>((_resolve, reject) => {
-        refuse = () => {
-          reject(
-            new Error(
-              'This game is not on the phone yet. Try again in a moment.'
+  it(
+    'on a phone, opens the sheet again to say why a swap could not be queued',
+    steadily(async () => {
+      const restoreMotion = preferMotion(false)
+      const queued = await swappable({ phone: { chains: {}, games: {} } })
+      const client = queued.client()
+      let refuse: () => void = () => undefined
+      client.queueSwap = async () =>
+        await new Promise<never>((_resolve, reject) => {
+          refuse = () => {
+            reject(
+              new Error(
+                'This game is not on the phone yet. Try again in a moment.'
+              )
             )
-          )
-        }
-      })
-    await click(MENU)
-    await click(SWAP)
-    const putLayoutBack = layOutAll()
-    try {
-      await click('Confirm Swap')
-      await settle()
-      const reason = (): Element | null =>
-        [...document.querySelectorAll('[role="alert"]')].find(
-          node =>
-            node.textContent ===
-            'This game is not on the phone yet. Try again in a moment.'
-        ) ?? null
-      // The reason grows in under the question, and shrinks out as the swap
-      // is confirmed again.
-      await expectEases({
-        find: reason,
-        side: 'marginTop',
-        gap: 12,
-        reduced: false,
-        show: async () => {
-          await act(async () => {
-            refuse()
-          })
-        },
-        hide: async () => {
-          await click('Confirm Swap')
-        }
-      })
-      await act(async () => {
-        refuse()
-      })
-      await settle()
-      expect(reason()).not.equals(null)
-    } finally {
-      putLayoutBack()
-      restoreMotion()
-    }
-    expect(document.querySelector('[aria-label="Confirm Swap"]')).not.equals(
-      null
-    )
-    expect(queued.opens()).equals(1)
-  })
+          }
+        })
+      await click(MENU)
+      await click(SWAP)
+      const putLayoutBack = layOutAll()
+      try {
+        await click('Confirm Swap')
+        await settle()
+        const reason = (): Element | null =>
+          [...document.querySelectorAll('[role="alert"]')].find(
+            node =>
+              node.textContent ===
+              'This game is not on the phone yet. Try again in a moment.'
+          ) ?? null
+        // The reason grows in under the question, and shrinks out as the swap
+        // is confirmed again.
+        await expectEases({
+          find: reason,
+          side: 'marginTop',
+          gap: 12,
+          reduced: false,
+          show: async () => {
+            await act(async () => {
+              refuse()
+            })
+          },
+          hide: async () => {
+            await click('Confirm Swap')
+          }
+        })
+        await act(async () => {
+          refuse()
+        })
+        await settle()
+        expect(reason()).not.equals(null)
+      } finally {
+        putLayoutBack()
+        restoreMotion()
+      }
+      expect(document.querySelector('[aria-label="Confirm Swap"]')).not.equals(
+        null
+      )
+      expect(queued.opens()).equals(1)
+    })
+  )
 
   it('leaves room for all seven rows in a window a phone held sideways is', async function () {
     // react-native-web measures the window by its root element.
