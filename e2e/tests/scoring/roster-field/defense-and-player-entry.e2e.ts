@@ -68,14 +68,17 @@ async function acceptance(ctx: HarnessContext): Promise<void> {
     lines.push(line)
   }
   const all = async (): Promise<Node[]> => await app.nodes()
-  /** The largest visible, enabled node labelled text, if any. */
-  const shown = async (text: string): Promise<Bounds | undefined> =>
+  /** The largest visible node labelled text, if any: an enabled one, unless `dimmed`. */
+  const shown = async (
+    text: string,
+    dimmed = false
+  ): Promise<Bounds | undefined> =>
     (await all())
       .filter(
         node =>
           label(node) === text &&
           node.visible !== false &&
-          node.enabled !== false &&
+          (dimmed || node.enabled !== false) &&
           (node.bounds?.width ?? 0) > 0 &&
           (node.bounds?.height ?? 0) > 0
       )
@@ -87,6 +90,12 @@ async function acceptance(ctx: HarnessContext): Promise<void> {
   const bounds = async (text: string): Promise<Bounds> => {
     const found = await shown(text)
     expect(found, `${text} is visible`).to.not.equal(undefined)
+    return found!
+  }
+  /** Save Rosters, whose top is the list's foot: dimmed until something changes. */
+  const footerBounds = async (): Promise<Bounds> => {
+    const found = await shown('Save Rosters', true)
+    expect(found, 'Save Rosters is on screen').to.not.equal(undefined)
     return found!
   }
   const noRosterCard = async (name: string): Promise<void> => {
@@ -321,7 +330,7 @@ async function acceptance(ctx: HarnessContext): Promise<void> {
       if (browser && platform === 'ios') {
         // Safari's page scrolls under the tabs and the footer: swipe the
         // roster until Create Player sits between them.
-        const footer = await bounds('Save Rosters')
+        const footer = await footerBounds()
         const tabs = await bounds('Roster')
         const yTop = tabs.y + tabs.height + 24
         const yBottom = footer.y - 24
@@ -352,7 +361,7 @@ async function acceptance(ctx: HarnessContext): Promise<void> {
         const tries = platform === 'android' ? 14 : 8
         const lift = platform === 'android' ? 600 : 320
         for (let attempt = 0; attempt < tries; attempt++) {
-          const footer = await bounds('Save Rosters')
+          const footer = await footerBounds()
           const create = await shown('Create Player')
           if (create != null && create.y < footer.y) break
           if (attempt === tries - 1) await shot('create-player-unrevealed')
@@ -370,7 +379,7 @@ async function acceptance(ctx: HarnessContext): Promise<void> {
         // Dictation mic, whose Push to talk shows instead of the form).
         // Nudge the list up until the whole row sits above it.
         for (let attempt = 0; attempt < 4; attempt++) {
-          const footer = await bounds('Save Rosters')
+          const footer = await footerBounds()
           const create = await bounds('Create Player')
           const overlap = create.y + create.height - (footer.y - 12)
           if (overlap <= 0) break
