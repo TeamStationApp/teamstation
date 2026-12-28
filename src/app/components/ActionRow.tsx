@@ -136,7 +136,9 @@ export function ActionRow({
           {end}
         </Animated.View>
       ) : (
-        end
+        // In a holder of its own, which the row centres: a word that can be
+        // pressed sets an `alignSelf`, which would put it at the row's top.
+        end != null && end !== false && <View>{end}</View>
       )}
     </View>
   )

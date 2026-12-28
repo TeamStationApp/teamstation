@@ -20,6 +20,7 @@
 - fixed: In a browser, the last card of Notifications shows its whole shadow, instead of having it cut off along the bottom
 - fixed: Notifications says a list is empty below the reason its last request could not be answered
 - fixed: Notifications and a single notice draw all their text in the app's font, and so does the line a long list shows when its next page cannot load
+- fixed: Leave in a team's settings, and the other actions at the end of a row such as Remove and Unblock, stand on the middle of their row instead of at its top
 - fixed: Team, League and Division management in settings have a line between their rows
 - fixed: A badge in a list row, such as League admin in a division's People, sits on the middle of its row instead of at the top
 - changed: In a week of hours, a day's button eases between its on and off colours; in the phone app the day's column dims and brightens smoothly too, and a typed time eases the day's block to its new size
