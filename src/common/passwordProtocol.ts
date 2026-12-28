@@ -13,7 +13,7 @@ export interface ArgonParameters {
   /**
    * The client hash was derived from the password's NFC form (`passwordBytes`),
    * as an updated client declares when it sets a password. A record without it
-   * may hold a legacy hash, so a sign-in offers legacy hashes only then.
+   * may hold a legacy hash, and so may one the handshake says nothing about.
    */
   normalized?: true
 }
@@ -175,70 +175,57 @@ export function legacyPasswordForms(password: string): string[] {
   )
 }
 
-/**
- * The client hashes of a password's legacy forms (`legacyPasswordForms`), each
- * derived from its code points as given, for a sign-in or a change of password
- * to offer beside the canonical one. None for a record marked canonical
- * (`normalized`), which holds the canonical hash. A form over
- * MAX_PASSWORD_BYTES was never hashed, so no record holds it, and it is left
- * out; any other failure is thrown. `beforeEach` runs before each derivation
- * (a caller's cancellation check).
- */
-export async function legacyClientHashesOf(
-  derive: PasswordKdf,
-  password: string,
-  parameters: ArgonParameters,
-  beforeEach: () => void = () => {}
-): Promise<string[]> {
-  if (parameters.normalized === true) return []
-  const hashes: string[] = []
-  for (const form of legacyPasswordForms(password)) {
-    if (legacyPasswordBytes(form).length > MAX_PASSWORD_BYTES) continue
-    beforeEach()
-    hashes.push(asClientHash(await derive(form, parameters, { asGiven: true })))
-  }
-  return hashes
+/** What a sign-in or a change of password sends for a password. */
+export interface ClientHashes {
+  clientHash: string
+  /** Whether `clientHash` is of the NFC form. */
+  normalized: boolean
+  /**
+   * Derives the hashes of the password's other forms (`legacyPasswordForms`),
+   * which a record saved before passwords were normalized can hold. Nothing is
+   * derived until it is called, so a sign-in asks only once `clientHash` is
+   * refused. None for a record known to be marked canonical.
+   */
+  legacy: () => Promise<string[]>
 }
 
 /**
- * What a sign-in or a change of password sends for a password: its canonical
- * client hash and its legacy ones (`legacyClientHashesOf`), and whether the
- * canonical one is of the NFC form (`normalized`). When only the NFC form is
- * over MAX_PASSWORD_BYTES (NFC expands a few characters), no client could
- * have stored its hash: the forms that fit are sent as they were typed,
- * without the claim, so a record holding one matches and stays as it is.
+ * A password's client hashes for a record's parameters: the canonical one now,
+ * and the legacy ones when asked for. A form over MAX_PASSWORD_BYTES was never
+ * hashed, so no record holds it, and it is left out; any other failure is
+ * thrown. When only the NFC form is over it (NFC expands a few characters), no
+ * client could have stored its hash: the first form that fits takes its place,
+ * as it was typed and without the claim, so a record holding it matches and
+ * stays as it is. `beforeEach` runs before each derivation (a caller's
+ * cancellation check).
  */
 export async function clientHashesOf(
   derive: PasswordKdf,
   password: string,
   parameters: ArgonParameters,
-  beforeEach: () => void = () => {}
-): Promise<{
-  clientHash: string
-  legacyClientHashes: string[]
-  normalized: boolean
-}> {
-  if (passwordBytes(password).length > MAX_PASSWORD_BYTES) {
-    const [clientHash, ...legacyClientHashes] = await legacyClientHashesOf(
-      derive,
-      password,
-      parameters,
-      beforeEach
-    )
-    if (clientHash == null) throw new Error('Password is too long')
-    return { clientHash, legacyClientHashes, normalized: false }
+  beforeEach?: () => void
+): Promise<ClientHashes> {
+  const hashOf = async (form: string, asGiven: boolean): Promise<string> => {
+    beforeEach?.()
+    return asClientHash(await derive(form, parameters, { asGiven }))
   }
-  beforeEach()
-  const clientHash = asClientHash(await derive(password, parameters))
+  const older =
+    parameters.normalized === true
+      ? []
+      : legacyPasswordForms(password).filter(
+          form => legacyPasswordBytes(form).length <= MAX_PASSWORD_BYTES
+        )
+  const normalized = passwordBytes(password).length <= MAX_PASSWORD_BYTES
+  const first = normalized ? password : older.shift()
+  if (first == null) throw new Error('Password is too long')
   return {
-    clientHash,
-    legacyClientHashes: await legacyClientHashesOf(
-      derive,
-      password,
-      parameters,
-      beforeEach
-    ),
-    normalized: true
+    clientHash: await hashOf(first, !normalized),
+    normalized,
+    legacy: async () => {
+      const hashes: string[] = []
+      for (const form of older) hashes.push(await hashOf(form, true))
+      return hashes
+    }
   }
 }
 

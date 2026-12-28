@@ -41,7 +41,7 @@ describe('nodePasswordKdf', () => {
     expect(hashes.clientHash).equals(
       await nativeArgon(passwordBytes(composed), parameters)
     )
-    expect(hashes.legacyClientHashes).includes(
+    expect(await hashes.legacy()).includes(
       await nativeArgon(legacyPasswordBytes(decomposed), parameters)
     )
   })

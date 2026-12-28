@@ -19,7 +19,6 @@ import {
   clientParameters,
   hashedPasswordBytes,
   hexBytes,
-  legacyClientHashesOf,
   legacyPasswordBytes,
   legacyPasswordForms,
   newPasswordRequirements,
@@ -245,75 +244,81 @@ describe('Argon2 password protocol', () => {
     ])
   })
 
-  it('derives a legacy client hash per form, from its code points as given', async () => {
+  it('derives the canonical hash at once, and a hash per legacy form, as given, when asked', async () => {
     const calls: Array<[string, boolean]> = []
-    const hashes = await legacyClientHashesOf(
+    const checks: number[] = []
+    const hashes = await clientHashesOf(
       async (password, _parameters, options) => {
         calls.push([password, options?.asGiven === true])
         return String(calls.length).repeat(64)
       },
       'e\u0301 \u00e9',
-      testPasswordParameters
+      testPasswordParameters,
+      () => {
+        checks.push(calls.length)
+      }
     )
-    expect(calls).deep.equals([
+    expect(calls).deep.equals([['e\u0301 \u00e9', false]])
+    expect(hashes.clientHash).equals('1'.repeat(64))
+    expect(hashes.normalized).equals(true)
+    expect(await hashes.legacy()).deep.equals(['2'.repeat(64), '3'.repeat(64)])
+    expect(calls.slice(1)).deep.equals([
       ['e\u0301 e\u0301', true],
       ['e\u0301 \u00e9', true]
     ])
-    expect(hashes).deep.equals(['1'.repeat(64), '2'.repeat(64)])
-    expect(
-      await legacyClientHashesOf(
-        async () => {
-          throw new Error('an ASCII password has no legacy form')
-        },
-        'abcdefghijklmnopq',
-        testPasswordParameters
-      )
-    ).deep.equals([])
+    // The caller's check came before each derivation.
+    expect(checks).deep.equals([0, 1, 2])
   })
 
-  it('skips a legacy form over the byte limit, throws any other failure, and derives none for a marked record', async () => {
-    // Only a form over the byte limit is left out: any other failure (a
-    // worker that died, memory) is the caller's to see, not a wrong password.
-    let failed = false
-    await legacyClientHashesOf(
-      async () => {
-        throw new Error('Password hashing failed')
-      },
-      'e\u0301 \u00e9',
-      testPasswordParameters
-    ).catch((error: unknown) => {
-      failed = String(error).includes('hashing failed')
-    })
-    expect(failed).equals(true)
-    const long = '\u00e9'.repeat(400) + 'e\u0301'
-    const seen: string[] = []
-    expect(
-      await legacyClientHashesOf(
-        async password => {
-          seen.push(password)
-          return '5'.repeat(64)
-        },
-        long,
-        testPasswordParameters
-      )
-    ).deep.equals(['5'.repeat(64)])
-    // As typed it is 803 bytes; its decomposed form, 1203, is never derived.
-    expect(seen).deep.equals([long])
-    let derived = 0
-    expect(
-      await legacyClientHashesOf(
+  it('derives no legacy hash for an ASCII password or a marked record', async () => {
+    for (const [password, parameters] of [
+      ['abcdefghijklmnopq', testPasswordParameters],
+      ['e\u0301 \u00e9', { ...testPasswordParameters, normalized: true }]
+    ] as const) {
+      let derived = 0
+      const hashes = await clientHashesOf(
         async () => {
           derived++
           return '4'.repeat(64)
         },
-        'e\u0301 \u00e9',
-        { ...testPasswordParameters, normalized: true }
+        password,
+        parameters
       )
-    ).deep.equals([])
-    expect(derived).equals(0)
+      expect(hashes.normalized).equals(true)
+      expect(await hashes.legacy()).deep.equals([])
+      expect(derived).equals(1)
+    }
   })
 
-  it('signs in with the forms that fit when only the NFC form is over the byte limit', async () => {
+  it('skips a legacy form over the byte limit and throws any other failure', async () => {
+    const long = '\u00e9'.repeat(400) + 'e\u0301'
+    const seen: string[] = []
+    const hashes = await clientHashesOf(
+      async (password, _parameters, options) => {
+        if (options?.asGiven === true) seen.push(password)
+        return '5'.repeat(64)
+      },
+      long,
+      testPasswordParameters
+    )
+    // As typed it is 803 bytes; its decomposed form, 1203, is never derived.
+    expect(await hashes.legacy()).deep.equals(['5'.repeat(64)])
+    expect(seen).deep.equals([long])
+    // Any other failure (a worker that died, memory) is the caller's to see,
+    // not a wrong password.
+    const failing = await clientHashesOf(
+      async (_password, _parameters, options) => {
+        if (options?.asGiven === true)
+          throw new Error('Password hashing failed')
+        return '5'.repeat(64)
+      },
+      'e\u0301 \u00e9',
+      testPasswordParameters
+    )
+    expect(await failing.legacy().catch(String)).includes('hashing failed')
+  })
+
+  it('offers the form that fits when only the NFC form is over the byte limit', async () => {
     // U+0958 is a composition exclusion: 3 bytes as typed, 6 in NFC.
     const typed = '\u0958'.repeat(200)
     const calls: Array<[string, boolean]> = []
@@ -321,29 +326,18 @@ describe('Argon2 password protocol', () => {
       calls.push([password, options?.asGiven === true])
       return '6'.repeat(64)
     }
-    expect(
-      await clientHashesOf(derive, typed, testPasswordParameters)
-    ).deep.equals({
-      clientHash: '6'.repeat(64),
-      legacyClientHashes: [],
-      // Not the NFC form's hash: the record stays as it is.
-      normalized: false
-    })
+    const hashes = await clientHashesOf(derive, typed, testPasswordParameters)
+    expect(hashes.clientHash).equals('6'.repeat(64))
+    // Not the NFC form's hash: the record stays as it is.
+    expect(hashes.normalized).equals(false)
+    expect(await hashes.legacy()).deep.equals([])
     expect(calls).deep.equals([[typed, true]])
     // A record marked canonical holds an NFC hash this password cannot have.
-    let refused = ''
-    await clientHashesOf(derive, typed, {
+    const refused = await clientHashesOf(derive, typed, {
       ...testPasswordParameters,
       normalized: true
-    }).catch((error: unknown) => {
-      refused = String(error)
-    })
+    }).catch(String)
     expect(refused).includes('too long')
-    // An ordinary password says it hashed the NFC form.
-    expect(
-      (await clientHashesOf(derive, 'abcdefgh', testPasswordParameters))
-        .normalized
-    ).equals(true)
   })
 
   it('accepts at most two distinct legacy client hashes', () => {
