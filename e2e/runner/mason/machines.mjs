@@ -49,17 +49,42 @@ export const SPACE_CREATE_WAIT_MS = 5 * 60 * 1000
 /** How long a Space's create may take to answer: longer than the longest create, about three minutes. */
 export const SPACE_CREATE_CALL_MS = SPACE_CREATE_WAIT_MS
 
-/** A refusal from Mason: its status and its own sentence. */
+/** A refusal from Mason: its status, its own sentence, and its `code` when it gives one (`pools-full`). */
 export class MasonError extends Error {
-  constructor(method, path, status, error) {
+  constructor(method, path, status, error, code) {
     super(
       `Mason ${method} ${path} answered ${status}${error == null || error === '' ? '' : `: ${error}`}`
     )
     this.name = 'MasonError'
     this.status = status
     this.error = error
+    this.code = code
   }
 }
+
+/** A machine Mason took the request for and then could not make (`create-failed`): nothing is left of it. */
+export class MachineNotMade extends Error {
+  constructor(message) {
+    super(message)
+    this.name = 'MachineNotMade'
+  }
+}
+
+/**
+ * Whether an error says the place asked cannot make the machine now, so another
+ * place may: it offers no such machine (422 `No region`, `No size`), it is full
+ * (503 `pools-full`), its host or account does not answer (502) or serves no
+ * test machines (409), or the create itself failed there. A gateway's own 502
+ * or 503 is not one: the machine may have been made.
+ */
+export const placeCannotMake = error =>
+  error instanceof MachineNotMade ||
+  (error instanceof MasonError &&
+    ((error.status === 422 && /^No (region|size) /.test(error.error)) ||
+      (error.status === 503 && error.code === 'pools-full') ||
+      (error.status === 502 &&
+        /^No test-machine provider answered: /.test(error.error)) ||
+      (error.status === 409 && / has no tester pool$/.test(error.error))))
 
 /** A Mason test machine's states. */
 export const READY = 'ready'
@@ -150,10 +175,14 @@ export function requestOf({
   }
 }
 
+/** Whether a machine is destroyed because its create failed. */
+const createFailed = machine =>
+  machine?.state === 'destroyed' &&
+  /^create-failed/.test(String(machine.reason))
+
 /** Whether a destroyed machine's reason is DigitalOcean's rate limit on its create. */
 export const rateLimited = machine =>
-  machine?.state === 'destroyed' &&
-  /^create-failed/.test(String(machine.reason)) &&
+  createFailed(machine) &&
   /\b429\b|\brate\b|too many requests/i.test(String(machine.reason))
 
 /** Whether a Space is gone, or going: Mason finishes and retries a teardown it has begun. */
@@ -270,7 +299,8 @@ export function masonMachines({
           method,
           path,
           answer.status,
-          hide(answer.body?.error ?? '')
+          hide(answer.body?.error ?? ''),
+          answer.body?.code
         )
       return answer.body
     }
@@ -333,7 +363,8 @@ export function masonMachines({
     },
     /**
      * Makes a machine and waits for it to be `ready`. `init-failed` and
-     * `destroyed` throw with Mason's reason (and the init log's end). A machine
+     * `destroyed` throw with Mason's reason (and the init log's end), as
+     * MachineNotMade when the create itself failed. A machine
      * whose create DigitalOcean rate-limited is asked for again after each of
      * RATE_BACKOFF_MS, each retry said (L101: Mason does not retry it yet).
      */
@@ -364,7 +395,8 @@ export function masonMachines({
             ? tail(await machines.logs(made.id).catch(() => undefined))
             : ''
         if (ended.state === 'init-failed') await machines.destroy(made.id)
-        throw new Error(
+        const NotReady = createFailed(ended) ? MachineNotMade : Error
+        throw new NotReady(
           `${made.id} is ${ended.state}${ended.reason == null ? '' : `: ${ended.reason}`}${log === '' ? '' : `\n${log}`}`
         )
       }

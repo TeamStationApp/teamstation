@@ -179,6 +179,7 @@ import {
   MasonError,
   masonFor,
   masonMachines,
+  placeCannotMake,
   platformOf,
   relayEnvOf,
   requestOf,
@@ -238,7 +239,7 @@ export const SPACES_REGIONS = [
 /** A stack machine's size, unless `--size` names another (a slug, or <cores>x<GB>), read as Mason's minimums; the image is built to fit it (images/stack.json `builderSize`). */
 export const SIZE = 's-4vcpu-8gb-amd'
 // The stack machine's disk floor: npm ci, the build and the images fill the 10 GB a VM host gives a VM by default. DigitalOcean's 4-core sizes carry 160 GB.
-export const STACK_DISK_GB = 100
+export const STACK_DISK_GB = 50
 /** How long a stack's machines live unless the caller names a TTL: a sweep's day, with room. `down` ends them sooner. */
 export const STACK_TTL_MINUTES = 24 * 60
 /** A stack's Space outlives its machines by a day, so `down` can still read it; Mason's reaper deletes it after. */
@@ -2192,7 +2193,8 @@ export const builderOutside = (region, builder) =>
 
 /**
  * The one place a stack is made in, with its image's name: of those with a
- * free pair, one whose image is there already, else one whose image another
+ * free pair, a VM host before a cloud region, whose machines are paid by the
+ * hour; then one whose image is there already, else one whose image another
  * run is building, else one to build it in; of several alike, the one with
  * the most free pairs, then the lowest name. `refused` keeps why each place
  * already found unable to hold the stack is; with no other left, it blocks
@@ -2233,23 +2235,20 @@ async function choosePlace(ctx, { pairs, wanted, tried, refused }) {
       ].join('; ')}`
     )
   return choices.sort(
-    (a, b) => a.rank - b.rank || b.names.length - a.names.length
+    (a, b) =>
+      (a.host == null) - (b.host == null) ||
+      a.rank - b.rank ||
+      b.names.length - a.names.length
   )[0]
 }
-
-/** Whether Mason refused a create because the place offers no machine that meets its minimums at all: no region with the image, or no size with the disk. */
-const placeOffersNone = error =>
-  error instanceof MasonError &&
-  error.status === 422 &&
-  / answered 422: No (region|size) /.test(error.message)
 
 /**
  * Finds the place a stack is made in and its image there, built when it is
  * missing, then claims a name of that place (`claimAt`). A place that turns
  * out unable to hold the stack (its image or its builder is elsewhere, or
- * Mason offers no machine there that meets the image's or the stack's
- * minimums, such as a VM host with less than `STACK_DISK_GB` free) or whose
- * free pairs other runs took is left for the next one. `onImage` is called once the first image is ready.
+ * Mason cannot make the image's builder or the stack there now, such as a VM
+ * host that is full, away, or short of `STACK_DISK_GB`: `placeCannotMake`) or
+ * whose free pairs other runs took is left for the next one. `onImage` is called once the first image is ready.
  */
 async function claim(ctx, { onImage, stop, wanted, ...options }) {
   const { machines, say } = ctx
@@ -2288,7 +2287,7 @@ async function claim(ctx, { onImage, stop, wanted, ...options }) {
         region
       })
     } catch (error) {
-      if (error !== misplaced && !placeOffersNone(error)) throw error
+      if (error !== misplaced && !placeCannotMake(error)) throw error
       refuse(error.message)
       continue
     }
@@ -2303,7 +2302,7 @@ async function claim(ctx, { onImage, stop, wanted, ...options }) {
     try {
       claimed = await claimAt(ctx, { ...options, place, wanted, tried })
     } catch (error) {
-      if (!placeOffersNone(error)) throw error
+      if (!placeCannotMake(error)) throw error
       refuse(error.message)
       continue
     }
@@ -2323,8 +2322,8 @@ function wantedFree(pairs, wanted) {
  * that name's address pair: Mason holds the pair for the machine in its own
  * create, so the assignment is the lock, and a pair another run took first is
  * refused (422) and the next free name tried. Answers nothing when the place
- * has no free name left; a create Mason refuses because the place offers no
- * machine with the stack's minimums is thrown, for `claim` to leave the place. A machine made from a snapshot lives in one of its
+ * has no free name left; a create the place cannot make now
+ * (`placeCannotMake`) is thrown, for `claim` to leave the place. A machine made from a snapshot lives in one of its
  * regions, so the request names the place's.
  */
 async function claimAt(
@@ -2378,7 +2377,7 @@ async function claimAt(
       )
       return { machine, name }
     } catch (error) {
-      if (placeOffersNone(error)) {
+      if (placeCannotMake(error)) {
         // The name stays free for the place: `claim` refuses the place, and its block then names Mason's refusal, not a missing name.
         tried.delete(name)
         resources.machine = { name: id }

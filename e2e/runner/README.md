@@ -753,7 +753,8 @@ machine from a snapshot only where the snapshot is, so each region and cloud
 account of the pairs has a streamtest image of its own, with the place in its
 name, and a stack is made in one place (`choosePlace` in `stacks/pool.mjs`).
 With `--name`, or a sweep's `--names`, it is the named pair's. Without one,
-`up` chooses among the places with a free pair: one whose image is there
+`up` chooses among the places with a free pair: a VM host before a cloud
+region, whose machines are paid by the hour; then one whose image is there
 already, else one whose image another run is building, else one to build it
 in; of several alike, the one with the most free pairs. It says the place,
 asks for the image's builder in that region (Mason's `region` on the create),
@@ -761,8 +762,9 @@ and takes its name only from there. It goes on to the next place when the
 chosen one cannot hold the stack: its image is in another region or account
 (the image is left alone, and used by its name until it expires unused or is
 deleted on Mason), Mason put the builder in another region (the builder is
-destroyed and no image is taken), the region offers no such machine, or other
-runs took its free pairs meanwhile. With no place left, `up` blocks as
+destroyed and no image is taken), Mason cannot make the machine there now (the
+place offers no such machine, is full or does not answer, or the create failed),
+or other runs took its free pairs meanwhile. With no place left, `up` blocks as
 `mason-gap:machine-region`, saying why for each, and a named pair's place is
 the only one tried; with no pair free it blocks as `mason-gap:address-pairs`
 before any image is built, as it does for a name missing from Mason's pool. The
@@ -935,11 +937,12 @@ no stack.
 
 A size is a DigitalOcean slug or `<cores>x<GB>` (`4x8`), read as Mason's
 minimum cores and memory; Mason picks the cheapest size that meets them.
-A pool stack also asks for a 100 GB disk (`STACK_DISK_GB` in
-`stacks/pool.mjs`): `npm ci`, the build and the images fill the 10 GB a
+A pool stack also asks for a 50 GB disk (`STACK_DISK_GB` in
+`stacks/pool.mjs`), as the image builder does (`BUILDER_DISK_GB` in
+`images/image.mjs`): `npm ci`, the build and the images fill the 10 GB a
 VM host gives its VM by default, while DigitalOcean's 4-core sizes
 already carry 160 GB. A VM host offers disks only up to what it has free, so
-one with less refuses the create (`No size has 100 GB of disk …`), and `up`
+one with less refuses the create (`No size has 50 GB of disk …`), and `up`
 leaves that place for the next one rather than asking for less.
 A Mason request names no CPU class, so a slug's `-amd` is dropped: every
 machine is a Regular droplet (`lscpu`: DO-Regular), slower than the Premium AMD

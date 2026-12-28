@@ -7,9 +7,11 @@ import { Blocked } from '../secrets.mjs'
 import { FAKE_KEY, startFakeMason } from './fakeMason.mjs'
 import {
   addressOf,
+  MachineNotMade,
   MasonError,
   masonFor,
   masonMachines,
+  placeCannotMake,
   platformOf,
   RATE_BACKOFF_MS,
   rateLimited,
@@ -200,6 +202,60 @@ describe("Mason's test machines", () => {
     assert.equal(
       rateLimited({ state: 'ready', reason: 'create-failed: 429' }),
       false
+    )
+  })
+
+  it("tells a place that cannot make the machine now from any other failure, keeping a refusal's code", async () => {
+    const refused = (status, error, code) =>
+      placeCannotMake(
+        new MasonError('POST', '/api/v2/test-machines', status, error, code)
+      )
+    assert.equal(refused(422, 'No region local-a offers ubuntu@24.04'), true)
+    assert.equal(refused(422, 'No size has 50 GB of disk for ubuntu'), true)
+    assert.equal(refused(422, 'Address pair a.test is pending'), false)
+    assert.equal(
+      refused(503, 'No room for this test machine', 'pools-full'),
+      true
+    )
+    assert.equal(refused(503, 'Service Unavailable'), false)
+    assert.equal(
+      refused(502, 'No test-machine provider answered: proxmox a: offline'),
+      true
+    )
+    assert.equal(refused(502, 'Bad Gateway'), false)
+    assert.equal(
+      refused(409, "Snapshot ts-1's cloud account vm-a has no tester pool"),
+      true
+    )
+    assert.equal(refused(409, 'Snapshot ts-1 is creating'), false)
+    assert.equal(placeCannotMake(new Error('tm-1 is init-failed')), false)
+    const fake = startFakeMason()
+    const machines = clientOf(fake)
+    fake.refuse(
+      'POST',
+      /test-machines$/,
+      503,
+      'No room',
+      undefined,
+      undefined,
+      'pools-full'
+    )
+    await assert.rejects(machines.make(request()), error => {
+      assert.equal(error.code, 'pools-full')
+      return placeCannotMake(error)
+    })
+    fake.endWith({
+      state: 'destroyed',
+      reason: 'create-failed: VM 108 already exists'
+    })
+    await assert.rejects(
+      machines.make(request()),
+      error => error instanceof MachineNotMade && placeCannotMake(error)
+    )
+    fake.endWith({ state: 'destroyed', reason: 'ttl' })
+    await assert.rejects(
+      machines.make(request()),
+      error => !placeCannotMake(error)
     )
   })
 

@@ -1483,6 +1483,99 @@ describe('an e2e stack', () => {
       )
     })
 
+    describe('with VM hosts beside the cloud regions', () => {
+      /** Two VM hosts, `vm-a` with `pool-07` and `vm-b` with `pool-08`: fewer free pairs than `west`, and the highest names. */
+      const hosts = () =>
+        ['vm-a', 'vm-b'].forEach((name, i) =>
+          mason.state.pairs.push({
+            name: `pool-0${i + 7}.stacks.example.test`,
+            ip: `198.51.100.${i + 1}`,
+            account: 'acct-a',
+            region: `local-${name}`,
+            host: { name },
+            state: 'free'
+          })
+        )
+      const ready = () => {
+        imageIn('west')
+        for (const name of ['vm-a', 'vm-b'])
+          imageIn(`local-${name}`, { provider: `proxmox ${name}` })
+      }
+      const stacks = () =>
+        posted()
+          .filter(body => body.addressPairName != null)
+          .map(body => body.region)
+      const refuseAt = (region, status, error, code) =>
+        mason.refuse(
+          'POST',
+          /test-machines$/,
+          status,
+          error,
+          undefined,
+          body => body.addressPairName != null && body.region === region,
+          code
+        )
+
+      beforeEach(() => {
+        hosts()
+        ready()
+      })
+
+      it('makes the stack on a host, though a region has more free pairs and its image too', async () => {
+        const handle = await bring()
+        assert.equal(handle.name, 'pool-07', handle.message)
+        assert.deepEqual(stacks(), ['local-vm-a'])
+        assert.deepEqual(builders(), [])
+      })
+
+      it('builds the image on a host that has none before it takes a region that has one, and prefers the host that has it', async () => {
+        mason.state.snapshots.delete('ts-local-vm-a')
+        assert.equal((await bring()).name, 'pool-08')
+        assert.deepEqual(builders(), [])
+        fresh()
+        // vm-b's one pair is held by the first stack now.
+        assert.equal((await bring()).name, 'pool-07')
+        assert.deepEqual(
+          builders().map(body => [body.region, body.minDiskGb]),
+          [['local-vm-a', 50]]
+        )
+      })
+
+      it('goes on past a host that is full or away, to the next host and then a region', async () => {
+        refuseAt(
+          'local-vm-a',
+          503,
+          "No room for this test machine: vm-a's host is full",
+          'pools-full'
+        )
+        refuseAt(
+          'local-vm-b',
+          502,
+          'No test-machine provider answered: proxmox vm-b: the host is offline'
+        )
+        const handle = await bring()
+        assert.equal(handle.name, 'pool-03', handle.message)
+        assert.deepEqual(stacks(), ['local-vm-a', 'local-vm-b', 'west'])
+      })
+
+      it('goes on past a host whose create fails after Mason took it', async () => {
+        mason.endWith({
+          state: 'destroyed',
+          reason:
+            "create-failed: Proxmox task failed: VM 108 already exists on node 'vm-a'"
+        })
+        const handle = await bring()
+        assert.equal(handle.name, 'pool-08', handle.message)
+        assert.deepEqual(stacks(), ['local-vm-a', 'local-vm-b'])
+      })
+
+      it('stops at a refusal that says nothing of the place, or may have made the machine', async () => {
+        refuseAt('local-vm-a', 503, 'Service Unavailable')
+        assert.match((await bring()).message, /answered 503/)
+        assert.deepEqual(stacks(), ['local-vm-a'])
+      })
+    })
+
     it("goes on to another region when other runs take the first one's pairs, its publisher made once", async () => {
       imageIn('far')
       imageIn('east')
