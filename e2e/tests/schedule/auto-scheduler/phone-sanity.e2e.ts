@@ -365,6 +365,26 @@ async function interleagueGames(ctx: HarnessContext): Promise<void> {
   // From the columns: the leagues' names beside them do not scroll.
   for (let slides = 0; slides < 4; slides++) await slide('60%', '95%')
   await slide('90%', '50%')
+  // Pressed key by key, as a person does: Android would otherwise be handed
+  // the whole text, whatever was selected.
+  const typed = async (games: string): Promise<void> => {
+    await m.inputText({ text: games, keyPress: platform === 'android' })
+    const field = flatten(await m.hierarchy()).find(
+      node => node.id === `${cell}-input`
+    )
+    expect(field?.text, 'the number typed, in place of the last').equals(games)
+  }
+  const closed = async (): Promise<void> => {
+    await m.pressKey({ key: 'Enter' })
+    await m.assertNotVisible({ id: `${cell}-input`, timeout: 10_000 })
+  }
+  // Typed in as soon as the cell is open.
+  const retyped = async (games: string): Promise<void> => {
+    await m.tapOn({ id: cell })
+    await m.assertVisible({ id: `${cell}-input`, timeout: 10_000 })
+    await typed(games)
+    await closed()
+  }
   await recordScreen(
     m,
     ctx.runDir,
@@ -375,15 +395,29 @@ async function interleagueGames(ctx: HarnessContext): Promise<void> {
       await m.tapOn({ id: cell })
       await m.assertVisible({ id: `${cell}-input`, timeout: 10_000 })
       await m.waitForAnimationToEnd()
-      await m.inputText({ text: '4' })
+      await typed('4')
     }
   )
   const field = await boxNamed(m, `${cell}-input`)
   // Above the keyboard, which takes at least the last third of the screen.
   expect(field.y + field.height, 'the open cell’s foot').lessThan(height * 0.67)
   await m.takeScreenshot(ctx.artifact(`step-6-${platform}-typed.png`))
-  await m.pressKey({ key: 'Enter' })
-  await m.assertNotVisible({ id: `${cell}-input`, timeout: 10_000 })
+  await closed()
+  for (const games of ['2', '4', '2', '4', '2']) await retyped(games)
+  // More than there are games for: the page warns of it.
+  await retyped('24')
+  const warnings = { id: 'early-warnings' }
+  await m.scrollUntilVisible({ element: warnings, maxScrolls: 30 })
+  await m.waitForAnimationToEnd()
+  await m.assertVisible(warnings)
+  await m.takeScreenshot(ctx.artifact(`step-6-${platform}-warned.png`))
+  await m.scrollUntilVisible({
+    element: { id: cell },
+    direction: 'UP',
+    maxScrolls: 30
+  })
+  await m.waitForAnimationToEnd()
+  await retyped('4')
   // Whole and in sight, wherever the columns are scrolled to.
   const auto = '.*Auto-calculate interleague games.*'
   for (const [start, end] of [
