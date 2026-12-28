@@ -56,6 +56,9 @@ import { TITLE_CLIP, type TitleSpan, WideTableTitle } from './WideTableTitle'
 type Input = React.ComponentRef<typeof TextInput>
 type Button = React.ComponentRef<typeof View>
 
+/** How much of a cell, header or name is drawn while it is pressed. */
+const PRESSED_OPACITY = 0.6
+
 /**
  * The page a browser draws the table in, as far as the table asks of it: no
  * phone has one, so its types are not the compiler's here.
@@ -383,6 +386,14 @@ export function SpreadsheetCell(
   const colour = useAnimatedStyle(() => ({
     color: interpolateColor(shade.value, [0, 1], [plain, faint])
   }))
+  const press = useSharedValue(0)
+  const pressedLook = useAnimatedStyle(() => ({
+    opacity: press.value === 1 ? PRESSED_OPACITY : 1
+  }))
+  // A cell that opens, or can't be, never hears its press end.
+  useEffect(() => {
+    press.value = 0
+  }, [open, disabled, press])
   const opening = useOpening(open)
   const box = { width, height }
   const font = { fontSize: theme.rem(fontRem), textAlign: align }
@@ -408,11 +419,19 @@ export function SpreadsheetCell(
             accessibilityLabel={`${label}: ${spoken}`}
             accessibilityState={{ disabled }}
             disabled={disabled}
-            style={({ pressed }) => [
+            // Not by `pressed`, which draws the cell again: that lands as a
+            // finger starts to slide the table, and on the phones puts a
+            // title that follows it (`WideTableTitle`) back for a frame.
+            style={[
               styles.button,
-              { height: height - 2 * openStyle.paddingVertical },
-              pressed && styles.pressed
+              { height: height - 2 * openStyle.paddingVertical }
             ]}
+            onPressIn={() => {
+              press.value = 1
+            }}
+            onPressOut={() => {
+              press.value = 0
+            }}
             onPress={() => {
               // On a phone the field still has the focus: its text goes first.
               if (field.current?.commit() === false) return
@@ -421,7 +440,7 @@ export function SpreadsheetCell(
           >
             <Animated.Text
               numberOfLines={2}
-              style={[styles.value, font, colour]}
+              style={[styles.value, font, colour, pressedLook]}
             >
               {text}
             </Animated.Text>
@@ -1529,5 +1548,5 @@ const getStyles = cacheStyles((theme: Theme) => ({
     paddingHorizontal: theme.rem(0.75),
     paddingVertical: theme.rem(0.5)
   },
-  pressed: { opacity: 0.6 }
+  pressed: { opacity: PRESSED_OPACITY }
 }))

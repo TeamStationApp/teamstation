@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
-import { Keyboard, Platform, TextInput } from 'react-native'
+import { Keyboard, Platform, Pressable, TextInput } from 'react-native'
 import Animated from 'react-native-reanimated'
 
 import { firstStanding } from '../../test/fadingCopy'
@@ -269,6 +269,36 @@ describe('a table typed in place', () => {
     await settle(400)
     expect(colour()).equals(focused)
     expect(alert()).equals(undefined)
+  })
+
+  it('looks pressed without being drawn again, until the press ends or the cell opens', async () => {
+    await mount(<Numbers />)
+    interface Press {
+      style: unknown
+      onPressIn: () => void
+      onPressOut: () => void
+    }
+    const button = (): Press =>
+      propsAbove<Press>(cell('hawks/f1'), Pressable)[0]
+    const shown = (): string => {
+      const { opacity } = getComputedStyle(cell('hawks/f1').firstElementChild!)
+      return opacity === '' ? '1' : opacity
+    }
+    // A style by `pressed` is what has a phone draw the cell again.
+    expect(button().style).not.a('function')
+    button().onPressIn()
+    await settle(40)
+    expect(shown()).equals('0.6')
+    button().onPressOut()
+    await settle(40)
+    expect(shown()).equals('1')
+    // Gone as the cell opens, its button never told that the press ended.
+    button().onPressIn()
+    await open('Hawks', 'F1')
+    expect(openKey()).equals('hawks/f1')
+    await key('Escape')
+    await settle(400)
+    expect(shown()).equals('1')
   })
 
   it('swaps a value and its field through a cross-fade, neither changing the cell’s size', async () => {
