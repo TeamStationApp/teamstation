@@ -1210,3 +1210,100 @@ describe('resolving a misheard name to a near match (dictation)', function () {
     )
   })
 })
+
+describe('resolving a misheard last name of several words (dictation)', function () {
+  // The visitors bat, and their bench player takes each name in turn.
+  const bench = id('Lindor')
+  const pinch = (name: string): ChosenRosterCommand[] => [
+    { type: 'pinchHitter', player: { name } }
+  ]
+  const named = (firstName: string, lastName: string): GameState => {
+    const top = live()
+    rename(top, bench, firstName, lastName)
+    return top
+  }
+  /** A player whose roster has only his full name. */
+  const fullOnly = (fullName: string): GameState => {
+    const top = live()
+    Object.assign(top.gameData.players[bench], {
+      fullName,
+      firstName: '',
+      lastName: ''
+    })
+    return top
+  }
+  const finds = (state: GameState, said: string): void => {
+    expect(resolved(state, pinch(said))).deep.equals([
+      { type: 'pinchHitter', player: bench }
+    ])
+  }
+  const findsNobody = (state: GameState, said: string): void => {
+    expect(problem(state, pinch(said))).equals(
+      `No player named ${said} on the Visitors`
+    )
+  }
+
+  for (const [said, first, last] of [
+    ["O'Nell", 'Kit', "O'Neill"],
+    ['ONeill', 'Kit', "O'Neill"],
+    ['O Neil', 'Kit', "O'Neill"],
+    ["Kit O'Nell", 'Kit', "O'Neill"],
+    ['Smith-Jone', 'Ana', 'Smith-Jones'],
+    ['Smith Jone', 'Ana', 'Smith-Jones'],
+    ['De La Crux', 'Leo', 'De La Cruz'],
+    ['De LaCruz', 'Leo', 'De La Cruz'],
+    ['Leo De La Crux', 'Leo', 'De La Cruz']
+  ])
+    it(`"${said}" is ${first} ${last}`, function () {
+      finds(named(first, last), said)
+    })
+
+  for (const [said, first, last, why] of [
+    ["Kat O'Nell", 'Kit', "O'Neill", 'another first name'],
+    ["O'Nel", 'Kit', "O'Neill", 'two edits'],
+    ['Smth-Jone', 'Ana', 'Smith-Jones', 'two edits'],
+    ['Da La Crux', 'Leo', 'De La Cruz', 'two edits'],
+    ['DAl', 'Max', "D'Al", 'a last name of three letters'],
+    ["D'El", 'Max', "D'Al", 'a last name of three letters'],
+    ['Al Lee', 'Max', 'Allen', 'a last name of one word']
+  ])
+    it(`"${said}" is not ${first} ${last}: ${why}`, function () {
+      findsNobody(named(first, last), said)
+    })
+
+  it('"D\'Al" is Max D\'Al, said exactly', function () {
+    finds(named('Max', "D'Al"), "D'Al")
+  })
+
+  for (const said of ['De La Crux', 'Leo De La Crux', 'Crux', 'Leo Crux'])
+    it(`"${said}" is Leo De La Cruz when only his full name is known`, function () {
+      finds(fullOnly('Leo De La Cruz'), said)
+    })
+
+  it('"Kat De La Crux" is not Leo De La Cruz when only his full name is known', function () {
+    findsNobody(fullOnly('Leo De La Cruz'), 'Kat De La Crux')
+  })
+
+  it("\"O'Nell\" is refused when O'Neill and O'Neil are on one team", function () {
+    const top = named('Kit', "O'Neill")
+    rename(top, id('Betts'), 'Sam', "O'Neil")
+    expect(problem(top, pinch("O'Nell"))).equals(
+      "O'Nell could be O'Neil (#4) or O'Neill (#11): say the number"
+    )
+  })
+
+  it("\"O'Nell\" is refused when O'Neill and O'Neil are on the two teams", function () {
+    const state = pregame()
+    rename(state, bench, 'Kit', "O'Neill")
+    rename(state, id('Witt'), 'Sam', "O'Neil")
+    expect(problem(state, [at({ name: "O'Nell" })])).equals(
+      "O'Nell could be O'Neill (#11) on the Visitors or O'Neil (#4) on the Hosts: say the number"
+    )
+  })
+
+  it("\"O'Neil\" is the O'Neil said exactly, not the O'Neill near it", function () {
+    const top = named('Sam', "O'Neil")
+    rename(top, id('Betts'), 'Kit', "O'Neill")
+    finds(top, "O'Neil")
+  })
+})
