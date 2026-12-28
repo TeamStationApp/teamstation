@@ -147,7 +147,7 @@ function FadingPickerDialog(props: DrawnDialogProps): React.ReactElement {
       accessibilityViewIsModal
       style={[
         styles.dialog,
-        !scrollable && styles.room,
+        scrollable ? styles.clips : styles.room,
         { maxWidth: theme.rem(maxWidthRem) },
         panelStyle
       ]}
@@ -239,7 +239,7 @@ function ScalingPickerDialog(props: DrawnDialogProps): React.ReactElement {
             exiting={motion.zoomOut}
             style={[
               styles.dialog,
-              !scrollable && styles.room,
+              scrollable ? styles.clips : styles.room,
               { maxWidth: theme.rem(maxWidthRem) }
             ]}
           >
@@ -269,8 +269,8 @@ function ScalingPickerDialog(props: DrawnDialogProps): React.ReactElement {
 /**
  * The scroll view of a dialog. It cuts whatever is outside it, so it is as
  * wide as the dialog and holds the dialog's room itself: a button's shadow is
- * drawn whole, and rows scroll to the dialog's own edge, inside its round
- * corners.
+ * drawn whole, and rows scroll to the dialog's own edge, where its round
+ * corners cut them (`clips`).
  */
 function DialogScroller({
   scrollRef,
@@ -371,5 +371,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     maxHeight: '95%' as const
   },
   room: { padding: theme.rem(DIALOG_ROOM_REM) },
-  scroll: { flexShrink: 1, borderRadius: theme.rem(theme.radiusRem) }
+  // Round, for its scroller too: a browser's scrollbar has square corners,
+  // whatever radius its own view has.
+  clips: { overflow: 'hidden' as const },
+  scroll: { flexShrink: 1 }
 }))

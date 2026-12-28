@@ -182,7 +182,7 @@ async function scrolledAndRefused(
     response: {
       status: 409,
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ error: REFUSED })
+      body: JSON.stringify({ code: 'conflict', message: REFUSED })
     }
   })
   const report = await checkMotion(

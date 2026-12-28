@@ -237,14 +237,16 @@ describe('the picker dialog', function () {
         flat(scroller?.memoizedProps?.contentContainerStyle).padding,
         told
       ).equals(room)
-      const edge = flat(scroller?.memoizedProps?.style)
-      expect(edge.borderRadius, told).equals(dialog.borderRadius)
-      expect(edge.flexShrink, told).equals(1)
+      expect(flat(scroller?.memoizedProps?.style).flexShrink, told).equals(1)
+      // The round corners cut the scroller, its scrollbar with it.
+      expect(dialog.overflow, told).equals('hidden')
+      expect(dialog.borderRadius, told).equals(theme.rem(theme.radiusRem))
     }
     // One that scrolls only what is in it keeps the room itself.
     for (const props of [{}, { visible: true }]) {
       const { dialog, scroller } = await show({ ...props, scrollable: false })
       expect(dialog.padding).equals(room)
+      expect(dialog.overflow).equals(undefined)
       expect(scroller).equals(undefined)
     }
   })
