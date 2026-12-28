@@ -14,6 +14,7 @@ import {
 } from 'react-native'
 
 import { userIdOfGumbo } from '../../common/userId'
+import { steadily } from '../../test/steadyClock'
 import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
 import { Reveal } from '../components/Reveal'
 import {
@@ -2474,71 +2475,74 @@ describe('chat message presentation', function () {
       expect(history.scrollTop).equals(137)
     })
 
-    it('uses a short fade for reduced motion and fades safely when the original is gone', async function () {
-      reduced = true
-      let closed = 0
-      const props = overlay({
-        onClosed: () => {
-          closed += 1
-        }
-      })
-      const opened = performance.now()
-      let node = await render(<MessageActionOverlay {...props} />)
-      const layer = (): number =>
-        opacityOf(
-          layerOf(
-            node.querySelector<HTMLElement>(
-              '[data-testid="chat-message-spotlight-preview"]'
-            )!
+    it(
+      'uses a short fade for reduced motion and fades safely when the original is gone',
+      steadily(async () => {
+        reduced = true
+        let closed = 0
+        const props = overlay({
+          onClosed: () => {
+            closed += 1
+          }
+        })
+        const opened = performance.now()
+        let node = await render(<MessageActionOverlay {...props} />)
+        const layer = (): number =>
+          opacityOf(
+            layerOf(
+              node.querySelector<HTMLElement>(
+                '[data-testid="chat-message-spotlight-preview"]'
+              )!
+            )
           )
-        )
-      const entrance = await sample(layer, 240, opened)
-      // An 80 ms fade, with no move and no lift: done well before a 200 ms
-      // one could be, however late a busy machine draws its frames.
-      expect(entrance.find(({ value }) => value === 1)!.at).at.most(195)
-      for (const id of ['preview', 'panel'])
+        const entrance = await sample(layer, 240, opened)
+        // An 80 ms fade, with no move and no lift: done well before a 200 ms
+        // one could be, and not at once.
+        expect(entrance.find(({ value }) => value === 1)!.at).within(80, 144)
+        for (const id of ['preview', 'panel'])
+          expect(
+            moved(
+              node.querySelector<HTMLElement>(
+                `[data-testid="chat-message-spotlight-${id}"]`
+              )!
+            ),
+            id
+          ).equals(false)
         expect(
-          moved(
-            node.querySelector<HTMLElement>(
-              `[data-testid="chat-message-spotlight-${id}"]`
-            )!
-          ),
-          id
-        ).equals(false)
-      expect(
-        node.querySelector<HTMLElement>(
-          '[data-testid="chat-message-spotlight-preview"]'
-        )!.style.transform
-      ).equals('')
-      const closing = performance.now()
-      await render(<MessageActionOverlay {...props} closing />)
-      const exit = await sample(layer, 200, closing)
-      // A 60 ms fade back, done before a 160 ms one could be.
-      expect(exit.find(({ value }) => value === 0)!.at).at.most(155)
-      expect(closed).equals(1)
-      reduced = false
-      await act(async () => {
-        root?.unmount()
-      })
-      root = undefined
-      const missing: MessageSource = {
-        bounds,
-        measure: accept => {
-          accept(undefined)
-          return () => {}
+          node.querySelector<HTMLElement>(
+            '[data-testid="chat-message-spotlight-preview"]'
+          )!.style.transform
+        ).equals('')
+        const closing = performance.now()
+        await render(<MessageActionOverlay {...props} closing />)
+        const exit = await sample(layer, 200, closing)
+        // A 60 ms fade back, done before a 160 ms one could be.
+        expect(exit.find(({ value }) => value === 0)!.at).within(60, 108)
+        expect(closed).equals(1)
+        reduced = false
+        await act(async () => {
+          root?.unmount()
+        })
+        root = undefined
+        const missing: MessageSource = {
+          bounds,
+          measure: accept => {
+            accept(undefined)
+            return () => {}
+          }
         }
-      }
-      node = await render(
-        <MessageActionOverlay
-          {...overlay({ closing: true, source: missing })}
-        />
-      )
-      expect(
-        node.querySelector<HTMLElement>(
-          '[data-testid="chat-message-spotlight-preview"]'
-        )!.style.transform
-      ).equals('')
-    })
+        node = await render(
+          <MessageActionOverlay
+            {...overlay({ closing: true, source: missing })}
+          />
+        )
+        expect(
+          node.querySelector<HTMLElement>(
+            '[data-testid="chat-message-spotlight-preview"]'
+          )!.style.transform
+        ).equals('')
+      })
+    )
 
     it('cancels an in-flight entrance, source callback and final callback after unmount', async function () {
       let closed = 0
