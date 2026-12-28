@@ -1838,9 +1838,8 @@ describe('scoring screen field wiring', function () {
     )
     await live.flush()
     expect(JSON.stringify(store.games.get('g1'))).equals(saved)
-    expect(document.querySelector('[aria-label="Defensive roster"]')).equals(
-      null
-    )
+    // The sheet closes once its background read has answered.
+    await untilGone('Defensive roster')
     const reopened = await ScoringSession.open(store, 'g1', context)
     expect(
       reopened.actions.some(action => action.type === 'ballInPlay')
@@ -1915,9 +1914,8 @@ describe('scoring screen field wiring', function () {
       )
     )
     expect(JSON.stringify(store.games.get('g1'))).equals(saved)
-    expect(document.querySelector('[aria-label="Defensive roster"]')).equals(
-      null
-    )
+    // The sheet closes once its background read has answered.
+    await untilGone('Defensive roster')
   })
   it('gates the actual dictated callback until a partial current lineup is accepted', async function () {
     const initial = scoringSession(gameFixture)
@@ -2060,9 +2058,8 @@ describe('scoring screen field wiring', function () {
     expect(first.state.liveData.boxscore.teams.home.defense).deep.equals(
       initial.liveData.boxscore.teams.home.defense
     )
-    expect(document.querySelector('[aria-label="Defensive roster"]')).equals(
-      null
-    )
+    // The sheet closes once its background read has answered.
+    await untilGone('Defensive roster')
   })
   afterEach(async function () {
     await act(async () => {
@@ -3786,13 +3783,14 @@ describe('scoring screen field wiring', function () {
       expect(document.body.textContent).includes('Assign pitcher')
       expect(document.body.textContent).includes('Mookie B #0')
       expect(document.body.textContent).includes('Mike T')
-      expect(document.querySelector('[aria-label="First Name"]')).equals(null)
+      // The form closes once the player is made, after its last read.
+      await untilGone('First Name')
       await click('Create Player')
       await click('Create Placeholder Player')
       await click('Player count 2')
       await click('Create')
       expect(document.body.textContent).includes('HAWKS A')
-      expect(document.querySelector('[aria-label="First Name"]')).equals(null)
+      await untilGone('First Name')
       expect(live.state.liveData.boxscore.teams.home.players).has.length(13)
       expect(live.state.liveData.boxscore.teams.home.battingOrder).deep.equals(
         initial.liveData.boxscore.teams.home.battingOrder
@@ -3894,7 +3892,8 @@ describe('scoring screen field wiring', function () {
       'Unable to create the player. Please try again.'
     )
     expect(live.state.liveData.boxscore.teams.home.players).has.length(10)
-    expect(document.querySelector('[aria-label="First Name"]')).equals(null)
+    // The form closes once the player is made.
+    await untilGone('First Name')
   })
 
   it('keeps a completed game out of defensive setup', async function () {
@@ -3953,9 +3952,8 @@ describe('scoring screen field wiring', function () {
       )
       expect(live.state.liveData.boxscore.teams.home.players).has.length(9)
       expect(live.state.liveData.boxscore.teams.away.players).has.length(9)
-      expect(document.querySelector('[aria-label="Defensive roster"]')).equals(
-        null
-      )
+      // The sheet closes once its background read has answered.
+      await untilGone('Defensive roster')
     })
 
   it('shows zero and partial current batting warnings with accurate routes, acceptance and guards', async function () {

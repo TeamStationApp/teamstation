@@ -28,6 +28,8 @@
 - changed: Tests: the two unit test jobs share the test files by how long they take, and start the slowest first, so neither runs close to its time limit
 - changed: Test infrastructure: most web tests of the scoreboard pages, and those of sponsors, chat history recovery, blocking in chat and dictated plays read their pages through Mason's own steps, so they run on the shared mesh browsers
 - changed: Test infrastructure: the tests of the game recap, the AI model settings, the Plays tab and a member's request from team stats read their pages through Mason's own steps, so they run on the shared mesh browsers
+- fixed: Tests: the roster field's player-entry test measures the footer from Save Rosters while it is still disabled, instead of failing before its first swipe
+- fixed: Tests: the scoring screen's tests wait for a closing sheet to leave before checking it is gone, instead of failing on a busy test machine
 - fixed: Tests: the team page's Team tab is tapped inside its tab strip, since the hero's kind pill reads Team as well and a bare tap on the word could land on it
 - fixed: Tests: the scoring field's motion, pitch-pause and runner-drag tests read their timing inside the page, so they pass on the shared mesh browsers, where each test step waits for the one before it
 - changed: Test infrastructure: the schedule tests read their pages through Mason's own steps, so the Auto-Scheduler, field, venue, division, practice, league teams and sponsor tests run on the shared mesh browsers, and a read Mason cannot serve yet names its Mason gap
