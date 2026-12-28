@@ -1,8 +1,11 @@
+import { writeFileSync } from 'node:fs'
+
 import { expect } from 'chai'
 
 import { VECTOR_PARAMETERS } from '../../../../src/common/passwordVectors'
 import { launchAppFresh } from '../../../core/cloudPhone'
 import { type FixtureAccount, signInWithPassword } from '../../../core/fixtures'
+import { type MasonPage, masonPage } from '../../../core/masonPage'
 import { BlockedError } from '../../../core/result'
 import { signInOnAnySurface } from '../../../core/signIn'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
@@ -61,37 +64,81 @@ async function seedDecomposedRecord(
   ])
 }
 
-/** Whether `account`'s record now holds the canonical (NFC) client hash. */
-async function holdsCanonical(
+/**
+ * What `account`'s stored record says: whether it is marked as a hash of the
+ * NFC form, and whether it holds the canonical (NFC) client hash.
+ */
+async function storedPassword(
   ctx: HarnessContext,
   account: FixtureAccount
-): Promise<boolean> {
+): Promise<{ marked: boolean; canonical: boolean }> {
   const { passwordBytes } =
     await import('../../../../src/common/passwordProtocol')
-  const { matchingClientHash, nativeArgon, readPasswordRecord } =
+  const { nativeArgon, readPasswordRecord } =
     await import('../../../../src/server/auth/passwords')
+  const { passwordMatches } =
+    await import('../../../../src/test/passwordRecords')
   const { rows } = await ctx.stack.control!.sql(
     'SELECT password_hash FROM users WHERE id = $1',
     [account.userId]
   )
+  const stored = String(rows[0]?.password_hash)
   const canonical = await nativeArgon(
     passwordBytes(COMPOSED),
     VECTOR_PARAMETERS
   )
-  const record = readPasswordRecord(String(rows[0]?.password_hash))
-  return (
-    record != null && (await matchingClientHash([canonical], record)) != null
+  return {
+    marked: readPasswordRecord(stored)?.client.normalized === true,
+    canonical: await passwordMatches(canonical, stored)
+  }
+}
+
+/** One request the page sent under the password sign-in's path. */
+interface PasswordRequest {
+  path: string
+  status: number
+}
+
+/** The page's own last three requests for a password sign-in, oldest first. */
+async function lastPasswordRequests(
+  web: MasonPage
+): Promise<PasswordRequest[]> {
+  return await web.evaluate(() =>
+    performance
+      .getEntriesByType('resource')
+      .map(entry => ({
+        path: new URL(entry.name).pathname,
+        status: (entry as PerformanceResourceTiming).responseStatus
+      }))
+      .filter(({ path }) => path.startsWith('/api/v1/auth/password'))
+      .slice(-3)
   )
 }
 
-/** Signs `account` in with `typed` against a decomposed-era record. */
+/**
+ * Signs `account` in with `typed` against a decomposed-era record, which the
+ * sign-in moves to the canonical hash. On the web the page's requests show
+ * how: the canonical hash alone is refused, then the older one goes in a
+ * second request. Only the last three count, as `signInOnAnySurface` sends
+ * the form again after a dropped key or a busy answer.
+ */
 async function signsInAndUpgrades(
   ctx: HarnessContext,
   typed: string
 ): Promise<void> {
   const account = (await ctx.fixture('team-with-roster')).accounts.player
   await seedDecomposedRecord(ctx, account)
+  const before = await storedPassword(ctx, account)
+  expect(before, 'the record of an older client').deep.equals({
+    marked: false,
+    canonical: false
+  })
   await openSignIn(ctx)
+  const web =
+    ctx.surface === 'web-chromium' ? masonPage(ctx.lastDevice()) : undefined
+  await web?.evaluate(() => {
+    performance.setResourceTimingBufferSize(5000)
+  })
   // The harness path: each field tapped and read back by its id, focus
   // confirmed, three tries, so a key the phone keyboard dropped costs a try
   // rather than the row.
@@ -104,10 +151,41 @@ async function signsInAndUpgrades(
   await ctx.checkpoint('signed-in', {
     expect: [{ text: `Account, ${first}.*` }],
     readBack: async () => {
-      expect(
-        await holdsCanonical(ctx, account),
-        'the record moved to the canonical hash'
-      ).equals(true)
+      const after = await storedPassword(ctx, account)
+      const requests = web == null ? [] : await lastPasswordRequests(web)
+      writeFileSync(
+        ctx.artifact('password-upgrade.md'),
+        [
+          `The record is of the decomposed form; typed ${typed === COMPOSED ? 'composed' : 'decomposed'}, on ${ctx.surface}.`,
+          '',
+          '| The record | marked | holds the canonical hash |',
+          '| --- | --- | --- |',
+          `| before | ${before.marked} | ${before.canonical} |`,
+          `| after | ${after.marked} | ${after.canonical} |`,
+          ...(web == null
+            ? []
+            : [
+                '',
+                "| The page's last requests | status |",
+                '| --- | --- |',
+                ...requests.map(({ path, status }) => `| ${path} | ${status} |`)
+              ]),
+          ''
+        ].join('\n')
+      )
+      expect(after, 'the record moved to the canonical hash').deep.equals({
+        marked: true,
+        canonical: true
+      })
+      if (web != null)
+        expect(
+          requests,
+          'the older hash went only after a refusal'
+        ).deep.equals([
+          { path: '/api/v1/auth/password/parameters', status: 200 },
+          { path: '/api/v1/auth/password', status: 401 },
+          { path: '/api/v1/auth/password', status: 200 }
+        ])
     }
   })
 }
@@ -188,7 +266,7 @@ export default defineHarness({
     },
     // A record saved decomposed, before passwords were normalized, signs in
     // typed composed (as iOS composes an accent as it is typed) and typed
-    // decomposed, and holds the canonical hash afterwards.
+    // decomposed, and is marked and holds the canonical hash afterwards.
     'decomposed-record-composed-typed': async ctx => {
       await signsInAndUpgrades(ctx, COMPOSED)
     },
