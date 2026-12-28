@@ -2019,7 +2019,6 @@ const BLAKE = 2
       'Foul ball, strike two, and the runner is caught stealing second.',
       "Foul ball, then he's caught looking.",
       'Foul ball, the runner is caught trying to steal second.',
-      'Fouled off two pitches, then pops up to second.',
       'Foul ball. Fly out to second.',
       'Foul ball, strike one. Then he pops out to first.'
     ])
@@ -2039,6 +2038,93 @@ const BLAKE = 2
           ),
           dumped
         ).equals(false)
+      })
+
+    it('credits a pop up to second after pitches fouled off to the second baseman', async function () {
+      const { actions } = decided(
+        await say(
+          'scoring',
+          hawksBatting({ batter: indigo, next: alex, first: casey }),
+          'Fouled off two pitches, then pops up to second.'
+        )
+      )
+      const dumped = JSON.stringify(actions)
+      const result = resultOf(actions)
+      expect(result.eventType, dumped).equals('field_out')
+      expect(result.outBy, dumped).equals('catch')
+      expect(result.foulCaught, dumped).not.equals(true)
+      handledBy(ball(actions).fielder, REMY, dumped)
+    })
+
+    // How the words may give a foul's catch, and what else they may mean
+    // (the caught-foul cases of e2e/core/dictationSpeechCases.ts).
+    const onFirst = (outs = 0): string =>
+      hawksBatting({ batter: indigo, next: alex, first: casey, outs })
+    for (const [said, outs] of [
+      ['Fouls out to end the inning.', 2],
+      ['Foul popout to end the inning.', 2],
+      ['Pops out foul to end the inning.', 2],
+      ['Fastball over the plate, he fouls out.', 0],
+      ['Foul pop. Caught.', 0],
+      ['Foul pop caught by surprise.', 0],
+      ['Foul popout, nobody makes the catch look easy.', 0],
+      ['Foul pop off the end of the bat, caught.', 0],
+      ['The right-hander gets a foul popout.', 0]
+    ] as const)
+      it(`scores "${said}" as a caught foul nobody placed`, async function () {
+        const { actions } = decided(await say('scoring', onFirst(outs), said))
+        unplacedFoul(actions)
+      })
+
+    it('scores a foul popout whose catcher throws the runner out as both outs', async function () {
+      const { actions } = decided(
+        await say(
+          'scoring',
+          onFirst(),
+          'Foul popout, the catcher throws to second and the runner is out.'
+        )
+      )
+      unplacedFoul(actions)
+      outAt(actions, CASEY, '2B')
+    })
+
+    for (const [said, fielder] of [
+      ['Foul popout, Remy grabs it.', REMY],
+      ['Foul pop up, Remy hauls it in.', REMY],
+      ['Foul popout, short grabs it.', SOL]
+    ] as const)
+      it(`credits "${said}" to no one but the fielder it names`, async function () {
+        const { actions } = decided(await say('scoring', onFirst(), said))
+        const dumped = JSON.stringify(actions)
+        const result = resultOf(actions)
+        expect(result.eventType, dumped).equals('field_out')
+        expect(result.foulCaught, dumped).equals(true)
+        handledBy(ball(actions).fielder, fielder, dumped)
+      })
+
+    for (const { said, batterStays } of [
+      { said: 'Two fouls and he pops out.', batterStays: false },
+      { said: 'Foul ball, he pops out.', batterStays: false },
+      {
+        said: 'Foul ball, runner caught leaning off first.',
+        batterStays: true
+      },
+      {
+        said: 'Foul ball, the runner is caught between first and second.',
+        batterStays: true
+      }
+    ])
+      it(`reads no caught foul in "${said}"`, async function () {
+        const turn = await say('scoring', onFirst(), said)
+        const actions = turn.kind === 'actions' ? turn.actions : []
+        const dumped = JSON.stringify(turn)
+        expect(turn.kind, dumped).not.equals('error')
+        const results = actions.filter(action => action.type === 'result')
+        expect(
+          results.some(result => result.foulCaught === true),
+          dumped
+        ).equals(false)
+        if (batterStays) expect(results, dumped).deep.equals([])
       })
   }
 )
