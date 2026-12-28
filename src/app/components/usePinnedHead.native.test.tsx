@@ -361,6 +361,8 @@ describe('native pinned schedule anchoring', () => {
     head: () => PinnedHead
     /** How often the screen has rendered. */
     renders: () => number
+    /** The properties each band's style carries, the card's and the pills'. */
+    bands: () => string[][]
     /**
      * How far the pills are drawn below the page, as their animated style
      * has it now: it moves with the head's y and collapse.
@@ -481,6 +483,13 @@ describe('native pinned schedule anchoring', () => {
         }
         return style.initial.updater().transform[0].translateY
       },
+      bands: () =>
+        [head.cardBand.style, head.pillBand.style].map(band => {
+          const style = band as unknown as {
+            initial: { updater: () => object }
+          }
+          return Object.keys(style.initial.updater()).sort()
+        }),
       event,
       sent,
       positions,
@@ -657,6 +666,64 @@ describe('native pinned schedule anchoring', () => {
         y: page.end(),
         end: page.end()
       })
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  // A transform alone is written straight to the view, where a commit of
+  // React's still to be mounted draws the older one over it. This holds what
+  // the head hands over; the mounting itself is the phone's.
+  it('draws its bands with the content while it holds the page at its end, and alone under a finger or an ease', async () => {
+    const page = await landAtTop({ followEnd: true })
+    const alone = [['transform'], ['transform']]
+    const withContent = [
+      ['flexGrow', 'transform'],
+      ['flexGrow', 'transform']
+    ]
+    try {
+      await page.toEnd(false)
+      expect(page.bands()).deep.equals(withContent)
+      // At rest, however long after, and as a pitch arrives.
+      await page.scroll(page.end())
+      await page.wait(1000)
+      expect(page.bands()).deep.equals(withContent)
+      await page.resize(1545)
+      await page.scroll(page.end())
+      expect(page.bands()).deep.equals(withContent)
+      await page.event('onScrollBeginDrag', page.end())
+      expect(page.bands()).deep.equals(alone)
+      await page.event('onScrollEndDrag', page.end())
+      await page.toEnd(false)
+      expect(page.bands()).deep.equals(withContent)
+      // Content easing: each frame of it moves the bands.
+      await act(async () => {
+        page.head().content.ease!(45, 200)
+      })
+      await page.wait(20)
+      expect(page.bands()).deep.equals(alone)
+      await page.wait(500)
+      expect(page.bands()).deep.equals(withContent)
+      await page.toEnd(true)
+      expect(page.bands()).deep.equals(alone)
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  it('draws the bands of a page that does not follow its end as it did, however its content changes', async () => {
+    const page = await landAtTop({ followEnd: false })
+    const alone = [['transform'], ['transform']]
+    try {
+      expect(page.bands()).deep.equals(alone)
+      await page.scroll(page.end())
+      await page.resize(1200)
+      await page.wait(300)
+      expect(page.bands()).deep.equals(alone)
+      await act(async () => {
+        page.head().select('info')
+      })
+      expect(page.bands()).deep.equals(alone)
     } finally {
       await page.cleanup()
     }

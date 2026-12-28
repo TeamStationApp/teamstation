@@ -127,6 +127,12 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     'worklet'
     return awaitsPage() && offset.value > jumpTo.value
   }, [awaitsPage, jumpTo, offset])
+  /**
+   * `release` last placed the head, and nothing has moved the page by hand or
+   * eased its content since. The bands are then drawn through React's own
+   * tree (`drawnWithContent`).
+   */
+  const released = useSharedValue(false)
   /** A finger is on the page. */
   const dragging = useSharedValue(false)
   // A finger has been on the page since its last jump, though it may have
@@ -352,6 +358,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       holdRow.value = false
       jumpTo.value = -1
       releasing.value = false
+      released.value = false
       if (holding.value) takenOver.value = true
     },
     onEndDrag: () => {
@@ -444,7 +451,23 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     }
   })
 
+  /**
+   * What a band's style adds to its transform while `release` has the head.
+   * Reanimated writes a style that is a transform alone straight to the view.
+   * One written while React's commit waits to be mounted is lost: the commit
+   * holds the transform from before, and mounts it over the new one, with
+   * nothing to write it again. A style with a layout property in it goes into
+   * React's tree instead, after such a commit, so the older one cannot be the
+   * last. `flexGrow` is that property, at the value the bands already have.
+   * Not under a finger or an ease: each of those frames would be a commit,
+   * and the next frame writes the transform again.
+   */
+  const drawnWithContent = useCallback((): { flexGrow?: number } => {
+    'worklet'
+    return released.value ? { flexGrow: 0 } : {}
+  }, [released])
   const cardStyle = useAnimatedStyle(() => ({
+    ...drawnWithContent(),
     transform: [
       { translateY: cardOffset({ y: y.value, collapse: collapse.value }) }
     ]
@@ -539,6 +562,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     }
   })
   const pillStyle = useAnimatedStyle(() => ({
+    ...drawnWithContent(),
     transform: [
       {
         translateY: pillsOffset(
@@ -786,6 +810,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       runOnUI((to: number, smooth: boolean) => {
         'worklet'
         releasing.value = true
+        released.value = !smooth
         roomAfterDrag.value = false
         placed.value = AT_PAGE_END
         placedEnd.value = to
@@ -844,6 +869,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       notify,
       placed,
       placedEnd,
+      released,
       releasing,
       report,
       roomAfterDrag,
@@ -877,6 +903,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         runOnUI(() => {
           'worklet'
           jumpTo.value = -1
+          released.value = false
           followEase.value = true
         })()
       }
@@ -897,7 +924,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         easingUntil.current - Date.now() + EASE_SETTLE_MS
       )
     },
-    [clearTimers, followEase, jumpTo, resizeRoom, tryAnchor]
+    [clearTimers, followEase, jumpTo, released, resizeRoom, tryAnchor]
   )
 
   /**
@@ -945,6 +972,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       contentEnd.value = -1
       placed.value = UNPLACED
       releasing.value = false
+      released.value = false
       takenOver.value = false
       roomAfterDrag.value = false
       holdRow.value = false
@@ -976,6 +1004,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       holdRow,
       holding,
       placed,
+      released,
       releasing,
       roomAfterDrag,
       takenOver,
