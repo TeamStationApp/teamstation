@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- changed: On the web, a map that is loaded again, after its pin is moved or by Retry, fades into the new one instead of blinking out, and the message for a map that never starts fades in and out
+- fixed: On the web, opening a field no longer loads its venue's map behind it; the venue's map loads when you go back to it
 - fixed: Adding an existing player from Set Team Rosters or Coach Game says who was notified once the add reaches the server, also when the add was made offline
 - fixed: On a tablet or computer, Coach Game's confirmations stand above its Cancel and Save Rosters buttons instead of over them
 - changed: Test infrastructure: an end-to-end stack is made on one of our own VM hosts when one has room, and goes on to the next place when a host is full, away or fails to make it

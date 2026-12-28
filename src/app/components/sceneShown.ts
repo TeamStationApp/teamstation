@@ -30,3 +30,16 @@ export function useSceneReveals(): number {
   setHeld({ shown, reveals })
   return reveals
 }
+
+/**
+ * Whether this screen has been on show yet: false for one mounted beneath
+ * another, true from the render that first shows it, and true from then on,
+ * covered again or not. What costs something to start, as a map does, waits
+ * for this and then stays as it stood.
+ */
+export function useSceneSeen(): boolean {
+  const shown = useSceneShown()
+  const [seen, setSeen] = useState(shown)
+  if (shown && !seen) setSeen(true)
+  return seen || shown
+}

@@ -550,6 +550,54 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     }
   })
 
+  /** The map frames in the page, and the scene each is in. */
+  const maps = (): Array<[string | null | undefined, Element]> =>
+    [...document.querySelectorAll('iframe')].map(iframe => [
+      iframe.closest('[data-scene-role]')?.getAttribute('data-scene-role'),
+      iframe
+    ])
+  /** The scenes that keep space for a map they have not started. */
+  const held = (): Array<string | null | undefined> =>
+    [...document.querySelectorAll('[data-testid="pin-map-held"]')].map(box =>
+      box.closest('[data-scene-role]')?.getAttribute('data-scene-role')
+    )
+
+  it('starts the venue’s map when Back first shows it, and leaves it as it stood after that', async () => {
+    signedIn()
+    await open('/venues/ven_demo/fields/fld_one')
+    await settle(300)
+    expect(maps().map(([scene]) => scene)).deep.equals(['top'])
+    expect(held()).deep.equals(['covered'])
+    await press('Back')
+    await settle(400)
+    expect(window.location.pathname).equals('/venues/ven_demo')
+    expect(maps().map(([scene]) => scene)).deep.equals(['top'])
+    expect(held()).deep.equals([])
+    const [[, venue]] = maps()
+    await press('Open Field 1')
+    await settle(400)
+    expect(window.location.pathname).equals('/venues/ven_demo/fields/fld_one')
+    expect(maps().map(([scene]) => scene)).has.members(['top', 'covered'])
+    await press('Back')
+    await settle(400)
+    expect(maps()).deep.equals([['top', venue]])
+  })
+
+  it('held map: starts none beneath a screen that has no map, and one at a time on the way back', async () => {
+    signedIn()
+    await open('/venues/ven_demo/fields/fld_one/leagues/lea_a')
+    await settle(300)
+    expect(maps()).deep.equals([])
+    await press('Back')
+    await settle(400)
+    expect(window.location.pathname).equals('/venues/ven_demo/fields/fld_one')
+    expect(maps().map(([scene]) => scene)).deep.equals(['top'])
+    await press('Back')
+    await settle(400)
+    expect(window.location.pathname).equals('/venues/ven_demo')
+    expect(maps().map(([scene]) => scene)).deep.equals(['top'])
+  })
+
   it('opens no screen of the Auto-Scheduler by its address for a league with no season', async () => {
     for (const rest of [
       '',

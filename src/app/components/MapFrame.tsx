@@ -1,7 +1,11 @@
-import React, { useLayoutEffect, useRef, useState } from 'react'
+import React, { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { StyleSheet, View } from 'react-native'
 
+import { FadeSlot } from './FadeSlot'
+import { FADE_IN_MS, InPlaceFade } from './InPlaceFade'
 import { MAP_FRAME_READY_MS } from './pinMapDocument'
 import { PinMapUnavailable } from './PinMapUnavailable'
+import { useSceneSeen } from './sceneShown'
 
 const typeOf = (data: unknown): unknown =>
   data == null || typeof data !== 'object'
@@ -34,7 +38,14 @@ const realReadyTimer: ReadyTimer = {
  * said so within `readyMs` of starting gives way to the panel, but goes on
  * loading beneath it, so a slow connection still gets its map. What a document
  * does after that, as Google's telling its host it cannot draw, is left to it
- * and its host: only a remount, from Retry in either panel, restarts the frame.
+ * and its host: only a new frame, from Retry in either panel, starts it again.
+ *
+ * A map on a screen mounted beneath another keeps its space and starts
+ * nothing until that screen is first on show, so a page opened by its address
+ * loads no map for the one under it. Once started it stays as it stood.
+ *
+ * A new frame fades in under the old one fading out, and the panel fades over
+ * them; the box they are in never moves.
  */
 export function MapFrame({
   html,
@@ -56,15 +67,33 @@ export function MapFrame({
   /** The ready wait's timer, swapped out in tests. */
   readyTimer?: ReadyTimer
 }): React.ReactElement {
-  const frame = useRef<HTMLIFrameElement>(null)
+  const seen = useSceneSeen()
+  // The newest frame: one fading out lets go of its ref after the next one
+  // has taken it.
+  const frame = useRef<HTMLIFrameElement | null>(null)
+  const hold = useCallback((node: HTMLIFrameElement | null) => {
+    if (node != null) frame.current = node
+  }, [])
   const heard = useRef(onMessage)
   heard.current = onMessage
   const [attempt, setAttempt] = useState(0)
-  const [stalled, setStalled] = useState<string>()
-  const start = `${attempt}:${html}`
+  const retry = (): void => {
+    setAttempt(value => value + 1)
+  }
+  // Each start has a number of its own: a document that comes back while its
+  // old frame still fades out gets a new frame, for that one has already said
+  // it is ready and never says so again.
+  const wanted = `${attempt}:${html}`
+  const [started, setStarted] = useState({ wanted, start: 0 })
+  let { start } = started
+  if (started.wanted !== wanted) {
+    start++
+    setStarted({ wanted, start })
+  }
+  const [stalled, setStalled] = useState<number>()
   // In the commit that inserts the frame, so its ready can't arrive first.
   useLayoutEffect(() => {
-    setStalled(undefined)
+    if (!seen) return
     const wait = readyTimer.set(() => {
       setStalled(start)
     }, readyMs)
@@ -85,35 +114,56 @@ export function MapFrame({
       readyTimer.clear(wait)
       window.removeEventListener('message', listen)
     }
-  }, [start, html, readyMs, readyTimer])
+  }, [seen, start, html, readyMs, readyTimer])
   const late = stalled === start
   return (
-    <>
-      {late && (
+    <View testID={seen ? undefined : `${testID}-held`} style={styles.box}>
+      {seen && (
+        <InPlaceFade id={String(start)}>
+          <iframe
+            ref={hold}
+            data-testid={testID}
+            title={title}
+            src="/mapFrame.html"
+            sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+            allow="fullscreen"
+            style={late ? BENEATH_PANEL : FRAME}
+          />
+        </InPlaceFade>
+      )}
+      <FadeSlot shown={late} style={styles.panel}>
         <PinMapUnavailable
           latitude={point.latitude}
           longitude={point.longitude}
-          onRetry={() => {
-            setAttempt(value => value + 1)
-          }}
+          onRetry={retry}
         />
-      )}
-      <iframe
-        key={start}
-        ref={frame}
-        data-testid={testID}
-        title={title}
-        src="/mapFrame.html"
-        sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
-        allow="fullscreen"
-        style={{
-          display: late ? 'none' : 'block',
-          border: 0,
-          width: '100%',
-          height: 260,
-          borderRadius: 16
-        }}
-      />
-    </>
+      </FadeSlot>
+    </View>
   )
 }
+
+const HEIGHT = 260
+
+/**
+ * A frame on show names no `visibility`: a covered screen is hidden by its
+ * scene's, which a `visible` in here would draw it through.
+ */
+const FRAME: React.CSSProperties = {
+  display: 'block',
+  border: 0,
+  width: '100%',
+  height: HEIGHT,
+  borderRadius: 16
+}
+
+/** Goes, and out of the keyboard's reach, once the panel over it is whole. */
+const BENEATH_PANEL: React.CSSProperties = {
+  ...FRAME,
+  visibility: 'hidden',
+  transition: `visibility ${FADE_IN_MS + 50}ms`
+}
+
+const styles = StyleSheet.create({
+  box: { width: '100%', height: HEIGHT },
+  panel: { ...StyleSheet.absoluteFill }
+})
