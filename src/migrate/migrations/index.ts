@@ -181,6 +181,7 @@ import { migration161FieldRanks } from './161fieldRanks'
 import { migration162CrossSchedule } from './162crossSchedule'
 import { migration163CrossDivisionGames } from './163crossDivisionGames'
 import { migration164ScheduleIndexes } from './164scheduleIndexes'
+import { migration165GoogleSignIn } from './165googleSignIn'
 
 /** Every migration, in the order they were written. */
 export const migrations: Migration[] = [
@@ -365,5 +366,6 @@ export const migrations: Migration[] = [
   migration161FieldRanks,
   migration162CrossSchedule,
   migration163CrossDivisionGames,
-  migration164ScheduleIndexes
+  migration164ScheduleIndexes,
+  migration165GoogleSignIn
 ]

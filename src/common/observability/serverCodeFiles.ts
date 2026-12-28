@@ -30,6 +30,8 @@ export const SERVER_CODE_FILES = new Set([
   'server/auth/deviceEventControl.js',
   'server/auth/emailCodes.js',
   'server/auth/emails.js',
+  'server/auth/google/provider.js',
+  'server/auth/google/settings.js',
   'server/auth/passwords.js',
   'server/auth/rateLimit.js',
   'server/auth/sessions.js',

@@ -206,3 +206,35 @@ describe('the database addresses', function () {
     })
   })
 })
+
+describe('Google sign-in configuration', function () {
+  it('is absent unless a server has credentials for it', function () {
+    expect(asServerConfig({}).googleSignIn).equals(undefined)
+    expect(() =>
+      asServerConfig({ googleSignIn: { clientId: 'web-client.example.test' } })
+    ).throws()
+  })
+
+  it('names Google, and offers it nowhere until a platform is switched on', function () {
+    const credentials = {
+      clientId: 'web-client.example.test',
+      clientSecret: 'placeholder-secret'
+    }
+    expect(
+      asServerConfig({ googleSignIn: credentials }).googleSignIn
+    ).deep.equals({
+      ...credentials,
+      issuer: 'https://accounts.google.com',
+      web: false,
+      ios: false,
+      android: false
+    })
+    expect(
+      asServerConfig({ googleSignIn: { ...credentials, ios: true } })
+        .googleSignIn
+    ).includes({ web: false, ios: true, android: false })
+    expect(() =>
+      asServerConfig({ googleSignIn: { ...credentials, web: 'yes' } })
+    ).throws()
+  })
+})

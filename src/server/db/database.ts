@@ -776,6 +776,41 @@ export interface LoginRequestsTable {
   consumed_at: Timestamp | null
 }
 
+/** A Google account a person signs in with. `subject` is Google's id for it. */
+export interface GoogleLinksTable {
+  id: string
+  user_id: string
+  subject: string
+  /** As Google last gave it, which need not be one of the person's own. */
+  email: string
+  created_at: Generated<Timestamp>
+  last_used_at: Generated<Timestamp>
+}
+
+/**
+ * One attempt to sign in with Google. `return_code_hash`, `subject`, `email`
+ * and `name` are null until Google has answered, at `returned_at`.
+ */
+export interface GoogleSignInsTable {
+  id: string
+  state_hash: string
+  client_secret_hash: string
+  code_verifier: string
+  nonce: string
+  platform: 'web' | 'ios' | 'android'
+  /** The URL scheme of the app that asked; null on the web. */
+  return_scheme: string | null
+  next_path: string | null
+  return_code_hash: string | null
+  subject: string | null
+  email: string | null
+  name: string | null
+  created_at: Generated<Timestamp>
+  returned_at: Timestamp | null
+  consumed_at: Timestamp | null
+  expires_at: Timestamp
+}
+
 /**
  * A standing offer to let somebody in, made by an administrator of the league,
  * division or team it names.
@@ -2132,6 +2167,8 @@ export interface Database extends DraftTables {
   schedule_previews: SchedulePreviewsTable
   game_player_stats: GamePlayerStatsTable
   game_stats_state: GameStatsStateTable
+  google_links: GoogleLinksTable
+  google_sign_ins: GoogleSignInsTable
   invite_redemptions: InviteRedemptionsTable
   invites: InvitesTable
   league_members: LeagueMembersTable
