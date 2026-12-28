@@ -22,6 +22,8 @@ import {
   type WheelNode,
   wheelValue
 } from '../../../rigs/iosWheel'
+import { pinUnderHeader } from '../../../rigs/platform/existingPlayerNative'
+import { pinToPixel } from '../../../rigs/platform/pinnedPage'
 import { seedGolden } from '../../../rigs/platform/seedMasks'
 
 /**
@@ -345,6 +347,16 @@ export default defineHarness({
       }
       await p.open(`groups/team/${p.teamId}/settings`, 'Player Name Privacy')
       await p.dragToQuarter(/^Player Name Privacy/)
+      // The drag ends some pixels off from run to run, and the page dimmed
+      // under the picker is in the picture: the same place every run, a
+      // little further up, with all of the team's name under the header.
+      if (ctx.surface === 'ios-app')
+        await pinToPixel(p.m, 'Player Name Privacy.*', {
+          header: ['Back'],
+          drawnAt: 205
+        })
+      else if (ctx.surface === 'android-app')
+        await pinUnderHeader(p.m, 'Player Name Privacy.*', { gap: 0.115 })
       await p.tap('Player Name Privacy.*')
       await p.show('Show players as')
       const chosen = privacyLabels[2]
