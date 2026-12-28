@@ -10,6 +10,7 @@ import {
   positionSaid,
   TAGGED_IDS,
   taggedIds,
+  taggedJerseys,
   taggedNames,
   tagOf,
   withNames,
@@ -98,6 +99,19 @@ describe('player tags', function () {
       [tagOf(3), 'Joe B.'],
       [tagOf(14), 'Noah D.'],
       [tagOf(15), 'Liam O.']
+    ])
+  })
+
+  it('reads the jersey a written game gives each player, and none for one written without', function () {
+    const game = [
+      `Batter: Ian K. #4 ${writtenTag(4)}. Pitcher: Max S. ${writtenTag(8)}.`,
+      `Fielders: SS Noah D. #00 ${writtenTag(14)}, C Remy C. #20 ${writtenTag(15)}.`,
+      `Next batter: Ian K. #4 ${writtenTag(4)}. On first: Joe B. # ${writtenTag(3)}.`
+    ].join('\n')
+    expect([...taggedJerseys(game)]).deep.equals([
+      [tagOf(4), '4'],
+      [tagOf(14), '00'],
+      [tagOf(15), '20']
     ])
   })
 

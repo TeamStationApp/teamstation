@@ -17,8 +17,10 @@ import { baseOutWordsSaid } from '../../common/scoring/baseOutWords'
 import { unplacedCaughtFoul } from '../../common/scoring/caughtFoul'
 import {
   fieldingIds,
+  positionSaid,
   TAGGED_IDS,
   taggedIds,
+  taggedJerseys,
   taggedNames,
   withNames,
   writeTag,
@@ -118,6 +120,12 @@ function isRosterCommand(
 ): item is SaidRosterCommand {
   return (ROSTER_COMMAND_TYPES as readonly string[]).includes(item.type)
 }
+
+const lowered = (text: string): string => text.trim().toLowerCase()
+
+/** A name's letters and digits alone: "Remy C." and "RemyC" are the same. */
+const lettersOf = (name: string): string =>
+  name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
 
 /**
  * The game as the model reads it: an app from before player tags wrote each
@@ -1412,6 +1420,7 @@ export class Interpretation {
    * anything the model wrote for him.
    */
   private readonly names: ReadonlyMap<string, string>
+  private readonly jerseys: ReadonlyMap<string, string>
 
   constructor(
     private readonly config: InterpreterConfig,
@@ -1437,6 +1446,7 @@ export class Interpretation {
       ...(config.keepsBases === true ? { said: transcript } : {})
     }
     this.names = taggedNames(context)
+    this.jerseys = taggedJerseys(context)
     this.messages =
       config.gameInUserMessage === true
         ? [
@@ -1902,9 +1912,13 @@ export class Interpretation {
 
   /**
    * A player the model wrote by his whole name, as GAME gives it, in place
-   * of his tag: his tag, when no one else has that name. Only in the fields
-   * that name a player: a player written "B" leaves a ball's call "B" alone.
-   * Not for a roster command, which may name a player by name on purpose.
+   * of his tag: his tag, when no one else has that name. The name is compared
+   * by its letters and digits, so "RemyC" is Remy C.; a position ("SS") is
+   * one, not the initials of a player written S. S. A number after it, as
+   * GAME lists him ("Remy C. #20"), has to be his, and tells apart two
+   * players of one name. Only in the fields that name a player: a player
+   * written "B" leaves a ball's call "B" alone. Not for a roster command,
+   * which may name a player by name on purpose.
    */
   private withTagsForNames(
     args: Record<string, unknown> | null
@@ -1912,8 +1926,16 @@ export class Interpretation {
     if (args == null) return args
     const tagOf = (value: unknown): unknown => {
       if (typeof value !== 'string') return value
+      const [, listed = value, jersey] = /^(.*?)#(\S+)\s*$/.exec(value) ?? []
+      const asCompared = positionSaid(listed) == null ? lettersOf : lowered
+      const said = asCompared(listed)
+      if (said === '') return value
       const tags = [...this.names]
-        .filter(([, name]) => name.toLowerCase() === value.trim().toLowerCase())
+        .filter(
+          ([tag, name]) =>
+            asCompared(name) === said &&
+            (jersey == null || this.jerseys.get(tag) === jersey)
+        )
         .map(([tag]) => tag)
       return tags.length === 1 ? tags[0] : value
     }

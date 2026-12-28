@@ -4130,6 +4130,77 @@ describe('strike three in a sentence', function () {
   })
 })
 
+describe('a batter sent to the plate he bats at', function () {
+  const CF = 17
+  const fly: ScoringAction = {
+    type: 'ballInPlay',
+    contact: 'swing',
+    trajectory: 'fly_ball',
+    direction: 'left_center',
+    fielder: CF
+  }
+  const caught: ScoringAction = {
+    type: 'result',
+    eventType: 'field_out',
+    outBy: 'catch'
+  }
+  const toPlate = (runner: number, out?: true): ScoringAction => ({
+    type: 'runnerMovement',
+    runner,
+    to: 'batter',
+    ...(out == null ? {} : { out })
+  })
+
+  it('is not moved, and "Fly out to left center" is an out', function () {
+    const state = settle(
+      sayAs('Fly out to left center.', game(), fly, caught, toPlate(BATTER))
+    )
+    expect(state.dictation?.problem).equals(undefined)
+    expect(state.session.liveData.linescore.outs).equals(1)
+    const play = state.session.liveData.plays.allPlays.at(-1)
+    expect(
+      play?.runners.flatMap(runner =>
+        (runner.credits ?? []).map(c => `${c.credit} ${c.player?.id}`)
+      )
+    ).deep.equals([`f_putout ${CF}`])
+    nothingToTap(state)
+  })
+
+  it('is kept when he is out there, on a dropped third strike', function () {
+    const strikeout: ScoringAction = { type: 'result', eventType: 'strikeout' }
+    const words = 'Strike three is dropped, and the catcher tags him out.'
+    const two = settle(
+      say(game(), { type: 'pitch', call: 'C' }, { type: 'pitch', call: 'C' })
+    )
+    const said = [strikeout, toPlate(BATTER, true)]
+    expect(playDefaults(two.session, said, words)).deep.include(
+      toPlate(BATTER, true)
+    )
+    const state = settle(sayAs(words, two, ...said))
+    expect(state.dictation?.problem).equals(undefined)
+    expect(state.session.liveData.linescore.outs).equals(1)
+  })
+
+  it('leaves the moves of the runners on base', function () {
+    const RUNNER = 7
+    const tagsUp: ScoringAction = {
+      type: 'runnerMovement',
+      runner: RUNNER,
+      to: 'home'
+    }
+    const on = game({ third: RUNNER })
+    const words = 'Fly out to left center, the runner on third tags and scores.'
+    const state = settle(sayAs(words, on, fly, caught, toPlate(BATTER), tagsUp))
+    expect(state.dictation?.problem).equals(undefined)
+    expect(state.session.liveData.linescore.outs).equals(1)
+    expect(bases(state)).deep.equals([null, null, null])
+    // A runner on base sent back to the plate is left for the rules to refuse.
+    expect(
+      playDefaults(on.session, [fly, caught, toPlate(RUNNER)], words)
+    ).deep.include(toPlate(RUNNER))
+  })
+})
+
 describe('a ball a named fielder took, with no place said', function () {
   const PITCHER = 10
   const CATCHER = 11

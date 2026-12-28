@@ -207,15 +207,31 @@ const POSITION_BEFORE = new RegExp(`^(?:${POSITIONS.join('|')})\\s+(?=\\S)`)
  */
 export function taggedNames(text: string): Map<string, string> {
   const names = new Map<string, string>()
-  for (const match of text.matchAll(/([^:,\n]*?)\s*\(tag ([A-Z]{2}[0-9])\)/g)) {
-    const name = match[1]
-      .trim()
-      .replace(POSITION_BEFORE, '')
-      .replace(/\s*#\S*$/, '')
-    if (name !== '' && idOfTag(match[2]) != null && !names.has(match[2]))
-      names.set(match[2], name)
+  for (const { tag, written } of beforeTags(text)) {
+    const name = written.replace(POSITION_BEFORE, '').replace(/\s*#\S*$/, '')
+    if (name !== '' && !names.has(tag)) names.set(tag, name)
   }
   return names
+}
+
+/**
+ * The jersey a written game gives each tag, by tag: "27" for "SS Mike T. #27
+ * (tag QV2)". A player written with none is left out.
+ */
+export function taggedJerseys(text: string): Map<string, string> {
+  const jerseys = new Map<string, string>()
+  for (const { tag, written } of beforeTags(text)) {
+    const jersey = /#(\S+)$/.exec(written)?.[1]
+    if (jersey != null && !jerseys.has(tag)) jerseys.set(tag, jersey)
+  }
+  return jerseys
+}
+
+/** Each tag a written game gives, with what its line says just before it. */
+function beforeTags(text: string): Array<{ tag: string; written: string }> {
+  return [...text.matchAll(/([^:,\n]*?)\s*\(tag ([A-Z]{2}[0-9])\)/g)]
+    .map(match => ({ tag: match[2], written: match[1].trim() }))
+    .filter(({ tag }) => idOfTag(tag) != null)
 }
 
 /**
