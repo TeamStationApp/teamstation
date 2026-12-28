@@ -207,6 +207,7 @@ The following table groups the published API contract by path and method. A cell
 | `/games/{gameId}/guests/external` | POST | — | — |
 | `/games/{gameId}/halves` | — | GET | — |
 | `/games/{gameId}/highlight-links` | POST | — | — |
+| `/games/{gameId}/invites` | POST | — | — |
 | `/games/{gameId}/line-score` | — | GET | — |
 | `/games/{gameId}/lineups` | — | GET, POST | — |
 | `/games/{gameId}/live-streams` | GET, POST | — | — |

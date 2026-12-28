@@ -3,7 +3,9 @@ import type { Cleaner } from 'cleaners'
 export type UserId = string
 export type GumboId = number
 
-const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
+/** Digits and letters without `0`, `O`, `I` and `l`, in value order. */
+export const BASE58_ALPHABET =
+  '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
 const FORMAT = /^usr_[1-9A-HJ-NP-Za-km-z]{22}$/
 const LIMIT = 1n << 128n
 const GUMBO_LIMIT = 1n << 53n
@@ -11,7 +13,7 @@ const GUMBO_LIMIT = 1n << 53n
 function valueOf(id: string): bigint {
   let value = 0n
   for (const digit of id.slice(4)) {
-    value = value * 58n + BigInt(ALPHABET.indexOf(digit))
+    value = value * 58n + BigInt(BASE58_ALPHABET.indexOf(digit))
   }
   return value
 }
@@ -43,7 +45,7 @@ export function base58Of(value: bigint): string {
   }
   let digits = ''
   while (value > 0n) {
-    digits = ALPHABET[Number(value % 58n)] + digits
+    digits = BASE58_ALPHABET[Number(value % 58n)] + digits
     value /= 58n
   }
   return digits.padStart(22, '1')

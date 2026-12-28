@@ -251,8 +251,12 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'GET /invites',
     'POST /invites',
     'DELETE /invites/{id}',
-    // Lets people into one game, as an invite lets them into a group.
+    // Each lets people into one game, as an invite lets them into a group.
     'POST /games/{gameId}/highlight-links',
+    'POST /games/{gameId}/invites',
+    // Takes up any invite its owner can, as the owner.
+    'GET /join/{code}',
+    'POST /join/{code}/redeem',
     // Read only: linking and unlinking a guardian is `KEPT_REFUSED`.
     'GET /teams/{teamId}/players/{userId}/guardians'
   ],
@@ -346,10 +350,11 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
  * node's administration.
  */
 export const KEPT_REFUSED: readonly string[] = [
-  // Signing in and out, TV pairing, OAuth approvals and join codes.
+  // Signing in and out, TV pairing, OAuth approvals and an invite's sign-in
+  // code.
   '* /auth/**',
   '* /oauth/**',
-  '* /join/**',
+  'POST /join/{code}/email-code',
   // The account itself, and its keys.
   'DELETE /me/account',
   '* /me/account/password/**',

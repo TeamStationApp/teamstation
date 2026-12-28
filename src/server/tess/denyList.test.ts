@@ -400,6 +400,7 @@ describe("Tess's deny list", function () {
     expect(found.sort()).deep.equals([
       'auth/sessions.ts',
       'routes/account.ts',
+      'routes/invites.ts',
       'routes/merges.ts',
       'routes/onboarding.ts',
       'routes/pictures.ts',

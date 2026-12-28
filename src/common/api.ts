@@ -1392,6 +1392,12 @@ export const asGameDetail = withEventMetadata(
      * server, and false.
      */
     canShare: asOptional(asBoolean, false),
+    /**
+     * Whether this viewer may make an invite to the game: `canShare`, until 72
+     * hours after its scheduled ending. Absent from an older server, and
+     * false.
+     */
+    canInvite: asOptional(asBoolean, false),
     /** Assigned roles, including division/league inheritance, without implied privileges. UI only. */
     assignedRoles: asOptional(
       asObject({ away: asArray(asRole), home: asArray(asRole) }),
@@ -1415,9 +1421,9 @@ export const asGameDetail = withEventMetadata(
     ),
     /**
      * Whether this caller is not a member of either team, including signed-out viewers: `linescore`
-     * then carries each side's runs alone, `canScore`, `canDj` and `canShare`
-     * are false, and the box score and playback answer `membersOnly`. False
-     * for members.
+     * then carries each side's runs alone, `canScore`, `canDj`, `canShare` and
+     * `canInvite` are false, and the box score and playback answer
+     * `membersOnly`. False for members.
      */
     nonMemberView: asBoolean,
     /**
@@ -3123,10 +3129,22 @@ export type InviteInfo = Omit<
 > & { requestedRoles?: string[] }
 export const asInviteInfo: (raw: unknown) => InviteInfo = cleanInviteInfo
 
+/** An invite to one game, as whoever made it is answered. */
+export const asGameInvite = asObject({
+  /** Six characters, whose case matters. */
+  code: asString,
+  /** The page the invite opens. */
+  url: asString,
+  /** When it stops letting anybody in. */
+  expiresAt: asString
+})
+export type GameInvite = ReturnType<typeof asGameInvite>
+
+/** What a code let somebody into: a group, or one game. */
 export const asRedeemed = asObject({
   granted: asBoolean,
   scope: asObject({
-    kind: asLiteral('league', 'division', 'team'),
+    kind: asLiteral('league', 'division', 'team', 'game'),
     id: asString,
     name: asString
   })
@@ -9564,7 +9582,25 @@ export class TeamStationClient {
     )
   }
 
-  /** Take up the invite as whoever is signed in now. */
+  /**
+   * Makes an invite to one game, good for anybody until it expires. Every call
+   * makes a new one.
+   */
+  async makeGameInvite(gameId: string): Promise<GameInvite> {
+    return await this.request(
+      'POST',
+      `/games/${encodeURIComponent(gameId)}/invites`,
+      asGameInvite,
+      {}
+    )
+  }
+
+  /**
+   * Take up the invite as whoever is signed in now. A six-character code that
+   * is no good is `notFound`, and one sent during a wait is `rateLimited` with
+   * the reason `inviteCodeWait`; the `details.retryAfterSec` of either is how
+   * long until another is checked.
+   */
   async redeemInvite(code: string): Promise<Redeemed> {
     return await this.request(
       'POST',

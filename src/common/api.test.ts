@@ -526,6 +526,40 @@ describe('api client', function () {
     })
   })
 
+  it('makes an invite to one game, and reads the game a code opened', async function () {
+    const invite = {
+      code: 'aB3xYz',
+      url: 'https://app.example.test/i/aB3xYz',
+      expiresAt: '2026-05-05T21:00:00.000Z'
+    }
+    const made = stubFetch(201, invite)
+    expect(
+      await new TeamStationClient({
+        baseUrl: 'http://example.com/api/v1',
+        fetch: made.fetch
+      }).makeGameInvite('game/one')
+    ).deep.equals(invite)
+    expect(made.calls[0].method).equals('POST')
+    expect(made.calls[0].url).equals(
+      'http://example.com/api/v1/games/game%2Fone/invites'
+    )
+
+    const redeemed = {
+      granted: true,
+      scope: { kind: 'game', id: 'game/one', name: 'Demo Hawks at Demo Eagles' }
+    }
+    const opened = stubFetch(200, redeemed)
+    expect(
+      await new TeamStationClient({
+        baseUrl: 'http://example.com/api/v1',
+        fetch: opened.fetch
+      }).redeemInvite('aB3xYz')
+    ).deep.equals(redeemed)
+    expect(opened.calls[0].url).equals(
+      'http://example.com/api/v1/join/aB3xYz/redeem'
+    )
+  })
+
   it('reads a shared highlight, and keeps nothing its cleaner does not name', async function () {
     const shared = {
       startOffsetSec: 22,

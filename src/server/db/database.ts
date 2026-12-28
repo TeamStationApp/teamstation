@@ -335,6 +335,42 @@ export interface HighlightLinksTable {
   expires_at: Date
 }
 
+/** An invite to one game, good for anybody until it expires (167gameInvites). */
+export interface GameInvitesTable {
+  /** Six Base58 characters, whose case matters. */
+  code: string
+  game_id: string
+  created_by: string | null
+  created_at: Generated<Date>
+  expires_at: Date
+}
+
+/** Who has used which game's invite (167gameInvites). */
+export interface GameInviteRedemptionsTable {
+  code: string
+  user_id: string
+  created_at: Generated<Date>
+}
+
+/**
+ * Until when an account may not send another invite code (167gameInvites).
+ * Its row is locked while one is checked.
+ */
+export interface InviteCodeAttemptsTable {
+  user_id: string
+  wait_until: Date | null
+}
+
+/**
+ * The incorrect invite codes an account has sent since its count last
+ * cleared, each once and exactly as sent (167gameInvites).
+ */
+export interface IncorrectInviteCodesTable {
+  user_id: string
+  code: string
+  created_at: Generated<Date>
+}
+
 /** One role for one person on one league, division or team (043roleFlags). */
 export interface ScopeRolesTable {
   is_head_coach: Generated<boolean>
@@ -2094,6 +2130,10 @@ export interface Database extends DraftTables {
   game_sponsor_logos: GameSponsorLogosTable
   game_access: GameAccessTable
   highlight_links: HighlightLinksTable
+  game_invites: GameInvitesTable
+  game_invite_redemptions: GameInviteRedemptionsTable
+  invite_code_attempts: InviteCodeAttemptsTable
+  incorrect_invite_codes: IncorrectInviteCodesTable
   game_field_warnings: GameFieldWarningsTable
   game_plans: GamePlansTable
   league_field_windows: LeagueFieldWindowsTable
