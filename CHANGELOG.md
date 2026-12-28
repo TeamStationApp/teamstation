@@ -20,6 +20,7 @@
 - fixed: In a browser, the last card of Notifications shows its whole shadow, instead of having it cut off along the bottom
 - fixed: Notifications says a list is empty below the reason its last request could not be answered
 - fixed: Notifications and a single notice draw all their text in the app's font, and so does the line a long list shows when its next page cannot load
+- fixed: In a browser, the cards below one that leaves Notifications move up with it on every frame, instead of on every second one
 - fixed: In a dialog that picks a value, such as Player Name Privacy, the shadow of the button under it is drawn whole, instead of being cut off at both ends, and a dialog taller than its window scrolls to its own edges
 - fixed: Leave in a team's settings, and the other actions at the end of a row such as Remove and Unblock, stand on the middle of their row instead of at its top
 - fixed: Team, League and Division management in settings have a line between their rows

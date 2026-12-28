@@ -1433,6 +1433,8 @@ describe('notifications a page at a time', function () {
     await mount(
       <NotificationsScreen client={client} onOpen={() => undefined} />
     )
+    // Its cards collapse as they leave, and those below move with them.
+    expect(listProps().rowsCollapse).equals(true)
     const before = listProps().extraData
     const busyRows = (): number =>
       document.querySelectorAll('[aria-busy="true"]').length

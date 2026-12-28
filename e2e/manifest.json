@@ -9194,6 +9194,41 @@
       "file": "e2e/tests/app-shell/notifications/error-words-phone.e2e.ts"
     },
     {
+      "id": "app-shell/notifications/inbox-motion#accepted-card",
+      "title": "Everything on Notifications that changes on screen eases",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/components/EasedButton.tsx",
+        "src/app/components/HeldWidth.tsx",
+        "src/app/components/useHeldPage.ts",
+        "src/app/components/MovingCardList.tsx",
+        "src/app/components/PagedList.tsx",
+        "src/app/components/PagedListEnd.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "pending-history"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/notifications/inbox-motion",
+      "file": "e2e/tests/app-shell/notifications/inbox-motion.e2e.ts"
+    },
+    {
       "id": "app-shell/notifications/inbox-motion#change-while-scrolled",
       "title": "Everything on Notifications that changes on screen eases",
       "kind": "e2e",
@@ -9203,6 +9238,7 @@
         "src/app/components/HeldWidth.tsx",
         "src/app/components/useHeldPage.ts",
         "src/app/components/MovingCardList.tsx",
+        "src/app/components/PagedList.tsx",
         "src/app/components/PagedListEnd.tsx"
       ],
       "stack": "isolated",
@@ -9237,6 +9273,7 @@
         "src/app/components/HeldWidth.tsx",
         "src/app/components/useHeldPage.ts",
         "src/app/components/MovingCardList.tsx",
+        "src/app/components/PagedList.tsx",
         "src/app/components/PagedListEnd.tsx"
       ],
       "stack": "isolated",
@@ -9271,6 +9308,7 @@
         "src/app/components/HeldWidth.tsx",
         "src/app/components/useHeldPage.ts",
         "src/app/components/MovingCardList.tsx",
+        "src/app/components/PagedList.tsx",
         "src/app/components/PagedListEnd.tsx"
       ],
       "stack": "isolated",
@@ -9305,6 +9343,7 @@
         "src/app/components/HeldWidth.tsx",
         "src/app/components/useHeldPage.ts",
         "src/app/components/MovingCardList.tsx",
+        "src/app/components/PagedList.tsx",
         "src/app/components/PagedListEnd.tsx"
       ],
       "stack": "isolated",
