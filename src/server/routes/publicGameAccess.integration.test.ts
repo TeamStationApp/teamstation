@@ -127,6 +127,7 @@ describe('public game access', function () {
       expect(game.scoreboard).equals(null)
       expect(game.canScore).equals(false)
       expect(game.canDj).equals(false)
+      expect(game.canShare).equals(false)
       expect(game.coachSides).deep.equals([])
       expect(
         (
@@ -137,7 +138,7 @@ describe('public game access', function () {
             user
           )
         ).status
-      ).equals(200)
+      ).equals(user == null ? 401 : 200)
       expect(
         (
           await f.h.request(
@@ -147,7 +148,7 @@ describe('public game access', function () {
             user
           )
         ).status
-      ).equals(404)
+      ).equals(user == null ? 401 : 404)
 
       expect(game.videos.map((video: { id: string }) => video.id)).deep.equals([
         'vid_public'

@@ -321,6 +321,31 @@ describe('the API key ceiling', function () {
     )
   })
 
+  it('shares a highlight with people write, and opens one with video', async function () {
+    const [{ id: game, videoId }] = f.games
+    const path = `/games/${game}/highlight-links`
+    const play = { videoId, atBatIndex: 0 }
+    await refusal('POST', path, await keyFor(101, ['people:read']), play)
+    await refusal('POST', path, await keyFor(101, ['video:write']), play)
+    const made = await f.h.request(
+      'POST',
+      path,
+      play,
+      await keyFor(101, ['people:write'])
+    )
+    expect(made.status, await made.clone().text()).equals(201)
+    const link = `/highlight-links/${((await made.json()) as { key: string }).key}`
+    const reader = await keyFor(208, ['video:read'])
+    expect(await status('GET', link, reader)).equals(200)
+    await refusal('GET', link, await keyFor(208, ['people:write']))
+    await refusal('POST', `${link}/viewers`, reader)
+    const viewer = await keyFor(208, ['video:write'])
+    expect(await status('POST', `${link}/viewers`, viewer)).equals(200)
+    expect(await status('GET', `/videos/${videoId}/playback`, viewer)).equals(
+      200
+    )
+  })
+
   it('adds, changes and removes a sponsor row with sponsor write', async function () {
     const league = `/leagues/${f.leagueA}/sponsors`
     const reader = await keyFor(101, ['sponsor:read'])

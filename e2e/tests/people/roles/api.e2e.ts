@@ -196,8 +196,8 @@ async function nonMemberApi(ctx: HarnessContext): Promise<void> {
     // Games are public: anybody signed out gets the non-member view.
     [200, 200, 200, 200],
     [403, 403, 401, 200],
-    // Anybody reads a game's highlights, as anybody reads the game.
-    [200, 200, 200, 200],
+    // Anybody signed in reads a game's highlights, which name its players.
+    [200, 200, 401, 200],
     [403, 403, 401, 200],
     [403, 403, 401, 200]
   ]

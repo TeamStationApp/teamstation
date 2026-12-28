@@ -105,6 +105,8 @@ export function apiCost(method: string, path: string): ApiCost {
     ) ||
     /^\/seasons\/[^/]+\/players(\/|$)/.test(p) ||
     /^\/events\/[^/]+\/info$/.test(p) ||
+    // One highlight, worked out as a video's list is.
+    /^\/highlight-links\/[^/]+$/.test(p) ||
     /^\/chat\/(conversations|dm-candidates|dm-reach|dm-proxies|included-adults)$/.test(
       p
     ) ||

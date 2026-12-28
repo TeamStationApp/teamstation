@@ -7,11 +7,11 @@ import type { Breadcrumb, DataCollection, Event } from '@sentry/core'
  * These rules are the only scrub: the Sentry server's own is turned off, because
  * its card-number pattern hides 16-digit account ids. Nothing that signs a person
  * in leaves the device or the server: no session
- * token, password hash, email sign-in code or link, invite code, OAuth approval
- * handle, stream key, media signature, CSRF token, cookie or `Authorization`
- * header, and no email
- * address. A request keeps its method and path; its body, cookies, query
- * string and every secret-named header go.
+ * token, password hash, email sign-in code or link, invite code, shared
+ * highlight's key, OAuth approval handle, stream key, media signature, CSRF
+ * token, cookie or `Authorization` header, and no email address. A request
+ * keeps its method and path; its body, cookies, query string and every
+ * secret-named header go.
  * Console lines go entirely, because the server logs sign-in codes and email
  * addresses when it has no mail to send them with.
  */
@@ -46,7 +46,7 @@ export function scrubText(text: string): string {
       .replace(/([\w/.%-])\?[\w%-][^\s#'"()]*/g, '$1')
       .replace(/\/signin\/[^\s/?#]+/g, `/signin/${FILTERED}`)
       .replace(
-        /\/(i|join|invite|approvals|native-approval)\/[^\s/?#]+/g,
+        /\/(i|h|highlight-links|join|invite|approvals|native-approval)\/[^\s/?#]+/g,
         `/$1/${FILTERED}`
       )
       // A signed media path follows a host or a path segment; the phone's own

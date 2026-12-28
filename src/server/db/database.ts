@@ -324,6 +324,17 @@ export interface GameAccessTable {
   created_at: Generated<Date>
 }
 
+/** A link that plays one highlight until it expires (166highlightLinks). */
+export interface HighlightLinksTable {
+  key: string
+  game_id: string
+  video_id: string
+  at_bat_index: number
+  created_by: string | null
+  created_at: Generated<Date>
+  expires_at: Date
+}
+
 /** One role for one person on one league, division or team (043roleFlags). */
 export interface ScopeRolesTable {
   is_head_coach: Generated<boolean>
@@ -2082,6 +2093,7 @@ export interface Database extends DraftTables {
   game_reel_placements: GameReelPlacementsTable
   game_sponsor_logos: GameSponsorLogosTable
   game_access: GameAccessTable
+  highlight_links: HighlightLinksTable
   game_field_warnings: GameFieldWarningsTable
   game_plans: GamePlansTable
   league_field_windows: LeagueFieldWindowsTable

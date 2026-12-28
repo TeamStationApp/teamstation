@@ -4,6 +4,7 @@ import { describe, it } from 'mocha'
 import {
   asGumboId,
   asUserId,
+  base58Of,
   gumboOfUserId,
   userIdOfGumbo,
   userIdOfValue
@@ -37,6 +38,17 @@ describe('canonical user ids', function () {
       expect(() => userIdOfValue(value)).throws(TypeError)
     }
     expect(() => userIdOfValue(1 as unknown as bigint)).throws(TypeError)
+  })
+
+  it('writes any 128-bit value as 22 characters, zero included', function () {
+    expect(base58Of(0n)).equals('1'.repeat(22))
+    expect(base58Of(57n)).equals('1'.repeat(21) + 'z')
+    expect(base58Of(58n)).equals('1'.repeat(20) + '21')
+    expect(base58Of((1n << 128n) - 1n)).matches(/^[2-9A-HJ-NP-Za-km-z].{21}$/)
+    for (const { value, userId } of vectors.accepted)
+      expect('usr_' + base58Of(BigInt(value))).equals(userId)
+    for (const value of [-1n, 1n << 128n, 1])
+      expect(() => base58Of(value as bigint)).throws(TypeError)
   })
 
   it('accepts only numeric positive safe integers as gumbo ids', function () {

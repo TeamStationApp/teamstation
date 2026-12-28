@@ -336,7 +336,8 @@ describe('NodeSettingsCard', function () {
       // is kept as stored.
       leadSecByEventType: { double: 12, walk: 6 },
       mergeWithinSec: 7,
-      tailSec: 8
+      tailSec: 8,
+      shareDays: 7
     })
     expect(text()).contains('Saved.')
   })

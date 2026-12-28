@@ -49,7 +49,7 @@ import {
  *   `public-replaced-game`, `public-recorded-game`: a signed-out visitor
  *   opens a game from the public division schedule in each state, gets the
  *   restricted game page with no member-only reads, and a recording's
- *   preview asks them to sign in instead of playing.
+ *   preview, and the card in its highlights' place, ask them to log in.
  * - `home-and-navigation` (B1): the admin's Home lists leagues last, the
  *   navigation reads Home, Videos, Schedule, Search, Search explains
  *   itself, and the league page opens its settings; on a phone, Your Teams
@@ -253,7 +253,7 @@ async function publicGame(
   guest.page.on('request', (request: HTTPRequest) => {
     const path = new URL(request.url()).pathname
     if (
-      /\/api\/v1\/(videos\/[^/]+\/playback|games\/[^/]+\/(box-score|scheduling)|events\/[^/]+\/info|teams$|divisions\/[^/]+\/teams$)/.test(
+      /\/api\/v1\/(videos\/[^/]+\/(playback|highlights)|games\/[^/]+\/(box-score|scheduling)|events\/[^/]+\/info|teams$|divisions\/[^/]+\/teams$)/.test(
         path
       )
     )
@@ -299,9 +299,14 @@ async function publicGame(
     // A guest gets a real recording preview, never a playable media element.
     expect(await guest.page.$('video')).equals(null)
     expect(await guest.page.$('[data-testid="warningSheet"]')).equals(null)
+    await guest.page.waitForSelector('[data-testid="highlights-login"]')
+    await contains(guest, "Log in to see this game's highlights.")
+    expect(await guest.page.$('[aria-label^="Play highlight:"]')).equals(null)
     await tap(guest, 'Play game video')
-    await contains(guest, 'Log in / Sign up')
-    expect(await guest.page.$('[data-testid="warningSheet"]')).not.equals(null)
+    // The card's button has the same words as the sheet's.
+    await guest.page.waitForSelector(
+      '[data-testid="warningSheet"] [data-testid="settings-pill-button"]'
+    )
     expect(await guest.page.$('video')).equals(null)
   }
   await ctx.checkpoint(`public-game-${state}`, {
