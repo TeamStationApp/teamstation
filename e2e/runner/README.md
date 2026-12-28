@@ -701,6 +701,23 @@ is made: `secret devSpace is not among Mason's teamstation-e2e secrets
 (DEV_SPACE)`, exit 2. `--services`' keys are testing secrets, fetched
 from Mason unless handed over on stdin.
 
+A commit's server and web app are built once. The first stack of a commit
+runs `npm run build` and `npm run build.web` and, once it is up, keeps the
+result in the testing Space, `stack-app-builds/<recipe>/<commit>.tgz`
+(`stacks/appBuild.mjs`); a later stack of the commit unpacks it instead, and
+the run's log says which. The machine moves the archive itself, by URLs
+signed for that one object, so it never holds the Space's key. A kept build
+names no stack: its build number is `<version>-e2e-<commit>`, and each stack
+writes its own media origins into the page's policy, and its own version into
+`build.json`, which `/health` answers. A stack with `log-collector`, whose web
+build carries its own DSN, makes its own build and keeps none. A kept build
+that is missing or damaged, or a Space that does not answer (30 seconds, and
+two minutes for the archive), costs only the time to build. Two stacks of a
+commit that come up together each build. A stack that keeps a build removes
+up to 20 older than two days. The recipe names the streamtest image, so a new
+image takes no build made on an older one. Raise the number in
+`appBuildRecipe` when what a build holds, or how it is made, changes.
+
 Each pool name's Caddy certificates (its own and its pages site's, with
 the ACME account) are kept between its stacks as one archive in the
 testing Space, `stack-certificates/<name>.tgz`, read and written with the

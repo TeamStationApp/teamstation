@@ -32,7 +32,7 @@ import { dirname, join, relative, sep } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 
-import { signRequest } from './mason/space.mjs'
+import { presignRequest, signRequest } from './mason/space.mjs'
 import { Blocked, HarnessFault } from './secrets.mjs'
 import { testingSpace } from './site.mjs'
 
@@ -405,6 +405,20 @@ export function spaceClient({ key, space = testingSpace(), fetchFn = fetch }) {
       await writable()
       const answer = await call('DELETE', `${bucket}/${objectKeyName}`)
       if (answer.status !== 404) need(answer, `deleting ${objectKeyName}`)
+    },
+    /** A URL good for one `method` (GET or PUT) of the object, for `seconds`, by a machine with no key; a public bucket gives none to write by. */
+    presign: async (method, objectKeyName, seconds) => {
+      if (method !== 'GET') await writable()
+      return presignRequest({
+        method,
+        url: new URL(
+          `${endpoint.replace(/\/+$/, '')}/${encodePath(`${bucket}/${objectKeyName}`)}`
+        ),
+        seconds,
+        accessKey: key.accessKey,
+        secretKey: key.secretKey,
+        region
+      })
     },
     /** What the bucket answers to a listing with no key: anything under 300 means it is public. */
     anonymousListing: async () =>

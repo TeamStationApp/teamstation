@@ -930,6 +930,93 @@ describe('an e2e stack', () => {
     assert.ok(said.includes(`taking ${ID} down`))
   })
 
+  it("hands the deploy the commit's kept build, says what it did, and removes old builds only once it kept one", async () => {
+    const LINKS = {
+      get: 'https://space.example.test/b?s=signed-get',
+      put: 'https://space.example.test/b?s=signed-put'
+    }
+    /** A stack brought up while the machine prints `build` for its build: what was asked of the store, the deploy's script and the log. */
+    const upWith = async ({ build, services, links, prune } = {}) => {
+      fresh()
+      const said = []
+      const asked = []
+      const { exec, calls } = fakeExec({
+        services: ['mail-capture', ...(services ?? [])]
+      })
+      await up(
+        contextOf(
+          deps({
+            exec: async (file, args, options) => {
+              const answer = await exec(file, args, options)
+              return build != null && String(args[1]).includes('e2e-deploy.sh')
+                ? { ...answer, stdout: `app build: ${build}\n${answer.stdout}` }
+                : answer
+            },
+            say: line => said.push(line),
+            appBuilds: {
+              links: async sha => {
+                asked.push(['links', sha])
+                if (links instanceof Error) throw links
+                return LINKS
+              },
+              prune: async () => {
+                asked.push(['prune'])
+                if (prune instanceof Error) throw prune
+              }
+            }
+          })
+        ),
+        {
+          devSpace: DEV_SPACE,
+          ref: 'develop',
+          ...(services == null ? {} : { services })
+        }
+      )
+      return { said, asked, script: deployOf(calls).input }
+    }
+    const kept = await upWith({ build: 'kept' })
+    assert.deepEqual(kept.asked, [['links', SHA], ['prune']])
+    assert.ok(
+      kept.script.includes(LINKS.get) && kept.script.includes(LINKS.put)
+    )
+    assert.ok(
+      kept.said.includes(
+        'built abcdef0, and kept the build for the next stack of it'
+      )
+    )
+    assert.ok(kept.said.every(line => !line.includes('signed-')))
+    const reused = await upWith({ build: 'reused' })
+    assert.deepEqual(reused.asked, [['links', SHA]])
+    assert.ok(
+      reused.said.includes('the build of abcdef0 is one an earlier stack kept')
+    )
+    const made = await upWith({ build: 'made' })
+    assert.deepEqual(made.asked, [['links', SHA]])
+    assert.ok(made.said.includes('built abcdef0; the build was not kept'))
+    // A removal that fails is said, and the stack is up.
+    const unpruned = await upWith({
+      build: 'kept',
+      prune: new Error('the Space is slow')
+    })
+    assert.ok(
+      unpruned.said.includes(
+        'old kept builds were not removed: the Space is slow'
+      )
+    )
+    // A Space that cannot be asked, and a build with variables of its own: the stack makes its own.
+    const unasked = await upWith({ links: new Error('no testing Space') })
+    assert.ok(
+      unasked.said.includes(
+        'the kept builds cannot be asked: no testing Space; this stack makes its own'
+      )
+    )
+    assert.doesNotMatch(unasked.script, /app build/)
+    const collector = await upWith({ services: ['log-collector'] })
+    assert.deepEqual(collector.asked, [])
+    assert.doesNotMatch(collector.script, /app build/)
+    assert.match(collector.script, /TS_SENTRY_DSN='https:/)
+  })
+
   it('takes a stack down through a linked stacks directory, and saves its ledger removed even when its handle is refused, saying so', async () => {
     const real = join(home, 'real-stacks')
     mkdirSync(real)
@@ -4004,6 +4091,53 @@ describe('an e2e stack, piece by piece', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it("takes the commit's kept build between the packages and the services' own steps, and keeps one last, under the stack's own version", () => {
+    const args = {
+      site: 'pool-01.stacks.example.test',
+      ref: 'develop',
+      sha: SHA,
+      stamp: '20261112-210005',
+      role: 'r1',
+      dbPassword: 'pw',
+      faultToken: 'fault-token',
+      serverConfig: {},
+      caddyfiles: { direct: 'direct {}', faults: 'faults {}' },
+      services: [VIEWPORT_PROBE],
+      appBuild: {
+        get: 'https://space.example.test/b?s=get',
+        put: 'https://space.example.test/b?s=put'
+      }
+    }
+    const script = deployScript(args)
+    const at = [
+      'npm ci --no-audit',
+      'step "ffmpeg"',
+      `VERSION="$(node -p 'require("./package.json").version')-e2e-20261112-210005-abcdef0"`,
+      'MEDIA_ORIGINS="$(node src/deploy/mediaOrigins.mjs serverConfig.json)"',
+      'url = "https://space.example.test/b?s=get"',
+      'rustup toolchain install',
+      'npm run build.web\n',
+      VIEWPORT_PROBE_PREPARE,
+      '>build.json',
+      'step "deployed abcdef0"',
+      'url = "https://space.example.test/b?s=put"',
+      'echo "app build: $APP_BUILD"'
+    ].map(text => {
+      assert.equal(script.split(text).length, 2, text)
+      return script.indexOf(text)
+    })
+    assert.deepEqual(
+      at,
+      [...at].sort((a, b) => a - b)
+    )
+    execFileSync('bash', ['-n'], { input: script })
+    // Without the links the stack makes its own build, and says nothing of a kept one.
+    const own = deployScript({ ...args, appBuild: undefined })
+    assert.doesNotMatch(own, /app build|app-build|stack-media/)
+    assert.match(own, /TS_MEDIA_ORIGINS="\$MEDIA_ORIGINS" npm run build\.web/)
+    execFileSync('bash', ['-n'], { input: own })
   })
 
   it("deploys with the ref's own tools, Postgres on localhost alone, and the API log in a file", () => {
