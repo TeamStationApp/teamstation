@@ -293,6 +293,11 @@ async function interleagueGames(ctx: HarnessContext): Promise<void> {
   }
   // The group's name stays where it is, over whichever of its columns show.
   const title = await boxNamed(m, 'spreadsheet-band-grp_majors')
+  const heading = flatten(await m.hierarchy())
+    .filter(({ text }) => /^# teams$/i.test(text ?? ''))
+    .map(node => boxOf(node))
+    .find(box => box != null && box.y > footOf(title))
+  if (heading == null) throw new Error('no heading under the group’s name')
   const { file } = await recordScreen(
     m,
     ctx.runDir,
@@ -303,7 +308,7 @@ async function interleagueGames(ctx: HarnessContext): Promise<void> {
       await delay(1000)
     }
   )
-  const places = await wordEdges(file, width, title)
+  const places = await wordEdges(file, width, title, heading)
   proveLog(
     ctx,
     `phone-${platform}-step-6-name.log`,
@@ -420,13 +425,14 @@ async function interleagueGames(ctx: HarnessContext): Promise<void> {
 
 /**
  * Where the white word of a box starts and ends across the screen, in points,
- * in each frame of a film, and how far what is under it has moved left since
- * the frame before: the headings of its columns, dark on white.
+ * in each frame of a film, and how far the headings of the columns under it,
+ * dark on white, have moved left since the frame before.
  */
 async function wordEdges(
   file: string,
   wide: number,
-  box: Box
+  box: Box,
+  heading: Box
 ): Promise<
   Array<{ ms: number; left: number; right: number; scrolled: number }>
 > {
@@ -446,6 +452,8 @@ async function wordEdges(
   }> = []
   // How much is drawn in each of the headings' pixel columns.
   const reach = Math.round(size.width * 0.95) - from
+  const headTop = Math.round(heading.y * scale)
+  const headFoot = Math.round(footOf(heading) * scale)
   let headings: number[] = []
   await eachGrayFrame(file, size, ({ data, width }, n) => {
     // Not there at all: as far off as it can be.
@@ -459,7 +467,7 @@ async function wordEdges(
         }
     const drawn = Array.from({ length: reach }, (_, x) => {
       let dark = 0
-      for (let y = foot + 4; y < foot + (foot - top); y++)
+      for (let y = headTop; y < headFoot; y++)
         dark += 255 - data[y * width + from + x]
       return dark
     })
@@ -475,7 +483,10 @@ async function wordEdges(
   return seen
 }
 
-/** How far left a row of pixels has slid: where what stays of it fits best. */
+/**
+ * How far left a row of pixels has slid: where what stays of it fits best, or
+ * not at all where nothing fits, so that no miss passes for a long way.
+ */
 function slidBy(before: number[], after: number[]): number {
   let best = { by: 0, miss: Infinity }
   for (let by = 0; by < before.length * 0.6; by++) {
@@ -485,7 +496,8 @@ function slidBy(before: number[], after: number[]): number {
     miss /= before.length - by
     if (miss < best.miss) best = { by, miss }
   }
-  return best.by
+  const drawn = before.reduce((sum, dark) => sum + dark, 0) / before.length
+  return best.miss < drawn / 2 ? best.by : 0
 }
 
 /** The lines across a strip of a film's frame, top to bottom, in its pixels. */
