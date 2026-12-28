@@ -1532,4 +1532,73 @@ describe('deleting an account', function () {
       `${DELETED_NAME} added you to Demo Hawks`
     ])
   })
+
+  it('removes the Google accounts of every merged row, and the sign-ins that hold one or an address', async () => {
+    const kept = await person(
+      'Ichiro Suzuki',
+      'ichiro@example.test',
+      'a1'.repeat(32)
+    )
+    const closed = await person(
+      'Ichiro Suzuki',
+      'suzuki@example.test',
+      'a2'.repeat(32)
+    )
+    const other = await person(
+      'Ken Griffey',
+      'griffey@example.test',
+      'a3'.repeat(32)
+    )
+    await h.db
+      .insertInto('google_links')
+      .values(
+        [kept, closed, other].map(({ id }) => ({
+          id: `glk_${id}`,
+          user_id: id,
+          subject: `subject-${id}`,
+          email: 'google@example.test'
+        }))
+      )
+      .execute()
+    const attempts = [
+      [`subject-${closed.id}`, 'elsewhere@example.test'],
+      ['subject-new', 'suzuki@example.test'],
+      [`subject-${other.id}`, 'griffey@example.test'],
+      [null, null]
+    ]
+    await h.db
+      .insertInto('google_sign_ins')
+      .values(
+        attempts.map(([subject, email], at) => ({
+          id: `gsi_${at}`,
+          state_hash: `state-${at}`,
+          client_secret_hash: 'hash',
+          code_verifier: 'verifier',
+          nonce: 'nonce',
+          platform: 'web' as const,
+          return_scheme: null,
+          next_path: null,
+          return_code_hash: null,
+          subject,
+          email,
+          name: null,
+          returned_at: null,
+          consumed_at: null,
+          expires_at: new Date(Date.now() + 600_000)
+        }))
+      )
+      .execute()
+    await closeInto(h.db, closed.id, kept.id)
+    await deleteAccount(h.db, kept.id)
+    expect(
+      await h.db.selectFrom('google_links').select('user_id').execute()
+    ).deep.equals([{ user_id: other.id }])
+    expect(
+      await h.db
+        .selectFrom('google_sign_ins')
+        .select('id')
+        .orderBy('id')
+        .execute()
+    ).deep.equals([{ id: 'gsi_2' }, { id: 'gsi_3' }])
+  })
 })

@@ -282,6 +282,39 @@ API keys and machine actors are refused.
 The app enforces it: it opens a chat surface only for a confirmed account,
 and asks first otherwise. The chat routes do not read it.
 
+## Signing in with Google
+
+`GET /health` says where a server offers it: `googleSignIn: { web, ios,
+android, androidClientId? }`. Every `/auth/google/**` route is 404 for a
+platform that is off, and on a server without credentials.
+
+1. `POST /auth/google/start` with `{ platform, scheme?, next? }` answers
+   `{ requestId, clientSecret, nonce, url, expiresAt }`. The attempt lasts ten
+   minutes. An app must send `scheme`, the one its own build answers:
+   `teamstation` or `teamstation-develop`. The client keeps `clientSecret`.
+2. The person chooses an account at `url`. Google comes back to
+   `GET /auth/google/callback`, which redirects to `/google-sign-in` on the
+   site, or `<scheme>://google-sign-in` for an app, with `request` and a
+   one-time `code`, or with `error` alone: `cancelled`, `expired`,
+   `unverified` or `failed`. An Android app with an `androidClientId` may
+   instead ask the phone's own account picker for an ID token made with
+   `nonce`, and trade it at `POST /auth/google/token` for `{ code }`.
+3. `POST /auth/google/finish` with `{ requestId, clientSecret, code }` answers
+   `{ status: 'signedIn', session }`, or `{ status: 'confirm', account }` when
+   the address is on an account the Google account is not linked to. Nothing
+   is linked by asking.
+4. `POST /auth/google/link` with the same and the `userId` shown links it and
+   signs in, or answers `confirm` again when the address has moved since.
+
+Finishing needs both the secret, which only the client that started holds, and
+the code, which only the browser that came back holds. `deviceUnder13` on
+either refuses to make or link an account (403), as a birth month under 13 on
+the account does; an account already linked still signs in.
+
+`GET /me/account` lists `googleLinks`, those of merged accounts included.
+`DELETE /me/account/google/{linkId}` removes one, on any server, and is 409
+while there is neither a password nor a verified address to sign in with.
+
 ## API keys
 
 A person makes a key under Account. It calls the API as them, and only takes

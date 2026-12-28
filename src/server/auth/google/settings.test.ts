@@ -4,6 +4,7 @@ import { describe, it } from 'mocha'
 import { asServerConfig } from '../../serverConfigSchema'
 import {
   GOOGLE_ISSUER,
+  googleSignInHealth,
   type GoogleSignInSettings,
   googleSignInSettings
 } from './settings'
@@ -63,5 +64,23 @@ describe('Google sign-in settings', function () {
       expect(() => settingsOf({ ...credentials, issuer }), issuer).throws(
         'googleSignIn.issuer must be an https address, or http on 127.0.0.1'
       )
+  })
+  it("tells an app where it is offered, and Android's client only where Google itself answers", function () {
+    const off = { web: false, ios: false, android: false }
+    const on = { ...credentials, android: true }
+    expect(googleSignInHealth(undefined)).deep.equals(off)
+    expect(
+      googleSignInHealth(settingsOf({ ...credentials, web: true, ios: true }))
+    ).deep.equals({ web: true, ios: true, android: false })
+    expect(googleSignInHealth(settingsOf(on))).deep.equals({
+      ...off,
+      android: true,
+      androidClientId: credentials.clientId
+    })
+    expect(
+      googleSignInHealth(
+        settingsOf({ ...on, issuer: 'https://issuer.example.test' })
+      )
+    ).deep.equals({ ...off, android: true })
   })
 })

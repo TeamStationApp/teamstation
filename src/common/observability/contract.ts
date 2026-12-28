@@ -104,7 +104,7 @@ const error = choice(
   'cancelled',
   'unknown'
 )
-const method = choice('email_code', 'password', 'link', 'oauth')
+const method = choice('email_code', 'password', 'link', 'oauth', 'google')
 const step = choice('email', 'code', 'password', 'name', 'photo', 'complete')
 /** Route names only. No URL, path parameters, chat routes or typed values. */
 export const PAGE_NAMES = [

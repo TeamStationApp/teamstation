@@ -187,4 +187,27 @@ describe('health', function () {
       await away.destroy()
     }
   })
+
+  it('says where Google sign-in is offered, and never the secret', async () => {
+    const off = { web: false, ios: false, android: false }
+    expect((await (await serve({})).health()).googleSignIn).deep.include(off)
+    const client = await serve({
+      googleSignIn: {
+        clientId: 'web-client.example.test',
+        clientSecret: 'placeholder-secret',
+        issuer: 'https://accounts.google.com',
+        web: true,
+        ios: false,
+        android: true
+      }
+    })
+    const body = await (await fetch(`${client.baseUrl}/health`)).text()
+    expect(body).not.includes('placeholder-secret')
+    expect(JSON.parse(body).googleSignIn).deep.equals({
+      ...off,
+      web: true,
+      android: true,
+      androidClientId: 'web-client.example.test'
+    })
+  })
 })

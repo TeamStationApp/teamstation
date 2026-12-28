@@ -1,7 +1,12 @@
 import { Router } from 'express'
 import { type Kysely, sql } from 'kysely'
 
+import type { GoogleSignInHealth } from '../../common/api'
 import { defaultReplaySettings } from '../../common/nodeSettings'
+import {
+  googleSignInHealth,
+  type GoogleSignInSettings
+} from '../auth/google/settings'
 import type { Database } from '../db/database'
 import { withAsync } from '../middleware/withErrors'
 import { replayPitchSec } from '../nodeSettings'
@@ -23,6 +28,8 @@ export interface HealthBody {
   narration: boolean
   /** Whether Tess, the assistant, has a key. Never the key. */
   tess: boolean
+  /** Where Google sign-in is offered. Never the secret. */
+  googleSignIn: GoogleSignInHealth
   /** How long a replay holds each pitch, in seconds: the node's setting. */
   replayPitchSec: number
 }
@@ -40,6 +47,7 @@ export function healthRoutes(
     dictationModels?: readonly string[]
     narration?: boolean
     tess?: boolean
+    googleSignIn?: GoogleSignInSettings
   } = {}
 ): Router {
   const router = Router()
@@ -77,6 +85,7 @@ export function healthRoutes(
         dictationModels: [...(options.dictationModels ?? [])],
         narration: options.narration ?? false,
         tess: options.tess ?? false,
+        googleSignIn: googleSignInHealth(options.googleSignIn),
         replayPitchSec: pitchSec
       }
       res.status(database === 'ok' ? 200 : 503).json(body)

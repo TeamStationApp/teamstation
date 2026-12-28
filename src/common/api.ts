@@ -3004,6 +3004,56 @@ export type Session = Omit<ReturnType<typeof cleanSession>, 'next'> & {
 }
 export const asSession: Cleaner<Session> = cleanSession
 
+/** Where Google sign-in is asked for, each switched on by the server. */
+export const asGooglePlatform = asLiteral('web', 'ios', 'android')
+export type GooglePlatform = ReturnType<typeof asGooglePlatform>
+
+/**
+ * The URL scheme one build of the app alone answers, the store's or the
+ * develop one, so that Google comes back to the build that asked.
+ */
+export const asGoogleAppScheme = asLiteral('teamstation', 'teamstation-develop')
+export type GoogleAppScheme = ReturnType<typeof asGoogleAppScheme>
+
+/** An attempt to sign in with Google, for the ten minutes it may take. */
+export const asGoogleStart = asObject({
+  requestId: asString,
+  /** Kept by the client: finishing needs it. */
+  clientSecret: asString,
+  /** What Android's own account picker is asked to put in its ID token. */
+  nonce: asString,
+  /** Google's page. */
+  url: asString,
+  /** Unix milliseconds. */
+  expiresAt: asNumber
+})
+export type GoogleStart = ReturnType<typeof asGoogleStart>
+
+/** The account a Google account's address is on, named before it is linked. */
+const asGoogleConfirmAccount = asObject({
+  userId: asUserId,
+  displayName: asString,
+  email: asString
+})
+export type GoogleConfirmAccount = ReturnType<typeof asGoogleConfirmAccount>
+
+/** Signed in, or the account to ask about first. */
+export const asGoogleFinish = asEither(
+  asObject({ status: asLiteral('signedIn'), session: asSession }),
+  asObject({ status: asLiteral('confirm'), account: asGoogleConfirmAccount })
+)
+export type GoogleFinish = ReturnType<typeof asGoogleFinish>
+
+/** What finishes an attempt Google has answered. */
+export interface GoogleReturn {
+  requestId: string
+  clientSecret: string
+  /** The one-time code the return address carried. */
+  code: string
+  /** The device's own age range says under 13. */
+  deviceUnder13?: boolean
+}
+
 /** The sign-in a client is waiting on, and the secret that makes it its own. */
 export const asSignInWait = asObject({
   requestId: asString,
@@ -3407,6 +3457,19 @@ export const DICTATION_MODEL_NAMES: Record<DictationModel, string> = {
   'claude-haiku-5-5': 'Claude Haiku 5.5'
 }
 
+/** Where a server offers Google sign-in. */
+const asGoogleSignInHealth = asObject({
+  web: asOptional(asBoolean, false),
+  ios: asOptional(asBoolean, false),
+  android: asOptional(asBoolean, false),
+  /** What Android's own account picker asks with; absent, a browser is used. */
+  androidClientId: asOptional(asString)
+})
+export type GoogleSignInHealth = Omit<
+  ReturnType<typeof asGoogleSignInHealth>,
+  'androidClientId'
+> & { androidClientId?: string }
+
 /**
  * What `/health` reports. `dictation` is absent from a server that predates
  * it; `dictationModels` lists the models this server has a key for, and may
@@ -3434,6 +3497,13 @@ export const asHealth = asObject({
    * which has no Tess: only `true` shows her.
    */
   tess: asOptional(asBoolean),
+  /** Absent from an older server, which offers it nowhere. */
+  googleSignIn: asOptional(asGoogleSignInHealth, {
+    web: false,
+    ios: false,
+    android: false,
+    androidClientId: undefined
+  }),
   /**
    * How long a replay holds each pitch, in seconds. Absent from an older
    * server, which plays at the default five.
@@ -3442,8 +3512,9 @@ export const asHealth = asObject({
 })
 export type Health = Omit<
   ReturnType<typeof asHealth>,
-  'narration' | 'tess' | 'replayPitchSec' | 'apiRateLimits'
+  'narration' | 'tess' | 'replayPitchSec' | 'apiRateLimits' | 'googleSignIn'
 > & {
+  googleSignIn?: GoogleSignInHealth
   apiRateLimits?: ReturnType<typeof asHealth>['apiRateLimits']
   narration?: boolean
   tess?: boolean
@@ -5836,6 +5907,15 @@ export class TeamStationClient {
     )
   }
 
+  /** Unlinks a Google account; refused while it is the only way in. */
+  async unlinkGoogle(linkId: string): Promise<AccountSettings> {
+    return await this.request(
+      'DELETE',
+      `/me/account/google/${encodeURIComponent(linkId)}`,
+      asAccountSettings
+    )
+  }
+
   async signInWithPassword(email: string, password: string): Promise<Session> {
     const derive = this.requirePasswordKdf()
     const parameters = await this.request(
@@ -5978,6 +6058,71 @@ export class TeamStationClient {
     )
     this.token = session.token
     return session
+  }
+
+  /**
+   * Starts signing in with Google. An app names the scheme its own build
+   * answers, so Google comes back to it and to no other build.
+   */
+  async startGoogleSignIn(asked: {
+    platform: GooglePlatform
+    scheme?: GoogleAppScheme
+    next?: string
+  }): Promise<GoogleStart> {
+    return await this.request(
+      'POST',
+      '/auth/google/start',
+      asGoogleStart,
+      asked
+    )
+  }
+
+  /**
+   * Trades the ID token of Android's own account picker for the code that
+   * finishes the attempt.
+   */
+  async sendGoogleToken(
+    attempt: SignInWait,
+    idToken: string
+  ): Promise<{ code: string }> {
+    return await this.request(
+      'POST',
+      '/auth/google/token',
+      asObject({ code: asString }),
+      {
+        requestId: attempt.requestId,
+        clientSecret: attempt.clientSecret,
+        idToken
+      }
+    )
+  }
+
+  /** Signs in, or answers the account to ask about, having linked nothing. */
+  async finishGoogleSignIn(returned: GoogleReturn): Promise<GoogleFinish> {
+    return await this.settleGoogle('/auth/google/finish', returned)
+  }
+
+  /**
+   * Links the account the person was shown and signs in. Answers another to
+   * ask about when the address has moved to it since.
+   */
+  async linkGoogleSignIn(
+    returned: GoogleReturn,
+    userId: string
+  ): Promise<GoogleFinish> {
+    return await this.settleGoogle('/auth/google/link', { ...returned, userId })
+  }
+
+  private async settleGoogle(
+    path: string,
+    body: GoogleReturn & { userId?: string }
+  ): Promise<GoogleFinish> {
+    const answer = await this.request('POST', path, asGoogleFinish, {
+      ...body,
+      deviceModel: this.deviceModel
+    })
+    if (answer.status === 'signedIn') this.token = answer.session.token
+    return answer
   }
 
   async signOut(): Promise<void> {

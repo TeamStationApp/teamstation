@@ -7,6 +7,7 @@ import { activeNodeIds } from '../admin/nodeAdministration'
 import { MERGE_LOCK, onePerson } from '../admin/people'
 import { signOutEverywhere } from '../auth/sessions'
 import { lockKeys } from '../db/advisoryLocks'
+import { anyOf } from '../db/anyOf'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { requireAdministrator } from '../groups/adminGuard'
@@ -25,10 +26,9 @@ export { DELETED_NAME }
  * row is emptied rather than removed. Its name becomes "Deleted user", which
  * every play, highlight, lineup, scoreboard and notification that names the
  * person reads from this row, since none of them keeps a copy; its
- * addresses, password, picture, bats and throws, walk-up songs, family links,
- * roles, follows, tags, notifications, saved umpire availability, umpire
- * notification settings and Tess
- * conversation go; and it is marked deleted, which keeps it disabled for
+ * addresses, Google accounts, password, picture, bats and throws, walk-up
+ * songs, family links, roles, follows, tags, notifications, saved umpire
+ * availability, umpire notification settings and Tess conversation go; and it is marked deleted, which keeps it disabled for
  * good: no sign-in, no lifted suspension and no import gives it a way in, a
  * role or a family link again.
  * Its import ids and RSVPs stay, with its plays and stats, so a later import
@@ -38,8 +38,9 @@ export { DELETED_NAME }
  * Every row merged into the account is emptied the same way. A merged row's
  * addresses still sign in, landing on the open row, so leaving them would leave
  * a door into the account just deleted. Pending sign-in codes and links for
- * those addresses are spent for the same reason, and every session, machine
- * token, OAuth grant and stream key of each row is revoked.
+ * those addresses are spent for the same reason, attempts to sign in with
+ * Google that hold one of its accounts or addresses are deleted, and every
+ * session, machine token, OAuth grant and stream key of each row is revoked.
  *
  * A person who is the last effective administrator of a team, division or league
  * cannot delete their account until somebody else administers it, as with
@@ -135,6 +136,24 @@ export async function deleteAccount(
         .where('user_id', 'in', userIds)
         .execute()
     }
+    // The links before the attempts, as a sign-in with Google locks them.
+    const subjects = (
+      await trx
+        .deleteFrom('google_links')
+        .where('user_id', 'in', userIds)
+        .returning('subject')
+        .execute()
+    ).map(row => row.subject)
+    if (subjects.length + emails.length > 0)
+      await trx
+        .deleteFrom('google_sign_ins')
+        .where(eb =>
+          eb.or([
+            eb('subject', '=', anyOf(subjects)),
+            eb('email', '=', anyOf(emails))
+          ])
+        )
+        .execute()
     await trx
       .updateTable('users')
       .set({

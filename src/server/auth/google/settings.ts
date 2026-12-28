@@ -1,3 +1,4 @@
+import type { GoogleSignInHealth } from '../../../common/api'
 import type { ServerConfig } from '../../serverConfigSchema'
 
 /** Google's own issuer. Any other is a stand-in's, for tests. */
@@ -37,4 +38,23 @@ export function googleSignInSettings(
       'googleSignIn.issuer must be an https address, or http on 127.0.0.1'
     )
   return settings
+}
+
+/**
+ * What `/health` says of it. Android's own account picker needs the client's
+ * id, and can ask nobody but Google: with a stand-in it is not given.
+ */
+export function googleSignInHealth(
+  settings: GoogleSignInSettings | undefined
+): GoogleSignInHealth {
+  if (settings == null) return { web: false, ios: false, android: false }
+  const { web, ios, android, clientId, issuer } = settings
+  return {
+    web,
+    ios,
+    android,
+    ...(android && issuer === GOOGLE_ISSUER
+      ? { androidClientId: clientId }
+      : {})
+  }
 }

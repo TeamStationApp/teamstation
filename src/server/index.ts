@@ -15,6 +15,7 @@ import {
   mergeCodeSender
 } from './auth/codeDelivery'
 import { deviceEventControlSecretProblem } from './auth/deviceEventControl'
+import { googleSignInSettings } from './auth/google/settings'
 import { actorForToken } from './auth/sessions'
 import { sessionToken } from './auth/tokens'
 import {
@@ -110,6 +111,7 @@ import { followRoutes } from './routes/follows'
 import { gameApprovalRoutes } from './routes/gameApprovals'
 import { gamePlanRoutes } from './routes/gamePlans'
 import { eachGameWritten } from './routes/gameWritten'
+import { googleSignInRoutes } from './routes/googleSignIn'
 import { graphqlRoutes } from './routes/graphql'
 import { groupRoutes } from './routes/groups'
 import { guardianRoutes } from './routes/guardians'
@@ -847,6 +849,7 @@ function runWorker(): void {
   // A 1.x app's season addresses, told to update before any router reads them.
   app.use('/api/v1', legacySeasonRoutes())
 
+  const googleSignIn = googleSignInSettings(serverConfig)
   app.get('/api/v1/openapi.json', (req, res) => {
     res.json(openApiDocument(VERSION))
   })
@@ -856,6 +859,7 @@ function runWorker(): void {
       rateStore: rateStore.health,
       narration: speechSettings(serverConfig) != null,
       tess: tessSettings(serverConfig) != null,
+      googleSignIn,
       dictation: serverConfig.dictation != null,
       dictationModels:
         serverConfig.dictation == null ? [] : modelsOf(serverConfig.dictation)
@@ -882,6 +886,14 @@ function runWorker(): void {
             app.tvLogin === true || app.origin === 'https://app.teamstation.app'
         )
         .map(app => app.origin)
+    })
+  )
+  app.use(
+    '/api/v1',
+    googleSignInRoutes(db, {
+      settings: googleSignIn,
+      publicUrl,
+      space: serverConfig.space
     })
   )
   app.use('/api/v1', inviteRoutes(db, { sendCode, publicUrl, appOrigins }))

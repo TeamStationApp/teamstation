@@ -1,3 +1,4 @@
+import { asString } from 'cleaners'
 import { type Request, Router } from 'express'
 import { type Kysely, sql } from 'kysely'
 
@@ -35,6 +36,7 @@ import {
   requestPasswordReset
 } from '../account/passwordReset'
 import { requireSignedInNodeAdmin } from '../admin/nodeAdministration'
+import { onePerson } from '../admin/people'
 import {
   createPasswordRecord,
   matchingClientHash,
@@ -103,6 +105,15 @@ export async function readAccount(
     .orderBy('created_at')
     .orderBy('id')
     .execute()
+  // A merge leaves a link on the row that made it, and it still signs in.
+  const { userIds } = await onePerson(db, userId)
+  const links = await db
+    .selectFrom('google_links')
+    .select(['id', 'email', 'created_at'])
+    .where('user_id', 'in', userIds)
+    .orderBy('created_at')
+    .orderBy('id')
+    .execute()
   return {
     user: {
       id: user.id,
@@ -124,7 +135,12 @@ export async function readAccount(
         : { client: record.client, server: record.server }
     })(),
     newPasswordSalt: passwordSalt(),
-    emails
+    emails,
+    googleLinks: links.map(link => ({
+      id: link.id,
+      email: link.email,
+      linkedAt: link.created_at.toISOString()
+    }))
   }
 }
 
@@ -262,7 +278,9 @@ async function readAdministeredAccount(
     passwordNeedsUpgrade: false,
     passwordParameters: null,
     newPasswordSalt: undefined,
-    emails: account.emails
+    emails: account.emails,
+    // How somebody else signs in is theirs to see and change.
+    googleLinks: []
   }
 }
 
@@ -697,7 +715,58 @@ export function accountRoutes(
       res.json(await readOwnAccount(db, req, options))
     })
   )
+  // Whatever the server's Google settings are: one that no longer offers
+  // Google keeps no link its owner cannot remove.
+  router.delete(
+    '/me/account/google/:linkId',
+    withAsync(async (req, res) => {
+      const userId = accountId(req)
+      const linkId = cleanBody(asString, req.params.linkId)
+      await db.transaction().execute(async tx => {
+        const password = await lockAccount(tx, userId)
+        await unlinkGoogle(tx, userId, linkId, password)
+      })
+      setAudit(res.locals, { entityType: 'user', entityId: userId })
+      res.json(await readOwnAccount(db, req, options))
+    })
+  )
   return router
+}
+
+/**
+ * Removes one of the person's Google links, whichever of their rows holds it,
+ * while they have another way in: a password on the open account, whose row
+ * the caller has locked, or a verified address on any row, since a merged
+ * row's address still signs in and its password does not.
+ */
+async function unlinkGoogle(
+  tx: Kysely<Database>,
+  userId: string,
+  linkId: string,
+  password: string | null
+): Promise<void> {
+  const { userIds } = await onePerson(tx, userId)
+  const link = await tx
+    .selectFrom('google_links')
+    .select('id')
+    .where('id', '=', linkId)
+    .where('user_id', 'in', userIds)
+    .executeTakeFirst()
+  if (link == null) throw notFound()
+  if (password == null || password === '') {
+    const verified = await tx
+      .selectFrom('user_emails')
+      .select('id')
+      .where('user_id', 'in', userIds)
+      .where('verified_at', 'is not', null)
+      .limit(1)
+      .executeTakeFirst()
+    if (verified == null)
+      throw conflict(
+        'Set a password or verify an email address before unlinking Google'
+      )
+  }
+  await tx.deleteFrom('google_links').where('id', '=', link.id).execute()
 }
 
 /**

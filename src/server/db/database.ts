@@ -783,8 +783,8 @@ export interface GoogleLinksTable {
   subject: string
   /** As Google last gave it, which need not be one of the person's own. */
   email: string
-  created_at: Generated<Timestamp>
-  last_used_at: Generated<Timestamp>
+  created_at: Timestamp
+  last_used_at: Timestamp
 }
 
 /**
@@ -805,7 +805,7 @@ export interface GoogleSignInsTable {
   subject: string | null
   email: string | null
   name: string | null
-  created_at: Generated<Timestamp>
+  created_at: Timestamp
   returned_at: Timestamp | null
   consumed_at: Timestamp | null
   expires_at: Timestamp

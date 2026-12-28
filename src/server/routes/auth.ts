@@ -145,7 +145,7 @@ const DEVICE_SESSION_DAYS = 180
  * is on: it is stored where the name would be, and the session lasts what a
  * browser's does.
  */
-function sessionOptionsFor(
+export function sessionOptionsFor(
   deviceName: string | undefined,
   deviceModel?: string
 ): {
@@ -236,7 +236,7 @@ function rulesFor(
  * `Secure` everywhere but a plain-HTTP development origin, where a browser
  * would refuse to store it at all.
  */
-function setSessionCookie(
+export function setSessionCookie(
   res: Response,
   token: string,
   expiresAt: Date,
@@ -276,6 +276,21 @@ export function clearSessionCookie(res: Response, secure: boolean): void {
       ...(secure ? ['Secure'] : [])
     ].join('; ')
   )
+}
+
+/** The signed-in person's own picture, for the header. */
+export async function pictureFor(
+  db: Kysely<Database>,
+  space: SpaceSettings | undefined,
+  userId: string
+): Promise<string | null> {
+  if (space == null) return null
+  const row = await db
+    .selectFrom('users')
+    .select('avatar_path')
+    .where('id', '=', userId)
+    .executeTakeFirst()
+  return imageUrl(space, row?.avatar_path ?? null)
 }
 
 export function authRoutes(db: Kysely<Database>, options: AuthOptions): Router {
@@ -377,16 +392,8 @@ export function authRoutes(db: Kysely<Database>, options: AuthOptions): Router {
     return user
   }
 
-  /** The signed-in person's own picture, for the header. */
-  const avatarFor = async (userId: string): Promise<string | null> => {
-    if (options.space == null) return null
-    const row = await db
-      .selectFrom('users')
-      .select('avatar_path')
-      .where('id', '=', userId)
-      .executeTakeFirst()
-    return imageUrl(options.space, row?.avatar_path ?? null)
-  }
+  const avatarFor = async (userId: string): Promise<string | null> =>
+    await pictureFor(db, options.space, userId)
 
   router.post(
     '/auth/tv/start',

@@ -36,6 +36,11 @@ export const asAccountSettings = asObject({
       isPrimary: asBoolean,
       isVerified: asOptional(asBoolean, false)
     })
+  ),
+  /** The Google accounts that sign in to this one; none on an older server. */
+  googleLinks: asOptional(
+    asArray(asObject({ id: asString, email: asString, linkedAt: asString })),
+    []
   )
 })
 type CleanedAccountSettings = ReturnType<typeof asAccountSettings>

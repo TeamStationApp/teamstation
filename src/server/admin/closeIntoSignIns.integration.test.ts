@@ -8,10 +8,12 @@ import { migrations } from '../../migrate/migrations'
 import { migrateUp } from '../../migrate/runner'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
 import { findUserByEmail } from '../auth/emails'
+import { startAttempt } from '../auth/google/attempts'
+import { settleGoogle } from '../auth/google/settleGoogle'
 import { type Database, makeDatabase } from '../db/database'
 import { guardiansOf } from '../people/guardians'
 import { mintUserId } from '../users/mintUserId'
-import { closeInto } from './people'
+import { closeInto, onePerson } from './people'
 
 /**
  * U2: a merge keeps the person able to sign in and keeps what they follow.
@@ -316,5 +318,64 @@ describe('closeInto keeps sign-ins and follows, and leaves links where they are'
       closed: false,
       moved: 0
     })
+  })
+
+  it('leaves a Google account on the row that linked it, whose sign-in goes wherever that row now leads', async function () {
+    const [closed, first, second] = [mint(), mint(), mint()]
+    await database()
+      .insertInto('users')
+      .values(
+        [closed, first, second].map(({ id }) => ({
+          id,
+          display_name: 'Ichiro Suzuki',
+          login_enabled: true
+        }))
+      )
+      .execute()
+    const subject = '100000000000000000001'
+    const linkRow = {
+      id: makeId('googleLink'),
+      user_id: closed.id,
+      subject,
+      email: 'ichiro.suzuki@example.test'
+    }
+    await database().insertInto('google_links').values(linkRow).execute()
+    /** Who the Google account signs in, by a new attempt each time. */
+    const signsIn = async (): Promise<string | undefined> => {
+      const { requestId } = await startAttempt(
+        database(),
+        { platform: 'web' },
+        async () => 'https://issuer.example.test/authorize'
+      )
+      const settled = await settleGoogle(database(), {
+        id: requestId,
+        account: { subject, email: linkRow.email }
+      })
+      return settled.status === 'signedIn' ? settled.userId : undefined
+    }
+    const rowsOf = async (id: string): Promise<string[]> =>
+      (await onePerson(database(), id)).userIds
+
+    expect(await signsIn()).equals(closed.id)
+    await closeInto(database(), closed.id, first.id)
+    expect(await signsIn()).equals(first.id)
+    // Redirected: the second account has it, and the first keeps none of it.
+    await closeInto(database(), closed.id, second.id)
+    expect(await signsIn()).equals(second.id)
+    expect(await rowsOf(first.id)).not.includes(closed.id)
+    expect(await rowsOf(second.id)).includes(closed.id)
+    // Undone: the row signs in as itself again, with its own link.
+    await database()
+      .updateTable('users')
+      .set({ merged_into: null })
+      .where('id', '=', closed.id)
+      .execute()
+    expect(await signsIn()).equals(closed.id)
+    expect(
+      await database()
+        .selectFrom('google_links')
+        .select(['id', 'user_id'])
+        .execute()
+    ).deep.equals([{ id: linkRow.id, user_id: closed.id }])
   })
 })
