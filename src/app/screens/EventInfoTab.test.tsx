@@ -9,6 +9,7 @@ import { asEventInfo, type EventInfo } from '../../common/eventInfo'
 import type { UmpireGameBlock } from '../../common/umpireSchedule'
 import { userIdOfGumbo } from '../../common/userId'
 import { MAIN_FIELD } from '../../common/venues'
+import { standing, standingText } from '../../test/fadingCopy'
 import { mapDocumentOf } from '../../test/mapFrameDom'
 import { type SuccessNotice, SuccessToast } from '../components/SuccessToast'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -813,8 +814,18 @@ describe('event Info location and family controls', () => {
       longitude: 12,
       tileUrl: 'https://example.test/{z}/{x}/{y}'
     })
+    // The error and its button stand the card's own gap apart.
+    const error = document.querySelector('[role="alert"]')!
+    const card = document.querySelector('[data-testid="event-location"]')!
+    expect(error.textContent).equals('Map unavailable')
+    expect(error.parentElement!.textContent).includes('Retry map')
+    expect(getComputedStyle(error.parentElement!).gap)
+      .equals(getComputedStyle(card).gap)
+      .and.not.equals('')
     await click('Retry map')
     expect(mapDocumentOf(document.querySelector('iframe'))).includes('L.map')
+    expect(standingText(card)).not.includes('Map unavailable')
+    expect(standing('[aria-label="Loading map"]', card)).deep.equals([])
     expect(document.body.textContent).not.includes('8:00 PM')
   })
   it('shows no map, no loading and no error while Google is down, keeping the address', async () => {
@@ -832,6 +843,33 @@ describe('event Info location and family controls', () => {
     expect(card.querySelector('[role="alert"]')).equals(null)
     expect(card.textContent).not.includes('could not be located')
     expect(card.textContent).not.includes('Retry map')
+    expect(card.textContent).includes('1 Demo Way')
+  })
+  it('closes the space of a map that cannot draw, keeping the address', async () => {
+    const client = clientFor({ ...initial(), address: '1 Demo Way' })
+    client.eventLocation = async () => ({
+      latitude: 34,
+      longitude: 12,
+      tileUrl: 'https://example.test/{z}/{x}/{y}',
+      googleMapsApiKey: 'placeholder-key'
+    })
+    await render(client)
+    const card = document.querySelector('[data-testid="event-location"]')!
+    const message = new window.Event('message')
+    Object.defineProperties(message, {
+      data: { value: { type: 'teamstation:mapUnavailable' } },
+      source: { value: card.querySelector('iframe')!.contentWindow }
+    })
+    await act(async () => {
+      window.dispatchEvent(message)
+      await new Promise(resolve => setTimeout(resolve, 500))
+    })
+    expect(card.querySelector('iframe')).equals(null)
+    expect(card.querySelector('[role="alert"]')).equals(null)
+    // The address is the card's first again, with no gap over it.
+    expect(card.firstElementChild!.getAttribute('data-testid')).equals(
+      'event-directions'
+    )
     expect(card.textContent).includes('1 Demo Way')
   })
   it('leaves editing in Settings and places the map after the family cards', async () => {

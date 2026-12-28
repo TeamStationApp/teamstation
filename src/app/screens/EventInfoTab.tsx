@@ -19,7 +19,7 @@ import {
   PersonEmblem,
   SectionHeader
 } from '../components'
-import { EventMap } from '../components/EventMap'
+import { EventMapPlace } from '../components/EventMapPlace'
 import { RSVP_COLORS } from '../components/eventRsvpPosition'
 import { PlayerRsvpCounts } from '../components/PlayerRsvpCounts'
 import { SegmentedPill } from '../components/SegmentedPill'
@@ -210,6 +210,14 @@ export function EventInfoTab({
       active = false
     }
   }, [address, latitude, longitude, client, eventId, mapRetry])
+  const mapState =
+    location != null
+      ? 'map'
+      : noMap
+        ? 'none'
+        : mapError === ''
+          ? 'loading'
+          : 'failed'
   const directionsFailed = (error: unknown): void => {
     if (live.current)
       onNotice?.(
@@ -347,24 +355,28 @@ export function EventInfoTab({
       {address != null && address.trim() !== '' && (
         <>
           <Card style={styles.location} testID="event-location">
-            {location != null ? (
-              <EventMap location={location} />
-            ) : noMap ? null : mapError === '' ? (
-              <ActivityIndicator accessibilityLabel="Loading map" />
-            ) : (
-              <>
-                <Text accessibilityRole="alert" style={styles.error}>
-                  {mapError}
-                </Text>
-                <Button
-                  label="Retry map"
-                  kind="secondary"
-                  onPress={() => {
-                    setMapRetry(value => value + 1)
-                  }}
-                />
-              </>
-            )}
+            <EventMapPlace
+              state={mapState}
+              location={location}
+              gap={styles.location.gap}
+            >
+              {mapState === 'loading' ? (
+                <ActivityIndicator accessibilityLabel="Loading map" />
+              ) : mapState === 'failed' ? (
+                <>
+                  <Text accessibilityRole="alert" style={styles.error}>
+                    {mapError}
+                  </Text>
+                  <Button
+                    label="Retry map"
+                    kind="secondary"
+                    onPress={() => {
+                      setMapRetry(value => value + 1)
+                    }}
+                  />
+                </>
+              ) : null}
+            </EventMapPlace>
             <Pressable
               testID="event-directions"
               accessibilityRole="button"

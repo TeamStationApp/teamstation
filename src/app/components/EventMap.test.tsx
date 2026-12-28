@@ -45,8 +45,16 @@ async function documentSent(): Promise<string> {
 describe('the event map on the web', () => {
   afterEach(unmount)
 
-  it("draws Google's map in the frame, and nothing once it cannot draw", async () => {
-    await mount(<EventMap location={keyed} />)
+  it("draws Google's map in the frame, and says when it cannot, still drawn", async () => {
+    let told = 0
+    await mount(
+      <EventMap
+        location={keyed}
+        onUnavailable={() => {
+          told++
+        }}
+      />
+    )
     const iframe = frame()!
     expect(await documentSent()).includes('window.initEventMap')
     // From another window, or another message from the frame: the map stays.
@@ -54,9 +62,10 @@ describe('the event map on the web', () => {
     await post(null, UNAVAILABLE)
     await post(iframe.contentWindow, { type: 'teamstation:pinMoved' })
     await post(iframe.contentWindow, 'teamstation:mapUnavailable')
-    expect(frame()).not.equals(null)
+    expect(told).equals(0)
     await post(iframe.contentWindow, UNAVAILABLE)
-    expect(frame()).equals(null)
+    expect(told).equals(1)
+    expect(frame()).equals(iframe)
     expect(
       document.querySelector('[data-testid="pin-map-unavailable"]')
     ).equals(null)
@@ -70,12 +79,15 @@ describe('the event map on the web', () => {
       return <EventMap location={location} />
     }
     await mount(<Host />)
-    await post(frame()!.contentWindow, UNAVAILABLE)
-    expect(frame()).equals(null)
+    const first = frame()!
+    // Nobody asked to be told, and the map stands.
+    await post(first.contentWindow, UNAVAILABLE)
+    expect(frame()).equals(first)
     await act(async () => {
       show({ ...keyed, latitude: 35 })
     })
-    expect(frame()).not.equals(null)
+    expect(frame()).not.equals(first)
+    expect(await documentSent()).includes('"latitude":35')
   })
 
   it('draws OpenStreetMap where no Maps key is set', async () => {

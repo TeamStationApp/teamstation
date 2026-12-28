@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useMemo } from 'react'
 
 import type { EventLocation } from '../../common/eventInfo'
 import { eventMapDocument } from './eventMapDocument'
@@ -7,15 +7,17 @@ import { MapFrame } from './MapFrame'
 
 /**
  * An event's map: Google's with the server's key, else OpenStreetMap's. When
- * Google's cannot draw, its document says so and nothing is drawn, so the
- * location card keeps its address alone. Another location is another
- * document, and draws again.
+ * Google's cannot draw, its document says so, and what holds the map is told:
+ * the map goes on being drawn as it stands, for its holder to take away.
+ * Another location is another document, and draws again.
  */
 export function EventMap({
-  location
+  location,
+  onUnavailable
 }: {
   location: EventLocation
-}): React.ReactElement | null {
+  onUnavailable?: () => void
+}): React.ReactElement {
   const html = useMemo(
     () =>
       location.googleMapsApiKey == null || location.googleMapsApiKey === ''
@@ -23,8 +25,6 @@ export function EventMap({
         : googleMapDocument(location),
     [location]
   )
-  const [unavailable, setUnavailable] = useState<string>()
-  if (unavailable === html) return null
   return (
     <MapFrame
       html={html}
@@ -35,7 +35,7 @@ export function EventMap({
         longitude: location.longitude ?? 0
       }}
       onMessage={data => {
-        if (isUnavailable(data)) setUnavailable(html)
+        if (isUnavailable(data)) onUnavailable?.()
       }}
     />
   )

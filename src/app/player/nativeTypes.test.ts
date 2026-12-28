@@ -14,7 +14,14 @@ import ts from 'typescript'
  * `document.body` — is a type error here, caught without a phone or a server.
  */
 const ROOT = resolve(__dirname, '../../..')
-const GUARDED = [/^src\/app\/player\//, /^src\/app\/screens\/GameScreen\.tsx$/]
+const GUARDED = [
+  /^src\/app\/player\//,
+  /^src\/app\/screens\/GameScreen\.tsx$/,
+  // The game's Info tab and its map, whose web and native halves take the
+  // same props: `npm run typecheck` holds the tab to the web's alone.
+  /^src\/app\/screens\/EventInfoTab\.tsx$/,
+  /^src\/app\/components\/EventMap[^/]*$/
+]
 
 describe('the phone player', function () {
   it('type-checks as Metro builds it, with no browser in it', function () {
@@ -40,11 +47,12 @@ describe('the phone player', function () {
     expect(
       problems.map(problem => `${problem.file}: ${problem.text}`)
     ).deep.equals([])
-    // And the program really is the phone's: it reaches the native grid.
-    expect(
-      program
-        .getSourceFiles()
-        .some(file => file.fileName.endsWith('MultiCamView.native.tsx'))
-    ).equals(true)
+    // And the program really is the phone's: it reaches the native grid, and
+    // the native half of the event map's place.
+    for (const half of ['MultiCamView.native.tsx', 'EventMapPlace.native.tsx'])
+      expect(
+        program.getSourceFiles().some(file => file.fileName.endsWith(half)),
+        half
+      ).equals(true)
   })
 })
