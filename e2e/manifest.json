@@ -41205,6 +41205,41 @@
       "file": "e2e/tests/people/visibility/non-member.e2e.ts"
     },
     {
+      "id": "platform/analytics/follow-leaving#follow-and-unfollow",
+      "title": "A follow and an unfollow made just before leaving the page are each counted once in the analytics",
+      "kind": "e2e",
+      "covers": [
+        "src/common/observability/apiEvents.ts",
+        "src/common/observability/analyticsClient.ts",
+        "src/app/observability/AnalyticsContext.tsx",
+        "src/app/observability/lifecycle.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "observability-funnel"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/analytics/follow-leaving",
+      "file": "e2e/tests/platform/analytics/follow-leaving.e2e.ts"
+    },
+    {
       "id": "platform/analytics/signup-funnel#signup-funnel",
       "title": "Signup, onboarding, search, follow, join, sign-out and sign-in reach the analytics with the right actors and no typed values",
       "kind": "e2e",

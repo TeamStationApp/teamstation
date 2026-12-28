@@ -1,10 +1,14 @@
 import { errorStatus, HttpError } from '../errors'
 import type { EventName, Property } from './contract'
 
-export type AnalyticsSink = (
-  event: EventName,
-  properties: Record<string, Property>
-) => void
+export interface AnalyticsSink {
+  (event: EventName, properties: Record<string, Property>): void
+  /**
+   * Asks for `record` to run if the page goes away, and answers how to take
+   * that back. A sink without it, a plain function, records nothing then.
+   */
+  onLeaving?: (record: () => void) => () => void
+}
 
 /** Closed route catalog. Bodies, URLs, search terms and invite codes never reach a sink. */
 export async function observeApi<T>(
@@ -59,6 +63,24 @@ export async function observeApi<T>(
           ? 'season'
           : 'league'
   if (join || invite) send('join_requested', {})
+  // A follow or unfollow is recorded once, by whichever comes first: its
+  // answer, or the page going away before it. The server keeps a change left
+  // behind, and the page that made it never hears the answer.
+  let followChange: Record<string, Property> | undefined =
+    follow != null && ['PUT', 'DELETE'].includes(method)
+      ? { id: follow[2], ty: follow[1], ok: method === 'PUT' }
+      : undefined
+  const recordFollow = (): void => {
+    if (followChange == null) return
+    send('follow_changed', followChange)
+    followChange = undefined
+  }
+  let takeBack: (() => void) | undefined
+  if (followChange != null) {
+    try {
+      takeBack = sink?.onLeaving?.(recordFollow)
+    } catch {}
+  }
   let result: T
   try {
     result = await work()
@@ -80,6 +102,10 @@ export async function observeApi<T>(
       })
     }
     throw error
+  } finally {
+    try {
+      takeBack?.()
+    } catch {}
   }
   const data =
     result != null && typeof result === 'object'
@@ -90,12 +116,7 @@ export async function observeApi<T>(
     /^(?:tem|sea|szn|lea|gam)_[A-Za-z0-9_-]{1,96}$/.test(value)
       ? { id: value }
       : {}
-  if (follow != null && ['PUT', 'DELETE'].includes(method))
-    send('follow_changed', {
-      id: follow[2],
-      ty: follow[1],
-      ok: method === 'PUT'
-    })
+  recordFollow()
   if (group != null) {
     if (method === 'GET' && group[2] != null)
       send('group_viewed', { id: group[2], ty: kind })

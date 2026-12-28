@@ -197,3 +197,100 @@ describe('Active video watch time', () => {
     visible.close()
   })
 })
+
+describe('A page going away with a follow under way', () => {
+  const change = { id: 'tem_example', ty: 'team', ok: true }
+
+  /** A signed-in client, what it stored, and what each flush sent. */
+  async function signedIn(): Promise<{
+    analytics: AnalyticsClient
+    stored: (user: string) => EventRecord[]
+    sent: EventRecord[][]
+  }> {
+    const storage = new Map<string, string>()
+    const sent: EventRecord[][] = []
+    let n = 0
+    const analytics = new AnalyticsClient({
+      endpoint: 'https://example.com/api/analytics/events',
+      app: 'TS web',
+      version: '1',
+      id: () => uuid(++n),
+      monotonic: () => 1000,
+      storage: {
+        getItem: async key => storage.get(key) ?? null,
+        setItem: async (key, value) => {
+          storage.set(key, value)
+        }
+      },
+      request: (async (_url, options: RequestInit) => {
+        sent.push(JSON.parse(options.body as string))
+        return { status: 202 }
+      }) as typeof fetch
+    })
+    analytics.identify('user-one', 'synthetic-one')
+    await analytics.flush()
+    sent.length = 0
+    return {
+      analytics,
+      stored: user => {
+        const key = [...storage.keys()].find(key => key.endsWith(user))
+        return key == null ? [] : JSON.parse(storage.get(key)!)
+      },
+      sent
+    }
+  }
+
+  /** Puts a follow under way, as `observeApi` does; answers its take-back. */
+  function follow(analytics: AnalyticsClient): () => void {
+    const sink = analytics.capture()
+    let made = false
+    return sink.onLeaving!(() => {
+      if (!made) sink('follow_changed', change)
+      made = true
+    })
+  }
+
+  it('stores the follow, then flushes it, once however often the page leaves', async () => {
+    const { analytics, sent } = await signedIn()
+    follow(analytics)
+    analytics.leaving()
+    await analytics.flush()
+    expect(sent.map(rows => rows.map(row => [row.E, row.P]))).deep.equals([
+      [['follow_changed', change]]
+    ])
+    analytics.leaving()
+    await analytics.flush()
+    expect(sent).length(1)
+    await analytics.close()
+  })
+
+  it('does not run a record that was taken back', async () => {
+    const { analytics, sent } = await signedIn()
+    follow(analytics)()
+    analytics.leaving()
+    await analytics.flush()
+    expect(sent).deep.equals([])
+    await analytics.close()
+  })
+
+  it('records nothing for either account once the account has changed', async () => {
+    const { analytics, sent, stored } = await signedIn()
+    follow(analytics)
+    analytics.identify('user-two', 'synthetic-two')
+    analytics.leaving()
+    await analytics.flush()
+    expect(sent.flat().map(row => row.E)).deep.equals(['session_started'])
+    expect(stored('user-one')).deep.equals([])
+    expect(stored('user-two')).deep.equals([])
+    await analytics.close()
+  })
+
+  it('records nothing once closed', async () => {
+    const { analytics, sent } = await signedIn()
+    follow(analytics)
+    await analytics.close()
+    analytics.leaving()
+    await analytics.flush()
+    expect(sent.flat().map(row => row.E)).not.includes('follow_changed')
+  })
+})

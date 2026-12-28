@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- fixed: On the web, following or unfollowing just before leaving the page is counted in the analytics, instead of being lost when the page went before the server answered
 - fixed: Adding an existing player from Set Team Rosters or Coach Game says who was notified once the add reaches the server, also when the add was made offline
 - fixed: On a tablet or computer, Coach Game's confirmations stand above its Cancel and Save Rosters buttons instead of over them
 - changed: Test infrastructure: an end-to-end stack is made on one of our own VM hosts when one has room, and goes on to the next place when a host is full, away or fails to make it
