@@ -2,6 +2,7 @@ import { MAX_ASK_OPTIONS } from '../../common/api'
 import {
   type BallInPlayAction,
   cleanAction,
+  FIELDER_FIELDS,
   mapPlayers,
   type Problem,
   type ScoringAction,
@@ -17,9 +18,12 @@ import { baseOutWordsSaid } from '../../common/scoring/baseOutWords'
 import { unplacedCaughtFoul } from '../../common/scoring/caughtFoul'
 import {
   fieldingIds,
+  positionSaid,
   TAGGED_IDS,
   taggedIds,
+  taggedJerseys,
   taggedNames,
+  tagOf,
   withNames,
   writeTag,
   writtenTag
@@ -117,6 +121,20 @@ function isRosterCommand(
   item: ScoringAction | SaidRosterCommand
 ): item is SaidRosterCommand {
   return (ROSTER_COMMAND_TYPES as readonly string[]).includes(item.type)
+}
+
+const lowered = (text: string): string => text.trim().toLowerCase()
+
+/** A name's letters and digits alone: "Remy C." and "RemyC" are the same. */
+const lettersOf = (name: string): string =>
+  name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+
+/** The first letters of a name's first and last words: "SR" for Sam R. */
+const initialsOf = (name: string): string => {
+  const words: string[] = name.toUpperCase().match(/\p{L}[\p{L}'’]*/gu) ?? []
+  const [first, ...rest] = words
+  const last = rest.at(-1)
+  return last == null ? '' : `${first.charAt(0)}${last.charAt(0)}`
 }
 
 /**
@@ -1412,6 +1430,7 @@ export class Interpretation {
    * anything the model wrote for him.
    */
   private readonly names: ReadonlyMap<string, string>
+  private readonly jerseys: ReadonlyMap<string, string>
 
   constructor(
     private readonly config: InterpreterConfig,
@@ -1437,6 +1456,7 @@ export class Interpretation {
       ...(config.keepsBases === true ? { said: transcript } : {})
     }
     this.names = taggedNames(context)
+    this.jerseys = taggedJerseys(context)
     this.messages =
       config.gameInUserMessage === true
         ? [
@@ -1902,22 +1922,55 @@ export class Interpretation {
 
   /**
    * A player the model wrote by his whole name, as GAME gives it, in place
-   * of his tag: his tag, when no one else has that name. Only in the fields
-   * that name a player: a player written "B" leaves a ball's call "B" alone.
-   * Not for a roster command, which may name a player by name on purpose.
+   * of his tag: his tag, when no one else has that name. The name is compared
+   * by its letters and digits, so "RemyC" is Remy C.; a position ("SS") is
+   * one, not the initials of a player written S. S. A number after it, as
+   * GAME lists him ("Remy C. #20"), has to be his, and tells apart two
+   * players of one name. A fielder may be written by his initials alone.
+   * Only in the fields that name a player: a player written "B" leaves a
+   * ball's call "B" alone. Not for a roster command, which may name a player
+   * by name on purpose.
    */
   private withTagsForNames(
     args: Record<string, unknown> | null
   ): Record<string, unknown> | null {
     if (args == null) return args
-    const tagOf = (value: unknown): unknown => {
+    const tagFor = (value: unknown, field: string): unknown => {
       if (typeof value !== 'string') return value
+      const [, listed = value, jersey] = /^(.*?)#(\S+)\s*$/.exec(value) ?? []
+      const asCompared = positionSaid(listed) == null ? lettersOf : lowered
+      const said = asCompared(listed)
+      if (said === '') return value
       const tags = [...this.names]
-        .filter(([, name]) => name.toLowerCase() === value.trim().toLowerCase())
+        .filter(
+          ([tag, name]) =>
+            asCompared(name) === said &&
+            (jersey == null || this.jerseys.get(tag) === jersey)
+        )
         .map(([tag]) => tag)
-      return tags.length === 1 ? tags[0] : value
+      if (tags.length === 1) return tags[0]
+      return tags.length === 0 && FIELDER_FIELDS.includes(field)
+        ? (this.fielderOfInitials(value.trim()) ?? value)
+        : value
     }
-    return mapPlayers(args, tagOf)
+    return mapPlayers(args, tagFor)
+  }
+
+  /**
+   * The tag of the one player in the field with these two initials: "SR" is
+   * Sam R. Not letters that begin a tag of this game, which may be that tag
+   * cut short, nor a position's.
+   */
+  private fielderOfInitials(said: string): string | undefined {
+    if (!/^[A-Z]{2}$/.test(said) || positionSaid(said) != null) return undefined
+    const { fielding } = this.players
+    if ([...this.players.ids].some(id => tagOf(id).startsWith(said)))
+      return undefined
+    const inField = new Set([...fielding.values()].map(tagOf))
+    const tags = [...this.names]
+      .filter(([tag, name]) => inField.has(tag) && initialsOf(name) === said)
+      .map(([tag]) => tag)
+    return tags.length === 1 ? tags[0] : undefined
   }
 
   /**

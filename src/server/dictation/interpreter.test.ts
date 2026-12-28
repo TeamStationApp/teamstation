@@ -5064,6 +5064,186 @@ describe('dictation interpreter, player tags', function () {
     })
   })
 
+  describe('a name the model wrote without its space or its period', function () {
+    const field = (...players: Array<[string, string, number]>): string =>
+      `Fielders: ${players
+        .map(
+          ([position, name, id]) =>
+            `${position} ${name} #${id} ${writtenTag(id)}`
+        )
+        .join(', ')}.`
+    const popup = async (game: string, fielder: string): Promise<Turn> =>
+      await new Interpretation(
+        config(
+          provider([
+            call('b', 'ballInPlay', {
+              contact: 'swing',
+              trajectory: 'popup',
+              fielder
+            }),
+            call('r', 'result', { eventType: 'field_out', outBy: 'catch' })
+          ]).fetch
+        ),
+        game,
+        'Fouled off two pitches, then pops up to second.'
+      ).start()
+    const caughtBy = (fielder: number): Turn => ({
+      kind: 'actions',
+      actions: [
+        { type: 'ballInPlay', contact: 'swing', trajectory: 'popup', fielder },
+        { type: 'result', eventType: 'field_out', outBy: 'catch' }
+      ],
+      dropped: []
+    })
+
+    for (const [written, said] of [
+      ['Remy Cho', 'RemyCho'],
+      ['Remy C.', 'RemyC'],
+      ['Remy C.', 'remy c']
+    ])
+      it(`is his tag: "${said}" for ${written}`, async function () {
+        const game = field(['2B', written, 14], ['3B', 'Matt C.', 15])
+        expect(await popup(game, said)).deep.equals(caughtBy(14))
+      })
+
+    it('is his tag with his number after it, as the game lists him', async function () {
+      const game = field(['2B', 'Remy C.', 14], ['3B', 'Matt C.', 15])
+      expect(await popup(game, 'Remy C. #14')).deep.equals(caughtBy(14))
+      expect(await popup(game, 'RemyC #14')).deep.equals(caughtBy(14))
+    })
+
+    it('is his tag with his number as a runner and in a list of fielders', async function () {
+      const stub = provider([
+        call('m', 'runnerMovement', {
+          runner: 'Joe B. #9',
+          to: '3B',
+          out: true,
+          fielders: ['Noah D. #5', 'Liam O. #6']
+        })
+      ])
+      const turn = await new Interpretation(
+        config(stub.fetch),
+        GAME,
+        'The runner is thrown out at third, short to third.'
+      ).start()
+      expect(turn).deep.equals({
+        kind: 'actions',
+        actions: [
+          {
+            type: 'runnerMovement',
+            runner: 3,
+            to: '3B',
+            out: true,
+            fielders: [14, 15]
+          }
+        ],
+        dropped: []
+      })
+    })
+
+    it('is told from another of his name by the number', async function () {
+      const game = field(['2B', 'Remy C.', 14], ['3B', 'Remy C.', 15])
+      expect(await popup(game, 'Remy C. #14')).deep.equals(caughtBy(14))
+      expect(await popup(game, 'Remy C. #15')).deep.equals(caughtBy(15))
+      const turn = await popup(game, 'Remy C.')
+      expect(turn.kind === 'actions' && turn.dropped).to.have.length(1)
+    })
+
+    it('is nobody with a number that is not his', async function () {
+      const game = field(['2B', 'Remy C.', 14], ['3B', 'Matt C.', 15])
+      for (const said of ['Remy C. #15', 'Remy C. #1', 'Remy C. #014']) {
+        const turn = await popup(game, said)
+        expect(turn.kind === 'actions' && turn.dropped, said).deep.equals([
+          {
+            code: 'unknownPlayer',
+            message: `the ball in play — the fielder "${said}" is no player in the game`
+          }
+        ])
+      }
+    })
+
+    it('is nobody when two players have the same letters', async function () {
+      const game = field(['2B', 'Jo Ann C.', 14], ['3B', 'Joann C.', 15])
+      const turn = await popup(game, 'JoannC')
+      expect(turn.kind === 'actions' && turn.dropped).deep.equals([
+        {
+          code: 'unknownPlayer',
+          message:
+            'the ball in play — the fielder "JoannC" is no player in the game'
+        }
+      ])
+    })
+
+    it('is nobody when it has no letter or digit, though a player’s name has none', async function () {
+      const game = field(['2B', '?', 14], ['3B', 'Matt C.', 15])
+      const turn = await popup(game, '-')
+      expect(turn.kind === 'actions' && turn.dropped).to.have.length(1)
+    })
+
+    describe('written by his initials', function () {
+      const refused = async (game: string, said: string): Promise<void> => {
+        const turn = await popup(game, said)
+        expect(turn.kind === 'actions' && turn.dropped).deep.equals([
+          {
+            code: 'unknownPlayer',
+            message: `the ball in play — the fielder "${said}" is no player in the game`
+          }
+        ])
+      }
+
+      it('is his tag, first and last', async function () {
+        const game = field(['CF', 'Sam R.', 16], ['LF', 'Leo De La C.', 17])
+        expect(await popup(game, 'SR')).deep.equals(caughtBy(16))
+        expect(await popup(game, 'LC')).deep.equals(caughtBy(17))
+      })
+
+      it('is nobody when two fielders share them', async function () {
+        await refused(field(['CF', 'Sam R.', 16], ['LF', 'Sol R.', 17]), 'SR')
+      })
+
+      it('is nobody when he is not in the field', async function () {
+        const game = `At bat: Sam R. #9 ${writtenTag(1)}.\n${field(['CF', 'Kit W.', 16])}`
+        await refused(game, 'SR')
+      })
+
+      it('is told from a batter with the same initials', async function () {
+        const game = `At bat: Sol R. #9 ${writtenTag(1)}.\n${field(['CF', 'Sam R.', 16])}`
+        expect(await popup(game, 'SR')).deep.equals(caughtBy(16))
+      })
+
+      it('is nobody when the letters begin a tag of the game', async function () {
+        const letters = tagOf(15).slice(0, 2)
+        const name = `${letters[0]}am ${letters[1]}.`
+        await refused(field(['CF', name, 16], ['3B', 'Matt C.', 15]), letters)
+        // The same name, with that tag in no player's hands.
+        expect(await popup(field(['CF', name, 16]), letters)).deep.equals(
+          caughtBy(16)
+        )
+      })
+
+      it('is no runner', async function () {
+        const turn = await new Interpretation(
+          config(
+            provider([call('m', 'runnerMovement', { runner: 'SR', to: '3B' })])
+              .fetch
+          ),
+          field(['CF', 'Sam R.', 16]),
+          'He goes to third.'
+        ).start()
+        expect(turn.kind === 'actions' && turn.actions).not.deep.include({
+          type: 'runnerMovement',
+          runner: 16,
+          to: '3B'
+        })
+      })
+    })
+
+    it('leaves a position to the player who plays it, not one with those initials', async function () {
+      const game = field(['SS', 'Matt C.', 15], ['2B', 'S. S.', 14])
+      expect(await popup(game, 'SS')).deep.equals(caughtBy(15))
+    })
+  })
+
   it('leaves a ball’s call alone when a player is written as the same letter', async function () {
     // A one-word name is written as its initial (develop 811093a96).
     const game = `At bat: B #1 ${writtenTag(1)}.\nFielders: P F0 #0 ${writtenTag(10)}.`

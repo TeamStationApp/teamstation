@@ -780,7 +780,11 @@ export function withoutBlankPlayers(
 }
 
 /** The fields of an action that name a fielder: his tag, or his position. */
-const FIELDER_FIELDS = ['fielder', 'error', 'fielders']
+export const FIELDER_FIELDS: readonly string[] = [
+  'fielder',
+  'error',
+  'fielders'
+]
 
 /** What a dictated action is to the scorer, for a call left out. */
 const SAID_ACTIONS: Readonly<Record<string, string>> = {
