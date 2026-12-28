@@ -293,8 +293,9 @@ async function interleagueGames(ctx: HarnessContext): Promise<void> {
   }
   // The group's name stays where it is, over whichever of its columns show.
   const title = await boxNamed(m, 'spreadsheet-band-grp_majors')
+  // An iPhone reads out the group's name before it.
   const heading = flatten(await m.hierarchy())
-    .filter(({ text }) => /^# teams$/i.test(text ?? ''))
+    .filter(({ text }) => /# teams$/i.test(text ?? ''))
     .map(node => boxOf(node))
     .find(box => box != null && box.y > footOf(title))
   if (heading == null) throw new Error('no heading under the group’s name')
