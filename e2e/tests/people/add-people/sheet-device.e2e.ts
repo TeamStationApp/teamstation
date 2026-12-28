@@ -267,8 +267,11 @@ export default defineHarness({
       })
       await m.tapOn({ id: 'add-people-submit' })
       await m.assertVisible({ text: addedNotice(2, 0), timeout: 20000 })
+      // The notice leaves by itself after five seconds, which a checkpoint's
+      // own reads of a phone can outlast, so it is asserted above and not
+      // again here.
       await ctx.checkpoint('accounts-added', {
-        expect: [{ text: addedNotice(2, 0) }],
+        expect: [{ id: 'add-people-submit', absent: true }],
         readBack: async () => {
           const api = await personApi(
             ctx.stack.origin.replace(/\/+$/, ''),
