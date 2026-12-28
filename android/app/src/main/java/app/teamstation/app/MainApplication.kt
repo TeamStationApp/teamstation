@@ -13,6 +13,7 @@ import app.teamstation.app.orientation.OrientationPackage
 import app.teamstation.app.plan.PlanDocumentPackage
 import app.teamstation.app.push.PushPackage
 import app.teamstation.app.qrscanner.QrScannerPackage
+import app.teamstation.app.signin.GoogleSignInPackage
 import app.teamstation.app.sponsormedia.SponsorMediaPackage
 import app.teamstation.app.stream.PhoneStreamPackage
 import app.teamstation.app.video.LivePlaylistPatience
@@ -62,6 +63,8 @@ class MainApplication : Application(), ReactApplication {
       add(PushPackage())
       // Sponsor logos, row pictures and reels, shrunk before they are uploaded.
       add(SponsorMediaPackage())
+      // Google's own sign-in: Credential Manager, or a Custom Tab.
+      add(GoogleSignInPackage())
     }
 
   override fun onCreate() {
