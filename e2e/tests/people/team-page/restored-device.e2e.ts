@@ -24,7 +24,6 @@ import {
   viewportOf
 } from '../../../rigs/people/restoredDeviceLogic'
 import { signOutFromAccount } from '../../../rigs/people/signOutPhone'
-import { STATUS_BAR_VARIES } from '../../../rigs/platform/existingPlayerNative'
 import {
   keepScreen,
   pictureInPlace,
@@ -422,8 +421,8 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
     return
   }
   await ctx.checkpoint('management-rows', { expect: MANAGEMENT }, m)
-  // The card's last row and, whole under it, a division's row with its Leave,
-  // on the same pixel every run.
+  // The card's last row and, whole between it and the tab bar, a division's
+  // row with its Leave, on the same pixel every run.
   await pictureInPlace({
     pin: async () => {
       await pinToPixel(m, 'Create Player', { header: ['Back'], drawnAt: 150 })
@@ -437,10 +436,11 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
             ...(await seedGolden(m, {
               nonce: p.world.nonce,
               ids: ['emblem'],
-              // The initials on a tile, whose tint comes from its group's id.
-              patterns: [/[A-Z]{2}/]
+              // The initials on a tile, whose tint comes from its group's id,
+              // and the proposed game's day, which follows the seed's week.
+              patterns: [/[A-Z]{2}/, /[0-9/]{8,10}, .*/]
             })),
-            ...STATUS_BAR_VARIES
+            excludeIosStatusBar: true
           }
         },
         m
