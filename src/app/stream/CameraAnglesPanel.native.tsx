@@ -11,9 +11,12 @@ import {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { observeUpload } from '../../common/observability/upload'
+import { EasedHolds } from '../components/EasedHolds'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { Reveal } from '../components/Reveal'
 import { SectionHeader } from '../components/SectionHeader'
 import { phoneStreamActions } from '../components/streamActions'
+import { useReadUntilAnswered } from '../hooks/useReadUntilAnswered'
 import { useScreenScope } from '../hooks/useScreenScope'
 import { useUserTopic } from '../hooks/useUserTopic'
 import { lstrings, sprintf } from '../locales/strings'
@@ -25,6 +28,7 @@ import {
   launchCamera,
   type LinkedCamera
 } from './cameraDeepLinks'
+import { CameraPanelBody, useCameraPanelView } from './CameraPanelBody'
 import { CameraRow } from './CameraRow'
 import {
   type Angle,
@@ -226,27 +230,58 @@ function cameraRows(
  * cameras are read, so a filming role taken away takes Record Video with it. A
  * person who has asked to film is asked for at the same pace, and nothing else
  * is read for them, so their approval brings Record Video up. Anybody else is
- * asked for only when the app comes back to the front. Leaving the game takes
- * the panel away, so coming back to it asks afresh.
+ * asked for only when the app comes back to the front. Whoever it is, a read
+ * that fails is made again on a timer until one is answered
+ * (`useReadUntilAnswered`). Leaving the game takes the panel away, so coming
+ * back to it asks afresh.
  */
 export function CameraAnglesPanel(
   props: CameraAnglesPanelProps
-): React.ReactElement | null {
-  if (props.signedIn !== true)
-    return props.signedIn === null || props.hasVideo ? null : (
+): React.ReactElement {
+  const { signedIn, client, hasVideo } = props
+  return signedIn === true ? (
+    <SignedInCameraAnglesPanel {...props} />
+  ) : (
+    <SignedOutCameraAnglesPanel
+      signedIn={signedIn}
+      client={client}
+      hasVideo={hasVideo}
+    />
+  )
+}
+
+/** "No videos", for nobody signed in: it asks and listens for nothing. */
+function SignedOutCameraAnglesPanel({
+  signedIn,
+  client,
+  hasVideo
+}: {
+  signedIn: false | null
+  client: TeamStationClient
+  hasVideo: boolean
+}): React.ReactElement {
+  const { view } = useCameraPanelView({
+    signedIn,
+    access: null,
+    camerasRead: false,
+    hasCameras: false,
+    hasVideo
+  })
+  return (
+    <CameraPanelBody view={view}>
       <StreamEmptyState
-        client={props.client}
+        client={client}
         access={null}
         onRecord={() => {}}
         onRequested={() => {}}
       />
-    )
-  return <SignedInCameraAnglesPanel {...props} />
+    </CameraPanelBody>
+  )
 }
 
 function SignedInCameraAnglesPanel(
   props: Omit<CameraAnglesPanelProps, 'signedIn'>
-): React.ReactElement | null {
+): React.ReactElement {
   const {
     client,
     gameId,
@@ -278,7 +313,12 @@ function SignedInCameraAnglesPanel(
   /** Takes whose upload was cancelled here, back to their button. */
   const [cancelled, setCancelled] = useState<Record<string, true>>({})
   const [message, setMessage] = useState<string | undefined>(undefined)
+  /** The camera whose "…" sheet is up. */
   const [sheet, setSheet] = useState<Angle | undefined>(undefined)
+  /** The one it was last opened for, drawn until it has slid away. */
+  const [sheetFor, setSheetFor] = useState<Angle | undefined>(undefined)
+  /** Bumped each time it opens, so it starts afresh. */
+  const [sheetKey, setSheetKey] = useState(0)
   const [step, setStep] = useState<SheetStep | undefined>(undefined)
   /** The step that waits for iOS to finish taking the last sheet away. */
   const [nextStep, setNextStep] = useState<SheetStep | undefined>(undefined)
@@ -321,13 +361,55 @@ function SignedInCameraAnglesPanel(
 
   usePublishingReport(streams, props.onPublishing)
 
-  const reload = useCallback(async (): Promise<void> => {
-    const next = await client.liveStreams(gameId)
-    if (live.current) setStreams(next)
-  }, [client, gameId])
+  /**
+   * Every read of the cameras takes the next number as it starts, and the list
+   * a delete answers with takes one as it arrives. `drawn` is the highest
+   * whose answer has come: a list numbered below it is older, and passed over.
+   */
+  const lists = useRef({ last: 0, drawn: 0 })
+  const drawList = useCallback((number: number, next: GameLiveStreams) => {
+    if (!live.current || number < lists.current.drawn) return
+    lists.current.drawn = number
+    setStreams(next)
+  }, [])
+  const readCameras = useCallback(async (): Promise<void> => {
+    const number = ++lists.current.last
+    drawList(number, await client.liveStreams(gameId))
+  }, [client, drawList, gameId])
+
+  // What this person may do, then the cameras for somebody who films. One that
+  // fails throws, so that it is made again (`useReadUntilAnswered`).
+  const readAll = useCallback(async (): Promise<void> => {
+    const reading = ++accessRead.current
+    const passedOver = (): boolean =>
+      !live.current || reading !== accessRead.current
+    try {
+      const found = await client.streamAccess(gameId)
+      if (passedOver()) return
+      setAccess(found)
+      setAccessUnread(false)
+      if (!found.canFilm) return
+    } catch (error) {
+      if (!passedOver()) {
+        // A weak signal at the field says nothing of what somebody may do, so
+        // only a first read that fails, or a game they can no longer see, takes
+        // their actions away.
+        const unseen = error instanceof HttpError && error.code === 'notFound'
+        setAccess(current => (current === undefined || unseen ? null : current))
+        setAccessUnread(!unseen)
+      }
+      throw error
+    }
+    await readCameras()
+  }, [client, gameId, readCameras])
+  const { read, failed } = useReadUntilAnswered(readAll, { appState })
+  const readAccess = useCallback((): void => {
+    read().catch(() => undefined)
+  }, [read])
+  /** Reads the cameras alone. A failure has the whole read made again. */
   const reloadQuietly = useCallback((): void => {
-    reload().catch(() => undefined)
-  }, [reload])
+    readCameras().catch(failed)
+  }, [failed, readCameras])
   const { dropCopy } = useLocalCopies({
     client,
     gameId,
@@ -337,28 +419,6 @@ function SignedInCameraAnglesPanel(
     takes: takesOnPhone,
     reload: reloadQuietly
   })
-
-  const readAccess = useCallback((): void => {
-    accessRead.current += 1
-    const read = accessRead.current
-    client.streamAccess(gameId).then(
-      found => {
-        if (!live.current || read !== accessRead.current) return
-        setAccess(found)
-        setAccessUnread(false)
-        if (found.canFilm) reloadQuietly()
-      },
-      (error: unknown) => {
-        if (!live.current || read !== accessRead.current) return
-        // A weak signal at the field says nothing of what somebody may do, so
-        // only a first read that fails, or a game they can no longer see, takes
-        // their actions away.
-        const unseen = error instanceof HttpError && error.code === 'notFound'
-        setAccess(current => (current === undefined || unseen ? null : current))
-        setAccessUnread(!unseen)
-      }
-    )
-  }, [client, gameId, reloadQuietly])
 
   useEffect(() => {
     live.current = true
@@ -393,18 +453,18 @@ function SignedInCameraAnglesPanel(
   // Whatever is under way goes on when a filming role is taken away: taking the
   // panel down would take a running camera, or a sheet in use, with it. The
   // next thing they ask of the server says why not.
-  const canFilm =
-    access?.canFilm === true ||
+  const inUse =
     open != null ||
     pending != null ||
     step != null ||
     nextStep != null ||
     sheet != null
+  const canFilm = access?.canFilm === true || inUse
   // While the panel is up: what this person may do, and for somebody who
   // films, the cameras and this phone's takes, read again on the game's
   // notices (a camera another phone starts, a recording landing) and the
   // person's bell (a role to film, a request answered), once each. A first
-  // read that failed is read again on the next of them.
+  // read that failed is read again on the next of them, if not before.
   const watches =
     canFilm ||
     access?.requested === true ||
@@ -461,9 +521,17 @@ function SignedInCameraAnglesPanel(
       streams?.discarded.includes(recording.liveStreamId) !== true
   )
   const supported = capabilities?.supported === true
-  if (access === undefined || (canFilm && streams == null)) return null
-  const empty = !hasVideo && (!canFilm || angles.length + takes.length === 0)
-  if (!empty && !canFilm) return null
+  // While something is in use, the section stays as it was for somebody who
+  // films, whatever has been answered since.
+  const filmed = useRef<StreamAccess | undefined>(undefined)
+  if (access?.canFilm === true) filmed.current = access
+  const drawn = useCameraPanelView({
+    signedIn: true,
+    access: inUse ? (filmed.current ?? access) : access,
+    camerasRead: streams != null,
+    hasCameras: angles.length + takes.length > 0,
+    hasVideo
+  })
 
   const deviceModel = capabilities?.deviceModel ?? ''
   const uploading = (recording: PhoneRecording): boolean =>
@@ -734,65 +802,84 @@ function SignedInCameraAnglesPanel(
     more: angle => {
       setMessage(undefined)
       setSheet(angle)
+      setSheetFor(angle)
+      setSheetKey(key => key + 1)
     }
   }
 
   return (
     <View style={styles.section}>
-      {empty ? (
-        <StreamEmptyState
-          client={client}
-          access={access}
-          onRecord={record}
-          onRequested={() => {
-            // A read already on its way predates the request.
-            accessRead.current += 1
-            setAccess(current =>
-              current == null ? current : { ...current, requested: true }
-            )
-          }}
-        />
-      ) : (
-        <>
-          <SectionHeader title={lstrings.stream_cameras_title} />
-          {activeRows}
-          <ComingRows rows={takeRows}>
-            {({ recording, state }) => (
-              <RecordingUploadRow
-                recording={recording}
-                name={nameOf(recording)}
-                state={state}
-                onUpload={() => {
-                  upload(recording)
-                }}
-                onCancel={() => {
-                  cancel(recording)
-                }}
-              />
-            )}
-          </ComingRows>
-          {/* On the phones a view fades to its new place whenever it has one,
-              whatever moved it, so nothing here names what is above. */}
-          <MovedBelow above="" style={styles.section}>
-            <StreamPill
-              label={lstrings.stream_record_video}
-              disabled={limit != null}
-              testID="record-video"
-              onPress={record}
-            />
-            <Reveal
-              shown={limit != null}
-              gapBefore={theme.rem(theme.spaceMdRem)}
-            >
-              <Text style={styles.limit} testID="record-video-limit">
-                {limit}
-              </Text>
-            </Reveal>
-          </MovedBelow>
-          {endedRows}
-        </>
-      )}
-      {message != null && <Text style={styles.message}>{message}</Text>}
+      <CameraPanelBody view={drawn.view}>
+        {drawn.view === 'empty' ? (
+          <StreamEmptyState
+            client={client}
+            access={drawn.access}
+            onRecord={record}
+            onRequested={() => {
+              // A read already on its way predates the request.
+              accessRead.current += 1
+              setAccess(current =>
+                current == null ? current : { ...current, requested: true }
+              )
+            }}
+          />
+        ) : (
+          <>
+            <SectionHeader title={lstrings.stream_cameras_title} />
+            {activeRows}
+            <ComingRows rows={takeRows}>
+              {({ recording, state }) => (
+                <RecordingUploadRow
+                  recording={recording}
+                  name={nameOf(recording)}
+                  state={state}
+                  onUpload={() => {
+                    upload(recording)
+                  }}
+                  onCancel={() => {
+                    cancel(recording)
+                  }}
+                />
+              )}
+            </ComingRows>
+            {/* On the phones a view fades to its new place whenever it has one,
+                whatever moved it, so nothing here names what is above. */}
+            <MovedBelow above="" style={styles.section}>
+              <EasedHolds>
+                <StreamPill
+                  label={lstrings.stream_record_video}
+                  disabled={limit != null}
+                  testID="record-video"
+                  onPress={record}
+                />
+              </EasedHolds>
+              <Reveal
+                shown={limit != null}
+                resizes
+                gapBefore={theme.rem(theme.spaceMdRem)}
+              >
+                <InPlaceFade id={limit ?? ''} hold>
+                  <Text style={styles.limit} testID="record-video-limit">
+                    {limit}
+                  </Text>
+                </InPlaceFade>
+              </Reveal>
+            </MovedBelow>
+            {endedRows}
+          </>
+        )}
+      </CameraPanelBody>
+      <Reveal
+        shown={message != null && drawn.view !== 'nothing'}
+        resizes
+        gapBefore={theme.rem(theme.spaceMdRem)}
+      >
+        <InPlaceFade id={message ?? ''} hold>
+          <Text style={styles.message} testID="camera-panel-message">
+            {message}
+          </Text>
+        </InPlaceFade>
+      </Reveal>
       <AngleNamePrompt
         key={promptKey}
         visible={step === 'name'}
@@ -892,10 +979,13 @@ function SignedInCameraAnglesPanel(
                 gameId,
                 chosenStream.id
               )
-              if (live.current) setStreams(next)
+              drawList(++lists.current.last, next)
             }}
             onDone={() => {
               goTo(undefined)
+              // The list it answered with can be older than what was drawn
+              // before it came.
+              reloadQuietly()
             }}
             onCancel={() => {
               goTo(fromDetails ? 'details' : undefined)
@@ -941,16 +1031,18 @@ function SignedInCameraAnglesPanel(
           />
         </>
       )}
-      {sheet != null && (
+      {sheetFor != null && (
         <StreamActionSheet
-          visible
+          key={`actions-${sheetKey}`}
+          visible={sheet != null}
           client={client}
           gameId={gameId}
-          stream={sheet.stream}
-          mine={sheet.mine}
-          elsewhere={sheet.stream.deviceId !== myId}
+          stream={sheetFor.stream}
+          mine={sheetFor.mine}
+          elsewhere={sheetFor.stream.deviceId !== myId}
           onClose={() => {
-            setSheet(undefined)
+            // An action can finish after another camera's sheet has opened.
+            setSheet(current => (current === sheetFor ? undefined : current))
           }}
           onChanged={reloadQuietly}
         />
