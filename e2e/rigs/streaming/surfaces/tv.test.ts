@@ -296,6 +296,23 @@ describe('the TV surface', function () {
     expect(screen).length(0)
   })
 
+  it('selects Watch Live where it stands when the hierarchy marks no focus', async function () {
+    const screen = [
+      "Button, 0x1, {{400, 40}, {80, 40}}, label: 'Search'\nButton, 0x2, {{40, 340}, {100, 50}}, identifier: 'tv-watch-game', label: '▶ Watch Live'",
+      "Button, 0x4, identifier: 'tv-angle-0', label: 'Camera PhoneA'"
+    ]
+    const { surface, runs } = tv({
+      restartForLive: noSleep,
+      dump: () => screen.shift() ?? ''
+    })
+    await surface.join()
+    expect(runs).deep.equals([
+      ['wait:1', 'dump'],
+      ['select'],
+      ['wait:1', 'dump']
+    ])
+  })
+
   it('refuses an empty home or a Watch Live selection that never opens a camera', async function () {
     for (const [dump, message] of [
       [

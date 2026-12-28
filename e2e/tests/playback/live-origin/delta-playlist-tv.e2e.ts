@@ -8,18 +8,15 @@ import {
   tvCutCamera
 } from '../../../rigs/streaming/deltaScenarios'
 import { runTargeted } from '../../../rigs/streaming/targeted'
-import {
-  STREAMING_BROWSER,
-  watcherApps,
-  watcherRoles
-} from '../../../rigs/streaming/targetedSpec'
+import { watcherApps } from '../../../rigs/streaming/targetedSpec'
 
 /**
  * TeamStation TV on four live cameras whose playlists offer delta updates,
  * one of them cut for 45 s. Once the cut is older than the two minutes a
  * delta lists, the four burned-in clocks still agree within a second, live
- * and after stepping back to before the cut. `tv-deltas.log` says whether the
- * TV's player asked for deltas and what it got.
+ * and after leaving the game and opening it again: the app offers no seeking
+ * in a live game. `tv-deltas.log` says whether the TV's player asked for
+ * deltas and what it got.
  *
  * It has its own file, apart from `delta-playlist.e2e.ts`, because a spec's
  * devices are leased for every one of its scenarios.
@@ -41,8 +38,9 @@ export default defineHarness({
   exclusive: true,
   surfaces: {
     'web-chromium': {
-      devices: watcherRoles(TV_SETUP.watchers),
-      browser: STREAMING_BROWSER
+      // No `tv-picture`: without one the steps that read the clocks are
+      // blocked, and the record still says what the TV asked for.
+      devices: [{ role: 'tv', needs: ['apple-tv'], simulator: 'never' }]
     }
   },
   services: ['stream-publisher'],

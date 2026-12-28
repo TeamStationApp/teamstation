@@ -223,7 +223,11 @@ export class TvSurface implements SoakSurfaceDriver {
             element.label?.includes('Watch Live') === true
         )
         if (watch?.label == null) continue
-        await this.focusAndSelect(watch.label, true)
+        // A hierarchy may mark no focus at all (Mason's of a TV does not).
+        // The home opens with it on this button, so there is nowhere to move.
+        if (elements.some(element => element.focused))
+          await this.focusAndSelect(watch.label, true)
+        else await this.options.remote(['select'])
         for (let check = 0; check < 10; check++) {
           const player = await this.dump(['wait:1'])
           if (

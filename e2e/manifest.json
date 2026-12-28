@@ -48777,9 +48777,7 @@
         "src/app/player/wallMapping.ts"
       ],
       "stack": "isolated",
-      "fixtures": [
-        "streaming"
-      ],
+      "fixtures": [],
       "exclusive": true,
       "surfaces": {
         "web-chromium": {
@@ -48788,6 +48786,9 @@
             "role": "browser",
             "needs": [
               "video"
+            ],
+            "codecs": [
+              "hevc"
             ]
           }
         }
@@ -48818,9 +48819,7 @@
         "src/app/player/wallMapping.ts"
       ],
       "stack": "isolated",
-      "fixtures": [
-        "streaming"
-      ],
+      "fixtures": [],
       "exclusive": true,
       "surfaces": {
         "web-chromium": {
@@ -48829,6 +48828,9 @@
             "role": "browser",
             "needs": [
               "video"
+            ],
+            "codecs": [
+              "hevc"
             ]
           }
         }
@@ -48859,9 +48861,7 @@
         "src/app/player/wallMapping.ts"
       ],
       "stack": "isolated",
-      "fixtures": [
-        "streaming"
-      ],
+      "fixtures": [],
       "exclusive": true,
       "surfaces": {
         "web-chromium": {
@@ -48870,6 +48870,9 @@
             "role": "browser",
             "needs": [
               "video"
+            ],
+            "codecs": [
+              "hevc"
             ]
           }
         }
@@ -48907,18 +48910,11 @@
             {
               "role": "tv",
               "needs": [
-                "apple-tv",
-                "tv-picture"
+                "apple-tv"
               ],
               "simulator": "never"
             }
-          ],
-          "browser": {
-            "role": "browser",
-            "needs": [
-              "video"
-            ]
-          }
+          ]
         }
       },
       "services": [

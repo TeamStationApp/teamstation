@@ -11,10 +11,10 @@ import {
   pause,
   until
 } from '../../../rigs/media/liveCamera'
-import { apiToken } from '../../../rigs/media/recordingSeek'
 import {
   stackApi,
   stackControl,
+  type StackMedia,
   stackMedia
 } from '../../../rigs/media/stackSpace'
 import {
@@ -31,11 +31,11 @@ import {
   WEB_SETUP,
   webGrid
 } from '../../../rigs/streaming/deltaScenarios'
+import { openWorld } from '../../../rigs/streaming/streamingSession'
 import {
   runTargeted,
   type TargetedSession
 } from '../../../rigs/streaming/targeted'
-import { STREAMING_BROWSER } from '../../../rigs/streaming/targetedSpec'
 
 /**
  * A live game's playlist lists every segment since the start, and a player
@@ -52,16 +52,31 @@ import { STREAMING_BROWSER } from '../../../rigs/streaming/targetedSpec'
 
 const REQUEST_EVERY_MS = 10_000
 const REQUEST_FOR_MS = 10 * 60_000
+/** Requests at once, each on a connection of its own, that every API worker gets some of. */
+const FIRST_READS = 12
 /** Longer than the requests, so the broadcast outlasts them. */
 const BROADCAST_SEC = REQUEST_FOR_MS / 1000 + 120
 
 async function contract(ctx: HarnessContext): Promise<void> {
-  const control = stackControl(ctx)
-  const media = stackMedia(control)
+  const media = stackMedia(stackControl(ctx))
   const api = stackApi(ctx)
-  const world = await ctx.fixture('streaming')
-  const token = await apiToken(api, world.accounts.coach)
-  const camera = await liveCamera(api, token, world.ids.game, 'Home')
+  // The world the grid's scenarios seed: a stack takes these scenarios in any order.
+  const world = await openWorld({ ctx, cwd: ROOT, synthetic: ['SynthA'] })
+  try {
+    await contractIn(ctx, api, media, world.ownerToken, world.world.gameId)
+  } finally {
+    await world.close()
+  }
+}
+
+async function contractIn(
+  ctx: HarnessContext,
+  api: string,
+  media: StackMedia,
+  token: string,
+  gameId: string
+): Promise<void> {
+  const camera = await liveCamera(api, token, gameId, 'Home')
   // The catalogue's angle, sent as it is: ten minutes cost the stack no encode.
   const show = await media.testPatternLive({
     url: camera.url,
@@ -109,6 +124,15 @@ async function contract(ctx: HarnessContext): Promise<void> {
       120_000,
       2000
     )
+    // Each API worker answers in full until two minutes after it first read the
+    // video, and the requests below may be slow to find them all.
+    const first = (await playlistUrl())!
+    await Promise.all(
+      Array.from(
+        { length: FIRST_READS },
+        async () => await (await fetch(first)).text()
+      )
+    )
     const startMs = Date.now()
     for (
       let next = startMs;
@@ -125,7 +149,7 @@ async function contract(ctx: HarnessContext): Promise<void> {
     }
     await media.broadcastStop(show.id)
     expect(
-      await endLiveStream(api, token, world.ids.game, camera),
+      await endLiveStream(api, token, gameId, camera),
       'the game’s camera ends'
     ).equals(200)
     await until(
@@ -204,10 +228,14 @@ export default defineHarness({
     'src/app/player/wallMapping.ts'
   ],
   stack: 'isolated',
-  fixtures: ['streaming'],
+  fixtures: [],
   exclusive: true,
   surfaces: {
-    'web-chromium': { devices: [], browser: STREAMING_BROWSER }
+    'web-chromium': {
+      devices: [],
+      // Chrome plays the grid's HEVC cameras.
+      browser: { role: 'browser', needs: ['video'], codecs: ['hevc'] }
+    }
   },
   services: ['stream-publisher'],
   apps: [],

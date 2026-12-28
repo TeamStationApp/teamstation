@@ -123,6 +123,30 @@ export const FRAME_SCRIPT = `(() => {
   }))
 })()`
 
+/** Runs in the page: Tab now and every half second for five seconds. */
+export const HOLD_CONTROLS_SCRIPT = `(() => {
+  const show = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+  show()
+  const held = setInterval(show, 500)
+  setTimeout(() => clearInterval(held), 5000)
+})()`
+
+/**
+ * Runs in the page: the centre of the control of this name that takes the
+ * pointer, or null. The game's own card stays under the full-screen player,
+ * with a hidden Jump to present of its own that a tap by name finds first.
+ */
+export function reachScript(label: string): string {
+  return `(() => {
+  for (const el of document.querySelectorAll('[aria-label="${label}"]')) {
+    const r = el.getBoundingClientRect()
+    const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2)
+    if (el.contains(document.elementFromPoint(x, y))) return JSON.stringify({ x, y })
+  }
+  return 'null'
+})()`
+}
+
 /** The codec the cameras' recordings are in, as the page's MediaSource is asked about it. */
 export const HEVC_TYPE = 'video/mp4; codecs="hvc1.1.6.L120.90"'
 
@@ -352,8 +376,9 @@ export class ChromeSurface implements SoakSurfaceDriver {
     // The controls may be up already, and a press on the grid then hides
     // them: the control is tried first, and the grid pressed only when it
     // takes no pointer. A press can still leave them down (it toggles them,
-    // and they hide again on their own), so then Tab, which the player
-    // answers by showing the bar and its controls whatever their state.
+    // and they hide again after two seconds, which a leased browser's next
+    // tap may take to reach it), so then Tab, which the player answers by
+    // showing the bar and its controls whatever their state, held up for it.
     for (let attempt = 0; ; attempt++) {
       try {
         await this.device.tapOn({ text: label })
@@ -368,12 +393,18 @@ export class ChromeSurface implements SoakSurfaceDriver {
       if (attempt === 0) {
         await this.device.tapOnPoint(tapPoint(this.gridPoint(block, 1, 0)))
       } else {
-        await this.device.evalBrowserScript({
-          script:
-            "window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))"
-        })
+        await this.device.evalBrowserScript({ script: HOLD_CONTROLS_SCRIPT })
       }
       await this.sleep(300)
+      const raw = await this.options.page.evaluate(reachScript(label))
+      const at = (typeof raw === 'string' ? JSON.parse(raw) : raw) as {
+        x?: number
+        y?: number
+      } | null
+      if (at?.x != null && at.y != null) {
+        await this.device.tapOnPoint(tapPoint({ x: at.x, y: at.y }))
+        return
+      }
     }
   }
 

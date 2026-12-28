@@ -17,7 +17,6 @@ import {
   type DeltaKit,
   deltaKit,
   describeMoments,
-  pressesTo,
   tvCutCamera,
   webGrid
 } from './deltaScenarios'
@@ -40,6 +39,8 @@ interface Faults {
   still?: string
   /** A camera whose clock cannot be read. */
   unread?: string
+  /** No picture of the player: its tiles are up, and nothing says they move. */
+  noPicture?: boolean
   /** The player's distance behind live. */
   behindMs: number
   /** Whether the player asks for deltas, and is answered with them. */
@@ -76,12 +77,12 @@ function grid(
     Math.max(T0, now - as.behindMs - back) - (as.late[label] ?? 0)
   const tiles = (): Array<{
     angle: string
-    advancing: boolean
+    advancing: boolean | null
     notice: null
   }> =>
     DELTA_CAMERAS.map(angle => ({
       angle,
-      advancing: angle !== as.still,
+      advancing: as.noPicture === true ? null : angle !== as.still,
       notice: null
     }))
   const surface = {
@@ -106,9 +107,10 @@ function grid(
       actions.push(`scrub ${fraction}`)
       back = (now - T0) * (1 - fraction)
     },
-    skip: async (steps: number[]) => {
-      actions.push(`skip ${steps.length} ${steps[0]}`)
-      back = Math.max(0, back - steps.reduce((a, b) => a + b, 0) * 10_000)
+    exitAndReenter: async () => {
+      actions.push('reopen')
+      now += 10_000
+      back = 0
     },
     jumpToPresent: async () => {
       actions.push('jump')
@@ -134,6 +136,7 @@ function grid(
                 )
               ].join('\n'),
             picture: async () => {
+              if (as.noPicture === true) throw new Error('no picture')
               const picture = new PNG({ width: 640, height: 360 })
               DELTA_CAMERAS.forEach((angle, n) => {
                 if (angle === as.unread) return
@@ -322,13 +325,8 @@ describe('the delta playlist scenarios', function () {
     await tvCutCamera(g.session, g.kit)
     expect(troubles(g.steps())).deep.equals([])
     expect(g.actions[0]).equals('cut 45')
-    expect(g.actions[1]).matches(/^skip \d+ -1$/)
-    expect(g.actions[2]).matches(/^skip \d+ 1$/)
-    expect(g.pictures).deep.equals([
-      'tv-live-grid',
-      'tv-before-cut',
-      'tv-live-again'
-    ])
+    expect(g.actions.slice(1)).deep.equals(['reopen'])
+    expect(g.pictures).deep.equals(['tv-live-grid', 'tv-rejoined'])
     expect(g.files.get('tv-deltas.log')).contains('applecoremedia asked')
     const never = grid('tv', { asks: false })
     await tvCutCamera(never.session, never.kit)
@@ -340,6 +338,20 @@ describe('the delta playlist scenarios', function () {
     expect(troubles(out.steps())).includes('deltas-SynthA failed')
   })
 
+  it('blocks the steps that need a picture of the TV, and still judges its record', async function () {
+    const g = grid('tv', { noPicture: true })
+    await tvCutCamera(g.session, g.kit)
+    expect(troubles(g.steps())).deep.equals([
+      'before-in-step blocked',
+      'others-play-on blocked',
+      'past-boundary-in-step blocked',
+      'rejoined-in-step blocked',
+      'rejoined-a-minute-on-in-step blocked'
+    ])
+    expect(g.pictures).deep.equals([])
+    expect(g.files.get('tv-deltas.log')).contains('applecoremedia asked')
+  })
+
   it('leaves a watcher that never joined to its join step', async function () {
     const g = grid('chrome')
     g.session.watchers.length = 0
@@ -347,10 +359,7 @@ describe('the delta playlist scenarios', function () {
     expect(g.steps()).deep.equals([])
   })
 
-  it('counts the presses between two moments, back or forward', function () {
-    expect(pressesTo(T0, T0 - 31_000)).deep.equals([-1, -1, -1])
-    expect(pressesTo(T0, T0 + 20_000)).deep.equals([1, 1])
-    expect(pressesTo(T0, T0)).deep.equals([])
+  it('names the moments it read', function () {
     expect(describeMoments(new Map())).equals('no tile clock read')
     expect(describeMoments(new Map([['SynthA', T0]]))).equals(
       'SynthA 12:00:00.000'

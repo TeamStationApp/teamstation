@@ -4,6 +4,7 @@ import type { HarnessContext } from '../../core/spec'
 import { type RecordableDevice, recordScreen } from '../../core/video'
 import type { PlaylistRow } from '../../faults/playlistRecord'
 import { stackControl } from '../media/stackSpace'
+import type { TileClock } from './clockReader'
 import {
   type Cut,
   describeVerdict,
@@ -16,6 +17,7 @@ import {
 import { tvClocks } from './surfaces/tv'
 import {
   type Look,
+  type LookTile,
   medianMs,
   spreadMs,
   type TargetedSession,
@@ -50,8 +52,6 @@ const CUT_SEC = 45
 const PAST_CUT_MS = 3 * MIN
 /** How long the tiles have to come back into step. */
 const SETTLE_MS = MIN
-/** One press of the TV remote's left or right. */
-const TV_PRESS_MS = 10_000
 
 /** What the steps reach outside the session. */
 export interface DeltaKit {
@@ -123,11 +123,15 @@ async function readMoments(
   watcher: Watcher,
   nearMs: number
 ): Promise<Map<string, number>> {
-  const picture = watcher.tv?.picture
-  const clocks =
-    watcher.tv != null && picture != null
-      ? tvClocks(await watcher.tv.dump(), await picture())
-      : ((await watcher.surface.readClocks?.()) ?? [])
+  let clocks: TileClock[] = []
+  try {
+    clocks =
+      watcher.tv?.picture == null
+        ? ((await watcher.surface.readClocks?.()) ?? [])
+        : tvClocks(await watcher.tv.dump(), await watcher.tv.picture())
+  } catch {
+    // No picture is clocks unread, which the step says.
+  }
   return tileMoments(clocks, nearMs, session.clockBase)
 }
 
@@ -208,10 +212,15 @@ async function checkBehind(
   step: string,
   log: string[]
 ): Promise<void> {
-  const newest = new Map<string, number | null>()
-  for (const { label, videoId } of session.world.world.streams)
-    newest.set(label, await kit.newestMs(session, videoId))
-  const moments = await readMoments(session, watcher, session.now())
+  let newest = new Map<string, number | null>()
+  let moments = new Map<string, number>()
+  // A frame caught while its clock turns over reads as none: look again.
+  for (let look = 0; look < 3 && moments.size < DELTA_CAMERAS.length; look++) {
+    newest = new Map()
+    for (const { label, videoId } of session.world.world.streams)
+      newest.set(label, await kit.newestMs(session, videoId))
+    moments = await readMoments(session, watcher, session.now())
+  }
   const behind = [...moments].map(([label, at]) => ({
     label,
     ms: (newest.get(label) ?? NaN) - at
@@ -429,13 +438,9 @@ async function othersPlayOn(
     const { ok, value } = await waitFor(
       async () => {
         const look = await session.look(watcher)
-        const others = (look.tiles ?? []).filter(
-          tile => tile.angle !== CUT_CAMERA
-        )
         return {
           ok:
-            others.length === DELTA_CAMERAS.length - 1 &&
-            others.every(tile => tile.advancing === true),
+            othersOf(look).filter(tile => tile.advancing === true).length === 3,
           value: look
         }
       },
@@ -446,15 +451,25 @@ async function othersPlayOn(
         now: session.now
       }
     )
-    await session.record.check(
+    const others = othersOf(value)
+    // Without a picture of the TV its tiles are up, but nothing says they move.
+    const untold =
+      others.length === 3 &&
+      others.some(tile => tile.advancing == null) &&
+      others.every(tile => tile.advancing !== false)
+    await session.record.step(
       watcher,
       'others-play-on',
       'the cameras that were not cut keep playing',
       describeLook(value),
-      ok
+      ok ? 'passed' : untold ? 'blocked' : 'failed'
     )
     await session.sleep(20_000)
   }
+}
+
+function othersOf(look: Look): LookTile[] {
+  return (look.tiles ?? []).filter(tile => tile.angle !== CUT_CAMERA)
 }
 
 /** Chrome through a cut, then scrubbed to just before it and played across it. */
@@ -513,16 +528,11 @@ export const TV_SETUP: TargetedSetup = {
   leadMs: MIN
 }
 
-/** The presses that take a view at `fromMs` to `toMs`: left is back. */
-export function pressesTo(fromMs: number, toMs: number): number[] {
-  const presses = Math.round((toMs - fromMs) / TV_PRESS_MS)
-  return Array.from({ length: Math.abs(presses) }, () => Math.sign(presses))
-}
-
 /**
- * TeamStation TV through a cut, then stepped back to before it and forward to
- * live. Whether AVPlayer asks for deltas is written down, not judged; playing
- * in step is what passes.
+ * TeamStation TV through a cut, then out of the game and back into it. The app
+ * offers no seeking in a live game, so opening it again is what gives its
+ * players the whole playlist, hole and all, and then deltas. Whether AVPlayer
+ * asks for deltas is written down, not judged; playing in step is what passes.
  */
 export async function tvCutCamera(
   session: TargetedSession,
@@ -531,12 +541,12 @@ export async function tvCutCamera(
   await withWatcher(session, async watcher => {
     const log: string[] = []
     const keep = async (name: string): Promise<void> => {
-      if (watcher.tv?.picture != null)
-        kit.keepPicture(name, await watcher.tv.picture())
+      const picture = await watcher.tv?.picture?.().catch(() => undefined)
+      if (picture != null) kit.keepPicture(name, picture)
     }
     const cut = await cutOnce(session, watcher, log)
     await othersPlayOn(session, watcher, cut)
-    const live = await checkInStep(
+    await checkInStep(
       session,
       watcher,
       'past-boundary-in-step',
@@ -544,26 +554,24 @@ export async function tvCutCamera(
       { log }
     )
     await keep('tv-live-grid')
-    // Unread clocks still leave the TV's usual place behind live to go from.
-    const viewMs = medianMs(live.values()) ?? session.now() - BEHIND_MS
-    await watcher.surface.skip(pressesTo(viewMs, cut.fromMs - 20_000))
+    await watcher.surface.exitAndReenter()
     await checkInStep(
       session,
       watcher,
-      'before-cut-in-step',
-      'stepped back to before the cut',
-      { log, at: median => median < cut.fromMs }
+      'rejoined-in-step',
+      'out of the game and in again, the cut older than the boundary',
+      { log }
     )
-    await keep('tv-before-cut')
-    // More presses than there is to go: the end of the bar is live.
-    await watcher.surface.skip(
-      pressesTo(cut.fromMs, session.now() + 6 * TV_PRESS_MS)
+    // Long enough for the reopened players to have moved on to deltas.
+    await session.sleep(MIN)
+    await checkInStep(
+      session,
+      watcher,
+      'rejoined-a-minute-on-in-step',
+      'a minute after opening the game again',
+      { log }
     )
-    await checkInStep(session, watcher, 'live-again-in-step', 'back at live', {
-      log,
-      at: median => median > cut.backMs + PAST_CUT_MS - BEHIND_MS
-    })
-    await keep('tv-live-again')
+    await keep('tv-rejoined')
     await checkRecord(session, watcher, kit, {
       name: 'tv-deltas',
       player: 'applecoremedia',

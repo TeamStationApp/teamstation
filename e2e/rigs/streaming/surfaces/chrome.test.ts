@@ -10,11 +10,13 @@ import {
   clocksFromFrames,
   compareReads,
   FRAME_SCRIPT,
+  HOLD_CONTROLS_SCRIPT,
   pageBlock,
   type PageRead,
   parsePageRead,
   PLAYBACK_SCRIPT,
   type PlaybackRead,
+  reachScript,
   READ_SCRIPT
 } from './chrome'
 import { type Call, fakeDevice, noSleep } from './fakes.test'
@@ -247,6 +249,32 @@ describe('the Chrome surface', function () {
     ).match(/no bar/)
   })
 
+  it('taps the control the pointer reaches when the page has a hidden one of the same name', async function () {
+    const { device, calls } = fakeDevice({
+      tapOn: () => {
+        throw new Error('Element not actionable')
+      }
+    })
+    const surface = new ChromeSurface({
+      device,
+      page: {
+        evaluate: async (script: string) =>
+          script === reachScript('Jump to present')
+            ? '{"x":1400,"y":840}'
+            : JSON.stringify(read())
+      },
+      gameUrl: 'https://app.example.test/games/game_0000',
+      sleep: noSleep
+    })
+    await surface.jumpToPresent()
+    expect(calls.map(call => call[0])).deep.equals([
+      'tapOn',
+      'tapOnPoint',
+      'tapOnPoint'
+    ])
+    expect(calls[2][1]).deep.equals({ point: '1400,840' })
+  })
+
   it('brings hidden controls up with the grid only when a control takes no pointer', async function () {
     let refusals = 1
     const { device, calls } = fakeDevice({
@@ -282,6 +310,7 @@ describe('the Chrome surface', function () {
       'evalBrowserScript',
       'tapOn'
     ])
+    expect(calls[3][1]).deep.equals({ script: HOLD_CONTROLS_SCRIPT })
     refusals = 5
     expect(
       await surface.jumpToPresent().then(
