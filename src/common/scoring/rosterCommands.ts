@@ -661,15 +661,32 @@ export function oneEditApart(a: string, b: string): boolean {
     : rest(a, at) === rest(b, at + 1)
 }
 
-/** A last name shorter than this is fitted only exactly, never nearly. */
+/** A last name of fewer letters than this is fitted only exactly, never nearly. */
 const NEAR_MIN_LETTERS = 4
 
 /**
+ * The last names a misheard name is compared with, folded: the player's own,
+ * and, when only his full name of three words or more is known, everything
+ * after its first word too ("de la cruz" of "Leo De La Cruz", beside "cruz").
+ */
+function nearLastNames(player: GamePlayer): string[] {
+  const last = fold(firstAndLast(player).last)
+  const [, ...rest] = player.fullName.trim().split(/\s+/)
+  return (player.lastName ?? '').trim() === '' && rest.length > 1
+    ? [last, fold(rest.join(' '))]
+    : [last]
+}
+
+/**
  * The players of `roster` a name said nearly fits: each one's last name a
- * single edit from the name's last word, and any words before it his first
- * name, as a misheard name ("Bets") nearly fits Betts. A last name of three
- * letters or fewer is fitted only exactly: one edit is a third of it, so
- * "Lew" is another player, not Lee misheard.
+ * single edit from the end of the name, and any words before that his first
+ * name, as a misheard name ("Bets") nearly fits Betts. A last name of one
+ * word is compared with the name's last word. One of several is compared
+ * without its spaces and punctuation, with any number of the name's last
+ * words joined the same way, so "O'Nell" and "ONeill" nearly fit O'Neill, and
+ * "De La Crux" De La Cruz. A last name of three letters or fewer is fitted
+ * only exactly: one edit is a third of it, so "Lew" is another player, not
+ * Lee misheard.
  */
 function nearlyNamed(
   state: GameState,
@@ -677,16 +694,24 @@ function nearlyNamed(
   name: string
 ): number[] {
   const words = name.split(' ')
-  const last = words.at(-1)!
-  const first = words.slice(0, -1).join(' ')
+  // Every split of the name into a first name, or none, and a last name.
+  const splits = words.map((_, at) => ({
+    first: words.slice(0, at).join(' '),
+    last: words.slice(at).join('')
+  }))
   return roster.filter(id => {
-    const names = firstAndLast(state.gameData.players[id])
-    const lastName = fold(names.last)
-    return (
-      lastName.length >= NEAR_MIN_LETTERS &&
-      oneEditApart(last, lastName) &&
-      (first === '' || first === fold(names.first))
-    )
+    const player = state.gameData.players[id]
+    const firstName = fold(firstAndLast(player).first)
+    return nearLastNames(player).some(lastName => {
+      const joined = lastName.replaceAll(' ', '')
+      return (
+        joined.length >= NEAR_MIN_LETTERS &&
+        (joined === lastName ? splits.slice(-1) : splits).some(
+          ({ first, last }) =>
+            oneEditApart(last, joined) && (first === '' || first === firstName)
+        )
+      )
+    })
   })
 }
 
@@ -789,7 +814,8 @@ const onSide = (
  *    and a name a player's last, first, full or short name, whatever its
  *    case and accents. A name that fits nobody nearly fits a player whose
  *    last name is a single edit from it (a misheard "Bets" for Betts),
- *    across every team searched.
+ *    across every team searched. A last name of several words is compared
+ *    without its spaces and punctuation ("O'Nell" for O'Neill).
  * 3. One fit is the player. None refuses the sentence, and so do two equally
  *    near fits. Two or more exact fits ask which, about the first player
  *    said who fits more than one.
