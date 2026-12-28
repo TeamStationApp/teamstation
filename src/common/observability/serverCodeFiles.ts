@@ -310,6 +310,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/groups/teamMerge.js',
   'server/highlights.js',
   'server/home/homeLists.js',
+  'server/httpTimeouts.js',
   'server/index.js',
   'server/ingest/main.js',
   'server/ingest/run.js',

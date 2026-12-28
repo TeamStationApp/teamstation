@@ -1,6 +1,11 @@
+import { once } from 'node:events'
+import { Agent, createServer, get, type IncomingMessage } from 'node:http'
+import type { AddressInfo } from 'node:net'
+
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { setHttpTimeouts } from './httpTimeouts'
 import { type StoppableServer, stopWorker } from './stopWorker'
 
 /**
@@ -147,5 +152,71 @@ describe('stopWorker', function () {
     await wait(DEADLINE_MS + 20)
 
     expect(harness.exits).deep.equals([0])
+  })
+
+  /**
+   * A real server, whose idle connections outlive any deploy's patience. The
+   * budgets are far past the test's own limit, so a stop that waited for the
+   * connection would not get here. Node's `close` closes idle connections too,
+   * so the stop's own call is counted.
+   */
+  it('closes a real idle connection at once, however long it is kept', async function () {
+    const server = createServer((req, res) => {
+      res.end('ok')
+    })
+    setHttpTimeouts(server)
+    const agent = new Agent({ keepAlive: true })
+    let closedIdle = 0
+    let closedAll = 0
+    const logs: string[] = []
+    try {
+      server.listen(0, '127.0.0.1')
+      await once(server, 'listening')
+      const { port } = server.address() as AddressInfo
+      const [answer] = (await once(
+        get({ agent, host: '127.0.0.1', port }),
+        'response'
+      )) as [IncomingMessage]
+      const { socket } = answer
+      const closed = once(socket, 'close')
+      answer.resume()
+      await once(answer, 'end')
+      expect(socket.destroyed).equals(false)
+
+      const code = await new Promise<number>(resolve => {
+        stopWorker({
+          server: {
+            close: done => {
+              server.close(() => {
+                done()
+              })
+            },
+            closeIdleConnections: () => {
+              closedIdle++
+              server.closeIdleConnections()
+            },
+            closeAllConnections: () => {
+              closedAll++
+              server.closeAllConnections()
+            }
+          },
+          destroyDatabase: async () => {},
+          cutConnectionsMs: 60_000,
+          deadlineMs: 60_000,
+          exit: resolve,
+          log: message => logs.push(message)
+        })
+      })
+      await closed
+
+      expect(code).equals(0)
+      expect(closedIdle).equals(1)
+      expect(closedAll).equals(0)
+      expect(logs).deep.equals([])
+    } finally {
+      agent.destroy()
+      server.closeAllConnections()
+      server.close()
+    }
   })
 })

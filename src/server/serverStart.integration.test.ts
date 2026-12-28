@@ -7,7 +7,13 @@ import {
   rmSync,
   writeFileSync
 } from 'node:fs'
-import { createServer as createHttpServer, get as httpGet } from 'node:http'
+import {
+  Agent,
+  createServer as createHttpServer,
+  get as httpGet,
+  type IncomingMessage,
+  request as httpRequest
+} from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -161,6 +167,41 @@ async function healthOfWorkers(
       await new Promise(resolve => setTimeout(resolve, 300))
   }
   return [...bodies.values()]
+}
+
+/** What one request over a kept connection came back with. */
+interface KeptAnswer {
+  status: number | undefined
+  keepAlive: string | string[] | undefined
+  /** Whether the request went out on a connection an earlier one left open. */
+  reused: boolean
+  /** This end's port, which names the connection. */
+  localPort: number | undefined
+}
+
+/** One request through `agent`, its whole answer read: a POST with `json`. */
+async function askKept(
+  agent: Agent,
+  url: string,
+  json?: unknown
+): Promise<KeptAnswer> {
+  const request = httpRequest(url, {
+    agent,
+    ...(json === undefined
+      ? {}
+      : { method: 'POST', headers: { 'content-type': 'application/json' } })
+  })
+  request.end(json === undefined ? undefined : JSON.stringify(json))
+  const [answer] = (await once(request, 'response')) as [IncomingMessage]
+  const localPort = answer.socket.localPort
+  answer.resume()
+  await once(answer, 'end')
+  return {
+    status: answer.statusCode,
+    keepAlive: answer.headers['keep-alive'],
+    reused: request.reusedSocket,
+    localPort
+  }
 }
 
 /** What a server's rate limiter must say before a test gets it. */
@@ -1238,6 +1279,36 @@ describe('the server process', function () {
         expect(ready()).equals(workers)
       })
       expect(code).equals(0)
+    })
+
+    it(`keeps an idle connection for the next request, with ${workers === 1 ? 'one process' : 'a primary and two workers'}`, async function () {
+      const agent = new Agent({ keepAlive: true, maxSockets: 1 })
+      let output = (): string => ''
+      try {
+        const code = await start(workers, async (base, said) => {
+          output = said
+          const first = await askKept(agent, `${base}/api/v1/health`)
+          expect(first.status).equals(200)
+          expect(first.keepAlive).equals('timeout=150')
+          // Node's own default closes an idle connection after 6 seconds, so
+          // this wait is what the test checks, not a guess at a condition.
+          await new Promise(resolve => setTimeout(resolve, 7_000))
+          const second = await askKept(agent, `${base}/api/v1/auth/tv/start`, {
+            platform: 'Apple TV'
+          })
+          expect(second.status).equals(200)
+          expect(second.reused).equals(true)
+          expect(second.localPort).equals(first.localPort)
+          // The connection is left open, so the stop below has one to close.
+          // Only a clean exit is checked: that the stop closes it at once,
+          // without the cut, is `stopWorker.test.ts`'s to show.
+        })
+        expect(code).equals(0)
+        expect(output()).not.include('stop deadline passed')
+        expect(output()).not.include('workers did not stop in time')
+      } finally {
+        agent.destroy()
+      }
     })
 
     it(`downloads the IP database from ${workers === 1 ? 'the one process' : 'the primary alone'}, and keeps searching when it is unreadable`, async function () {

@@ -49,6 +49,7 @@ import {
   mergedNoticeSender,
   sendInvitation
 } from './email/sendMail'
+import { setHttpTimeouts } from './httpTimeouts'
 import { jsonBody } from './jsonBody'
 import { DIRECTOR_CLAIM_LABEL } from './live/streamKeys'
 import { livingWorkers } from './livingWorkers'
@@ -1158,6 +1159,7 @@ function runWorker(): void {
   // whose port another process held said "listening" and sat there deaf.
   // Only `listening` says so now, and a worker that cannot listen stops.
   const server = app.listen(serverConfig.listenPort, serverConfig.listenHost)
+  setHttpTimeouts(server)
   const cannotListen = (error: Error): void => {
     console.error(
       `worker ${process.pid} cannot listen on ${where}: ${error.message}`
