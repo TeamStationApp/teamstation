@@ -1,5 +1,5 @@
 import { asBoolean, asObject, asOptional, asString } from 'cleaners'
-import { type Response, Router } from 'express'
+import { type Request, type Response, Router } from 'express'
 import { rateLimit } from 'express-rate-limit'
 import { type Kysely, sql } from 'kysely'
 
@@ -36,11 +36,13 @@ import {
   passwordHasher,
   type PasswordRecord,
   readPasswordRecord,
-  sameCredential
+  sameCredential,
+  unknownHashDigest
 } from '../auth/passwords'
 import {
   checkLimits,
   clientIp,
+  clientNetwork,
   type LimitRule,
   recordAttempts
 } from '../auth/rateLimit'
@@ -490,7 +492,7 @@ export function authRoutes(db: Kysely<Database>, options: AuthOptions): Router {
         { ...LIMITS.passwordByAddress, scope: 'passwordParameters.address' },
         { ...LIMITS.passwordByClient, scope: 'passwordParameters.client' },
         email,
-        clientIp(req)
+        passwordClient(req)
       )
       await chargePasswordAttempt(db, rules)
       const account = await signInAccount(email)
@@ -513,14 +515,16 @@ export function authRoutes(db: Kysely<Database>, options: AuthOptions): Router {
         LIMITS.passwordByAddress,
         LIMITS.passwordByClient,
         email,
-        clientIp(req)
+        passwordClient(req)
       )
       // The canonical hash is a guess, charged before anything is looked up
       // or checked, so a request over its limit learns nothing.
       await chargePasswordAttempt(db, rules)
       const account = await signInAccount(email)
       // An unknown address is checked against its decoy's record, so the
-      // words, the work and the attempts used are an account's. Each further
+      // words, the time and the attempts used are an account's; it holds at
+      // most one hashing slot with every other one, and waits as long as a
+      // check when that is taken (`PasswordHasher.checkUnknown`). Each further
       // candidate is a guess too, since a client could send hashes of
       // different passwords: it is charged just before it is checked, and
       // refused as over the limit, not as wrong, when there is no room.
@@ -529,12 +533,14 @@ export function authRoutes(db: Kysely<Database>, options: AuthOptions): Router {
         account?.record ?? decoyRecord(email, parameterSecret),
         {
           digestOf: async (clientHash, record) =>
-            await clientHashDigest(
-              clientHash,
-              record,
-              account?.user.id ?? `unknown:${email}`,
-              hasher
-            ),
+            account == null
+              ? await unknownHashDigest(clientHash, record, email, hasher)
+              : await clientHashDigest(
+                  clientHash,
+                  record,
+                  account.user.id,
+                  hasher
+                ),
           beforeFurther: async () => {
             await chargePasswordAttempt(db, rules)
           }
@@ -899,6 +905,12 @@ function cleanBody<T>(cleaner: (raw: unknown) => T, raw: unknown): T {
       error instanceof Error ? error.message : 'Malformed request body'
     )
   }
+}
+
+/** Who the password limits count a request's client as, or null when unknown. */
+function passwordClient(req: Request): string | null {
+  const ip = clientIp(req)
+  return ip == null ? null : clientNetwork(ip)
 }
 
 /**

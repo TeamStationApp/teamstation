@@ -4555,6 +4555,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                 'application/json': { schema: handshakeParameters }
               }
             },
+            413: errorResponse,
             429: errorResponse
           }
         }
@@ -4613,6 +4614,7 @@ export function openApiDocument(version: string): OpenApiDocument {
               }
             },
             401: errorResponse,
+            413: errorResponse,
             429: errorResponse,
             503: errorResponse
           }
