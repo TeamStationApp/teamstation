@@ -131,7 +131,12 @@ the end-to-end runner's own tests (`npm run test.e2eRunner`), stopping at the
 first failure. `e2e.ready` installs the runner's packages
 (`npm run e2e.install`, into `e2e/runner/node_modules`) when the clone has
 none, and stops, saying to run `npm run e2e.install`, when they are out of
-date. `npm test` runs the files in groups,
+date. On a pull request the tests workflow also runs
+`npm run -s e2e -- validate --strict`, the end-to-end tests' own rules. It is
+not part of `precommit`. Run it before pushing a change under `e2e/`, one that
+moves or deletes a file a test's `covers` names, or a new migration (a dump
+world may fall only so far behind), after `npm run chat-crypto` and with
+PostgreSQL 18's `pg_restore` on PATH. `npm test` runs the files in groups,
 each in a mocha process of its own, as many at once as there are cores but
 one (`TS_TEST_JOBS` sets how many; `TS_TEST_JOBS=1` runs one at a time), and
 prints each group's output as it ends. It takes about 17 minutes on a 4-core

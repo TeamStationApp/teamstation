@@ -13,7 +13,8 @@ concurrency:
 jobs:
   # `npm run precommit` (lint, typecheck, the unit tier) split across machines
   # that run at once: lint and typecheck on one, the unit tier in two shards
-  # (TS_TEST_SHARD, scripts/run-unit-tests.mjs). "Test baseline", the check
+  # (TS_TEST_SHARD, scripts/run-unit-tests.mjs). The first also validates the
+  # end-to-end tests, which `precommit` does not. "Test baseline", the check
   # the branch requires, passes only when every part did.
   checks:
     name: Lint and typecheck
@@ -35,8 +36,26 @@ jobs:
       - run: npm run typecheck
         env:
           NODE_OPTIONS: --max-old-space-size=8192
-      # The end-to-end runner's own packages and its node --test suite.
+      # The end-to-end runner's own packages.
       - run: npm run e2e.install
+      # The validation below loads every test, and some load this addon. It
+      # also lists the committed dump worlds, which the image's own pg_restore
+      # (16) is too old to read.
+      - name: Build the chat crypto addon
+        run: node scripts/chatCryptoBuild.mjs node
+      - name: Install the PostgreSQL 18 client
+        run: |
+          list=/etc/apt/sources.list.d/pgdg.list
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main" | sudo tee "$list"
+          sudo apt-get update --error-on=any -o Acquire::Retries=3 -o Dir::Etc::sourcelist="$list" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0
+          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 postgresql-client-18
+          /usr/lib/postgresql/18/bin/pg_restore --version
+          echo /usr/lib/postgresql/18/bin >> "$GITHUB_PATH"
+      # The end-to-end tests' own rules: a host name or an environment read in a
+      # test or rig fails here, with its file and line.
+      - name: Validate the end-to-end tests
+        run: npm run -s e2e -- validate --strict
+      # The end-to-end runner's own node --test suite.
       - run: npm run test.e2eRunner
 
   unit:

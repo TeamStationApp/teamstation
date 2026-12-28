@@ -191,8 +191,8 @@ the web app in a mobile browser.
 - **No new Maestro YAML flows.** Do not add `.yaml` flows, and do not use `maestro-runner test` or
   `scripts/run-maestro.js` as the test for new work. The YAML flows that already exist stay until
   someone migrates them; they are not the standard, and they are not required for handing back.
-- Write a test as a `.ts` file beside the app it drives (for example
-  `mobile/apps/tsDirector/e2e/<name>.e2e.ts`), run with `node -r sucrase/register <file>`.
+- Write a test as `e2e/tests/<category>/<feature>/<behaviour>.e2e.ts`, whichever app it drives
+  (`e2e/README.md`, "Writing a spec"). Every pull request refuses a new one anywhere else.
 - Each agent uses its own daemon name (`MASON_DAEMON=<name>`); daemons are not shared. Run
   `mason daemon ps` before attaching, and always pin the device with `device:`.
 - Mason's daemon docs are in its repository's `engine/docs/daemon/` (`js.md`, `rest.md`,
