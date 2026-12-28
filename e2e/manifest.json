@@ -6405,6 +6405,84 @@
       "file": "e2e/tests/app-shell/home/runs.e2e.ts"
     },
     {
+      "id": "app-shell/lists/camera-panel-motion#member",
+      "title": "Every change a late answer makes to a game’s camera panel moves, and only fades with Reduce Motion on",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/EasedHolds.tsx",
+        "src/app/components/InPlaceFade.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/hooks/useReadUntilAnswered.ts",
+        "src/app/readUntilAnswered.ts",
+        "src/app/stream/CameraAnglesPanel.tsx",
+        "src/app/stream/CameraPanelBody.tsx",
+        "src/app/stream/ComingRows.tsx",
+        "src/app/stream/MovedBelow.tsx",
+        "src/app/stream/StreamEmptyState.tsx",
+        "src/app/stream/cameraPanelView.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "streaming"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/lists/camera-panel-motion",
+      "file": "e2e/tests/app-shell/lists/camera-panel-motion.e2e.ts"
+    },
+    {
+      "id": "app-shell/lists/camera-panel-motion#owner",
+      "title": "Every change a late answer makes to a game’s camera panel moves, and only fades with Reduce Motion on",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/EasedHolds.tsx",
+        "src/app/components/InPlaceFade.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/hooks/useReadUntilAnswered.ts",
+        "src/app/readUntilAnswered.ts",
+        "src/app/stream/CameraAnglesPanel.tsx",
+        "src/app/stream/CameraPanelBody.tsx",
+        "src/app/stream/ComingRows.tsx",
+        "src/app/stream/MovedBelow.tsx",
+        "src/app/stream/StreamEmptyState.tsx",
+        "src/app/stream/cameraPanelView.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "streaming"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/lists/camera-panel-motion",
+      "file": "e2e/tests/app-shell/lists/camera-panel-motion.e2e.ts"
+    },
+    {
       "id": "app-shell/lists/home-window#five-teams",
       "title": "Home shows five rows of a longer list, with More and Less, kept across a reload",
       "kind": "e2e",
@@ -89903,6 +89981,43 @@
       "manual": false,
       "spec": "streaming/targeted/owner-panel",
       "file": "e2e/tests/streaming/targeted/owner-panel.e2e.ts"
+    },
+    {
+      "id": "streaming/targeted/owner-panel-outage#unanswered-reads",
+      "title": "The owner's camera panel goes on asking while none of its reads is answered, and shows the ended camera once one is, without a reload",
+      "kind": "e2e",
+      "covers": [
+        "e2e/rigs/streaming/**",
+        "src/app/stream/**",
+        "src/app/readUntilAnswered.ts",
+        "src/app/hooks/useReadUntilAnswered.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ]
+          }
+        }
+      },
+      "services": [
+        "stream-publisher"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "streaming/targeted/owner-panel-outage",
+      "file": "e2e/tests/streaming/targeted/owner-panel-outage.e2e.ts"
     },
     {
       "id": "streaming/targeted/publisher-outage#45s",

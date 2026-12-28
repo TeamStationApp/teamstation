@@ -3,6 +3,8 @@ import { Platform, Text, View } from 'react-native'
 
 import type { StreamAccess, TeamStationClient } from '../../common/api'
 import { Icon } from '../components/Icon'
+import { InPlaceFade } from '../components/InPlaceFade'
+import { Reveal } from '../components/Reveal'
 import { lstrings } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { StreamPill } from './StreamPill'
@@ -25,6 +27,9 @@ export interface StreamEmptyStateProps {
  * The Videos tab of a game with no videos and no cameras: the camera icon and
  * "No videos", with Record Video for somebody who can film, or Request access
  * for a team member who cannot, which goes to the people who can approve it.
+ * What it offers can change while it is up: each group of lines grows in under
+ * the title and shrinks out, and one look of the request pill fades over
+ * another, words, spinner and width together.
  */
 export function StreamEmptyState(
   props: StreamEmptyStateProps
@@ -87,6 +92,11 @@ export function StreamEmptyState(
     )
   }
 
+  const canFilm = access?.canFilm === true
+  const gap = theme.rem(theme.spaceMdRem)
+  // The one look the pill has now. A read can say the request is waiting while
+  // it is still being sent.
+  const look = asked ? 'sent' : busy ? 'busy' : 'ask'
   return (
     <View style={styles.empty} testID="stream-empty-state">
       <Icon name="videocam" size={4.5} color={theme.secondaryTextColor} />
@@ -96,37 +106,51 @@ export function StreamEmptyState(
       >
         {lstrings.stream_empty_title}
       </Text>
-      {access?.canFilm === true && (
-        <>
-          <Text style={styles.detail}>
-            {props.filmingHint ?? lstrings.stream_empty_can_film}
-          </Text>
-          <StreamPill
-            label={lstrings.stream_record_video}
-            testID="record-video"
-            onPress={onRecord}
-          />
-        </>
-      )}
-      {access?.canFilm !== true && access?.canRequest === true && (
-        <>
-          <Text style={styles.detail}>{lstrings.stream_empty_can_request}</Text>
+      <Reveal
+        shown={canFilm}
+        gapBefore={gap}
+        boxStyle={styles.wide}
+        style={styles.group}
+      >
+        <Text style={styles.detail}>
+          {props.filmingHint ?? lstrings.stream_empty_can_film}
+        </Text>
+        <StreamPill
+          label={lstrings.stream_record_video}
+          testID="record-video"
+          onPress={onRecord}
+        />
+      </Reveal>
+      <Reveal
+        shown={!canFilm && access?.canRequest === true}
+        gapBefore={gap}
+        boxStyle={styles.wide}
+        style={styles.group}
+      >
+        <Text style={styles.detail}>{lstrings.stream_empty_can_request}</Text>
+        <InPlaceFade id={look} anchor="center">
           <StreamPill
             label={
-              asked
+              look === 'sent'
                 ? lstrings.stream_request_sent
                 : lstrings.stream_request_access
             }
-            disabled={asked}
-            busy={busy}
+            disabled={look === 'sent'}
+            busy={look === 'busy'}
             testID="request-access"
             onPress={() => {
-              request(access.teamId)
+              if (access != null) request(access.teamId)
             }}
           />
-          {error != null && !asked && <Text style={styles.error}>{error}</Text>}
-        </>
-      )}
+        </InPlaceFade>
+        <Reveal
+          shown={error != null && !asked}
+          gapBefore={gap}
+          boxStyle={styles.wide}
+        >
+          <Text style={styles.error}>{error}</Text>
+        </Reveal>
+      </Reveal>
     </View>
   )
 }
@@ -139,6 +163,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     paddingBottom: theme.rem(2),
     paddingHorizontal: theme.rem(theme.spaceMdRem)
   },
+  wide: { alignSelf: 'stretch' },
+  group: { alignItems: 'center', gap: theme.rem(theme.spaceMdRem) },
   title: {
     fontFamily: theme.boldTextFont,
     fontSize: theme.rem(1.25),
