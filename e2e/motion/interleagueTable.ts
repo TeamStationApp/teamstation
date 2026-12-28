@@ -11,10 +11,10 @@ import type { Run } from './interleagueTableScreens'
  * A motion job (`npm run -s motion-check -- e2e/motion/interleagueTable.ts`):
  * what the Auto-Scheduler's step 6 never does while it is on show, as groups
  * are made on a page of their own: a group, a league's row and a second
- * division of a league coming and going, and the table coming for the line
- * that stands in its place. It bundles the table over invented leagues
- * (`interleagueTableScreens.tsx`), so it needs no stack, and removes the
- * bundle as the process ends.
+ * division of a league coming and going, each by itself and with what is above
+ * the table, and the table coming for the line that stands in its place. It
+ * bundles the table over invented leagues (`interleagueTableScreens.tsx`), so
+ * it needs no stack, and removes the bundle as the process ends.
  */
 const out = mkdtempSync(join(tmpdir(), 'interleague-table-'))
 process.once('exit', () => {
@@ -43,11 +43,9 @@ const settled = async (page: JobPage): Promise<void> => {
 /** One change of the run, the page opened on what it was. */
 const change = (label: string, from: Run, to: Run): MotionStep => ({
   label,
-  // The box around the whole step has no edge to see.
-  ignore: ['interleague-games'],
   prepare: async page => {
     await page.goto(`${url}?run=${encodeURIComponent(JSON.stringify(from))}`)
-    await page.waitForSelector('[data-testid="interleague-games"]')
+    await page.waitForSelector('[dir="auto"]')
     await settled(page)
   },
   act: async page => {
@@ -82,6 +80,21 @@ const job: MotionJob = {
       ...TWO,
       second: true
     }),
+    ...both('a block above comes', 'a block above goes', TWO, {
+      ...TWO,
+      above: true
+    }),
+    ...both('a row and a block above come', 'a row and a block above go', TWO, {
+      ...TWO,
+      leagues: ['Westside', 'Eastside', 'Northside'],
+      above: true
+    }),
+    ...both(
+      'a group and a block above come',
+      'a group and a block above go',
+      TWO,
+      { ...TWO, groups: ['Majors', 'Minors'], above: true }
+    ),
     change('the table comes', { ...TWO, groups: [] }, TWO)
   ]
 }

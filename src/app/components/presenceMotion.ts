@@ -621,10 +621,11 @@ function inOrder<T extends { key: string }>(
  * The rows of a list to draw, and their `layout` in the render in which they
  * changed places other than by the reader's own drop: a Cancel putting the
  * rows back slides each to its place, or with Reduce Motion fades it out where
- * it was and in where it goes. Rows that only join or leave move none: their
- * own `Reveal`s do. A drop lands in its own gap, so it is given none: its
- * handler turns `dropped` on, and the commit that draws it turns it off. Not
- * the render, which React may run again before that commit.
+ * it was and in where it goes, unless it `slides` for everyone. Rows that only
+ * join or leave move none: their own `Reveal`s do. A drop lands in its own
+ * gap, so it is given none: its handler turns `dropped` on, and the commit
+ * that draws it turns it off. Not the render, which React may run again before
+ * that commit.
  *
  * Android works out what a commit moves before the views it drew have told
  * Reanimated of their `layout`, so one given with the move comes too late and
@@ -633,9 +634,10 @@ function inOrder<T extends { key: string }>(
  */
 export function useReorderedRows<T extends { key: string; shown: boolean }>(
   rows: readonly T[],
-  dropped: { current: boolean }
+  dropped: { current: boolean },
+  slides = false
 ): { rows: readonly T[]; layout: BaseAnimationBuilder | undefined } {
-  const reduced = useMotionPreference(true)
+  const reduced = useMotionPreference(true) && !slides
   const order = rows
     .filter(row => row.shown)
     .map(row => row.key)

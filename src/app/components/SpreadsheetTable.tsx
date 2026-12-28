@@ -712,9 +712,14 @@ export interface SpreadsheetTableProps<R extends SpreadsheetRow> {
    * Names which of its lines a table shows, and their order where it changes,
    * when its columns come, go and change places. A column that goes narrows
    * to nothing as it fades, and one that comes widens; with Reduce Motion on,
-   * a new name cross-fades the table whole.
+   * a new name cross-fades the table whole, unless it `eases`.
    */
   view?: string
+  /**
+   * Its rows, columns and lines come, go and change places the same with
+   * Reduce Motion on.
+   */
+  eases?: boolean
   testID?: string
   handle?: React.Ref<SpreadsheetHandle>
 }
@@ -729,13 +734,16 @@ type ColumnShare = SharedValue<number>
  * it has narrowed to nothing, with the share of its width every cell of it
  * reads.
  */
-function useColumns(columns: readonly SpreadsheetColumn[]): Array<{
+function useColumns(
+  columns: readonly SpreadsheetColumn[],
+  eases: boolean
+): Array<{
   key: string
   column: SpreadsheetColumn
   shown: boolean
   share: ColumnShare
 }> {
-  const reduced = useMotionPreference(true)
+  const reduced = useMotionPreference(true) && !eases
   const { entries, gone } = useLeaving(columns, rowKey)
   const [shares] = useState(
     () => new Map<string, { share: ColumnShare; to: number }>()
@@ -784,18 +792,25 @@ function ColumnBox({
   share,
   shown,
   width,
+  uncut = false,
   layout,
   children
 }: {
   share: ColumnShare
   shown: boolean
   width: number
+  /**
+   * Cuts only while its column comes or goes, so that a line that leaves the
+   * cell is seen until its row has closed over it.
+   */
+  uncut?: boolean
   layout: BaseAnimationBuilder | undefined
   children: React.ReactNode
 }): React.ReactElement {
   const eased = useAnimatedStyle(() => ({
     width: width * share.value,
-    opacity: share.value
+    opacity: share.value,
+    overflow: uncut && share.value === 1 ? 'visible' : 'hidden'
   }))
   return (
     <Animated.View
@@ -938,12 +953,14 @@ function CellContents(): React.ReactElement {
 const CellBox = React.memo(function CellBox({
   share,
   shown,
+  uncut,
   layout,
   ...at
 }: Omit<Parameters<typeof BodyCell>[0], 'children'> & {
   /** How much of the column is drawn, where it can come and go. */
   share: ColumnShare | undefined
   shown: boolean
+  uncut: boolean
   layout: BaseAnimationBuilder | undefined
 }): React.ReactElement {
   const body = (
@@ -954,7 +971,13 @@ const CellBox = React.memo(function CellBox({
   return share == null ? (
     body
   ) : (
-    <ColumnBox share={share} shown={shown} width={at.width} layout={layout}>
+    <ColumnBox
+      share={share}
+      shown={shown}
+      width={at.width}
+      uncut={uncut}
+      layout={layout}
+    >
       {body}
     </ColumnBox>
   )
@@ -993,6 +1016,7 @@ function TableFrame<R extends SpreadsheetRow>({
   scrollToKeyboard,
   onPressRow,
   view,
+  eases = false,
   testID,
   handle
 }: SpreadsheetTableProps<R>): React.ReactElement {
@@ -1088,15 +1112,19 @@ function TableFrame<R extends SpreadsheetRow>({
   const dropped = useRef(false)
   const { rows: drawnRows, layout: reordered } = useReorderedRows(
     drawn.entries,
-    dropped
+    dropped,
+    eases
   )
-  const reduced = useMotionPreference(true)
+  const reduced = useMotionPreference(true) && !eases
   const { rows: drawnColumns, layout: columnsReordered } = useReorderedRows(
-    useColumns(columns),
-    dropped
+    useColumns(columns, eases),
+    dropped,
+    eases
   )
   // With Reduce Motion on, what moves the table cross-fades it whole, except
-  // in a render that changes its own height.
+  // in a render that changes its own height. One that `eases` to its new height
+  // is still at its old one in that render, so a browser moves it all the same.
+  // The phones would begin the cross-fade again at each height on the way.
   const heights = rowHeight == null ? '' : rows.map(rowHeight).join(' ')
   const { moved, resized } = useMovedAround(
     new Map([
@@ -1106,6 +1134,7 @@ function TableFrame<R extends SpreadsheetRow>({
       ]
     ])
   )
+  const carried = eases && Platform.OS === 'web'
   const head = [
     styles.row,
     { height: headerHeight ?? textRem(HEADER_HEIGHT_REM) }
@@ -1136,6 +1165,7 @@ function TableFrame<R extends SpreadsheetRow>({
         appear={fresh && (view == null || !reduced)}
         fadesOut={view == null}
         paced
+        eases={eases}
         resizes={rowHeight != null}
         layout={shown ? reordered : undefined}
         onGone={() => {
@@ -1324,6 +1354,7 @@ function TableFrame<R extends SpreadsheetRow>({
                       x={view == null ? undefined : edges.get(column.id)}
                       share={view == null ? undefined : share}
                       shown={shown}
+                      uncut={eases}
                       layout={columnsReordered}
                     />
                   </CellNode.Provider>
@@ -1365,7 +1396,7 @@ function TableFrame<R extends SpreadsheetRow>({
   )
   const card = (
     <Animated.View
-      layout={resized.has(TABLE) ? undefined : moved}
+      layout={resized.has(TABLE) && !carried ? undefined : moved}
       style={styles.card}
       testID={testID}
     >
@@ -1385,7 +1416,7 @@ function TableFrame<R extends SpreadsheetRow>({
           </InPlaceFade>
         </Reveal>
       )}
-      <Reveal resizes shown={why !== ''}>
+      <Reveal eases={eases} resizes shown={why !== ''}>
         <InPlaceFade id={why} hold>
           <Text accessibilityRole="alert" style={styles.error}>
             {why}

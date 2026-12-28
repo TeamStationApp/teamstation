@@ -380,7 +380,8 @@ const LeagueCell = React.memo(function LeagueCell({
   )
 })
 
-const columnOf = (groupId: string, kind: Kind): string => `${groupId} ${kind}`
+// No space: `useReorderedRows` parts the ids of an order by them.
+const columnOf = (groupId: string, kind: Kind): string => `${groupId}:${kind}`
 
 /**
  * The run's division groups, three columns each, by its leagues, a row each:
@@ -519,7 +520,7 @@ export function InterleagueGamesTable({
   const auto = groups.length === 0 ? undefined : view.auto
   const autoGroup = groups.find(({ id }) => id === auto?.groupId)
   return (
-    <View testID="interleague-games">
+    <View>
       <View style={[columnStyle, { gap }]}>
         {heading}
         <MovedReveal shown={groups.length === 0} gapBefore={gap}>
@@ -539,6 +540,7 @@ export function InterleagueGamesTable({
               ...columns.map(({ id }) => id),
               ...rows.map(row => `${row.id}:${row.lines}`)
             ].join(' ')}
+            eases
             rowHeight={row => row.lines * textRem(SPREADSHEET_ROW_REM)}
             picture={row => (
               <GroupEmblem

@@ -1,7 +1,8 @@
 import React, { useState } from 'react'
-import { AppRegistry } from 'react-native'
+import { AppRegistry, View } from 'react-native'
 
 import { Moved, MoveScope } from '../../src/app/components/Moved'
+import { MovedReveal } from '../../src/app/components/MovedReveal'
 import { Screen } from '../../src/app/components/Screen'
 import { SectionHeader } from '../../src/app/components/SectionHeader'
 import {
@@ -33,11 +34,14 @@ export interface Run {
   groups: GroupName[]
   /** Whether Westside has a second division in the Majors. */
   second?: boolean
+  /** Whether a block stands above the step, as steps 1 to 5 do. */
+  above?: boolean
 }
 type LeagueName = 'Westside' | 'Eastside' | 'Northside'
 type GroupName = 'Majors' | 'Minors'
 
 const GAP = 16
+const ABOVE = { height: 220, backgroundColor: '#CBD5E1' }
 const division = (
   id: string,
   name: string,
@@ -108,11 +112,15 @@ function Page(): React.ReactElement {
     <Screen>
       <MoveScope
         arrangement={[
+          run.above,
           ...groups.map(({ id }) => id),
           leagueLines(leagues, groups).join(' '),
           balance.messages.map(({ text }) => text).join(' ')
         ].join(' ')}
       >
+        <MovedReveal shown={run.above === true}>
+          <View testID="above" style={ABOVE} />
+        </MovedReveal>
         <InterleagueGamesTable
           heading={
             <Moved>

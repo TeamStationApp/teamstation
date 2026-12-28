@@ -944,9 +944,9 @@ describe('the Auto-Scheduler setup', () => {
     expect(above(groupTable, ungrouped)).equals(true)
     // So does step 6, over a line of its own.
     expect(above(ungrouped, interleague)).equals(true)
-    const uncounted = document.querySelector(
-      '[data-testid="interleague-games"]'
-    )!
+    let uncounted: Element = interleague
+    while (uncounted.textContent?.includes('in step 4.') !== true)
+      uncounted = uncounted.parentElement!
     expect(uncounted.textContent).equals(
       'Step 6: Select number of interleague gamesGroup divisions in step 4.'
     )

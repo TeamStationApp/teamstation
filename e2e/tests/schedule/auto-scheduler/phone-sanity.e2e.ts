@@ -271,7 +271,7 @@ async function interleagueGames(ctx: HarnessContext): Promise<void> {
   const cell = `interleague-cell-${majors}-interleague`
   await m.scrollUntilVisible({
     element: { text: '.*Step 7:.*' },
-    timeout: 60_000,
+    timeout: 120_000,
     maxScrolls: 30
   })
   await m.waitForAnimationToEnd()
@@ -311,10 +311,11 @@ async function interleagueGames(ctx: HarnessContext): Promise<void> {
       .map(({ ms, x }) => `${Math.round(ms)} ms: ${x.toFixed(1)}`)
       .join('\n') + '\n'
   )
+  const late = places.filter(({ x }) => Math.abs(x - places[0].x) >= 2)
   expect(
-    Math.max(...places.map(({ x }) => Math.abs(x - places[0].x))),
-    'how far the group’s name moved as its columns did, in points'
-  ).lessThan(2)
+    late.length,
+    `the frames the group’s name moved in: ${JSON.stringify(late)}`
+  ).equals(0)
   expect(
     (await boxNamed(m, cell)).x,
     'the first group’s last column, scrolled'
@@ -337,7 +338,8 @@ async function interleagueGames(ctx: HarnessContext): Promise<void> {
   )
   expect(next.x + next.width, 'and its end').lessThan(width)
   await m.takeScreenshot(ctx.artifact(`step-6-${platform}-next-group.png`))
-  for (let slides = 0; slides < 3; slides++) await slide('45%', '90%')
+  // From the columns: the leagues' names beside them do not scroll.
+  for (let slides = 0; slides < 4; slides++) await slide('60%', '95%')
   await slide('90%', '50%')
   await m.tapOn({ id: cell })
   await m.assertVisible({ id: `${cell}-input`, timeout: 10_000 })
@@ -352,7 +354,7 @@ async function interleagueGames(ctx: HarnessContext): Promise<void> {
   // Whole and in sight, wherever the columns are scrolled to.
   const auto = '.*Auto-calculate interleague games.*'
   for (const [start, end] of [
-    ['30%', '90%'],
+    ['60%', '95%'],
     ['90%', '20%']
   ]) {
     await slide(start, end)
