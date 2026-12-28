@@ -17,7 +17,6 @@ import {
 import { passwordMatches, withNormalizedMark } from '../../test/passwordRecords'
 import {
   canonicalUpgrade,
-  clientHashDigest,
   createPasswordRecord,
   credentialKey,
   DECOY_ITERATIONS,
@@ -124,7 +123,7 @@ describe('native server Argon2id', function () {
       )
     }
   })
-  it('stores both independent parameter sets with only the final hash and verifies them', async () => {
+  it('stores both independent parameter sets with only the final hash, a new credential each time, and verifies them', async () => {
     const proof = await testPasswordKdf(
       'invented password',
       testPasswordParameters
@@ -134,6 +133,15 @@ describe('native server Argon2id', function () {
     expect(record.client).deep.equals(testPasswordParameters)
     expect(record.server.iterations).equals(24)
     expect(record.server.salt).not.equals(record.client.salt)
+    // The same client hash stored again, marked: the mark says how the client
+    // hashed, so it is not among the server's parameters.
+    const again = await createPasswordRecord(
+      proof,
+      normalizedParameters(testPasswordParameters)
+    )
+    expect(readPasswordRecord(again)!.client.normalized).equals(true)
+    expect(readPasswordRecord(again)!.server).not.has.property('normalized')
+    expect(sameCredential(stored, again)).equals(false)
     expect(stored).not.includes(proof)
     expect(stored).not.includes('invented password')
     expect(await passwordMatches(proof, stored)).equals(true)
@@ -160,6 +168,7 @@ describe('native server Argon2id', function () {
     }
     const seeded = await hashPassword('local synthetic seed password')
     const seedRecord = readPasswordRecord(seeded)!
+    expect(seedRecord.client.normalized).equals(true)
     expect(
       await passwordMatches(
         await testPasswordKdf(
@@ -549,51 +558,41 @@ describe('native server Argon2id', function () {
       v => v.canonicalHash !== v.legacyHash
     )) {
       const candidates = [vector.canonicalHash, vector.legacyHash]
-      for (const [found, held] of candidates.entries()) {
-        const record = readPasswordRecord(
-          await createPasswordRecord(held, VECTOR_PARAMETERS)
-        )!
+      for (const [found, held] of candidates.entries())
         expect(
-          await matchingClientHash(candidates, record),
+          await matchingClientHash(candidates, recordHolding(held), {
+            digestOf: async hash => hash
+          }),
           vector.id
-        ).deep.includes({ found })
-      }
+        ).deep.equals({ found, canonicalDigest: vector.canonicalHash })
     }
   })
 
   it("upgrades a record to the canonical candidate's digest, keeping its costs, salts and credential", async () => {
     const legacy = 'b2'.repeat(32)
     const canonical = 'a1'.repeat(32)
-    const stored = await createPasswordRecord(legacy, testPasswordParameters)
-    const record = readPasswordRecord(stored)!
-    const match = await matchingClientHash([canonical, legacy], record)
-    expect(match).deep.equals({
-      found: 1,
-      canonicalDigest: await clientHashDigest(canonical, record)
+    const record = recordHolding(legacy)
+    const stored = JSON.stringify(record)
+    // A hash is its own digest here: which one is kept is what matters.
+    const match = await matchingClientHash([canonical, legacy], record, {
+      digestOf: async hash => hash
     })
+    expect(match).deep.equals({ found: 1, canonicalDigest: canonical })
     const upgraded = canonicalUpgrade(stored, match!.canonicalDigest)!
-    const after = readPasswordRecord(upgraded)!
-    expect(after.server).deep.equals(record.server)
-    expect(after.client).deep.equals({ ...record.client, normalized: true })
-    expect(await passwordMatches(canonical, upgraded)).equals(true)
-    expect(await passwordMatches(legacy, upgraded)).equals(false)
+    expect(readPasswordRecord(upgraded)).deep.equals({
+      ...record,
+      client: { ...record.client, normalized: true },
+      hash: canonical
+    })
     // After a canonical match the digest is the one it holds: the mark alone.
-    expect(canonicalUpgrade(stored, record.hash)).equals(
-      withNormalizedMark(stored)
-    )
+    expect(canonicalUpgrade(stored, legacy)).equals(withNormalizedMark(stored))
     // A marked record, and one that cannot be read, are left alone.
     for (const left of [upgraded, null, 'not a record'])
       expect(canonicalUpgrade(left, 'ff'.repeat(32))).equals(undefined)
     // The upgrade keeps the credential (its server salt), so another worker
     // that made it, a reset code and a password change in flight all still
-    // see the same password; a newly set password is a new credential, even
-    // from the same client hash.
+    // see the same password.
     expect(sameCredential(upgraded, stored)).equals(true)
-    const replaced = await createPasswordRecord(
-      canonical,
-      normalizedParameters(testPasswordParameters)
-    )
-    expect(sameCredential(replaced, upgraded)).equals(false)
   })
 
   it('refuses a new password below the minimum costs', async () => {
@@ -607,17 +606,6 @@ describe('native server Argon2id', function () {
     expect(refused).equals(true)
   })
 
-  it('keeps the normalized mark out of server parameters', async () => {
-    const record = readPasswordRecord(
-      await createPasswordRecord(
-        'a1'.repeat(32),
-        normalizedParameters(testPasswordParameters)
-      )
-    )!
-    expect(record.client.normalized).equals(true)
-    expect(record.server).not.has.property('normalized')
-  })
-
   it('offers the canonical candidate, then each other legacy one, and the canonical one alone for a record known to be marked', () => {
     const h = 'a1'.repeat(32)
     const l1 = 'b2'.repeat(32)
@@ -628,36 +616,24 @@ describe('native server Argon2id', function () {
     expect(passwordCandidates(h, [], false)).deep.equals([h])
   })
 
-  it('adds the normalized mark alone, keeping the credential', async () => {
-    const stored = await createPasswordRecord(
-      'e5'.repeat(32),
-      testPasswordParameters
-    )
+  it('knows a credential by its server salt, and an unreadable one by itself', () => {
+    const record = recordHolding('0d'.repeat(32))
+    const stored = JSON.stringify(record)
     const marked = withNormalizedMark(stored)
-    const before = readPasswordRecord(stored)!
-    const after = readPasswordRecord(marked)!
-    expect(after.client).deep.equals({ ...before.client, normalized: true })
-    expect(after.server).deep.equals(before.server)
-    expect(after.hash).equals(before.hash)
-    expect(await passwordMatches('e5'.repeat(32), marked)).equals(true)
-    expect(sameCredential(stored, marked)).equals(true)
-    const replaced = await createPasswordRecord(
-      'e5'.repeat(32),
-      testPasswordParameters
-    )
-    expect(sameCredential(stored, replaced)).equals(false)
+    expect(readPasswordRecord(marked)).deep.equals({
+      ...record,
+      client: { ...record.client, normalized: true }
+    })
     expect(credentialKey(marked)).equals(credentialKey(stored))
-    expect(credentialKey(stored)).not.includes(before.client.salt)
+    expect(credentialKey(stored)).not.includes(record.client.salt)
+    const replaced = JSON.stringify({
+      ...record,
+      server: { ...record.server, salt: 'dd'.repeat(16) }
+    })
+    expect(sameCredential(stored, replaced)).equals(false)
     expect(sameCredential(null, null)).equals(true)
     expect(sameCredential('', '')).equals(true)
     expect(sameCredential(stored, null)).equals(false)
     expect(sameCredential('legacy', 'other legacy')).equals(false)
-  })
-
-  it('marks development seeds canonical', async () => {
-    expect(
-      readPasswordRecord(await hashPassword('invented passphrase'))!.client
-        .normalized
-    ).equals(true)
   })
 })

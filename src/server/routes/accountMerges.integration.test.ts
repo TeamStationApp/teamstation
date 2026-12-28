@@ -217,6 +217,16 @@ describe('merging your own accounts', function () {
       .where('entity_id', 'in', [RUTH, GEHRIG])
       .execute()
     expect(audit.map(row => row.entity_id)).have.members([RUTH, GEHRIG])
+    expect(audit.map(row => row.actor_user_id)).deep.equals([RUTH, RUTH])
+    // Those two and no third: the middleware, which would name no entity,
+    // writes after the answer, so its row is given time to land.
+    await new Promise(resolve => setTimeout(resolve, 100))
+    const written = await h.db
+      .selectFrom('audit_log')
+      .select('id')
+      .where('path', '=', '/api/v1/me/merges')
+      .execute()
+    expect(written).length(2)
     expect(JSON.stringify(audit)).not.includes(key)
   })
 

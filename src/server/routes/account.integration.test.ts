@@ -20,6 +20,7 @@ import {
 } from '../../test/passwordFixtures'
 import { createEmailCode } from '../auth/emailCodes'
 import { hashPassword, readPasswordRecord } from '../auth/passwords'
+import { recordAttempts } from '../auth/rateLimit'
 import { hashToken, makeToken } from '../auth/tokens'
 import { afterCommitsSettled } from '../db/atomic'
 
@@ -93,6 +94,68 @@ describe('account settings HTTP API', function () {
   ): Promise<Response> =>
     await h.request('POST', ROOT + '/emails/confirm', request, user)
 
+  it('refuses each limited action at its own count', async () => {
+    const guess = {
+      clientHash: 'ab'.repeat(32),
+      clientParameters: testPasswordParameters
+    }
+    const used = async (scope: string, count: number): Promise<void> => {
+      await h.resetLimits()
+      await recordAttempts(
+        h.db,
+        [{ scope, key: userIdOfGumbo(101), limit: count, windowSec: 3600 }],
+        count
+      )
+    }
+    const wrongCode = { requestId: 'none', code: '000000' }
+    for (const [action, most, method, route, body] of [
+      ['password', 10, 'PUT', '/password', { ...guess, reset: wrongCode }],
+      ['passwordReset', 5, 'POST', '/password/reset', {}],
+      [
+        'emailRequest',
+        10,
+        'POST',
+        '/emails/request',
+        { email: 'one.more@example.com' }
+      ],
+      ['emailConfirm', 20, 'POST', '/emails/confirm', wrongCode]
+    ] as const) {
+      await used(`account.${action}`, most - 1)
+      const last = await h.request(method, ROOT + route, body)
+      expect(last.status, action).not.equals(429)
+      const refused = await h.request(method, ROOT + route, body)
+      expect(refused.status, action).equals(429)
+    }
+    // A guess at the current password costs one for each hash it offers, of
+    // three an hour.
+    const held = await h.db
+      .selectFrom('users')
+      .select('password_hash')
+      .where('id', '=', userIdOfGumbo(101))
+      .executeTakeFirstOrThrow()
+    const setPassword = async (hash: string | null): Promise<void> => {
+      await h.db
+        .updateTable('users')
+        .set({ password_hash: hash })
+        .where('id', '=', userIdOfGumbo(101))
+        .execute()
+    }
+    await setPassword(await hashPassword('invented password'))
+    try {
+      const guessing = async (): Promise<number> =>
+        (
+          await h.request('PUT', ROOT + '/password', {
+            ...guess,
+            currentClientHash: 'cd'.repeat(32)
+          })
+        ).status
+      await used('account.passwordGuess', 2)
+      expect(await guessing()).equals(400)
+      expect(await guessing()).equals(429)
+    } finally {
+      await setPassword(held.password_hash)
+    }
+  })
   it('requires a person session and keeps credential material out of reads', async () => {
     expect((await h.request('GET', ROOT, undefined, null)).status).equals(401)
     expect(

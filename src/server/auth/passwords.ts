@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHmac, randomBytes } from 'node:crypto'
 
 import { argon2id, hash } from 'argon2'
 
@@ -13,6 +13,7 @@ import {
   normalizedParameters,
   passwordBytes
 } from '../../common/passwordProtocol'
+import { tokensMatch } from './tokens'
 
 export interface PasswordRecord {
   schema: 1
@@ -211,20 +212,21 @@ export async function createPasswordRecord(
   { accountId }: { accountId?: string } = {}
 ): Promise<string> {
   const client = asNewPasswordParameters(parameters)
+  const costs = { client, server: serverParameters(client) }
+  return JSON.stringify({
+    schema: 1,
+    ...costs,
+    hash: await clientHashDigest(clientHash, costs, accountId)
+  } satisfies PasswordRecord)
+}
+/** Runs `derive` on a client hash's bytes, and clears them after. */
+async function withHashBytes<T>(
+  clientHash: string,
+  derive: (input: Uint8Array) => Promise<T>
+): Promise<T> {
   const input = Buffer.from(asClientHash(clientHash), 'hex')
-  const server = serverParameters(client)
   try {
-    const digest = await passwordHasher.run(
-      input,
-      server,
-      accountId == null ? client.salt : `account:${accountId}`
-    )
-    return JSON.stringify({
-      schema: 1,
-      client,
-      server,
-      hash: digest
-    } satisfies PasswordRecord)
+    return await derive(input)
   } finally {
     input.fill(0)
   }
@@ -236,20 +238,19 @@ export async function createPasswordRecord(
  */
 export async function clientHashDigest(
   clientHash: string,
-  record: PasswordRecord,
+  record: Pick<PasswordRecord, 'client' | 'server'>,
   accountKey?: string,
   hasher = passwordHasher
 ): Promise<string> {
-  const input = Buffer.from(asClientHash(clientHash), 'hex')
-  try {
-    return await hasher.run(
-      input,
-      record.server,
-      accountKey == null ? record.client.salt : `account:${accountKey}`
-    )
-  } finally {
-    input.fill(0)
-  }
+  return await withHashBytes(
+    clientHash,
+    async input =>
+      await hasher.run(
+        input,
+        record.server,
+        accountKey == null ? record.client.salt : `account:${accountKey}`
+      )
+  )
 }
 /**
  * As `clientHashDigest`, for the unknown address `email`: undefined, after
@@ -261,17 +262,10 @@ export async function unknownHashDigest(
   email: string,
   hasher = passwordHasher
 ): Promise<string | undefined> {
-  const input = Buffer.from(asClientHash(clientHash), 'hex')
-  try {
-    return await hasher.checkUnknown(input, record.server, `unknown:${email}`)
-  } finally {
-    input.fill(0)
-  }
-}
-function digestMatches(digest: string, record: PasswordRecord): boolean {
-  return timingSafeEqual(
-    Buffer.from(digest, 'hex'),
-    Buffer.from(record.hash, 'hex')
+  return await withHashBytes(
+    clientHash,
+    async input =>
+      await hasher.checkUnknown(input, record.server, `unknown:${email}`)
   )
 }
 
@@ -333,7 +327,7 @@ export async function matchingClientHash(
     if (digest == null) continue
     if (found === 0) canonicalDigest = digest
     if (
-      digestMatches(digest, record) &&
+      tokensMatch(digest, record.hash) &&
       (found === 0 || record.client.normalized !== true)
     )
       return { found, canonicalDigest }

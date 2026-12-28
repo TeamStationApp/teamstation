@@ -78,8 +78,15 @@ export function asDeviceModel(raw: unknown): string {
   return model
 }
 
+/** The address a password sign-in or its handshake is for, as it is looked up. */
+function asSignInEmail(raw: unknown): string {
+  const email = asString(raw).trim().toLowerCase()
+  if (email.length > 254) throw new TypeError('Email address is too long')
+  return email
+}
+
 const asPasswordLogin = asObject({
-  email: asString,
+  email: asSignInEmail,
   clientHash: asClientHash,
   /** The hashes of the password's other forms (`legacyPasswordForms`). */
   legacyClientHashes: asOptional(asLegacyClientHashes, []),
@@ -482,12 +489,7 @@ export function authRoutes(db: Kysely<Database>, options: AuthOptions): Router {
   router.post(
     '/auth/password/parameters',
     withAsync(async (req, res) => {
-      const { email: rawEmail } = cleanBody(
-        asObject({ email: asString }),
-        req.body
-      )
-      const email = rawEmail.trim().toLowerCase()
-      if (email.length > 254) throw badRequest('Email address is too long')
+      const { email } = cleanBody(asObject({ email: asSignInEmail }), req.body)
       const rules = rulesFor(
         { ...LIMITS.passwordByAddress, scope: 'passwordParameters.address' },
         { ...LIMITS.passwordByClient, scope: 'passwordParameters.client' },
@@ -510,7 +512,7 @@ export function authRoutes(db: Kysely<Database>, options: AuthOptions): Router {
         rejectRawPassword(raw)
         return asPasswordLogin(raw)
       }, req.body)
-      const email = body.email.trim().toLowerCase()
+      const { email } = body
       const rules = rulesFor(
         LIMITS.passwordByAddress,
         LIMITS.passwordByClient,
@@ -587,6 +589,9 @@ export function authRoutes(db: Kysely<Database>, options: AuthOptions): Router {
           await auditInTransaction(tx, req, res.locals, {
             entityType: 'user',
             entityId: user.id,
+            // Signing in is what this person did, whoever else's session or
+            // token the request carried.
+            actorUserId: user.id,
             after: {
               password:
                 match.found > 0 ? 'rehashed canonical' : 'marked canonical'
