@@ -25,6 +25,8 @@ export const DEFAULTS = {
   /** How many browser rows a sweep's Mac pass runs at once, each on a browser leased from the Mason mesh. */
   browserSlots: 4,
   deviceWaitMinutes: 20,
+  /** The wait for the first device of a run that makes its stack only once it holds its devices: longer than another such run holds one, and nothing waits with it. */
+  deviceWaitBeforeStackMinutes: 40,
   /** How long a device lease is taken for, in seconds. */
   leaseSeconds: 3600,
   /** How many scenarios a sweep runs on one stack at once (an exclusive one holds it alone). */
@@ -73,6 +75,7 @@ export const DEFAULTS = {
 const FLAGGED = {
   browserSlots: 'count',
   deviceWaitMinutes: 'count',
+  deviceWaitBeforeStackMinutes: 'count',
   leaseSeconds: 'count',
   stackSlots: 'count',
   simulatorSlots: 'count',

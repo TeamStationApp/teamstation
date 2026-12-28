@@ -12,6 +12,7 @@
 - changed: On a player's page, the cards stand a little farther apart, the same distance as the page's side margins on a phone
 - changed: Test infrastructure: an end-to-end stack is made on one of our own VM hosts when one has room, and goes on to the next place when a host is full, away or fails to make it
 - changed: Test infrastructure: an end-to-end stack takes the server and web build an earlier stack of the same commit made, instead of making it again, and comes up some eight minutes sooner
+- changed: Test infrastructure: a single end-to-end run on a phone gets its app build and its phone before it makes its stack, so a run that finds no phone free makes no stack, and it waits up to 40 minutes for its first phone
 - fixed: A save made after a few quiet seconds no longer fails now and then because its connection to the server had just closed
 - changed: Tests: the pictures of the app's button icons are compared on the shared Mason browsers too, each with a reference picture of its own
 - changed: Tests: the people in the display name pictures have a team or a role under their names, a league's has staff, and an event's hours are drawn in one time zone

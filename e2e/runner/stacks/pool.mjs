@@ -2070,7 +2070,8 @@ export const nameOf = labels =>
  * made and throws. Answers the handle's path. `options.onLedger(id)` is told
  * the stack's id once its ledger is written, before anything is made; an
  * aborted `options.signal` stops it at its next step, and it takes down what
- * it made as on any failure.
+ * it made as on any failure. `options.onFailed()` is awaited before that
+ * teardown, for what the caller holds only for a stack that comes up.
  */
 export async function up(ctx, options) {
   const stop = () => options.signal?.throwIfAborted()
@@ -2139,6 +2140,11 @@ export async function up(ctx, options) {
     })
   } catch (error) {
     ctx.say(`up failed: ${message(error)}`)
+    try {
+      await options.onFailed?.()
+    } catch (failedError) {
+      ctx.say(message(failedError))
+    }
     ctx.say(`taking ${id} down`)
     try {
       await down(ctx, id)
@@ -2226,11 +2232,16 @@ export const builderOutside = (region, builder) =>
  * free pair, a VM host before a cloud region, whose machines are paid by the
  * hour; then one whose image is there already, else one whose image another
  * run is building, else one to build it in; of several alike, the one with
- * the most free pairs, then the lowest name. `refused` keeps why each place
+ * the most free pairs, then the lowest name. `imageFirst`, for a stack that
+ * devices are held for, puts a place whose image is there before one, a VM
+ * host too, whose image is still to be made. `refused` keeps why each place
  * already found unable to hold the stack is; with no other left, it blocks
  * naming them.
  */
-async function choosePlace(ctx, { pairs, wanted, tried, refused }) {
+async function choosePlace(
+  ctx,
+  { pairs, wanted, tried, refused, imageFirst = false }
+) {
   const places = placesOf(pairs, wanted, tried)
   const open = places.filter(({ names }) => names.length > 0)
   if (open.length === 0) throw noFreeName(ctx, pairs)
@@ -2266,10 +2277,36 @@ async function choosePlace(ctx, { pairs, wanted, tried, refused }) {
     )
   return choices.sort(
     (a, b) =>
+      (imageFirst ? a.rank - b.rank : 0) ||
       (a.host == null) - (b.host == null) ||
       a.rank - b.rank ||
       b.names.length - a.names.length
   )[0]
+}
+
+/**
+ * Whether devices may be leased before the stack is made: a place that can
+ * hold it now has its image, which `up` with `imageFirst` then takes. False,
+ * and said, when every such image is still to be made, which takes longer
+ * than devices are held for, or when no place can hold a stack, which `up`
+ * then blocks on at once. True when Mason could not be asked.
+ */
+export async function stackImageReady(ctx) {
+  try {
+    const pairs = await pairsOf(ctx)
+    const place = await choosePlace(ctx, {
+      pairs,
+      tried: new Set(),
+      refused: new Map(),
+      imageFirst: true
+    })
+    if (place.rank === 0) return true
+    ctx.say(`the stack's image is still to be made in ${place.place}`)
+    return false
+  } catch (error) {
+    ctx.say(`the stack's image was not found: ${message(error)}`)
+    return !(error instanceof Blocked)
+  }
 }
 
 /**
@@ -2280,7 +2317,7 @@ async function choosePlace(ctx, { pairs, wanted, tried, refused }) {
  * host that is full, away, or short of `STACK_DISK_GB`: `placeCannotMake`) or
  * whose free pairs other runs took is left for the next one. `onImage` is called once the first image is ready.
  */
-async function claim(ctx, { onImage, stop, wanted, ...options }) {
+async function claim(ctx, { onImage, stop, wanted, imageFirst, ...options }) {
   const { machines, say } = ctx
   const { id } = options.ledger
   const tried = new Set()
@@ -2291,7 +2328,13 @@ async function claim(ctx, { onImage, stop, wanted, ...options }) {
     const pairs = await pairsOf(ctx)
     namesInPool(ctx, pairs, wanted)
     if (wanted != null) wantedFree(pairs, wanted)
-    const place = await choosePlace(ctx, { pairs, wanted, tried, refused })
+    const place = await choosePlace(ctx, {
+      pairs,
+      wanted,
+      tried,
+      refused,
+      imageFirst
+    })
     const { region, image } = place
     say(
       `the stack is made in ${place.place}, where ${pairsAt(place)} can be used`
@@ -2471,6 +2514,7 @@ async function build(
       ledger,
       size,
       wanted: options.name,
+      imageFirst: options.imageFirst,
       ttlMinutes,
       initScript: initScriptOf(ufwRules('stack', benchIp)),
       onImage: publish,

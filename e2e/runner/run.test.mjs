@@ -226,6 +226,7 @@ describe('the runner', () => {
       now: () => new Date('2026-11-26T20:00:00Z'),
       sleep: async () => {},
       print: line => said.push(line),
+      stackImageReady: async () => true,
       loadCheckout: () => ({
         checkout,
         spec: {
@@ -3316,6 +3317,649 @@ describe('the runner', () => {
     )
     assert.deepEqual(runs, [])
     stop.off()
+  })
+
+  describe('a lone run that needs a device and makes its own stack', () => {
+    const ID = 'e2e-stack-new-feature-20261126-200000'
+    const LINES = {
+      build: /^Mason build /,
+      requested: /^requested Mason run /,
+      leased: /: physical ios-phone \S+ leased$/,
+      up: /^UP$/,
+      installed: /^installApp \S+: installed build /,
+      released: /^released /,
+      down: /^DOWN$/
+    }
+    const leases = maestro => maestro.calls.filter(call => call[0] === 'lease')
+    /** What the run's log says happened, in order. */
+    const order = () =>
+      said.flatMap(line => {
+        const what = Object.keys(LINES).find(name => LINES[name].test(line))
+        return what == null ? [] : [what]
+      })
+    const appNeeds = extra =>
+      needsOf({ stack: 'isolated', scenarios: ['s'], ...extra })
+    const stackDeps = extra => ({
+      poolDeps: { exec: async () => ({ code: 0, stdout: '', stderr: '' }) },
+      stackUp: async (ctx, upOptions) => {
+        said.push('UP')
+        upOptions.onLedger(ID)
+        const file = join(env.TS_E2E_STACKS, `${ID}.json`)
+        writePrivate(file, {
+          id: ID,
+          name: 'pool-28',
+          origin: 'https://pool-28.stacks.example.test',
+          machine: 'tm-80',
+          commit: COMMIT,
+          services: []
+        })
+        return file
+      },
+      stackDown: async () => said.push('DOWN'),
+      ...extra
+    })
+
+    /** One free phone whose release the hub leaves unanswered until `answer()`. */
+    const silentRelease = () => {
+      const maestro = fakeMaestro({ devices: [meshDevice('IPHONE1')] })
+      let answer
+      const answered = new Promise(resolve => (answer = resolve))
+      maestro.lease = (lease => async leaseOptions => {
+        const handle = await lease(leaseOptions)
+        const release = handle.release
+        handle.release = async (...args) => {
+          await answered
+          return await release(...args)
+        }
+        return handle
+      })(maestro.lease)
+      return { maestro, answer }
+    }
+
+    it('obtains its build, leases its device, then makes the stack, and lets the device go before the stack', async () => {
+      const { code } = await runOne(
+        options(),
+        depsOf({ needs: appNeeds(), ...stackDeps() })
+      )
+      assert.equal(code, 0, said.join('\n'))
+      assert.deepEqual(order(), [
+        'build',
+        'leased',
+        'up',
+        'installed',
+        'released',
+        'down'
+      ])
+      assert.equal(
+        runs[0].handoff.stack.origin,
+        'https://pool-28.stacks.example.test'
+      )
+    })
+
+    it('leases every role before it makes the stack', async () => {
+      const { code } = await runOne(
+        options(),
+        depsOf({
+          needs: appNeeds({
+            surfaces: {
+              'ios-app': {
+                devices: ['a', 'b'].map(role => ({
+                  role,
+                  needs: ['ios-phone']
+                }))
+              }
+            }
+          }),
+          maestro: fakeMaestro({
+            devices: [meshDevice('IPHONE1'), meshDevice('IPHONE2')]
+          }),
+          ...stackDeps()
+        })
+      )
+      assert.equal(code, 0, said.join('\n'))
+      assert.deepEqual(
+        order().filter(what => what !== 'build'),
+        [
+          'leased',
+          'leased',
+          'up',
+          'installed',
+          'installed',
+          'released',
+          'released',
+          'down'
+        ]
+      )
+    })
+
+    it('makes no stack when no device comes free', async () => {
+      let now = 0
+      const { code, result } = await runOne(
+        options(),
+        depsOf({
+          needs: appNeeds(),
+          maestro: fakeMaestro({
+            devices: [meshDevice('IPHONE1')],
+            raced: ['IPHONE1@node-m']
+          }),
+          clock: () => now,
+          sleep: async ms => (now += ms),
+          ...stackDeps()
+        })
+      )
+      assert.deepEqual(
+        [code, result.reason],
+        [2, 'no free physical ios-phone (asked: node-m, node-k)']
+      )
+      assert.deepEqual(order(), ['build'])
+    })
+
+    it('leases nothing and makes no stack when its build cannot be had', async () => {
+      const maestro = fakeMaestro({ devices: [meshDevice('IPHONE1')] })
+      const { code } = await runOne(
+        options(),
+        depsOf({
+          needs: appNeeds(),
+          maestro,
+          mason: fakeMason([]),
+          ...stackDeps()
+        })
+      )
+      assert.notEqual(code, 0)
+      assert.deepEqual(leases(maestro), [])
+      assert.deepEqual(order(), [])
+    })
+
+    it('lets the device go, and first, when the stack does not come up', async () => {
+      const { code, result } = await runOne(
+        options(),
+        depsOf({
+          needs: appNeeds(),
+          ...stackDeps({
+            stackUp: async (ctx, upOptions) => {
+              said.push('UP')
+              upOptions.onLedger(ID)
+              await upOptions.onFailed()
+              said.push('DOWN')
+              throw new Blocked('no machine')
+            }
+          })
+        })
+      )
+      assert.deepEqual([code, result.reason], [2, 'no machine'])
+      assert.deepEqual(order().slice(0, 5), [
+        'build',
+        'leased',
+        'up',
+        'released',
+        'down'
+      ])
+      assert.equal(runs.length, 0)
+    })
+
+    it('names the preparation, not the lease, when the stack breaks', async () => {
+      const { result } = await runOne(
+        options(),
+        depsOf({
+          needs: appNeeds(),
+          ...stackDeps({
+            stackUp: async () => {
+              throw new Error('the deploy broke')
+            }
+          })
+        })
+      )
+      assert.equal(result.status, 'harness-error')
+      assert.deepEqual(result.runner.setupFailed, { phase: 'prepare' })
+    })
+
+    it('reports the failure of a stack whose teardown outlasts the limit, not the limit, and takes it down once', async () => {
+      const { result } = await runOne(
+        options(),
+        depsOf({
+          needs: appNeeds(),
+          ...stackDeps({
+            stackUpHeldMs: 20,
+            stackUp: async (ctx, upOptions) => {
+              said.push('UP')
+              upOptions.onLedger(ID)
+              await upOptions.onFailed()
+              await new Promise(resolve => setTimeout(resolve, 60))
+              assert.equal(upOptions.signal.aborted, false)
+              said.push('DOWN')
+              throw new Error('the deploy broke')
+            }
+          })
+        })
+      )
+      assert.equal(result.status, 'harness-error', result.reason)
+      assert.deepEqual(result.runner.setupFailed, { phase: 'prepare' })
+      assert.deepEqual(order(), ['build', 'leased', 'up', 'released', 'down'])
+    })
+
+    it("holds its caller's device alone for as long as the stack takes, and asks for a place that has the image", async () => {
+      const held = 'IPHONE1@node-m'
+      const stack = stackDeps()
+      const { code } = await runOne(
+        options({ leases: parseLeases([`L42:${held}`]) }),
+        depsOf({
+          needs: appNeeds(),
+          maestro: fakeMaestro({
+            devices: [meshDevice('IPHONE1', { lease: { id: 'L42' } })],
+            leases: [callerLease('L42', held)]
+          }),
+          ...stack,
+          stackUpHeldMs: 20,
+          stackUp: async (ctx, upOptions) => {
+            assert.equal(upOptions.imageFirst, true)
+            await new Promise(resolve => setTimeout(resolve, 60))
+            assert.equal(upOptions.signal.aborted, false)
+            return await stack.stackUp(ctx, upOptions)
+          }
+        })
+      )
+      assert.equal(code, 0, said.join('\n'))
+    })
+
+    it('blocks on a dev Space it cannot read before it obtains a build or leases a device', async () => {
+      const { code, result } = await runOne(
+        options(),
+        depsOf({
+          needs: appNeeds(),
+          secrets: { ...SECRETS, devSpace: 'no-region' },
+          ...stackDeps()
+        })
+      )
+      assert.equal(code, 2)
+      assert.match(result.reason, /DEV_SPACE testing secret is not/)
+      assert.deepEqual(order(), [])
+    })
+
+    it('makes the stack before it leases a device when its image is still to be made', async () => {
+      const { code } = await runOne(
+        options(),
+        depsOf({
+          needs: appNeeds(),
+          ...stackDeps({ stackImageReady: async () => false })
+        })
+      )
+      assert.equal(code, 0, said.join('\n'))
+      assert.deepEqual(order(), [
+        'build',
+        'up',
+        'leased',
+        'installed',
+        'released',
+        'down'
+      ])
+    })
+
+    it("sends its caller's device nothing when the lease ended while the stack came up", async () => {
+      const held = 'IPHONE1@node-m'
+      const held42 = [callerLease('L42', held)]
+      const maestro = fakeMaestro({
+        devices: [meshDevice('IPHONE1', { lease: { id: 'L42' } })],
+        leases: held42
+      })
+      const stack = stackDeps()
+      const { code, result } = await runOne(
+        options({ leases: parseLeases([`L42:${held}`]) }),
+        depsOf({
+          needs: appNeeds(),
+          maestro,
+          ...stack,
+          stackUp: async (ctx, upOptions) => {
+            held42.length = 0
+            return await stack.stackUp(ctx, upOptions)
+          }
+        })
+      )
+      assert.equal(code, 2, said.join('\n'))
+      assert.match(result.reason, /the lease is no longer live/)
+      assert.ok(
+        !maestro.calls.some(call => ['attach', 'installApp'].includes(call[0]))
+      )
+    })
+
+    it('lets its devices go, stops the up and blocks when the stack is not up in time', async () => {
+      const { code, result } = await runOne(
+        options(),
+        depsOf({
+          needs: appNeeds(),
+          ...stackDeps({
+            stackUpHeldMs: 20,
+            stackUp: async (ctx, upOptions) => {
+              said.push('UP')
+              upOptions.onLedger(ID)
+              return await new Promise((resolve, reject) => {
+                upOptions.signal.addEventListener('abort', () =>
+                  reject(upOptions.signal.reason)
+                )
+              })
+            }
+          })
+        })
+      )
+      assert.equal(code, 2)
+      assert.match(
+        result.reason,
+        /^the stack was not up .* name it with --stack$/
+      )
+      assert.deepEqual(order(), ['build', 'leased', 'up', 'released', 'down'])
+      assert.equal(runs.length, 0)
+    })
+
+    it('on SIGINT while the stack comes up, lets its device go before it stops the up and takes the stack down', async () => {
+      const signals = new EventEmitter()
+      const held = new HeldReleases()
+      const stop = stopOnSignals({
+        held,
+        signals,
+        exit: () => {},
+        say: line => said.push(line),
+        sleep: () => new Promise(() => {})
+      })
+      const { result } = await runOne(
+        options(),
+        depsOf({
+          needs: appNeeds(),
+          held,
+          onRun: stop.onRun,
+          sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+          stackStopWaitMs: 5_000,
+          ...stackDeps({
+            stackUp: async (ctx, upOptions) => {
+              said.push('UP')
+              upOptions.onLedger(ID)
+              return await new Promise((resolve, reject) => {
+                upOptions.signal.addEventListener('abort', () =>
+                  reject(upOptions.signal.reason)
+                )
+                signals.emit('SIGINT', 'SIGINT')
+              })
+            }
+          })
+        })
+      )
+      assert.equal(await stop.done(), 130)
+      stop.off()
+      assert.equal(result.status, 'blocked')
+      assert.deepEqual(order(), ['build', 'leased', 'up', 'released', 'down'])
+      const at = words => said.findIndex(text => text.includes(words))
+      assert.ok(
+        at('released IPHONE1') < at('is still being made: stopping it'),
+        said.join('\n')
+      )
+    })
+
+    it('on SIGINT with a device whose release is not answered, stops the up at once and notes the teardown, so the stop waits for it', async () => {
+      const signals = new EventEmitter()
+      const held = new HeldReleases()
+      const stop = stopOnSignals({
+        held,
+        signals,
+        exit: () => {},
+        say: line => said.push(line),
+        sleep: () => new Promise(() => {})
+      })
+      const { maestro, answer } = silentRelease()
+      let noted
+      await runOne(
+        options(),
+        depsOf({
+          needs: appNeeds(),
+          maestro,
+          held,
+          onRun: stop.onRun,
+          sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+          stackStopWaitMs: 5_000,
+          ...stackDeps({
+            stackUp: async (ctx, upOptions) => {
+              said.push('UP')
+              upOptions.onLedger(ID)
+              return await new Promise((resolve, reject) => {
+                upOptions.signal.addEventListener('abort', () => {
+                  // The hub has answered nothing yet.
+                  setImmediate(() => {
+                    noted = [held.teardowns.size, order().includes('released')]
+                    answer()
+                  })
+                  reject(upOptions.signal.reason)
+                })
+                signals.emit('SIGINT', 'SIGINT')
+              })
+            }
+          })
+        })
+      )
+      assert.equal(await stop.done(), 130)
+      stop.off()
+      assert.deepEqual(noted, [1, false])
+      assert.deepEqual(order(), ['build', 'leased', 'up', 'released', 'down'])
+    })
+
+    it('takes the stack down though the hub never answers the release of its device, when the stack fails and when the run is stopped', async () => {
+      const failed = silentRelease()
+      const { result } = await runOne(
+        options(),
+        depsOf({
+          needs: appNeeds(),
+          maestro: failed.maestro,
+          deviceReleaseWaitMs: 5,
+          ...stackDeps({
+            stackUp: async (ctx, upOptions) => {
+              said.push('UP')
+              upOptions.onLedger(ID)
+              await upOptions.onFailed()
+              said.push('DOWN')
+              failed.answer()
+              throw new Error('the deploy broke')
+            }
+          })
+        })
+      )
+      assert.equal(result.status, 'harness-error')
+      assert.deepEqual(order(), ['build', 'leased', 'up', 'down', 'released'])
+      assert.ok(
+        said.some(line => /did not answer a device's release/.test(line)),
+        said.join('\n')
+      )
+
+      said.length = 0
+      const signals = new EventEmitter()
+      const held = new HeldReleases()
+      const stop = stopOnSignals({
+        held,
+        signals,
+        exit: () => {},
+        say: line => said.push(line),
+        sleep: () => new Promise(() => {})
+      })
+      const stoppedRun = silentRelease()
+      await runOne(
+        options({ runDir: join(dir, 'stopped-silent') }),
+        depsOf({
+          needs: appNeeds(),
+          maestro: stoppedRun.maestro,
+          deviceReleaseWaitMs: 5,
+          held,
+          onRun: stop.onRun,
+          sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+          stackStopWaitMs: 5_000,
+          ...stackDeps({
+            stackUp: async (ctx, upOptions) => {
+              said.push('UP')
+              upOptions.onLedger(ID)
+              return await new Promise((resolve, reject) => {
+                upOptions.signal.addEventListener('abort', () =>
+                  reject(upOptions.signal.reason)
+                )
+                signals.emit('SIGINT', 'SIGINT')
+              })
+            },
+            stackDown: async () => {
+              said.push('DOWN')
+              stoppedRun.answer()
+            }
+          })
+        })
+      )
+      assert.equal(await stop.done(), 130)
+      stop.off()
+      assert.deepEqual(order(), ['build', 'leased', 'up', 'down', 'released'])
+    })
+
+    it("checks its caller's lease again after it waited for another role's device, though the stack came first", async () => {
+      const held = 'IPHONE1@node-m'
+      const live = [callerLease('L42', held)]
+      const maestro = fakeMaestro({
+        devices: [
+          meshDevice('IPHONE1', { lease: { id: 'L42' } }),
+          meshDevice('IPHONE2')
+        ],
+        leases: live
+      })
+      maestro.lease = (lease => async leaseOptions => {
+        live.length = 0
+        return await lease(leaseOptions)
+      })(maestro.lease)
+      const { code, result } = await runOne(
+        options({ leases: parseLeases([`a=L42:${held}`]) }),
+        depsOf({
+          needs: appNeeds({
+            surfaces: {
+              'ios-app': {
+                devices: ['a', 'b'].map(role => ({
+                  role,
+                  needs: ['ios-phone']
+                }))
+              }
+            }
+          }),
+          maestro,
+          ...stackDeps({ stackImageReady: async () => false })
+        })
+      )
+      assert.equal(code, 2, said.join('\n'))
+      assert.match(result.reason, /the lease is no longer live/)
+      assert.ok(
+        !maestro.calls.some(call => ['attach', 'installApp'].includes(call[0]))
+      )
+    })
+
+    it("waits no longer than usual when its caller's lease already holds a device for a later role", async () => {
+      const held = 'IPHONE2@node-m'
+      let now = 0
+      const { code } = await runOne(
+        options({ leases: parseLeases([`b=L42:${held}`]) }),
+        depsOf({
+          needs: appNeeds({
+            surfaces: {
+              'ios-app': {
+                devices: ['a', 'b'].map(role => ({
+                  role,
+                  needs: ['ios-phone']
+                }))
+              }
+            }
+          }),
+          config: {
+            ...config,
+            deviceWaitMinutes: 1,
+            deviceWaitBeforeStackMinutes: 3
+          },
+          maestro: fakeMaestro({
+            devices: [
+              meshDevice('IPHONE1'),
+              meshDevice('IPHONE2', { lease: { id: 'L42' } })
+            ],
+            leases: [callerLease('L42', held)],
+            raced: ['IPHONE1@node-m']
+          }),
+          clock: () => now,
+          sleep: async ms => (now += ms),
+          ...stackDeps()
+        })
+      )
+      assert.equal(code, 2, said.join('\n'))
+      assert.equal(Math.round(now / 60_000), 1)
+      assert.ok(!order().includes('up'))
+    })
+
+    it('waits longer for its first device than for a later one, which a device it holds waits with', async () => {
+      const waited = async (roles, free) => {
+        let now = 0
+        said.length = 0
+        const { code } = await runOne(
+          options({ runDir: join(dir, `waits-${roles.length}-${free}`) }),
+          depsOf({
+            needs: appNeeds({
+              surfaces: {
+                'ios-app': {
+                  devices: roles.map(role => ({ role, needs: ['ios-phone'] }))
+                }
+              }
+            }),
+            config: {
+              ...config,
+              deviceWaitMinutes: 1,
+              deviceWaitBeforeStackMinutes: 3
+            },
+            maestro: fakeMaestro({
+              devices: [meshDevice('IPHONE1'), meshDevice('IPHONE2')],
+              raced: ['IPHONE1@node-m', 'IPHONE2@node-m'].slice(free)
+            }),
+            clock: () => now,
+            sleep: async ms => (now += ms),
+            ...stackDeps()
+          })
+        )
+        assert.equal(code, 2, said.join('\n'))
+        return Math.round(now / 60_000)
+      }
+      assert.equal(await waited(['a'], 0), 3)
+      assert.ok(!order().includes('up'))
+      assert.equal(await waited(['a', 'b'], 1), 1)
+      assert.deepEqual(
+        order().filter(what => what !== 'build'),
+        ['leased', 'released']
+      )
+    })
+
+    it('makes the stack first where a role may take a cloud phone, which bills from its lease', async () => {
+      await runOne(
+        options(),
+        depsOf({
+          needs: appNeeds(),
+          config: { ...config, allowCloud: true },
+          ...stackDeps()
+        })
+      )
+      assert.deepEqual(order().slice(0, 3), ['up', 'build', 'leased'])
+    })
+
+    it("makes the stack first for an app built for the stack, whose seat is the stack's host", async () => {
+      const mason = fakeMason([], {
+        runs: {
+          publishes: run => [{ ...IOS_BUILD, id: 'bld_seat', runId: run.id }]
+        }
+      })
+      await runOne(
+        options({ apps: {} }),
+        depsOf({
+          needs: appNeeds({ apps: ['teamstation-stack-ios'] }),
+          mason,
+          ...stackDeps()
+        })
+      )
+      assert.deepEqual(order().slice(0, 2), ['up', 'requested'])
+      assert.equal(
+        mason.calls.find(
+          call => call.method === 'POST' && call.url.endsWith('/api/v2/runs')
+        ).body.params.seat,
+        'pool-28.stacks.example.test'
+      )
+    })
   })
 
   it('on SIGINT before its stack has written a ledger, still stops the up and takes down the ledger it writes next', async () => {

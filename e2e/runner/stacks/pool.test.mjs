@@ -114,6 +114,7 @@ import {
   STACK_DISK_GB,
   STACK_TTL_MINUTES,
   stackIdOf,
+  stackImageReady,
   stackServices,
   stampIn,
   stopStackComingUp,
@@ -930,6 +931,30 @@ describe('an e2e stack', () => {
     assert.ok(said.includes(`taking ${ID} down`))
   })
 
+  it('tells its caller it failed before it takes anything down, and takes it down whatever the caller answers', async () => {
+    const { exec } = fakeExec({ deployCode: 1 })
+    const said = []
+    let standing
+    await assert.rejects(
+      up(contextOf(deps({ exec, say: line => said.push(line) })), {
+        devSpace: DEV_SPACE,
+        ref: 'broken',
+        onFailed: async () => {
+          standing = left().length
+          throw new Error('the phone was not released')
+        }
+      }),
+      /the deploy failed/
+    )
+    assert.ok(standing > 0)
+    assert.deepEqual(left(), [])
+    assert.ok(
+      said.indexOf('the phone was not released') <
+        said.indexOf(`taking ${ID} down`)
+    )
+    assert.ok(said.includes('the phone was not released'))
+  })
+
   it("hands the deploy the commit's kept build, says what it did, and removes old builds only once it kept one", async () => {
     const LINKS = {
       get: 'https://space.example.test/b?s=signed-get',
@@ -1442,6 +1467,36 @@ describe('an e2e stack', () => {
       assert.deepEqual(builders(), [])
     })
 
+    it('says whether a stack that devices wait for has its image somewhere, and why not', async () => {
+      const lines = []
+      const ready = async (extra = {}) =>
+        await stackImageReady(
+          contextOf(deps({ say: line => lines.push(line), ...extra }))
+        )
+      assert.equal(await ready(), false)
+      imageIn('east', { state: 'creating' })
+      assert.equal(await ready(), false)
+      assert.deepEqual(lines, [
+        "the stack's image is still to be made in west-acct-a",
+        "the stack's image is still to be made in east-acct-a"
+      ])
+      imageIn('far')
+      assert.equal(await ready(), true)
+      // No pair is free: up blocks on that at once, before any device is leased.
+      hold('pool-01', 'pool-02', 'pool-03', 'pool-04', 'pool-05', 'pool-06')
+      assert.equal(await ready(), false)
+      assert.match(lines[2], /no free address pair on Mason/)
+      const away = {
+        ...machines,
+        addresses: async () => {
+          throw new Error('fetch failed')
+        }
+      }
+      assert.equal(await ready({ machines: away }), true)
+      assert.match(lines[3], /fetch failed$/)
+      assert.deepEqual(posted(), [])
+    })
+
     it('passes over an image of the name that its region cannot use, and says why when no region is left', async () => {
       imageIn('west', { regions: ['east'] })
       const said = []
@@ -1644,6 +1699,29 @@ describe('an e2e stack', () => {
         const handle = await bring()
         assert.equal(handle.name, 'pool-03', handle.message)
         assert.deepEqual(stacks(), ['local-vm-a', 'local-vm-b', 'west'])
+      })
+
+      it('with devices waiting, goes on from a full host to a region that has the image, before a host that has none', async () => {
+        const full = () =>
+          refuseAt(
+            'local-vm-a',
+            503,
+            "No room for this test machine: vm-a's host is full",
+            'pools-full'
+          )
+        mason.state.snapshots.delete('ts-local-vm-b')
+        full()
+        const handle = await bring({ imageFirst: true })
+        assert.equal(handle.name, 'pool-03', handle.message)
+        assert.deepEqual(stacks(), ['local-vm-a', 'west'])
+        assert.deepEqual(builders(), [])
+        fresh()
+        full()
+        assert.equal((await bring()).name, 'pool-08')
+        assert.deepEqual(
+          builders().map(body => body.region),
+          ['local-vm-b']
+        )
       })
 
       it('goes on past a host whose create fails after Mason took it', async () => {

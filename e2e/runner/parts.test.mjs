@@ -330,6 +330,7 @@ describe("the runner's settings", () => {
       flags: {
         browserSlots: 4,
         deviceWaitMinutes: 5,
+        deviceWaitBeforeStackMinutes: 7,
         simulatorSlots: 0,
         allowCloud: true,
         excludeDevices: ['A@node-k'],
@@ -343,6 +344,7 @@ describe("the runner's settings", () => {
       [
         flagged.browserSlots,
         flagged.deviceWaitMinutes,
+        flagged.deviceWaitBeforeStackMinutes,
         flagged.simulatorSlots,
         flagged.allowCloud,
         flagged.excludeDevices,
@@ -354,6 +356,7 @@ describe("the runner's settings", () => {
       [
         4,
         5,
+        7,
         0,
         true,
         ['A@node-k'],
