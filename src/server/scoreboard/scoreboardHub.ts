@@ -735,7 +735,8 @@ export function makeScoreboardHub(
       }
       const scopes = await visibleScopesForUsers(
         db,
-        signedIn.map(member => member.userId!)
+        signedIn.map(member => member.userId!),
+        { gameId: game.gameId }
       )
       for (const member of signedIn) {
         const seen = scopes.get(member.userId!)

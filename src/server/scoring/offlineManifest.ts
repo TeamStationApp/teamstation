@@ -86,7 +86,6 @@ export async function offlineScoringManifest(
   const teamIds = [...teams]
   const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
   const columns = [
-    'id',
     ...GAME_SCOPE_COLUMNS,
     'start_at',
     'status',

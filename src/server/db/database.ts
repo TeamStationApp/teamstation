@@ -316,6 +316,14 @@ export interface TeamFollowsTable {
   created_at: Generated<Date>
 }
 
+/** One game somebody sees as a member does, for good (165gameAccess). */
+export interface GameAccessTable {
+  id: string
+  game_id: string
+  user_id: string
+  created_at: Generated<Date>
+}
+
 /** One role for one person on one league, division or team (043roleFlags). */
 export interface ScopeRolesTable {
   is_head_coach: Generated<boolean>
@@ -2073,6 +2081,7 @@ export interface Database extends DraftTables {
   game_half_ends: GameHalfEndsTable
   game_reel_placements: GameReelPlacementsTable
   game_sponsor_logos: GameSponsorLogosTable
+  game_access: GameAccessTable
   game_field_warnings: GameFieldWarningsTable
   game_plans: GamePlansTable
   league_field_windows: LeagueFieldWindowsTable

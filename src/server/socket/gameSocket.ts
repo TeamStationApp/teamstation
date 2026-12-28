@@ -328,7 +328,8 @@ export async function authorizeSubscribers(
       actors.get(subscriber.token)?.userId === subscriber.userId
     const scopes = await visibleScopesForUsers(
       source,
-      subscribers.filter(stillThem).map(subscriber => subscriber.userId)
+      subscribers.filter(stillThem).map(subscriber => subscriber.userId),
+      { gameId: game.gameId }
     )
     return subscribers.map(subscriber => {
       if (stillThem(subscriber))

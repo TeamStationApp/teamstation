@@ -354,6 +354,7 @@ describe('schedule pages', function () {
       const visible = {
         teamIds: new Set<string>(),
         divisionIds: new Set<string>(),
+        gameIds: new Set<string>(),
         isAdmin: true
       }
       const statements: Array<{ sql: string; parameters: readonly unknown[] }> =

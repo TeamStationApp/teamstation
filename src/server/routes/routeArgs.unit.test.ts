@@ -72,7 +72,8 @@ describe('the routes that read where a crossover counts', () => {
       isAdmin: true,
       leagueIds: new Set<string>(),
       divisionIds: new Set<string>(),
-      teamIds: new Set<string>()
+      teamIds: new Set<string>(),
+      gameIds: new Set<string>()
     }))
   })
   afterEach(() => {

@@ -44,6 +44,13 @@ export interface VisibleScopes {
   teamIds: Set<string>
   /** The divisions they are a member of or hold a role on, and their leagues'. */
   divisionIds: Set<string>
+  /**
+   * The single games they were let into (`game_access`), by a shared
+   * highlight's link or a game's invite: each as a member sees it, and
+   * nothing else of its teams. Read for one game only, this holds that game
+   * or nothing (`visibleScopesForUsers`).
+   */
+  gameIds: ReadonlySet<string>
   /** True for a site administrator, who sees everything. */
   isAdmin: boolean
   /**
@@ -348,16 +355,23 @@ export async function visibleScopes(
  * in the same few reads however many there are: what one person takes, for
  * all of their rows together, with each person's sets then worked out here.
  * The one definition of who sees what; `visibleScopes` is this with one id.
+ *
+ * With `gameId`, their single games are read for that game alone, so many
+ * people who each hold many are one row at most for each of their rows. The
+ * answer then holds for that game and no other: ask it nothing else, and
+ * never keep it.
  */
 export async function visibleScopesForUsers(
   db: Kysely<Database>,
-  userIds: readonly string[]
+  userIds: readonly string[],
+  { gameId }: { gameId?: string } = {}
 ): Promise<Map<string, VisibleScopes>> {
   const answers = new Map<string, VisibleScopes>()
   for (const userId of userIds)
     answers.set(userId, {
       teamIds: new Set(),
       divisionIds: new Set(),
+      gameIds: new Set(),
       isAdmin: false,
       guardedIds: new Set()
     })
@@ -394,11 +408,21 @@ export async function visibleScopesForUsers(
     .select(['user_id', 'division_id'])
     .where('user_id', '=', anyOf(everyRow))
     .execute()
-  const leagueMemberships = await db
-    .selectFrom('league_members')
-    .select(['user_id', 'league_id'])
-    .where('user_id', '=', anyOf(everyRow))
-    .execute()
+  // The two that need only the rows, asked together. A single game is let in
+  // for the row that opened it, so it is read across a merge as they are.
+  const [leagueMemberships, gameAccess] = await Promise.all([
+    db
+      .selectFrom('league_members')
+      .select(['user_id', 'league_id'])
+      .where('user_id', '=', anyOf(everyRow))
+      .execute(),
+    db
+      .selectFrom('game_access')
+      .select(['user_id', 'game_id'])
+      .where('user_id', '=', anyOf(everyRow))
+      .$if(gameId != null, query => query.where('game_id', '=', gameId!))
+      .execute()
+  ])
 
   // Only actual memberships and true management roles supply private scopes.
   // Competition links never widen a member's access, even when a host opens
@@ -411,6 +435,8 @@ export async function visibleScopesForUsers(
   const divisionsOfRow = new Map<string, string[]>()
   for (const row of divisionMemberships)
     listUnder(divisionsOfRow, row.user_id, row.division_id)
+  const gamesOfRow = new Map<string, string[]>()
+  for (const row of gameAccess) listUnder(gamesOfRow, row.user_id, row.game_id)
   const members = new Map<string, ScopeSet>()
   for (const userId of openIds) {
     const rows = actors.get(userId)!.userIds
@@ -463,6 +489,9 @@ export async function visibleScopesForUsers(
       teamIds,
       memberTeamIds,
       divisionIds,
+      gameIds: new Set(
+        actors.get(user.id)!.userIds.flatMap(row => gamesOfRow.get(row) ?? [])
+      ),
       isAdmin: user.is_admin,
       guardedIds: new Set(children.map(child => child.userId))
     })
@@ -1248,6 +1277,7 @@ export async function givenRoleLevelsAt(
 }
 
 export interface GameScope {
+  gameId: string
   homeTeamId: string
   awayTeamId: string
   divisionId: string | null
@@ -1257,6 +1287,7 @@ export interface GameScope {
 
 /** The `games` columns `gameScope` reads. */
 export const GAME_SCOPE_COLUMNS = [
+  'games.id',
   'home_team_id',
   'away_team_id',
   'division_id',
@@ -1266,9 +1297,18 @@ export const GAME_SCOPE_COLUMNS = [
 
 /** A `games` row's scope. */
 export function gameScope(
-  game: Pick<Selectable<GamesTable>, (typeof GAME_SCOPE_COLUMNS)[number]>
+  game: Pick<
+    Selectable<GamesTable>,
+    | 'id'
+    | 'home_team_id'
+    | 'away_team_id'
+    | 'division_id'
+    | 'cross_division_id'
+    | 'counts_in_both'
+  >
 ): GameScope {
   return {
+    gameId: game.id,
     homeTeamId: game.home_team_id,
     awayTeamId: game.away_team_id,
     divisionId: game.division_id,
@@ -1286,6 +1326,7 @@ export function canSeeGame(scopes: VisibleScopes, game: GameScope): boolean {
   if (scopes.isAdmin) return true
   if (scopes.teamIds.has(game.homeTeamId)) return true
   if (scopes.teamIds.has(game.awayTeamId)) return true
+  if (scopes.gameIds.has(game.gameId)) return true
   // A crossover that counts in both divisions is on both their schedules.
   return [game.divisionId, game.crossDivisionId].some(
     id => id != null && scopes.divisionIds.has(id)
@@ -1295,7 +1336,8 @@ export function canSeeGame(scopes: VisibleScopes, game: GameScope): boolean {
 /**
  * `canSeeGame` as a condition on `games`, for a query that lists games rather
  * than checking one. Undefined for an administrator, who sees every game, and
- * a condition that matches nothing for somebody with no team and no division.
+ * a condition that matches nothing for somebody with no team, no division and
+ * no single game.
  */
 export function visibleGamesWhere(
   scopes: VisibleScopes
@@ -1305,6 +1347,7 @@ export function visibleGamesWhere(
   if (scopes.isAdmin) return undefined
   const teamIds = [...scopes.teamIds]
   const divisionIds = [...scopes.divisionIds]
+  const gameIds = [...scopes.gameIds]
   return eb =>
     eb.or([
       ...(teamIds.length === 0
@@ -1321,8 +1364,20 @@ export function visibleGamesWhere(
               eb('games.cross_division_id', 'in', divisionIds),
               eb('games.counts_in_both', '=', true)
             ])
-          ])
+          ]),
+      // One parameter: nothing bounds how many games a person is let into.
+      ...(gameIds.length === 0 ? [] : [eb('games.id', '=', anyOf(gameIds))])
     ])
+}
+
+/**
+ * These scopes by membership and roles alone, without the single games: for
+ * what a game's teams keep to their own people even from somebody let into
+ * the game (its attendance), and for figures over many games, where one game
+ * would read as all a player did.
+ */
+export function asMember(scopes: VisibleScopes): VisibleScopes {
+  return scopes.gameIds.size === 0 ? scopes : { ...scopes, gameIds: new Set() }
 }
 
 export function canSeeTeam(scopes: VisibleScopes, teamId: string): boolean {

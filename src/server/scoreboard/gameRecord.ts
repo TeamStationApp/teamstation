@@ -8,6 +8,7 @@ import type { Database } from '../db/database'
  * and the teams and division that decide who may see it (a `GameScope`).
  */
 export interface GameRecord {
+  gameId: string
   /** Milliseconds. */
   startAt: number
   status: string
@@ -42,6 +43,7 @@ export async function gameRecord(
     .innerJoin('teams as home', 'home.id', 'games.home_team_id')
     .innerJoin('teams as away', 'away.id', 'games.away_team_id')
     .select([
+      'games.id as gameId',
       'games.start_at as startAt',
       'games.status as status',
       'games.home_team_id as homeTeamId',

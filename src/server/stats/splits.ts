@@ -8,7 +8,7 @@ import {
 } from 'kysely'
 
 import { inningsPitched } from '../../common/statExtras'
-import { visibleGamesWhere, type VisibleScopes } from '../access'
+import { asMember, visibleGamesWhere, type VisibleScopes } from '../access'
 import { survivorsOf } from '../admin/people'
 import type { Database } from '../db/database'
 import { publicNames } from '../groups/playerNamePrivacy'
@@ -32,7 +32,8 @@ import type { Reader } from '../users/readerNames'
  * A line counts only games the caller may open, by the same rule as the
  * stats routes (`visibleGamesWhere`): a site administrator's covers every
  * game, and a person's own figures, or a guardian's child's, cover every
- * game they played (`allGames`), as on the player stats page. Players are
+ * game they played (`allGames`), as on the player stats page. A single game
+ * somebody was let into counts in none (`asMember`). Players are
  * their merge survivors, named by their short name.
  */
 
@@ -282,7 +283,7 @@ export async function statSplits(
   const counted = countedDivision('split_member', team)
   const readsCounted = groups.has('division') || filter.divisionId != null
   const allowed =
-    query.allGames === true ? undefined : visibleGamesWhere(scopes)
+    query.allGames === true ? undefined : visibleGamesWhere(asMember(scopes))
   // A read meets only some teams' lines: some people's, one team's, the
   // teams that played one opponent, or those of the games the reader sees.
   // Only an admin's whole read takes every set.

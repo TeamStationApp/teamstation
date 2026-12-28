@@ -677,6 +677,46 @@ describe('deleting an account', function () {
     expect(await saved(staying.id)).equals(1)
   })
 
+  it('removes the single games the person and every account merged into it were let into, and nobody else’s', async () => {
+    const proof = 'bc'.repeat(32)
+    const leaving = await person('Ozzie Smith', 'ozzie@example.test', proof)
+    const merged = await person('Ozzie Smith', 'osmith@example.test', proof)
+    await closeInto(h.db, merged.id, leaving.id)
+    const staying = await person('Tim Raines', 'raines@example.test', proof)
+    await h.db
+      .insertInto('teams')
+      .values({ id: 'tem_deleteLetIn', name: 'Demo Letters' })
+      .execute()
+    await h.db
+      .insertInto('games')
+      .values({
+        id: 'gam_deleteLetIn',
+        home_team_id: 'tem_deleteLetIn',
+        away_team_id: 'tem_account',
+        division_id: null,
+        start_at: new Date()
+      })
+      .execute()
+    await h.db
+      .insertInto('game_access')
+      .values(
+        [leaving, merged, staying].map(each => ({
+          id: makeId('gameAccess'),
+          game_id: 'gam_deleteLetIn',
+          user_id: each.id
+        }))
+      )
+      .execute()
+
+    expect(
+      (await h.request('DELETE', ROOT, undefined, leaving.session)).status
+    ).equals(204)
+
+    expect(
+      await h.db.selectFrom('game_access').select('user_id').execute()
+    ).deep.equals([{ user_id: staying.id }])
+  })
+
   it('removes the umpire notices chosen by the person and every account merged into it, and nobody else’s', async () => {
     const proof = 'bb'.repeat(32)
     const leaving = await person('Robin Yount', 'yount@example.test', proof)

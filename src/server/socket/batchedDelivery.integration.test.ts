@@ -72,6 +72,7 @@ describe('authorizing a delivery in one set of reads', function () {
   const division = makeId('division')
   const game = makeId('game')
   const scope: GameScope = {
+    gameId: game,
     homeTeamId: home,
     awayTeamId: away,
     divisionId: division

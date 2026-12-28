@@ -445,7 +445,12 @@ describe('stat rows', function () {
           }
           const splits = await statSplits(
             db,
-            { isAdmin: true, teamIds: new Set(), divisionIds: new Set() },
+            {
+              isAdmin: true,
+              teamIds: new Set(),
+              divisionIds: new Set(),
+              gameIds: new Set()
+            },
             {
               perspective: 'batting',
               groupBy: ['division'],

@@ -397,6 +397,40 @@ describe('the scoreboard hub', function () {
     expect(staying.closed).equals(undefined)
   })
 
+  it('keeps a timeline socket of somebody let into that game alone, until they are not', async function () {
+    const worker = await startWorker({ checkMs: 50 })
+    const startAt = new Date(Date.now() - 4 * HOUR)
+    const gameId = await newGame(startAt)
+    const guest = await addPerson(db, 'letIn')
+    const others: string[] = []
+    for (let i = 0; i < 5; i++) others.push(await newGame(startAt))
+    await db
+      .insertInto('game_access')
+      .values(
+        [gameId, ...others.slice(1)].map(id => ({
+          id: makeId('gameAccess'),
+          game_id: id,
+          user_id: guest.userId
+        }))
+      )
+      .execute()
+    const refused = timeline(worker, others[0], guest)
+    expect(await closedWith(refused)).equals(SCOREBOARD_CLOSE.notAllowed)
+    const watching = timeline(worker, gameId, guest)
+    await watching.opened
+    // Several rechecks.
+    await new Promise(resolve => setTimeout(resolve, 300))
+    expect(watching.closed).equals(undefined)
+
+    // The other games they were let into do not keep them in this one.
+    await db
+      .deleteFrom('game_access')
+      .where('user_id', '=', guest.userId)
+      .where('game_id', '=', gameId)
+      .execute()
+    expect(await closedWith(watching)).equals(SCOREBOARD_CLOSE.notAllowed)
+  })
+
   it('carries a partial to every viewer, with the game’s own team names', async function () {
     const worker = await startWorker()
     const gameId = await newGame()

@@ -258,9 +258,11 @@ export function liveRoutes(
     withAsync(async (req, res) => {
       const actor = req.actor
       if (actor == null) throw unauthorized()
-      const game = await loadGame(db, pathParam(req.params.gameId))
+      const gameId = pathParam(req.params.gameId)
+      const game = await loadGame(db, gameId)
       const visible = await visibleScopes(db, actor.userId, actor.isAdmin)
-      if (game == null || !canSeeGame(visible, game)) throw notFound()
+      if (game == null || !canSeeGame(visible, { ...game, gameId }))
+        throw notFound()
       const scopes = await roleScopes(db, actor.userId, actor.isAdmin)
       const films = [game.homeTeamId, game.awayTeamId].some(teamId =>
         canFilm(scopes, teamId)

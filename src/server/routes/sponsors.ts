@@ -428,7 +428,10 @@ export function sponsorRoutes(
       const game = await sponsorGame(db, gameId)
       if (
         game == null ||
-        !canSeeGame(await visibleScopes(db, actor.userId, actor.isAdmin), game)
+        !canSeeGame(await visibleScopes(db, actor.userId, actor.isAdmin), {
+          ...game,
+          gameId
+        })
       )
         throw notFound()
       // The viewer's own team's league, read again on every open, so a

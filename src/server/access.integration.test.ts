@@ -18,6 +18,7 @@ import {
   canFilm,
   canKeepSongs,
   canScore,
+  canSeeGame,
   canSeeTeam,
   fullNameReach,
   givenRolesOnTeam,
@@ -37,6 +38,7 @@ import {
   teamsPlayedOnNow,
   type VisibleScopes,
   visibleScopes,
+  visibleScopesForUsers,
   withoutJit
 } from './access'
 import { onePerson } from './admin/people'
@@ -54,6 +56,7 @@ const scopes = (
 ): VisibleScopes => ({
   teamIds: new Set(teamIds),
   divisionIds: new Set(divisionIds),
+  gameIds: new Set(),
   isAdmin
 })
 
@@ -573,6 +576,70 @@ describe('role flags', function () {
     } finally {
       await db.deleteFrom('teams').where('id', '=', 'tem_a9').execute()
     }
+  })
+
+  it('lets the kept account into the games either merged row was let into', async function () {
+    const kept = userIdOfGumbo(idOf('survivor'))
+    const closed = userIdOfGumbo(idOf('closedMember'))
+    const games = {
+      kept: 'gam_let_kept',
+      closed: 'gam_let_closed',
+      neither: 'gam_let_neither'
+    }
+    await db
+      .insertInto('games')
+      .values(
+        Object.values(games).map(id => ({
+          id,
+          home_team_id: 'tem_a1',
+          away_team_id: 'tem_b1',
+          division_id: null,
+          start_at: new Date()
+        }))
+      )
+      .execute()
+    await db
+      .insertInto('game_access')
+      .values([
+        { id: makeId('gameAccess'), user_id: kept, game_id: games.kept },
+        { id: makeId('gameAccess'), user_id: closed, game_id: games.closed },
+        { id: makeId('gameAccess'), user_id: closed, game_id: games.kept }
+      ])
+      .execute()
+    try {
+      const scopes = await visibleScopes(db, kept, false)
+      expect([...scopes.gameIds].sort()).deep.equals([games.closed, games.kept])
+      const scope = {
+        homeTeamId: 'tem_a1',
+        awayTeamId: 'tem_b1',
+        divisionId: null
+      }
+      expect(canSeeGame(scopes, { ...scope, gameId: games.closed })).equals(
+        true
+      )
+      expect(canSeeGame(scopes, { ...scope, gameId: games.neither })).equals(
+        false
+      )
+      expect(canSeeTeam(scopes, 'tem_a1')).equals(false)
+      // The closed row itself is let into nothing.
+      expect((await visibleScopes(db, closed, false)).gameIds.size).equals(0)
+      // Read for one game, either row's counts the same, for that game alone.
+      for (const [gameId, held] of [
+        [games.kept, [games.kept]],
+        [games.closed, [games.closed]],
+        [games.neither, []]
+      ] as const) {
+        const one = await visibleScopesForUsers(db, [kept], { gameId })
+        expect([...one.get(kept)!.gameIds], gameId).deep.equals(held)
+      }
+    } finally {
+      for (const id of Object.values(games))
+        await db.deleteFrom('games').where('id', '=', id).execute()
+    }
+    // A grant goes with its game.
+    expect(
+      await db.selectFrom('game_access').select('id').execute()
+    ).deep.equals([])
   })
 
   it('gives the name to the player, a guardian, a site admin and the roster managers of their team', async function () {

@@ -64,7 +64,7 @@ const CASES: Array<{
   {
     text: 'hawk ',
     people: true,
-    uncached: { queries: 57, rounds: 21 },
+    uncached: { queries: 58, rounds: 21 },
     cold: { queries: 60, rounds: 21 },
     warm: { queries: 40, rounds: 10 },
     jev: { queries: 9, rounds: 5 }

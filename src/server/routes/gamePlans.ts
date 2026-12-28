@@ -61,7 +61,7 @@ export function gamePlanRoutes(db: Kysely<Database>): Router {
   ): Promise<PlannedGame> => {
     const game = await db
       .selectFrom('games')
-      .select(['id', ...GAME_SCOPE_COLUMNS, 'start_at', 'timezone'])
+      .select([...GAME_SCOPE_COLUMNS, 'start_at', 'timezone'])
       .where('id', '=', gameId)
       .executeTakeFirst()
     if (game == null) throw notFound()

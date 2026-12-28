@@ -440,7 +440,7 @@ export function lineupRoutes(
       if (game == null) throw notFound()
       const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
       if (!canSeeGame(scopes, gameScope(game))) throw notFound()
-      res.json(await lineupsAnswer(db, { id: gameId, ...game }))
+      res.json(await lineupsAnswer(db, game))
     })
   )
 

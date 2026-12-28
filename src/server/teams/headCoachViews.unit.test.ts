@@ -124,7 +124,8 @@ describe('team-scoped manager projections', () => {
       isAdmin: false,
       leagueIds: new Set(),
       divisionIds: new Set(),
-      teamIds: new Set()
+      teamIds: new Set(),
+      gameIds: new Set()
     }))
     mock.method(access, 'seesPeopleOf', async () => false)
     mock.method(rights, 'canManagePeople', async () => false)
@@ -205,7 +206,8 @@ describe('team-scoped manager projections', () => {
     mock.method(access, 'visibleScopes', async () => ({
       isAdmin: false,
       teamIds: new Set([team.id]),
-      divisionIds: new Set()
+      divisionIds: new Set(),
+      gameIds: new Set()
     }))
     mock.method(rights, 'canScheduleFor', async () => false)
     await withQueryReplies(
