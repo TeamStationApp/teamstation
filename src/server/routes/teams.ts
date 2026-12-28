@@ -4,6 +4,7 @@ import { type Kysely, sql } from 'kysely'
 import { asCreateTeamBody } from '../../common/createTeam'
 import {
   badRequest,
+  forbidden,
   membersOnly,
   notFound,
   replayOutdated,
@@ -18,6 +19,7 @@ import {
   SCORING_FEATURE_HEADER,
   supportsScoringRecords
 } from '../../common/scoring/teamRecord'
+import { asHighlightLinkBody } from '../../common/shareLinks'
 import { inningsPitched } from '../../common/statExtras'
 import { asUserId } from '../../common/userId'
 import {
@@ -42,13 +44,12 @@ import {
 } from '../access'
 import { onePerson } from '../admin/people'
 import { priorTeamChoices } from '../assessments/candidates'
-import { isMachine } from '../auth/sessions'
+import { isApiToken, isMachine } from '../auth/sessions'
 import type { ValkeyCache } from '../cache/valkeyCache'
 import type { Database } from '../db/database'
 import { isRealVideo } from '../db/realVideos'
-import { teamNames, teamStandings } from '../db/teamLookups'
+import { teamNames } from '../db/teamLookups'
 import { draftTeamSearch } from '../drafts/board'
-import { creditsForHighlight } from '../events/credits'
 import { teamEventDetail } from '../events/eventInfo'
 import {
   eventWindow,
@@ -70,16 +71,14 @@ import { gameAvailability } from '../games/rosterAvailability'
 import { hasScoringEventsSql } from '../games/scoringActivity'
 import { isWithdrawnKey, publicUserId } from '../games/withdrawn'
 import { publicNames } from '../groups/playerNamePrivacy'
-import {
-  HIGHLIGHT_EVENT_COLUMNS,
-  highlightEvent,
-  withDropped
-} from '../highlights'
+import { highlightsOfVideo } from '../highlights'
 import { cleanBody } from '../jsonBody'
 import { receivingVideoIds } from '../live/receiving'
 import { imageUrl } from '../media/imageUrls'
 import type { MediaContext } from '../media/mediaContext'
+import { MEDIA_TOKEN_TTL_SEC } from '../media/mediaTokens'
 import { posterSecond, posterUrl, warmPosters } from '../media/posters'
+import { PlaylistCache } from '../media/spacesHls'
 import { stillUrl } from '../media/stills'
 import { warmVideoStills } from '../media/videoStills'
 import { setAudit } from '../middleware/withAudit'
@@ -102,7 +101,12 @@ import {
   gameTeamDivisions,
   type GameTeamsRow
 } from '../seasons/crossDivision'
-import { highlightSettings } from '../settings'
+import {
+  makeHighlightLink,
+  readHighlightLink,
+  viewHighlightLink
+} from '../sharing/highlightLinks'
+import { mayShareGame } from '../sharing/mayShare'
 import {
   battingLines,
   battingRates,
@@ -117,7 +121,6 @@ import { createTeam } from '../teams/createTeam'
 import { followMerges } from '../teams/followMerges'
 import { teamRoster } from '../teams/teamRoster'
 import { gameUmpires } from '../umpires/assignments'
-import { gameNames } from '../users/nameBook'
 import { readerOf } from '../users/readerNames'
 import {
   externalIdsAsked,
@@ -163,6 +166,11 @@ export function teamRoutes(
   rosterCache?: ValkeyCache
 ): Router {
   const router = Router()
+  // A shared highlight's own copies of the masters `playbackAnswer` reads.
+  const linkPlaylists = new PlaylistCache({
+    space: media.space,
+    expiresSec: MEDIA_TOKEN_TTL_SEC
+  })
 
   router.get(
     '/teams',
@@ -834,6 +842,17 @@ export function teamRoutes(
                   side === 'home' ? game.home_team_id : game.away_team_id
                 )
               ),
+        // Whether to offer this game's links. The routes that make them ask
+        // the same rule themselves.
+        canShare:
+          !nonMemberView &&
+          roles != null &&
+          (await mayShareGame(
+            db,
+            actor,
+            { homeTeamId: game.home_team_id, awayTeamId: game.away_team_id },
+            roles
+          )),
         // Whether this is the non-member view, so the app draws it as one.
         nonMemberView,
         // Whether anything TeamStation scored is stored, so it can be
@@ -870,9 +889,90 @@ export function teamRoutes(
     })
   )
 
+  /**
+   * A link that plays one highlight, for whoever may share the game. Its key
+   * is the whole of what lets somebody watch, so the audit row leaves it out.
+   */
+  router.post(
+    '/games/:gameId/highlight-links',
+    requireActor,
+    withAsync(async (req, res) => {
+      const actor = req.actor
+      if (actor == null) throw unauthorized()
+      const gameId = pathParam(req.params.gameId)
+      const play = cleanBody(asHighlightLinkBody, req.body)
+      const link = await makeHighlightLink(
+        db,
+        media.publicUrl,
+        actor,
+        gameId,
+        play
+      )
+      setAudit(res.locals, {
+        entityType: 'highlightLink',
+        entityId: gameId,
+        after: { ...play, expiresAt: link.expiresAt }
+      })
+      res.status(201).json(link)
+    })
+  )
+
+  /** What a link plays, for whoever has it, signed in or not. */
+  router.get(
+    '/highlight-links/:key',
+    withAsync(async (req, res) => {
+      const { answer, video, highlight } = await readHighlightLink(
+        db,
+        media,
+        linkPlaylists,
+        pathParam(req.params.key)
+      )
+      res.json(answer)
+      // Answered first, then its one frame is cut.
+      warmVideoStills(media, video.storage, video.id, video.spaceSecret, [
+        highlight
+      ]).catch(() => undefined)
+    })
+  )
+
+  /**
+   * Opens the link's game to whoever is signed in, for good. A machine token
+   * watches nothing, and its account is not let in for having asked.
+   */
+  router.post(
+    '/highlight-links/:key/viewers',
+    requireActor,
+    withAsync(async (req, res) => {
+      const actor = req.actor
+      if (actor == null) throw unauthorized()
+      if (isApiToken(actor)) throw forbidden('Sign in to open this game')
+      const opened = await viewHighlightLink(
+        db,
+        actor,
+        pathParam(req.params.key)
+      )
+      setAudit(res.locals, {
+        entityType: 'game',
+        entityId: opened.gameId,
+        after: { viewer: actor.userId, videoId: opened.videoId }
+      })
+      res.json(opened)
+    })
+  )
+
+  /**
+   * A video's highlights and their stills, for whoever is signed in: a member
+   * reads them as part of the game, and anybody else in the non-member view.
+   * The video they seek into is for members. Signed out it is 401 before the
+   * video is looked up, so a hidden one answers as one that is not there; a
+   * shared highlight plays signed out through its link's own routes.
+   */
   router.get(
     '/videos/:videoId/highlights',
+    requireActor,
     withAsync(async (req, res) => {
+      const actor = req.actor
+      if (actor == null) throw unauthorized()
       const videoId = pathParam(req.params.videoId)
       const personalized = req.query.personalized !== undefined
       let participant: string | undefined
@@ -908,15 +1008,10 @@ export function teamRoutes(
         ])
         .where('videos.id', '=', videoId)
         .executeTakeFirst()
-      // Anybody reads a game's highlights and their stills, a
-      // member as part of the game and anybody else in the non-member view;
-      // the video they seek into is for members. A video that is not there,
-      // or hidden, is 404, as it is for playback.
+      // A video that is not there, or hidden, is 404, as it is for playback.
       if (video == null || video.hidden) throw notFound()
       const preferredIds = new Set<number>()
       if (personalized) {
-        const actor = req.actor
-        if (actor == null) throw unauthorized()
         if (
           !canSeeGame(
             await visibleScopes(db, actor.userId, actor.isAdmin),
@@ -948,39 +1043,11 @@ export function teamRoutes(
         return
       }
 
-      const events = await db
-        .selectFrom('events')
-        .select(HIGHLIGHT_EVENT_COLUMNS)
-        .where('gameId', '=', video.gameId)
-        .orderBy('atBatIndex')
-        .execute()
-
-      const credits = await creditsForHighlight(
+      const { events, credits, highlights, dropped } = await highlightsOfVideo(
         db,
-        events.map(row => row.id)
+        video,
+        { reader: readerOf(actor) }
       )
-      // Each credit names its people by id, read from the game's book.
-      const { gameId } = video
-      const book = (
-        await gameNames(db, [gameId], { reader: readerOf(req.actor) })
-      ).get(gameId)
-      const nameOf = book?.nameOf ?? ((): undefined => undefined)
-      const teams = await teamStandings(db)
-
-      const settings = await highlightSettings(db)
-      const computed = withDropped(
-        // `undefined` keeps a play nobody has looked at; `[]` drops one that
-        // was looked at and credited to nobody.
-        events.map(row => highlightEvent(row, credits.get(row.id), nameOf)),
-        {
-          startAt: video.startAt == null ? null : new Date(video.startAt),
-          syncOffsetSec: video.syncOffsetSec,
-          durationSec: video.durationSec
-        },
-        settings,
-        teams
-      )
-      const highlights = computed.highlights
 
       // A still is one frame of the video at the moment of the play, kept in
       // the Space beside the video and handed out as a signed URL to the API,
@@ -1009,7 +1076,7 @@ export function teamRoutes(
         withheld: whyEmpty(highlights, events, video),
         // How many plays were left out because nobody could be named on them.
         // An empty list can then say which kind of empty it is.
-        droppedCount: computed.dropped,
+        droppedCount: dropped,
         highlights:
           participant === undefined
             ? withStills

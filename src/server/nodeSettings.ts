@@ -666,7 +666,8 @@ export async function setNodeSettings(
     ['highlights.leadSec', highlights.leadSec],
     ['highlights.leadSecByEventType', highlights.leadSecByEventType],
     ['highlights.mergeWithinSec', highlights.mergeWithinSec],
-    ['highlights.tailSec', highlights.tailSec]
+    ['highlights.tailSec', highlights.tailSec],
+    ['highlights.shareDays', highlights.shareDays]
   ]
   if (distribution?.iosAppStoreUrl !== undefined)
     rows.push(['distribution.iosAppStoreUrl', distribution.iosAppStoreUrl])

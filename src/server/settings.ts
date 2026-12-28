@@ -3,6 +3,7 @@ import type { Kysely } from 'kysely'
 import {
   asLeadMap,
   asSeconds,
+  asShareDays,
   defaultHighlightTimings,
   type HighlightTimings
 } from '../common/nodeSettings'
@@ -40,7 +41,7 @@ export function forgetSettings(): void {
  * malformed rather than failing a page. A bad value in the database should
  * make highlights slightly wrong, not take the site down. A value is good by
  * the rules the node administration screen holds it to (`asSeconds`,
- * `asLeadMap`), so the screen can always show what this reads.
+ * `asLeadMap`, `asShareDays`), so the screen can always show what this reads.
  */
 export async function highlightSettings(
   db: Kysely<Database>,
@@ -77,6 +78,10 @@ export async function highlightSettings(
     tailSec: numberOr(
       byKey.get('highlights.tailSec'),
       defaultHighlightSettings.tailSec
+    ),
+    shareDays: shareDaysOr(
+      byKey.get('highlights.shareDays'),
+      defaultHighlightSettings.shareDays
     )
   }
 
@@ -87,6 +92,14 @@ export async function highlightSettings(
 function numberOr(raw: unknown, fallback: number): number {
   try {
     return asSeconds(raw, 'seconds')
+  } catch {
+    return fallback
+  }
+}
+
+function shareDaysOr(raw: unknown, fallback: number): number {
+  try {
+    return asShareDays(raw, 'days')
   } catch {
     return fallback
   }

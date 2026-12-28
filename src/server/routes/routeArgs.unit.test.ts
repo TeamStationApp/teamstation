@@ -255,6 +255,11 @@ describe('the routes that read where a crossover counts', () => {
             each.divisionId === filter.divisionId
         )
     )
+    // The reader, for whether they may share the game.
+    mock.method(people, 'onePerson', async (_db: unknown, userId: string) => ({
+      userId,
+      userIds: [userId]
+    }))
     for (const [changes, away, asked] of [
       [{}, '5–1', undefined],
       [{ counts_in_both: false }, '9–1', undefined],

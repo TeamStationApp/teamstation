@@ -64,6 +64,11 @@ export interface HighlightTimings {
    * play.
    */
   tailSec: number
+  /**
+   * How many days a shared highlight's link works, from when it is made. A
+   * link keeps the days it was made with.
+   */
+  shareDays: number
 }
 
 /** The beta download and TestFlight links on About, and the published app offered in Safari. */
@@ -205,7 +210,8 @@ export const defaultHighlightTimings: HighlightTimings = {
   leadSec: 30,
   leadSecByEventType: { strikeout: 10 },
   mergeWithinSec: 5,
-  tailSec: 5
+  tailSec: 5,
+  shareDays: 7
 }
 
 /**
@@ -536,6 +542,11 @@ export function asNodeSettingsUpdate(raw: unknown): NodeSettingsUpdate {
       tailSec: asSeconds(
         highlights.tailSec ?? defaultHighlightTimings.tailSec,
         'highlights.tailSec'
+      ),
+      // As `tailSec`, for a document from before shared links.
+      shareDays: asShareDays(
+        highlights.shareDays ?? defaultHighlightTimings.shareDays,
+        'highlights.shareDays'
       )
     }
   }
@@ -690,6 +701,23 @@ export function asHoldSeconds(raw: unknown, name: string): number {
       `${name} must be above 0, up to ${MAX_SETTING_SEC} seconds`
     )
   return seconds
+}
+
+/** The most days a shared highlight's link may be set to work. */
+export const MAX_SHARE_DAYS = 365
+
+/** How long a shared link works: whole days, 1 to `MAX_SHARE_DAYS`. */
+export function asShareDays(raw: unknown, name: string): number {
+  if (
+    typeof raw !== 'number' ||
+    !Number.isInteger(raw) ||
+    raw < 1 ||
+    raw > MAX_SHARE_DAYS
+  )
+    throw new TypeError(
+      `${name} must be a whole number of days from 1 to ${MAX_SHARE_DAYS}`
+    )
+  return raw
 }
 
 /** A calendar date, `YYYY-MM-DD`, that exists. */

@@ -160,6 +160,8 @@ const NETWORK_ONLY: RegExp[] = [
   // code that is spent or expired.
   /^\/oauth(\/|$)/,
   /^\/join\/[^/]+(\/|$)/,
+  // A shared highlight carries its video's address, and expires itself.
+  /^\/highlight-links\/[^/]+$/,
   // A place search carries its billing session, and a place's details end
   // it: neither means anything later.
   /^\/locations(\/|$)/,

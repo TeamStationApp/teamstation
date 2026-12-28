@@ -22,6 +22,11 @@ describe('sentry scrub', function () {
       `https://app.example.test/signin/${FILTERED}`
     ],
     ['/i/INVITE42?ref=x', `/i/${FILTERED}`],
+    ['/h/1aB3xYz7KmN4pQr8StU2vW', `/h/${FILTERED}`],
+    [
+      'POST /api/v1/highlight-links/1aB3xYz7KmN4pQr8StU2vW/viewers',
+      `POST /api/v1/highlight-links/${FILTERED}/viewers`
+    ],
     [
       'https://app.example.test/c/invite/INVITE42',
       `https://app.example.test/c/invite/${FILTERED}`
