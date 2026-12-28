@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fixed: Adding an existing player from Set Team Rosters or Coach Game says who was notified once the add reaches the server, also when the add was made offline
+- fixed: On a tablet or computer, Coach Game's confirmations stand above its Cancel and Save Rosters buttons instead of over them
 - changed: Test infrastructure: an end-to-end stack is made on one of our own VM hosts when one has room, and goes on to the next place when a host is full, away or fails to make it
 - fixed: Tests: the roster editor's test bundles build in batches that read the app once, instead of once a bundle, so the check of those bundles no longer runs out of time
 - fixed: Tests: the live scoreboard's tests of a database short of connections wait for each check, instead of failing on a busy test machine

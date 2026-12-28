@@ -3,7 +3,7 @@ import { describe, it } from 'mocha'
 
 import { lstrings } from '../locales/strings'
 import { OFFLINE_BANNER } from '../sync/useOffline'
-import { nextReconnect, scoringNotice } from './scoringNotice'
+import { nextReconnect, outranksEvent, scoringNotice } from './scoringNotice'
 
 const saved = { pending: 0, offline: false, readOnly: false, problem: null }
 const line = (
@@ -47,6 +47,21 @@ describe('the scoring notice', function () {
         ).equals(null)
       })
   }
+  for (const [name, input, outranks] of [
+    ['a held game', { held: 'Not sent: refused' }, true],
+    ['a refused save', { status: { ...saved, problem: 'refused' } }, true],
+    ['a roster conflict', { rosterConflict: true }, true],
+    ['a game only read', { status: { ...saved, readOnly: true } }, true],
+    [
+      'plays waiting',
+      { status: { ...saved, offline: true, pending: 2 } },
+      false
+    ],
+    ['nothing', {}, false]
+  ] as const)
+    it(`${outranks ? 'keeps' : 'does not keep'} an event from being seen for ${name}`, function () {
+      expect(outranksEvent({ status: saved, ...input })).equals(outranks)
+    })
   it('keeps ordinary saves silent and uses the singular for one queued play', function () {
     expect(line({})).equals(null)
     expect(line({ status: { ...saved, pending: 1 } })).equals(null)

@@ -40,6 +40,22 @@ export function scoringNotice(input: {
   return { text, kind: 'report' }
 }
 
+/** Whether what the bar says now would keep an `event` from being seen. */
+export function outranksEvent(
+  input: Pick<
+    Parameters<typeof scoringNotice>[0],
+    'held' | 'status' | 'rosterConflict'
+  >
+): boolean {
+  const said = scoringNotice({
+    ...input,
+    event: '',
+    phoneOffline: false,
+    reconnecting: false
+  })
+  return said?.text !== ''
+}
+
 /**
  * Whether the screen is still owed a `Saving…` for having been offline: set
  * once it is offline, kept while it is back with something going out, and

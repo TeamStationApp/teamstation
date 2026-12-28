@@ -5910,6 +5910,226 @@ describe('the phone outbox', function () {
       ])
     })
 
+    describe('who was told of an existing player’s add', function () {
+      const member = userIdOfGumbo(777)
+      const MOOKIE = { [member]: 'Mookie B' }
+      type Phone = ReturnType<typeof phone>
+
+      /** The server's answer to his add, with `more` beside his entry. */
+      const landedWith = (more: Record<string, unknown>): Answer => ({
+        status: 201,
+        body: {
+          ...(serverEntry(777, 'Mookie') as object),
+          userId: member,
+          ...more
+        }
+      })
+      const guardians = landedWith({
+        notice: { requestId: 'req_1', told: 'guardians' }
+      })
+      const said = (notices: OutboxNotice[]): OutboxNotice[] =>
+        notices.filter(notice => notice.reconcileScoring !== true)
+
+      /** A phone holding g1 and the home team's rosters, and what it is told. */
+      async function telling(
+        post: Handler,
+        wrap?: (store: DocumentStore) => DocumentStore
+      ): Promise<{ p: Phone; notices: OutboxNotice[] }> {
+        const p = phone(
+          server(
+            {
+              '/games/g1': gameDoc,
+              '/teams/home/roster': homeRoster,
+              '/teams/home/roster?includeFullNames=true': homeRoster
+            },
+            post
+          ),
+          wrap
+        )
+        // Heard from the start: a queue kept from before goes out with the
+        // first reads.
+        const notices: OutboxNotice[] = []
+        p.client.subscribeOutboxNotices(notice => notices.push(notice))
+        await p.client.game('g1')
+        await p.client.roster('home')
+        await p.client.roster('home', { includeFullNames: true })
+        return { p, notices }
+      }
+      const addToTeam = async (
+        p: Phone,
+        deviceNames: Record<string, string> = MOOKIE
+      ): Promise<unknown> =>
+        await p.client.addExistingRosterPlayer(
+          'home',
+          { userId: member, jersey: '50', positions: [] },
+          { background: true, deviceNames }
+        )
+      /** The link is back: the queue goes out, and its answers land. */
+      const synced = async (p: Phone): Promise<void> => {
+        p.clock.now += 60_000
+        p.client.wakeOutbox(true)
+        await p.client.drainOutbox()
+        await p.client.drainOutbox()
+      }
+
+      it('says it once, when the add queued offline lands and not before', async function () {
+        let online = false
+        const { p, notices } = await telling(() =>
+          online ? guardians : 'offline'
+        )
+        expect(await addToTeam(p)).property('entry')
+        await p.client.drainOutbox()
+        expect(p.rows()).length(1)
+        expect(said(notices), 'with no signal').deep.equals([])
+        online = true
+        await synced(p)
+        expect(p.rows()).deep.equals([])
+        expect(said(notices)).deep.equals([
+          {
+            teamId: 'home',
+            message: 'Mookie B was added. Their guardians were notified.',
+            added: true
+          }
+        ])
+      })
+
+      for (const [told, words] of [
+        ['player', 'They were notified.'],
+        ['coaches', 'Their coaches were notified.'],
+        [undefined, 'Their guardians were notified.']
+      ] as const)
+        it(`names the tier the server told: ${told ?? 'none given'}`, async function () {
+          const { p, notices } = await telling(() =>
+            landedWith({
+              notice: {
+                requestId: 'req_1',
+                ...(told == null ? {} : { told })
+              }
+            })
+          )
+          await addToTeam(p)
+          await synced(p)
+          expect(said(notices).map(notice => notice.message)).deep.equals([
+            `Mookie B was added. ${words}`
+          ])
+        })
+
+      it('names the game of a pool add', async function () {
+        const { p, notices } = await telling(() =>
+          landedWith({
+            pool: true,
+            notice: { requestId: 'req_1', told: 'guardians' }
+          })
+        )
+        await p.client.addExistingGuest(
+          'g1',
+          'home',
+          { userId: member, jersey: null, positions: [] },
+          'home',
+          { background: true, deviceNames: MOOKIE }
+        )
+        await synced(p)
+        expect(p.rows()).deep.equals([])
+        expect(said(notices)).deep.equals([
+          {
+            gameId: 'g1',
+            message: 'Mookie B was added. Their guardians were notified.',
+            added: true
+          }
+        ])
+      })
+
+      for (const [what, more] of [
+        ['with no notice', {}],
+        ['of a player on the roster already', { unchanged: true }],
+        [
+          'that told somebody this build does not know',
+          { notice: { requestId: 'req_1', told: 'umpires' } }
+        ],
+        ['whose notice names no request', { notice: { told: 'guardians' } }]
+      ] as Array<[string, Record<string, unknown>]>)
+        it(`says nothing of an answer ${what}, and lands the add`, async function () {
+          const { p, notices } = await telling(() => landedWith(more))
+          await addToTeam(p)
+          await synced(p)
+          expect(p.rows()).deep.equals([])
+          expect(said(notices)).deep.equals([])
+          expect(
+            JSON.parse(String(p.document(rosterKey('home'))!.body))
+              .filter((entry: { userId: string }) => entry.userId === member)
+              .map((entry: { gumboId: number }) => entry.gumboId)
+          ).deep.equals([777])
+        })
+
+      it('leaves an add that could not be queued, and was sent at once, to its caller', async function () {
+        let full = false
+        const { p, notices } = await telling(
+          () => guardians,
+          store => ({
+            ...store,
+            atomically: async run => {
+              if (full) {
+                full = false
+                throw new Error('the disk is full')
+              }
+              return await store.atomically(run)
+            }
+          })
+        )
+        full = true
+        expect(await addToTeam(p)).deep.include({
+          noticeId: 'req_1',
+          told: 'guardians'
+        })
+        await synced(p)
+        expect(p.rows()).deep.equals([])
+        expect(said(notices)).deep.equals([])
+      })
+
+      it('says it when such an add gets no answer and lands from the queue', async function () {
+        let full = false
+        let online = false
+        const { p, notices } = await telling(
+          () => (online ? guardians : 'offline'),
+          store => ({
+            ...store,
+            atomically: async run => {
+              if (full) {
+                full = false
+                throw new Error('the disk is full')
+              }
+              return await store.atomically(run)
+            }
+          })
+        )
+        full = true
+        // The phone's own answer, since the server gave none.
+        expect(await addToTeam(p)).deep.include({ noticeId: null })
+        expect(p.rows()).length(1)
+        expect(said(notices)).deep.equals([])
+        online = true
+        await synced(p)
+        expect(p.rows()).deep.equals([])
+        expect(said(notices).map(notice => notice.message)).deep.equals([
+          'Mookie B was added. Their guardians were notified.'
+        ])
+      })
+
+      for (const kept of [true, false])
+        it(`names him ${kept ? 'as the phone kept him' : 'as the server does, with no name kept,'} after the store is opened again`, async function () {
+          const first = await telling(() => 'offline')
+          await addToTeam(first.p, { [member]: 'Mookie Betts' })
+          await first.p.client.drainOutbox()
+          if (!kept) first.p.sql('UPDATE outbox SET names = NULL')
+          const { p, notices } = await telling(() => guardians)
+          await synced(p)
+          expect(p.rows()).deep.equals([])
+          expect(said(notices).map(notice => notice.message)).deep.equals([
+            `${kept ? 'Mookie Betts' : 'Mookie B'} was added. Their guardians were notified.`
+          ])
+        })
+    })
+
     it('refuses a background write of a game not on the phone, and lands another game’s beside it', async function () {
       // g1 is not on the phone, so leaving a player off it has no answer of
       // the phone's; g2 is.

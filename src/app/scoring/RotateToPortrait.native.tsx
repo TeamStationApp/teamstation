@@ -2,3 +2,7 @@
 export function RotateToPortrait(): null {
   return null
 }
+
+export function usePhoneLandscape(): boolean {
+  return false
+}
