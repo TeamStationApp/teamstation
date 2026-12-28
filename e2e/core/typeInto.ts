@@ -761,14 +761,37 @@ export function keyboardTop(
   return keyboardOf(screen, nodes)?.box.y
 }
 
+/** The ids of the buttons on Safari's form toolbar. */
+const FORM_TOOLBAR_BUTTONS = ['Previous', 'Next', 'Done']
+
+/** Whether `node` is Safari's form toolbar: a toolbar that holds all three of its buttons. */
+function isFormToolbar(node: FocusNode): boolean {
+  if (node.type !== 'Toolbar') return false
+  const holdsId = (within: FocusNode, id: string): boolean =>
+    (within.children ?? []).some(child => child.id === id || holdsId(child, id))
+  return FORM_TOOLBAR_BUTTONS.every(id => holdsId(node, id))
+}
+
+/** The id Safari gives its address bar at the foot of the screen starts so. */
+const ADDRESS_CAPSULE = 'CapsuleNavigationBar'
+/** How far above the form toolbar the capsule may end and still stand on it: 10 points on an iPhone 15. */
+const CAPSULE_GAP = 20
+
 /**
  * The top of what the keyboard covers: the keyboard's top, or higher where
  * a bar listed apart from it stands on it, Safari's Previous/Next/Done
  * toolbar or the iPad's shortcut bar (58 points above the Keyboard node).
  * A bar is a node other than `field` whose bottom meets the keyboard's top
- * and that spans half the screen's width, no taller than BAR_MAX; Safari's
- * toolbar is found by its buttons' ids. Nothing when no keyboard is on
- * screen.
+ * and that spans half the screen's width, no taller than BAR_MAX. Safari's
+ * toolbar ends above the keyboard, so it is found by its buttons, and
+ * measured from its own top edge (`isFormToolbar`): it takes the taps above
+ * its buttons too, 5 points of them on an iPhone 15. A tree that lists the
+ * buttons alone is measured from those. With its address bar at the foot of
+ * the screen, Safari lifts a small capsule of it onto that toolbar (y 451
+ * to 483, over a toolbar at 493), and that counts as well: both recorded
+ * taps on a field that ran under it were lost, each 15 points above its
+ * listed top. An address bar elsewhere, as at the top, covers nothing here.
+ * Nothing when no keyboard is on screen.
  */
 export function coveredFrom(
   screen: Bounds | undefined,
@@ -791,12 +814,20 @@ export function coveredFrom(
       continue
     const { box } = inAppAxes(screen, node.bounds, keyboard.listedX)
     if (box.y >= top || box.y < top - BAR_MAX) continue
-    const toolbar = ['Previous', 'Next', 'Done'].includes(node.id ?? '')
+    const toolbar =
+      FORM_TOOLBAR_BUTTONS.includes(node.id ?? '') || isFormToolbar(node)
     const bar =
       Math.abs(box.y + box.height - top) <= 4 &&
       box.height <= BAR_MAX &&
       box.width >= screen.width / 2
     if (toolbar || bar) covered = Math.min(covered, box.y)
+  }
+  const bars = covered
+  for (const { id, bounds } of nodes) {
+    if (bounds == null || id?.startsWith(ADDRESS_CAPSULE) !== true) continue
+    const bottom = bounds.y + bounds.height
+    if (bounds.y < bars && bottom >= bars - CAPSULE_GAP)
+      covered = Math.min(covered, bounds.y)
   }
   return covered
 }

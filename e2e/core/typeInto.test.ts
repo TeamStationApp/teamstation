@@ -8,6 +8,7 @@ import { inRun } from './runScope'
 import {
   CLOSE_BOX,
   FILL_BOX,
+  flatTree,
   PHONE,
   SAVED_ACCOUNT,
   savedPasswordSheetNode,
@@ -19,6 +20,7 @@ import {
   coveredFrom,
   fieldHolds,
   fieldTap,
+  type FocusNode,
   keyboardTop,
   keysOf,
   pickField,
@@ -1593,6 +1595,197 @@ describe('typeIntoField with the keyboard over the field, a tap not refused', fu
       ['tap', { id: 'login-password' }],
       ['type', { text: 'pw' }]
     ])
+  })
+})
+
+/**
+ * Safari's form toolbar as an iPhone lists it, its top edge at `top`: the
+ * container around it, the toolbar, and its buttons 5 points further down,
+ * but those `without` names.
+ */
+function formToolbar(top: number, without: string[] = []): FocusNode {
+  return {
+    bounds: { x: 0, y: top - 10, width: 390, height: 68 },
+    children: [
+      {
+        type: 'Toolbar',
+        bounds: { x: 0, y: top, width: 390, height: 48 },
+        children: [
+          { id: 'Previous', x: 16 },
+          { id: 'Next', x: 60 },
+          { id: 'Done', x: 320 }
+        ]
+          .filter(({ id }) => !without.includes(id))
+          .map(({ id, x }) => ({
+            id,
+            type: 'Button',
+            bounds: { x, y: top + 5, width: 38, height: 38 }
+          }))
+      }
+    ]
+  }
+}
+
+/** The keyboard under that toolbar. */
+const PHONE_KEYBOARD: FocusNode = {
+  type: 'Keyboard',
+  bounds: { x: 0, y: 568, width: 390, height: 226 }
+}
+
+/** Safari's address bar at the foot of the screen, lifted over the form toolbar while the keyboard is up. */
+function addressCapsule(top: number): FocusNode {
+  return {
+    id: 'CapsuleNavigationBar?isSelected=true',
+    type: 'Other',
+    bounds: { x: 115, y: top, width: 164, height: 32 }
+  }
+}
+
+describe("typeIntoField with Safari's form toolbar over the field", function () {
+  const PASSWORD = { id: 'login-password', name: 'Password' }
+
+  /** What is covered on an iPhone whose keyboard has `bars` above it. */
+  const covered = (...bars: FocusNode[]): number | undefined =>
+    coveredFrom(PHONE, flatTree([...bars, PHONE_KEYBOARD]))
+
+  it("counts the toolbar as covered from its own top edge, above its buttons'", function () {
+    expect(covered(formToolbar(493))).equals(493)
+    expect(covered(formToolbar(466))).equals(466)
+  })
+
+  it('counts the buttons where the tree lists no toolbar around them', function () {
+    const buttons = formToolbar(493).children?.[0].children ?? []
+    expect(buttons).has.length(3)
+    expect(covered(...buttons)).equals(498)
+  })
+
+  it('passes over a toolbar without the three buttons, one below the top of the keyboard, and one too far above it', function () {
+    expect(covered(formToolbar(493, ['Previous', 'Next', 'Done']))).equals(568)
+    expect(covered(formToolbar(493, ['Done']))).equals(498)
+    expect(covered(formToolbar(600))).equals(568)
+    expect(covered(formToolbar(440))).equals(568)
+  })
+
+  it("counts Safari's address capsule where it stands on the toolbar, listed before or after it", function () {
+    expect(covered(formToolbar(493), addressCapsule(451))).equals(451)
+    expect(covered(addressCapsule(451), formToolbar(493))).equals(451)
+    // The toolbar's higher place puts the capsule over 120 points above the keyboard.
+    expect(covered(formToolbar(466), addressCapsule(424))).equals(424)
+    expect(covered(addressCapsule(526))).equals(526)
+  })
+
+  it('passes over an address bar that stands on neither the toolbar nor the keyboard', function () {
+    expect(covered(formToolbar(493), addressCapsule(60))).equals(493)
+    expect(covered(formToolbar(493), addressCapsule(440))).equals(493)
+    expect(covered(formToolbar(493), addressCapsule(770))).equals(493)
+    expect(coveredFrom(PHONE, flatTree([addressCapsule(770)]))).equals(
+      undefined
+    )
+  })
+
+  it('reads a toolbar an iPad in landscape lists turned, and its shortcut bar as before', function () {
+    const app = { x: 0, y: 0, width: 1210, height: 834 }
+    const keyboard = {
+      type: 'Keyboard',
+      bounds: { x: 3, y: 0, width: 370, height: 1210 }
+    }
+    const shortcuts = {
+      type: 'Other',
+      bounds: { x: 373, y: 0, width: 58, height: 1210 }
+    }
+    const buttons = ['Previous', 'Next', 'Done'].map((id, at) => ({
+      id,
+      type: 'Button',
+      bounds: { x: 405, y: 20 + at * 44, width: 38, height: 38 }
+    }))
+    const toolbar = {
+      type: 'Toolbar',
+      bounds: { x: 400, y: 0, width: 48, height: 1210 },
+      children: buttons
+    }
+    expect(coveredFrom(app, [{ bounds: app }, keyboard, shortcuts])).equals(406)
+    expect(
+      coveredFrom(app, [
+        { bounds: app },
+        keyboard,
+        shortcuts,
+        toolbar,
+        ...buttons
+      ])
+    ).equals(389)
+  })
+
+  /**
+   * Safari's password form with the keyboard and the toolbar up, Password at
+   * `fieldY` until the form is dragged up or scrolled, and `bars` as well.
+   */
+  function safari(
+    fieldY: number,
+    ...bars: FocusNode[]
+  ): {
+    device: Record<string, any>
+    calls: unknown[]
+  } {
+    const calls: unknown[] = []
+    let y = fieldY
+    const device: Record<string, any> = {
+      platformInfo: async () => ({ platform: 'ios' }),
+      hierarchy: async () => ({
+        type: 'Application',
+        bounds: PHONE,
+        children: [
+          {
+            type: 'WebView',
+            children: [
+              {
+                id: 'Password',
+                type: 'SecureTextField',
+                bounds: { x: 32, y, width: 326, height: 48 }
+              }
+            ]
+          },
+          ...bars,
+          formToolbar(493),
+          PHONE_KEYBOARD
+        ]
+      }),
+      swipe: async (args: { startY: number; endY: number }) => {
+        calls.push('swipe')
+        y -= args.startY - args.endY
+      },
+      scrollUntilVisible: async () => {
+        calls.push('scroll')
+        y = 300
+      },
+      tapOn: async (selector: unknown) => {
+        calls.push(selector)
+      },
+      eraseText: async () => undefined,
+      inputText: async ({ text }: { text: string }) => {
+        calls.push(text)
+      }
+    }
+    return { device, calls }
+  }
+  const TIMING = { focusMs: 0, anyFocusMs: 0, stillMs: 0 }
+
+  it('never taps a field where the toolbar lies over its middle, above the buttons', async function () {
+    const { device, calls } = safari(472)
+    delete device.swipe
+    await typeIntoField(device, PASSWORD, 'pw', TIMING)
+    expect(calls).deep.equals(['scroll', { point: '195,324' }, 'pw'])
+  })
+
+  it('drags a field that ends just above the toolbar clear of it before the tap', async function () {
+    const { device, calls } = safari(440)
+    await typeIntoField(device, PASSWORD, 'pw', TIMING)
+    expect(calls).deep.equals(['swipe', { point: '195,373' }, 'pw'])
+  })
+
+  it("drags a field that runs under Safari's address capsule clear of it before the tap", async function () {
+    const { device, calls } = safari(412, addressCapsule(451))
+    await typeIntoField(device, PASSWORD, 'pw', TIMING)
+    expect(calls).deep.equals(['swipe', { point: '195,331' }, 'pw'])
   })
 })
 
