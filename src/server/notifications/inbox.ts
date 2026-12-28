@@ -28,6 +28,7 @@ import {
 } from '../access'
 import { onePerson } from '../admin/people'
 import type { Actor } from '../auth/sessions'
+import { anyOf } from '../db/anyOf'
 import type {
   Database,
   GroupRequestsTable,
@@ -932,40 +933,60 @@ export interface PendingAnswer {
 }
 
 /**
- * Who may answer one request beyond its sides' staff, as `candidateRequests`
- * finds it for each of them: the owner of a verified address a side names,
- * everybody it was already recorded for, a player's guardians (and the player
- * of a player add), and, for a game, the admins of its division (`divisionIds`,
- * answered as a division side). For the bell's notice, read once per request.
+ * Who may answer these requests beyond their sides' staff, as
+ * `candidateRequests` finds it for each of them: the owner of a verified
+ * address a side names, everybody one was already recorded for, a player's
+ * guardians (and the player of a player add), and, for a game, the admins of
+ * its division (`divisionIds`, answered as a division side). For the bell's
+ * notices, in one set of reads however many requests there are.
  */
 export async function requestAnswerers(
   db: Kysely<Database>,
-  requestId: string
+  requestIds: readonly string[]
 ): Promise<{ userIds: string[]; divisionIds: string[] }> {
-  const request = await db
+  if (requestIds.length === 0) return { userIds: [], divisionIds: [] }
+  const requests = await db
     .selectFrom('group_requests')
-    .select(['kind', 'terms'])
-    .where('id', '=', requestId)
-    .executeTakeFirst()
-  if (request == null) return { userIds: [], divisionIds: [] }
-  const terms = (
-    typeof request.terms === 'string'
-      ? JSON.parse(request.terms)
-      : request.terms
-  ) as {
-    playerUserId?: unknown
-    userId?: unknown
-    game?: { divisionId?: unknown }
-  } | null
-  const addresses = (
-    await db
-      .selectFrom('group_request_sides')
-      .select('scope_id')
-      .where('request_id', '=', requestId)
-      .where('scope_type', '=', 'user')
-      .where('scope_id', 'like', 'email:%')
-      .execute()
-  ).map(side => side.scope_id.slice('email:'.length).toLowerCase())
+    .select(['id', 'kind', 'terms'])
+    .where('id', '=', anyOf(requestIds))
+    .execute()
+  if (requests.length === 0) return { userIds: [], divisionIds: [] }
+  const found = requests.map(request => request.id)
+  const players = new Set<string>()
+  const userIds = new Set<string>()
+  const divisionIds = new Set<string>()
+  for (const { kind, terms: stored } of requests) {
+    const terms = (
+      typeof stored === 'string' ? JSON.parse(stored) : stored
+    ) as {
+      playerUserId?: unknown
+      userId?: unknown
+      game?: { divisionId?: unknown }
+    } | null
+    const player =
+      kind === 'guardian'
+        ? terms?.playerUserId
+        : kind === 'playerAdd'
+          ? terms?.userId
+          : undefined
+    if (typeof player === 'string') {
+      players.add(player)
+      if (kind === 'playerAdd') userIds.add(player)
+    }
+    const division = kind === 'game' ? terms?.game?.divisionId : undefined
+    if (typeof division === 'string') divisionIds.add(division)
+  }
+  const sides = await db
+    .selectFrom('group_request_sides')
+    .select('scope_id')
+    .distinct()
+    .where('request_id', '=', anyOf(found))
+    .where('scope_type', '=', 'user')
+    .where('scope_id', 'like', 'email:%')
+    .execute()
+  const addresses = sides.map(side =>
+    side.scope_id.slice('email:'.length).toLowerCase()
+  )
   const owners =
     addresses.length === 0
       ? []
@@ -973,34 +994,22 @@ export async function requestAnswerers(
           .selectFrom('user_emails')
           .select('user_id')
           .where('verified_at', 'is not', null)
-          .where(sql<string>`lower(email)`, 'in', addresses)
+          .where(sql<string>`lower(email)`, '=', anyOf(addresses))
           .execute()
+  for (const owner of owners) userIds.add(String(owner.user_id))
   const recorded = await db
     .selectFrom('notification_events')
     .select('recorded_recipients')
     .where('source_type', '=', 'groupRequest')
-    .where('source_id', '=', requestId)
+    .where('source_id', '=', anyOf(found))
     .execute()
-  const player =
-    request.kind === 'guardian'
-      ? terms?.playerUserId
-      : request.kind === 'playerAdd'
-        ? terms?.userId
-        : undefined
-  const players = typeof player === 'string' ? [player] : []
-  const guardians = players.length === 0 ? [] : await guardiansOf(db, players)
-  const division = request.kind === 'game' ? terms?.game?.divisionId : undefined
-  return {
-    userIds: [
-      ...new Set([
-        ...owners.map(row => String(row.user_id)),
-        ...recorded.flatMap(row => row.recorded_recipients.map(String)),
-        ...guardians,
-        ...(request.kind === 'playerAdd' ? players : [])
-      ])
-    ],
-    divisionIds: typeof division === 'string' ? [division] : []
-  }
+  for (const row of recorded)
+    for (const recipient of row.recorded_recipients)
+      userIds.add(String(recipient))
+  if (players.size > 0)
+    for (const guardian of await guardiansOf(db, [...players]))
+      userIds.add(guardian)
+  return { userIds: [...userIds], divisionIds: [...divisionIds] }
 }
 
 /** A read for one person, and who still waits on it. */
