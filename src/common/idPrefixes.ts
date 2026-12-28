@@ -28,6 +28,8 @@ export const idPrefixes = {
   game: 'gam',
   gamePlayArchive: 'gpa',
   gamePlayerStats: 'gps',
+  googleLink: 'glk',
+  googleSignIn: 'gsi',
   directorUpload: 'dup',
   invite: 'inv',
   inviteRedemption: 'ivr',
