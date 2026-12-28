@@ -39,9 +39,9 @@ import {
  * league administrator reads Lakes's other administrator, Cal Ripken, in
  * full on the people list and in the new-message picker, while the league's
  * plain member reads `Cal R`; Josh Smith and Josh Staumont both read
- * `Josh S` to the member, told apart by their affiliation lines; every
- * person, team and league tile sits on its tint; the division, which has no
- * picture, draws the league's; a Demo Hawks practice names its coach in full
+ * `Josh S` to the member on the division's people list, told apart by their
+ * affiliation lines; every person, team and league tile sits on its tint; the
+ * division, which has no picture, draws the league's; a Demo Hawks practice names its coach in full
  * for the administrator and short for the member; and the division's coach
  * reads a player Demo Owls holds only by an open add short, with no guardian
  * of his. Each scenario seeds its own world and signs in as its reader.
@@ -53,6 +53,12 @@ import {
  * golden would catch part way.
  */
 const STILL = { still: true }
+
+/**
+ * A desktop's window, for the division's people: a spectator's row there has
+ * a pill beside the name, which on a phone cuts the affiliation line short.
+ */
+const DESKTOP = { width: 1280, height: 900 }
 
 /** Throws the problem a geometry check found, if any. */
 function holds(problem: string | undefined): void {
@@ -73,8 +79,9 @@ async function reader(
 }
 
 /**
- * Makes the two Joshes members of Lakes, so the member's list of it
- * holds them: nobody is on a league's list only for playing.
+ * Makes the two Joshes members of Lakes, so its division's list holds them,
+ * among its spectators: nobody is on that list only for playing, and a
+ * league's own list holds its admins and staff alone.
  */
 async function joshesJoinLakes(
   ctx: HarnessContext,
@@ -326,8 +333,8 @@ export default defineHarness({
     'twin-names-with-lines': async ctx => {
       const world = await ctx.fixture('display-names')
       await joshesJoinLakes(ctx, world)
-      const web = await signedInPage(ctx, 'member', PHONE, STILL)
-      await openSettled(ctx, web, screens(world).leaguePeople, 'Josh S')
+      const web = await signedInPage(ctx, 'member', DESKTOP, STILL)
+      await openSettled(ctx, web, screens(world).divisionPeople, 'Josh S')
       await scrollTo(web, 'Josh S')
       await ctx.checkpoint('twin-names', {
         readBack: async () => {
