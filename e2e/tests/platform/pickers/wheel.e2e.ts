@@ -132,12 +132,14 @@ async function signedIn(
     web,
     teamId: world.ids.team,
     // The team is `Sox <nonce>`: its tile reads S and the nonce's first.
+    // A new game's date is the day of the run.
     golden: async () => {
       const masks = await seedGolden(
         m,
         {
           nonce: world.nonce,
-          texts: [`S${world.nonce.slice(0, 1).toUpperCase()}`]
+          texts: [`S${world.nonce.slice(0, 1).toUpperCase()}`],
+          patterns: [/[0-9]{4}-[0-9]{2}-[0-9]{2}/]
         },
         web
       )
@@ -149,6 +151,7 @@ async function signedIn(
       // header, tinted from his id, and the status bar's clock.
       return {
         ...masks,
+        excludeIosStatusBar: true,
         maxDifferingPercent: 0.5,
         reason:
           "the dimmed page under the picker keeps the coach's avatar, tinted from his id, and the phone's clock, which no selector reaches while the picker is up"
@@ -348,12 +351,13 @@ export default defineHarness({
       await p.open(`groups/team/${p.teamId}/settings`, 'Player Name Privacy')
       await p.dragToQuarter(/^Player Name Privacy/)
       // The drag ends some pixels off from run to run, and the page dimmed
-      // under the picker is in the picture: the same place every run, a
-      // little further up, with all of the team's name under the header.
+      // under the picker is in the picture: the same place every run, with
+      // all of the team's name under the header. With no players the page ends
+      // with the row's text 238 down an iPhone, so it can go no further up.
       if (ctx.surface === 'ios-app')
         await pinToPixel(p.m, 'Player Name Privacy.*', {
           header: ['Back'],
-          drawnAt: 205
+          drawnAt: 245
         })
       else if (ctx.surface === 'android-app')
         await pinUnderHeader(p.m, 'Player Name Privacy.*', { gap: 0.115 })
