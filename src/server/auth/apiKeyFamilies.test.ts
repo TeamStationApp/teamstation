@@ -169,7 +169,7 @@ describe('what an API key may call', function () {
     for (const [method, path] of [
       ['POST', '/auth/logout'],
       ['GET', '/oauth/approvals/oap_1'],
-      ['GET', '/join/CODE1'],
+      ['POST', '/join/CODE1/email-code'],
       ['DELETE', '/me/account'],
       ['PUT', '/me/account/password'],
       ['POST', '/me/account/password/reset'],
@@ -258,6 +258,10 @@ describe('what an API key may call', function () {
     expect(keyNeeds('POST', '/games/gam_1/highlight-links')).equals(
       'people:write'
     )
+    expect(keyNeeds('POST', '/games/gam_1/invites')).equals('people:write')
+    // An invite is read and redeemed as people; its sign-in code is refused.
+    expect(keyNeeds('GET', '/join/CODE1')).equals('people:read')
+    expect(keyNeeds('POST', '/join/CODE1/redeem')).equals('people:write')
     expect(keyNeeds('GET', '/highlight-links/key')).equals('video:read')
     expect(keyNeeds('POST', '/highlight-links/key/viewers')).equals(
       'video:write'

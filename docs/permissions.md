@@ -105,7 +105,7 @@ What each level can do. Staff and admins also see everything a member sees. "Chi
 | See a team's roster names, schedule thumbnails, scores, line scores and highlight list          |     ✓      |   ✓   |         ✓          |      ✓      |     ✓      |      ✓       |    ✓     |   ✓    |     ✓     |        |
 | See people's photos, open player pages, watch videos, see batting, pitching and box scores      |     ✓      |   ✓   |         ✓          |      ✓      |     ✓      |      ✓       |    ✓     |   ✓    |           |        |
 | Watch one game they were let into, with its plays and box score                                 |     ✓      |   ✓   |         ✓          |      ✓      |     ✓      |      ✓       |    ✓     |   ✓    |  one game |        |
-| Share a highlight of a team's game by link                                                      |     ✓      |   ✓   |         ✓          |      ✓      |     ✓      |      ✓       |  child   |players |           |        |
+| Share a highlight of a team's game by link, or invite to the game                               |     ✓      |   ✓   |         ✓          |      ✓      |     ✓      |      ✓       |  child   |players |           |        |
 | Edit players' names, jerseys, positions, bats and throws                                        |     ✓      |   ✓   |         ✓          |      ✓      |            |              |  child   |        |           |        |
 | See players' full names                                                                         |     ✓      |   ✓   |         ✓          |      ✓      |            |              |  child   |        |           |        |
 | Set walk-up songs                                                                               |     ✓      |   ✓   |                    |      ✓      |     ✓      |              |  child   |        |           |        |
@@ -448,6 +448,15 @@ A player of either team, that player's guardian, and anyone with a role on eithe
 - **Signed in, it opens the whole game** to that person, as above, and that lasts after the link has expired.
 
 The list of a game's highlights, with its thumbnails, needs login. Anyone signed in sees it, a member or not.
+
+### Inviting somebody to one game
+
+The same people can make an **invite to one game**: a link ending in six letters and digits.
+
+- **Anyone who opens it and logs in is let into that game**, as above. Many people can use one link. Somebody with no account can sign up first, whether or not the link turns out to be good.
+- **It works until 72 hours after the game's scheduled ending**, as the game stood when the link was made. Those already let in stay in.
+- **It is checked only after login.** An unknown code and an expired one get the same answer.
+- **Wrong codes lead to a wait.** An account can send two with no wait. The third starts a wait of 10 minutes, each further one doubles it, and the longest is 24 hours. Sending the same wrong code again doesn't count again, and a good code used for the first time clears the count. A team, division or league code that happens to be six such characters is checked the same way.
 
 Signed-out visitors see the public summary of a team: location, parents, staff, schedule and results. A member never gets the non-member view, whatever they follow, and that includes a member of the team's parent division or league, and members don't see the **Follow** button, because their groups are already on Home. Division and league pages don't change: someone who isn't in one sees its public summary, followed or not.
 
@@ -895,6 +904,9 @@ A team with a parent has its own admins, and the division's admins manage it _al
 **Can a team be a custodian? Can it be a parent?**
 A full team can be a custodian of placeholder teams. A team can never be a parent.
 
+**How do I let a grandparent watch one game without adding them to the team?**
+Send them the game's invite link. They log in and see that game, with its plays and box score, for good, and nothing else of either team. See [Inviting somebody to one game](#inviting-somebody-to-one-game).
+
 **What's the difference between a coach and an assistant?**
 Only the name. An assistant can do everything a coach can.
 
@@ -940,6 +952,7 @@ Where the rules live in code:
 | What a person can see                           | `src/server/access.ts` (`visibleScopes`, `canSeeTeam`, `canSeeGame`, `canSeePerson`)                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | Let into one game                               | `src/server/sharing/gameAccess.ts` (`grantGame`), `src/server/access.ts` (`VisibleScopes.gameIds`, `canSeeGame`, `visibleGamesWhere`, `asMember`)                                                                                                                                                                                                                                                                                                                                                            |
 | Sharing a highlight                             | `src/server/sharing/mayShare.ts` (`mayShareGame`), `src/server/sharing/highlightLinks.ts` (`makeHighlightLink`, `readHighlightLink`, `viewHighlightLink`)                                                                                                                                                                                                                                                                                                                                                    |
+| Inviting to one game                            | `src/server/sharing/gameInvites.ts` (`makeGameInvite`, `redeemCode`, `gameInviteDeadline`), `src/server/sharing/codeAttempts.ts` (`waitAfter`, `lockAttempts`, `countIncorrect`, `clearIncorrect`)                                                                                                                                                                                                                                                                                                           |
 | Roles given, for display                        | `src/server/access.ts` (`givenRolesOnTeam`, `givenRoleLevelsOnTeam`)                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | Names on plays, lineups and notifications       | `src/server/users/nameBook.ts` (`gameNames`, `teamNames`, `nameHalves`, `userNames`), `src/common/scoring/storedNames.ts` (`withoutNames`, `withNames`), `src/server/scoring/openRow.ts` (`resolveScoringGame`), `src/server/games/guestPlayers.ts` (`renameGuestPlayer`)                                                                                                                                                                                                                                    |
 | Full names                                      | `src/server/access.ts` (`mayEditName`, `canManageRoster`), `GET /players/:userId/name` in `src/server/routes/players.ts`, `GET /teams/:teamId/roster?includeFullNames=true` in `src/server/routes/teams.ts`                                                                                                                                                                                                                                                                                                  |

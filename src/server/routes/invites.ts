@@ -3,8 +3,14 @@ import { Router } from 'express'
 import type { Kysely } from 'kysely'
 
 import { asLiteral } from '../../common/asLiteral'
-import { badRequest, notFound, unauthorized } from '../../common/errors'
+import {
+  badRequest,
+  forbidden,
+  notFound,
+  unauthorized
+} from '../../common/errors'
 import type { RequestTerms } from '../../common/notifications'
+import { isGameCode } from '../../common/shareLinks'
 import { adminScopes } from '../access'
 import { allowedAppOrigin } from '../appLinks/appOrigin'
 import { asSignInOrigin, createEmailCode, signInLink } from '../auth/emailCodes'
@@ -14,8 +20,8 @@ import {
   type LimitRule,
   recordAttempts
 } from '../auth/rateLimit'
+import { isApiToken } from '../auth/sessions'
 import type { Database } from '../db/database'
-import { currentActor } from '../groups/rights'
 import {
   alreadyInScope,
   createInvite,
@@ -26,13 +32,18 @@ import {
   type InviteScopeType,
   listInvites,
   mayInviteTo,
-  redeemInvite,
+  redeemGroupInvite,
   revokeInvite,
   scopeName
 } from '../invites/invites'
 import { setAudit } from '../middleware/withAudit'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
+import {
+  makeGameInvite,
+  redeemCode,
+  type RedeemedCode
+} from '../sharing/gameInvites'
 
 /**
  * Invite codes: making them, and coming in through one.
@@ -49,6 +60,10 @@ import { withAsync } from '../middleware/withErrors'
  *
  * An unknown code answers 404. A code is a secret, and telling a stranger
  * which of the ones they tried exist is the first half of guessing one.
+ *
+ * A code of six Base58 characters is a single game's (`/games/:gameId/invites`
+ * makes it), or a group's own of that shape. Being short, it is checked only
+ * by redeeming it, signed in: before that every one of them is the same 404.
  */
 
 const asScopeType = asLiteral('league', 'division', 'team')
@@ -211,16 +226,43 @@ export function inviteRoutes(
     })
   )
 
+  /** An invite to one game, for whoever may share it. */
+  router.post(
+    '/games/:gameId/invites',
+    requireActor,
+    withAsync(async (req, res) => {
+      const actor = req.actor
+      if (actor == null) throw unauthorized()
+      const gameId = pathParam(req.params.gameId)
+      const invite = await makeGameInvite(
+        db,
+        options.publicUrl ?? '',
+        actor,
+        gameId
+      )
+      // The code lets anybody in, so the row leaves it out.
+      setAudit(res.locals, {
+        entityType: 'gameInvite',
+        entityId: gameId,
+        after: { expiresAt: invite.expiresAt }
+      })
+      res.status(201).json(invite)
+    })
+  )
+
   /**
    * What is behind a code, for the screen the link opens.
    *
    * Answered signed in or not: somebody with no account needs to be told what
-   * they are being invited to before they hand over an address.
+   * they are being invited to before they hand over an address. A game's code
+   * is not looked up.
    */
   router.get(
     '/join/:code',
     withAsync(async (req, res) => {
-      const invite = await findInviteByCode(db, pathParam(req.params.code))
+      const code = codeParam(req.params.code)
+      if (isGameCode(code)) throw notFound()
+      const invite = await findInviteByCode(db, code)
       if (invite == null) throw notFound()
       const name = await scopeName(db, invite.scopeType, invite.scopeId)
       if (name == null) throw notFound()
@@ -259,33 +301,43 @@ export function inviteRoutes(
     })
   )
 
-  /** Redeem it for the person already signed in. */
+  /**
+   * Redeem it for the person already signed in, by their session, their API
+   * key or Tess. A machine token watches nothing, and its account is not let
+   * into a game, nor made to wait, for what it sent.
+   */
   router.post(
     '/join/:code/redeem',
     requireActor,
     withAsync(async (req, res) => {
       const actor = req.actor
       if (actor == null) throw unauthorized()
-      const invite = await findInviteByCode(db, pathParam(req.params.code))
-      if (invite == null) throw notFound()
-      const name = await scopeName(db, invite.scopeType, invite.scopeId)
-      if (name == null) throw notFound()
-      if (invite.requestId != null) await currentActor(db, actor)
-      const result = await redeemInvite(db, invite, actor.userId)
+      const code = codeParam(req.params.code)
+      let redeemed: RedeemedCode | undefined
+      if (isGameCode(code)) {
+        if (isApiToken(actor)) throw forbidden('Sign in to open this invite')
+        redeemed = await redeemCode(db, actor, code)
+      } else {
+        const invite = await findInviteByCode(db, code)
+        redeemed =
+          invite == null
+            ? undefined
+            : await redeemGroupInvite(db, actor, invite)
+      }
+      if (redeemed == null) throw notFound()
+      const { granted, scope } = redeemed
       setAudit(res.locals, {
-        entityType: 'invite',
-        entityId: invite.id,
+        ...('inviteId' in redeemed
+          ? { entityType: 'invite', entityId: redeemed.inviteId }
+          : { entityType: 'game', entityId: scope.id }),
         after: {
           userId: actor.userId,
-          scopeType: invite.scopeType,
-          scopeId: invite.scopeId,
-          granted: result.granted
+          scopeType: scope.kind,
+          scopeId: scope.id,
+          granted
         }
       })
-      res.json({
-        granted: result.granted,
-        scope: { kind: invite.scopeType, id: invite.scopeId, name }
-      })
+      res.json({ granted, scope })
     })
   )
 
@@ -299,7 +351,8 @@ export function inviteRoutes(
   router.post(
     '/join/:code/email-code',
     withAsync(async (req, res) => {
-      const code = pathParam(req.params.code)
+      const code = codeParam(req.params.code)
+      if (isGameCode(code)) throw notFound()
       const body = cleanBody(asJoinRequest, req.body)
       const appOrigin = allowedAppOrigin(
         body.appOrigin,
@@ -399,6 +452,11 @@ function whenOf(raw: string): Date {
 function pathParam(value: string | string[] | undefined): string {
   if (typeof value !== 'string' || value === '') throw notFound()
   return value
+}
+
+/** A code as it is looked up: without the spaces a paste may bring. */
+function codeParam(value: string | string[] | undefined): string {
+  return pathParam(value).trim()
 }
 
 function cleanBody<T>(cleaner: (raw: unknown) => T, raw: unknown): T {

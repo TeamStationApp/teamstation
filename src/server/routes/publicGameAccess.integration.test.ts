@@ -128,6 +128,7 @@ describe('public game access', function () {
       expect(game.canScore).equals(false)
       expect(game.canDj).equals(false)
       expect(game.canShare).equals(false)
+      expect(game.canInvite).equals(false)
       expect(game.coachSides).deep.equals([])
       expect(
         (

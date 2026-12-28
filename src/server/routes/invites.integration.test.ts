@@ -521,6 +521,39 @@ describe('invite codes', function () {
     expect(after.teamIds.has('tem_badgers')).equals(true)
   })
 
+  it('says nothing of a code of six Base58 characters until it is redeemed', async function () {
+    if (db == null) this.skip()
+    const made = await ask('/invites', COACH, 'POST', {
+      scopeType: 'team',
+      scopeId: 'tem_hawks',
+      code: 'Hawks7'
+    })
+    expect(made.status).equals(201)
+    // An address with nothing behind it answers the same.
+    const mailed = sent.length
+    for (const code of ['Hawks7', 'hawks7', 'zzzzz7']) {
+      for (const token of [undefined, BOSS]) {
+        const asked = await ask(`/join/${code}`, token)
+        expect([asked.status, asked.body]).deep.equals([
+          404,
+          { code: 'notFound', message: 'Not found' }
+        ])
+      }
+      const signIn = await ask(`/join/${code}/email-code`, undefined, 'POST', {
+        email: 'newfan@example.com'
+      })
+      expect(signIn.status).equals(404)
+    }
+    expect(sent.length).equals(mailed)
+
+    const joined = await ask('/join/hawks7/redeem', BOSS, 'POST', {})
+    expect(joined.status).equals(200)
+    expect(joined.body).deep.equals({
+      granted: true,
+      scope: { kind: 'team', id: 'tem_hawks', name: 'Demo Hawks' }
+    })
+  })
+
   it('stops a link without forgetting who came through it', async function () {
     if (db == null) this.skip()
     const made = await ask('/invites', COACH, 'POST', {

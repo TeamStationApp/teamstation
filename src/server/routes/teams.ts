@@ -101,6 +101,7 @@ import {
   gameTeamDivisions,
   type GameTeamsRow
 } from '../seasons/crossDivision'
+import { gameInviteDeadline } from '../sharing/gameInvites'
 import {
   makeHighlightLink,
   readHighlightLink,
@@ -752,6 +753,19 @@ export function teamRoutes(
         // The guests are shown only to a member.
         reader: nonMemberView ? undefined : readerOf(actor)
       })
+      const canShare =
+        !nonMemberView &&
+        roles != null &&
+        (await mayShareGame(
+          db,
+          actor,
+          { homeTeamId: game.home_team_id, awayTeamId: game.away_team_id },
+          roles
+        ))
+      const deadline = gameInviteDeadline({
+        startAt: game.start_at,
+        endAt: game.end_at
+      })
       const answer = {
         id: game.id,
         umpires: await gameUmpires(
@@ -842,17 +856,11 @@ export function teamRoutes(
                   side === 'home' ? game.home_team_id : game.away_team_id
                 )
               ),
-        // Whether to offer this game's links. The routes that make them ask
-        // the same rule themselves.
-        canShare:
-          !nonMemberView &&
-          roles != null &&
-          (await mayShareGame(
-            db,
-            actor,
-            { homeTeamId: game.home_team_id, awayTeamId: game.away_team_id },
-            roles
-          )),
+        // Whether to offer this game's links, and an invite to it while one
+        // would still work. The routes that make them ask the same rules
+        // themselves.
+        canShare,
+        canInvite: canShare && deadline != null && deadline > new Date(),
         // Whether this is the non-member view, so the app draws it as one.
         nonMemberView,
         // Whether anything TeamStation scored is stored, so it can be

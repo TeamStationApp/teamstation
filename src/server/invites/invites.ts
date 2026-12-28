@@ -5,6 +5,7 @@ import type { Kysely } from 'kysely'
 import { badRequest, conflict, forbidden } from '../../common/errors'
 import { makeId } from '../../common/ids'
 import type { RequestTerms } from '../../common/notifications'
+import { isGameCode } from '../../common/shareLinks'
 import type { AdminScopes } from '../access'
 import type { Actor } from '../auth/sessions'
 import { lockKeys } from '../db/advisoryLocks'
@@ -16,6 +17,7 @@ import {
   relationshipSides,
   withdrawRelationshipRequest
 } from '../groups/requests'
+import { currentActor } from '../groups/rights'
 import { linkGuardian, type RelativeKind } from '../people/guardians'
 import { addToScope } from './people'
 
@@ -219,6 +221,19 @@ export async function findInviteByCode(
   return row == null ? undefined : shape(row)
 }
 
+/** The single game's invite with exactly this code, which keeps its case. */
+async function gameInviteOf(
+  db: Kysely<Database>,
+  code: string
+): Promise<{ code: string } | undefined> {
+  if (!isGameCode(code)) return undefined
+  return await db
+    .selectFrom('game_invites')
+    .select('code')
+    .where('code', '=', code)
+    .executeTakeFirst()
+}
+
 export async function findInviteById(
   db: Kysely<Database>,
   id: string
@@ -270,7 +285,8 @@ export async function createInvite(
 ): Promise<Invite> {
   const code =
     invite.code == null ? makeInviteCode() : cleanInviteCode(invite.code)
-  const taken = await findInviteByCode(db, code)
+  const taken =
+    (await findInviteByCode(db, code)) ?? (await gameInviteOf(db, code))
   if (taken != null) throw conflict('That code is already in use')
 
   const row = {
@@ -497,6 +513,31 @@ export async function redeemInvite(
 
     return { granted, scopeType: invite.scopeType, scopeId: invite.scopeId }
   })
+}
+
+/** A group's invite taken up, as the API answers it, and which invite it was. */
+export interface RedeemedGroup {
+  granted: boolean
+  scope: { kind: InviteScopeType; id: string; name: string }
+  inviteId: string
+}
+
+/**
+ * Takes up a group's invite for whoever is signed in, or answers undefined
+ * when its group is gone. One made out to a person is theirs alone, and no
+ * machine token takes it up for them.
+ */
+export async function redeemGroupInvite(
+  db: Kysely<Database>,
+  actor: Actor,
+  invite: Invite
+): Promise<RedeemedGroup | undefined> {
+  const { scopeType: kind, scopeId: id } = invite
+  const name = await scopeName(db, kind, id)
+  if (name == null) return undefined
+  if (invite.requestId != null) await currentActor(db, actor)
+  const { granted } = await redeemInvite(db, invite, actor.userId)
+  return { granted, scope: { kind, id, name }, inviteId: invite.id }
 }
 
 /**

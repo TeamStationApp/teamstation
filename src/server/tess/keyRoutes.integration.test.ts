@@ -592,6 +592,102 @@ describe('Tess on the routes an API key reaches', function () {
     expect(await stored()).not.includes(TESS_HIDDEN)
   })
 
+  it('redeems a game’s code and a team’s once the person confirms, on the count of their own incorrect codes', async () => {
+    const { db } = w.h
+    const userId = w.userId(101)
+    // A game of two teams he has nothing to do with.
+    const gameId = makeId('game')
+    await db
+      .insertInto('teams')
+      .values([
+        { id: 'tem_larks', name: 'Demo Larks' },
+        { id: 'tem_wrens', name: 'Demo Wrens' }
+      ])
+      .execute()
+    await db
+      .insertInto('games')
+      .values({
+        id: gameId,
+        home_team_id: 'tem_larks',
+        away_team_id: 'tem_wrens',
+        start_at: new Date()
+      })
+      .execute()
+    await db
+      .insertInto('game_invites')
+      .values({
+        code: 'aB3xYz',
+        game_id: gameId,
+        created_by: null,
+        expires_at: new Date(Date.now() + 3_600_000)
+      })
+      .execute()
+    await db
+      .insertInto('invites')
+      .values({
+        id: makeId('invite'),
+        code: 'larksfans',
+        scope_type: 'team',
+        scope_id: 'tem_larks'
+      })
+      .execute()
+    const redeem = async (
+      code: string
+    ): Promise<{ change: TessChange; note: string }> =>
+      await confirm(
+        await propose({
+          method: 'POST',
+          path: `/join/${code}/redeem`,
+          summary: 'Use the invite'
+        })
+      )
+    const letIn = async (): Promise<unknown[]> =>
+      await db
+        .selectFrom('game_access')
+        .select('game_id')
+        .where('user_id', '=', userId)
+        .execute()
+
+    // One by her and two by his own session: the third starts the wait.
+    expect((await redeem('wrngA1')).change.status).equals('failed')
+    for (const [code, details] of [
+      ['wrngA2', undefined],
+      ['wrngA3', { retryAfterSec: 600 }]
+    ] as const) {
+      const sent = await w.h.request('POST', `/join/${code}/redeem`, {})
+      expect(sent.status).equals(404)
+      expect(((await sent.json()) as Block).details).deep.equals(details)
+    }
+    expect((await redeem('aB3xYz')).change.status).equals('failed')
+    expect(await letIn()).deep.equals([])
+
+    await db
+      .updateTable('invite_code_attempts')
+      .set({ wait_until: new Date() })
+      .where('user_id', '=', userId)
+      .execute()
+    const change = await propose({
+      method: 'POST',
+      path: '/join/aB3xYz/redeem',
+      summary: 'Use the invite'
+    })
+    expect(await letIn()).deep.equals([])
+    const { change: ended, note } = await confirm(change)
+    expect(ended.status, note).equals('done')
+    expect(await letIn()).deep.equals([{ game_id: gameId }])
+
+    const team = await redeem('larksfans')
+    expect(team.change.status, team.note).equals('done')
+    expect(
+      await db
+        .selectFrom('memberships')
+        .select('role')
+        .where('user_id', '=', userId)
+        .where('team_id', '=', 'tem_larks')
+        .execute()
+    ).deep.equals([{ role: 'member' }])
+  })
+
   describe('merging another account', function () {
     const EMAIL = 'casey@example.com'
     const mergedInto = async (): Promise<string | null> =>
