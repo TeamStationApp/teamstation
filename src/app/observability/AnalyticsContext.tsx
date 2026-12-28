@@ -67,7 +67,7 @@ export function AnalyticsProvider({
         current.client.foreground(active)
       },
       () => {
-        current.client.flush().catch(() => {})
+        current.client.leaving()
       }
     )
     return () => {

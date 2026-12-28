@@ -285,4 +285,55 @@ describe('Analytics app lifecycle and funnel', () => {
       rows.filter(row => row.E === 'login_succeeded').map(row => row.P.mt)
     ).deep.equals(['email_code', 'link', 'password'])
   })
+  it('stores a follow in flight at pagehide before the page is gone; an answer that reaches a page already left (restored from the back/forward cache) adds no second row', async () => {
+    let answer = (_response: Response): void => {}
+    const client = new TeamStationClient({
+      baseUrl: '/api/v1',
+      fetch: async () =>
+        await new Promise<Response>(resolve => {
+          answer = resolve
+        })
+    })
+    // Nothing the page sends to the analytics is ever answered.
+    globalThis.fetch = async () => await new Promise<Response>(() => {})
+    await render()
+    const person = userIdOfGumbo(123)
+    analytics!.identify(person, 'synthetic-token')
+    client.captureAnalytics = () => analytics!.capture()
+    const stored = (): EventRecord[] =>
+      Object.keys(window.localStorage)
+        .filter(key => key.startsWith('analytics-v1:') && key.endsWith(person))
+        .flatMap(
+          key => JSON.parse(window.localStorage.getItem(key)!) as EventRecord[]
+        )
+        .filter(row => row.E === 'follow_changed')
+    /** Lets what is already settled run, and no timer or answer. */
+    const microtasks = async (): Promise<void> => {
+      for (let i = 0; i < 50; i++) await Promise.resolve()
+    }
+    await microtasks()
+    const following = client.follow({ kind: 'team', id: 'tem_example' })
+    await microtasks()
+    expect(stored()).deep.equals([])
+
+    window.dispatchEvent(new window.Event('pagehide'))
+    await microtasks()
+    const once = [{ id: 'tem_example', ty: 'team', ok: true }]
+    expect(stored().map(row => row.P)).deep.equals(once)
+
+    answer(
+      new Response(
+        JSON.stringify({
+          id: 'tem_example',
+          kind: 'team',
+          name: 'Demo Hawks',
+          imageUrl: null,
+          locality: null
+        })
+      )
+    )
+    await following
+    await microtasks()
+    expect(stored().map(row => row.P)).deep.equals(once)
+  })
 })

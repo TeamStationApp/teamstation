@@ -37,6 +37,8 @@ export class AnalyticsClient {
   private page?: { name: string; at: number }
   private active = true
   private closed = false
+  /** What to record if the page goes away before its request is answered. */
+  private readonly underWay = new Set<() => void>()
   private readonly now: () => number
   private readonly monotonic: () => number
 
@@ -154,10 +156,27 @@ export class AnalyticsClient {
   /** A request started by one account cannot finish as a different account. */
   capture(): AnalyticsSink {
     const generation = this.generation
-    return (event, properties) => {
+    const sink: AnalyticsSink = (event, properties) => {
       if (generation === this.generation)
         this.emit(event, properties).catch(() => {})
     }
+    sink.onLeaving = record => {
+      this.underWay.add(record)
+      return () => {
+        this.underWay.delete(record)
+      }
+    }
+    return sink
+  }
+
+  /**
+   * The page is going away: what is under way is recorded, and only then is
+   * everything flushed, so the flush carries it. The rows are stored first; a
+   * flush the browser cuts off is sent again by the next page.
+   */
+  leaving(): void {
+    for (const record of this.underWay) record()
+    this.flush().catch(() => {})
   }
 
   navigate(name: string): void {
