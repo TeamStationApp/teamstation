@@ -3,6 +3,7 @@ import { writeFileSync } from 'node:fs'
 import { expect } from 'chai'
 
 import { PASSWORD_VECTORS } from '../../../../src/common/passwordVectors'
+import { nfc, nfd } from '../../../../src/common/unicode/normalize'
 import { launchAppFresh } from '../../../core/cloudPhone'
 import type { FixtureAccount } from '../../../core/fixtures'
 import { masonCommand, masonGap } from '../../../core/masonGap'
@@ -12,6 +13,7 @@ import {
   type HarnessContext,
   type StackControl
 } from '../../../core/spec'
+import { focusField } from '../../../rigs/app/passwordForm'
 import {
   appLink,
   openInApp,
@@ -19,12 +21,13 @@ import {
 } from '../../../rigs/app/pointAtStack'
 
 /**
- * Which bytes the iOS app hashes for a non-ASCII password, with nothing
+ * Which bytes the phone apps hash for a non-ASCII password, with nothing
  * between the vector and the form but the clipboard (`pasted`) or the
- * driver's keys (`typed`). Each device vector in `passwordVectors.ts` is set
- * as the player's password on Account; the stored record is then tested, in
- * this process, against every encoding the phone could have hashed, through
- * `passwordMatches` on the record itself, so no sign-in attempt is spent.
+ * driver's keys (`typed`, on an iPhone). Each device vector in
+ * `passwordVectors.ts` is set as the player's password on Account; the stored
+ * record is then tested, in this process, against every encoding the phone
+ * could have hashed, through `passwordMatches` on the record itself, so no
+ * sign-in attempt is spent.
  * The result names the matching encoding per vector and never shows a
  * record or a hash.
  */
@@ -38,17 +41,11 @@ import {
 export function candidateForms(password: string): Array<[string, string]> {
   const emoji = /\p{Extended_Pictographic}/gu
   const accents: Array<[string, (text: string) => string]> = [
-    ['NFC', text => text.normalize('NFC')],
-    ['NFD', text => text.normalize('NFD')],
+    ['NFC', nfc],
+    ['NFD', nfd],
     ['as entered', text => text],
-    [
-      'accent mark dropped',
-      text => text.normalize('NFD').replace(/\p{M}/gu, '')
-    ],
-    [
-      'accent as spacing \u00b4',
-      text => text.normalize('NFD').replace(/\u0301/g, '\u00b4')
-    ]
+    ['accent mark dropped', text => nfd(text).replace(/\p{M}/gu, '')],
+    ['accent as spacing \u00b4', text => nfd(text).replace(/\u0301/g, '\u00b4')]
   ]
   const emojis: Array<[string, (text: string) => string]> = [
     ['emoji kept', text => text],
@@ -88,7 +85,9 @@ async function openAccount(
 ): Promise<{ m: any; appId: string; player: FixtureAccount }> {
   const world = await ctx.fixture('team-with-roster')
   const player = world.accounts.player
-  const appId = ctx.app('teamstation-ios')
+  const appId = ctx.app(
+    ctx.surface === 'ios-app' ? 'teamstation-ios' : 'teamstation-android'
+  )
   const m = await ctx.attach('user', { appId })
   await launchAppFresh(m, { appId })
   await pointAtStack(m, ctx.stack.origin, appId)
@@ -122,13 +121,13 @@ async function enter(
   value: string,
   how: 'pasted' | 'typed'
 ): Promise<void> {
-  await m.tapOn({ text: label })
-  await m.eraseText({ characters: 100 })
   if (how === 'pasted') {
     // Mason writes the clipboard with the value's exact bytes (a decomposed
     // accent stays two code points; on an iPhone since 2.2.0), then pastes
     // it through the field's edit menu. One that cannot write an iPhone's
-    // clipboard Blocks the row on iphone-clipboard.
+    // clipboard Blocks the row on iphone-clipboard. It is written before the
+    // field takes focus: Android answers a copy with an overlay, and a paste
+    // while that opened found no focused field (Pixel 10, 2026-12-27).
     await masonCommand(
       'iphone-clipboard',
       {
@@ -137,6 +136,10 @@ async function enter(
       },
       () => m.setClipboard({ text: value })
     )
+  }
+  await focusField(m, label)
+  await m.eraseText({ characters: 100 })
+  if (how === 'pasted') {
     await m.pasteText()
   } else {
     await m.inputText({ text: value })
@@ -180,11 +183,8 @@ async function setAndMatch(
   await openSetPassword(ctx, m, appId, player)
   await enter(m, 'New password', password, how)
   await enter(m, 'Confirm new password', password, how)
-  await m.scrollUntilVisible({
-    element: { text: 'Save password' },
-    direction: 'DOWN'
-  })
-  await m.tapOn({ text: 'Save password' })
+  // Clear of the tab bar, as a field is: a tap on Save under it opened Home.
+  await focusField(m, 'Save password')
   await m.assertVisible({ text: 'Password saved', timeout: 30000 })
   const { rows: stored } = await controlOf(ctx).sql(
     'SELECT password_hash FROM users WHERE id = $1',
@@ -220,6 +220,8 @@ async function parity(
     }
     rows.push(`| ${vector.id} | ${how} | ${found} |`)
   }
+  await ctx.checkpoint('last-saved', { expect: [{ text: 'Password saved' }] })
+  await m.takeScreenshot(ctx.artifact('last-saved.png'))
   const table = [
     `| vector | entered | the phone hashed |`,
     `| --- | --- | --- |`,
@@ -251,13 +253,21 @@ function expectedForm(id: string, how: 'pasted' | 'typed'): string {
   return how === 'typed' && emoji ? 'NFC, emoji dropped' : 'NFC, emoji kept'
 }
 
+/**
+ * The vectors a keyboard can enter as they are: it composes an accent, so the
+ * decomposed ones are pasted only, and so are the rare sequences, which the
+ * driver's keys would not enter as any keyboard does.
+ */
+const TYPED = ['ascii', 'parity-nfc', 'accent-nfc', 'emoji']
+
 export default defineHarness({
   id: 'account/password/native-parity',
   title:
-    'The iOS app hashes the bytes of a non-ASCII password that every other client hashes for it',
+    'The phone apps hash the bytes of a non-ASCII password that every other client hashes for it',
   kind: 'e2e',
   covers: [
     'src/common/passwordProtocol.ts',
+    'src/common/unicode/**',
     'src/app/platform/passwordKdfNative.ts',
     'src/app/platform/passwordKdf.native.ts',
     'src/app/components/NewPasswordFields.tsx'
@@ -268,24 +278,29 @@ export default defineHarness({
   surfaces: {
     'ios-app': {
       devices: [{ role: 'user', needs: ['ios-phone'], simulator: 'never' }]
+    },
+    'android-app': {
+      devices: [{ role: 'user', needs: ['android-phone'], simulator: 'never' }]
     }
   },
   services: [],
-  apps: ['teamstation-ios'],
+  apps: ['teamstation-ios', 'teamstation-android'],
   secrets: [],
   costUsd: 0,
-  minutes: 12,
+  minutes: 25,
   guards: [],
   faults: [],
   manual: false,
+  scenarioOn: {
+    typed: ['ios-app'],
+    'typed-decomposed': ['ios-app']
+  },
   scenarios: {
     pasted: async ctx => {
       await parity(ctx, 'pasted')
     },
-    // Typed, every vector a keyboard can enter: a keyboard composes an
-    // accent, so the decomposed vectors are pasted only.
     typed: async ctx => {
-      await parity(ctx, 'typed', id => !id.endsWith('-nfd'))
+      await parity(ctx, 'typed', id => TYPED.includes(id))
     },
     // The decomposed vectors typed by the driver's keys are not a path a
     // keyboard can take: typeText of a bare U+0301 put something into the

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- changed: Signing in with an address that has no account takes about as long as with one that has, and looks the same
+- changed: Many sign-in tries for addresses with no account no longer keep other people from signing in
+- fixed: A password with rare accents or scripts signs in on every phone and browser, whichever it was set on
+- fixed: A new password may count a Greek capital with a small iota as its uppercase letter, however it was typed
+- fixed: Signing in says "Too many attempts" when it could not check every form of an accented password, instead of calling the password wrong
 - fixed: Tests: the live scoreboard's tests of a database short of connections wait for each check, instead of failing on a busy test machine
 - fixed: Tests: the rating wheel's tests turn its frames by hand, instead of failing on a busy test machine
 - fixed: In the phone apps, buttons draw their icons whole, instead of losing a sliver off the bottom of icons such as Share and the settings gear

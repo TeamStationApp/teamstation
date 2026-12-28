@@ -962,10 +962,11 @@
     },
     {
       "id": "account/password/native-parity#pasted",
-      "title": "The iOS app hashes the bytes of a non-ASCII password that every other client hashes for it",
+      "title": "The phone apps hash the bytes of a non-ASCII password that every other client hashes for it",
       "kind": "e2e",
       "covers": [
         "src/common/passwordProtocol.ts",
+        "src/common/unicode/**",
         "src/app/platform/passwordKdfNative.ts",
         "src/app/platform/passwordKdf.native.ts",
         "src/app/components/NewPasswordFields.tsx"
@@ -986,15 +987,27 @@
               "simulator": "never"
             }
           ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "user",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
         }
       },
       "services": [],
       "apps": [
-        "teamstation-ios"
+        "teamstation-ios",
+        "teamstation-android"
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 25,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -1003,10 +1016,11 @@
     },
     {
       "id": "account/password/native-parity#typed",
-      "title": "The iOS app hashes the bytes of a non-ASCII password that every other client hashes for it",
+      "title": "The phone apps hash the bytes of a non-ASCII password that every other client hashes for it",
       "kind": "e2e",
       "covers": [
         "src/common/passwordProtocol.ts",
+        "src/common/unicode/**",
         "src/app/platform/passwordKdfNative.ts",
         "src/app/platform/passwordKdf.native.ts",
         "src/app/components/NewPasswordFields.tsx"
@@ -1031,11 +1045,12 @@
       },
       "services": [],
       "apps": [
-        "teamstation-ios"
+        "teamstation-ios",
+        "teamstation-android"
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 25,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -1044,10 +1059,11 @@
     },
     {
       "id": "account/password/native-parity#typed-decomposed",
-      "title": "The iOS app hashes the bytes of a non-ASCII password that every other client hashes for it",
+      "title": "The phone apps hash the bytes of a non-ASCII password that every other client hashes for it",
       "kind": "e2e",
       "covers": [
         "src/common/passwordProtocol.ts",
+        "src/common/unicode/**",
         "src/app/platform/passwordKdfNative.ts",
         "src/app/platform/passwordKdf.native.ts",
         "src/app/components/NewPasswordFields.tsx"
@@ -1072,11 +1088,12 @@
       },
       "services": [],
       "apps": [
-        "teamstation-ios"
+        "teamstation-ios",
+        "teamstation-android"
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 25,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -4213,6 +4230,76 @@
       "manual": false,
       "spec": "account/sign-in/return-to-page",
       "file": "e2e/tests/account/sign-in/return-to-page.e2e.ts"
+    },
+    {
+      "id": "account/sign-in/unknown-address#same-answer",
+      "title": "An address with no account is answered as one with, and many of them leave room for a real sign-in",
+      "kind": "e2e",
+      "covers": [
+        "src/server/routes/auth.ts",
+        "src/server/auth/passwords.ts",
+        "src/server/auth/rateLimit.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "account/sign-in/unknown-address",
+      "file": "e2e/tests/account/sign-in/unknown-address.e2e.ts"
+    },
+    {
+      "id": "account/sign-in/unknown-address#spray",
+      "title": "An address with no account is answered as one with, and many of them leave room for a real sign-in",
+      "kind": "e2e",
+      "covers": [
+        "src/server/routes/auth.ts",
+        "src/server/auth/passwords.ts",
+        "src/server/auth/rateLimit.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "account/sign-in/unknown-address",
+      "file": "e2e/tests/account/sign-in/unknown-address.e2e.ts"
     },
     {
       "id": "account/user-ids/canonical-ids#player-page-upgrade",
