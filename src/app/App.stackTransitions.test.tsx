@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/unbound-method -- Retain accessibility functions for restoration. */
 import { expect } from 'chai'
-import { describe, it } from 'mocha'
+import { before, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AccessibilityInfo } from 'react-native'
@@ -19,7 +19,9 @@ import { asGroupDetail, asPublicGroup } from '../common/publicGroups'
 import { userIdOfGumbo } from '../common/userId'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
 import { pageOf, pageOfGames } from '../test/pageOf'
+import { onSteadyClock } from '../test/steadyClock'
 import { App } from './App'
+import { wasmSqliteReady } from './sync/wasmSqliteExecutor'
 
 const playerId = userIdOfGumbo(201)
 const team = asTeamSummary({
@@ -71,6 +73,13 @@ const hawks = asPublicGroup({
 })
 
 describe('stack transitions in the actual app', () => {
+  // The App reads through a store whose module loads on threads the clock
+  // does not wait for: loaded before the clock goes in.
+  before(wasmSqliteReady)
+  // Most of these tests read a move a fixed time after a press. On the
+  // machine's own clock, a stall longer than the move means it is already
+  // over when they look.
+  onSteadyClock()
   // The Shell reads the account's chat age on mount: confirmed here.
   confirmedChatAgeHooks()
   const proto = TeamStationClient.prototype
