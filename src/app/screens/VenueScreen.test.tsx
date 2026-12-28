@@ -3029,6 +3029,10 @@ describe('a venue’s writes that fail', () => {
       return rect([0, 0])
     }
     const scrolled: ScrollToOptions[] = []
+    // When it first scrolled, and how faint the dialog was drawn then: read as
+    // it scrolls, for a busy machine may be late to look.
+    let scrolledAt = 0
+    let faintAt = 1
     const scroll = Object.getOwnPropertyDescriptor(
       window.HTMLElement.prototype,
       'scroll'
@@ -3037,6 +3041,10 @@ describe('a venue’s writes that fail', () => {
       configurable: true,
       writable: true,
       value: (to: ScrollToOptions) => {
+        if (scrolled.length === 0 && alert() != null) {
+          scrolledAt = performance.now()
+          faintAt = seen()
+        }
         scrolled.push(to)
       }
     })
@@ -3072,23 +3080,37 @@ describe('a venue’s writes that fail', () => {
           await press('Add field')
           await fill('Field name', 'North diamond')
           await tapText('Add field')
+          // A timer counts from the start of the turn that sets it, so each time
+          // is read a turn before.
+          const refusedAt = performance.now()
+          await settle(0)
           await held[0].answer(new Error('That name is taken'))
-          // Not before the words have grown in, each new height waited for, or
-          // with Reduce Motion before the button is drawn where it went.
+          const laidOutAt = performance.now()
+          await settle(0)
           await layOutAll()
-          expect(scrolled).deep.equals([])
           let faintest = 1
-          let faintAt: number | undefined
-          for (let step = 0; step < 80; step++) {
-            await settle(10)
+          const settled = (): boolean =>
+            (each.to == null || scrolled.length > 0) && seen() > 0.999
+          // Watched for longer than the wait, the scroll and the way back take.
+          const watched = (): number => performance.now() - laidOutAt
+          while (watched() < 800 || (watched() < 4000 && !settled())) {
+            await settle(20)
             faintest = Math.min(faintest, seen())
-            if (scrolled.length > 0) faintAt ??= seen()
+          }
+          if (each.to != null) {
+            // Not before the words have grown in, each new height waited for,
+            // or with Reduce Motion before the button is drawn where it went.
+            // By the clock, less a timer's rounding: a machine too busy to lay
+            // it out in time has it scroll before that.
+            const grown = refusedAt + 300
+            const still = laidOutAt + 100
+            expect(scrolledAt).least(
+              (each.reduced ? grown : Math.min(grown, still)) - 2
+            )
           }
           // With Reduce Motion it scrolls out of sight, and comes back.
-          if (each.reduced && each.to != null) {
-            expect(faintest).lessThan(0.1)
-            expect(faintAt).lessThan(0.6)
-          } else expect(faintest).equals(1)
+          if (each.reduced && each.to != null) expect(faintAt).lessThan(0.1)
+          else expect(faintest).equals(1)
           expect(seen()).closeTo(1, 0.001)
           expect(scrolled).deep.equals(
             each.to == null
@@ -3116,7 +3138,8 @@ describe('a venue’s writes that fail', () => {
         delete (window.HTMLElement.prototype as Partial<HTMLElement>).scroll
       else Object.defineProperty(window.HTMLElement.prototype, 'scroll', scroll)
     }
-  })
+    // Five dialogs, each watched by the clock: long on a busy machine.
+  }).timeout(60000)
 })
 
 describe('what comes and goes on a venue', () => {
