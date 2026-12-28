@@ -301,9 +301,9 @@ export async function startFaultProxy(
         method: req.method,
         path: req.url,
         headers,
-        // A fresh connection each time: a kept-alive one the server closes
-        // as it idles out (5 s, the app's analytics interval too) fails the
-        // next request sent on it with a 502 nobody caused.
+        // A fresh connection each time: a kept-alive one the server closes,
+        // as it does at a restart, fails the next request sent on it with a
+        // 502 nobody caused.
         agent: false
       },
       reply => {
