@@ -8,6 +8,7 @@ import type { HarnessContext, Surface, WebSession } from '../../core/spec'
 import {
   type FocusNode,
   focusOf,
+  noteLostTap,
   readTextField,
   readTextFields,
   typeKeys
@@ -16,6 +17,7 @@ import { appLink } from '../app/pointAtStack'
 import { fieldRef } from '../appFieldIds'
 import { clearSignInLimits, serverKeptOnHubPhone } from '../coach/coachApp'
 import { emptyPitcherTarget } from '../emptyPitcherTarget'
+import { openInSafari, type SafariTiming } from '../mobileWeb'
 import { ADDRESS_BAR_MASK } from '../platform/browserToolbarLayout'
 import { withReader } from '../readerSession'
 import { safeSwipe } from '../swipeSafety'
@@ -81,6 +83,8 @@ export function literal(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
+const SAFARI_TIMING: SafariTiming = {}
+
 /**
  * How long a step waits between looks, for a control to be drawn, for the
  * account page to answer a Sign out, and for a typed field to settle.
@@ -96,7 +100,9 @@ export const timing = {
   /** For a typed field's value to read back as typed. */
   readBack: 1500,
   /** For a pressed field to stop moving while the keyboard lifts its sheet. */
-  still: 2000
+  still: 2000,
+  /** For Safari to start and open an address; `openInSafari`'s own by default. */
+  safari: SAFARI_TIMING
 }
 
 export const pause = async (ms = timing.step): Promise<void> => {
@@ -684,7 +690,9 @@ export function scorerOn(
       if (field?.bounds == null) throw new Error(`No field ${label}`)
       await centre(field)
       await still(label)
-      if ((await focusOf(m, holds, focusTiming)) !== 'elsewhere') return
+      const seen = await focusOf(m, holds, focusTiming, phoneBrowser)
+      if (seen !== 'elsewhere') return
+      if (press === 1 && phoneBrowser) noteLostTap(label)
     }
     throw new Error(`${label} never took focus: another field kept it`)
   }
@@ -888,10 +896,16 @@ const SIGN_OUT_SCROLL_MS = 60000
  * more before that fails. After each Sign out the page is watched
  * (`timing.signOut`) until it shows the sign-in heading; a slow sign-out is
  * waited for, never tapped again early.
+ *
+ * The page is opened in a Safari started afresh, not by a link. After two
+ * links one after the other Safari was left, 8 times of 9, with XCUITest
+ * reading every element of the page as not displayed: Mason's taps on them
+ * did nothing and still answered as done, so the sign-in form never opened
+ * (an iPhone 15 on iOS 27, 2026-12-28). Started afresh it was not, 10 of 10.
  */
 export async function signedOut(m: any, origin: string): Promise<void> {
   const openPage = async (): Promise<AccountPage> => {
-    await m.openLink({ link: `${origin}/account`, browser: true })
+    await openInSafari(m, `${origin}/account`, timing.safari)
     return await accountPage(m, false)
   }
   let page = await openPage()
@@ -941,7 +955,8 @@ export async function openScorer(
   if (ctx.surface === 'web-safari-ios') {
     const m = await ctx.mobileBrowser(SCORER_ROLE, `${origin}/sign-in`)
     await signedOut(m, origin)
-    await m.openLink({ link: `${origin}/sign-in`, browser: true })
+    // Afresh, as the account page (`signedOut`).
+    await openInSafari(m, `${origin}/sign-in`, timing.safari)
     await ctx.signIn(role, m)
     return scorerOn(m, ctx.surface, origin, ctx.artifact)
   }

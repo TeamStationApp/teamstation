@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 import { PNG } from 'pngjs'
 
 import { BlockedError } from '../../core/result'
+import { inRun } from '../../core/runScope'
+import { takeShortfalls } from '../../core/shortfalls'
 import type { HarnessContext, Surface } from '../../core/spec'
 import {
   abovePinned,
@@ -85,6 +87,29 @@ function device(
   }
   return { m, steps }
 }
+
+/**
+ * Safari's part of a fake phone, as `openInSafari` drives it: each address
+ * typed into its bar goes to `steps` as `opened`, after the start before it.
+ */
+function safariBar(steps: unknown[]): Record<string, any> {
+  return {
+    launchApp: async (options: unknown) => {
+      steps.push(['launchApp', options])
+    },
+    hierarchy: async () => ({}),
+    inputText: async ({ text }: { text: string }) => {
+      steps.push(['opened', text])
+    },
+    pressKey: async () => undefined
+  }
+}
+
+/** `path` of the stack opened in a Safari started afresh, in `safariBar`'s steps. */
+const openedAfresh = (path: string): unknown[] => [
+  ['launchApp', { appId: 'com.apple.mobilesafari', stopApp: true }],
+  ['opened', `https://stack.example.test${path}`]
+]
 
 const artifact = (name: string): string => `/run/${name}`
 
@@ -215,7 +240,7 @@ describe('scorerSheets', function () {
   let step = 0
   let draw = 0
   let signOut = 0
-  let focusTimes = { focus: 0, anyFocus: 0, readBack: 0 }
+  let focusTimes = { focus: 0, anyFocus: 0, readBack: 0, safari: {} }
   beforeEach(function () {
     step = timing.step
     draw = timing.draw
@@ -223,8 +248,10 @@ describe('scorerSheets', function () {
     focusTimes = {
       focus: timing.focus,
       anyFocus: timing.anyFocus,
-      readBack: timing.readBack
+      readBack: timing.readBack,
+      safari: timing.safari
     }
+    timing.safari = { stepMs: 0, settleMs: 0 }
     timing.step = 1
     timing.draw = 20
     timing.focus = 30
@@ -721,6 +748,44 @@ describe('scorerSheets', function () {
     )
     expect(stuck.steps.filter(row => row[0] === 'tapOn')).has.length(2)
     expect(stuck.steps.filter(row => row[0] === 'inputText')).has.length(0)
+  })
+
+  it("presses a field again in Safari when its toolbar says the press was lost, and lists it in the run's result", async function () {
+    const { m, values } = playerSheet()
+    const { hierarchy, tapOn } = m
+    let presses = 0
+    m.tapOn = async (options: { point: string }) => {
+      if (++presses > 1) await tapOn(options)
+    }
+    m.hierarchy = async () => ({
+      ...(await hierarchy()),
+      children: [
+        { type: 'WebView', children: (await hierarchy()).children },
+        {
+          type: 'Toolbar',
+          children: [
+            { id: 'Previous', type: 'Button', enabled: presses > 1 },
+            { id: 'Next', type: 'Button', enabled: presses < 2 },
+            { id: 'Done', type: 'Button' }
+          ]
+        }
+      ]
+    })
+    const s = scorerOn(
+      m,
+      'web-safari-ios',
+      'https://stack.example.test',
+      artifact
+    )
+    const rows = await inRun({}, async () => {
+      await s.input('Jersey Number', '24')
+      return takeShortfalls()
+    })
+    expect(values['Jersey Number']).equals('24')
+    expect(presses).equals(2)
+    expect(rows.map(({ step: at, tool }) => [at, tool])).deep.equals([
+      ['typing Jersey Number', 'safari-field-tap']
+    ])
   })
 
   it('accepts the link prompt and finishes a keyboard that is already away', async function () {
@@ -1233,6 +1298,7 @@ describe('scorerSheets', function () {
     ] as Surface[]) {
       const { m, steps } = device([screen([])])
       const signed: unknown[] = []
+      let atSignIn: unknown[][] = []
       const ctx = {
         surface,
         stack: {
@@ -1249,18 +1315,31 @@ describe('scorerSheets', function () {
         attached: () => m,
         signIn: async (role: string) => {
           signed.push(role)
+          atSignIn = [...steps]
         }
       } as unknown as HarnessContext
       const s = await openScorer(ctx)
       expect(s.surface).equals(surface)
       expect(signed).deep.equals(['scorer'])
       if (surface === 'web-chromium') expect(s.web).not.equals(undefined)
-      if (surface === 'web-safari-ios')
+      if (surface === 'web-safari-ios') {
         expect(steps).deep.includes([
           'mobileBrowser',
           'phone',
           'https://stack.example.test/sign-in'
         ])
+        // The account page, then the form: each in a Safari started afresh, never by a link.
+        expect(
+          atSignIn.filter(([name]) =>
+            ['launchApp', 'inputText', 'openLink'].includes(String(name))
+          )
+        ).deep.equals(
+          ['account', 'sign-in'].flatMap(path => [
+            ['launchApp', { appId: 'com.apple.mobilesafari', stopApp: true }],
+            ['inputText', { text: `https://stack.example.test/${path}` }]
+          ])
+        )
+      }
       if (surface === 'ios-app')
         expect(steps).deep.includes([
           'launchApp',
@@ -1340,7 +1419,7 @@ describe('scorerSheets', function () {
       let taps = 0
       let looksSince = 0
       const m = {
-        openLink: async (options: unknown) => steps.push(['openLink', options]),
+        ...safariBar(steps),
         assertVisible: async ({ text }: { text: string }) => {
           if (text !== 'Sign in to TeamStation' && text !== 'Sign out')
             throw new Error(`not shown: ${text}`)
@@ -1356,7 +1435,9 @@ describe('scorerSheets', function () {
         swipe: async () => {
           steps.push(['swipe'])
         },
-        tapOn: async (options: unknown) => {
+        tapOn: async (options: { id?: string }) => {
+          // Safari's own address, not the page.
+          if (options.id === 'TabBarItemTitle') return
           taps++
           looksSince = 0
           steps.push(['tapOn', options])
@@ -1364,19 +1445,16 @@ describe('scorerSheets', function () {
       }
       return { m, steps }
     }
-    const account = [
-      'openLink',
-      { link: 'https://stack.example.test/account', browser: true }
-    ]
+    const account = openedAfresh('/account')
     // Already signed out: nothing tapped.
     const out = page(0)
     await signedOut(out.m, 'https://stack.example.test')
-    expect(out.steps).deep.equals([account])
+    expect(out.steps).deep.equals(account)
     // One Sign out, its sign-in page slow to come: waited for, not retapped.
     const slow = page(1, 3)
     await signedOut(slow.m, 'https://stack.example.test')
     expect(slow.steps).deep.equals([
-      account,
+      ...account,
       ['scrollUntilVisible'],
       // Moved clear of the app's tab bar and Safari's bar before the tap.
       ['swipe'],
@@ -1399,15 +1477,15 @@ describe('scorerSheets', function () {
     ).has.length(3)
     // Neither the heading nor Sign out: said so, nothing tapped.
     const blank = {
-      openLink: async () => undefined,
+      ...safariBar([]),
       assertVisible: async () => {
         throw new Error('blank')
       },
       scrollUntilVisible: async () => {
         throw new Error('no Sign out')
       },
-      tapOn: async () => {
-        throw new Error('tapped')
+      tapOn: async ({ id }: { id?: string }) => {
+        if (id !== 'TabBarItemTitle') throw new Error('tapped')
       }
     }
     await expectThrow(
@@ -1432,7 +1510,7 @@ describe('scorerSheets', function () {
     // maestro-d's assertVisible does not see it, and its scroll ran out of
     // time with Sign out only just drawn.
     const long = {
-      openLink: async (options: unknown) => steps.push(['openLink', options]),
+      ...safariBar(steps),
       hierarchy: async () =>
         page(
           signedIn
@@ -1462,17 +1540,15 @@ describe('scorerSheets', function () {
       swipe: async () => {
         steps.push(['swipe'])
       },
-      tapOn: async (options: unknown) => {
+      tapOn: async (options: { id?: string }) => {
+        if (options.id === 'TabBarItemTitle') return
         steps.push(['tapOn', options])
         signedIn = false
       }
     }
     await signedOut(long, 'https://stack.example.test')
     expect(steps).deep.equals([
-      [
-        'openLink',
-        { link: 'https://stack.example.test/account', browser: true }
-      ],
+      ...openedAfresh('/account'),
       [
         'scrollUntilVisible',
         { element: { text: 'Sign out' }, direction: 'DOWN', timeout: 60000 }
@@ -1481,14 +1557,24 @@ describe('scorerSheets', function () {
       ['tapOn', { text: 'Sign out' }]
     ])
     // A page that showed neither at first (its source read failing) is
-    // opened again, and its second look answers.
+    // opened again, and its second look answers. The restart brings the same
+    // page back, whose first read fails once more.
     let opened = 0
+    let unread = false
+    let restarted = false
     const blankFirst = {
-      openLink: async () => {
-        opened++
+      launchApp: async () => {
+        restarted = unread
       },
+      inputText: async () => {
+        unread = ++opened === 1
+      },
+      pressKey: async () => undefined,
       hierarchy: async () => {
-        if (opened < 2) throw new Error('source read timed out')
+        if (unread) {
+          if (restarted) unread = false
+          throw new Error('source read timed out')
+        }
         return page([
           { text: 'Sign in to TeamStation', bounds: box(20, 200, 300, 30) }
         ])
@@ -1496,8 +1582,8 @@ describe('scorerSheets', function () {
       assertVisible: async () => {
         throw new Error('blank')
       },
-      tapOn: async () => {
-        throw new Error('tapped')
+      tapOn: async ({ id }: { id?: string }) => {
+        if (id !== 'TabBarItemTitle') throw new Error('tapped')
       }
     }
     await signedOut(blankFirst, 'https://stack.example.test')

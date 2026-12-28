@@ -281,6 +281,74 @@ describe('Safari on a hub iPhone', function () {
     expect(await privateTabInFront(phone().m)).equals(false)
   })
 
+  it('looks for a private tab again when a slow page keeps the first looks from being read, and three times at most', async function () {
+    for (const failing of [2, 3]) {
+      const { m, steps } = phone()
+      const read = m.hierarchy
+      let looks = 0
+      const slow = {
+        ...m,
+        hierarchy: async () => {
+          if (++looks <= failing) throw new Error('source read timed out')
+          return await read()
+        }
+      }
+      const why = await failure(openInSafari(slow, URL, QUICK))
+      if (failing === 2) expect(steps).includes(`type ${URL}`)
+      else {
+        expect(why).includes('source read timed out')
+        expect(looks).equals(3)
+        expect(steps.some(step => step.startsWith('type'))).equals(false)
+      }
+    }
+  })
+
+  it('looks for a private tab again when the first looks name no tab, and goes on when none does', async function () {
+    for (const unnamed of [2, 3]) {
+      const { m, steps } = phone({ privateTab: true })
+      const read = m.hierarchy
+      let looks = 0
+      const early = {
+        ...m,
+        hierarchy: async () => (++looks <= unnamed ? {} : await read())
+      }
+      const why = await failure(openInSafari(early, URL, QUICK))
+      if (unnamed === 2) {
+        expect(why).includes("Safari's front tab is private")
+        expect(steps.some(step => step.startsWith('type'))).equals(false)
+      } else expect(steps).includes(`type ${URL}`)
+    }
+  })
+
+  it('goes by the first look that names a tab, though the next would fail or name none', async function () {
+    for (const privateTab of [false, true]) {
+      for (const next of ['fails', 'names none']) {
+        const { m, steps } = phone({ privateTab })
+        const read = m.hierarchy
+        let looks = 0
+        const once = {
+          ...m,
+          hierarchy: async () => {
+            if (++looks === 1) return await read()
+            if (next === 'fails') throw new Error('source read timed out')
+            return {}
+          }
+        }
+        const label = `private ${String(privateTab)}, next ${next}`
+        const typed = (): boolean => steps.includes(`type ${URL}`)
+        if (privateTab) {
+          expect(await failure(openInSafari(once, URL, QUICK)), label).includes(
+            "Safari's front tab is private"
+          )
+          expect(typed(), label).equals(false)
+        } else {
+          await openInSafari(once, URL, QUICK)
+          expect(typed(), label).equals(true)
+        }
+      }
+    }
+  })
+
   it("keeps Chrome's start as it was: cleared, and handed the address", async function () {
     const { m, steps } = phone()
     m.assertVisible = async () => {
