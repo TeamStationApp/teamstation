@@ -765,7 +765,11 @@ export default defineHarness({
       const second = await openAs(ctx, opened, 'admin', TALL)
       await go(opened, second, settings, 'PARENT ORGANIZATIONS')
       for (const [index, { id }] of names.entries()) {
-        await fill(second, 'Name', `${opened.team} ${index}`)
+        await fill(
+          second,
+          'Name',
+          opened.team.replace('Wolves', index === 0 ? 'Wolven' : 'Wolver')
+        )
         const came = await easing(
           ctx,
           second,
@@ -782,8 +786,9 @@ export default defineHarness({
         eased(heights(came.frames, 0), 'the list that grows')
         eased(tops(came.frames, 1), 'the parents pushed down')
       }
-
-      // With Reduce Motion on, on a fresh copy of the world.
+    },
+    'left-row-fades': async ctx => {
+      // The same with Reduce Motion on.
       const calm = await rows(ctx, TALL, true)
       const { web: still } = calm
       await go(
@@ -792,9 +797,8 @@ export default defineHarness({
         `/groups/team/${calm.ids.teamA}/settings`,
         'PARENT ORGANIZATIONS'
       )
-      const [first] = names
-      const calmName = first.name.replace(opened.nonce, calm.nonce)
-      const calmId = first.id === ids.divisionA ? 'divisionA' : 'playoffs'
+      const confirm = '[data-testid="confirm-division-departure"]'
+      const calmName = calm.division
       await tap(still, `Leave division ${calmName}`)
       await contains(still, `Leave ${calmName}?`)
       await pause(600)
@@ -809,13 +813,14 @@ export default defineHarness({
       )
       faded(gone.frames, 1, 'Parent Organizations')
       await sheetGone(still)
-      await fill(still, 'Name', `${calm.team} B`)
+      // The old name's letters: a wider name would wrap, and move the page.
+      await fill(still, 'Name', calm.team.replace('Wolves', 'Wovles'))
       const back = await easing(
         ctx,
         still,
         'reduced-division-comes',
         async () => {
-          await putBack(ctx, still, calm.ids[calmId], calm.ids.teamA)
+          await putBack(ctx, still, calm.ids.divisionA, calm.ids.teamA)
           await still.web.waitFor(
             (css: string) => document.querySelector(css) !== null,
             { timeout: 15000 },
@@ -872,7 +877,7 @@ export default defineHarness({
       await ctx.checkpoint('reduced-left', {
         readBack: async () => {
           expect(await parents(calm, calm.ids.teamA)).lengthOf(1)
-          expect(await active(ctx, calm.ids[calmId], calm.ids.teamA)).equals(
+          expect(await active(ctx, calm.ids.divisionA, calm.ids.teamA)).equals(
             true
           )
         }
