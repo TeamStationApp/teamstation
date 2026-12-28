@@ -114,6 +114,13 @@ const TABLE: Record<string, Declared> = {
     services: ['stream-publisher'],
     apps: []
   },
+  'streaming/targeted/owner-panel-outage': {
+    scenario: 'unanswered-reads',
+    surfaces: ['web-chromium'],
+    roles: [],
+    services: ['stream-publisher'],
+    apps: []
+  },
   'streaming/targeted/tv': {
     scenario: 'cameras',
     surfaces: ['web-chromium'],

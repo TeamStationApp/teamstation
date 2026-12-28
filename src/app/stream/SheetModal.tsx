@@ -10,6 +10,7 @@ import {
 } from 'react-native'
 
 import { Modal } from '../components/Modal'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
@@ -40,7 +41,7 @@ export interface SheetModalProps {
  * A bottom sheet at three quarters of the screen's height: what camera setup
  * steps through on the Videos tab. It scrolls when the window left over from
  * the keyboard is too short, and a tap on a row while the keyboard is up
- * reaches the row.
+ * reaches the row. With Reduce Motion on it fades in and out.
  *
  * Stepping from one sheet to the next: iOS presents one modal at a time, so
  * the next waits for this one's `onDismiss`. Android shows each modal as a
@@ -54,10 +55,11 @@ export function SheetModal(props: SheetModalProps): React.ReactElement {
   const styles = getStyles(theme)
   const insets = useInsets()
   const { height } = useWindowDimensions()
+  const reduced = useMotionPreference(true)
   return (
     <Modal
       transparent
-      animationType="slide"
+      animationType={reduced ? 'fade' : 'slide'}
       visible={visible}
       onRequestClose={onClose}
       onDismiss={onDismiss}

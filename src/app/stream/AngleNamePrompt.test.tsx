@@ -4,6 +4,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { KeyboardAvoidingView, Modal, Platform, ScrollView } from 'react-native'
 
+import { preferMotion } from '../../test/gameFormDom'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
   AngleNamePrompt,
@@ -107,6 +108,7 @@ describe('the angle name prompt', function () {
       })
       window.dispatchEvent(new window.Event('resize'))
     }
+    const restore = preferMotion(false)
     try {
       windowOf(1000)
       await open()
@@ -122,7 +124,20 @@ describe('the angle name prompt', function () {
       })
       expect(sized, 'a sheet that tall').not.deep.equals([])
     } finally {
+      restore()
       windowOf(0)
+    }
+  })
+
+  it('fades in and out with Reduce Motion on', async function () {
+    const restore = preferMotion(true)
+    try {
+      await open()
+      expect(
+        drawn().find(one => one.type === Modal)?.memoizedProps?.animationType
+      ).equals('fade')
+    } finally {
+      restore()
     }
   })
 

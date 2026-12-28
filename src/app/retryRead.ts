@@ -2,7 +2,7 @@ import { type HttpError, isTransient } from '../common/errors'
 import { backoffDelay, type RejoinClock } from './player/liveRejoin'
 
 /** The wait before the second try; each one after it is twice as long. */
-const FIRST_WAIT_MS = 1000
+export const FIRST_WAIT_MS = 1000
 const LONGEST_WAIT_MS = 4000
 /** The waits together: 1, 2 and 4 seconds, so four requests at most. */
 const WAITS_MS = 7000
@@ -18,19 +18,28 @@ const LAST_TRY_MS = 15_000
  * Each wait is up to this much longer, so that clients that failed together
  * do not ask again together: the outbox's own share (`sync/outbox.ts`).
  */
-const JITTER = 0.2
+export const JITTER = 0.2
 
 /** The timer the waits run on, replaceable in a test. */
 export interface RetryClock extends RejoinClock {
   now: () => number
 }
 
-const realClock: RetryClock = {
+export const realClock: RetryClock = {
   setTimeout: (run, ms) => setTimeout(run, ms),
   clearTimeout: timer => {
     clearTimeout(timer as ReturnType<typeof setTimeout>)
   },
   now: () => Date.now()
+}
+
+/** The least wait a rate limit asks for; nothing for any other failure. */
+export function rateLimitWait(error: unknown): number {
+  const { code, details } = error as HttpError
+  if (code !== 'rateLimited') return 0
+  const asked = (details as { retryAfterSec?: unknown } | undefined)
+    ?.retryAfterSec
+  return typeof asked === 'number' ? asked * 1000 : 0
 }
 
 /**
@@ -42,11 +51,7 @@ function waitAfter(error: unknown, waits: number): number | undefined {
   if (!isTransient(error)) return undefined
   const wait = backoffDelay(waits, FIRST_WAIT_MS, LONGEST_WAIT_MS, WAITS_MS)
   if (wait == null) return undefined
-  const { code, details } = error as HttpError
-  if (code !== 'rateLimited') return wait
-  const asked = (details as { retryAfterSec?: unknown } | undefined)
-    ?.retryAfterSec
-  const least = typeof asked === 'number' ? asked * 1000 : 0
+  const least = rateLimitWait(error)
   return least > LONGEST_WAIT_MS ? undefined : Math.max(wait, least)
 }
 
