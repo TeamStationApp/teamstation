@@ -105,6 +105,32 @@ describe('parent review cancellation', () => {
       putBack()
     }
   })
+  it('eases Cancel to faint and back while its write is out', async () => {
+    const draw = async (busy: boolean): Promise<void> => {
+      await redraw(
+        <BreakParentSheet
+          preview={preview}
+          cancelLabel="Cancel"
+          busy={busy}
+          onKeep={() => {}}
+          onBreak={() => {}}
+        />
+      )
+    }
+    const opacity = (): number =>
+      Number(getComputedStyle(find('Cancel')!).opacity)
+    await draw(false)
+    await draw(true)
+    expect(find('Cancel')!.getAttribute('aria-disabled')).equals('true')
+    await settle(50)
+    expect(opacity()).within(0.51, 0.99)
+    await settle(250)
+    expect(opacity()).closeTo(0.5, 0.001)
+    await draw(false)
+    expect(opacity()).lessThan(0.6)
+    await settle(250)
+    expect(opacity()).closeTo(1, 0.001)
+  })
   it('disables cancellation and dismissal during a write', async () => {
     let kept = 0
     await mount(

@@ -4,6 +4,7 @@ import { Text } from 'react-native'
 import type { TeamStationClient } from '../../common/api'
 import type { PublicGroup } from '../../common/publicGroups'
 import { SectionHeader } from '../components'
+import { EasedHolds } from '../components/EasedHolds'
 import { FieldRowsCard } from '../components/FieldRowsCard'
 import { useMovedBy } from '../components/Moved'
 import { Reveal } from '../components/Reveal'
@@ -68,42 +69,45 @@ export function ParentOrganizations({
   const lineMoved = useMovedBy(parents.map(keyOf).join(' '))
   return (
     <>
-      <Reveal
-        shown={shown}
-        gapBefore={gap}
-        layout={shown ? sectionMoved : undefined}
-        style={styles.section}
-        testID="parent-organizations"
-      >
-        <SectionHeader title="Parent Organizations" />
-        <FieldRowsCard
-          fields={rows}
-          testID="parent-organizations-card"
-          row={({ parent }) => (
-            <GroupRelationshipRow
-              group={parent}
-              label={`Leave ${parent.name}`}
-              disabled={breaker.busy}
-              onLeave={() => {
-                setSelected(parent)
-                breaker.review(
-                  { kind: 'team', id: teamId },
-                  { kind: parent.kind, id: parent.id }
-                )
-              }}
-            />
-          )}
-        />
+      {/* Every Leave goes faint and comes back by easing around a review. */}
+      <EasedHolds>
         <Reveal
-          shown={breaker.error !== ''}
-          gapBefore={theme.rem(SECTION_GAP_REM)}
-          layout={sectionMoved == null ? lineMoved : undefined}
+          shown={shown}
+          gapBefore={gap}
+          layout={shown ? sectionMoved : undefined}
+          style={styles.section}
+          testID="parent-organizations"
         >
-          <Text accessibilityRole="alert" style={styles.error}>
-            {breaker.error}
-          </Text>
+          <SectionHeader title="Parent Organizations" />
+          <FieldRowsCard
+            fields={rows}
+            testID="parent-organizations-card"
+            row={({ parent }) => (
+              <GroupRelationshipRow
+                group={parent}
+                label={`Leave ${parent.name}`}
+                disabled={breaker.busy}
+                onLeave={() => {
+                  setSelected(parent)
+                  breaker.review(
+                    { kind: 'team', id: teamId },
+                    { kind: parent.kind, id: parent.id }
+                  )
+                }}
+              />
+            )}
+          />
+          <Reveal
+            shown={breaker.error !== ''}
+            gapBefore={theme.rem(SECTION_GAP_REM)}
+            layout={sectionMoved == null ? lineMoved : undefined}
+          >
+            <Text accessibilityRole="alert" style={styles.error}>
+              {breaker.error}
+            </Text>
+          </Reveal>
         </Reveal>
-      </Reveal>
+      </EasedHolds>
       <HeldSheet>
         {React.isValidElement(breaker.sheet) ? breaker.sheet : null}
       </HeldSheet>

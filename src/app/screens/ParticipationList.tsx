@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef } from 'react'
 import type { TeamStationClient } from '../../common/api'
 import type { PublicGroup } from '../../common/publicGroups'
 import { SectionHeader } from '../components'
+import { EasedHolds } from '../components/EasedHolds'
 import { FieldRowsCard } from '../components/FieldRowsCard'
 import { Reveal } from '../components/Reveal'
 import { useConfirmedAction } from '../components/useConfirmedAction'
@@ -133,9 +134,16 @@ export function ParticipationList({
   )
   return (
     <>
-      <Reveal shown={groups.length > 0} gapBefore={gap} style={styles.section}>
-        {around(list)}
-      </Reveal>
+      {/* A row's action goes faint and comes back by easing while a write is out. */}
+      <EasedHolds>
+        <Reveal
+          shown={groups.length > 0}
+          gapBefore={gap}
+          style={styles.section}
+        >
+          {around(list)}
+        </Reveal>
+      </EasedHolds>
       {confirmation.sheet}
     </>
   )

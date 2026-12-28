@@ -4,6 +4,7 @@ import { Pressable, Text, View } from 'react-native'
 import type { ParentPreview } from '../../common/groupLinks'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
+import { EasedHolds } from './EasedHolds'
 import { InPlaceFade } from './InPlaceFade'
 import { Modal } from './Modal'
 import { Reveal } from './Reveal'
@@ -51,73 +52,79 @@ export function BreakParentSheet(
   const changes = preview.explanation.slice(0, preview.effects.length)
   const notes = preview.explanation.slice(preview.effects.length)
   return (
-    <Modal
-      transparent
-      animationType={reduced ? 'fade' : 'slide'}
-      visible
-      onRequestClose={() => {
-        if (!busy) onKeep()
-      }}
-    >
-      <View style={styles.scrim}>
-        <Pressable
-          accessibilityLabel="Keep relationship"
-          style={styles.behind}
-          disabled={busy}
-          onPress={onKeep}
-        />
-        <View
-          accessibilityRole="none"
-          accessibilityLabel="Review relationship changes"
-          style={styles.sheet}
-        >
-          <View style={styles.grip} />
-          {changes.map((line, index) => (
-            <Text key={`change:${index}`} style={styles.change}>
-              {line}
-            </Text>
-          ))}
-          <Text style={styles.title}>{title}</Text>
-          {warning != null && <Text style={styles.note}>{warning}</Text>}
-          {notes.map((line, index) => (
-            <Text key={`note:${index}`} style={styles.note}>
-              {line}
-            </Text>
-          ))}
-          <Reveal shown={error !== ''} gapBefore={theme.rem(theme.spaceSmRem)}>
-            <Text accessibilityRole="alert" style={styles.error}>
-              {error}
-            </Text>
-          </Reveal>
-          <InPlaceFade id={busy ? 'busy' : 'ready'}>
-            <Button
-              label={confirmLabel}
-              color={danger ? theme.dangerColor : undefined}
-              busy={busy}
-              onPress={onBreak}
-            />
-          </InPlaceFade>
-          {cancelLabel == null ? (
-            <Button
-              label="Keep relationship"
-              kind="secondary"
-              disabled={busy}
-              onPress={onKeep}
-            />
-          ) : (
-            <Button
-              label={cancelLabel}
-              accessibilityLabel={cancelLabel}
-              kind="text"
-              textColor={theme.linkTextColor}
-              style={styles.cancel}
-              disabled={busy}
-              onPress={onKeep}
-            />
-          )}
+    // Its buttons go faint and come back by easing, as its write starts and ends.
+    <EasedHolds>
+      <Modal
+        transparent
+        animationType={reduced ? 'fade' : 'slide'}
+        visible
+        onRequestClose={() => {
+          if (!busy) onKeep()
+        }}
+      >
+        <View style={styles.scrim}>
+          <Pressable
+            accessibilityLabel="Keep relationship"
+            style={styles.behind}
+            disabled={busy}
+            onPress={onKeep}
+          />
+          <View
+            accessibilityRole="none"
+            accessibilityLabel="Review relationship changes"
+            style={styles.sheet}
+          >
+            <View style={styles.grip} />
+            {changes.map((line, index) => (
+              <Text key={`change:${index}`} style={styles.change}>
+                {line}
+              </Text>
+            ))}
+            <Text style={styles.title}>{title}</Text>
+            {warning != null && <Text style={styles.note}>{warning}</Text>}
+            {notes.map((line, index) => (
+              <Text key={`note:${index}`} style={styles.note}>
+                {line}
+              </Text>
+            ))}
+            <Reveal
+              shown={error !== ''}
+              gapBefore={theme.rem(theme.spaceSmRem)}
+            >
+              <Text accessibilityRole="alert" style={styles.error}>
+                {error}
+              </Text>
+            </Reveal>
+            <InPlaceFade id={busy ? 'busy' : 'ready'}>
+              <Button
+                label={confirmLabel}
+                color={danger ? theme.dangerColor : undefined}
+                busy={busy}
+                onPress={onBreak}
+              />
+            </InPlaceFade>
+            {cancelLabel == null ? (
+              <Button
+                label="Keep relationship"
+                kind="secondary"
+                disabled={busy}
+                onPress={onKeep}
+              />
+            ) : (
+              <Button
+                label={cancelLabel}
+                accessibilityLabel={cancelLabel}
+                kind="text"
+                textColor={theme.linkTextColor}
+                style={styles.cancel}
+                disabled={busy}
+                onPress={onKeep}
+              />
+            )}
+          </View>
         </View>
-      </View>
-    </Modal>
+      </Modal>
+    </EasedHolds>
   )
 }
 

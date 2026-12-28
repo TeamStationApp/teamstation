@@ -707,6 +707,30 @@ describe('the parents a team leaves', () => {
     }
   })
 
+  it('eases every Leave to faint and back while a review is read', async () => {
+    const api = reviewed()
+    let refuse: (failure: Error) => void = () => undefined
+    api.parentPreview = async () =>
+      await new Promise((resolve, reject) => {
+        refuse = reject
+      })
+    await page(api)
+    const opacities = (): number[] =>
+      both.map(({ name }) =>
+        Number(getComputedStyle(find(`Leave ${name}`)!).opacity)
+      )
+    await press('Leave Harbor league')
+    await settle(50)
+    for (const opacity of opacities()) expect(opacity).within(0.51, 0.99)
+    await settle(250)
+    for (const opacity of opacities()) expect(opacity).closeTo(0.5, 0.001)
+    await act(async () => {
+      refuse(new Error('Review unavailable'))
+    })
+    await settle(250)
+    for (const opacity of opacities()) expect(opacity).closeTo(1, 0.001)
+  })
+
   it('eases in the line of a review that could not be read, and out as it is asked for again', async () => {
     const putBack = preferMotion(false)
     try {

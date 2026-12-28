@@ -12,6 +12,7 @@ import {
   mount,
   preferMotion,
   press,
+  redraw,
   settle,
   text,
   unmount
@@ -208,6 +209,34 @@ describe('confirmed division participation departure', () => {
       })
       expect(reads).equals(refreshed)
     })
+  it('eases every Leave to faint and back while the page is busy', async () => {
+    const api = client()
+    const draw = async (disabled: boolean): Promise<void> => {
+      await redraw(
+        <DivisionParticipations
+          client={api}
+          teamId="canonical"
+          divisions={divisions}
+          disabled={disabled}
+          onLeft={() => {}}
+        />
+      )
+    }
+    const opacities = (): number[] =>
+      divisions.map(({ name }) =>
+        Number(getComputedStyle(find(`Leave division ${name}`)!).opacity)
+      )
+    await draw(false)
+    expect(opacities()).deep.equals([1, 1])
+    await draw(true)
+    await settle(50)
+    for (const opacity of opacities()) expect(opacity).within(0.51, 0.99)
+    await settle(250)
+    for (const opacity of opacities()) expect(opacity).closeTo(0.5, 0.001)
+    await draw(false)
+    await settle(250)
+    for (const opacity of opacities()) expect(opacity).closeTo(1, 0.001)
+  })
   it('shows a retryable fallback for non-Error rejections', async () => {
     const api = client()
     api.endParticipation = async () => {
