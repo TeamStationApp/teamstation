@@ -78,6 +78,12 @@ const playable = (videoId: string): Playback => ({
   unavailable: false
 })
 
+/** The player's own indicator, not the one the highlights wait behind. */
+const playerSpinner = (): Element | undefined =>
+  [...document.querySelectorAll('[role="progressbar"]')].find(
+    node => node.closest('[data-testid="highlights-shown"]') == null
+  )
+
 interface Page {
   changes: AnglesChange[]
   rerender: (
@@ -1159,8 +1165,7 @@ describe("the videos page's picture and the full-screen player (U12)", function 
           })
       }
     )
-    const spinning = (): boolean =>
-      document.querySelector('[role="progressbar"]') != null
+    const spinning = (): boolean => playerSpinner() != null
     // Asking: the spinner, as before.
     expect(spinning()).equals(true)
     await act(async () => {
@@ -1874,12 +1879,10 @@ describe('a browser that decodes H.264 and not HEVC (U10)', function () {
     url: null,
     unavailable: true
   })
-  const spinner = (): Element | null =>
-    document.querySelector('[role="progressbar"]')
 
   it('is getting ready, not unavailable, while a live video waits for its first segment', async function () {
     await page([starting('avc1')], {}, { playback: noFilesYet })
-    expect(spinner()).not.equals(null)
+    expect(playerSpinner()).not.equals(undefined)
     expect(document.body.textContent).not.includes(
       lstrings.game_video_unavailable
     )
@@ -1898,7 +1901,7 @@ describe('a browser that decodes H.264 and not HEVC (U10)', function () {
             : await noFilesYet(videoId)
       }
     )
-    expect(spinner()).not.equals(null)
+    expect(playerSpinner()).not.equals(undefined)
     expect(document.body.textContent).not.includes(lstrings.video_not_supported)
     ready = true
     // It asks again after `LIVE_PLAYBACK_RETRY_MS`.
@@ -1916,7 +1919,7 @@ describe('a browser that decodes H.264 and not HEVC (U10)', function () {
       { playback: async () => await new Promise<Playback>(() => undefined) }
     )
     expect(document.body.textContent).includes(lstrings.video_not_supported)
-    expect(spinner()).equals(null)
+    expect(playerSpinner()).equals(undefined)
   })
 
   it('says a finished video whose files are gone is unavailable', async function () {
@@ -1926,7 +1929,7 @@ describe('a browser that decodes H.264 and not HEVC (U10)', function () {
       { playback: noFilesYet }
     )
     expect(document.body.textContent).includes(lstrings.game_video_unavailable)
-    expect(spinner()).equals(null)
+    expect(playerSpinner()).equals(undefined)
   })
 
   it('plays the H.264 tile of All Angles and says so on the HEVC one', async function () {

@@ -206,6 +206,7 @@ The following table groups the published API contract by path and method. A cell
 | `/games/{gameId}/guest-players/{userId}` | PUT | — | — |
 | `/games/{gameId}/guests/external` | POST | — | — |
 | `/games/{gameId}/halves` | — | GET | — |
+| `/games/{gameId}/highlight-links` | POST | — | — |
 | `/games/{gameId}/line-score` | — | GET | — |
 | `/games/{gameId}/lineups` | — | GET, POST | — |
 | `/games/{gameId}/live-streams` | GET, POST | — | — |
@@ -233,6 +234,8 @@ The following table groups the published API contract by path and method. A cell
 | `/graphql` | — | — | POST |
 | `/groups/{kind}/{id}` | — | PUT | — |
 | `/health` | GET | — | — |
+| `/highlight-links/{key}` | — | GET | — |
+| `/highlight-links/{key}/viewers` | POST | — | — |
 | `/invites` | GET, POST | — | — |
 | `/invites/{id}` | DELETE | — | — |
 | `/join/{code}` | GET | — | — |

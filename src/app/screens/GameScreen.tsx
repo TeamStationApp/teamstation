@@ -23,6 +23,7 @@ import {
   type BoxScore as BoxScoreData,
   type GameDetail,
   type Highlight,
+  type HighlightsResponse,
   type LineScoreSide,
   type Playback,
   type TeamStationClient,
@@ -63,6 +64,7 @@ import {
   useContentInset
 } from '../components/contentInset'
 import { EventTagText } from '../components/EventTagText'
+import { Expanding } from '../components/Expanding'
 import { GivesWay } from '../components/GivesWay'
 import type { HeroReplayButtonProps } from '../components/HeroReplayButton'
 import { PagedList } from '../components/PagedList'
@@ -76,6 +78,7 @@ import type { PinnedHead } from '../components/pinnedHead'
 import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { useScreenBottom } from '../components/Screen'
+import { StateCrossFade } from '../components/StateCrossFade'
 import { TabPages } from '../components/TabPages'
 import { usePinnedTabs } from '../components/usePinnedTabs'
 import { useNoticedRead } from '../hooks/useNoticedRead'
@@ -412,6 +415,32 @@ const HEADER_SCORE_WIDTH = 201
 const HIGHLIGHT_ROW_HEIGHT = 75
 
 const highlightKey = (highlight: Highlight): string => highlight.eventId
+
+/** The line that says why a video's highlight list is empty. */
+function highlightMessage(
+  answer: HighlightsResponse
+):
+  | 'game_score_mismatch'
+  | 'highlights_scored_after'
+  | 'highlights_no_play_times'
+  | 'highlights_no_video_start'
+  | 'highlights_none_named'
+  | 'highlights_none' {
+  switch (answer.withheld) {
+    case 'scoreMismatch':
+      return 'game_score_mismatch'
+    case 'scoredAfterRecording':
+      return 'highlights_scored_after'
+    case 'noPlayTimes':
+      return 'highlights_no_play_times'
+    case 'noVideoStart':
+      return 'highlights_no_video_start'
+    default:
+      return answer.droppedCount > 0
+        ? 'highlights_none_named'
+        : 'highlights_none'
+  }
+}
 
 /** How long a chosen highlight's full account stays under the video. */
 const DESCRIPTION_SECONDS = 90
@@ -802,9 +831,14 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const [membershipWarning, setMembershipWarning] = useState<
     'videos' | 'replay' | null
   >(null)
-  const [highlights, setHighlights] = useState<Highlight[]>([])
-  const [withheld, setWithheld] = useState<string | null>(null)
-  const [dropped, setDropped] = useState(0)
+  /**
+   * The highlight list last answered, with the video it is of: another
+   * camera's takes its place whole, once it is in. Undefined until the first
+   * answer, and while nobody is signed in, who is not given it.
+   */
+  const [highlightAnswer, setHighlightAnswer] = useState<
+    (HighlightsResponse & { videoId: string }) | undefined
+  >(undefined)
   const [box, setBox] = useState<BoxScoreData | undefined>(undefined)
   // A coach of both teams, choosing which to coach.
   const [choosingCoach, setChoosingCoach] = useState(false)
@@ -1217,23 +1251,33 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const videoId = video?.id
   const videoStatus = video?.status
   useEffect(() => {
+    if (props.signedIn !== true) {
+      // The list and the account of the play chosen from it name players.
+      setHighlightAnswer(undefined)
+      setChosen(undefined)
+      setActiveEventId(undefined)
+      return
+    }
     if (videoId == null) return
     let live = true
     client
       .highlights(videoId)
       .then(found => {
-        if (!live) return
-        setHighlights(found.highlights)
-        setDropped(found.droppedCount)
-        setWithheld(found.withheld)
+        if (live) setHighlightAnswer({ ...found, videoId })
       })
       .catch(() => {
-        if (live) setHighlights([])
+        if (live)
+          setHighlightAnswer({
+            videoId,
+            withheld: null,
+            droppedCount: 0,
+            highlights: []
+          })
       })
     return () => {
       live = false
     }
-  }, [client, videoId])
+  }, [client, videoId, props.signedIn])
 
   // The app never builds a media URL: the server knows where the video is and
   // checks membership while it looks, so asking is the only way to find out.
@@ -2787,35 +2831,75 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     </View>
   )
 
+  // What the highlights section shows, as one key: another cross-fades.
+  const highlightsMessage =
+    highlightAnswer == null || highlightAnswer.highlights.length > 0
+      ? undefined
+      : highlightMessage(highlightAnswer)
+  const highlightsShown =
+    props.signedIn === false
+      ? 'login'
+      : props.signedIn === null || highlightAnswer == null
+        ? 'loading'
+        : highlightsMessage != null
+          ? `message:${highlightsMessage}`
+          : `list:${highlightAnswer.videoId}`
   const highlightList = (
     <View>
       <Text style={styles.heading}>{lstrings.game_highlights}</Text>
-      {withheld === 'scoreMismatch' ? (
-        <Text style={styles.warning}>{lstrings.game_score_mismatch}</Text>
-      ) : withheld === 'scoredAfterRecording' ? (
-        <Text style={styles.message}>{lstrings.highlights_scored_after}</Text>
-      ) : withheld === 'noPlayTimes' ? (
-        <Text style={styles.message}>{lstrings.highlights_no_play_times}</Text>
-      ) : withheld === 'noVideoStart' ? (
-        <Text style={styles.message}>{lstrings.highlights_no_video_start}</Text>
-      ) : highlights.length === 0 ? (
-        <Text style={styles.message}>
-          {dropped > 0
-            ? lstrings.highlights_none_named
-            : lstrings.highlights_none}
-        </Text>
-      ) : (
-        <PagedList
-          // Another layout is another scroller to follow, and starts afresh.
-          key={sideBySide ? 'beside' : 'below'}
-          data={highlights}
-          keyOf={highlightKey}
-          renderItem={renderHighlight}
-          extraData={highlightExtraData}
-          numColumns={columns}
-          estimatedItemSize={HIGHLIGHT_ROW_HEIGHT}
-        />
-      )}
+      <Expanding
+        testID="highlights-shown"
+        open
+        resize
+        resizeOn={highlightsShown}
+      >
+        <StateCrossFade
+          id={highlightsShown}
+          layerTestID={id => `highlights-shown-${id}`}
+        >
+          {highlightsShown === 'login' ? (
+            <Card testID="highlights-login" style={styles.highlightsLogin}>
+              <Text style={styles.publicInfoText}>
+                {lstrings.highlights_login}
+              </Text>
+              {props.onSignIn != null && (
+                <Button
+                  label={lstrings.highlights_login_button}
+                  onPress={props.onSignIn}
+                />
+              )}
+            </Card>
+          ) : highlightAnswer == null || highlightsShown === 'loading' ? (
+            <View style={styles.highlightsLoading}>
+              <ActivityIndicator
+                accessibilityLabel={lstrings.highlights_loading}
+                color={theme.primaryTextColor}
+              />
+            </View>
+          ) : highlightsMessage != null ? (
+            <Text
+              style={
+                highlightsMessage === 'game_score_mismatch'
+                  ? styles.warning
+                  : styles.message
+              }
+            >
+              {lstrings[highlightsMessage]}
+            </Text>
+          ) : (
+            <PagedList
+              // Another layout is another scroller to follow, and starts afresh.
+              key={sideBySide ? 'beside' : 'below'}
+              data={highlightAnswer.highlights}
+              keyOf={highlightKey}
+              renderItem={renderHighlight}
+              extraData={highlightExtraData}
+              numColumns={columns}
+              estimatedItemSize={HIGHLIGHT_ROW_HEIGHT}
+            />
+          )}
+        </StateCrossFade>
+      </Expanding>
     </View>
   )
 
@@ -3487,6 +3571,8 @@ const getStyles = cacheStyles((theme: Theme) =>
       paddingHorizontal: theme.rem(0.75),
       paddingTop: theme.rem(0.75)
     },
+    highlightsLogin: { marginTop: theme.rem(theme.spaceSmRem) },
+    highlightsLoading: { padding: theme.rem(0.75) },
     // A frame, then the words. The time used to hold open a column of its own
     // between them, which read as a gap because the text in it was drawn in a
     // colour that is transparent.

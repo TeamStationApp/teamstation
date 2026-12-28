@@ -7,6 +7,11 @@ final class SentryRulesTests: XCTestCase {
     let cases: [(String, String)] = [
       ("https://app.example.test/signin/abc123", "https://app.example.test/signin/[Filtered]"),
       ("/i/INVITE42?ref=x", "/i/[Filtered]"),
+      ("/h/1aB3xYz7KmN4pQr8StU2vW", "/h/[Filtered]"),
+      (
+        "POST /api/v1/highlight-links/1aB3xYz7KmN4pQr8StU2vW/viewers",
+        "POST /api/v1/highlight-links/[Filtered]/viewers"
+      ),
       ("https://app.example.test/c/invite/INVITE42", "https://app.example.test/c/invite/[Filtered]"),
       ("GET /api/v1/oauth/approvals/h4ndleAbc_-123", "GET /api/v1/oauth/approvals/[Filtered]"),
       ("teamstation:///oauth/native-approval/h4ndleAbc_-123", "teamstation:///oauth/native-approval/[Filtered]"),

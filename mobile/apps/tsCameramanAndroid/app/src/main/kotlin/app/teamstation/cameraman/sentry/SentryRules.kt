@@ -34,7 +34,7 @@ object SentryRules {
         // and `'?'` in an error message are left alone.
         Regex("([\\w/.%-])\\?[\\w%-][^\\s#'\"()]*") to "$1",
         Regex("/signin/[^\\s/?#]+") to "/signin/$FILTERED",
-        Regex("/(i|join|invite|approvals|native-approval)/[^\\s/?#]+") to "/$1/$FILTERED",
+        Regex("/(i|h|highlight-links|join|invite|approvals|native-approval)/[^\\s/?#]+") to "/$1/$FILTERED",
         Regex("/media/[^\\s/?#]+/[^\\s/?#]+/") to "/media/$FILTERED/",
         Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}") to "[email]",
     )

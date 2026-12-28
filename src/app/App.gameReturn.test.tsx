@@ -135,6 +135,55 @@ describe('actual app game return navigation', () => {
     await press('Play game video')
     expect(text()).includes('Request membership')
   })
+  it('returns sign-in from the highlights card to the same tab and camera, with the list there', async () => {
+    let asked = 0
+    TeamStationClient.prototype.highlights = async () => {
+      asked++
+      return {
+        withheld: null,
+        droppedCount: 0,
+        highlights: [
+          {
+            eventId: 'evt_1',
+            atBatIndex: 0,
+            title: 'Single: Rod C',
+            startOffsetSec: 5,
+            playOffsetSec: 8,
+            eventType: 'single',
+            isScoringPlay: false,
+            stillUrl: 'https://example.test/still.jpg',
+            description: null
+          }
+        ]
+      }
+    }
+    showRoute({ name: 'game', gameId: 'g1', tab: 'watch', videoId: 'v2' }, true)
+    await mount(<App />)
+    const card = document.querySelector('[data-testid="highlights-login"]')
+    expect(card).not.equals(null)
+    expect(asked).equals(0)
+    await act(async () => {
+      card!.querySelector<HTMLElement>('[role="button"]')!.click()
+    })
+    await settle()
+    expect(currentRoute().name).equals('signIn')
+    await fill('E-mail address', 'reader@example.test')
+    await press('Send me a sign-in code')
+    await fill('Sign-in code', '000000')
+    await press('Sign in')
+    await settle(600)
+    expect(currentRoute()).includes({
+      name: 'game',
+      gameId: 'g1',
+      videoId: 'v2',
+      tab: 'watch'
+    })
+    expect(document.querySelector('[data-testid="highlights-login"]')).equals(
+      null
+    )
+    expect(text()).includes('Single: Rod C')
+    expect(asked).equals(1)
+  })
   for (const child of ['Scoreboard', 'Full game scoring'])
     for (const playing of [false, true])
       it(`retains camera, position and playing=${playing} through both ${child} Back steps`, async () => {
