@@ -11,6 +11,7 @@ import {
   HLS_MIME_TYPE,
   hlsEngine,
   LANDING_STALE_MS,
+  mappingOfFragments,
   METADATA_MAX_MS,
   METADATA_WAIT_MS,
   reportsLiveStalls,
@@ -4364,10 +4365,13 @@ describe('the player’s dates, handed out as a mapping (U21)', function () {
     }>
   ): unknown => ({ details: { live: true, fragments } })
 
-  it('maps hls.js’s dated fragments on every load and update, and says so when there are none', function () {
+  it('maps hls.js’s dated fragments once each time it has merged them, and says so when there are none (U10)', function () {
     withMediaSource()
     const video = new FakeVideo()
-    const handed: Array<ReturnType<typeof Object> | null> = []
+    const handed: Array<ReturnType<typeof mappingOfFragments>> = []
+    const first = { start: 0, duration: 4, programDateTime: T0 }
+    const second = { start: 4, duration: 4, programDateTime: T0 + 38_000 }
+    const third = { start: 8, duration: 4, programDateTime: T0 + 42_000 }
     asBrowser('Google Inc.', () => {
       const detach = attachHls(
         video as unknown as VideoHandle,
@@ -4378,35 +4382,47 @@ describe('the player’s dates, handed out as a mapping (U21)', function () {
           onWallMapping: mapping => handed.push(mapping)
         }
       )
-      fire(
-        Hls.Events.LEVEL_LOADED,
-        level([
-          { start: 0, duration: 4, programDateTime: T0 },
-          { start: 4, duration: 4, programDateTime: T0 + 38_000 }
-        ])
-      )
+      fire(Hls.Events.LEVEL_LOADED, level([first, second]))
+      expect(handed).length(0)
+      fire(Hls.Events.LEVEL_UPDATED, level([first, second]))
+      expect(handed).length(1)
+      // A delta that could not be merged: its end alone, and no update.
+      fire(Hls.Events.LEVEL_LOADED, {
+        details: { live: true, deltaUpdateFailed: true, fragments: [third] }
+      })
+      expect(handed).length(1)
+      fire(Hls.Events.LEVEL_LOADED, level([first, second, third]))
+      fire(Hls.Events.LEVEL_UPDATED, level([first, second, third]))
       fire(
         Hls.Events.LEVEL_UPDATED,
-        level([
-          { start: 0, duration: 4, programDateTime: T0 },
-          { start: 4, duration: 4, programDateTime: T0 + 38_000 },
-          { start: 8, duration: 4, programDateTime: T0 + 42_000 }
-        ])
-      )
-      fire(
-        Hls.Events.LEVEL_LOADED,
         level([{ start: 0, duration: 4, programDateTime: null }])
       )
       detach()
     })
     expect(handed).length(3)
-    const [first, second, none] = handed as Array<{
-      wallAt: (sec: number) => number | null
-      newestWall: () => number | null
-    } | null>
-    expect(first?.wallAt(5)).equals(T0 + 39_000)
-    expect(second?.newestWall()).equals(T0 + 46_000)
-    expect(none).equals(null)
+    expect(handed[0]?.wallAt(5)).equals(T0 + 39_000)
+    expect(handed[1]?.newestWall()).equals(T0 + 46_000)
+    expect(handed[2]).equals(null)
+  })
+
+  it('maps only a list whose every fragment is dated, and reads it in place (U11)', function () {
+    const dated = [
+      { start: 0, duration: 4, programDateTime: T0 },
+      { start: 4, duration: 4, programDateTime: T0 + 4000 }
+    ]
+    expect(mappingOfFragments([])).equals(null)
+    for (const programDateTime of [null, undefined, Number.NaN])
+      expect(
+        mappingOfFragments([
+          ...dated,
+          { start: 8, duration: 4, programDateTime }
+        ])
+      ).equals(null)
+    const mapping = mappingOfFragments(dated)
+    expect(mapping?.newestWall()).equals(T0 + 8000)
+    // The same array, not a copy: one more fragment in it is one more mapped.
+    dated.push({ start: 8, duration: 4, programDateTime: T0 + 50_000 })
+    expect(mapping?.newestWall()).equals(T0 + 54_000)
   })
 
   it('maps Safari’s start date, again as its seekable end grows, and says so without one', function () {

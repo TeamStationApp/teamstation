@@ -42,11 +42,11 @@ export interface DatedFragment {
  * second a second inside each, so a gap or a discontinuity between two is
  * where the wall clock jumps. A wall instant in a gap maps to the first
  * picture after it.
+ *
+ * The fragments must be in playlist order, as hls.js lists them: they are
+ * searched in place, neither copied nor sorted.
  */
-export function fromFragments(
-  fragments: readonly DatedFragment[]
-): WallMapping {
-  const frags = [...fragments].sort((a, b) => a.start - b.start)
+export function fromFragments(frags: readonly DatedFragment[]): WallMapping {
   /**
    * The index of the last fragment whose `key` is at or before `value`, by
    * halving — a three-hour game at two-second segments is thousands of them,
