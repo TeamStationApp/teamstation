@@ -4,6 +4,7 @@ import type {
   ResultAction
 } from '../../common/scoring/actions'
 import type { Depth } from '../../common/scoring/depth'
+import type { BaseName } from '../../common/scoring/dictatedDepth'
 import {
   fenceOf,
   type GameState,
@@ -46,8 +47,11 @@ const OTHER_DEPTH = 60
 /** Foul territory is past 45°; a caught foul is placed at 55°. */
 export const FOUL_ANGLE = 55
 /** A ball to a base runs just inside its line: first base is 43°. */
-export const BASE_BEARING = { first: 43, second: 0, third: -43 } as const
-export type BaseName = keyof typeof BASE_BEARING
+export const BASE_BEARING = {
+  first: 43,
+  second: 0,
+  third: -43
+} as const satisfies Record<BaseName, number>
 /** From the plate to first or third, in field units. */
 const BASE_DISTANCE = Math.hypot(BASES[1].x, BASES[1].z)
 
