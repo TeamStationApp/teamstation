@@ -198,7 +198,14 @@ async function scrolledAndRefused(
       // Its words grow in, and then it scrolls to them.
       await sleep(1500)
     },
-    { dir: ctx.artifact('motion'), strip: false, reducedMotion }
+    {
+      dir: ctx.artifact('motion'),
+      strip: false,
+      reducedMotion,
+      // With Reduce Motion on, the words' room, itself drawn as nothing, is
+      // given at once; the words fade in it.
+      ignore: reducedMotion ? [{ name: 'refusal-room' }] : []
+    }
   )
   await ctx.checkpoint(`${told}-refused`, {
     readBack: async () => {
