@@ -19,11 +19,11 @@
  *
  * | Person | Belongs to | Their line |
  * | --- | --- | --- |
- * | `member0` | plays on Demo Eagles and Demo Owls | `Demo Owls` |
+ * | `member0` | plays on Demo Eagles, Demo Owls and Demo Robins | `Demo Owls, Demo Robins` |
  * | `member1` | Cal Ripken's guardian | `Guardian of Cal Ripken · Demo Owls` |
  * | `member2` | plays on Demo Owls; Freddie Freeman is his guardian | `Guardians: Freddie Freeman · Demo Owls` |
- * | `member3` | plays on Demo Owls and Demo Robins | `Demo Owls, Demo Robins` |
- * | `member4` | plays on Demo Robins | `Demo Robins` |
+ * | `member3` | of Cal Ripken's family | `Family of Cal Ripken · Demo Owls` |
+ * | `member4` | plays on Demo Robins; Dusty Baker is of his family | `Family: Dusty Baker · Demo Robins` |
  * | `member5` | plays on Demo Eagles | none |
  *
  * `ids.member<n>Name` is the name he reads: in full (`Mookie<nonce><n>
@@ -39,15 +39,19 @@ import { addDivisionTeam, seedLeaguePair } from './leaguePair'
 
 /** The six: their teams (`ids` keys), and the line their affiliations make. */
 const MEMBERS: Array<{ teams: string[]; full: boolean; line: string }> = [
-  { teams: ['teamB', 'owls'], full: true, line: 'Demo Owls' },
+  {
+    teams: ['teamB', 'owls', 'robins'],
+    full: true,
+    line: 'Demo Owls, Demo Robins'
+  },
   { teams: [], full: true, line: 'Guardian of Cal Ripken · Demo Owls' },
   {
     teams: ['owls'],
     full: true,
     line: 'Guardians: Freddie Freeman · Demo Owls'
   },
-  { teams: ['owls', 'robins'], full: true, line: 'Demo Owls, Demo Robins' },
-  { teams: ['robins'], full: true, line: 'Demo Robins' },
+  { teams: [], full: true, line: 'Family of Cal Ripken · Demo Owls' },
+  { teams: ['robins'], full: true, line: 'Family: Dusty Baker · Demo Robins' },
   { teams: ['teamB'], full: false, line: '' }
 ]
 
@@ -111,18 +115,26 @@ export async function runAddPeople(
     first: 'Freddie',
     last: 'Freeman'
   })
+  accounts.relative = await createAccount(context, world, 'relative', {
+    first: 'Dusty',
+    last: 'Baker'
+  })
   await db
     .insertInto('user_links')
     .values(
-      [
-        [accounts.member1, accounts.child],
-        [accounts.guardian, accounts.member2]
-      ].map(([guardian, player]) => ({
+      (
+        [
+          ['guardian', accounts.member1, accounts.child],
+          ['guardian', accounts.guardian, accounts.member2],
+          ['family', accounts.member3, accounts.child],
+          ['family', accounts.relative, accounts.member4]
+        ] as const
+      ).map(([kind, adult, player]) => ({
         id: makeId('userLink'),
-        user_id: guardian.userId,
+        user_id: adult.userId,
         related_user_id: player.userId,
-        kind: 'guardian' as const,
-        can_manage: true,
+        kind,
+        can_manage: kind === 'guardian',
         created_at: new Date()
       }))
     )

@@ -110,10 +110,10 @@ describe('add-people world', function () {
         .sort()
     const { teamB, owls, robins } = ids
     expect(MEMBERS.map((_, n) => teamsOf(n))).deep.equals([
-      [teamB, owls].sort(),
+      [teamB, owls, robins].sort(),
       [],
       [owls],
-      [owls, robins].sort(),
+      [],
       [robins],
       [teamB]
     ])
@@ -153,11 +153,11 @@ describe('add-people world', function () {
     expect(await search(ids.memberSearch)).deep.equals(promised.slice(0, 5))
     expect(await search(`${ids.memberSearch}5`)).deep.equals([promised[5]])
     expect(promised.map(row => row.line)).deep.equals([
-      'Demo Owls',
+      'Demo Owls, Demo Robins',
       'Guardian of Cal Ripken · Demo Owls',
       'Guardians: Freddie Freeman · Demo Owls',
-      'Demo Owls, Demo Robins',
-      'Demo Robins',
+      'Family of Cal Ripken · Demo Owls',
+      'Family: Dusty Baker · Demo Robins',
       ''
     ])
   }

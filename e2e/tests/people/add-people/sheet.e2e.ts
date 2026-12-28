@@ -13,11 +13,12 @@ import { addedNotice, missingPeople } from '../../../rigs/people/addPeopleLogic'
 
 /**
  * Add People's account search on Demo Hawks, as its administrator
- * (`add-people`'s `leagueAdmin`) meets it in a desktop browser: the six
- * Mookies of the world play for Demo Eagles, which he does not administer,
- * so he reads them short (`Mookie<nonce>0 B`) and their affiliation line
- * names no team of league B. What is added is read back through the API as
- * him, and the invitation from the mail capture.
+ * (`add-people`'s `leagueAdmin`) meets it in a desktop browser. Of the
+ * world's six Mookies he reads five in full (`Mookie<nonce>0 Betts`), each
+ * over a line of the teams, guardians, family or players he may see. The
+ * sixth plays only for Demo Eagles, in league B, so he reads him short
+ * (`Mookie<nonce>5 B`) with no line. What is added is read back through the
+ * API as him, and the invitation from the mail capture.
  */
 
 const RESULTS = '[data-testid="account-search-results"]'
@@ -286,7 +287,7 @@ export default defineHarness({
           readBack: async () => {
             // Five of the six, over the form: the address field stays put.
             // Each has its initials, and under its name the line of its
-            // teams, guardians or guarded players. The first also plays on
+            // teams, guardians, family or players. The first also plays on
             // Demo Eagles, in league B, which the searcher may not see and
             // so does not read.
             expect(shown, 'results').deep.equals(
@@ -297,9 +298,13 @@ export default defineHarness({
                 line: line(n)
               }))
             )
-            expect(line(1)).equals('Guardian of Cal Ripken · Demo Owls')
-            expect(line(2)).equals('Guardians: Freddie Freeman · Demo Owls')
-            expect(line(4)).equals('Demo Robins')
+            expect([0, 1, 2, 3, 4].map(line)).deep.equals([
+              'Demo Owls, Demo Robins',
+              'Guardian of Cal Ripken · Demo Owls',
+              'Guardians: Freddie Freeman · Demo Owls',
+              'Family of Cal Ripken · Demo Owls',
+              'Family: Dusty Baker · Demo Robins'
+            ])
             expect(top, 'the address field').equals(before)
           }
         })
