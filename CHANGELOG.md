@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- fixed: Dictation: the fielder said with a caught ball gets the out, as in "Fouled off two pitches, then pops up to second" and "Pop up to third. The runner tags and is thrown out at second", instead of the fielder at the base a later throw names
+- changed: Dictation: a caught foul that names who caught it, as in "Foul popout, Remy grabs it", is credited to that fielder, instead of to another or after asking "Who caught it?"
+- fixed: Dictation: "Fouls out to end the inning" and "Foul pop. Caught." score a caught foul by a corner infielder, and "Two fouls and he pops out" or a runner caught off base during a foul no longer does
+- fixed: Dictation: "Fly out to left center" and a play whose fielder comes back by his listed name are scored, instead of refused
+- fixed: Dictation: a slightly misheard last name of several words or with an apostrophe, such as O'Neil, Smith-Jones or De La Cruz, finds its player
+- changed: Dictation: when a misheard name fits two players and a number would not tell them apart, the scorer is asked to say the team or the full name
+- added: Test infrastructure: `npm run test.speech` speaks scoring sentences to a test stack's dictation and checks what each one scores
 - changed: Test infrastructure: an end-to-end stack is made on one of our own VM hosts when one has room, and goes on to the next place when a host is full, away or fails to make it
 - fixed: Tests: the roster editor's test bundles build in batches that read the app once, instead of once a bundle, so the check of those bundles no longer runs out of time
 - fixed: Tests: the live scoreboard's tests of a database short of connections wait for each check, instead of failing on a busy test machine

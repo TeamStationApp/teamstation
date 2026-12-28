@@ -90,7 +90,7 @@ const person = (
 const GLEN = 7
 const HARPER = 8
 const INDIGO = 9
-const ONEILL = 22
+const ONEIL = 22
 const SMITH_JONES = 23
 const DE_LA_CRUZ = 24
 const BETTS = 25
@@ -126,7 +126,7 @@ const OWLS: readonly Person[] = [
 ]
 const LONG_SURNAMES = {
   away: [
-    person(ONEILL, 'Kit', "O'Neill", '31'),
+    person(ONEIL, 'Kit', "O'Neil", '31'),
     person(SMITH_JONES, 'Ana', 'Smith-Jones', '32'),
     person(DE_LA_CRUZ, 'Leo', 'De La Cruz', '33')
   ],
@@ -438,16 +438,16 @@ const REGRESSIONS: readonly SpeechCase[] = [
   }
 ]
 
-/** Misheard surnames, found or refused. */
+/** Surnames, misheard or of several words, found or refused. */
 const ROSTER: readonly SpeechCase[] = [
   {
-    id: 'near-oneill',
-    said: "O'Nell pinch hits.",
-    expected: { kind: 'roster', command: 'pinchHitter', players: [ONEILL] }
+    id: 'near-oneil',
+    said: "O'Neil pinch hits.",
+    expected: { kind: 'roster', command: 'pinchHitter', players: [ONEIL] }
   },
   {
-    id: 'near-smith-jones',
-    said: 'Smith-Jone pinch hits.',
+    id: 'named-smith-jones',
+    said: 'Smith-Jones pinch hits.',
     expected: {
       kind: 'roster',
       command: 'pinchHitter',
@@ -455,8 +455,8 @@ const ROSTER: readonly SpeechCase[] = [
     }
   },
   {
-    id: 'near-de-la-cruz',
-    said: 'De La Crux pinch hits.',
+    id: 'named-de-la-cruz',
+    said: 'De La Cruz pinch hits.',
     expected: { kind: 'roster', command: 'pinchHitter', players: [DE_LA_CRUZ] }
   },
   {

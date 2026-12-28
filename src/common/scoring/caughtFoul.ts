@@ -66,82 +66,8 @@ const PLATE_PLACE =
 const EDGE_PLACE =
   /\b(?:walls?|fences?|seats|dugouts?|rails?|railings?|bullpens?|tarps?)\b|\b(?:the|in|into)\s+stands\b|\bshy\s+of\b/i
 
-/** A fielder said by his position. */
-const FIELDER_NOUN =
-  /\b(?:pitcher|catcher|(?:first|second|third)[\s-]?baseman|shortstop|(?:left|center|centre|right)[\s-]?fielder|fielder|baseman)\b/i
-
-/**
- * A fielder said by where the ball went to him, by his base or his name
- * ("pops out to second", "fouls out to Remy"), or by who caught it
- * ("caught by Remy", "Remy makes the catch").
- */
-const FIELDER_SAID =
-  /\b(?:pop(?:s|ped)?|pop\s?outs?|popups?|fl(?:y|ies|ied)|foul(?:s|ed)?)\s+(?:up\s+|out\s+)?(?:foul\s+)?to\s+(?:the\s+)?\S|\bcaught\s+by\s+\S|\b\S+\s+(?:makes|made|make)\s+the\s+catch\b/i
-
 /** A foul tip: the catcher's alone. */
 const FOUL_TIP = /\bfoul[\s-]+tip/i
-
-/** What a sentence's words say of a caught foul's place and fielder. */
-export interface CaughtFoulWords {
-  /** A part of the field, a side, a base, a depth, the plate or the edge of foul ground. */
-  placed: boolean
-  /** A fielder, by position, by his base or name the ball went to, or as the one who caught it. */
-  fielderNamed: boolean
-  /** A foul tip. */
-  tip: boolean
-}
-
-/**
- * What the words say of a caught foul. The app (which fields it) and the
- * server (which tells the model whether to place it) both read it, so they
- * agree on which caught fouls the words placed. "Foul territory" and "the
- * foul line" say only that it was foul; words with a place word that say
- * nothing of the ball ("retires the side", "left on base") place nothing.
- */
-export function caughtFoulWords(transcript: string): CaughtFoulWords {
-  const text = transcript
-    .replace(NOT_A_PLACE, ' ')
-    .replace(/\bfoul\s+(?:territory|line)\b/gi, ' ')
-  return {
-    placed:
-      PLACE_SAID.test(text) ||
-      PLATE_PLACE.test(transcript) ||
-      EDGE_PLACE.test(transcript) ||
-      // A fielder's title ("the first baseman") names him, not a side.
-      FOUL_SIDE.test(
-        transcript.replace(
-          /\b(?:first|second|third)[\s-]?baseman\b/gi,
-          'baseman'
-        )
-      ) ||
-      baseSaid(transcript) != null ||
-      depthSaid(transcript) != null,
-    fielderNamed:
-      FIELDER_NOUN.test(transcript) || FIELDER_SAID.test(transcript),
-    tip: FOUL_TIP.test(transcript)
-  }
-}
-
-/** A foul word, but not a pitch fouled off or a foul tip. */
-const FOUL_WORD = /\bfoul(?:s|ed)?\b(?![\s-]+(?:[\w']+\s+)?(?:off|tip)\b)/i
-/** A ball caught: a pop or a fly out, a foul out, or a catch; never a runner or a batter caught. */
-const CATCH_WORD =
-  /\b(?:pop ?outs?|popups?|pop(?:s|ped)? (?:up|out)|fl(?:y|ies|ied) out|foul(?:s|ed)? out|caught(?! (?:stealing|looking|napping|off|trying|in a rundown)\b)|catch(?:es)?)\b/i
-
-/**
- * Whether a sentence is a caught foul its words do not place: a foul word
- * and a catch in one clause (split at . ; ! ? and "then", so a foul pitch
- * and a later fair out are two), and nothing that places it, names its
- * fielder, or makes it a foul tip.
- */
-export function unplacedCaughtFoul(transcript: string): boolean {
-  const caught = transcript
-    .split(/[.;!?]|\bthen\b/i)
-    .some(clause => FOUL_WORD.test(clause) && CATCH_WORD.test(clause))
-  if (!caught) return false
-  const words = caughtFoulWords(transcript)
-  return !words.placed && !words.fielderNamed && !words.tip
-}
 
 /**
  * Each fielder as the words name him, and the base an infielder is named by
@@ -169,9 +95,15 @@ export const FIELDER_NOUNS: ReadonlyArray<
 export type FielderSaid = { position: Position } | { player: ListedPlayer }
 
 /** A sentence's caught foul: whether its words place it, and what they say. */
-export interface CaughtFoulReading extends CaughtFoulWords {
+export interface CaughtFoulReading {
   /** A caught foul with no place, no fielder and no tip. */
   unplaced: boolean
+  /** A part of the field, a side, a base, a depth, the plate or the edge of foul ground. */
+  placed: boolean
+  /** A fielder, by position, by his base or name the ball went to, or as the one who caught it. */
+  fielderNamed: boolean
+  /** A foul tip. */
+  tip: boolean
 }
 
 /** Someone the words name, where they name him. */

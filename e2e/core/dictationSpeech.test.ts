@@ -281,14 +281,14 @@ describe('scoring a roster reply', function () {
   it('finds a player by his own name, or one heard near it', function () {
     const heardAs = (heard: string): Sample =>
       judged(
-        'near-oneill',
+        'near-oneil',
         actionsReply(`${heard} pinch hits.`, [], {
-          roster: [{ type: 'pinchHitter', player: { name: "O'Neill" } }]
+          roster: [{ type: 'pinchHitter', player: { name: "O'Neil" } }]
         })
       )
     for (const [heard, name] of [
-      ["O'Neill", 'exact'],
-      ["O'Nell", 'near']
+      ["O'Neil", 'exact'],
+      ["O'Neal", 'near']
     ]) {
       const sample = heardAs(heard)
       expect(sample.result, heard).equals('passed')
@@ -298,8 +298,8 @@ describe('scoring a roster reply', function () {
 
   it('misses a name that is nobody and another player', function () {
     const nobody = judged(
-      'near-oneill',
-      rosterReply('near-oneill', {
+      'near-oneil',
+      rosterReply('near-oneil', {
         type: 'pinchHitter',
         player: { name: 'Zimmerman' }
       })
@@ -307,15 +307,15 @@ describe('scoring a roster reply', function () {
     expect(nobody.result).equals('missed')
     expect(nobody.outcome).includes({ kind: 'roster', name: 'nobody' })
     const another = judged(
-      'near-oneill',
-      rosterReply('near-oneill', {
+      'near-oneil',
+      rosterReply('near-oneil', {
         type: 'pinchHitter',
         player: { name: 'Ana' }
       })
     )
     expect(another.result).equals('missed')
     expect(
-      judged('near-oneill', actionsReply('A single.', caught(REMY))).result
+      judged('near-oneil', actionsReply('A single.', caught(REMY))).result
     ).equals('missed')
   })
 
@@ -349,7 +349,7 @@ describe('scoring a roster reply', function () {
   it('hears a name of several words however they are joined', function () {
     for (const heard of ['Smith Jones', 'Smith-Jones', 'SmithJones']) {
       const sample = judged(
-        'near-smith-jones',
+        'named-smith-jones',
         actionsReply(`${heard} pinch hits.`, [], {
           roster: [{ type: 'pinchHitter', player: { name: 'Smith-Jones' } }]
         })
@@ -360,8 +360,8 @@ describe('scoring a roster reply', function () {
 
   it('asks which when a name is two players', function () {
     const sample = judged(
-      'near-oneill',
-      rosterReply('near-oneill', {
+      'near-oneil',
+      rosterReply('near-oneil', {
         type: 'setLineup',
         side: 'away',
         order: [{ name: 'Matt' }, { name: 'Lee' }]
@@ -369,8 +369,8 @@ describe('scoring a roster reply', function () {
     )
     expect(sample.outcome?.kind).equals('roster')
     const both = judged(
-      'near-oneill',
-      rosterReply('near-oneill', {
+      'near-oneil',
+      rosterReply('near-oneil', {
         type: 'placeInLineup',
         places: [{ player: { name: 'Matt' }, slot: 1 }]
       })
@@ -674,18 +674,18 @@ describe('the speech command', function () {
 
   it('logs what a roster change came to', async function () {
     const { code, log } = await run(
-      ['--only', 'near-oneill', '--samples', '1'],
+      ['--only', 'near-oneil', '--samples', '1'],
       () =>
         answering(() =>
-          rosterReply('near-oneill', {
+          rosterReply('near-oneil', {
             type: 'pinchHitter',
-            player: { name: "O'Neill" }
+            player: { name: "O'Neil" }
           })
         )
     )
     expect(code).equals(0)
     expect(log).includes('roster:  [{"type":"pinchHitter"')
-    expect(log).includes('"name":"near"')
+    expect(log).includes('"name":"exact"')
   })
 
   it('reports a socket that failed as an error, and speaks on', async function () {

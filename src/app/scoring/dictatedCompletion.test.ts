@@ -5,7 +5,26 @@ import type {
   DictatedAction as ScoringAction,
   Direction
 } from '../../common/scoring/actions'
+import { caughtFoulReading } from '../../common/scoring/caughtFoul'
+import {
+  freshGame,
+  newSetup,
+  type RosterPlayer
+} from '../../common/scoring/lineup'
+import { rosterPrompt } from '../../common/scoring/rosterCommands'
+import {
+  type ListedPlayer,
+  rosterNames
+} from '../../common/scoring/rosterNames'
 import { nextDecision } from '../../common/scoring/rules'
+import { userIdOfGumbo } from '../../common/userId'
+import { sentenceRules } from '../../server/dictation/interpreter'
+import {
+  caughtFoulPhrases,
+  caughtFoulPlayers,
+  caughtFoulRoster
+} from '../../test/dictationCaughtFouls'
+import { TEAMS } from '../../test/scoringGames'
 import { scoringSession } from '../../test/scoringSession'
 import {
   answerOf,
@@ -19,6 +38,7 @@ import {
   stealsByBase
 } from './dictatedCompletion'
 import { fielderSpot } from './dictatedGeometry'
+import { dictationContext } from './dictationHook'
 import type { DoublePlayKind } from './doublePlay'
 import { gameFixture } from './isUnscoredGame.test'
 import { describePlay } from './playDescription'
@@ -6760,4 +6780,59 @@ describe('a base an infielder took for the out', function () {
     expect(done.dictation?.note).equals(note)
     expect(runs(done)).equals(0)
   })
+})
+
+describe('the server and the app read a caught foul alike', function () {
+  const roster = (players: ListedPlayer[], first: number): RosterPlayer[] =>
+    players.map(({ name, jersey }, i) => ({
+      userId: userIdOfGumbo(first + i),
+      gumboId: first + i,
+      shortName: name,
+      jersey
+    }))
+  const played = freshGame(
+    'g1',
+    TEAMS,
+    newSetup(TEAMS, {
+      away: roster(caughtFoulRoster.away, 1),
+      home: roster(caughtFoulRoster.home, 21)
+    })
+  )
+  /** The names the server reads, from the context the app sends it. */
+  const sent = rosterNames(dictationContext(played))
+  /** The names the app reads, from its own game. */
+  const own = rosterNames(rosterPrompt(played, ['away', 'home']))
+  const { defense } = played.liveData.linescore
+  const corners = [defense['1B']?.id, defense['3B']?.id]
+
+  it('has the same players’ names on both sides', function () {
+    expect(sent).deep.equals(caughtFoulPlayers)
+    expect(own).deep.equals(sent)
+  })
+
+  for (const { said, unplaced } of caughtFoulPhrases)
+    it(`in "${said}"`, function () {
+      expect(caughtFoulReading(said, own).unplaced).equals(unplaced)
+      expect(
+        sentenceRules(said, false, sent).includes('A CAUGHT FOUL AND NO PLACE')
+      ).equals(unplaced)
+      if (!unplaced) return
+      // The rule leaves the fielder out, and the app fills in a corner's.
+      const ball = playDefaults(
+        played,
+        [
+          { type: 'ballInPlay', contact: 'swing', trajectory: 'popup' },
+          {
+            type: 'result',
+            eventType: 'field_out',
+            outBy: 'catch',
+            foulCaught: true
+          }
+        ],
+        said
+      ).find(action => action.type === 'ballInPlay')
+      expect(corners).includes(
+        ball?.type === 'ballInPlay' ? ball.fielder : undefined
+      )
+    })
 })
