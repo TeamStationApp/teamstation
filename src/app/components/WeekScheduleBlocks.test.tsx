@@ -13,6 +13,7 @@ import {
   inkOf
 } from '../../test/easedColors'
 import { installFrameClock } from '../../test/frameClock'
+import { steadily } from '../../test/steadyClock'
 import { changeTheme, getTheme, ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
@@ -374,24 +375,27 @@ describe('the week of schedule blocks', () => {
     })
   })
 
-  it('eases its day buttons dim as it turns read-only, and back', async () => {
-    await mount()
-    const shade = (): number =>
-      Number(getComputedStyle(el('week-day-mon').parentElement!).opacity)
-    expect(shade()).equals(1)
-    for (const [readOnly, to] of [
-      [true, 0.5],
-      [false, 1]
-    ] as const) {
-      await act(async () => {
-        set({ readOnly })
-      })
-      // Not in the frame that turned it.
-      expect(shade()).not.equals(to)
-      await wait(260)
-      expect(shade()).equals(to)
-    }
-  })
+  it(
+    'eases its day buttons dim as it turns read-only, and back',
+    steadily(async () => {
+      await mount()
+      const shade = (): number =>
+        Number(getComputedStyle(el('week-day-mon').parentElement!).opacity)
+      expect(shade()).equals(1)
+      for (const [readOnly, to] of [
+        [true, 0.5],
+        [false, 1]
+      ] as const) {
+        await act(async () => {
+          set({ readOnly })
+        })
+        // Not in the frame that turned it.
+        expect(shade()).not.equals(to)
+        await wait(260)
+        expect(shade()).equals(to)
+      }
+    })
+  )
 
   it('on a phone, waits four frames before a change eases, for its commit to be drawn', async () => {
     const was = Platform.OS
@@ -692,37 +696,40 @@ describe('the week of schedule blocks', () => {
     }
   })
 
-  it('moves an order message with the focus to the other row, the last one keeping its place as it fades', async () => {
-    await mount()
-    for (const [from, to, text] of [
-      ['start', 'end', '6pm'],
-      ['end', 'start', '8am']
-    ] as const) {
-      await typeInto(from, 'mon', text)
-      await key(field(from, 'mon'), 'Enter')
-      expect(placed(alert()!).top).equals(UNDER[from])
-      // Seen, before it leaves.
-      await wait(200)
-      await focus(field(to, 'mon'))
-      expect(focusedId()).equals(`week-${to}-mon`)
-      expect(alert()!.textContent).equals('The end must be after the start')
-      expect(placed(alert()!).top).equals(UNDER[to])
-      expect(leavingMessages().map(line => placed(line).top)).to.include(
-        UNDER[from]
-      )
-      // One over the other: in a column, the new one would stand a week's
-      // height too low until the last had gone.
-      const faces = [...el('week-message').children]
-      expect(faces.length).greaterThan(1)
-      for (const face of faces) {
-        const { position, top } = getComputedStyle(face)
-        expect([position, top]).deep.equals(['absolute', '0px'])
+  it(
+    'moves an order message with the focus to the other row, the last one keeping its place as it fades',
+    steadily(async () => {
+      await mount()
+      for (const [from, to, text] of [
+        ['start', 'end', '6pm'],
+        ['end', 'start', '8am']
+      ] as const) {
+        await typeInto(from, 'mon', text)
+        await key(field(from, 'mon'), 'Enter')
+        expect(placed(alert()!).top).equals(UNDER[from])
+        // Seen, before it leaves.
+        await wait(200)
+        await focus(field(to, 'mon'))
+        expect(focusedId()).equals(`week-${to}-mon`)
+        expect(alert()!.textContent).equals('The end must be after the start')
+        expect(placed(alert()!).top).equals(UNDER[to])
+        expect(leavingMessages().map(line => placed(line).top)).to.include(
+          UNDER[from]
+        )
+        // One over the other: in a column, the new one would stand a week's
+        // height too low until the last had gone.
+        const faces = [...el('week-message').children]
+        expect(faces.length).greaterThan(1)
+        for (const face of faces) {
+          const { position, top } = getComputedStyle(face)
+          expect([position, top]).deep.equals(['absolute', '0px'])
+        }
+        await fill(field(to, 'mon'), '')
+        await key(field(to, 'mon'), 'Escape')
+        expect(alert()).equals(null)
       }
-      await fill(field(to, 'mon'), '')
-      await key(field(to, 'mon'), 'Escape')
-      expect(alert()).equals(null)
-    }
-  })
+    })
+  )
 
   it('keeps the message by the field that takes the focus back, its text not a time', async () => {
     await mount()
@@ -798,45 +805,48 @@ describe('the week of schedule blocks', () => {
       }
     })
 
-  it('on a phone, shows a refused time’s message whole each time, Reduce Motion turned on or off while the week is open', async () => {
-    const was = Platform.OS
-    let change: ((reduced: boolean) => void) | undefined
-    AccessibilityInfo.isReduceMotionEnabled = async () => false
-    AccessibilityInfo.addEventListener = ((
-      _name: string,
-      heard: (reduced: boolean) => void
-    ) => {
-      change = heard
-      return { remove: () => undefined }
-    }) as typeof AccessibilityInfo.addEventListener
-    await mount()
-    try {
-      Platform.OS = 'ios'
-      for (const reduced of [false, true, true, false]) {
-        await act(async () => {
-          change!(reduced)
-        })
-        for (const role of ['end', 'start'] as const) {
-          await typeInto(role, 'mon', 'abc')
-          await key(field(role, 'mon'), 'Enter')
-          await wait(300)
-          const line = alert()!
-          expect(line.textContent).equals('Type a time such as 4:30 PM')
-          // What each view is drawn with, under any fade that plays over it.
-          for (let node = line; node !== week(); node = node.parentElement!) {
-            const { opacity } = getComputedStyle(node)
-            expect(opacity === '' ? 1 : Number(opacity)).equals(1)
+  it(
+    'on a phone, shows a refused time’s message whole each time, Reduce Motion turned on or off while the week is open',
+    steadily(async () => {
+      const was = Platform.OS
+      let change: ((reduced: boolean) => void) | undefined
+      AccessibilityInfo.isReduceMotionEnabled = async () => false
+      AccessibilityInfo.addEventListener = ((
+        _name: string,
+        heard: (reduced: boolean) => void
+      ) => {
+        change = heard
+        return { remove: () => undefined }
+      }) as typeof AccessibilityInfo.addEventListener
+      await mount()
+      try {
+        Platform.OS = 'ios'
+        for (const reduced of [false, true, true, false]) {
+          await act(async () => {
+            change!(reduced)
+          })
+          for (const role of ['end', 'start'] as const) {
+            await typeInto(role, 'mon', 'abc')
+            await key(field(role, 'mon'), 'Enter')
+            await wait(300)
+            const line = alert()!
+            expect(line.textContent).equals('Type a time such as 4:30 PM')
+            // What each view is drawn with, under any fade that plays over it.
+            for (let node = line; node !== week(); node = node.parentElement!) {
+              const { opacity } = getComputedStyle(node)
+              expect(opacity === '' ? 1 : Number(opacity)).equals(1)
+            }
+            // Typing takes it away: a phone's keyboard has no Escape.
+            await fill(field(role, 'mon'), role === 'end' ? '5pm' : '9am')
+            expect(alert()).equals(null)
+            await wait(300)
           }
-          // Typing takes it away: a phone's keyboard has no Escape.
-          await fill(field(role, 'mon'), role === 'end' ? '5pm' : '9am')
-          expect(alert()).equals(null)
-          await wait(300)
         }
+      } finally {
+        Platform.OS = was
       }
-    } finally {
-      Platform.OS = was
-    }
-  })
+    })
+  )
 
   it('puts back the last time on Escape', async () => {
     await mount()
@@ -1203,19 +1213,22 @@ describe('the week of schedule blocks', () => {
     ])
   })
 
-  it('fades a day’s pill between solid and greyed as it is turned off and on, moving nothing', async () => {
-    await mount()
-    await press(el('week-day-mon'))
-    await wait(40)
-    expect(pillOpacity('mon')).greaterThan(0.5).and.lessThan(1)
-    await wait(250)
-    expect(pillOpacity('mon')).equals(0.5)
-    await press(el('week-day-mon'))
-    await wait(40)
-    expect(pillOpacity('mon')).greaterThan(0.5).and.lessThan(1)
-    await wait(250)
-    expect(pillOpacity('mon')).equals(1)
-  })
+  it(
+    'fades a day’s pill between solid and greyed as it is turned off and on, moving nothing',
+    steadily(async () => {
+      await mount()
+      await press(el('week-day-mon'))
+      await wait(40)
+      expect(pillOpacity('mon')).greaterThan(0.5).and.lessThan(1)
+      await wait(250)
+      expect(pillOpacity('mon')).equals(0.5)
+      await press(el('week-day-mon'))
+      await wait(40)
+      expect(pillOpacity('mon')).greaterThan(0.5).and.lessThan(1)
+      await wait(250)
+      expect(pillOpacity('mon')).equals(1)
+    })
+  )
 
   it('reads only: no toggle, no edit, and the locked look', async () => {
     await mount({ readOnly: true })
@@ -2150,43 +2163,49 @@ describe('the week of schedule blocks', () => {
       ])
     })
 
-    it('measures the message on show, one that came back before it had faded out', async () => {
-      await mountScrolling()
-      await typeInto('start', 'mon', '6pm')
-      await submit('start', 'mon')
-      // Seen, before it leaves.
-      await wait(400)
-      const first = alert()!
-      await focus(field('end', 'mon'))
-      await typeInto('start', 'mon', '6pm')
-      await submit('start', 'mon')
-      expect(alert()).equals(first)
-      expect(leavingMessages().length).equals(1)
-      await wait(600)
-      expect(leavingMessages()).deep.equals([])
-      await keyboardUp()
-      expect(scrolled).deep.equals([
-        [field('start', 'mon'), KEYBOARD_GAP + BELOW]
-      ])
-    })
-
-    for (const width of [359, 1200])
-      it(`still measures a message after the week’s width comes to ${width}, which draws it in another place`, async () => {
+    it(
+      'measures the message on show, one that came back before it had faded out',
+      steadily(async () => {
         await mountScrolling()
-        await layWidth(width === 359 ? 1200 : 359)
-        await typeInto('end', 'mon', '25')
-        await submit('end', 'mon')
-        // Seen, before the week's width changes.
+        await typeInto('start', 'mon', '6pm')
+        await submit('start', 'mon')
+        // Seen, before it leaves.
         await wait(400)
-        await layWidth(width)
+        const first = alert()!
+        await focus(field('end', 'mon'))
+        await typeInto('start', 'mon', '6pm')
+        await submit('start', 'mon')
+        expect(alert()).equals(first)
         expect(leavingMessages().length).equals(1)
         await wait(600)
         expect(leavingMessages()).deep.equals([])
         await keyboardUp()
         expect(scrolled).deep.equals([
-          [field('end', 'mon'), KEYBOARD_GAP + BELOW]
+          [field('start', 'mon'), KEYBOARD_GAP + BELOW]
         ])
       })
+    )
+
+    for (const width of [359, 1200])
+      it(
+        `still measures a message after the week’s width comes to ${width}, which draws it in another place`,
+        steadily(async () => {
+          await mountScrolling()
+          await layWidth(width === 359 ? 1200 : 359)
+          await typeInto('end', 'mon', '25')
+          await submit('end', 'mon')
+          // Seen, before the week's width changes.
+          await wait(400)
+          await layWidth(width)
+          expect(leavingMessages().length).equals(1)
+          await wait(600)
+          expect(leavingMessages()).deep.equals([])
+          await keyboardUp()
+          expect(scrolled).deep.equals([
+            [field('end', 'mon'), KEYBOARD_GAP + BELOW]
+          ])
+        })
+      )
 
     it('leaves a refused time’s place to the browser on the web', async () => {
       Platform.OS = 'web'
