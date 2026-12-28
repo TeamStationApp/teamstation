@@ -8,6 +8,7 @@ import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { recordScreen } from '../../../core/video'
 import { withoutAnimations } from '../../../rigs/app/androidAnimations'
+import { bandFrameOf } from '../../../rigs/app/glassGrowth'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
 import { withReduceMotion } from '../../../rigs/app/tabBarMotion'
 import { unitsPerPoint } from '../../../rigs/people/pinnedHeadLogic'
@@ -48,6 +49,12 @@ const PLAYED_MS = 2500
 /** How far apart two places or heights may be, in points, and be the same. */
 const SAME = 1
 
+/**
+ * How often an only pitch is taken back: its head came to rest off its place
+ * in about one undo in five, by whether the page was drawn before it moved.
+ */
+const UNDOS = 6
+
 /** A box shorter than this, in points, shows nothing. */
 const LEAST = 4
 
@@ -65,6 +72,8 @@ interface Page {
   pitches: number[]
   /** The top of the section pills. */
   strip: number | null
+  /** How far below the header's lower edge their band starts: 0 once pinned. */
+  belowHeader: number | null
   /** The screen's height. */
   screen: number
 }
@@ -107,10 +116,13 @@ function pageOf(root: Node, ios: boolean): Page {
     else if (half != null) pieces[headingOf(half)] ??= piece
     else if (labelOf(node) === 'Plays') strip ??= piece.y
   }
+  const band = bandFrameOf(root, 'band')
   return {
     pieces,
     pitches: pitches.sort((a, b) => a - b),
     strip,
+    belowHeader:
+      band == null ? null : (band.bandTop - band.headerBottom) / scale,
     screen: (screen?.height ?? 0) / scale
   }
 }
@@ -149,6 +161,8 @@ interface Scorer {
   strikeOut: () => Promise<AtBat>
   /** Takes the last strikeout back until `atBat` is at bat again. */
   undoTo: (atBat: AtBat) => Promise<{ pitches: number }>
+  /** Takes back the only pitch of the at-bat in progress. */
+  undoOnlyPitch: () => Promise<void>
 }
 
 async function scorerOf(
@@ -200,6 +214,16 @@ async function scorerOf(
         pitches: (stored?.playEvents ?? []).filter(event => event.isPitch)
           .length
       }
+    },
+    undoOnlyPitch: async () => {
+      const session = await open()
+      const { problems } = session.undo()
+      if (problems.length > 0) throw new Error(problems[0].message)
+      await session.flush()
+      const left = (
+        (await open()).state.liveData.plays.currentPlay?.playEvents ?? []
+      ).filter(event => event.isPitch).length
+      if (left > 0) throw new Error(`${left} pitches left after the undo`)
     }
   }
 }
@@ -275,17 +299,23 @@ class Watched {
     writeFileSync(this.ctx.artifact(name), await this.m.screenshot())
   }
 
-  /** The page stands at its end, its pills in their place, as `first` had them. */
+  /** The section pills stand right under the header, whatever stood before. */
+  pinned(what: string, page: Page): void {
+    if (page.belowHeader == null || Math.abs(page.belowHeader) > SAME)
+      this.fault(
+        `${what}: the section pills start ${String(page.belowHeader)} below the header`
+      )
+  }
+
+  /** The page stands at its end, where `first` had it, its pills pinned. */
   atEnd(what: string, first: Page, page: Page): void {
-    const places = [
-      ['the last piece ends', endOf(first), endOf(page)],
-      ['the section pills stand', first.strip, page.strip]
-    ] as const
-    for (const [name, wanted, found] of places)
-      if (wanted == null || found == null || Math.abs(wanted - found) > SAME)
-        this.fault(
-          `${what}: ${name} at ${String(found)}, not ${String(wanted)}`
-        )
+    this.pinned(what, page)
+    const wanted = endOf(first)
+    const found = endOf(page)
+    if (wanted == null || found == null || Math.abs(wanted - found) > SAME)
+      this.fault(
+        `${what}: the last piece ends at ${String(found)}, not ${String(wanted)}`
+      )
   }
 }
 
@@ -319,6 +349,7 @@ async function journey(
     1000
   )
   const first = await watched.rest('opened')
+  watched.pinned('as opened', first)
 
   // 2. A called strike, then strikeouts until the half ends.
   await recordScreen(m, runDir, 'arrivals', async () => {
@@ -392,6 +423,7 @@ async function journey(
     1000
   )
   const reopened = await watched.rest('opened again')
+  watched.atEnd('opened again', first, reopened)
   await watched.picture('opened-again.png')
   const compared = Object.entries(reopened.pieces).filter(([, piece]) =>
     inSight(reopened, piece)
@@ -449,6 +481,66 @@ async function journey(
 }
 
 /**
+ * The only pitch of an at-bat that arrived live, taken back again and again:
+ * the page gets shorter in one frame under a viewer at its end, and each time
+ * the pills come to rest where they were before the pitch.
+ */
+async function onlyPitchUndone(
+  watched: Watched,
+  scorer: Scorer,
+  runDir: string
+): Promise<void> {
+  const { m } = watched
+  const drawn = await scorer.atBat()
+  await watched.open()
+  await eventually(
+    async () => {
+      if ((await watched.page()).pieces[lineOf(drawn)] == null)
+        throw new Error('the at-bat in progress is not shown')
+    },
+    60000,
+    1000
+  )
+  const opened = await watched.rest('opened')
+  await recordScreen(m, runDir, 'only-pitch-undone', async () => {
+    await sleep(1000)
+    const batter = await scorer.strikeOut()
+    const arrived = await watched.after(
+      `at-bat ${batter.index} up`,
+      page => page.pieces[lineOf(batter)] != null
+    )
+    if (arrived.pieces[lineOf(batter)] == null)
+      watched.fault(`${lineOf(batter)} missing`)
+    // The page as it opened, against the same page once a play has moved it.
+    watched.atEnd('as opened', arrived, opened)
+    watched.pinned(`at-bat ${batter.index} up`, arrived)
+    for (let turn = 1; turn <= UNDOS; turn++) {
+      await scorer.strike()
+      const pitched = await watched.after(
+        `its first pitch, ${turn}`,
+        page => page.pitches.length > 0
+      )
+      if (pitched.pitches.length === 0)
+        watched.fault(`its first pitch, ${turn}: not shown`)
+      watched.atEnd(`its first pitch, ${turn}`, arrived, pitched)
+      await scorer.undoOnlyPitch()
+      const back = await watched.after(
+        `the pitch taken back, ${turn}`,
+        page => page.pitches.length === 0
+      )
+      if (back.pitches.length > 0)
+        watched.fault(`the pitch taken back, ${turn}: still shown`)
+      watched.atEnd(`the pitch taken back, ${turn}`, arrived, back)
+    }
+  })
+  await watched.picture('only-pitch-undone.png')
+  expect(
+    watched.faults.length,
+    `the open page was wrong:\n${watched.faults.join('\n')}`
+  ).equals(0)
+}
+
+/**
  * Settings on its first page: it opens on the page it was left on, where
  * `withReduceMotion` may find no way to Accessibility.
  */
@@ -475,7 +567,11 @@ async function settingsAtItsFirstPage(m: any): Promise<void> {
   throw new Error('Settings never came back to its first page')
 }
 
-async function follow(ctx: HarnessContext, reduced: boolean): Promise<void> {
+async function follow(
+  ctx: HarnessContext,
+  reduced: boolean,
+  play = journey
+): Promise<void> {
   const world = await ctx.fixture('plays-game')
   const { client } = await apiAs(ctx, world.accounts.scorer)
   const { m, appId } = await signedInPhone(ctx, 'member')
@@ -483,7 +579,7 @@ async function follow(ctx: HarnessContext, reduced: boolean): Promise<void> {
   const watched = new Watched(ctx, m, appId, gameId)
   const scorer = await scorerOf(client, gameId)
   const run = async (): Promise<void> => {
-    await journey(watched, scorer, ctx.runDir)
+    await play(watched, scorer, ctx.runDir)
   }
   if (!reduced) await run()
   else if (ctx.surface === 'android-app') await withoutAnimations(m, run)
@@ -498,7 +594,11 @@ export default defineHarness({
   title:
     'A phone’s open Plays tab shows each play, half and figure as it is scored, as tall as the page opened again',
   kind: 'e2e',
-  covers: ['src/app/plays/**', 'src/app/components/Expanding.tsx'],
+  covers: [
+    'src/app/plays/**',
+    'src/app/components/Expanding.tsx',
+    'src/app/components/usePinnedHead.native.ts'
+  ],
   stack: 'isolated',
   fixtures: ['plays-game'],
   exclusive: false,
@@ -529,6 +629,9 @@ export default defineHarness({
     },
     'arrivals-reduced-motion': async ctx => {
       await follow(ctx, true)
+    },
+    'only-pitch-undone': async ctx => {
+      await follow(ctx, false, onlyPitchUndone)
     }
   }
 })
