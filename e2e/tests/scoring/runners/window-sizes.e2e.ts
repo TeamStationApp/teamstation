@@ -383,6 +383,7 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/scoring/OutcomePicker*.tsx',
+    'src/app/scoring/ScoringMenuPanel.tsx',
     'src/app/scoring/useEdgeScroll.ts',
     'src/app/scoring/menuEdgeScroll.ts',
     'src/app/scoring/runnerControlLayout.ts',

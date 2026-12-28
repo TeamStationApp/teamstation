@@ -63,8 +63,9 @@ const ROW = 44
  * main panel at x 700 to 1000 with its last row ending at y 700, above a
  * button at y 800, and a submenu at x 400 to 600, y 600 to 960. The panels
  * read as that from their first frame, whatever their look is scaled to.
+ * `carried` is how far down the scorer holds the main panel for a moment.
  */
-function layOutMenu(): Drag {
+function layOutMenu(carried: () => number = () => 0): Drag {
   // On HTMLElement's own prototype: another file's stub may have left a
   // getBoundingClientRect there, which would hide one put on Element's.
   const html = window.HTMLElement.prototype
@@ -77,18 +78,25 @@ function layOutMenu(): Drag {
   Object.defineProperty(html, 'getBoundingClientRect', {
     configurable: true,
     value(this: Element) {
-      if (this.getAttribute('role') !== 'menu') return new window.DOMRect()
+      // A panel on its way out has no role or name, and stands where it did.
+      if (
+        !(this instanceof window.HTMLElement) ||
+        this.style.position !== 'fixed' ||
+        rows(this).length === 0
+      )
+        return new window.DOMRect()
       const height = rows(this).length * ROW
-      return this.getAttribute('aria-label')!.endsWith(' outcomes')
-        ? new window.DOMRect(700, 700 - height, 300, height)
+      return this.querySelector('[data-outcome="Single"]') != null
+        ? new window.DOMRect(700, 700 - height + carried(), 300, height)
         : new window.DOMRect(400, 600, 200, 360)
     }
   })
   Object.defineProperty(html, 'offsetTop', {
     configurable: true,
     get(this: HTMLElement) {
-      const panel = this.closest('[role="menu"]')
-      return panel == null ? 0 : Math.max(0, rows(panel).indexOf(this)) * ROW
+      return this.dataset.outcome == null
+        ? 0
+        : rows(this.parentElement!).indexOf(this) * ROW
     }
   })
   Object.defineProperty(html, 'offsetHeight', {
@@ -249,6 +257,45 @@ describe('ball-in-play outcome menu', function () {
       restore()
     }
   })
+  it('scores nothing from a drag that Escape has cancelled', async function () {
+    const chosen: string[] = []
+    await mount(outcome => {
+      chosen.push(outcome)
+    })
+    const { pointer, restore } = layOutMenu()
+    try {
+      await pointer('pointerdown', [900, 800])
+      await pointer('pointermove', [900, 700])
+      await pointer('pointermove', 'Single')
+      const row = button('Single')
+      const at: [number, number] = [
+        850,
+        row.closest('[role="menu"]')!.getBoundingClientRect().top +
+          row.offsetTop +
+          ROW / 2
+      ]
+      await act(async () => {
+        button('Swing in Play').dispatchEvent(
+          new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+        )
+      })
+      expect(onShow('[role="menu"]')).equals(null)
+      // Still over the row, whose panel is on its way out.
+      await pointer('pointermove', at)
+      expect(row.isConnected).equals(true)
+      await pointer('pointerup', at)
+      expect(chosen).has.length(0)
+      // Its click opens nothing, and the next press is a new one.
+      await click('Swing in Play')
+      expect(onShow('[role="menu"]')).equals(null)
+      await pointer('pointerdown', [900, 800])
+      await pointer('pointermove', [900, 700])
+      await pointer('pointerup', 'Single')
+      expect(chosen).deep.equals(['Single'])
+    } finally {
+      restore()
+    }
+  })
   it('keeps the submenu open across a row a diagonal crosses on its way, and closes it once the pointer rests there', async function () {
     const chosen: string[] = []
     await mount(outcome => {
@@ -325,13 +372,16 @@ const px = (value: string): number => Number.parseFloat(value)
  * Lays the picker out in a deck at the bottom of a field column: the window
  * is `width`×`height`, the column `column` wide from its left edge, the deck
  * 8 inside it with its top at `deckTop`, and Swing in Play its rightmost
- * fifth.
+ * fifth. With `scorer`, the deck is in a scorer of that height, which stands
+ * `carried` below the window's top.
  */
 async function inDeck(
   width: number,
   height: number,
   column: number,
-  deckTop: number
+  deckTop: number,
+  scorer?: number,
+  carried: () => number = () => 0
 ): Promise<{ deck: DOMRect; restore: () => void }> {
   const saved = {
     innerWidth: Object.getOwnPropertyDescriptor(window, 'innerWidth'),
@@ -347,9 +397,17 @@ async function inDeck(
   })
   const node = document.createElement('div')
   node.dataset.testid = 'scoring-deck'
-  document.body.appendChild(node)
+  const screen = document.createElement('div')
+  document.body.appendChild(screen)
+  screen.appendChild(node)
+  if (scorer != null) {
+    screen.dataset.testid = 'baseball-screen'
+    screen.getBoundingClientRect = () =>
+      new window.DOMRect(0, carried(), width, scorer)
+  }
   const deck = new window.DOMRect(8, deckTop, column - 16, 120)
-  node.getBoundingClientRect = () => deck
+  node.getBoundingClientRect = () =>
+    new window.DOMRect(deck.x, deck.y + carried(), deck.width, deck.height)
   root = createRoot(node)
   await act(async () => {
     root!.render(
@@ -371,7 +429,7 @@ async function inDeck(
         if (descriptor != null) Object.defineProperty(window, key, descriptor)
         else Reflect.deleteProperty(window, key)
       }
-      node.remove()
+      screen.remove()
     }
   }
 }
@@ -388,9 +446,7 @@ describe('ball-in-play outcome menu over the deck', function () {
       expect(1024 - px(panel.style.bottom)).equals(deck.top - 8)
       expect(px(panel.style.width)).equals(230)
       expect(right - px(panel.style.width)).at.least(deck.left)
-      expect(panel.style.maxHeight).equals(
-        `calc(100dvh - ${1024 - 880 + 20}px)`
-      )
+      expect(panel.style.maxHeight).equals(`calc(100% - ${1024 - 880 + 20}px)`)
       await click('Batter Out')
       const out = button('Batter Out options')
       const left = px(out.style.left)
@@ -419,6 +475,54 @@ describe('ball-in-play outcome menu over the deck', function () {
       })
       expect(852 - px(panel.style.bottom)).equals(492)
     } finally {
+      restore()
+    }
+  })
+  // An iPhone's window, scorer and deck under each of Safari's toolbars: a
+  // hidden one leaves the window's foot below the scorer's.
+  for (const [toolbar, height, scorer, deckTop] of [
+    ['Top shown', 641, 641, 473],
+    ['Top hidden', 749, 641, 473],
+    ['Bottom hidden', 735, 635, 467],
+    ['Compact hidden', 735, 695, 527]
+  ] as const)
+    it(`stands 8 px above the deck, a low submenu too, with Safari's toolbar on ${toolbar}`, async function () {
+      const { restore } = await inDeck(393, height, 393, deckTop, scorer)
+      const laid = layOutMenu()
+      try {
+        await click('Swing in Play')
+        const { bottom, maxHeight } = button('Swing in Play outcomes').style
+        expect(bottom).equals('176px')
+        expect(scorer - px(bottom)).equals(deckTop - 8)
+        expect(maxHeight).equals('calc(100% - 188px)')
+        await click('Batter Out')
+        const out = button('Batter Out options')
+        expect(px(out.style.top) + out.getBoundingClientRect().height).equals(
+          deckTop - 8
+        )
+        expect(out.style.maxHeight).equals('calc(100% - 188px)')
+      } finally {
+        laid.restore()
+        restore()
+      }
+    })
+  it('opens a submenu level with its row while the scorer is carried', async function () {
+    let carried = 0
+    const drop = (): number => carried
+    const { restore } = await inDeck(393, 1300, 393, 1100, 1200, drop)
+    const laid = layOutMenu(drop)
+    try {
+      await click('Swing in Play')
+      const row = 700 - PRIMARY_OUTCOMES.length * ROW
+      for (carried of [0, -135, 103]) {
+        await click('Batter Out')
+        const out = button('Batter Out options')
+        expect(px(out.style.top), String(carried)).equals(row)
+        expect(px(button('Swing in Play outcomes').style.bottom)).equals(108)
+        await click('Batter Out')
+      }
+    } finally {
+      laid.restore()
       restore()
     }
   })
@@ -554,6 +658,15 @@ describe('swing and bunt paired controls', () => {
     for (const kind of ['Bunt', 'Swing']) {
       await click(`${kind} in Play`)
       expect(button(`${kind} in Play outcomes`)).not.equals(null)
+      // The other button dims with the menu, and this one stays as it was.
+      const other = button(`${kind === 'Bunt' ? 'Swing' : 'Bunt'} in Play`)
+      const curve = 'cubic-bezier(0.2, 0.9, 0.3, 1)'
+      expect(other.style.opacity).equals('0.5')
+      expect(other.style.transition).equals(`opacity 160ms ${curve}`)
+      expect(button(`${kind} in Play`).style.opacity).equals('1')
+      expect(button(`${kind} in Play`).style.transition).equals(
+        `opacity 120ms ${curve}`
+      )
       expect(
         (
           button(

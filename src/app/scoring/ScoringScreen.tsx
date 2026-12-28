@@ -1855,9 +1855,10 @@ function ScoringPanel(props: {
   // read this ref for the same latch `gestureActive` gives a pointer.
   const fingerDown = useRef(false)
   const [outcomeMenu, setOutcomeMenu] = useState(false)
-  // Its panels are still drawn, shrinking away, a moment after it closes.
+  // A menu's panels are still drawn, shrinking away, a moment after it closes.
   const [outcomePanels, setOutcomePanels] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
+  const [morePanels, setMorePanels] = useState(false)
   const [baseProjection, setBaseProjection] = useState<BaseProjection>()
   const [angle, setAngle] = useState(45)
   const [landingArc, setLandingArc] = useState<BallArcState | null>(null)
@@ -4067,6 +4068,7 @@ function ScoringPanel(props: {
             if (active) pauseClock()
             setMoreOpen(active)
           }}
+          onPanels={setMorePanels}
           onChoose={input => {
             if (
               fingerDown.current ||
@@ -4088,7 +4090,7 @@ function ScoringPanel(props: {
           }}
         />
       }
-      controlsAbove={outcomePanels || outcomeMenu || moreOpen}
+      controlsAbove={outcomePanels || outcomeMenu || morePanels || moreOpen}
       ballInPlayControl={
         <OutcomeControls
           hasRunners={baseIds(session).some(id => id != null)}

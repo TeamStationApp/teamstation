@@ -358,6 +358,62 @@ describe('scoring screen field wiring', function () {
     })
   )
 
+  it(
+    'keeps More above the field until its panels have left, the field taking input at once',
+    steadily(async function () {
+      await mount()
+      const press = async (label: string): Promise<void> => {
+        await step(() => {
+          onShow(`[aria-label="${label}"]`)!.click()
+        })
+      }
+      const wait = async (ms: number): Promise<void> => {
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, ms))
+        })
+      }
+      const taking = field().interaction?.selectableIds
+      expect(taking).not.deep.equals([])
+      expect(props().controlsAbove).equals(false)
+      await press('More')
+      expect(props().controlsAbove).equals(true)
+      expect(field().interaction?.selectableIds).deep.equals([])
+      const panel = onShow('[aria-label="More scoring actions"]')!
+      await press('Dismiss More')
+      expect(onShow('[aria-label="Dismiss More"]')).equals(null)
+      expect(field().interaction?.selectableIds).deep.equals(taking)
+      expect(
+        onShow('[aria-label="Swing in Play"]')!.matches(':disabled')
+      ).equals(false)
+      expect(panel.isConnected).equals(true)
+      expect(props().controlsAbove).equals(true)
+      await wait(300)
+      expect(panel.isConnected).equals(false)
+      expect(props().controlsAbove).equals(false)
+      // A flick that opens and closes it before a panel is drawn.
+      const more = onShow('[aria-label="More"]')!
+      await step(() => {
+        for (const [type, clientY] of [
+          ['pointerdown', 800],
+          ['pointermove', 700],
+          ['pointerup', 700]
+        ] as const) {
+          const event = new window.MouseEvent(type, {
+            bubbles: true,
+            button: 0,
+            clientX: 50,
+            clientY
+          })
+          Object.defineProperty(event, 'pointerId', { value: 1 })
+          more.dispatchEvent(event)
+        }
+      })
+      await wait(300)
+      expect(onShow('[role="menu"]')).equals(null)
+      expect(props().controlsAbove).equals(false)
+    })
+  )
+
   it('hides a runner’s pop-up behind a menu and brings it back', async function () {
     const live = ScoringSession.start(
       memoryStore(),
@@ -4165,6 +4221,52 @@ describe('a field kept under the screens that take it', function () {
     })
     expect(second.catchers).deep.equals([catcher, { ...catcher, x: 9 }])
     expect(first.catchers).length(1)
+  })
+
+  it('dims the pitch buttons with a menu, and brings them back as it goes', async function () {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    const draw = async (canPitch: boolean): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <FieldKeeper>
+              <BaseballScreen
+                suspended
+                field={{
+                  players: [],
+                  selected: '',
+                  onSelect: () => undefined,
+                  view: 'home',
+                  zoom: 1
+                }}
+                onMenu={() => undefined}
+                onUndo={() => undefined}
+                onPitch={() => undefined}
+                canPitch={canPitch}
+                enabledPitchKinds={['ball', 'play']}
+                summary="Game"
+              />
+            </FieldKeeper>
+          </ThemeProvider>
+        )
+      })
+    }
+    const dim = (label: string): string[] => {
+      const style = window.getComputedStyle(
+        host.querySelector(`[aria-label="${label}"]`)!
+      )
+      return [style.opacity, style.transitionDuration, style.transitionProperty]
+    }
+    await draw(true)
+    expect(dim('Ball')).deep.equals(['1', '120ms', 'opacity'])
+    expect(dim('Swing in Play')).deep.equals(['1', '120ms', 'opacity'])
+    // One the play does not take is dimmed on its own.
+    expect(dim('Called Strike')).deep.equals(['0.5', '160ms', 'opacity'])
+    await draw(false)
+    expect(dim('Ball')).deep.equals(['0.5', '160ms', 'opacity'])
+    expect(dim('Swing in Play')).deep.equals(['0.5', '160ms', 'opacity'])
   })
 
   it('draws no field while the screen on it is suspended', async function () {

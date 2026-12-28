@@ -349,6 +349,7 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/scoring/OutcomePicker*.tsx',
+    'src/app/scoring/ScoringMenuPanel.tsx',
     'src/app/scoring/ScoringMenuAppearance.tsx',
     'src/app/components/BaseDiamond.tsx',
     'src/app/scoring/dropMenu.ts',

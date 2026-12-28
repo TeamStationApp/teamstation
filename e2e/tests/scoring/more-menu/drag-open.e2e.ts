@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
+import { settledScript } from '../../../rigs/scoring/port/controls-and-layout-a'
 import {
   centreOf,
   check,
@@ -59,6 +60,8 @@ export default defineHarness({
         await hold(desk, [x, y])
         await moveTo(desk, [x, y - 20])
         await shown(desk, HBP)
+        // The row is on the page while the panel round it still grows.
+        await desk.page.waitForFunction(settledScript(HBP))
         await moveTo(desk, await centreOf(desk, HBP))
         await release(desk)
         await check(desk, 'released-on-hit-by-pitch', async () => {
