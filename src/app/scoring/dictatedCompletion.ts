@@ -1,3 +1,4 @@
+import { OUTFIELD_POSITIONS } from '../../common/gamePlan'
 import type {
   Destination,
   DictatedAction as ScoringAction,
@@ -33,6 +34,7 @@ import {
 } from '../../common/scoring/caughtFoul'
 import { type Depth, FOUL_DEPTHS } from '../../common/scoring/depth'
 import {
+  type BaseName,
   baseSaid,
   depthOf,
   depthSaid
@@ -56,7 +58,6 @@ import { BASES } from '../field/fieldModel'
 import { OUTFIELD_RADIUS } from '../field/stadiumBoundary'
 import {
   BASE_BEARING,
-  type BaseName,
   bearingOf,
   depthPoint,
   depthUnits,
@@ -513,9 +514,6 @@ function trajectorySaid(transcript: string): Trajectory | undefined {
   return undefined
 }
 
-/** The outfield's positions. */
-const OUTFIELDERS: ReadonlySet<string> = new Set(['LF', 'CF', 'RF'])
-
 /**
  * Each fielder as the words name him, and the base an infielder is named by
  * when a ball is hit to him ("pops out to second").
@@ -799,8 +797,7 @@ export function sentenceDefaults(
         const fielderAt =
           next.fielder == null ? undefined : positionOf(game, next.fielder)
         if (
-          fielderAt != null &&
-          OUTFIELDERS.has(fielderAt) &&
+          OUTFIELD_POSITIONS.some(position => position === fielderAt) &&
           !namedFielder(game, transcript, next.fielder!)
         )
           delete next.fielder
