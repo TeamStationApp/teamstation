@@ -1,5 +1,6 @@
 import { onCloudAndroid, onCloudPhone } from './cloudPhone'
 import { keyboardShowing } from './keyboard'
+import { closeSavedPasswordSheet } from './savedPasswordSheet'
 import { noteShortfall } from './shortfalls'
 
 /**
@@ -680,7 +681,8 @@ async function isAndroid(device: any): Promise<boolean> {
 /** How long a covered field's scroll into view may take. */
 const SCROLL_MS = 10000
 
-type Bounds = NonNullable<FocusNode['bounds']>
+/** Where a node lies, in the app's points. */
+export type Bounds = NonNullable<FocusNode['bounds']>
 
 /** How far above the keyboard a bar it raises may reach: the iPad's shortcut bar, Safari's form toolbar. */
 const BAR_MAX = 120
@@ -1002,25 +1004,68 @@ async function nodePoint(
  * A tap that leaves another field focused is tried once more; a second
  * miss fails, so text never goes into the wrong field unseen. Android's
  * tree gives a field no value to read back, so this is its only check.
- * A tap the keyboard covers goes through `tapUncovered`.
+ * A tap the keyboard covers goes through `tapUncovered`. iOS's
+ * saved-password sheet, where the tree read for the tap shows it up already,
+ * is closed before the tap (`closeSheet`).
  */
 async function focusField(
   device: any,
   field: FieldRef,
   timing: Required<FocusTiming> & Pick<TypingTiming, 'stillMs'>
-): Promise<void> {
-  const tapping = fieldTap((await treeOf(device)) ?? [], field)
+): Promise<Focused> {
+  let nodes = (await treeOf(device)) ?? []
+  const closedSheet = await closeSheet(device, field, timing, nodes)
+  if (closedSheet) {
+    noteSheet(field, 'was up before the tap; closed')
+    nodes = (await treeOf(device)) ?? []
+  }
+  const tapping = fieldTap(nodes, field)
   const { isField } = tapping
   for (let tap = 1; tap <= 2; tap++) {
     await tapUncovered(device, tapping)
     if ((await focusOf(device, isField, timing)) !== 'elsewhere') {
       await holdStill(device, isField, timing.stillMs ?? STILL_MS)
-      return
+      return { isField, closedSheet }
     }
   }
   throw new Error(
     `${field.name} never took focus: another field kept it after two taps`
   )
+}
+
+/** What `focusField` did: how it knows the field it tapped, and whether it closed a sheet first. */
+interface Focused {
+  isField: (node: FocusNode) => boolean
+  closedSheet: boolean
+}
+
+/**
+ * Closes iOS's saved-password sheet when it is up (`closeSavedPasswordSheet`),
+ * in `seen` where the tree was just read. Answers whether it closed one.
+ */
+async function closeSheet(
+  device: any,
+  field: FieldRef,
+  timing: Pick<TypingTiming, 'stillMs'>,
+  seen?: FocusNode[]
+): Promise<boolean> {
+  return await closeSavedPasswordSheet(
+    device,
+    field.name,
+    async () => (await treeOf(device)) ?? [],
+    timing.stillMs ?? STILL_MS,
+    seen
+  )
+}
+
+/** Lists a closed saved-password sheet in the run's result, once a field. */
+function noteSheet(field: FieldRef, what: string): void {
+  noteShortfall({
+    step: `typing ${field.name}`,
+    tool: 'ios-saved-password-sheet',
+    why: `iOS's saved-password sheet ${what}`,
+    issue: "Mason clears the saved passwords of a test phone's browser"
+  })
 }
 
 /**
@@ -1065,7 +1110,8 @@ const NO_KEYBOARD = /no keyboard appeared/i
  * focused twice: the keyboard rising under the first tap can scroll the
  * form (Safari's sign-in form, its title at y -30), leaving the field
  * elsewhere and unfocused, so it is tapped again where it rests once it
- * holds still, and its focus confirmed where the tree reports focus.
+ * holds still, and its focus confirmed where the tree reports focus. A
+ * saved-password sheet closed at either of those is told to `keyboardUp`.
  */
 async function writeField(
   device: any,
@@ -1077,10 +1123,10 @@ async function writeField(
   confirmKeyboard?: DeviceKind
 ): Promise<void> {
   const once = async (): Promise<void> => {
-    await focusField(device, field, timing)
-    if (slow != null) await focusField(device, field, timing)
+    let focused = await focusField(device, field, timing)
+    if (slow != null) focused = await focusAgain(device, field, timing, focused)
     if (confirmKeyboard != null)
-      await keyboardUp(device, field, timing, confirmKeyboard)
+      await keyboardUp(device, field, timing, confirmKeyboard, focused)
     if (typeof device.eraseText === 'function') {
       await device.eraseText({ characters: Math.max(text.length + 8, 80) })
     }
@@ -1102,6 +1148,17 @@ async function writeField(
   }
 }
 
+/** `focusField` once more, a sheet closed the time before (`before`) still counted. */
+async function focusAgain(
+  device: any,
+  field: FieldRef,
+  timing: Required<FocusTiming> & Pick<TypingTiming, 'stillMs'>,
+  before: Focused
+): Promise<Focused> {
+  const { isField, closedSheet } = await focusField(device, field, timing)
+  return { isField, closedSheet: closedSheet || before.closedSheet }
+}
+
 /** How long a tapped field's keyboard has to come up before the field is tapped again. */
 export const KEYBOARD_RISE_MS = 1000
 const KEYBOARD_POLL_MS = 200
@@ -1113,23 +1170,45 @@ const KEYBOARD_POLL_MS = 200
  * fails, naming the field, never the text, unless the tree shows the field
  * focused (a hardware keyboard keeps the software one down). A device that
  * cannot tell goes on.
+ *
+ * iOS can show its saved-password sheet in the keyboard's place. It is looked
+ * for only once a wait for the keyboard has run out, closed, and the keyboard
+ * given one wait of its own before the field is tapped again. Once a sheet
+ * was closed for the field, here or in `focusField` (`focused`), the keyboard
+ * may still be rising when it is first seen, and keys typed then are lost, so
+ * the field and the keyboard are waited on to hold still (`holdStill`).
  */
 async function keyboardUp(
   device: any,
   field: FieldRef,
   timing: Required<FocusTiming> & Pick<TypingTiming, 'stillMs' | 'keyboardMs'>,
-  kind: DeviceKind
+  kind: DeviceKind,
+  focused: Focused
 ): Promise<void> {
   const ms = timing.keyboardMs ?? KEYBOARD_RISE_MS
   for (let tap = 1; !(await keyboardWithin(device, kind, ms)); tap++) {
+    const inPlace = await closeSheet(device, field, timing)
+    if (inPlace) {
+      focused = { ...focused, closedSheet: true }
+      const up = await keyboardWithin(device, kind, ms)
+      noteSheet(
+        field,
+        `came up in place of the keyboard; closed, and ${up ? 'the' : 'no'} keyboard came up`
+      )
+      if (up) break
+    }
     if (tap >= 3) {
       if (await focusedIn(device, field)) return
       throw new Error(
-        `${field.name} never took focus: no keyboard came up after three taps`
+        inPlace
+          ? `${field.name} never took focus: iOS's saved-password sheet came up in place of the keyboard after three taps`
+          : `${field.name} never took focus: no keyboard came up after three taps`
       )
     }
-    await focusField(device, field, timing)
+    focused = await focusAgain(device, field, timing, focused)
   }
+  if (focused.closedSheet)
+    await holdStill(device, focused.isField, timing.stillMs ?? STILL_MS)
 }
 
 /** Whether the keyboard may be up (`keyboardMayBeUp`) within `ms`, asked every KEYBOARD_POLL_MS. */

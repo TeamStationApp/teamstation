@@ -5,7 +5,15 @@ import { afterEach, beforeEach } from 'mocha'
 
 import { markCloudPhone } from './cloudPhone'
 import { inRun } from './runScope'
-import { takeShortfalls } from './shortfalls'
+import {
+  CLOSE_BOX,
+  FILL_BOX,
+  PHONE,
+  SAVED_ACCOUNT,
+  savedPasswordSheetNode,
+  tapIn
+} from './savedPasswordSheetFakes'
+import { type Shortfall, takeShortfalls } from './shortfalls'
 import {
   CLOUD_READ_BACK_MS,
   coveredFrom,
@@ -1933,6 +1941,311 @@ describe('typeIntoField confirming the keyboard before the first key', function 
     )
     expect(asked).equals(0)
     expect(keys).deep.equals(['pw-1', 'p', 'w-1'])
+  })
+})
+
+describe("typeIntoField under iOS's saved-password sheet", function () {
+  const PASSWORD = { id: 'login-password', name: 'Password' }
+  const SECRET = 'pw-123456789'
+  const FIELD_BOX = { x: 32, y: 404, width: 326, height: 48 }
+  // Each wait ends at its event, but the keyboard's, which runs out at once.
+  const TIMING = {
+    focusMs: 20,
+    anyFocusMs: 0,
+    keyboardMs: 0,
+    readBackMs: 0,
+    stillMs: 15_000
+  }
+
+  /** What Safari shows below the page: the keyboard, the sheet in its place, or neither. */
+  type Below = 'keyboard' | 'sheet' | 'none'
+
+  /**
+   * Safari's password form on a phone that holds a password for the site.
+   * `onTap` is what each tap on Password brings, the last kept, while no
+   * sheet is up: a tap at the page then changes nothing. `onClose` is what
+   * follows Close. The keyboard comes up at once, or over `rising` looks at
+   * the tree, during which only the first of the keys typed lands; with
+   * `late`, not before it has been asked for once. Password is listed
+   * without a value whatever it holds, as Safari does.
+   */
+  function safari(options: {
+    start?: Below
+    onTap: Below[]
+    onClose?: Below
+    rising?: number
+    late?: boolean
+  }): {
+    device: Record<string, any>
+    calls: string[]
+    selectors: Array<{ point?: string; id?: string; text?: string }>
+    held: () => string
+    early: () => number
+  } {
+    const calls: string[] = []
+    const selectors: Array<{ point?: string; id?: string; text?: string }> = []
+    let held = ''
+    let early = 0
+    let fieldTaps = 0
+    let below: Below = options.start ?? 'none'
+    let rising = 0
+    let awaited = false
+    const show = (next: Below): void => {
+      awaited = next === 'keyboard' && options.late === true
+      below = awaited ? 'none' : next
+      rising = next === 'keyboard' ? (options.rising ?? 0) : 0
+    }
+    const device: Record<string, any> = {
+      platformInfo: async () => ({ platform: 'ios' }),
+      hierarchy: async () => {
+        const lower = rising * 60
+        if (below === 'keyboard' && rising > 0) rising--
+        return {
+          type: 'Application',
+          bounds: PHONE,
+          children: [
+            {
+              type: 'WebView',
+              children: [
+                { id: 'Password', type: 'SecureTextField', bounds: FIELD_BOX }
+              ]
+            },
+            ...(below === 'sheet' ? [savedPasswordSheetNode()] : []),
+            ...(below === 'keyboard'
+              ? [
+                  {
+                    type: 'Keyboard',
+                    bounds: { x: 0, y: 568 + lower, width: 390, height: 226 }
+                  }
+                ]
+              : [])
+          ]
+        }
+      },
+      hierarchyRaw: async () =>
+        '<XCUIElementTypeTextField name="E-mail address" value="alex@example.com"/>' +
+        '<XCUIElementTypeSecureTextField name="Password"/>',
+      keyboardVisible: async () => {
+        const visible = below === 'keyboard'
+        if (awaited) {
+          awaited = false
+          below = 'keyboard'
+        }
+        return { visible }
+      },
+      tapOn: async (selector: { point?: string }) => {
+        selectors.push(selector)
+        if (below === 'sheet' && tapIn(selector, CLOSE_BOX)) {
+          calls.push('close')
+          show(options.onClose ?? 'none')
+          return
+        }
+        calls.push('tap')
+        if (below === 'sheet' || !tapIn(selector, FIELD_BOX)) return
+        show(options.onTap[Math.min(fieldTaps++, options.onTap.length - 1)])
+      },
+      eraseText: async () => {
+        calls.push('erase')
+        if (rising > 0) early++
+        held = ''
+      },
+      inputText: async ({ text }: { text: string }) => {
+        calls.push('type')
+        if (rising > 0) early++
+        held += rising > 0 ? text.slice(0, 1) : text
+      }
+    }
+    return { device, calls, selectors, held: () => held, early: () => early }
+  }
+
+  /**
+   * Types the password on `phone`, and checks what holds however it goes: no
+   * tap reaches the button that fills the saved password, and neither the
+   * failure nor the run's result names the saved account or its site.
+   */
+  async function typed(
+    phone: ReturnType<typeof safari>,
+    keyboardMs = TIMING.keyboardMs
+  ): Promise<{ failure: Error | undefined; rows: Shortfall[] }> {
+    return await inRun({}, async () => {
+      const failure = await failureFrom(
+        typeIntoField(phone.device, PASSWORD, SECRET, {
+          ...TIMING,
+          keyboardMs
+        })
+      )
+      const rows = takeShortfalls()
+      for (const selector of phone.selectors) {
+        expect(tapIn(selector, FILL_BOX)).equals(false)
+        expect(selector).has.all.keys('point')
+      }
+      const said = `${failure?.message ?? ''} ${JSON.stringify(rows)}`
+      for (const secret of [SAVED_ACCOUNT, 'example.test', SECRET])
+        expect(said).not.contains(secret)
+      return { failure, rows }
+    })
+  }
+
+  const row = (why: string): Shortfall => ({
+    step: 'typing Password',
+    tool: 'ios-saved-password-sheet',
+    why: `iOS's saved-password sheet ${why}`,
+    issue: "Mason clears the saved passwords of a test phone's browser"
+  })
+
+  it('closes a sheet that came up for the tap, and types once the keyboard follows, with no other tap', async function () {
+    const phone = safari({ onTap: ['sheet'], onClose: 'keyboard' })
+    const { failure, rows } = await typed(phone)
+    expect(failure).equals(undefined)
+    expect(phone.calls).deep.equals(['tap', 'close', 'erase', 'type'])
+    expect(phone.held()).equals(SECRET)
+    expect(rows).deep.equals([
+      row('came up in place of the keyboard; closed, and the keyboard came up')
+    ])
+  })
+
+  it('taps the field again where no keyboard follows the closed sheet', async function () {
+    const phone = safari({ onTap: ['sheet', 'keyboard'] })
+    const { failure, rows } = await typed(phone)
+    expect(failure).equals(undefined)
+    expect(phone.calls).deep.equals(['tap', 'close', 'tap', 'erase', 'type'])
+    expect(phone.held()).equals(SECRET)
+    expect(rows).deep.equals([
+      row('came up in place of the keyboard; closed, and no keyboard came up')
+    ])
+  })
+
+  it('fails naming the sheet when it comes back at each of three taps, erasing and typing nothing', async function () {
+    const phone = safari({ onTap: ['sheet'] })
+    const { failure, rows } = await typed(phone)
+    expect(failure?.message).equals(
+      "Password never took focus: iOS's saved-password sheet came up in place of the keyboard after three taps"
+    )
+    expect(phone.calls).deep.equals([
+      'tap',
+      'close',
+      'tap',
+      'close',
+      'tap',
+      'close'
+    ])
+    expect(rows).has.length(1)
+  })
+
+  it('closes a sheet already up before it taps the field', async function () {
+    const phone = safari({ start: 'sheet', onTap: ['keyboard'] })
+    const { failure, rows } = await typed(phone)
+    expect(failure).equals(undefined)
+    expect(phone.calls).deep.equals(['close', 'tap', 'erase', 'type'])
+    expect(phone.held()).equals(SECRET)
+    expect(rows).deep.equals([row('was up before the tap; closed')])
+  })
+
+  it('types nothing while the keyboard rises after a closed sheet, so no key is lost', async function () {
+    const inPlace = safari({ onTap: ['sheet'], onClose: 'keyboard', rising: 3 })
+    expect((await typed(inPlace)).failure).equals(undefined)
+    expect(inPlace.calls).deep.equals(['tap', 'close', 'erase', 'type'])
+
+    // Closed before the tap, whose own wait is over before the keyboard rises.
+    const before = safari({
+      start: 'sheet',
+      onTap: ['keyboard'],
+      rising: 3,
+      late: true
+    })
+    expect((await typed(before, 15_000)).failure).equals(undefined)
+    expect(before.calls).deep.equals(['close', 'tap', 'erase', 'type'])
+
+    for (const phone of [inPlace, before]) {
+      expect(phone.early()).equals(0)
+      expect(phone.held()).equals(SECRET)
+    }
+  })
+})
+
+describe('typeIntoField without a saved-password sheet', function () {
+  const EMAIL = { id: 'login-email', name: 'E-mail address' }
+
+  /** The iPhone app's form, its keyboard up once it has been asked for `after` times. */
+  function app(after: number): {
+    device: Record<string, any>
+    reads: () => number
+    taps: () => number
+    keys: string[]
+  } {
+    let reads = 0
+    let taps = 0
+    let asked = 0
+    let held = ''
+    const keys: string[] = []
+    const device: Record<string, any> = {
+      platformInfo: async () => ({ platform: 'ios' }),
+      hierarchy: async () => {
+        reads++
+        return {
+          type: 'Application',
+          bounds: PHONE,
+          children: [
+            {
+              id: EMAIL.id,
+              type: 'TextField',
+              bounds: { x: 32, y: 300, width: 326, height: 48 }
+            },
+            ...(taps > 0 && asked >= after
+              ? [
+                  {
+                    type: 'Keyboard',
+                    bounds: { x: 0, y: 568, width: 390, height: 276 }
+                  }
+                ]
+              : [])
+          ]
+        }
+      },
+      hierarchyRaw: async () => {
+        reads++
+        return `<XCUIElementTypeTextField name="login-email" value="${held}"/>`
+      },
+      keyboardVisible: async () => {
+        asked++
+        return { visible: false }
+      },
+      swipe: async () => undefined,
+      tapOn: async () => {
+        taps++
+      },
+      eraseText: async () => {
+        held = ''
+      },
+      inputText: async ({ text }: { text: string }) => {
+        keys.push(text)
+        held += text
+      }
+    }
+    return { device, reads: () => reads, taps: () => taps, keys }
+  }
+
+  it('reads the tree no more often than the keyboard and the focus need, whether the keyboard is up at the first look or the second', async function () {
+    for (const [after, reads] of [
+      // The field's values; for the tap, the drag, the focus and the hold; the
+      // keyboard; the read-back.
+      [0, 7],
+      // The keyboard, asked for once more.
+      [1, 8]
+    ]) {
+      const phone = app(after)
+      await inRun({}, async () => {
+        await typeIntoField(phone.device, EMAIL, 'alex@example.com', {
+          anyFocusMs: 0,
+          stillMs: 0,
+          keyboardMs: 15_000
+        })
+        expect(takeShortfalls()).deep.equals([])
+      })
+      expect(phone.reads()).equals(reads)
+      expect(phone.taps()).equals(1)
+      expect(phone.keys).deep.equals(['alex@example.com'])
+    }
   })
 })
 
