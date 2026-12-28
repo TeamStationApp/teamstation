@@ -119,3 +119,83 @@ export async function badgeReach<T extends BadgeHolder>(
       tell(holder)
   }
 }
+
+/** The most notices one pass answers, which bounds what it reads. */
+export const PASS_NOTICES = 1000
+
+export interface BadgePassesOptions {
+  /** Tells everybody a pass's notices reach. */
+  answer: (audience: BadgeAudience) => Promise<void>
+  log: (message: string) => void
+}
+
+interface Waiting {
+  notice: BadgeNotice
+  /** The pass it was in failed, so its next is its last. */
+  failed: boolean
+}
+
+/**
+ * Answers the bell notices that need reads, all that have arrived together
+ * and one pass at a time, so a write of many requests costs a worker a few
+ * passes on one connection, not a set of reads each across its whole pool.
+ *
+ * A notice that arrives during a pass waits for the next: what the running one
+ * has read may be older than the change. A failed pass's notices are tried
+ * once more, in the pass after, then dropped.
+ */
+export class BadgePasses {
+  private readonly options: BadgePassesOptions
+  private waiting: Waiting[] = []
+  private running = false
+  private closed = false
+
+  constructor(options: BadgePassesOptions) {
+    this.options = options
+  }
+
+  add(notice: BadgeNotice): void {
+    if (this.closed) return
+    this.waiting.push({ notice, failed: false })
+    if (this.running) return
+    this.running = true
+    this.run().catch((error: unknown) => {
+      this.options.log(`bell notices: ${String(error)}`)
+    })
+  }
+
+  /** Forgets what waits. A pass under way finishes, and is the last. */
+  close(): void {
+    this.closed = true
+    this.waiting = []
+  }
+
+  private async run(): Promise<void> {
+    // The feed hands over every notice of a packet in one turn: all of them
+    // are in the first pass.
+    await Promise.resolve()
+    try {
+      while (this.waiting.length > 0)
+        await this.pass(this.waiting.splice(0, PASS_NOTICES))
+    } finally {
+      this.running = false
+    }
+  }
+
+  private async pass(notices: Waiting[]): Promise<void> {
+    try {
+      await this.options.answer(
+        badgeAudienceOf(notices.map(({ notice }) => notice))
+      )
+    } catch (error) {
+      this.options.log(
+        `bell notices: answering ${notices.length}: ${String(error)}`
+      )
+      if (this.closed) return
+      const again = notices
+        .filter(({ failed }) => !failed)
+        .map(({ notice }) => ({ notice, failed: true }))
+      this.waiting = [...again, ...this.waiting]
+    }
+  }
+}

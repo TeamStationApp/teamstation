@@ -42,7 +42,7 @@ import { mayPost, type PostingStanding } from '../chat/messages'
 import { type Database, isConnectionUnavailable } from '../db/database'
 import { statDivision } from '../seasons/crossDivision'
 import { ageBandOfUser } from '../users/age'
-import { badgeAudienceOf, badgeReach } from './badgePasses'
+import { BadgePasses, badgeReach } from './badgePasses'
 import { claimUpgrade, leaveUpgrade } from './bindUpgrades'
 import { BoundaryTimers } from './boundaries'
 import {
@@ -885,11 +885,28 @@ export function attachGameSocket(
   const holdingTopic = (topic: UserTopic): Connection[] =>
     [...connections].filter(connection => connection.topics.has(topic))
 
+  /** Answers the bell notices that need reads. */
+  const badgePasses = new BadgePasses({
+    answer: async audience => {
+      if (connections.size === 0) return
+      await badgeReach(
+        db,
+        audience,
+        () => holdingTopic('badge'),
+        connection => {
+          tellTopic(connection, 'badge')
+        }
+      )
+    },
+    log
+  })
+
   /**
    * A user notice: a moment armed for the people it names, or a change
    * told to the sockets it concerns. A person named by id is told; a
-   * request and its sides reach whoever may answer it (`badgeReach`); a
-   * game's or a link's teams reach those given the scorekeeper role on them.
+   * request and its sides reach whoever may answer it, in the next of
+   * `badgePasses`; a game's or a link's teams reach those given the
+   * scorekeeper role on them.
    */
   const deliverUserNotice = async (
     payload: UserNoticePayload
@@ -905,15 +922,7 @@ export function attachGameSocket(
       topic === 'badge' &&
       (payload.r != null || (payload.s ?? []).length > 0)
     ) {
-      if (connections.size === 0) return
-      await badgeReach(
-        db,
-        badgeAudienceOf([payload]),
-        () => holdingTopic(topic),
-        connection => {
-          tellTopic(connection, topic)
-        }
-      )
+      badgePasses.add(payload)
       return
     }
     const named = new Set(payload.u ?? [])
@@ -1537,6 +1546,7 @@ export function attachGameSocket(
       await fanout.close()
       await screenScopes.close()
       userNotices.close()
+      badgePasses.close()
       boundaries.clear()
       unheldMoments.clear()
       await chat.close()

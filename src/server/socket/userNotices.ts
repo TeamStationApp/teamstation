@@ -126,9 +126,9 @@ export interface BadgeAudience {
   >
   /**
    * Requests whose people beyond their sides' staff are told too, as each
-   * request's own trigger notice (`r`) tells them. Each costs every API
-   * worker a lookup of who answers it, so name a few here, never a bulk
-   * write's every request: name those people in `users` instead.
+   * request's own trigger notice (`r`) tells them. Each API worker looks up
+   * who answers them, together with whatever else has arrived
+   * (`BadgePasses`).
    */
   requests?: readonly string[]
 }

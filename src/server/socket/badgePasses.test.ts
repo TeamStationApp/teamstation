@@ -7,7 +7,13 @@ import { ROLES } from '../../common/roles'
 import { withQueryReplies } from '../../test/queryReplies'
 import * as access from '../access'
 import * as inbox from '../notifications/inbox'
-import { badgeAudienceOf, type BadgeHolder, badgeReach } from './badgePasses'
+import {
+  badgeAudienceOf,
+  type BadgeHolder,
+  BadgePasses,
+  badgeReach,
+  PASS_NOTICES
+} from './badgePasses'
 
 const holder = (userId: string, isAdmin = false): BadgeHolder => ({
   actor: { userId, isAdmin }
@@ -257,5 +263,139 @@ describe('whom a set of bell notices reaches', () => {
       'tell divisionAdmin',
       'tell divisionAdmin'
     ])
+  })
+})
+
+/** Lets every promise already settled run what waits on it. */
+const turn = async (): Promise<void> => {
+  await new Promise(resolve => setImmediate(resolve))
+}
+
+/** Passes the test ends by hand, in the order they started. */
+function byHand(): {
+  passes: BadgePasses
+  /** The requests each pass was asked, in order. */
+  asked: string[][]
+  logged: string[]
+  /** Ends the pass under way, and lets the next start. */
+  end: (error?: Error) => Promise<void>
+} {
+  const asked: string[][] = []
+  const logged: string[] = []
+  let running: { end: (error?: Error) => void } | undefined
+  const passes = new BadgePasses({
+    answer: async ({ requests }) => {
+      if (running != null) throw new Error('two passes at once')
+      asked.push([...(requests ?? [])])
+      await new Promise<void>((resolve, reject) => {
+        running = {
+          end: error => {
+            running = undefined
+            if (error == null) resolve()
+            else reject(error)
+          }
+        }
+      })
+    },
+    log: message => {
+      logged.push(message)
+    }
+  })
+  return {
+    passes,
+    asked,
+    logged,
+    end: async error => {
+      if (running == null) throw new Error('no pass is running')
+      running.end(error)
+      await turn()
+    }
+  }
+}
+
+describe('passes over the bell notices', () => {
+  it('answer all that arrived together at once, and one that arrives meanwhile in the next, never two at a time', async () => {
+    const { passes, asked, logged, end } = byHand()
+    passes.add({ r: 'r1' })
+    passes.add({ r: 'r2' })
+    passes.add({ r: 'r1' })
+    expect(asked, 'nothing before the turn ends').deep.equals([])
+    await turn()
+    expect(asked).deep.equals([['r1', 'r2']])
+    passes.add({ r: 'r3' })
+    passes.add({ r: 'r1' })
+    await turn()
+    expect(asked, 'the running pass is not joined').deep.equals([['r1', 'r2']])
+    await end()
+    expect(asked).deep.equals([
+      ['r1', 'r2'],
+      ['r3', 'r1']
+    ])
+    await end()
+    expect(asked, 'nothing waits').to.have.length(2)
+    passes.add({ r: 'r4' })
+    await turn()
+    expect(asked[2]).deep.equals(['r4'])
+    await end()
+    expect(logged).deep.equals([])
+  })
+
+  it('answer no more than a pass’s notices at a time', async () => {
+    const { passes, asked, end } = byHand()
+    for (let i = 0; i <= PASS_NOTICES; i++) passes.add({ r: `r${i}` })
+    await turn()
+    expect(asked.map(ids => ids.length)).deep.equals([PASS_NOTICES])
+    await end()
+    expect(asked.map(ids => ids.length)).deep.equals([PASS_NOTICES, 1])
+    expect(asked[1]).deep.equals([`r${PASS_NOTICES}`])
+    await end()
+    expect(asked).to.have.length(2)
+  })
+
+  it('try a failed pass’s notices once more, with those that came since, then drop them', async () => {
+    const { passes, asked, logged, end } = byHand()
+    passes.add({ r: 'r1' })
+    passes.add({ r: 'r2' })
+    await turn()
+    passes.add({ r: 'r3' })
+    await end(new Error('no connection'))
+    expect(logged).to.have.length(1)
+    expect(logged[0]).contains('2').and.contains('no connection')
+    expect(asked[1]).deep.equals(['r1', 'r2', 'r3'])
+    await end(new Error('no connection'))
+    expect(logged).to.have.length(2)
+    expect(asked[2], 'only the newer one has a try left').deep.equals(['r3'])
+    await end(new Error('no connection'))
+    expect(logged).to.have.length(3)
+    expect(asked, 'nothing left to try').to.have.length(3)
+    passes.add({ r: 'r4' })
+    await turn()
+    expect(asked[3]).deep.equals(['r4'])
+    await end()
+    expect(asked).to.have.length(4)
+    expect(logged).to.have.length(3)
+  })
+
+  it('stop at the close: what waits is forgotten, a failed pass is not tried again, and nothing more is taken', async () => {
+    for (const error of [undefined, new Error('the pool is gone')]) {
+      const { passes, asked, logged, end } = byHand()
+      passes.add({ r: 'r1' })
+      await turn()
+      passes.add({ r: 'r2' })
+      passes.close()
+      passes.add({ r: 'r3' })
+      await end(error)
+      expect(asked).deep.equals([['r1']])
+      expect(logged).to.have.length(error == null ? 0 : 1)
+      passes.add({ r: 'r4' })
+      await turn()
+      expect(asked).to.have.length(1)
+    }
+    // Closed before its first pass began.
+    const { passes, asked } = byHand()
+    passes.add({ r: 'r1' })
+    passes.close()
+    await turn()
+    expect(asked).deep.equals([])
   })
 })
