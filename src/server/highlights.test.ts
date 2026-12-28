@@ -21,7 +21,8 @@ const settings: HighlightSettings = {
   leadSec: 30,
   leadSecByEventType: { strikeout: 10 },
   mergeWithinSec: 5,
-  tailSec: 5
+  tailSec: 5,
+  shareDays: 7
 }
 
 const videoStart = new Date('2026-05-01T18:00:00.000Z')

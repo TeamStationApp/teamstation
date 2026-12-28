@@ -30,7 +30,7 @@ public enum SentryRules {
     // `'?'` in an error message are left alone.
     (try! NSRegularExpression(pattern: "([\\w/.%-])\\?[\\w%-][^\\s#'\"()]*"), "$1"),
     (try! NSRegularExpression(pattern: "/signin/[^\\s/?#]+"), "/signin/[Filtered]"),
-    (try! NSRegularExpression(pattern: "/(i|join|invite|approvals|native-approval)/[^\\s/?#]+"), "/$1/[Filtered]"),
+    (try! NSRegularExpression(pattern: "/(i|h|highlight-links|join|invite|approvals|native-approval)/[^\\s/?#]+"), "/$1/[Filtered]"),
     (try! NSRegularExpression(pattern: "/media/[^\\s/?#]+/[^\\s/?#]+/"), "/media/[Filtered]/"),
     (try! NSRegularExpression(pattern: "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}"), "[email]")
   ]

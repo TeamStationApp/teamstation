@@ -14,6 +14,9 @@ class SentryRulesTest {
         val cases = listOf(
             "https://app.example.test/signin/abc123" to "https://app.example.test/signin/[Filtered]",
             "/i/INVITE42?ref=x" to "/i/[Filtered]",
+            "/h/1aB3xYz7KmN4pQr8StU2vW" to "/h/[Filtered]",
+            "POST /api/v1/highlight-links/1aB3xYz7KmN4pQr8StU2vW/viewers" to
+                "POST /api/v1/highlight-links/[Filtered]/viewers",
             "https://app.example.test/c/invite/INVITE42" to "https://app.example.test/c/invite/[Filtered]",
             "GET /api/v1/oauth/approvals/h4ndleAbc_-123" to "GET /api/v1/oauth/approvals/[Filtered]",
             "teamstation:///oauth/native-approval/h4ndleAbc_-123" to "teamstation:///oauth/native-approval/[Filtered]",

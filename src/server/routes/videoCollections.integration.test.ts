@@ -547,7 +547,7 @@ describe('TV video collections', function () {
       ])
     ).deep.equals([103])
   })
-  it('personalizes only authorized highlights and retains public preview behavior', async () => {
+  it('personalizes only authorized highlights, and marks none when it is not asked to', async () => {
     const start = new Date('2026-09-01T16:00:00Z')
     await h.db
       .updateTable('videos')
@@ -627,7 +627,7 @@ describe('TV video collections', function () {
       ).status
     ).equals(400)
     const ordinary = await (
-      await h.request('GET', '/videos/vid_tv_0/highlights', undefined, null)
+      await h.request('GET', '/videos/vid_tv_0/highlights')
     ).json()
     expect(ordinary.highlights[0]).not.has.property('preferred')
     expect(

@@ -254,6 +254,14 @@ describe('what an API key may call', function () {
     expect(keyNeeds('POST', '/events')).equals('schedule:write')
     expect(keyNeeds('GET', '/players/usr_1/name')).equals('gameEvents:read')
     expect(keyNeeds('GET', '/players/usr_1/highlights')).equals('video:read')
+    // Sharing a highlight lets people into the game; watching one is video.
+    expect(keyNeeds('POST', '/games/gam_1/highlight-links')).equals(
+      'people:write'
+    )
+    expect(keyNeeds('GET', '/highlight-links/key')).equals('video:read')
+    expect(keyNeeds('POST', '/highlight-links/key/viewers')).equals(
+      'video:write'
+    )
     expect(keyNeeds('PUT', '/groups/league/lea_1')).equals('league:write')
     expect(keyNeeds('PUT', '/groups/team/tem_1')).equals('team:write')
     expect(keyNeeds('PUT', '/groups/club/x')).equals(null)

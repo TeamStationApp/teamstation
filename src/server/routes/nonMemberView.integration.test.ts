@@ -362,14 +362,28 @@ describe('the non-member view', function () {
     })
 
   describe('for nobody signed in', function () {
-    it('allows public highlight thumbnails without allowing playback', async function () {
-      const { status, body } = await call(`/videos/${video}/highlights`, null)
-      expect(status).equals(200)
-      expect(body.highlights.length).greaterThan(0)
-      const still = await fetch(`${f.h.origin}${body.highlights[0].stillUrl}`, {
-        redirect: 'manual'
-      })
-      expect(still.status).equals(302)
+    it('answers no video’s highlights or playback, and does not say which videos there are', async function () {
+      const hide = async (hidden: boolean): Promise<void> => {
+        await f.h.db
+          .updateTable('videos')
+          .set({ hidden })
+          .where('id', '=', video)
+          .execute()
+      }
+      const shown = await call(`/videos/${video}/highlights`, null)
+      expect(shown.status).equals(401)
+      for (const { first, last } of f.players)
+        for (const name of [first, last])
+          expect(JSON.stringify(shown.body)).not.includes(name)
+      expect(await call('/videos/vid_none/highlights', null)).deep.equals(shown)
+      await hide(true)
+      try {
+        expect(await call(`/videos/${video}/highlights`, null)).deep.equals(
+          shown
+        )
+      } finally {
+        await hide(false)
+      }
       expect((await call(`/videos/${video}/playback`, null)).status).equals(401)
     })
 

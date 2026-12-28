@@ -33,7 +33,8 @@ const notices = new ScreenNotices()
  * members' page, less what the server keeps for members. Every name and no
  * photo; how the team is doing and not how each player is; the schedule with
  * its thumbnails and public video library; and on a game, the pictures of the
- * highlights without playback, nor a player box with nothing in it.
+ * highlights without playback, nor a player box with nothing in it. Signed
+ * out, a game's highlights are a card that asks for login.
  */
 let root: Root | undefined
 
@@ -99,9 +100,12 @@ async function render(element: React.ReactElement): Promise<void> {
   })
 }
 
-async function press(label: string): Promise<void> {
+async function press(
+  label: string,
+  within: ParentNode = document
+): Promise<void> {
   const found = [
-    ...document.querySelectorAll<HTMLElement>('[role="button"], [role="tab"]')
+    ...within.querySelectorAll<HTMLElement>('[role="button"], [role="tab"]')
   ].find(
     node =>
       (node.getAttribute('aria-label') ?? '').startsWith(label) ||
@@ -612,8 +616,9 @@ describe('a non-member’s game page', function () {
       if (currentSession !== true) asked.push('guest scheduling')
       throw new Error('not a scheduler')
     }
-    client.highlights = async () =>
-      asHighlightsResponse({
+    client.highlights = async () => {
+      if (currentSession !== true) asked.push('highlights')
+      return asHighlightsResponse({
         withheld: null,
         droppedCount: 0,
         highlights: [
@@ -630,6 +635,7 @@ describe('a non-member’s game page', function () {
           }
         ]
       })
+    }
     client.playback = async () => {
       asked.push('playback')
       throw new Error('kept for members')
@@ -672,6 +678,15 @@ describe('a non-member’s game page', function () {
     return { asked, moments, rerenderSignedIn }
   }
 
+  const warning = (): HTMLElement | null =>
+    document.querySelector('[data-testid="warningSheet"]')
+  const highlight = (): Element | null =>
+    document.querySelector('[aria-label^="Play highlight:"]')
+  const loginCard = (): HTMLElement | null =>
+    document.querySelector('[data-testid="highlights-login"]')
+  const loadingHighlights = (): Element | null =>
+    document.querySelector('[aria-label="Loading highlights"]')
+
   it('does not offer sign-in while the session is unknown on video or box score', async () => {
     const { asked, rerenderSignedIn } = await page(null, () => {
       throw new Error('unexpected sign-in')
@@ -681,11 +696,8 @@ describe('a non-member’s game page', function () {
         .querySelector('[aria-label="Play game video"]')
         ?.getAttribute('aria-disabled')
     ).equals('true')
-    expect(
-      document
-        .querySelector('[aria-label^="Play highlight:"]')
-        ?.getAttribute('aria-disabled')
-    ).equals('true')
+    expect(loadingHighlights()).not.equals(null)
+    expect(highlight()).equals(null)
     await press('Play game video')
     expect(text()).not.includes('Log in / Sign up')
     expect(document.querySelector('[data-testid="warningSheet"]')).equals(null)
@@ -696,30 +708,19 @@ describe('a non-member’s game page', function () {
     )
     expect(asked).deep.equals([])
     await press('Videos')
-    expect(
-      document
-        .querySelector('[aria-label^="Play highlight:"]')
-        ?.getAttribute('aria-disabled')
-    ).equals('true')
+    expect(loadingHighlights()).not.equals(null)
+    expect(loginCard()).equals(null)
     await rerenderSignedIn(false)
-    expect(document.querySelector('[data-testid="warningSheet"]')).equals(null)
-    expect(
-      document
-        .querySelector('[aria-label^="Play highlight:"]')
-        ?.getAttribute('aria-disabled')
-    ).not.equals('true')
+    expect(warning()).equals(null)
+    expect(loginCard()).not.equals(null)
+    expect(highlight()).equals(null)
     await rerenderSignedIn(null)
-    expect(
-      document
-        .querySelector('[aria-label^="Play highlight:"]')
-        ?.getAttribute('aria-disabled')
-    ).equals('true')
+    expect(loadingHighlights()).not.equals(null)
+    expect(highlight()).equals(null)
+    expect(asked).deep.equals([])
     await rerenderSignedIn(true)
-    expect(
-      document
-        .querySelector('[aria-label^="Play highlight:"]')
-        ?.getAttribute('aria-disabled')
-    ).not.equals('true')
+    expect(highlight()).not.equals(null)
+    expect(highlight()!.getAttribute('aria-disabled')).not.equals('true')
     await press('Play highlight:')
     expect(document.querySelector('[data-testid="warningSheet"]')).not.equals(
       null
@@ -793,18 +794,22 @@ describe('a non-member’s game page', function () {
 
   it('offers sign-in after true to false with a retained member projection and no protected reads', async () => {
     const { asked, rerenderSignedIn } = await page(true, () => undefined, false)
+    expect(highlight()).not.equals(null)
     asked.length = 0
     await rerenderSignedIn(false)
-    await press('Play highlight:')
-    expect(document.querySelector('[data-testid="warningSheet"]')).not.equals(
-      null
-    )
-    expect(text()).includes('Log in / Sign up')
+    // The list fades out as the login card comes in.
+    await act(async () => {
+      await delay(600)
+    })
+    expect(highlight()).equals(null)
+    expect(loginCard()).not.equals(null)
+    await press('Play game video')
+    expect(warning()?.textContent).includes('Log in / Sign up')
     expect(asked).deep.equals([])
   })
 
   for (const signedIn of [false, true])
-    it(`shows posters and blocks main and highlight playback for ${signedIn ? 'nonmembers' : 'guests'}`, async function () {
+    it(`shows the poster and blocks playback for ${signedIn ? 'nonmembers, with the highlights’ pictures' : 'guests, with a login card for the highlights'}`, async function () {
       let logins = 0
       const { asked, moments } = await page(signedIn, () => {
         logins += 1
@@ -813,33 +818,39 @@ describe('a non-member’s game page', function () {
         expect(text()).includes(words)
       expect(document.querySelector('video')).equals(null)
       expect(document.body.innerHTML).includes('https://example.com/poster.jpg')
-      expect(document.body.innerHTML).includes(STILL)
+      if (signedIn) expect(document.body.innerHTML).includes(STILL)
+      else {
+        expect(loginCard()).not.equals(null)
+        expect(highlight()).equals(null)
+        expect(document.body.innerHTML).not.includes(STILL)
+        expect(text()).not.includes('Alfonso S')
+      }
       expect(document.querySelector('[data-testid="warningSheet"]')).equals(
         null
       )
       expect(text()).not.includes('All angles')
       await press('Play game video')
       expect(text()).includes(VIDEOS_MEMBERS_ONLY)
-      const sheet = document.querySelector('[data-testid="warningSheet"]')!
+      const sheet = warning()!
       expect(getComputedStyle(sheet).backgroundColor).equals(
         'rgb(255, 213, 79)'
       )
-      expect(text()).includes(
+      expect(sheet.textContent).includes(
         signedIn ? 'Request membership' : 'Log in / Sign up'
       )
-      await press('Close warning')
-      await press('Play highlight:')
-      expect(document.querySelector('[data-testid="warningSheet"]')).not.equals(
-        null
-      )
-      expect(text()).not.includes('Alfonso S doubles to left.')
-      if (!signedIn) {
-        expect(text()).includes(
+      if (signedIn) {
+        await press('Close warning')
+        await press('Play highlight:')
+        expect(warning()).not.equals(null)
+        expect(text()).not.includes('Alfonso S doubles to left.')
+        await press('Close warning')
+      } else {
+        expect(sheet.textContent).includes(
           'Log in or create an account first to request membership.'
         )
-        await press('Log in / Sign up')
+        await press('Log in / Sign up', sheet)
         expect(logins).equals(1)
-      } else await press('Close warning')
+      }
       await act(async () => {
         await delay(350)
       })
