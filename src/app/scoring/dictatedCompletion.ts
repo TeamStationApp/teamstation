@@ -598,6 +598,7 @@ function saidSide(
  * - a ball sent a direction lands there, and a caught foul in foul
  *   territory on its fielder's side, or away from the batter;
  * - the batter is not also sent out on a caught ball: the catch is his out;
+ * - the batter sent, safe, to the plate he bats at is not moved;
  * - a runner thrown out with no fielders named was thrown out by the one
  *   who fielded the ball — who caught it, or the outfielder for its
  *   direction — to the fielder covering the base. Second base is the
@@ -610,7 +611,11 @@ export function sentenceDefaults(
   said: readonly ScoringAction[],
   transcript = ''
 ): SentenceDefaults {
-  const spoken = afterStrikeThree(game, said, transcript)
+  const spoken = afterStrikeThree(
+    game,
+    withoutMovesToPlate(game, said),
+    transcript
+  )
   const defense = game.liveData.linescore.defense
   // A batted-ball result followed by its ball in play, with only runners'
   // moves between: the ball in play goes first. A caught foul with no ball
@@ -2475,6 +2480,25 @@ function afterStrikeThree(
     kept.push(action)
   }
   return kept
+}
+
+/**
+ * The sentence without a safe move to the plate of anyone who is on no base:
+ * the batter, who is there already. It moves nobody, and the rules would
+ * refuse the whole play for it.
+ */
+function withoutMovesToPlate(
+  game: GameState,
+  actions: readonly ScoringAction[]
+): ScoringAction[] {
+  const on = basesOf(game)
+  return actions.filter(
+    action =>
+      action.type !== 'runnerMovement' ||
+      action.to !== 'batter' ||
+      action.out === true ||
+      on.has(action.runner)
+  )
 }
 
 /** Words that say the third strike got away from the catcher. */
