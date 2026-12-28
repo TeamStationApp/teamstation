@@ -25,6 +25,8 @@ import ts from 'typescript'
  * game, changes nothing. `dictatedDepth` and `caughtFoul` read a dictated
  * sentence's words (how deep, which base, whether a caught foul is placed),
  * so the app and the server read them alike; they read text, nothing else.
+ * `rosterNames` reads back the players a roster's text lists, and finds them
+ * in words, so both read a sentence with the same names.
  * `linescore` works out a game's halves and line score from its plays, as the
  * server does for `games.linescore`, so the Plays tab's half summaries agree
  * with it; it reads copies and changes nothing.
@@ -48,6 +50,7 @@ export const APP_MAY_IMPORT = [
   'scoringEntry',
   'dictatedDepth',
   'caughtFoul',
+  'rosterNames',
   'linescore'
 ]
 const LIBRARY = 'src/common/scoring'
