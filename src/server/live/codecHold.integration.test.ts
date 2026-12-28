@@ -91,7 +91,6 @@ function fakeWriter(clobbers = true): void {
     FAKE,
     [
       '#!/bin/sh',
-      `echo "$$ $*" >> ${SPAWNS}`,
       ...(clobbers
         ? [
             `printf 'a writer was here' > ${join(DIR, 'init.mp4')}`,
@@ -99,6 +98,8 @@ function fakeWriter(clobbers = true): void {
             `printf '#EXTINF:1.000000,\\nseg000003.m4s\\n' >> ${join(DIR, 'master.m3u8')}`
           ]
         : []),
+      // Last, so that a writer `spawned` counts has done all it does.
+      `echo "$$ $*" >> ${SPAWNS}`,
       'exec sleep 30',
       ''
     ].join('\n')
@@ -197,6 +198,16 @@ describe('a publish on a key that already holds a recording', function () {
     for (let waited = 0; !done() && waited < 20_000; waited += 10)
       await sleep(10)
     expect(done(), 'timed out').equals(true)
+  }
+  /**
+   * The key's writer has said that it started. One that is killed before that
+   * leaves nothing for `spawned` to count, however long a test waits.
+   */
+  const writerStarted = async (): Promise<void> => {
+    await until(() => {
+      const pid = writerForTest(KEY)?.pid
+      return pid != null && spawned().some(([of]) => of === String(pid))
+    })
   }
   const send = (made: TestSession, packet: Packet): void => {
     made.broadcast?.broadcastMessage?.(packet)
@@ -400,7 +411,7 @@ describe('a publish on a key that already holds a recording', function () {
     publishArrivedForTest(hevc)
     show(hevc, FOURCC_HEVC)
     await until(() => spawned().length === 1)
-    await until(() => writerForTest(KEY) != null)
+    await writerStarted()
     const writer = writerForTest(KEY)
     publishGoneForTest(hevc)
     const before = recording()
@@ -442,7 +453,7 @@ describe('a publish on a key that already holds a recording', function () {
     publishArrivedForTest(stalled)
     show(stalled, FOURCC_HEVC)
     await until(() => spawned().length === 1)
-    await until(() => writerForTest(KEY) != null)
+    await writerStarted()
     const writer = writerForTest(KEY)
     for (let tick = 0; tick < 3; tick += 1) tickSamplerForTest()
     const before = recording()
@@ -508,7 +519,7 @@ describe('a publish on a key that already holds a recording', function () {
     for (let dts = 0; dts < 20; dts += 1) {
       send(made, { flags: 3, dts, codec_id: 12 })
     }
-    await until(() => writerForTest(KEY) != null)
+    await writerStarted()
     await sleep(100)
     expect(spawned()).length(1)
   })
@@ -763,7 +774,7 @@ describe('a publish on a key that already holds a recording', function () {
       showHeader(good, 'hevc')
       showSound(good)
       await until(() => spawned().length === 1)
-      await until(() => writerForTest(KEY) != null)
+      await writerStarted()
       const writer = writerForTest(KEY)
       publishGoneForTest(good)
       writer?.kill('SIGKILL')
@@ -888,7 +899,7 @@ describe('a publish on a key that already holds a recording', function () {
       showHeader(made, family, sps)
       showSound(made)
       send(made, { flags: 3, dts: 0 })
-      await until(() => writerForTest(KEY) != null)
+      await writerStarted()
       attachReader(made)
       return made
     }
@@ -1004,7 +1015,7 @@ describe('a publish on a key that already holds a recording', function () {
       publishArrivedForTest(hevc)
       showHeader(hevc, 'hevc', SPS.hevc1080)
       showSound(hevc)
-      await until(() => writerForTest(KEY) != null)
+      await writerStarted()
       const writer = writerForTest(KEY)
       writeFileSync(join(DIR, 'init.mp4'), '')
       publishGoneForTest(hevc)
@@ -1037,7 +1048,7 @@ describe('a publish on a key that already holds a recording', function () {
       publishArrivedForTest(hevc)
       showHeader(hevc, 'hevc', SPS.hevc1080)
       showSound(hevc)
-      await until(() => writerForTest(KEY) != null)
+      await writerStarted()
       const writer = writerForTest(KEY)
       publishGoneForTest(hevc)
 
@@ -1059,7 +1070,7 @@ describe('a publish on a key that already holds a recording', function () {
       publishArrivedForTest(first)
       showHeader(first, 'hevc', SPS.hevc1080)
       showSound(first)
-      await until(() => writerForTest(KEY) != null)
+      await writerStarted()
       const writer = writerForTest(KEY)
       publishGoneForTest(first)
 
@@ -1253,7 +1264,7 @@ describe('a publish on a key that already holds a recording', function () {
       expect(refusals()).length(0)
 
       // The same header again is no change, and another size is.
-      await until(() => writerForTest(KEY) != null)
+      await writerStarted()
       attachReader(made)
       showHeader(made, 'hevc', SPS.hevc720)
       expect(made.broadcast?.subscribers?.size).equals(1)
@@ -1302,7 +1313,7 @@ describe('a publish on a key that already holds a recording', function () {
       showSets(made, family, SETS[family])
       showSound(made)
       send(made, { flags: 3, dts: 0 })
-      await until(() => writerForTest(KEY) != null)
+      await writerStarted()
       attachReader(made)
       return made
     }
@@ -1370,7 +1381,7 @@ describe('a publish on a key that already holds a recording', function () {
         expect(spawned(), 'none before a keyframe').length(part)
         send(made, { flags: 3, dts: part * 1000 })
         await until(() => spawned().length === part + 1)
-        await until(() => writerForTest(KEY) != null)
+        await writerStarted()
         attachReader(made)
       }
       expect(statusFor(KEY)?.ingress.publishing).equals(true)
@@ -1445,7 +1456,7 @@ describe('a publish on a key that already holds a recording', function () {
       showHeader(made, 'h264', SPS.avc1080)
       showSound(made)
       send(made, { flags: 3, dts: 0 })
-      await until(() => writerForTest(KEY) != null)
+      await writerStarted()
       const writer = writerForTest(KEY)
       showHeader(made, 'h264', SPS.avc720)
       await until(() => writerForTest(KEY) == null)
@@ -1644,7 +1655,7 @@ describe('a publish on a key that already holds a recording', function () {
         live()
         const { made: first } = push('camera')
         open(first, camera)
-        await until(() => writerForTest(KEY) != null)
+        await writerStarted()
         attach(first)
         picture(first, camera, 4, 33)
         const writer = writerForTest(KEY)
@@ -1747,7 +1758,7 @@ describe('a publish on a key that already holds a recording', function () {
       const elsewhere = new BroadcastServer()
       const { made: before } = push('camera', elsewhere)
       open(before, 'hevc')
-      await until(() => writerForTest(KEY) != null)
+      await writerStarted()
       const old = writerForTest(KEY)
       elsewhere.donePublish(before)
       old?.kill('SIGKILL')
@@ -1755,7 +1766,7 @@ describe('a publish on a key that already holds a recording', function () {
 
       const { made: first } = push('camera again')
       open(first, 'hevc')
-      await until(() => writerForTest(KEY) != null)
+      await writerStarted()
       attach(first)
       const writer = writerForTest(KEY)
       events = []
