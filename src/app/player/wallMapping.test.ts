@@ -36,14 +36,35 @@ describe('one player’s mapping onto the wall clock (U20)', function () {
     expect(mapping.wallAt(20)).equals(T0 + 54_000)
     expect(mapping.secAt(T0 - 1000)).equals(-1)
     expect(mapping.newestWall()).equals(T0 + 50_000)
-    // Out of order is the same mapping.
-    expect(fromFragments([...fragments].reverse()).wallAt(10)).equals(
-      T0 + 44_000
-    )
     const empty = fromFragments([])
     expect(empty.wallAt(1)).equals(null)
     expect(empty.secAt(T0)).equals(null)
     expect(empty.newestWall()).equals(null)
+  })
+
+  it('reads the list it was given in place, neither copying nor sorting it (U11, U12)', function () {
+    const frozen = Object.freeze(fragments.map(frag => ({ ...frag })))
+    let reads = 0
+    const watched = new Proxy(frozen, {
+      get: (target, key, receiver) => {
+        if (typeof key === 'string' && /^\d+$/.test(key)) reads++
+        return Reflect.get(target, key, receiver)
+      }
+    })
+    const mapping = fromFragments(watched)
+    expect(reads).equals(0)
+    // Before the first, inside one, between two, in the gap, past the last.
+    const seconds = [-1, 0, 3.999, 4, 7.999, 8, 12, 16, 20]
+    expect(seconds.map(sec => mapping.wallAt(sec)! - T0)).deep.equals([
+      -1000, 0, 3999, 4000, 7999, 42_000, 46_000, 50_000, 54_000
+    ])
+    const walls = [-1000, 0, 4000, 8000, 41_999, 42_000, 50_000, 54_000]
+    expect(walls.map(ms => mapping.secAt(T0 + ms))).deep.equals([
+      -1, 0, 4, 8, 8, 8, 16, 20
+    ])
+    // hls.js moves a fragment's start as it plays: the mapping follows it.
+    frozen[3].start = 12.5
+    expect(mapping.wallAt(12.5)).equals(T0 + 46_000)
   })
 
   it('maps Safari’s start date, and reads its seekable end each time', function () {

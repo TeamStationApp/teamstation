@@ -282,28 +282,31 @@ function traceEvents(
   }
 }
 
+/** A playlist's fragment, which may have no date. */
+type ListedFragment = Omit<DatedFragment, 'programDateTime'> & {
+  programDateTime?: number | null
+}
+
 /**
  * A playlist's fragments as a wall-clock mapping, when every one of them is
- * dated; null otherwise.
+ * dated; null otherwise. The mapping reads the list it is given, in place: a
+ * game's lists thousands, and it is read again every few seconds.
  */
 export function mappingOfFragments(
-  fragments: ReadonlyArray<{
-    start: number
-    duration: number
-    programDateTime?: number | null
-  }>
+  fragments: readonly ListedFragment[]
 ): WallMapping | null {
-  const dated: DatedFragment[] = []
-  for (const frag of fragments) {
-    const date = frag.programDateTime
-    if (date == null || !Number.isFinite(date)) return null
-    dated.push({
-      start: frag.start,
-      duration: frag.duration,
-      programDateTime: date
-    })
-  }
-  return dated.length === 0 ? null : fromFragments(dated)
+  return fragments.length > 0 && allDated(fragments)
+    ? fromFragments(fragments)
+    : null
+}
+
+function allDated(
+  fragments: readonly ListedFragment[]
+): fragments is readonly DatedFragment[] {
+  for (const { programDateTime } of fragments)
+    if (programDateTime == null || !Number.isFinite(programDateTime))
+      return false
+  return true
 }
 
 /**
@@ -1729,17 +1732,14 @@ function attachHlsJs(
             hls.loadSource(url)
           }
         })
-  // The playlist's dates, each time it is read: a live one grows.
+  // The playlist's dates, each time it is read: a live one grows. Once hls.js
+  // has merged it: what `LEVEL_LOADED` carries after a delta update that failed
+  // is only the playlist's end, at approximate starts.
   const onWallMapping = intent?.onWallMapping
   if (onWallMapping != null) {
-    const dates = (
-      _event: unknown,
-      data: { details: { fragments: Parameters<typeof mappingOfFragments>[0] } }
-    ): void => {
+    hls.on(Hls.Events.LEVEL_UPDATED, (_event, data) => {
       onWallMapping(mappingOfFragments(data.details.fragments))
-    }
-    hls.on(Hls.Events.LEVEL_LOADED, dates)
-    hls.on(Hls.Events.LEVEL_UPDATED, dates)
+    })
   }
   hls.on(Hls.Events.LEVEL_LOADED, (_event, data) => {
     const { details } = data
