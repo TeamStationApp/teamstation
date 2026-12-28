@@ -116,6 +116,23 @@ describe('the API key ceiling', function () {
     expect(await status('GET', '/me/notifications', 101)).equals(200)
   })
 
+  it('unlinks a Google account with account write, and not with read', async function () {
+    await f.h.db
+      .insertInto('google_links')
+      .values({
+        id: 'glk_ceiling',
+        user_id: userIdOfGumbo(101),
+        subject: '100000000000000000101',
+        email: 'google@example.test'
+      })
+      .execute()
+    const path = '/me/account/google/glk_ceiling'
+    await refusal('DELETE', path, await keyFor(101, ['account:read']))
+    expect(
+      await status('DELETE', path, await keyFor(101, ['account:write']))
+    ).equals(200)
+  })
+
   it('lists a visible team’s games with schedule read, and needs schedule write to make one', async function () {
     const reader = await keyFor(101, ['schedule:read'])
     expect(await status('GET', `/teams/${f.teamA}/games`, reader)).equals(200)

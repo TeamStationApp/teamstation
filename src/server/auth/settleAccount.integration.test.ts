@@ -4,6 +4,7 @@ import { after, before, describe, it } from 'mocha'
 import { userIdOfGumbo } from '../../common/userId'
 import { type AccountHarness, accountHarness } from '../../test/accountHarness'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
+import { atomic } from '../db/atomic'
 import { createSession } from './sessions'
 import { onboardingFor, settleAccount } from './settleAccount'
 
@@ -201,5 +202,27 @@ describe('verified account settlement', function () {
     expect(await h.db.selectFrom('users').select('id').execute()).length(
       before.length
     )
+  })
+
+  it('is undone with the transaction it is part of', async () => {
+    const email = 'ichiro.suzuki@example.test'
+    let made = ''
+    try {
+      await atomic(h.db, async trx => {
+        made = (await settleAccount(trx, email)).userId
+        throw new Error('the caller failed')
+      })
+    } catch (error) {
+      expect(String(error)).equals('Error: the caller failed')
+    }
+    expect(made).not.equals('')
+    expect(
+      await h.db
+        .selectFrom('users')
+        .select('id')
+        .where('id', '=', made)
+        .execute()
+    ).deep.equals([])
+    expect((await settleAccount(h.db, email)).createdAccount).equals(true)
   })
 })

@@ -62,7 +62,8 @@ function settings(displayName: string): AccountSettings {
         isPrimary: false,
         isVerified: false
       }
-    ]
+    ],
+    googleLinks: []
   }
 }
 

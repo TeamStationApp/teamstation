@@ -175,7 +175,8 @@ function fixture(
     emails: [
       { id: 'first', email: 'alex@example.com', isPrimary: true },
       { id: 'second', email: 'other@example.com', isPrimary: false }
-    ]
+    ],
+    googleLinks: []
   }
   const calls: string[] = []
   const controls: {

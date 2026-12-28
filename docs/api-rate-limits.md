@@ -130,6 +130,11 @@ The following table groups the published API contract by path and method. A cell
 | `/analytics/events` | POST | — | — |
 | `/auth/email-code` | POST | — | — |
 | `/auth/email-code/verify` | POST | — | — |
+| `/auth/google/callback` | GET | — | — |
+| `/auth/google/finish` | POST | — | — |
+| `/auth/google/link` | POST | — | — |
+| `/auth/google/start` | POST | — | — |
+| `/auth/google/token` | POST | — | — |
 | `/auth/link/verify` | POST | — | — |
 | `/auth/logout` | POST | — | — |
 | `/auth/me` | GET | — | — |
@@ -319,6 +324,7 @@ The following table groups the published API contract by path and method. A cell
 | `/me/account/emails/confirm` | POST | — | — |
 | `/me/account/emails/primary` | PUT | — | — |
 | `/me/account/emails/request` | POST | — | — |
+| `/me/account/google/{linkId}` | DELETE | — | — |
 | `/me/account/name` | PUT | — | — |
 | `/me/account/password` | PUT | — | — |
 | `/me/account/password/reset` | POST | — | — |

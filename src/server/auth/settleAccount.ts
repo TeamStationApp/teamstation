@@ -1,9 +1,10 @@
-import type { Kysely } from 'kysely'
+import type { Kysely, Transaction } from 'kysely'
 
 import { asAccountEmail, asAccountName } from '../../common/accountSettings'
 import { conflict, unauthorized } from '../../common/errors'
 import type { Onboarding } from '../../common/onboarding'
 import { lockKeys } from '../db/advisoryLocks'
+import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { insertUser } from '../users/insertUser'
 import { addEmail, findUserByEmail } from './emails'
@@ -14,7 +15,31 @@ export interface SettledAccount {
   createdAccount: boolean
 }
 
-/** Called only after proof of email ownership, shared by code/link/client/invite claims. */
+/**
+ * Turns signing in on for an account that has never had it, which starts at
+ * the first step of setting itself up. One that has it is left as it is.
+ */
+export async function enableSignIn(
+  trx: Transaction<Database>,
+  userId: string,
+  loginEnabled: boolean
+): Promise<void> {
+  if (loginEnabled) return
+  await trx
+    .updateTable('users')
+    .set({
+      login_enabled: true,
+      onboarding_step: 'name',
+      onboarding_completed_at: null
+    })
+    .where('id', '=', userId)
+    .execute()
+}
+
+/**
+ * Called only after proof of email ownership, shared by code, link, client,
+ * invite and Google claims. Part of the caller's transaction when it has one.
+ */
 export async function settleAccount(
   db: Kysely<Database>,
   rawEmail: string,
@@ -24,7 +49,7 @@ export async function settleAccount(
   } = {}
 ): Promise<SettledAccount> {
   const email = asAccountEmail(rawEmail)
-  return await db.transaction().execute(async trx => {
+  return await atomic(db, async trx => {
     await lockKeys(trx, [`email:${email}`])
     const existing = await findUserByEmail(trx, email)
     if (existing != null) {
@@ -42,17 +67,7 @@ export async function settleAccount(
         .where(eb => eb.fn('lower', ['email']), '=', email)
         .where('verified_at', 'is', null)
         .execute()
-      if (!existing.loginEnabled) {
-        await trx
-          .updateTable('users')
-          .set({
-            login_enabled: true,
-            onboarding_step: 'name',
-            onboarding_completed_at: null
-          })
-          .where('id', '=', existing.id)
-          .execute()
-      }
+      await enableSignIn(trx, existing.id, existing.loginEnabled)
       return {
         userId: existing.id,
         displayName: existing.displayName,

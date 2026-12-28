@@ -19,6 +19,7 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'POST /me/account/emails/request',
     'POST /me/account/emails/confirm',
     'PUT /me/account/emails/primary',
+    'DELETE /me/account/google/{linkId}',
     'GET /me/groups',
     'GET /me/roles',
     'DELETE /me/groups/{kind}/{id}',

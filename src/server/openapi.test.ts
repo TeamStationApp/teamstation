@@ -38,6 +38,7 @@ import { eventRoutes } from './routes/events'
 import { followRoutes } from './routes/follows'
 import { gameApprovalRoutes } from './routes/gameApprovals'
 import { gamePlanRoutes } from './routes/gamePlans'
+import { googleSignInRoutes } from './routes/googleSignIn'
 import { graphqlRoutes } from './routes/graphql'
 import { groupRoutes } from './routes/groups'
 import { guardianRoutes } from './routes/guardians'
@@ -307,6 +308,7 @@ describe('the API document', function () {
       ...routesOf(healthRoutes(db, '0.0.0')),
       ...routesOf(timeRoutes()),
       ...routesOf(authRoutes(db, { sendCode: async () => undefined })),
+      ...routesOf(googleSignInRoutes(db, { publicUrl: '' })),
       ...routesOf(
         accountRoutes(db, { ...media, sendCode: async () => undefined })
       ),
@@ -391,6 +393,7 @@ describe('the API document', function () {
       ...routesOf(healthRoutes(db, '0.0.0')),
       ...routesOf(timeRoutes()),
       ...routesOf(authRoutes(db, { sendCode: async () => undefined })),
+      ...routesOf(googleSignInRoutes(db, { publicUrl: '' })),
       ...routesOf(
         accountRoutes(db, { ...media, sendCode: async () => undefined })
       ),

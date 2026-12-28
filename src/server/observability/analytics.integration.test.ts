@@ -285,6 +285,16 @@ describe('analytics PostgreSQL and HTTP isolation', function () {
         )
       ).rows[0].user_id
     ).equals(actor.userId)
+    const google = event('login_succeeded', { mt: 'google' })
+    expect((await post('/analytics/events', [google], 101)).status).equals(202)
+    expect(
+      (
+        await owner.query(
+          'SELECT event_name FROM analytics.events WHERE event_id=$1',
+          [google.I]
+        )
+      ).rows
+    ).deep.equals([{ event_name: 'login_succeeded' }])
     const failed = event('login_failed', { mt: 'password', ec: 'invalid' })
     expect(
       (

@@ -99,6 +99,13 @@ describe('private compact event contract', () => {
       parseEvent(Object.assign(Object.create(null), sample()), NOW).E
     ).equals('session_started')
   })
+  it('takes each way of signing in, Google included', () => {
+    for (const mt of ['email_code', 'password', 'link', 'oauth', 'google'])
+      expect(parseEvent(sample('login_failed', { mt }), NOW).P, mt).deep.equals(
+        { mt }
+      )
+  })
+
   it('stores a season page and entity as a season, and a division as a division', () => {
     for (const E of ['page_viewed', 'page_left'] as const) {
       expect(parseEvent(sample(E, { pg: 'season', ms: 5 }), NOW).P).deep.equals(

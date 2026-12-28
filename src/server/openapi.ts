@@ -340,6 +340,24 @@ const accountResponse = {
                 }
               }
             }
+          },
+          googleLinks: {
+            type: 'array',
+            description:
+              'The Google accounts that sign in to this one. Always empty when an administrator reads it.',
+            items: {
+              type: 'object',
+              required: ['id', 'email', 'linkedAt'],
+              properties: {
+                id: { type: 'string' },
+                email: {
+                  type: 'string',
+                  format: 'email',
+                  description: 'As Google last gave it'
+                },
+                linkedAt: { type: 'string', format: 'date-time' }
+              }
+            }
           }
         }
       }
@@ -858,7 +876,7 @@ const accountPaths = {
       security: [{ bearer: [] }],
       summary: 'Delete your account (signed-in sessions only)',
       description:
-        'Irrecoverable. For the account and every account merged into it: renames it "Deleted user", which every play, highlight, lineup, scoreboard and notification naming it reads, none keeping a copy; removes its email addresses, password, uploaded pictures, bats and throws, walk-up songs, family links, roles, follows, tags, notifications and push addresses; spends pending sign-in codes; marks it deleted, which keeps it disabled for good; and revokes its sessions, tokens, grants and stream keys. Plays, stats, roster places, RSVPs and import ids stay, under that name. Refused for the last node administrator and for the last effective administrator of a team, division or league, naming every such group.',
+        'Irrecoverable. For the account and every account merged into it: renames it "Deleted user", which every play, highlight, lineup, scoreboard and notification naming it reads, none keeping a copy; removes its email addresses, linked Google accounts, password, uploaded pictures, bats and throws, walk-up songs, family links, roles, follows, tags, notifications and push addresses; spends pending sign-in codes; marks it deleted, which keeps it disabled for good; and revokes its sessions, tokens, grants and stream keys. Plays, stats, roster places, RSVPs and import ids stay, under that name. Refused for the last node administrator and for the last effective administrator of a team, division or league, naming every such group.',
       responses: {
         204: { description: 'Deleted' },
         409: {
@@ -1107,6 +1125,27 @@ const accountPaths = {
         }
       },
       responses: { 200: accountResponse }
+    }
+  },
+  '/me/account/google/{linkId}': {
+    delete: {
+      security: [{ bearer: [] }],
+      summary: 'Unlink a Google account from yours',
+      description:
+        'Works whether or not this server offers Google sign-in. Refused while there is no other way in: a password, or a verified email address.',
+      parameters: [
+        {
+          name: 'linkId',
+          in: 'path',
+          required: true,
+          schema: { type: 'string' }
+        }
+      ],
+      responses: {
+        200: accountResponse,
+        404: { description: 'No such link on your account' },
+        409: { description: 'It is the only way in' }
+      }
     }
   },
   '/me/account/emails/primary': {
@@ -2973,6 +3012,18 @@ export function openApiDocument(version: string): OpenApiDocument {
               type: 'boolean',
               description:
                 'Whether Tess, the assistant, is available on this server'
+            },
+            googleSignIn: {
+              type: 'object',
+              description:
+                'Where Google sign-in is offered. `androidClientId` is what an Android account picker asks with; without it a browser is used.',
+              required: ['web', 'ios', 'android'],
+              properties: {
+                web: { type: 'boolean' },
+                ios: { type: 'boolean' },
+                android: { type: 'boolean' },
+                androidClientId: { type: 'string' }
+              }
             },
             apiRateLimits: {
               type: 'object',
@@ -12855,6 +12906,305 @@ export function openApiDocument(version: string): OpenApiDocument {
             401: errorResponse,
             404: errorResponse,
             410: errorResponse
+          }
+        }
+      },
+      '/auth/google/start': {
+        post: {
+          summary: 'Start signing in with Google',
+          description:
+            'The attempt lasts ten minutes. Send the person to `url`, and keep `clientSecret`: finishing needs it with the code the return address carries. 404 on every `/auth/google` route whose platform this server has switched off; `GET /health` says which are on.',
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['platform'],
+                  properties: {
+                    platform: {
+                      type: 'string',
+                      enum: ['web', 'ios', 'android']
+                    },
+                    scheme: {
+                      type: 'string',
+                      enum: ['teamstation', 'teamstation-develop'],
+                      description:
+                        'The URL scheme the asking build answers. Required from an app'
+                    },
+                    next: {
+                      type: 'string',
+                      description: 'A path on this site to go to once signed in'
+                    }
+                  }
+                }
+              }
+            }
+          },
+          responses: {
+            200: {
+              description: 'The attempt; do not log or share clientSecret',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    required: [
+                      'requestId',
+                      'clientSecret',
+                      'nonce',
+                      'url',
+                      'expiresAt'
+                    ],
+                    properties: {
+                      requestId: { type: 'string' },
+                      clientSecret: { type: 'string' },
+                      nonce: {
+                        type: 'string',
+                        description:
+                          'What an ID token from an account picker must carry'
+                      },
+                      url: { type: 'string', format: 'uri' },
+                      expiresAt: {
+                        type: 'number',
+                        description: 'Unix milliseconds'
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            400: errorResponse,
+            404: errorResponse,
+            429: errorResponse,
+            503: errorResponse
+          }
+        }
+      },
+      '/auth/google/callback': {
+        get: {
+          summary: 'Where Google sends the browser back',
+          description:
+            'Uses the state once, asks Google who the person is, and redirects to `/google-sign-in` on this site, or to the asking app by its scheme, with `request` and a one-time `code`; or with `error` alone: `cancelled`, `expired`, `unverified` or `failed`.',
+          parameters: ['state', 'code', 'error'].map(name => ({
+            name,
+            in: 'query',
+            required: false,
+            schema: { type: 'string' }
+          })),
+          responses: {
+            302: { description: 'To the page or app that asked' },
+            404: errorResponse,
+            429: errorResponse
+          }
+        }
+      },
+      '/auth/google/token': {
+        post: {
+          summary:
+            "Trade an Android account picker's ID token for a one-time code",
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['requestId', 'clientSecret', 'idToken'],
+                  properties: {
+                    requestId: { type: 'string' },
+                    clientSecret: { type: 'string' },
+                    idToken: { type: 'string' }
+                  }
+                }
+              }
+            }
+          },
+          responses: {
+            200: {
+              description: 'The code that finishes the attempt',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    required: ['code'],
+                    properties: { code: { type: 'string' } }
+                  }
+                }
+              }
+            },
+            400: errorResponse,
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse,
+            429: errorResponse,
+            503: errorResponse
+          }
+        }
+      },
+      '/auth/google/finish': {
+        post: {
+          summary: 'Sign in with an answered Google attempt',
+          description:
+            'A linked Google account signs in at once. One whose address is on an account answers `confirm` and links nothing. One that matches nobody makes an account. 403 where Google sign-in may not make or link the account.',
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['requestId', 'clientSecret', 'code'],
+                  properties: {
+                    requestId: { type: 'string' },
+                    clientSecret: { type: 'string' },
+                    code: {
+                      type: 'string',
+                      description:
+                        'The one-time code the return address carried'
+                    },
+                    deviceUnder13: {
+                      type: 'boolean',
+                      description:
+                        'The age range the device shares says under 13: nothing is made or linked'
+                    },
+                    deviceName: {
+                      type: 'string',
+                      description:
+                        'Set by a device signing itself in: the session is named for it and lasts 180 days'
+                    },
+                    deviceModel: deviceModelSchema
+                  }
+                }
+              }
+            }
+          },
+          responses: {
+            200: {
+              description:
+                'Signed in, with the session cookie set; or the account to ask about first, with nothing linked and the attempt still good',
+              content: {
+                'application/json': {
+                  schema: {
+                    oneOf: [
+                      {
+                        type: 'object',
+                        required: ['status', 'session'],
+                        properties: {
+                          status: { type: 'string', enum: ['signedIn'] },
+                          session: { $ref: '#/components/schemas/Session' }
+                        }
+                      },
+                      {
+                        type: 'object',
+                        required: ['status', 'account'],
+                        properties: {
+                          status: { type: 'string', enum: ['confirm'] },
+                          account: {
+                            type: 'object',
+                            required: ['userId', 'displayName', 'email'],
+                            properties: {
+                              userId: { type: 'string' },
+                              displayName: { type: 'string' },
+                              email: { type: 'string', format: 'email' }
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            400: errorResponse,
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse,
+            429: errorResponse,
+            503: errorResponse
+          }
+        }
+      },
+      '/auth/google/link': {
+        post: {
+          summary: 'Link the account that was shown, and sign in',
+          description:
+            'Sent once the person has agreed. Answers `confirm` again when the address is on another account by then.',
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['requestId', 'clientSecret', 'code', 'userId'],
+                  properties: {
+                    requestId: { type: 'string' },
+                    clientSecret: { type: 'string' },
+                    code: {
+                      type: 'string',
+                      description:
+                        'The one-time code the return address carried'
+                    },
+                    deviceUnder13: {
+                      type: 'boolean',
+                      description:
+                        'The age range the device shares says under 13: nothing is made or linked'
+                    },
+                    deviceName: {
+                      type: 'string',
+                      description:
+                        'Set by a device signing itself in: the session is named for it and lasts 180 days'
+                    },
+                    deviceModel: deviceModelSchema,
+                    userId: {
+                      type: 'string',
+                      description: 'The account that was shown'
+                    }
+                  }
+                }
+              }
+            }
+          },
+          responses: {
+            200: {
+              description:
+                'Signed in, with the session cookie set; or the account to ask about first, with nothing linked and the attempt still good',
+              content: {
+                'application/json': {
+                  schema: {
+                    oneOf: [
+                      {
+                        type: 'object',
+                        required: ['status', 'session'],
+                        properties: {
+                          status: { type: 'string', enum: ['signedIn'] },
+                          session: { $ref: '#/components/schemas/Session' }
+                        }
+                      },
+                      {
+                        type: 'object',
+                        required: ['status', 'account'],
+                        properties: {
+                          status: { type: 'string', enum: ['confirm'] },
+                          account: {
+                            type: 'object',
+                            required: ['userId', 'displayName', 'email'],
+                            properties: {
+                              userId: { type: 'string' },
+                              displayName: { type: 'string' },
+                              email: { type: 'string', format: 'email' }
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            400: errorResponse,
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse,
+            429: errorResponse,
+            503: errorResponse
           }
         }
       },

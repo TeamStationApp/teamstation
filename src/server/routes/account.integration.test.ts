@@ -761,4 +761,49 @@ describe('account settings HTTP API', function () {
       added.email
     )
   })
+
+  it('lists the Google accounts of the person, and an administrator is shown none', async () => {
+    const id = userIdOfGumbo(102)
+    expect(
+      (await (await h.request('GET', '/me/account', undefined, 102)).json())
+        .googleLinks
+    ).deep.equals([])
+    await h.db
+      .insertInto('google_links')
+      .values({
+        id: 'glk_account',
+        user_id: id,
+        subject: '100000000000000000102',
+        email: 'griffey.google@example.test'
+      })
+      .execute()
+    const mine = await (
+      await h.request('GET', '/me/account', undefined, 102)
+    ).json()
+    expect(mine.googleLinks).lengthOf(1)
+    expect(mine.googleLinks[0]).deep.include({
+      id: 'glk_account',
+      email: 'griffey.google@example.test'
+    })
+    expect(new Date(mine.googleLinks[0].linkedAt).getTime()).greaterThan(0)
+    // Somebody else's link is not there to them.
+    expect(
+      (
+        await h.request(
+          'DELETE',
+          '/me/account/google/glk_account',
+          undefined,
+          101
+        )
+      ).status
+    ).equals(404)
+    await h.db
+      .updateTable('users')
+      .set({ is_admin: true })
+      .where('id', '=', userIdOfGumbo(101))
+      .execute()
+    const shown = await h.request('GET', `/users/${id}/account`, undefined, 101)
+    expect(shown.status).equals(200)
+    expect((await shown.json()).googleLinks).deep.equals([])
+  })
 })
