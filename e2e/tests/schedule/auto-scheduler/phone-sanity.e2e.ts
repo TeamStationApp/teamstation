@@ -309,8 +309,8 @@ async function interleagueGames(ctx: HarnessContext): Promise<void> {
     `phone-${platform}-step-6-name.log`,
     places
       .map(
-        ({ ms, left, right }) =>
-          `${Math.round(ms)} ms: ${left.toFixed(1)} to ${right.toFixed(1)}`
+        ({ ms, left, right, scrolled }) =>
+          `${Math.round(ms)} ms: ${left.toFixed(1)} to ${right.toFixed(1)}, columns ${scrolled.toFixed(1)}`
       )
       .join('\n') + '\n'
   )
@@ -318,17 +318,18 @@ async function interleagueGames(ctx: HarnessContext): Promise<void> {
   const off = places.map(({ left, right }) =>
     Math.max(Math.abs(left - places[0].left), Math.abs(right - places[0].right))
   )
-  const late = places.flatMap(({ ms }, n) =>
-    off[n] < 2 ? [] : [{ n, ms: Math.round(ms), off: off[n] }]
+  const late = places.flatMap(({ ms, scrolled }, n) =>
+    off[n] < 2 ? [] : [{ n, ms: Math.round(ms), off: off[n], scrolled }]
   )
   const moved = `the frames the group’s name moved in: ${JSON.stringify(late)}`
   if (platform === 'ios') expect(late.length, moved).equals(0)
   else {
     // Android tells of a scroll once it is drawn, so the name can follow its
-    // columns a frame late: a little, for one filmed frame, now and then.
+    // columns a frame late: by what they moved in it, for one filmed frame,
+    // now and then.
     expect(late.length, moved).at.most(places.length * 0.05)
     for (const { n, off: far } of late) {
-      expect(far, moved).at.most(10)
+      expect(far, moved).at.most(places[n].scrolled + 2)
       expect(off[n - 1], `${moved}, the one before`).lessThan(2)
       expect(off[n + 1], `${moved}, the one after`).lessThan(2)
     }
@@ -419,13 +420,16 @@ async function interleagueGames(ctx: HarnessContext): Promise<void> {
 
 /**
  * Where the white word of a box starts and ends across the screen, in points,
- * in each frame of a film.
+ * in each frame of a film, and how far what is under it has moved left since
+ * the frame before: the headings of its columns, dark on white.
  */
 async function wordEdges(
   file: string,
   wide: number,
   box: Box
-): Promise<Array<{ ms: number; left: number; right: number }>> {
+): Promise<
+  Array<{ ms: number; left: number; right: number; scrolled: number }>
+> {
   const size = videoSize(file)
   const scale = size.width / wide
   const point = size.width / 393
@@ -434,7 +438,15 @@ async function wordEdges(
   const top = Math.round(box.y * scale)
   const foot = Math.round((box.y + box.height) * scale)
   const times = frameTimes(file).map(seconds => seconds * 1000)
-  const seen: Array<{ ms: number; left: number; right: number }> = []
+  const seen: Array<{
+    ms: number
+    left: number
+    right: number
+    scrolled: number
+  }> = []
+  // How much is drawn in each of the headings' pixel columns.
+  const reach = Math.round(size.width * 0.95) - from
+  let headings: number[] = []
   await eachGrayFrame(file, size, ({ data, width }, n) => {
     // Not there at all: as far off as it can be.
     let left = to
@@ -445,9 +457,35 @@ async function wordEdges(
           left = Math.min(left, x)
           right = Math.max(right, x)
         }
-    seen.push({ ms: times[n], left: left / point, right: right / point })
+    const drawn = Array.from({ length: reach }, (_, x) => {
+      let dark = 0
+      for (let y = foot + 4; y < foot + (foot - top); y++)
+        dark += 255 - data[y * width + from + x]
+      return dark
+    })
+    const scrolled = headings.length === 0 ? 0 : slidBy(headings, drawn)
+    headings = drawn
+    seen.push({
+      ms: times[n],
+      left: left / point,
+      right: right / point,
+      scrolled: scrolled / point
+    })
   })
   return seen
+}
+
+/** How far left a row of pixels has slid: where what stays of it fits best. */
+function slidBy(before: number[], after: number[]): number {
+  let best = { by: 0, miss: Infinity }
+  for (let by = 0; by < before.length * 0.6; by++) {
+    let miss = 0
+    for (let x = by; x < before.length; x++)
+      miss += Math.abs(before[x] - after[x - by])
+    miss /= before.length - by
+    if (miss < best.miss) best = { by, miss }
+  }
+  return best.by
 }
 
 /** The lines across a strip of a film's frame, top to bottom, in its pixels. */

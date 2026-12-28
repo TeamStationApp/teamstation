@@ -37,6 +37,7 @@ import { scheduleOnRN } from 'react-native-worklets'
 import { copyChatText } from '../chat/chatClipboard'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { CardThemeScope } from './ActionRow'
+import { askForKeyboard } from './askForKeyboard'
 import {
   revealAboveKeyboard,
   selectAllAfterFocus,
@@ -525,6 +526,7 @@ function OpenField({
       if (field.current === cell) field.current = undefined
     }
   }, [field, keyed])
+  useEffect(() => askForKeyboard(input.current), [])
   // A phone's keyboard covers the bottom of the screen; the field there
   // scrolls up above it once it is up, or at once when it already is.
   useEffect(() => {

@@ -1,5 +1,5 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { Keyboard, Platform } from 'react-native'
 import Animated from 'react-native-reanimated'
@@ -15,6 +15,7 @@ import {
 } from '../../test/gameFormDom'
 import { layOutEach } from '../../test/revealDom'
 import { fakeWindowSize } from '../../test/windowSize'
+import { KEYBOARD_ASKS, KEYBOARD_WAIT_MS } from './askForKeyboard'
 import { InPlaceFade } from './InPlaceFade'
 import { MoveScope } from './Moved'
 import {
@@ -348,6 +349,100 @@ describe('a table typed in place', () => {
     } finally {
       Object.defineProperties(Keyboard, was)
     }
+  })
+
+  describe('as Android lets the keyboard’s first ask go', () => {
+    const was = Object.getOwnPropertyDescriptors(Keyboard)
+    let up = false
+    let told: Array<() => void> = []
+    let asked = 0
+    let blurred = 0
+    beforeEach(() => {
+      Platform.OS = 'android'
+      up = false
+      told = []
+      asked = 0
+      blurred = 0
+      Keyboard.isVisible = () => up
+      Keyboard.addListener = (name: string, hear: () => void) => {
+        if (name === 'keyboardDidShow') told.push(hear)
+        return {
+          remove: () => {
+            told = told.filter(one => one !== hear)
+          }
+        }
+      }
+    })
+    afterEach(() => {
+      Object.defineProperties(Keyboard, was)
+    })
+    /** Opens a cell, and counts what its field is asked from then on. */
+    const opened = async (): Promise<void> => {
+      await mount(<Numbers />)
+      await open('Hawks', 'F1')
+      const input = field()
+      const focus = input.focus.bind(input)
+      input.focus = () => {
+        asked++
+        focus()
+      }
+      input.addEventListener('blur', () => {
+        blurred++
+      })
+    }
+    const wait = async (ms: number): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, ms))
+      })
+    }
+
+    it('asks again a few times, then no more, the field keeping the focus', async () => {
+      await opened()
+      await wait(KEYBOARD_WAIT_MS * 1.5)
+      expect(asked).equals(1)
+      await wait(KEYBOARD_WAIT_MS * (KEYBOARD_ASKS + 1))
+      expect(asked).equals(KEYBOARD_ASKS)
+      // Nothing was committed: the cell is still open, as it was.
+      expect(blurred).equals(0)
+      expect(taken).deep.equals([])
+      expect(document.activeElement).equals(field())
+    })
+
+    it('does not once it has come, also if it is put away again', async () => {
+      await opened()
+      up = true
+      for (const hear of told) hear()
+      up = false
+      await wait(KEYBOARD_WAIT_MS * 2.5)
+      expect(asked).equals(0)
+    })
+
+    it('does not while it is up already, as from the cell before', async () => {
+      up = true
+      await opened()
+      await wait(KEYBOARD_WAIT_MS * 1.5)
+      up = false
+      await wait(KEYBOARD_WAIT_MS)
+      expect(asked).equals(0)
+    })
+
+    it('does not once the cell has closed', async () => {
+      await opened()
+      expect(told.length).greaterThan(0)
+      await act(async () => {
+        field().blur()
+      })
+      await wait(KEYBOARD_WAIT_MS * 2.5)
+      expect(asked).equals(0)
+      expect(told).deep.equals([])
+    })
+
+    it('leaves an iPhone’s alone', async () => {
+      Platform.OS = 'ios'
+      await opened()
+      await wait(KEYBOARD_WAIT_MS * 1.5)
+      expect(asked).equals(0)
+    })
   })
 
   it('takes what is typed in a cell still open as the table goes', async () => {
