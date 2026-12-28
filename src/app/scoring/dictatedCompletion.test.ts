@@ -712,7 +712,7 @@ describe('a dictated sentence finishes the play', function () {
     ).deep.equals(['result', 'ballInPlay', 'result'])
   })
 
-  it('asks who caught a ball the words name a fielder for but the actions do not', function () {
+  it('credits the fielder the words name whom the actions leave off', function () {
     const foul: ScoringAction = {
       type: 'result',
       eventType: 'field_out',
@@ -723,14 +723,10 @@ describe('a dictated sentence finishes the play', function () {
       [foul],
       'He fouled out to the catcher.'
     )
-    expect(named[0]).deep.include({ type: 'ballInPlay' })
-    expect(named[0]).not.to.have.property('fielder')
-    expect(
-      sentenceQuestion(game().session, 'He fouled out to the catcher.', named)
-        ?.question
-    ).equals('Who caught it?')
-    const asked = sayAs('He fouled out to the catcher.', game(), foul)
-    expect(asked.dictationQuestion?.question).equals('Who caught it?')
+    expect(named[0]).deep.include({ type: 'ballInPlay', fielder: 11 })
+    const scored = settle(sayAs('He fouled out to the catcher.', game(), foul))
+    expect(scored.dictationQuestion).equals(undefined)
+    expect(scored.session.liveData.linescore.outs).equals(1)
     // Nobody named: the corner infielder away from the batter.
     expect(
       playDefaults(game().session, [foul], 'Foul ball caught.')[0]
@@ -738,7 +734,7 @@ describe('a dictated sentence finishes the play', function () {
       fielder: 12
     })
     // A direction with no fielder named in the words is its outfielder's;
-    // with one named that the model left out, the screen asks.
+    // one named has the catch, wherever the model sent it.
     const fly = (words: string): ScoringAction =>
       playDefaults(
         game().session,
@@ -751,7 +747,7 @@ describe('a dictated sentence finishes the play', function () {
     expect(fly('Fly out to left.')).deep.include({ fielder: 16 })
     expect(
       fly('Pop up to shallow left, the shortstop makes the catch.')
-    ).not.to.have.property('fielder')
+    ).deep.include({ fielder: SS, direction: 'left' })
     // A foul's side in the words: "to first" is the first baseman's.
     expect(
       playDefaults(game().session, [foul], 'He fouled out to first.')[0]
@@ -1243,7 +1239,7 @@ describe('a dictated sentence finishes the play', function () {
     ).deep.equals([steal(7, 'home')])
   })
 
-  it('asks who caught a ball the words give an infielder, and credits the one they give a foul', function () {
+  it('credits the infielder the words give a ball, and the one they give a foul', function () {
     const caught: ScoringAction = {
       type: 'result',
       eventType: 'field_out',
@@ -1255,20 +1251,25 @@ describe('a dictated sentence finishes the play', function () {
       trajectory: 'popup',
       direction
     })
-    for (const [words, direction] of [
-      ['Pops out to second.', 'right'],
-      ['Lines out to third.', 'center'],
-      ['Line drive to short, caught.', 'center'],
+    for (const [words, direction, fielder] of [
+      ['Pops out to second.', 'right', SECOND_BASEMAN],
+      ['Lines out to third.', 'center', THIRD_BASEMAN],
+      ['Line drive to short, caught.', 'center', SS],
       [
         'Fly out to shallow center, the second baseman makes a nice catch.',
-        'center'
+        'center',
+        SECOND_BASEMAN
       ],
-      ['Fly out to shallow right, the second baseman grabs it.', 'right']
+      [
+        'Fly out to shallow right, the second baseman grabs it.',
+        'right',
+        SECOND_BASEMAN
+      ]
     ] as const)
       expect(
         playDefaults(game().session, [sent(direction), caught], words)[0],
         words
-      ).not.to.have.property('fielder')
+      ).deep.include({ fielder })
     const foul: ScoringAction[] = [
       { type: 'ballInPlay', contact: 'swing' },
       { type: 'result', eventType: 'field_out', foulCaught: true }
@@ -4716,6 +4717,362 @@ describe('a ball a named fielder took, with no place said', function () {
     )
     expect(inPlay).deep.include({ depth: 'infield' })
     expect(inPlay).not.have.property('direction')
+  })
+})
+
+describe('the fielder the words give a caught ball', function () {
+  const CATCHER = 11
+  const CF = 17
+  const RUNNER = 5
+  const caught: ScoringAction = {
+    type: 'result',
+    eventType: 'field_out',
+    outBy: 'catch'
+  }
+  const foulOut: ScoringAction = { ...caught, foulCaught: true }
+  /** The ball as the model sent it: its fielder, or none, and its place. */
+  const ball = (fielder?: number, extra: object = {}): ScoringAction => ({
+    type: 'ballInPlay',
+    contact: 'swing',
+    trajectory: 'popup',
+    ...(fielder == null ? {} : { fielder }),
+    ...extra
+  })
+  const outAt = (
+    to: '2B' | 'home',
+    fielders?: number[],
+    extra: object = {}
+  ): ScoringAction => ({
+    type: 'runnerMovement',
+    runner: RUNNER,
+    to,
+    out: true,
+    ...(fielders == null ? {} : { fielders }),
+    ...extra
+  })
+  /** The fixture game, with fielders of these names. */
+  const named = (
+    names: Record<number, string>,
+    on: Parameters<typeof game>[0] = {}
+  ): ScoringState => {
+    const state = game(on)
+    for (const [id, fullName] of Object.entries(names)) {
+      state.session.gameData.players[Number(id)].fullName = fullName
+      state.session.gameData.players[Number(id)].jersey = String(
+        Number(id) + 40
+      )
+    }
+    return state
+  }
+  type InPlay = Extract<ScoringAction, { type: 'ballInPlay' }>
+  const inPlay = (
+    said: string,
+    actions: ScoringAction[],
+    state = game({ first: RUNNER })
+  ): InPlay =>
+    playDefaults(state.session, actions, said).find(
+      (action): action is InPlay => action.type === 'ballInPlay'
+    )!
+  const chain = (
+    said: string,
+    actions: ScoringAction[],
+    state: ScoringState
+  ): number[] | undefined => {
+    const move = playDefaults(state.session, actions, said).find(
+      action => action.type === 'runnerMovement'
+    )
+    return move?.type === 'runnerMovement' ? move.fielders : undefined
+  }
+  const credits = (state: ScoringState): string[] =>
+    state.session.liveData.plays.allPlays
+      .at(-1)!
+      .runners.flatMap(runner =>
+        (runner.credits ?? []).map(c => `${c.credit} ${c.player?.id}`)
+      )
+      .sort()
+
+  describe('on a caught foul', function () {
+    for (const [said, fielder] of [
+      ['Foul popout, Remy grabs it.', SECOND_BASEMAN],
+      ['Foul pop up, Remy hauls it in.', SECOND_BASEMAN],
+      ['Foul pop caught by number fifty-three.', SECOND_BASEMAN],
+      ['Foul popout, short grabs it.', SS]
+    ] as const)
+      it(`credits him: ${said}`, function () {
+        for (const sent of [undefined, LF, FIRST_BASEMAN])
+          expect(
+            inPlay(
+              said,
+              [ball(sent, { direction: 'left' }), foulOut],
+              named({ [SECOND_BASEMAN]: 'Remy Cho' })
+            ).fielder,
+            `sent ${sent}`
+          ).equals(fielder)
+      })
+
+    for (const said of [
+      'Fouls out to end the inning.',
+      'Foul popout to end the inning.',
+      'Pops out foul to end the inning.'
+    ])
+      it(`names nobody, and the corner infielder has it: ${said}`, function () {
+        expect(
+          inPlay(said, [ball(LF, { direction: 'left' }), foulOut]).fielder
+        ).equals(FIRST_BASEMAN)
+      })
+
+    it('comes down on his side of foul ground, whatever direction the model sent', function () {
+      for (const [said, fielder, side] of [
+        ['Foul ball caught by the third baseman.', THIRD_BASEMAN, -1],
+        ['Foul ball caught by the first baseman.', FIRST_BASEMAN, 1],
+        ['Foul pop in foul territory, the third baseman has it.', 15, -1],
+        ['Foul pop near third, caught by the pitcher.', 10, -1],
+        ['Foul pop down the right field line, caught by the pitcher.', 10, 1]
+      ] as const)
+        for (const direction of ['left', 'center', 'right'] as const) {
+          const play = inPlay(said, [
+            ball(CATCHER, { direction, depth: 'deep', distanceFeet: 200 }),
+            foulOut
+          ])
+          const what = `${said} ${direction}`
+          expect(play.fielder, what).equals(fielder)
+          expect(Math.sign(play.location!.x), what).equals(side)
+          expect(play, what).not.have.any.keys('depth', 'distanceFeet')
+        }
+    })
+
+    for (const said of [
+      'Foul pop with a runner on first, the catcher has it.',
+      'Foul pop up, runners on first and third, the catcher takes it.',
+      'Foul pop. The runner on first tags, the catcher catches it and throws him out at second.'
+    ])
+      it(`is the catcher's, a runner's base aside: ${said}`, function () {
+        for (const sent of [CATCHER, FIRST_BASEMAN, undefined])
+          expect(
+            inPlay(said, [ball(sent), foulOut]).fielder,
+            `sent ${sent}`
+          ).equals(CATCHER)
+      })
+
+    it('throws the runner out from the catcher who caught it', function () {
+      const said =
+        'Foul pop. The runner on first tags, the catcher catches it and throws him out at second.'
+      const on = game({ first: RUNNER })
+      for (const [sent, fielders] of [
+        [CATCHER, undefined],
+        [FIRST_BASEMAN, undefined],
+        [FIRST_BASEMAN, [FIRST_BASEMAN, SS]],
+        [undefined, undefined]
+      ] as const)
+        expect(
+          chain(
+            said,
+            [ball(sent), foulOut, outAt('2B', fielders?.slice())],
+            on
+          ),
+          `sent ${sent} ${JSON.stringify(fielders)}`
+        ).deep.equals([CATCHER, SS])
+    })
+
+    it('asks who caught it when his catch may be of a throw: "the catcher has the ball and tags him out at home"', function () {
+      const said =
+        'Foul pop. The runner tags, the catcher has the ball and tags him out at home.'
+      const on = game({ third: RUNNER })
+      expect(inPlay(said, [ball(CATCHER), foulOut], on).fielder).equals(CATCHER)
+      const asked = sayAs(said, on, ball(), foulOut, outAt('home'))
+      expect(asked.dictationQuestion?.question).equals('Who caught it?')
+    })
+  })
+
+  describe('with a runner thrown out', function () {
+    const said = 'Pop up to third. The runner tags and is thrown out at second.'
+    for (const [what, fielders] of [
+      ['no chain', undefined],
+      ['its own fielder', [SECOND_BASEMAN]],
+      ['a chain from its own fielder', [SECOND_BASEMAN, SS]]
+    ] as const)
+      it(`goes third to second when the model sent the second baseman and ${what}`, function () {
+        const state = settle(
+          sayAs(
+            said,
+            game({ first: RUNNER }),
+            ball(SECOND_BASEMAN, { direction: 'center' }),
+            caught,
+            outAt('2B', fielders?.slice())
+          )
+        )
+        expect(state.dictation?.problem).equals(undefined)
+        expect(state.session.liveData.linescore.outs).equals(2)
+        expect(credits(state)).deep.equals([
+          `f_assist ${THIRD_BASEMAN}`,
+          `f_putout ${SECOND_BASEMAN}`,
+          `f_putout ${THIRD_BASEMAN}`
+        ])
+      })
+
+    it('drops the places of the chain it replaces', function () {
+      const [, , move] = playDefaults(
+        game({ first: RUNNER }).session,
+        [
+          ball(SECOND_BASEMAN),
+          caught,
+          outAt('2B', [SECOND_BASEMAN, SS], {
+            locations: [
+              { x: 9, z: -40 },
+              { x: 0, z: -39 }
+            ]
+          })
+        ],
+        said
+      )
+      expect(move).deep.include({ fielders: [THIRD_BASEMAN, SECOND_BASEMAN] })
+      expect(move).not.have.property('locations')
+    })
+
+    it('lands where the third baseman plays, whatever fielder and place the model sent', function () {
+      for (const sent of [
+        ball(SECOND_BASEMAN, { direction: 'center' }),
+        ball(SECOND_BASEMAN, { direction: 'left', depth: 'shallow' }),
+        ball(SECOND_BASEMAN, { location: { x: 9, z: -40 }, distanceFeet: 90 }),
+        ball(undefined, { direction: 'left' }),
+        ball(THIRD_BASEMAN)
+      ]) {
+        const play = inPlay(said, [sent, caught])
+        expect(play.fielder).equals(THIRD_BASEMAN)
+        expect(play.location, JSON.stringify(sent)).deep.equals(
+          fielderSpot('3B')
+        )
+      }
+    })
+
+    it('is not the second baseman who took the throw: "the second baseman catches it and tags him"', function () {
+      const tag =
+        'Pop up to third. The runner tags, the second baseman catches it and tags him.'
+      const on = game({ first: RUNNER })
+      const actions = [
+        ball(SECOND_BASEMAN),
+        caught,
+        outAt('2B', [SECOND_BASEMAN])
+      ]
+      expect(inPlay(tag, actions, on).fielder).equals(THIRD_BASEMAN)
+      expect(chain(tag, actions, on)).deep.equals([
+        THIRD_BASEMAN,
+        SECOND_BASEMAN
+      ])
+    })
+
+    for (const throwHome of [
+      'Fly ball to left. The runner tags, the throw home is caught by the catcher, and he is out at the plate.',
+      'Pop fly to left. The runner tags, the catcher has the ball and tags him out at home.',
+      'Pop fly to left. The runner tags, the catcher catches it and tags him out at home.'
+    ])
+      it(`stays the left fielder's: ${throwHome}`, function () {
+        const on = game({ third: RUNNER })
+        for (const fielders of [undefined, [LF, CATCHER]]) {
+          const actions = [
+            ball(LF, { direction: 'left' }),
+            caught,
+            outAt('home', fielders)
+          ]
+          expect(inPlay(throwHome, actions, on).fielder).equals(LF)
+          expect(chain(throwHome, actions, on)).deep.equals([LF, CATCHER])
+        }
+      })
+  })
+
+  for (const said of [
+    'Fly out to center sends Evan to third.',
+    'Fly out to center moving Evan to third.'
+  ])
+    it(`is not the fielder at a runner's base: ${said}`, function () {
+      const on = named({ 6: 'Evan Cole' }, { second: 6 })
+      expect(
+        inPlay(said, [ball(CF, { direction: 'center' }), caught], on).fielder
+      ).equals(CF)
+    })
+
+  it("keeps the model's fielder when the ball's own words name him", function () {
+    const on = named({ [SECOND_BASEMAN]: 'Remy Cho' }, { first: RUNNER })
+    for (const [said, sent] of [
+      ['Line drive off the pitcher, caught by the shortstop.', 10],
+      ['Pop up over Remy, the shortstop makes the catch.', SECOND_BASEMAN],
+      ['Pop up to third, the shortstop makes the catch.', THIRD_BASEMAN]
+    ] as const)
+      expect(inPlay(said, [ball(sent), caught], on).fielder, said).equals(sent)
+  })
+
+  it('keeps a place the words say, and drops one they do not', function () {
+    const left = 'Fly ball to deep left, caught by the left fielder.'
+    for (const sent of [LF, CF, undefined])
+      expect(
+        inPlay(left, [ball(sent, { direction: 'left', depth: 'deep' }), caught])
+      ).deep.include({ fielder: LF, direction: 'left', depth: 'deep' })
+    // An outfielder's depth was for the fielder the model chose.
+    const plain = inPlay('Fly ball caught by the left fielder.', [
+      ball(CF, { direction: 'center', depth: 'deep', distanceFeet: 300 }),
+      caught
+    ])
+    expect(plain).not.have.any.keys('direction', 'depth', 'distanceFeet')
+    expect(plain.location).deep.equals(fielderSpot('LF'))
+    expect(
+      inPlay('Fly ball 210 feet, caught by the left fielder.', [
+        ball(CF, { distanceFeet: 210 }),
+        caught
+      ]).distanceFeet
+    ).equals(210)
+    // A depth out of his reach leaves nothing of the model's behind.
+    expect(
+      inPlay('Fly ball to deep left, the shortstop makes the catch.', [
+        ball(LF, { direction: 'left', depth: 'shallow' }),
+        caught
+      ])
+    ).not.have.property('depth')
+    // A right-hander is no side.
+    expect(
+      inPlay('The right-hander pops up to third.', [
+        ball(SECOND_BASEMAN, { direction: 'right' }),
+        caught
+      ]).location
+    ).deep.equals(fielderSpot('3B'))
+  })
+
+  it("is the center fielder's foul only when the words give it to him", function () {
+    const sent = [ball(CF, { direction: 'left' }), foulOut]
+    expect(
+      inPlay('Foul fly caught by the center fielder.', sent).fielder
+    ).equals(CF)
+    const first = inPlay('Foul fly caught by the first baseman.', sent)
+    expect(first.fielder).equals(FIRST_BASEMAN)
+    expect(first).not.have.property('direction')
+    expect(first.location!.x).greaterThan(0)
+  })
+
+  it('is a listed player only when one in the field fits', function () {
+    const said = 'Pop fly caught by Remy.'
+    const sent = [ball(CF), caught]
+    // At bat, not in the field.
+    expect(inPlay(said, sent, named({ 6: 'Remy Cho' })).fielder).equals(CF)
+    // One at bat and one in the field.
+    expect(
+      inPlay(said, sent, named({ 6: 'Remy Cole', [SS]: 'Remy Cho' })).fielder
+    ).equals(SS)
+    // Two in the field listed alike.
+    const alike = named({ [SS]: 'Remy Cho', [LF]: 'Remy Cole' })
+    for (const id of [SS, LF]) alike.session.gameData.players[id].jersey = ''
+    expect(inPlay(said, sent, alike).fielder).equals(CF)
+  })
+
+  it('is asked for when the words give two and the model none', function () {
+    const two = named({ [SS]: 'Remy Cho', [LF]: 'Remy Lane' })
+    const said = 'Pop fly caught by Remy.'
+    const asked = sayAs(
+      said,
+      two,
+      ball(undefined, { direction: 'left' }),
+      caught
+    )
+    expect(asked.dictationQuestion?.question).equals('Who caught it?')
+    expect(inPlay(said, [ball(CF), caught], two).fielder).equals(CF)
   })
 })
 
