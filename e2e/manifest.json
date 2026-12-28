@@ -9639,6 +9639,40 @@
       "file": "e2e/tests/app-shell/refresh/home-coalesce.e2e.ts"
     },
     {
+      "id": "app-shell/refresh/request-burst#burst",
+      "title": "One write of many requests rings the bells it concerns a few times, and the server stays free",
+      "kind": "e2e",
+      "covers": [
+        "src/server/socket/badgePasses.ts",
+        "src/server/socket/gameSocket.ts",
+        "src/server/socket/userNotices.ts",
+        "src/server/notifications/inbox.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "refresh-notices"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [
+        "socket-drop"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/refresh/request-burst",
+      "file": "e2e/tests/app-shell/refresh/request-burst.e2e.ts"
+    },
+    {
       "id": "app-shell/refresh/socket#badge-parity",
       "title": "Reads follow the socket’s notices, never a timer",
       "kind": "e2e",
