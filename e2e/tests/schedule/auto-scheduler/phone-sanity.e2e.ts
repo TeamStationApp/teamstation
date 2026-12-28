@@ -358,21 +358,27 @@ async function interleagueGames(ctx: HarnessContext): Promise<void> {
   // the whole text, whatever was selected.
   const typed = async (games: string): Promise<void> => {
     await m.inputText({ text: games, keyPress: platform === 'android' })
+    // An iPhone tells a field's name, not what is in it: `closed` checks both.
+    if (platform === 'ios') return
     const field = flatten(await m.hierarchy()).find(
       node => node.id === `${cell}-input`
     )
     expect(field?.text, 'the number typed, in place of the last').equals(games)
   }
-  const closed = async (): Promise<void> => {
+  const closed = async (games: string): Promise<void> => {
     await m.pressKey({ key: 'Enter' })
     await m.assertNotVisible({ id: `${cell}-input`, timeout: 10_000 })
+    await m.assertVisible({
+      text: `Westside ${literal(world.nonce)} Majors, interleague games: ${games}`,
+      timeout: 10_000
+    })
   }
   // Typed in as soon as the cell is open.
   const retyped = async (games: string): Promise<void> => {
     await m.tapOn({ id: cell })
     await m.assertVisible({ id: `${cell}-input`, timeout: 10_000 })
     await typed(games)
-    await closed()
+    await closed(games)
   }
   await recordScreen(
     m,
@@ -391,7 +397,7 @@ async function interleagueGames(ctx: HarnessContext): Promise<void> {
   // Above the keyboard, which takes at least the last third of the screen.
   expect(field.y + field.height, 'the open cell’s foot').lessThan(height * 0.67)
   await m.takeScreenshot(ctx.artifact(`step-6-${platform}-typed.png`))
-  await closed()
+  await closed('4')
   for (const games of ['2', '4', '2', '4', '2']) await retyped(games)
   // More than there are games for: the step warns of it, until it is put right.
   await retyped('24')
