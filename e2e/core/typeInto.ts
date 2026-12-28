@@ -300,24 +300,28 @@ function codePoints(text: string): number {
   return Array.from(text).length
 }
 
-/** How a device types: in a browser, and on a simulator or emulator. */
+/** How a device types: its platform, in a browser, and on a simulator or emulator. */
 interface DeviceKind {
+  /** `ios`, `android` or `web`; empty where the device cannot say. */
+  platform: string
   web: boolean
   simulator: boolean
 }
 
 /** What `platformInfo` says of the device; a device that cannot say is neither. */
 async function deviceKind(device: any): Promise<DeviceKind> {
-  if (typeof device.platformInfo !== 'function')
-    return { web: false, simulator: false }
+  const unknown = { platform: '', web: false, simulator: false }
+  if (typeof device.platformInfo !== 'function') return unknown
   try {
     const info = await device.platformInfo()
+    const platform = String(info?.platform ?? '').toLowerCase()
     return {
-      web: String(info?.platform ?? '').toLowerCase() === 'web',
+      platform,
+      web: platform === 'web',
       simulator: info?.isSimulator === true
     }
   } catch {
-    return { web: false, simulator: false }
+    return unknown
   }
 }
 
@@ -613,22 +617,41 @@ export interface FocusNode {
   text?: string
   accessibilityText?: string
   focused?: boolean
+  /** False on a disabled node; an enabled one may list nothing. */
+  enabled?: boolean
+  /** Set by `treeOf` on a node under a `WebView`: the page's own, not the browser's. */
+  inPage?: boolean
   type?: string
   bounds?: { x: number; y: number; width: number; height: number }
   children?: FocusNode[]
 }
 
-/** The device's hierarchy, flattened, or nothing when this device has none. */
-async function treeOf(device: any): Promise<FocusNode[] | undefined> {
+/**
+ * The device's hierarchy, flattened, each node of a web page marked
+ * `inPage`, or nothing when this device has none or it could not be read.
+ * Mason answers a failed read in two more ways: `{}` for an empty page
+ * source, and the home screen's tree while Safari is in front. So a tree
+ * with nothing in it at all is unread, and so is one with no web page in it where
+ * the field is known to be a page's (`inPage`).
+ */
+async function treeOf(
+  device: any,
+  inPage?: boolean
+): Promise<FocusNode[] | undefined> {
   if (typeof device.hierarchy !== 'function') return undefined
   try {
     const all: FocusNode[] = []
-    const walk = (node: FocusNode | undefined): void => {
+    const walk = (node: FocusNode | undefined, inPage: boolean): void => {
       if (node == null) return
-      all.push(node)
-      for (const child of node.children ?? []) walk(child)
+      all.push(inPage ? { ...node, inPage } : node)
+      for (const child of node.children ?? [])
+        walk(child, inPage || node.type === 'WebView')
     }
-    walk((await device.hierarchy()) as FocusNode)
+    const root = (await device.hierarchy()) as FocusNode | undefined
+    walk(root, false)
+    if (root == null || Object.keys(root).length === 0) return undefined
+    if (inPage === true && !all.some(({ type }) => type === 'WebView'))
+      return undefined
     return all
   } catch {
     return undefined
@@ -636,26 +659,150 @@ async function treeOf(device: any): Promise<FocusNode[] | undefined> {
 }
 
 /**
+ * `treeOf`, a look that fails taken again within `ms`: a tree that could not
+ * be read says nothing of a sheet over the field. One look slow to fail can
+ * take all of `ms`, so one more is always taken after it. Nothing when none
+ * could be read.
+ */
+async function treeWithin(
+  device: any,
+  ms: number,
+  inPage?: boolean
+): Promise<FocusNode[] | undefined> {
+  const until = Date.now() + ms
+  for (let late = 0; ;) {
+    const nodes = await treeOf(device, inPage)
+    if (nodes != null || typeof device.hierarchy !== 'function') return nodes
+    if (Date.now() >= until && ++late > 1) return undefined
+    await wait(100)
+  }
+}
+
+/** The failure where nothing says what is on the screen; it names the field alone. */
+const unreadable = (field: FieldRef): Error =>
+  new Error(
+    `${field.name} was not typed: the screen could not be read to see which field holds the keyboard`
+  )
+
+/**
+ * Which field Safari's form toolbar says has the focus: `here` for the one
+ * `isField` picks (`pickField`), `elsewhere` for another, or nothing where
+ * it cannot tell. While a page's field holds the keyboard, Safari disables
+ * Previous on the page's first field and Next on its last; with neither
+ * disabled a field between them has the focus. The toolbar is the browser's
+ * own three buttons, never a page's that share their names, and the fields
+ * are the page's enabled ones. Safari can keep an earlier screen's field in
+ * the tree, off the screen, and nothing shows whether its buttons count it,
+ * so the answer is given only where counting it and not agree.
+ *
+ * Safari's buttons also stop at a page's menus and time fields, which are no
+ * text fields here. So with neither disabled it says nothing, even of the
+ * first field or the last, which may have a menu beyond it; nor does one
+ * disabled button prove that Safari counts a field off the screen. The one
+ * exception is a password field listed last, with Previous alone disabled:
+ * a sign-in form has no menu below its password, so the focus is on the
+ * field above, though that has been scrolled off the screen.
+ */
+export function toolbarFocus(
+  nodes: FocusNode[],
+  isField: (node: FocusNode) => boolean
+): 'here' | 'elsewhere' | undefined {
+  const screen = nodes[0]?.bounds
+  const [previous, next, done] = FORM_TOOLBAR_BUTTONS.map(id =>
+    nodes.find(
+      node =>
+        node.id === id &&
+        node.inPage !== true &&
+        // iOS can leave a closed keyboard listed below the screen.
+        centreOn(screen, node.bounds)
+    )
+  )
+  if (previous == null || next == null || done == null) return undefined
+  const fields = nodes.filter(
+    node =>
+      node.inPage === true &&
+      node.enabled !== false &&
+      TEXT_FIELD_TYPE.test(node.type ?? '')
+  )
+  const tapped = pickField(screen, fields, isField)
+  if (tapped == null) return undefined
+  const onFirst = previous.enabled === false
+  const onLast = next.enabled === false
+  const among = (counted: FocusNode[]): 'here' | 'elsewhere' | undefined => {
+    if (onFirst && onLast)
+      return counted.length === 1 && counted[0] === tapped ? 'here' : undefined
+    if (!onFirst && !onLast) return undefined
+    return (onFirst ? counted[0] : counted.at(-1)) === tapped
+      ? 'here'
+      : 'elsewhere'
+  }
+  const secure = /SecureTextField/i.test(tapped.type ?? '')
+  if (secure && onFirst && !onLast && fields.length > 1)
+    if (fields.at(-1) === tapped) return 'elsewhere'
+  const answer = among(fields)
+  const showing = fields.filter(node => centreOn(screen, node.bounds))
+  return among(showing) === answer ? answer : undefined
+}
+
+/** Where the focus is, and what said so: a node marked focused, or Safari's form toolbar. */
+interface FocusSeen {
+  focus: 'here' | 'elsewhere' | 'unknown'
+  by?: 'node' | 'toolbar'
+  /** The tree could be read at no look, though the device has one. */
+  unread?: boolean
+}
+
+/**
+ * `focusOf`, with what decided its answer. A look that fails is taken again
+ * within `focusMs`, and once more after it; when that fails too, the last
+ * look that was read answers. One look alone never says `elsewhere`, however
+ * long it took: the toolbar may still have been changing.
+ */
+async function focusSeen(
+  device: any,
+  isField: (node: FocusNode) => boolean,
+  timing: Required<FocusTiming>,
+  inPage?: boolean
+): Promise<FocusSeen> {
+  const start = Date.now()
+  let last: FocusSeen | undefined
+  for (let late = 0; ;) {
+    const nodes = await treeOf(device, inPage)
+    if (nodes == null) {
+      if (typeof device.hierarchy !== 'function') return { focus: 'unknown' }
+      if (Date.now() - start >= timing.focusMs && ++late > 1)
+        return last ?? { focus: 'unknown', unread: true }
+      await wait(100)
+      continue
+    }
+    const focused = nodes.filter(node => node.focused === true)
+    const by = focused.length > 0 ? 'node' : 'toolbar'
+    const told = by === 'toolbar' ? toolbarFocus(nodes, isField) : undefined
+    if (focused.some(isField) || told === 'here') return { focus: 'here', by }
+    const waited = Date.now() - start
+    const untold = by === 'toolbar' && told == null
+    if (untold && waited >= timing.anyFocusMs) return { focus: 'unknown' }
+    if (waited >= timing.focusMs && last != null)
+      return untold ? { focus: 'elsewhere' } : { focus: 'elsewhere', by }
+    last = untold ? { focus: 'unknown' } : { focus: 'elsewhere', by }
+    await wait(100)
+  }
+}
+
+/**
  * Whether the tapped field holds focus: `here`, `elsewhere` when another
- * node reports it, or `unknown` when nothing does (a tree without focus,
- * as iOS and the web give).
+ * node reports it, or `unknown` when nothing does (a tree without focus, as
+ * iOS and the web give). In Safari on an iPhone no node reports it, and the
+ * form toolbar answers instead, where it can tell (`toolbarFocus`). With
+ * `inPage` the field is a web page's, and a tree without the page is unread.
  */
 export async function focusOf(
   device: any,
   isField: (node: FocusNode) => boolean,
-  timing: Required<FocusTiming>
+  timing: Required<FocusTiming>,
+  inPage?: boolean
 ): Promise<'here' | 'elsewhere' | 'unknown'> {
-  const start = Date.now()
-  for (;;) {
-    const nodes = await treeOf(device)
-    if (nodes == null) return 'unknown'
-    const focused = nodes.filter(node => node.focused === true)
-    if (focused.some(isField)) return 'here'
-    const waited = Date.now() - start
-    if (focused.length === 0 && waited >= timing.anyFocusMs) return 'unknown'
-    if (waited >= timing.focusMs) return 'elsewhere'
-    await wait(100)
-  }
+  return (await focusSeen(device, isField, timing, inPage)).focus
 }
 
 /** maestro-d's refusal to tap a field the on-screen keyboard is over. */
@@ -848,11 +995,12 @@ export function coveredFrom(
  */
 async function dragAboveKeyboard(
   device: any,
-  isField: (node: FocusNode) => boolean
+  isField: (node: FocusNode) => boolean,
+  read: () => Promise<FocusNode[] | undefined>
 ): Promise<void> {
   if (typeof device.swipe !== 'function' || onCloudPhone(device)) return
   for (let drag = 0; drag < 3; drag++) {
-    const nodes = await treeOf(device)
+    const nodes = await read()
     if (nodes == null || nodes.length === 0) return
     const screen = nodes[0].bounds
     const fieldNode = pickField(screen, nodes, isField)
@@ -889,13 +1037,26 @@ async function dragAboveKeyboard(
  * the keyboard (except on a cloud phone), then, still covered, by scrolling the field into view. On
  * iOS hiding the keyboard sends Return, and the e-mail field's Return sends
  * the form before the password is in it, so there it only scrolls. A tap
- * that is still refused fails with the first refusal.
+ * that is still refused fails with the first refusal. A look at the tree
+ * that fails is taken again within `ms`; where none can be read, a field that
+ * may be a page's is not tapped by its id either.
  */
-async function tapUncovered(device: any, tapping: FieldTap): Promise<void> {
+async function tapUncovered(
+  device: any,
+  tapping: FieldTap,
+  field: FieldRef,
+  ms: number,
+  inPage: boolean | undefined
+): Promise<void> {
   const { selector, isField, atNode } = tapping
+  const read = async (): Promise<FocusNode[] | undefined> =>
+    await treeWithin(device, ms, inPage)
   const tap = async (): Promise<void> => {
     if (!atNode) return await device.tapOn(selector)
-    const point = await nodePoint(device, isField)
+    const nodes = await read()
+    if (nodes == null && (await maybeInPage(device, inPage)))
+      throw unreadable(field)
+    const point = nodePoint(nodes ?? [], isField)
     // Covered or off the screen: the bare id may press the static label
     // that shares it, which maestro-d does not refuse, so this counts as
     // the refusal and the keyboard is cleared as for one.
@@ -905,7 +1066,7 @@ async function tapUncovered(device: any, tapping: FieldTap): Promise<void> {
       )
     await device.tapOn(point ?? selector)
   }
-  await dragAboveKeyboard(device, isField)
+  await dragAboveKeyboard(device, isField, read)
   let covered: unknown
   try {
     await tap()
@@ -1004,16 +1165,16 @@ export function fieldTap(nodes: FocusNode[], field: FieldRef): FieldTap {
  * The centre of the node `isField` picks (`pickField`), as a point tap
  * takes it; nothing where the tree has no such node with bounds; and
  * `'covered'` where that centre lies off the screen or on what the
- * keyboard covers (`coveredFrom`). maestro-d never refuses a point tap,
- * so one there would press the keyboard or its bar, typing a stray key
+ * keyboard covers (`coveredFrom`), or the field runs under Safari's address
+ * capsule, whose lost taps were above its listed top. maestro-d never
+ * refuses a point tap, so one there would press the keyboard or its bar, typing a stray key
  * into the focused field, and the bare id may press the static label
  * above it; `tapUncovered` clears the keyboard and looks again.
  */
-async function nodePoint(
-  device: any,
+function nodePoint(
+  nodes: FocusNode[],
   isField: (node: FocusNode) => boolean
-): Promise<{ point: string } | 'covered' | undefined> {
-  const nodes = (await treeOf(device)) ?? []
+): { point: string } | 'covered' | undefined {
   const screen = nodes[0]?.bounds
   const node = pickField(screen, nodes, isField)
   const box = node?.bounds
@@ -1022,7 +1183,18 @@ async function nodePoint(
   const y = box.y + box.height / 2
   if (screen != null) {
     const covered = coveredFrom(screen, nodes, node)
-    if (!centreOn(screen, box) || (covered != null && y >= covered))
+    const underCapsule = nodes.some(
+      ({ id, bounds }) =>
+        id?.startsWith(ADDRESS_CAPSULE) === true &&
+        bounds != null &&
+        bounds.y === covered &&
+        box.y + box.height > covered
+    )
+    if (
+      !centreOn(screen, box) ||
+      (covered != null && y >= covered) ||
+      underCapsule
+    )
       return 'covered'
   }
   return { point: `${Math.round(x)},${Math.round(y)}` }
@@ -1034,40 +1206,121 @@ async function nodePoint(
  * label's text; and where the tree reports focus waits for the field to hold it.
  * A tap that leaves another field focused is tried once more; a second
  * miss fails, so text never goes into the wrong field unseen. Android's
- * tree gives a field no value to read back, so this is its only check.
+ * tree gives a field no value to read back, so this is its only check. A
+ * first tap that Safari's form toolbar says left the focus on another field
+ * is listed in the run's shortfalls.
  * A tap the keyboard covers goes through `tapUncovered`. iOS's
  * saved-password sheet, where the tree read for the tap shows it up already,
- * is closed before the tap (`closeSheet`).
+ * is closed before the tap (`closeSheet`), and looked for again before the
+ * second: a tap at a field under it could fill the saved password. For the
+ * same reason an iPhone's field is not tapped while the tree cannot be read,
+ * unless it is known to be an app's own (`before`, the tap before this one).
+ * The keyboard may follow a closed sheet and move the form, so the field is
+ * waited on to hold still before the tap. Each tap goes by the tree read for
+ * it, where that lists the field.
  */
 async function focusField(
   device: any,
   field: FieldRef,
-  timing: Required<FocusTiming> & Pick<TypingTiming, 'stillMs'>
+  timing: Required<FocusTiming> & Pick<TypingTiming, 'stillMs'>,
+  before?: Focused
 ): Promise<Focused> {
-  let nodes = (await treeOf(device)) ?? []
-  const closedSheet = await closeSheet(device, field, timing, nodes)
-  if (closedSheet) {
-    noteSheet(field, 'was up before the tap; closed')
-    nodes = (await treeOf(device)) ?? []
+  const stillMs = timing.stillMs ?? STILL_MS
+  let closedSheet = false
+  let inPage = before?.inPage
+  let tapping = fieldTap([], field)
+  let listed = false
+  const goBy = (nodes: FocusNode[] | undefined): void => {
+    if (nodes == null) return
+    const now = fieldTap(nodes, field)
+    const tapped = pickField(nodes[0]?.bounds, nodes, now.isField)
+    if (tapped != null) inPage = tapped.inPage === true
+    if (nodes.some(now.isField) || !listed) tapping = now
+    listed ||= nodes.some(now.isField)
   }
-  const tapping = fieldTap(nodes, field)
-  const { isField } = tapping
   for (let tap = 1; tap <= 2; tap++) {
-    await tapUncovered(device, tapping)
-    if ((await focusOf(device, isField, timing)) !== 'elsewhere') {
-      await holdStill(device, isField, timing.stillMs ?? STILL_MS)
-      return { isField, closedSheet }
+    let nodes = await treeWithin(device, stillMs, inPage)
+    if (nodes == null && (await maybeInPage(device, inPage)))
+      throw unreadable(field)
+    if (nodes != null && inPage == null)
+      nodes = await treeWithField(device, field, nodes)
+    goBy(nodes)
+    const closed = await closeSheet(device, field, timing, inPage, nodes ?? [])
+    if (closed) {
+      closedSheet = true
+      noteSheet(
+        field,
+        `was up before the ${tap === 1 ? '' : 'second '}tap; closed`
+      )
+      goBy(await treeWithin(device, stillMs, inPage))
     }
+    const { isField } = tapping
+    if (closed) await holdStill(device, isField, stillMs, inPage)
+    await tapUncovered(device, tapping, field, stillMs, inPage)
+    const { focus, by } = await focusSeen(device, isField, timing, inPage)
+    if (focus !== 'elsewhere') {
+      await holdStill(device, isField, stillMs, inPage)
+      return { isField, closedSheet, inPage }
+    }
+    if (tap === 1 && by === 'toolbar') noteLostTap(field.name)
   }
   throw new Error(
     `${field.name} never took focus: another field kept it after two taps`
   )
 }
 
+/** Lists in the run's result a first tap on the field `name` that Safari's page ignored. */
+export function noteLostTap(name: string): void {
+  noteShortfall({
+    step: `typing ${name}`,
+    tool: 'safari-field-tap',
+    why: `${name}: a tap in Safari left the focus on another field; tapped again`,
+    issue: 'A tap on a field in iPhone Safari leaves the focus where it was'
+  })
+}
+
+/**
+ * `nodes`, or on an iPhone, where they list neither the field nor a web page,
+ * what one of two more looks gives: the home screen's tree can come for a
+ * page's for a moment, and it shows no sheet that is up. Else the last read.
+ */
+async function treeWithField(
+  device: any,
+  field: FieldRef,
+  nodes: FocusNode[]
+): Promise<FocusNode[]> {
+  const lists = (): boolean =>
+    nodes.some(fieldTap(nodes, field).isField) ||
+    nodes.some(({ type }) => type === 'WebView')
+  if (lists() || (await deviceKind(device)).platform !== 'ios') return nodes
+  for (let look = 0; look < 2 && !lists(); look++) {
+    await wait(100)
+    nodes = (await treeOf(device)) ?? nodes
+  }
+  return nodes
+}
+
+/**
+ * Whether a field may be a page's in Safari: it is a page's, or no tree ever
+ * listed it. Not in a browser of the desktop or on Android, which have neither
+ * iOS's saved-password sheet nor Safari's toolbar. A device without a tree
+ * cannot tell, and goes on.
+ */
+async function maybeInPage(
+  device: any,
+  inPage: boolean | undefined
+): Promise<boolean> {
+  if (typeof device.hierarchy !== 'function' || inPage === false) return false
+  const { platform } = await deviceKind(device)
+  return platform !== 'web' && platform !== 'android'
+}
+
 /** What `focusField` did: how it knows the field it tapped, and whether it closed a sheet first. */
 interface Focused {
   isField: (node: FocusNode) => boolean
   closedSheet: boolean
+  /** Whether the field is a web page's; undefined where no tree listed it. */
+  inPage?: boolean
 }
 
 /**
@@ -1078,14 +1331,16 @@ async function closeSheet(
   device: any,
   field: FieldRef,
   timing: Pick<TypingTiming, 'stillMs'>,
+  inPage: boolean | undefined,
   seen?: FocusNode[]
 ): Promise<boolean> {
+  const ms = timing.stillMs ?? STILL_MS
   return await closeSavedPasswordSheet(
     device,
     field.name,
-    async () => (await treeOf(device)) ?? [],
-    timing.stillMs ?? STILL_MS,
-    seen
+    async () => (await treeOf(device, inPage)) ?? [],
+    ms,
+    seen ?? (await treeWithin(device, ms, inPage)) ?? []
   )
 }
 
@@ -1103,16 +1358,20 @@ function noteSheet(field: FieldRef, what: string): void {
  * Waits, up to `ms`, for the field and the keyboard to be where they were a
  * look before. A keyboard coming up lifts the view under it, and on iOS 27
  * keys typed while it rises are lost after the first ("e2e+team" read back
- * "eteam"). Where the tree has neither, there is nothing to wait for.
+ * "eteam"). Where the tree has neither, there is nothing to wait for. A look
+ * that fails says nothing of that, and is taken again.
  */
 async function holdStill(
   device: any,
   isField: (node: FocusNode) => boolean,
-  ms: number
+  ms: number,
+  inPage: boolean | undefined
 ): Promise<void> {
+  if (typeof device.hierarchy !== 'function') return
   const where = async (): Promise<string | undefined> => {
-    const nodes = await treeOf(device)
-    const moving = (nodes ?? []).filter(
+    const nodes = await treeOf(device, inPage)
+    if (nodes == null) return 'unread'
+    const moving = nodes.filter(
       node => node.bounds != null && (isField(node) || node.type === 'Keyboard')
     )
     return moving.length === 0
@@ -1124,7 +1383,7 @@ async function holdStill(
   while (last != null && Date.now() < until) {
     await wait(100)
     const now = await where()
-    if (now === last) return
+    if (now === last && now !== 'unread') return
     last = now
   }
 }
@@ -1143,6 +1402,11 @@ const NO_KEYBOARD = /no keyboard appeared/i
  * elsewhere and unfocused, so it is tapped again where it rests once it
  * holds still, and its focus confirmed where the tree reports focus. A
  * saved-password sheet closed at either of those is told to `keyboardUp`.
+ * Safari's form toolbar comes up with the keyboard, which may be after the
+ * tap's own check, so once the keyboard is up the focus is looked at once
+ * more: on another field, nothing is erased or typed, and it fails. So it
+ * does where that look cannot be read at all, unless the field is known to be
+ * an app's own: in Safari the keys could go to the field before it.
  */
 async function writeField(
   device: any,
@@ -1156,8 +1420,27 @@ async function writeField(
   const once = async (): Promise<void> => {
     let focused = await focusField(device, field, timing)
     if (slow != null) focused = await focusAgain(device, field, timing, focused)
-    if (confirmKeyboard != null)
-      await keyboardUp(device, field, timing, confirmKeyboard, focused)
+    if (confirmKeyboard != null) {
+      const { isField, inPage } = await keyboardUp(
+        device,
+        field,
+        timing,
+        confirmKeyboard,
+        focused
+      )
+      const now = await focusSeen(
+        device,
+        isField,
+        { ...timing, anyFocusMs: 0 },
+        inPage
+      )
+      if (now.focus === 'elsewhere')
+        throw new Error(
+          `${field.name} never took focus: another field holds the keyboard`
+        )
+      if (now.unread === true && (await maybeInPage(device, inPage)))
+        throw unreadable(field)
+    }
     if (typeof device.eraseText === 'function') {
       await device.eraseText({ characters: Math.max(text.length + 8, 80) })
     }
@@ -1186,8 +1469,12 @@ async function focusAgain(
   timing: Required<FocusTiming> & Pick<TypingTiming, 'stillMs'>,
   before: Focused
 ): Promise<Focused> {
-  const { isField, closedSheet } = await focusField(device, field, timing)
-  return { isField, closedSheet: closedSheet || before.closedSheet }
+  const now = await focusField(device, field, timing, before)
+  return {
+    isField: now.isField,
+    closedSheet: now.closedSheet || before.closedSheet,
+    inPage: now.inPage ?? before.inPage
+  }
 }
 
 /** How long a tapped field's keyboard has to come up before the field is tapped again. */
@@ -1208,6 +1495,7 @@ const KEYBOARD_POLL_MS = 200
  * was closed for the field, here or in `focusField` (`focused`), the keyboard
  * may still be rising when it is first seen, and keys typed then are lost, so
  * the field and the keyboard are waited on to hold still (`holdStill`).
+ * Answers what the last `focusField` did.
  */
 async function keyboardUp(
   device: any,
@@ -1215,10 +1503,10 @@ async function keyboardUp(
   timing: Required<FocusTiming> & Pick<TypingTiming, 'stillMs' | 'keyboardMs'>,
   kind: DeviceKind,
   focused: Focused
-): Promise<void> {
+): Promise<Focused> {
   const ms = timing.keyboardMs ?? KEYBOARD_RISE_MS
   for (let tap = 1; !(await keyboardWithin(device, kind, ms)); tap++) {
-    const inPlace = await closeSheet(device, field, timing)
+    const inPlace = await closeSheet(device, field, timing, focused.inPage)
     if (inPlace) {
       focused = { ...focused, closedSheet: true }
       const up = await keyboardWithin(device, kind, ms)
@@ -1229,7 +1517,7 @@ async function keyboardUp(
       if (up) break
     }
     if (tap >= 3) {
-      if (await focusedIn(device, field)) return
+      if (await focusedIn(device, field)) return focused
       throw new Error(
         inPlace
           ? `${field.name} never took focus: iOS's saved-password sheet came up in place of the keyboard after three taps`
@@ -1239,7 +1527,13 @@ async function keyboardUp(
     focused = await focusAgain(device, field, timing, focused)
   }
   if (focused.closedSheet)
-    await holdStill(device, focused.isField, timing.stillMs ?? STILL_MS)
+    await holdStill(
+      device,
+      focused.isField,
+      timing.stillMs ?? STILL_MS,
+      focused.inPage
+    )
+  return focused
 }
 
 /** Whether the keyboard may be up (`keyboardMayBeUp`) within `ms`, asked every KEYBOARD_POLL_MS. */
