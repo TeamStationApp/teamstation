@@ -1,8 +1,8 @@
-import React, { useMemo } from 'react'
-import { Text, View } from 'react-native'
+import React, { useMemo, useRef } from 'react'
+import { Platform, Text, View } from 'react-native'
 
 import { useTheme } from '../theme/ThemeContext'
-import { useMovedAround } from './Moved'
+import { useCarriedWords } from './Moved'
 import { MovedReveal } from './MovedReveal'
 import { Reveal, useLeaving } from './Reveal'
 import { warningCardStyles } from './warningCard'
@@ -13,12 +13,19 @@ export interface WarningLine {
   text: string
 }
 
-const CARD = 'card'
 const keyOf = (line: WarningLine): string => line.key
 
-/** What decides the height of a card of these lines, as `MovedReveal` asks. */
-const linesSize = (lines: readonly WarningLine[]): string =>
+/** The same for the same lines. */
+const linesSaid = (lines: readonly WarningLine[]): string =>
   JSON.stringify(lines)
+
+/**
+ * What decides the height of a card of these lines, as `MovedReveal` asks. On
+ * the web not the lines: they ease theirs, so in the render that changes them
+ * the card is as tall as it was, and moves whole.
+ */
+const cardSize = (lines: readonly WarningLine[]): string =>
+  Platform.OS !== 'web' ? linesSaid(lines) : lines.length > 0 ? 'card' : ''
 
 /**
  * The yellow card of warnings, a line each. It grows in with its first and
@@ -37,7 +44,7 @@ export function WarningLines({
   return (
     <MovedReveal
       shown={lines.length > 0}
-      size={linesSize(lines)}
+      size={cardSize(lines)}
       gapBefore={gap}
     >
       <WarningCard lines={lines} testID={testID} />
@@ -45,7 +52,10 @@ export function WarningLines({
   )
 }
 
-/** The card itself: a line that comes or goes in it moves the ones under it. */
+/**
+ * The card itself: a line that comes or goes in it moves the ones under it,
+ * the same with Reduce Motion on, once a card that moves too is out of sight.
+ */
 export function WarningCard({
   lines,
   testID
@@ -57,21 +67,19 @@ export function WarningCard({
   const styles = warningCardStyles(theme)
   // Worked out again on every draw of its host: the same lines are the same
   // list to `useLeaving`.
-  const said = linesSize(lines)
+  const box = useRef<React.ComponentRef<typeof View>>(null)
+  const said = useCarriedWords(linesSaid(lines), box)
   const steady = useMemo(() => JSON.parse(said) as WarningLine[], [said])
   const { entries, gone } = useLeaving(steady, keyOf)
   const first = entries.findIndex(entry => entry.shown)
-  // With Reduce Motion on the card moves whole, unless the change resized it:
-  // then the lines in it do.
-  const { moved, resized } = useMovedAround(new Map([[CARD, said]]))
   return (
-    <View style={styles.card} testID={testID}>
+    <View ref={box} style={styles.card} testID={testID}>
       {entries.map(({ key, item, shown, fresh }, index) => (
         <Reveal
           key={key}
           shown={shown}
           appear={fresh}
-          layout={shown && resized.has(CARD) ? moved : undefined}
+          eases
           gapBefore={index > first ? theme.rem(0.5) : 0}
           gapAfter={index < first ? theme.rem(0.5) : 0}
           onGone={() => {

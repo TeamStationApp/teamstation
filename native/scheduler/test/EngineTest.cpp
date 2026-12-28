@@ -1450,7 +1450,7 @@ TEST_CASE("another # Interleague: a fixed exhibition in the division leaves its 
 
 TEST_CASE("shortfalls: one team of an odd total, and a division with too few opponents") {
   // Nine teams of 3 make 27: the last team of the first division has one
-  // fewer, as groups.ts `groupBalance` says before the build.
+  // fewer, as groups.ts `groupShortfall` says before the build.
   Run odd = fixtures::threeLeagues({3, 3, 3}, 5, 3);
   const json::Value built = fixtures::build(odd);
   const auto lines = unmetOf(firstOption(built), "interleague");

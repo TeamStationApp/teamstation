@@ -1,10 +1,11 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
-import { Keyboard, Platform } from 'react-native'
+import { Keyboard, Platform, Pressable, TextInput } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import { firstStanding } from '../../test/fadingCopy'
-import { propsOf } from '../../test/fiberProps'
+import { propsAbove, propsOf } from '../../test/fiberProps'
 import {
   mount,
   preferMotion,
@@ -13,7 +14,10 @@ import {
   unmount
 } from '../../test/gameFormDom'
 import { layOutEach } from '../../test/revealDom'
+import { fakeWindowSize } from '../../test/windowSize'
+import { KEYBOARD_ASKS, KEYBOARD_WAIT_MS } from './askForKeyboard'
 import { InPlaceFade } from './InPlaceFade'
+import { MoveScope } from './Moved'
 import {
   SpreadsheetCell,
   SpreadsheetTable,
@@ -267,6 +271,36 @@ describe('a table typed in place', () => {
     expect(alert()).equals(undefined)
   })
 
+  it('looks pressed without being drawn again, until the press ends or the cell opens', async () => {
+    await mount(<Numbers />)
+    interface Press {
+      style: unknown
+      onPressIn: () => void
+      onPressOut: () => void
+    }
+    const button = (): Press =>
+      propsAbove<Press>(cell('hawks/f1'), Pressable)[0]
+    const shown = (): string => {
+      const { opacity } = getComputedStyle(cell('hawks/f1').firstElementChild!)
+      return opacity === '' ? '1' : opacity
+    }
+    // A style by `pressed` is what has a phone draw the cell again.
+    expect(button().style).not.a('function')
+    button().onPressIn()
+    await settle(40)
+    expect(shown()).equals('0.6')
+    button().onPressOut()
+    await settle(40)
+    expect(shown()).equals('1')
+    // Gone as the cell opens, its button never told that the press ended.
+    button().onPressIn()
+    await open('Hawks', 'F1')
+    expect(openKey()).equals('hawks/f1')
+    await key('Escape')
+    await settle(400)
+    expect(shown()).equals('1')
+  })
+
   it('swaps a value and its field through a cross-fade, neither changing the cell’s size', async () => {
     await mount(<Numbers />)
     const fade = (): string =>
@@ -341,7 +375,11 @@ describe('a table typed in place', () => {
         />
       )
       await open('Hawks', 'F1')
-      expect(scrolled).deep.equals([16])
+      // Clear of the keyboard by the foot of the bordered box, half of which
+      // is under a text that has no height here.
+      const box = parseFloat(field().parentElement!.style.height)
+      expect(box).greaterThan(0)
+      expect(scrolled).deep.equals([16 + box / 2])
     } finally {
       Object.defineProperties(Keyboard, was)
     }
@@ -372,6 +410,113 @@ describe('a table typed in place', () => {
     } finally {
       Object.defineProperties(Keyboard, was)
     }
+  })
+
+  describe('as Android lets the keyboard’s first ask go', () => {
+    const was = Object.getOwnPropertyDescriptors(Keyboard)
+    let up = false
+    let told: Array<() => void> = []
+    let asked = 0
+    let blurred = 0
+    beforeEach(() => {
+      Platform.OS = 'android'
+      up = false
+      told = []
+      asked = 0
+      blurred = 0
+      Keyboard.isVisible = () => up
+      Keyboard.addListener = (name: string, hear: () => void) => {
+        if (name === 'keyboardDidShow') told.push(hear)
+        return {
+          remove: () => {
+            told = told.filter(one => one !== hear)
+          }
+        }
+      }
+    })
+    afterEach(() => {
+      Object.defineProperties(Keyboard, was)
+    })
+    /** Opens a cell, and counts what its field is asked from then on. */
+    const opened = async (): Promise<void> => {
+      await mount(<Numbers />)
+      await open('Hawks', 'F1')
+      const input = field()
+      const focus = input.focus.bind(input)
+      input.focus = () => {
+        asked++
+        focus()
+      }
+      input.addEventListener('blur', () => {
+        blurred++
+      })
+    }
+    const wait = async (ms: number): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, ms))
+      })
+    }
+
+    it('asks again a few times, then no more, the field keeping the focus', async () => {
+      await opened()
+      await wait(KEYBOARD_WAIT_MS * 1.5)
+      expect(asked).equals(1)
+      await wait(KEYBOARD_WAIT_MS * (KEYBOARD_ASKS + 1))
+      expect(asked).equals(KEYBOARD_ASKS)
+      // Nothing was committed: the cell is still open, as it was.
+      expect(blurred).equals(0)
+      expect(taken).deep.equals([])
+      expect(document.activeElement).equals(field())
+    })
+
+    it('does not once it has come, also if it is put away again', async () => {
+      await opened()
+      up = true
+      for (const hear of told) hear()
+      up = false
+      await wait(KEYBOARD_WAIT_MS * 2.5)
+      expect(asked).equals(0)
+    })
+
+    it('does not while it is up already, as from the cell before', async () => {
+      up = true
+      await opened()
+      await wait(KEYBOARD_WAIT_MS * 1.5)
+      up = false
+      await wait(KEYBOARD_WAIT_MS)
+      expect(asked).equals(0)
+    })
+
+    it('does not once the cell has closed', async () => {
+      await opened()
+      expect(told.length).greaterThan(0)
+      await act(async () => {
+        field().blur()
+      })
+      await wait(KEYBOARD_WAIT_MS * 2.5)
+      expect(asked).equals(0)
+      expect(told).deep.equals([])
+    })
+
+    it('asks as the field comes onto the screen, on Android alone', async () => {
+      for (const os of ['android', 'ios', 'web'] as const) {
+        Platform.OS = os
+        await mount(<Numbers />)
+        await open('Hawks', 'F1')
+        expect(
+          propsAbove<{ autoFocus?: boolean }>(field(), TextInput)[0]?.autoFocus,
+          os
+        ).equals(os === 'android')
+        await unmount()
+      }
+    })
+
+    it('leaves an iPhone’s alone', async () => {
+      Platform.OS = 'ios'
+      await opened()
+      await wait(KEYBOARD_WAIT_MS * 1.5)
+      expect(asked).equals(0)
+    })
   })
 
   it('takes what is typed in a cell still open as the table goes', async () => {
@@ -432,4 +577,205 @@ describe('a table typed in place', () => {
       for (const one of undo.reverse()) one()
     }
   })
+
+  const BANDS = ['Majors', 'Minors'].map((title, at) => ({
+    id: title,
+    title,
+    tint: at === 0 ? '#1D4ED8' : '#B91C1C'
+  }))
+  const BANDED = BANDS.flatMap(band =>
+    COLUMNS.map(column => ({ ...column, id: `${band.id}-${column.id}`, band }))
+  )
+  const heading = (words: string): HTMLElement =>
+    [...document.querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+      node => node.textContent === words
+    )!
+  /** The coloured box a band's name is pinned in. */
+  const bandOf = (title: string): HTMLElement =>
+    cell(`spreadsheet-band-${title}`).parentElement!.parentElement!
+  /** The box an element is in that has a width of its own. */
+  const widthOf = (node: HTMLElement): string => {
+    let at = node
+    while (at.style.width === '') at = at.parentElement!
+    return at.style.width
+  }
+
+  it('fills each band’s heading over its columns, both halves as high', async () => {
+    let show: (columns: typeof BANDED) => void = () => undefined
+    function Host(): React.ReactElement {
+      const [columns, setColumns] = useState(BANDED)
+      show = setColumns
+      return <Numbers columns={columns} />
+    }
+    await mount(<Host />)
+    for (const { title } of BANDS) {
+      const box = bandOf(title)
+      expect(getComputedStyle(box).height).equals('51px')
+      expect(widthOf(heading(title))).equals('192px')
+    }
+    expect(getComputedStyle(bandOf('Majors')).backgroundColor).equals(
+      'rgb(29, 78, 216)'
+    )
+    // The names' half has a blank row as high over its own heading.
+    const blank = heading('Team').parentElement!.previousElementSibling!
+    expect(getComputedStyle(blank).height).equals('52px')
+    // As a column goes, its band is as wide as what is left of it.
+    await act(async () => {
+      show(BANDED.slice(0, 3))
+    })
+    await settle(500)
+    expect(widthOf(heading('Minors'))).equals('96px')
+  })
+
+  it('gives a row the height asked for, its name and cells at its top, with a picture', async () => {
+    await mount(
+      <Numbers
+        rowHeight={row => (row.id === 'owls' ? 128 : 64)}
+        picture={row => <span data-testid={`picture-${row.id}`} />}
+      />
+    )
+    const rowOf = (node: Element): HTMLElement => {
+      let at = node as HTMLElement
+      while (getComputedStyle(at).borderBottomWidth !== '1px')
+        at = at.parentElement!
+      return at
+    }
+    const heights = ['hawks', 'owls'].flatMap(id =>
+      [cell(`picture-${id}`), cell(`${id}/f1`)].map(node => {
+        const { height, alignItems } = getComputedStyle(rowOf(node))
+        return `${height} ${alignItems}`
+      })
+    )
+    expect(heights).deep.equals([
+      '64px flex-start',
+      '64px flex-start',
+      '128px flex-start',
+      '128px flex-start'
+    ])
+  })
+
+  /** Takes a row and a column out of a table, and says how they are drawn as they go. */
+  async function takeOneOfEach(eases: boolean): Promise<{
+    row: number
+    column: number
+    copies: number
+    moves: boolean
+  }> {
+    let less: () => void = () => undefined
+    function Host(): React.ReactElement {
+      const [all, setAll] = useState(true)
+      less = () => {
+        setAll(false)
+      }
+      const rows = all ? TEAMS : TEAMS.slice(0, 2)
+      const columns = all ? COLUMNS : COLUMNS.slice(0, 1)
+      return (
+        <MoveScope arrangement={String(all)}>
+          <Numbers
+            rows={rows}
+            columns={columns}
+            view={[...rows, ...columns].map(({ id }) => id).join(' ')}
+            rowHeight={() => 64}
+            eases={eases}
+          />
+        </MoveScope>
+      )
+    }
+    await mount(<Host />)
+    const going = cell('terns/f1')
+    const other = cell('hawks/f2')
+    /** The least of the sizes given to the boxes round a node. */
+    const sized = (node: HTMLElement, side: 'height' | 'width'): number => {
+      const sizes: number[] = []
+      for (let at = node.parentElement; at != null; at = at.parentElement)
+        if (at.style[side].endsWith('px'))
+          sizes.push(Number.parseFloat(at.style[side]))
+      return Math.min(...sizes)
+    }
+    await act(async () => {
+      less()
+    })
+    const [card] = propsAbove<{ layout?: unknown }>(
+      cell('numbers'),
+      Animated.View
+    )
+    const moves = card.layout != null
+    const copies = document.querySelectorAll('[data-testid="numbers"]').length
+    await settle(60)
+    const seen = {
+      row: sized(going, 'height'),
+      column: sized(other, 'width'),
+      copies,
+      moves
+    }
+    await settle(600)
+    expect(cell('terns/f1')).equals(null)
+    expect(cell('hawks/f2')).equals(null)
+    return seen
+  }
+
+  it('that eases goes along with the page and shrinks what goes, with Reduce Motion on', async () => {
+    const undo = [preferMotion(true), layOutEach(() => 64)]
+    try {
+      const { row, column, copies, moves } = await takeOneOfEach(true)
+      expect(row).within(1, 63)
+      expect(column).within(1, 95)
+      // It stays one table, which the page's own cross-fade carries.
+      expect(copies).equals(1)
+      expect(moves).equals(true)
+    } finally {
+      for (const one of undo.reverse()) one()
+    }
+  })
+
+  it('leaves a table without any of these as it was', async () => {
+    await mount(<Numbers />)
+    expect(heading('Team').parentElement!.previousElementSibling).equals(null)
+    expect(cell('spreadsheet-foot')).equals(null)
+  })
+
+  for (const reduced of [false, true])
+    it(`stands a foot under its own band, and shrinks it out${reduced ? ', with Reduce Motion on too' : ''}`, async () => {
+      let show: (foot: boolean) => void = () => undefined
+      function Host(): React.ReactElement {
+        const [foot, setFoot] = useState(false)
+        show = setFoot
+        return (
+          <Numbers
+            columns={BANDED}
+            foot={
+              foot
+                ? { bandId: 'Minors', size: 'one', content: <b>Share</b> }
+                : undefined
+            }
+          />
+        )
+      }
+      const undo = [
+        preferMotion(reduced),
+        layOutEach(() => 60),
+        fakeWindowSize({ width: 1200 })
+      ]
+      try {
+        await mount(<Host />)
+        await act(async () => {
+          show(true)
+        })
+        await settle(500)
+        const band = [...cell('spreadsheet-foot').querySelectorAll('b')]
+        expect(band.map(node => node.textContent)).deep.equals(['Share'])
+        expect(widthOf(band[0])).equals('192px')
+        await act(async () => {
+          show(false)
+        })
+        await settle(40)
+        const going = parseFloat(cell('spreadsheet-foot').style.height)
+        expect(going).greaterThan(0)
+        expect(going).lessThan(60)
+        await settle(500)
+        expect(cell('spreadsheet-foot')).equals(null)
+      } finally {
+        for (const one of undo.reverse()) one()
+      }
+    })
 })

@@ -24,7 +24,7 @@ import {
   tapLabel,
   tapText
 } from '../../../rigs/schedule/divisionStages'
-import { scrollToGrid } from '../../../rigs/schedule/gridOnPhone'
+import { revealCell } from '../../../rigs/schedule/gridOnPhone'
 import {
   gone,
   readerOf,
@@ -73,7 +73,7 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
     [
       'scheduler',
       paths.scheduler,
-      'Step 6: Select division schedule constraints'
+      'Step 7: Select division schedule constraints'
     ],
     // The division's own page: its windows, blackout days and fields;
     // its weekday limits are the grid's since a86703d7e.
@@ -87,7 +87,7 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
     await web.m.takeScreenshot(ctx.artifact(`${name}-after.png`))
   }
   await visit(paths.scheduler)
-  await pageHolds(web, 'Step 6: Select division schedule constraints')
+  await pageHolds(web, 'Step 7: Select division schedule constraints')
   await ctx.checkpoint('one-table', {
     readBack: async () => {
       const body = String(
@@ -110,7 +110,7 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
   const rowLabels = [
     'Game length in minutes',
     'Time between games in minutes',
-    'Total games'
+    'Games'
   ]
   await tapUncovered(web.m, labelCss(`${regular} Game length in minutes: 90`))
   for (const [index, value] of ['95', '15', '4'].entries()) {
@@ -118,7 +118,7 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
     await web.m.inputText({ text: value })
     await web.m.pressKey({ key: 'TAB' })
   }
-  // Past # Total, Tab opens the weekly maximum: there is no exhibition
+  // Past # Games, Tab opens the weekly maximum: there is no exhibition
   // column. Escape leaves it as it was.
   await numberSelected(
     web,
@@ -247,7 +247,7 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
   // The Auto-Scheduler wide, as a desk shows it.
   await web.resize({ width: 1200, height: 900 })
   await visit(paths.scheduler)
-  await pageHolds(web, 'Step 6: Select division schedule constraints')
+  await pageHolds(web, 'Step 7: Select division schedule constraints')
   await ctx.checkpoint('scheduler-wide', { readBack: async () => undefined })
   await web.m.takeScreenshot(ctx.artifact('scheduler-wide.png'))
 }
@@ -262,7 +262,8 @@ async function tabletConstraints(ctx: HarnessContext): Promise<void> {
   const weekdays = `${names.regular} Most games a team plays on weekdays in a week`
   const weekend = `${names.regular} Most games a team plays on the weekend in a week`
   await visit(stagePaths(ids).scheduler)
-  await scrollToGrid(m)
+  // An iPad held upright shows the weekly maxima only once the grid is slid.
+  await revealCell(m, `grid-cell-${ids.division}-maxGamesOnWeekend`)
   await m.assertVisible({ text: literal(`${weekdays}: 200`), timeout: 30000 })
   await tap(`${weekdays}: 200`)
   // The number is selected, so what is typed replaces it.

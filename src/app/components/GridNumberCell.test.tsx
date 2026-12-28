@@ -4,6 +4,8 @@ import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Keyboard, Platform, View } from 'react-native'
 
+import { standingText } from '../../test/fadingCopy'
+import { preferMotion } from '../../test/gameFormDom'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { EasedHolds } from './EasedHolds'
 import {
@@ -22,7 +24,7 @@ type Values = Record<string, Record<NumberColumn, number>>
 const TITLES: Record<NumberColumn, string> = {
   gameMinutes: 'Game MINS',
   bufferMinutes: 'Between MINS',
-  regularGames: '# Total',
+  regularGames: '# Games',
   maxGamesOnWeekdays: 'Max weekday games',
   maxGamesOnWeekend: 'Max weekend games'
 }
@@ -200,7 +202,7 @@ describe('the grid’s spreadsheet number cells', () => {
     return found!
   }
 
-  it('draws a cell not asked to be steady as it always has, in one step, inside eased buttons or out of them', async () => {
+  it('draws a cell not asked to be steady in no box of its own, inside eased buttons or out of them', async () => {
     const draw = async (open: boolean): Promise<HTMLElement[]> => {
       const cell = (
         <GridNumberCell
@@ -259,8 +261,41 @@ describe('the grid’s spreadsheet number cells', () => {
     }
   })
 
+  it('fades a new number set elsewhere over the old one, in a cell that is shut', async () => {
+    const back = preferMotion(false)
+    const draw = async (value: number): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <GridNumberCell
+              label="Games"
+              testID="grid-cell-shut"
+              value={value}
+              style={{ width: 80 }}
+              textStyle={{ fontSize: 15 }}
+              disabled
+              onOpen={() => undefined}
+            />
+          </ThemeProvider>
+        )
+      })
+    }
+    await mount()
+    try {
+      await draw(4)
+      const cell = document.querySelector('[data-testid="grid-cell-shut"]')!
+      expect(cell.textContent).equals('4')
+      await draw(9)
+      expect(standingText(cell)).equals('9')
+      // The old one is still on its way out, under it.
+      expect(cell.textContent).equals('94')
+    } finally {
+      back()
+    }
+  })
+
   it('moves row by row through the number cells, and stops at the ends', () => {
-    // # Total is followed by the weekly maxima: no exhibition column.
+    // # Games is followed by the weekly maxima: no exhibition column.
     expect(NUMBER_COLUMNS).deep.equals([
       'gameMinutes',
       'bufferMinutes',
@@ -349,9 +384,9 @@ describe('the grid’s spreadsheet number cells', () => {
     expect(numberRefusal('bufferMinutes', 'Between MINS', '0')).equals(
       undefined
     )
-    expect(numberRefusal('regularGames', '# Total', '0')).equals(undefined)
-    expect(numberRefusal('regularGames', '# Total', '')).equals(
-      '# Total: choose 0 to 200.'
+    expect(numberRefusal('regularGames', '# Games', '0')).equals(undefined)
+    expect(numberRefusal('regularGames', '# Games', '')).equals(
+      '# Games: choose 0 to 200.'
     )
     expect(
       numberRefusal('maxGamesOnWeekdays', 'Max weekday games', '201')
@@ -511,7 +546,7 @@ describe('the grid’s spreadsheet number cells', () => {
     await tap('a', 'regularGames')
     await fill('')
     await key('Enter')
-    expect(alert()).equals('# Total: choose 0 to 200.')
+    expect(alert()).equals('# Games: choose 0 to 200.')
     await fill('0')
     expect(alert()).equals('')
     await key('Enter')
@@ -788,6 +823,9 @@ describe('the grid’s spreadsheet number cells', () => {
       expect(asked(99, aim)).deep.equals([])
       expect(asked(98, aim)).deep.equals([KEYBOARD_GAP + 32])
       expect(asked(98, { foot: 80 })).deep.equals([])
+      // In the middle of a box 80 points tall, 16 of them under it.
+      expect(asked(537, { box: 80 })).deep.equals([])
+      expect(asked(538, { box: 80 })).deep.equals([KEYBOARD_GAP + 16])
     })
 
     it('leaves the keyboard to the page on Android', async () => {

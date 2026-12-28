@@ -173,6 +173,8 @@ const tsSuites = [
   // Fixes M5: T-ball as a size of its own, and the add icon in the phone font.
   'src/migrate/migrations/086fieldSizes.integration.test.ts',
   'src/app/components/iconFont.test.ts',
+  // The keyboard asked for again by a field that has the focus.
+  'src/app/components/focusAgain.native.test.ts',
   // Fixes M8: the pin map's Google-only document.
   'src/app/components/pinMapDocument.test.ts',
   // Practice Scheduling 4: an event's map with no OpenStreetMap fallback.
@@ -314,6 +316,7 @@ const appSuites = [
   // M5: the setup, its grid and a division's detail.
   'src/app/screens/AutoSchedulerScreen.test.tsx',
   'src/app/screens/DivisionScheduleGrid.test.tsx',
+  'src/app/screens/InterleagueGamesTable.test.tsx',
   'src/app/screens/ScheduleDivisionScreen.test.tsx',
   'src/app/screens/PracticePreviewScreen.test.tsx',
   'src/app/screens/DivisionPracticesScreen.test.tsx',
@@ -324,6 +327,7 @@ const appSuites = [
   // Fixes M1: the league page's Auto-Scheduler row and the grid's cells.
   'src/app/components/GridNumberCell.test.tsx',
   'src/app/components/WideTable.test.tsx',
+  'src/app/components/WideTableTitle.test.tsx',
   'src/app/hooks/useLatestSave.test.tsx',
   'src/app/components/VerticalToggle.test.tsx',
   // Practice Scheduling 2: the week of schedule blocks' frame and track.

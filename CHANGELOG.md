@@ -372,11 +372,12 @@
 - fixed: An API key that can edit schedules can have a league it edits use a Google place nobody has claimed for scheduling, as the person it acts for can, instead of being refused
 - fixed: Add game in a schedule preview: choosing another division clears the field and size when that division does not play on the field
 - fixed: On the web, a tap on a tab strip slides the pill and fades the tabs' names on a page that is slow to draw too, instead of changing them all at once
+- added: The Auto-Scheduler has a step for interleague games: each division's games and interleague games in one table, a button that gives the rest of a group an equal share, and a message when a group's numbers don't work out
 - changed: Seasons are now divisions. A season groups divisions that play at the same time (TeamStation 2.0, API breaking change).
 - changed: Open the app once online after updating to 2.0, so the Home, schedules and games it keeps for use without a signal are read again.
 - changed: In a browser, closing a dialog puts the focus back on what opened it as the dialog starts to leave, without scrolling the page, and a dialog on its way out takes no press.
-- changed: Exhibition is set for one game or for a group of divisions, no longer for each division in the Auto-Scheduler: a division has one number of games, # Total, and every active team is scheduled. A division with no field size starts at 46/60.
-- changed: The Auto-Scheduler opens from a season's page, for that season, in nine steps, and its Field Manager lists the fields of one league.
+- changed: Exhibition is set for one game or for a group of divisions, no longer for each division in the Auto-Scheduler: a division has one number of games, # Games, and every active team is scheduled. A division with no field size starts at 46/60.
+- changed: The Auto-Scheduler opens from a season's page, for that season, in ten steps, and its Field Manager lists the fields of one league.
 - changed: Each practice date window has its own practice length, Prefer same day each week and sharing, and a division's Set screen has three steps: date windows, blackout dates and fields.
 - changed: A practice build weighs a whole week's teams at once, so more of them get the practices, days and fields asked for.
 - changed: Game and practice builds have one time limit, sized to what is scheduled, from one to ten minutes; the build window names each step as it runs, and at the limit asks whether to go on or use the best schedule so far, or, with every game placed, says what it has not finished.
@@ -384,6 +385,7 @@
 - changed: Each division of a division group has its own number of interleague games. The API takes one number for the whole group or one for each division, and always answers one for each.
 - changed: The schedule build window keeps the running step and its clock on the log's last line, and says when it continues or finishes with the schedule so far
 - changed: On phones, Field Manager's search field floats at the bottom of the screen and rises with the keyboard
+- changed: The group table no longer has a number of interleague games, and # Total is called # Games
 - fixed: Tests: the date windows browser test waits for the calendar it reads, instead of failing on a slow page
 - fixed: A game between two divisions counts once in a team's standings, in its own division, even when the team is also listed in the other
 - fixed: In League search, a card that changes height fades to its new size and the cards under it move smoothly, and "Add" stays inside its card
@@ -391,6 +393,8 @@
 - fixed: On phones, the pages under a row of tabs slide in smoothly even when the new page is slow to draw, instead of starting with a jump
 - fixed: In a schedule preview, the shadow of Add game is whole when it is the last thing on the page
 - fixed: On phones, a group's name box grows and shrinks level with the rows beside it
+- fixed: On Android, the keyboard comes up when a table cell is opened for typing
+- fixed: On phones, the keyboard leaves the whole box of a table cell in view, not only its text
 - changed: Clearing games leaves those with a league you do not administer, and the review says how many and which leagues. Waiting game requests your side sent or already accepted are withdrawn, those with such a league included, and the review says so.
 - fixed: The Auto-Scheduler publishes no game on a day its division has since left out of its dates, a day between two date windows included, and says which division is closed when a game falls on a closed day.
 - changed: In the Auto-Scheduler, Needs rescheduling lists only the games of the divisions it schedules, in the season it is on.

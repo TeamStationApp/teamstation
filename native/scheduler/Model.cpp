@@ -102,7 +102,7 @@ struct GroupSpec {
   int group = 0;
   // The team that plays one fewer when the needs add up to an odd total: the
   // last of the division with the most teams, of those that ask for
-  // crossovers, as groups.ts `groupBalance` names it. -1 for an even total.
+  // crossovers, as groups.ts `groupShortfall` names it. -1 for an even total.
   int oddTeam = -1;
   // The group's teams playing in this run, in the run's order.
   std::vector<Team> active;
