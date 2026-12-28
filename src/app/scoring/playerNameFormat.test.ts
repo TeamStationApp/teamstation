@@ -111,10 +111,14 @@ describe('a prompt and a player name privacy', function () {
   it('hears a first name the label withholds', function () {
     const state = withModelNames(labelled('A L', { nameFormat: 'initials' }))
     const id = batterOf(state)
-    expect(playerPatterns(state, id)[0]).equals('\\bAlex\\b')
+    const first = (of: GameState, words: string): boolean =>
+      new RegExp(playerPatterns(of, id)[0], 'i').test(words)
+    expect(first(state, 'Alex singles')).equals(true)
+    expect(first(state, 'Alexander singles')).equals(false)
     const silent = copyState(state)
     delete silent.meta.modelNames
-    expect(playerPatterns(silent, id)[0]).equals('\\bA\\b')
+    expect(first(silent, 'Alex singles')).equals(false)
+    expect(first(silent, 'A singles')).equals(true)
   })
 
   it('resolves a spoken first name the label withholds', function () {
@@ -142,7 +146,9 @@ describe('a prompt and a player name privacy', function () {
       ...state,
       meta: { ...state.meta, modelNames: { [batterOf(state)]: '' } }
     }
-    expect(playerPatterns(empty, batterOf(state))[0]).equals('\\bAlex\\b')
+    expect(
+      new RegExp(playerPatterns(empty, batterOf(state))[0]).test('Alex singles')
+    ).equals(true)
   })
 
   it('keeps the map through the cleaner', function () {

@@ -13,6 +13,7 @@ import {
   baseDestination,
   destinationBase,
   DESTINATIONS,
+  modelNameOf,
   RUNNER_REASONS
 } from '../../common/scoring/actions'
 import {
@@ -28,7 +29,10 @@ import {
   TAKES_BASE
 } from '../../common/scoring/baseOutWords'
 import {
-  caughtFoulWords,
+  caughtFoulReading,
+  FIELDER_NOUNS,
+  type FielderSaid,
+  fieldersSaid,
   FOUL_SIDE,
   placeSaid
 } from '../../common/scoring/caughtFoul'
@@ -40,6 +44,13 @@ import {
   depthSaid
 } from '../../common/scoring/dictatedDepth'
 import { pitchTypeSaid } from '../../common/scoring/pitchType'
+import { rosterPrompt } from '../../common/scoring/rosterCommands'
+import {
+  type ListedPlayer,
+  namePatterns,
+  playersNamed,
+  rosterNames
+} from '../../common/scoring/rosterNames'
 import {
   type Decision,
   forcedFrom,
@@ -514,53 +525,96 @@ function trajectorySaid(transcript: string): Trajectory | undefined {
   return undefined
 }
 
-/**
- * Each fielder as the words name him, and the base an infielder is named by
- * when a ball is hit to him ("pops out to second").
- */
-const FIELDER_NOUNS: ReadonlyArray<
-  [string, (typeof POSITIONS)[number], string?]
-> = [
-  ['catcher', 'C'],
-  ['pitcher', 'P'],
-  ['first baseman', '1B', 'first'],
-  ['second baseman', '2B', 'second'],
-  ['shortstop|short(?! (?:left|right|center))', 'SS'],
-  ['third baseman', '3B', 'third'],
-  ['left fielder', 'LF'],
-  ['center fielder', 'CF'],
-  ['right fielder', 'RF']
-]
-const CATCHES =
-  'makes (?:the|an?)(?: \\w+){0,2} catch|catch(?:es)? (?:it|the ball)|caught it|hauls it in|reels it in|grabs it|snags it|gloves it|squeezes it'
-const HIT_TO =
-  '(?:pops?|popped|flies|flied|lines|lined|fouls?|fouled|line drive|liner|pop ?up|pop fly|fly ball)'
-/**
- * The fielders the words say outright made a catch — "the shortstop makes
- * the catch", "the second baseman grabs it", "caught by the catcher",
- * "fouled out to the catcher", "pops up to short", "lines out to third",
- * "line drive to short, caught" —
- * as against a fielder named some other way, as a thrower, or a base a
- * runner went to ("tags up to third").
- */
-function catchersSaid(game: GameState, transcript: string): number[] {
+/** The players in the field now that a fielder the words give may be. */
+function inField(game: GameState, said: FielderSaid): number[] {
   const defense = game.liveData.linescore.defense
-  return FIELDER_NOUNS.flatMap(([noun, position, base]) => {
-    const said = new RegExp(
-      [
-        `\\b(?:${noun})\\b[^.,;]{0,20}?\\b(?:${CATCHES})\\b`,
-        `\\bcaught by (?:the )?(?:${noun})\\b`,
-        `\\b(?:out|up|${HIT_TO}) (?:out |up )?to (?:the )?(?:${noun})\\b`,
-        ...(base == null
-          ? []
-          : [`\\b${HIT_TO} (?:out |up )?(?:foul )?to (?:the )?${base}\\b`])
-      ].join('|'),
-      'i'
-    ).test(transcript)
+  if ('position' in said) {
+    const id = defense[said.position]?.id
+    return id == null ? [] : [id]
+  }
+  const { name, jersey } = said.player
+  return POSITIONS.flatMap(position => {
     const id = defense[position]?.id
-    return said && id != null ? [id] : []
+    const player = id == null ? undefined : game.gameData.players[id]
+    return id != null &&
+      player != null &&
+      modelNameOf(game, player).trim() === name &&
+      player.jersey.trim() === jersey
+      ? [id]
+      : []
   })
 }
+
+/**
+ * The fielders the words give a ball (`fieldersSaid`), as the players in the
+ * field now. A listed player who is not in the field, or whom two there fit,
+ * is ignored.
+ */
+function catchersSaid(
+  game: GameState,
+  transcript: string,
+  names: readonly ListedPlayer[]
+): number[] {
+  const ids = fieldersSaid(transcript, names).flatMap(said => {
+    const fit = inField(game, said)
+    return fit.length === 1 ? fit : []
+  })
+  return [...new Set(ids)]
+}
+
+/** A runner only said to be on a base, with no verb of his after it. */
+const RUNNER_WAITING =
+  /\b(?:runners?|man|men)\s+(?:(?:is|are)\s+)?(?:on|at)\s+(?:the\s+)?(?:first|second|third|corners)(?:(?:\s*,\s*and|\s*,|\s+and|\s+or)\s+(?:first|second|third))*(?:\s+(?:and|with)?\s*(?:nobody|no|one|two)\s+(?:outs?|away|down))?(?=\s*(?:[.,;!?]|and\b|$))/gi
+/** A clause of a runner who ran, or of a throw. */
+const RUNNER_OR_THROW =
+  /\b(?:(?:base)?runners?|tag(?:s|ged|ging)?|scor(?:es?|ed|ing)|advanc(?:es?|ed|ing)|head(?:s|ed|ing)|slides?|slid|sliding|throw(?:s|n|ing)?|threw|relay(?:s|ed|ing)?|fir(?:es?|ed|ing)|toss(?:es|ed|ing)?|flip(?:s|ped|ping)?)\b/i
+
+/**
+ * Whether the batted ball's words name this fielder, by name, by position or
+ * by the base it was hit to ("to third"). They end at the first clause that
+ * speaks of a runner or a throw, and a base a runner is on is nobody's.
+ */
+function namedWithBall(
+  game: GameState,
+  transcript: string,
+  names: readonly ListedPlayer[],
+  id: number
+): boolean {
+  const clauses = transcript
+    .replace(RUNNER_WAITING, ' ')
+    .split(/([.,;!?]|\b(?:and|but|then)\b)/i)
+  const end = clauses.findIndex(clause => RUNNER_OR_THROW.test(clause))
+  const words = clauses.slice(0, end < 0 ? clauses.length : end).join('')
+  const position = positionOf(game, id)
+  return (
+    FIELDER_NOUNS.some(
+      ([noun, place, base]) =>
+        place === position &&
+        new RegExp(
+          `\\b(?:${noun})\\b${base == null ? '' : `|\\bto\\s+(?:the\\s+)?${base}\\b(?![\\s-]+base[\\s-]+(?:side|line|dugout)\\b)`}`,
+          'i'
+        ).test(words)
+    ) ||
+    playersNamed(words, names).some(({ players }) =>
+      players.some(player => inField(game, { player }).includes(id))
+    )
+  )
+}
+
+/**
+ * Whether the words name a part of the field the ball went to. That it was
+ * foul is none, and nor is the hand a player throws or bats with.
+ */
+function fieldSaid(transcript: string): boolean {
+  return placeSaid(
+    transcript
+      .replace(/\bfoul\s+(?:territory|line)\b/gi, ' ')
+      .replace(/\b(?:left|right)[\s-]?hand(?:ed|ers?)\b/gi, ' ')
+  )
+}
+
+/** Words that say how many feet a ball went. */
+const FEET_SAID = /\b(?:feet|foot|ft)\b/i
 
 function saidSide(
   game: GameState,
@@ -589,6 +643,10 @@ function saidSide(
  *   pop-up that was caught;
  * - a ball in play sent after its result, with only runners' moves
  *   between, goes before it;
+ * - the one ball in play, caught, is the fielder's the words give it, whoever
+ *   the model sent, unless the ball's own words name the model's; it comes
+ *   down where he plays, but for a place the words say, and a throw-out
+ *   chained from the fielder he replaces is chained from him;
  * - a caught ball no action names a fielder for, and whose words do not
  *   say who caught it, was caught by the outfielder for the direction it
  *   went, or for a foul by the corner infielder on its side (its direction,
@@ -695,8 +753,12 @@ export function sentenceDefaults(
     }
     sentence.push(action)
   }
-  // A catcher the words name whom no ball in play carries: the model left
-  // him out, and the screen asks rather than assume another.
+  // The players as the dictation's context lists them, so the server reads
+  // the sentence with the same names.
+  const names = rosterNames(rosterPrompt(game, ['away', 'home']))
+  const catchers = catchersSaid(game, transcript, names)
+  // A catcher the words name whom no ball in play carries: where he is not
+  // credited below, the screen asks rather than assume another.
   const carried = new Set(
     spoken.flatMap(action =>
       action.type === 'ballInPlay' && action.fielder != null
@@ -704,12 +766,14 @@ export function sentenceDefaults(
         : []
     )
   )
-  const catchSaid = catchersSaid(game, transcript).filter(
-    id => !carried.has(id)
-  )
+  const catchSaid = catchers.filter(id => !carried.has(id))
   const side = saidSide(game, transcript)
   // What the words say of a caught foul, as the server reads them.
-  const foulWords = caughtFoulWords(transcript)
+  const foulWords = caughtFoulReading(transcript, names)
+  // A foul's catch that may be the ball's or a throw's: the words may name
+  // who caught it, and credit nobody.
+  const unsettled =
+    foulWords.fielderNamed && fieldersSaid(transcript, names).length === 0
   // A foul's side as the words give it: a base, or the field's side.
   const field = FIELD_SIDE.exec(transcript)?.[1]?.toLowerCase()
   const foulSaid =
@@ -740,6 +804,8 @@ export function sentenceDefaults(
     const { pitchType: _guess, ...rest } = action
     return rest
   })
+  // The fielder the model sent whom the words' own catcher replaced.
+  let replaced: number | undefined
   const filled = typed.flatMap((action, index): ScoringAction[] => {
     if (action.type === 'pitch' && action.call === 'F' && oneFoul) {
       const next = { ...action }
@@ -779,10 +845,45 @@ export function sentenceDefaults(
       }
       // A caught foul is never the center fielder's: one the model gave him
       // is the first baseman's for a right-handed batter and the third
-      // baseman's for a left-handed one.
-      if (ownFoul && next.fielder != null && next.fielder === defense.CF?.id) {
+      // baseman's for a left-handed one, unless the words say it was his.
+      if (
+        ownFoul &&
+        next.fielder != null &&
+        next.fielder === defense.CF?.id &&
+        !catchers.includes(next.fielder)
+      ) {
         const corner = defense[foulSide(game) === 1 ? '1B' : '3B']?.id
         if (corner != null) next.fielder = corner
+      }
+      // The one fielder the words give the ball has the catch, whether the
+      // model left him off or sent another, unless the ball's own words name
+      // the one it sent. The model's place was for its own fielder: only what
+      // the words say of it stays.
+      const credited =
+        ownCatch &&
+        oneBall &&
+        catchers.length === 1 &&
+        action.fielder !== catchers[0] &&
+        (action.fielder == null ||
+          !namedWithBall(game, transcript, names, action.fielder))
+      if (credited) {
+        replaced = action.fielder
+        next.fielder = catchers[0]
+        // A side the words say of the foul is the foul's, not the model's.
+        const { direction } = next
+        if (
+          !fieldSaid(transcript) ||
+          (ownFoul &&
+            foulSaid != null &&
+            foulSign(game, direction, undefined, foulSaid, undefined) !==
+              foulSign(game, undefined, undefined, foulSaid, undefined))
+        )
+          delete next.direction
+        const depth = depthSaid(transcript)
+        if (depth == null) delete next.depth
+        else next.depth = depth
+        if (!FEET_SAID.test(transcript)) delete next.distanceFeet
+        delete next.location
       }
       // A caught foul the words do not place and whose fielder they do not
       // name (as the server reads them: common/scoring/caughtFoul) is placed
@@ -836,7 +937,7 @@ export function sentenceDefaults(
         // "deep short" is the infield.
         const within = [
           oneBall ? depthSaid(transcript) : undefined,
-          action.depth
+          credited ? undefined : action.depth
         ].find(depth => depth != null && reach.has(depth))
         if (within != null) next.depth = within
         else delete next.depth
@@ -894,7 +995,8 @@ export function sentenceDefaults(
             : undefined
         // Only when the words do not say someone else caught it: one they
         // name but the model left out is asked for.
-        const other = catchSaid.some(id => id !== fielder)
+        const other =
+          catchSaid.some(id => id !== fielder) || (ownFoul && unsettled)
         if (fielder != null && !other) next.fielder = fielder
       }
       // "Grounder to third" names the third baseman when the play left him off.
@@ -937,11 +1039,11 @@ export function sentenceDefaults(
       const spotOf =
         oneBall &&
         (own == null || !HITS.has(own.eventType)) &&
-        // His own, not one filled in from the direction above.
-        action.fielder != null &&
-        next.fielder === action.fielder &&
+        // His own, or the words', not one filled in from the direction above.
+        next.fielder != null &&
+        (credited || next.fielder === action.fielder) &&
         next.location == null &&
-        !(ownFoul ? foulWords.placed || foulWords.tip : placeSaid(transcript))
+        !(ownFoul ? foulWords.placed || foulWords.tip : fieldSaid(transcript))
           ? positionOf(game, next.fielder)
           : undefined
       let invented = false
@@ -980,16 +1082,23 @@ export function sentenceDefaults(
         const placed =
           units != null &&
           (!homer || (next.distanceFeet != null && units > OUTFIELD_RADIUS))
-        if (ownFoul)
+        if (ownFoul) {
+          const sign = foulSign(
+            game,
+            next.direction,
+            base,
+            foulSaid,
+            next.fielder
+          )
+          const spot = foulPoint(game, next.fielder)
           next.location =
-            units == null
-              ? foulPoint(game, next.fielder)
-              : depthPoint(
-                  foulSign(game, next.direction, base, foulSaid, next.fielder) *
-                    FOUL_ANGLE,
-                  Math.min(units, OUTFIELD_RADIUS)
-                )
-        else if (placed)
+            units != null
+              ? depthPoint(sign * FOUL_ANGLE, Math.min(units, OUTFIELD_RADIUS))
+              : credited
+                ? // The side the words say, or with none said, his own.
+                  { x: sign * Math.abs(spot.x), z: spot.z }
+                : spot
+        } else if (placed)
           next.location = depthPoint(
             fairBearing(game, next, base),
             homer ? units : Math.min(units, OUTFIELD_RADIUS)
@@ -1013,6 +1122,17 @@ export function sentenceDefaults(
       action.runner === batter
     )
       return []
+    // A throw-out from the fielder who did not catch it is thrown again below
+    // by the one who did.
+    if (
+      action.type === 'runnerMovement' &&
+      action.out === true &&
+      replaced != null &&
+      action.fielders?.[0] === replaced
+    ) {
+      const { fielders: _fielders, locations: _locations, ...rest } = action
+      return [rest]
+    }
     return [action]
   })
   // The base outs the words say, read once for the passes that use them.
@@ -3113,8 +3233,12 @@ function namedByBase(game: GameState, words: string): string {
     id == null
       ? []
       : [
-          ...namesOf(game, id).map(pattern => ({ pattern, as })),
-          ...playerPatterns(game, id).map(pattern => ({ pattern, as }))
+          ...namesOf(game, id).map(pattern => ({ pattern, as, whole: true })),
+          ...playerPatterns(game, id).map(pattern => ({
+            pattern,
+            as,
+            whole: false
+          }))
         ]
   )
   return patterns
@@ -3122,7 +3246,13 @@ function namedByBase(game: GameState, words: string): string {
       ({ pattern, as }) =>
         !patterns.some(other => other.pattern === pattern && other.as !== as)
     )
-    .sort((a, b) => b.pattern.length - a.pattern.length)
+    .sort((a, b) =>
+      a.whole === b.whole
+        ? b.pattern.length - a.pattern.length
+        : a.whole
+          ? -1
+          : 1
+    )
     .reduce(
       // A number is said in any case; a name is not the word it may spell.
       (text, { pattern, as }) =>
@@ -3869,29 +3999,6 @@ const SPOKEN_BASE = /\b(first|second|third|home|plate|1st|2nd|3rd|1b|2b|3b)\b/i
 const PITCH_ORDINAL = /\b(first|second|third|next|1st|2nd|3rd)\s+pitch\b/gi
 /** "The lead runner", "the trail runner". */
 const RUNNER_BY_PLACE = /\b(lead|leading|trail|trailing)\s+runner\b/i
-const NUMBER_WORDS = [
-  'zero',
-  'one',
-  'two',
-  'three',
-  'four',
-  'five',
-  'six',
-  'seven',
-  'eight',
-  'nine',
-  'ten',
-  'eleven',
-  'twelve',
-  'thirteen',
-  'fourteen',
-  'fifteen',
-  'sixteen',
-  'seventeen',
-  'eighteen',
-  'nineteen',
-  'twenty'
-]
 
 /**
  * Whether the words name a base ("second"; "the first pitch" is no base) or
@@ -3921,20 +4028,7 @@ export function playerPatterns(game: GameState, id: number): string[] {
     player?.firstName ??
     (model == null || model === '' ? undefined : model) ??
     player?.fullName.split(' ')[0]
-  const jersey = player?.jersey.trim() ?? ''
-  const escape = (text: string): string =>
-    text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return [
-    ...(first == null || first === '' ? [] : [`\\b${escape(first)}\\b`]),
-    ...(/^\d+$/.test(jersey)
-      ? [
-          `(#|\\bnumber\\s+)${jersey}\\b`,
-          ...(NUMBER_WORDS[Number(jersey)] == null
-            ? []
-            : [`\\bnumber\\s+${NUMBER_WORDS[Number(jersey)]}\\b`])
-        ]
-      : [])
-  ]
+  return namePatterns(first == null ? [] : [first], player?.jersey.trim() ?? '')
 }
 
 /**

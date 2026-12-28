@@ -172,9 +172,10 @@ describe('scoring a dictation reply', function () {
   })
 
   it('says each thing that was not as expected', function () {
+    // Heard with no fielder named, so the app leaves the model's.
     const sample = judged(
       'foul-caught-by-remy',
-      actionsReply('Foul pop caught by Remy.', caught(MATT))
+      actionsReply('Pop fly, caught.', caught(MATT))
     )
     expect(sample.result).equals('missed')
     expect(sample.why).deep.equals([
@@ -183,7 +184,7 @@ describe('scoring a dictation reply', function () {
     ])
     const credit = judged(
       'pop-third-tag-second',
-      actionsReply('Pop up to third.', caught(REMY))
+      actionsReply('Pop up, caught.', caught(REMY))
     )
     expect(credit.why).deep.equals([
       'outs is 1, not 2',
