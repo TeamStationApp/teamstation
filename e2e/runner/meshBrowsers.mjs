@@ -17,11 +17,17 @@
 // browsers of GOLDEN_CHROMIUM_BUILD: its need carries the build (goldenNeed),
 // and a row whose build no free browser runs waits for one, as for a held
 // browser, never taking another build.
+//
+// A need with `devtools` (a row that reads Chrome's memory) leases only a
+// browser Mason can forward DevTools to, on a lease that may forward ports,
+// and hands the harness the forward's address on this machine (mesh.mjs
+// devtoolsForwards). The forward is removed before its lease is released.
 import {
   isExcluded,
   isFree,
   leaseFirstFree,
   leasesByHub,
+  MEMORY_GAP,
   nodeOf
 } from './mesh.mjs'
 import { Blocked } from './secrets.mjs'
@@ -36,13 +42,17 @@ export const GOLDEN_CHROMIUM_BUILD = '158'
 /** The Blocked reason's prefix for a browser row the mesh cannot serve. */
 export const BROWSER_GAP = 'runner:needs-mason-browser'
 
+/** The browser need for a page whose DevTools a forward reaches, and the forward target Mason lists for it. */
+const DEVTOOLS = 'devtools'
+
 /** The browser codecs a decoder feature serves. */
 const DECODED = new Set(['h264', 'aac', 'hevc'])
 
 /**
  * The mesh features a browser need asks for, sorted: `gpu` for a GPU,
- * `videoDecode` for video or any codec it plays, and `hevc` for HEVC. A
- * need with none is served by any browser (generic).
+ * `videoDecode` for video or any codec it plays, `hevc` for HEVC, and
+ * `devtools` for a page a DevTools forward reaches (featuresOf). A need
+ * with none is served by any browser (generic).
  */
 export function featuresFor(need) {
   const needs = need?.needs ?? []
@@ -55,6 +65,7 @@ export function featuresFor(need) {
   )
     features.add('videoDecode')
   if ([...needs, ...codecs].includes('hevc')) features.add('hevc')
+  if (needs.includes(DEVTOOLS)) features.add(DEVTOOLS)
   return [...features].sort()
 }
 
@@ -85,9 +96,14 @@ export const buildOf = device =>
 export const isBrowser = device =>
   device?.platform === 'web' && device?.kind === 'browser'
 
-/** The features the mesh lists for a device. */
-const featuresOf = device =>
-  Array.isArray(device?.features) ? device.features.map(String) : []
+/** The features the mesh lists for a device, and `devtools` when it lists that forward target for it. */
+const featuresOf = device => [
+  ...(Array.isArray(device?.features) ? device.features.map(String) : []),
+  ...(Array.isArray(device?.forwardTargets) &&
+  device.forwardTargets.includes(DEVTOOLS)
+    ? [DEVTOOLS]
+    : [])
+]
 
 /**
  * Whether a need with these features (featuresFor) is served by a GPU
@@ -98,8 +114,10 @@ const featuresOf = device =>
  * for it, and serves takes a decoding browser only when it carries `gpu`, so
  * the class predicted here is the class the lease gets. Known before any
  * lease, so the run blocks early only on a missing pin of this class.
+ * `devtools` is Mason's reach, not the browser's drawing: it asks for none.
  */
-export const takesGpuBrowser = features => features.length > 0
+export const takesGpuBrowser = features =>
+  features.some(feature => feature !== DEVTOOLS)
 
 /**
  * Whether a browser can serve these features: it carries every one, and it
@@ -202,9 +220,14 @@ const carriers = (listed, features, { taken, excluded, build } = {}) =>
 export function browserGap(listed, need, { taken, excluded } = {}) {
   const features = featuresFor(need)
   const build = need?.build
-  return carriers(listed, features, { taken, excluded, build }).length > 0
-    ? undefined
-    : noBrowser(listed, features, excluded, build)
+  const found = wanted =>
+    carriers(listed, wanted, { taken, excluded, build }).length > 0
+  if (found(features)) return undefined
+  // A browser serves the rest of the need: what is missing is Mason's forward to it.
+  const rest = features.filter(feature => feature !== DEVTOOLS)
+  if (rest.length < features.length && found(rest))
+    return `${MEMORY_GAP}: Mason lists no DevTools forward to a browser that carries ${featureText(rest)}, so its memory cannot be read`
+  return noBrowser(listed, features, excluded, build)
 }
 
 /**
@@ -235,7 +258,8 @@ export function browserDown(listed, need, { taken, excluded } = {}) {
 /**
  * The browsers of one row, leased from the mesh through `maestro` (the
  * runner's connected Mason client) for the `need`. `lease()` answers the
- * next one, `{ id, version, features, holder, release }`; the first `lease()` is
+ * next one, `{ id, version, features, holder, release }`, with `devtools`,
+ * its DevTools forward's address, when the need asks for it; the first `lease()` is
  * the one `open` already took. `close()` releases every lease still held.
  * `prefer` is the browser a sweep claimed for the row: the first lease tries
  * it first when it is among the candidates (free, not excluded, serving the
@@ -244,7 +268,8 @@ export function browserDown(listed, need, { taken, excluded } = {}) {
  * rows: no lease takes one of them (it waits instead, naming them), read
  * afresh on each try, so a browser is free once its claim drops. A need
  * with a `build` (goldenNeed) leases only browsers of that build, and waits
- * for one as for a held browser, never taking another build.
+ * for one as for a held browser, never taking another build. `forwards`
+ * (mesh.mjs devtoolsForwards) serves a need with `devtools`.
  */
 export function browserPool(
   maestro,
@@ -258,6 +283,7 @@ export function browserPool(
     waitMinutes = 0,
     prefer,
     claimedElsewhere = () => [],
+    forwards,
     pollMs = 15_000,
     clock = () => Date.now(),
     sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
@@ -267,6 +293,7 @@ export function browserPool(
   const features = featuresFor(need)
   const build = need?.build
   const asked = needText(features, build)
+  const forwarding = features.includes(DEVTOOLS)
   const held = []
   let first
   let closed = false
@@ -320,7 +347,8 @@ export function browserPool(
         timers,
         say,
         role: 'browser',
-        excluded
+        excluded,
+        ...(forwarding ? { forwards } : {})
       })
       if (leased != null) break
       if (
@@ -345,6 +373,16 @@ export function browserPool(
         `${BROWSER_GAP}:${asked}: the run let its browsers go while ${id} was being leased`
       )
     }
+    // Refused, the browser goes back at once: nothing would release it.
+    const forward = forwarding
+      ? await forwards.open(id, leased.handle.lease.id).catch(async error => {
+          await leased
+            .release()
+            .catch(late => say(`${id} was not released: ${late.message}`))
+          throw error
+        })
+      : undefined
+    let forwarded = forward != null
     taken.add(id)
     let releasing
     const browser = {
@@ -354,10 +392,16 @@ export function browserPool(
       features: featuresOf(leased.device),
       // The principal the mesh names as the lease's holder.
       holder: leased.handle?.lease?.holder,
+      ...(forward == null ? {} : { devtools: forward.address }),
       // Let go once; a release the hub refused stays held, so the run's close tries it again.
       release: async () => {
         releasing ??= (async () => {
           try {
+            // The forward goes first. One Mason would not remove ends with the lease, so it never keeps the lease.
+            if (forwarded) {
+              forwarded = false
+              await forward.close().catch(error => say(error.message))
+            }
             await leased.release()
           } catch (error) {
             releasing = undefined

@@ -86,8 +86,11 @@ npm run e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
    browser row's browsers, leased from the Mason mesh through the same
    target (`meshBrowsers.mjs`): the free `platform web` browser carrying
    every feature the need names (`gpu`; `videoDecode` for video or a
-   codec; `hevc`), the fewest other features first, never a GPU browser
-   for a generic row (its pixels differ; Mason's decoding browsers all
+   codec; `hevc`; `devtools` for one Mason forwards DevTools to, on a
+   lease taken with `portForward`, the forward removed before the lease,
+   and the row Blocked `mason-gap:browser-memory` before a stack is made
+   when Mason has no such forward), the fewest other features first,
+   never a GPU browser for a generic row (its pixels differ; Mason's decoding browsers all
    carry `gpu`, so a video row gets one), never an excluded
    one. The mesh is asked before the stack is made, and the first browser
    is leased before the scenario starts, so a row the mesh cannot serve is

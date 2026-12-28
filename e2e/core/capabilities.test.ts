@@ -153,6 +153,12 @@ describe('capabilities', function () {
     expect(placement(undefined)).equals('droplet')
   })
 
+  it('U22 knows devtools as a browser feature', function () {
+    expect(
+      browserNeedProblems({ role: 'b', needs: ['video', 'devtools'] })
+    ).deep.equals([])
+  })
+
   it('names an unknown browser feature, codecs without video, and a browser on a phone surface', function () {
     expect(
       browserNeedProblems({ role: 'b', needs: ['webgl'], codecs: ['hevc'] })

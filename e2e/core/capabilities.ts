@@ -50,7 +50,12 @@ export type Feature = (typeof FEATURES)[number]
 
 export type Capability = DeviceClass | Feature
 
-export const BROWSER_FEATURES = ['video', 'gpu'] as const
+export const BROWSER_FEATURES = [
+  'video',
+  'gpu',
+  // Mason forwards the page's DevTools to this machine, for reading Chrome's memory.
+  'devtools'
+] as const
 export type BrowserFeature = (typeof BROWSER_FEATURES)[number]
 
 /** Needs a simulator or emulator cannot meet, so a role with one runs on a device. */

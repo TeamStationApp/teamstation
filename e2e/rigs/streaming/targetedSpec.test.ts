@@ -13,6 +13,7 @@ import { basicScrub } from './basicSoak'
 import { gapSeek, ownerPanel, streamCuts, tvCameras } from './targetedScenarios'
 import {
   defineTargeted,
+  MEMORY_BROWSER,
   STREAMING_BROWSER,
   targetedWatchers,
   watcherApps,
@@ -90,6 +91,34 @@ describe('a targeted scenario as the suite runs it', function () {
     ])
     // Chrome alone is the browser, with no device.
     expect(watcherRoles(['chrome'], { memory: true })).deep.equals([])
+  })
+
+  it('U22 needs devtools of the browser only when it samples memory with Chrome watching', function () {
+    const browserOf = (
+      watchers: Array<'chrome' | 'tv'>,
+      memory?: boolean
+    ): unknown =>
+      defineTargeted({
+        behaviour: 'x',
+        scenario: 'y',
+        title: 'Z',
+        minutes: 1,
+        covers: [],
+        steps: {
+          setup: { synthetic: ['SynthA'], watchers, memory },
+          run: async () => {}
+        },
+        judge: () => {}
+      }).surfaces['web-chromium']!.browser
+    expect(browserOf(['chrome', 'tv'], true)).deep.equals({
+      role: 'browser',
+      needs: ['video', 'devtools']
+    })
+    expect(browserOf(['chrome', 'tv'], true)).equals(MEMORY_BROWSER)
+    expect(browserOf(['tv'], true)).equals(STREAMING_BROWSER)
+    expect(browserOf(['chrome'], false)).equals(STREAMING_BROWSER)
+    expect(browserOf(['chrome'])).equals(STREAMING_BROWSER)
+    expect(STREAMING_BROWSER.needs).deep.equals(['video'])
   })
 
   it('lists only the app kinds its watchers run', function () {

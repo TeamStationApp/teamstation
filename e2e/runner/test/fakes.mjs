@@ -435,7 +435,13 @@ export const meshDevice = (
 /** A browser as the Mason target lists one (`platform web`, `kind browser`), with the features it carries. */
 export const meshBrowser = (
   id,
-  { hub = 'node-m', features, lease, model = 'Chrome/158.0.8127.0' } = {}
+  {
+    hub = 'node-m',
+    features,
+    forwardTargets,
+    lease,
+    model = 'Chrome/158.0.8127.0'
+  } = {}
 ) => ({
   id: `${id}@${hub}`,
   hub,
@@ -449,7 +455,8 @@ export const meshBrowser = (
   available: lease == null,
   location: 'mesh',
   ...(lease == null ? {} : { lease }),
-  ...(features == null ? {} : { features })
+  ...(features == null ? {} : { features }),
+  ...(forwardTargets == null ? {} : { forwardTargets })
 })
 
 /**

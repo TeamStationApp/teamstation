@@ -5,6 +5,7 @@ import {
   defaultKind,
   judgeMemory,
   median,
+  MEMORY_LIMITS,
   memoryCsv,
   slopeMBh,
   splitLifetimes,
@@ -45,6 +46,25 @@ function noise(minute: number): number {
 }
 
 describe('soak memory', function () {
+  it('U17 allows 15 % growth, 30 MB/h for an app and 60 for a browser tab', function () {
+    expect(MEMORY_LIMITS).deep.equals({
+      growth: 0.15,
+      appSlopeMBh: 30,
+      browserSlopeMBh: 60,
+      minLifetimeMs: 20 * MIN
+    })
+    // Chrome's renderer is a browser tab, whichever figure it was read by.
+    for (const process of [
+      'renderer (resident_set_bytes)',
+      'renderer (private_footprint_bytes)',
+      'jsHeap'
+    ]) {
+      expect(
+        defaultKind({ device: 'chrome', process, atMs: 0, bytes: 1 })
+      ).equals('browser')
+    }
+  })
+
   it('takes medians of a window', function () {
     expect(median([])).equals(undefined)
     expect(median([3, 1, 2])).equals(2)

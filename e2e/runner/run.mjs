@@ -178,6 +178,7 @@ import { execFile, versionRefusal } from './mason/remote.mjs'
 import {
   allMatchesExcluded,
   candidates,
+  devtoolsForwards,
   excludedSet,
   hubsOf,
   isPhysical,
@@ -1302,6 +1303,8 @@ async function runScoped(options, deps, containment) {
       }
     }
 
+    // The DevTools forwards of a row that reads its browser's memory (mesh.mjs devtoolsForwards).
+    let forwards
     // The caller's leases, before any stack. The mesh is listed once, before they are claimed (the client asks once per lease it counts), for this and the checks below.
     let listing
     if (callerLeases != null) {
@@ -1325,6 +1328,18 @@ async function runScoped(options, deps, containment) {
         { taken: new Set(options.avoid ?? []), excluded }
       )
       if (noBrowser != null) throw new Blocked(noBrowser)
+      // A row that reads its browser's memory: this machine's mason must be able to forward to it.
+      if ((browserNeed?.needs ?? []).includes('devtools')) {
+        forwards = (deps.devtoolsForwards ?? devtoolsForwards)({
+          target,
+          homes: local.homes,
+          say,
+          sleep,
+          clock
+        })
+        const noForward = await forwards.gap()
+        if (noForward != null) throw new Blocked(noForward)
+      }
     }
 
     // 6 the stack
@@ -1859,6 +1874,7 @@ async function runScoped(options, deps, containment) {
         ...(options.claimedElsewhere == null
           ? {}
           : { claimedElsewhere: options.claimedElsewhere }),
+        ...(forwards == null ? {} : { forwards }),
         clock,
         sleep,
         say

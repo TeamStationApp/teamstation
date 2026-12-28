@@ -8,9 +8,18 @@
 // A lease is renewed at two thirds of its window until it is released; one
 // the run's caller holds (callerLeases.mjs) is neither renewed nor released. The
 // calls and their error codes are maestro-d's, as the Mason client keeps
-// them.
+// them. A browser whose memory a scenario reads is leased for port
+// forwarding and carries a DevTools forward (devtoolsForwards).
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import { BENCH_WEBCAM, matches } from './capabilities.mjs'
-import { devicesUrl } from './mason.mjs'
+import { rideOutHubOutage } from './hubOutage.mjs'
+import { devicesUrl, installedMason, masonCliEnv } from './mason.mjs'
+import { execFile } from './mason/remote.mjs'
+import { Blocked } from './secrets.mjs'
 
 /** A device a person holds in their hand: a phone, a tablet or a TV, not a simulator or emulator. */
 export const isPhysical = device =>
@@ -145,18 +154,24 @@ export async function hubsOf(maestro, devices = []) {
   }
 }
 
-/** Takes a lease on the device (no attach yet) and keeps it renewed. */
+/**
+ * Takes a lease on the device (no attach yet) and keeps it renewed. With
+ * `forwards` (devtoolsForwards) the lease is one that may forward ports.
+ */
 export async function leaseDevice(
   maestro,
   device,
-  { ttlSec, holder, timers = globalThis } = {}
+  { ttlSec, holder, timers = globalThis, forwards } = {}
 ) {
-  const handle = await maestro.lease({
-    device: device.id,
-    ttlSec,
-    holder,
-    attach: false
-  })
+  const handle =
+    forwards == null
+      ? await maestro.lease({
+          device: device.id,
+          ttlSec,
+          holder,
+          attach: false
+        })
+      : await forwards.lease(maestro, device, { ttlSec, holder })
   const renewal = renewEvery(handle, ttlSec, timers)
   return {
     handle,
@@ -181,12 +196,25 @@ export const leasedElsewhere = error => error?.code === 'DEVICE_IN_USE'
 export async function leaseFirstFree(
   maestro,
   devices,
-  { ttlSec, holder, timers, say = () => {}, role = 'device', excluded } = {}
+  {
+    ttlSec,
+    holder,
+    timers,
+    say = () => {},
+    role = 'device',
+    excluded,
+    forwards
+  } = {}
 ) {
   for (const device of devices) {
     if (isExcluded(device, excluded)) continue
     try {
-      return await leaseDevice(maestro, device, { ttlSec, holder, timers })
+      return await leaseDevice(maestro, device, {
+        ttlSec,
+        holder,
+        timers,
+        forwards
+      })
     } catch (error) {
       if (!leasedElsewhere(error)) throw error
       say(
@@ -195,6 +223,184 @@ export async function leaseFirstFree(
     }
   }
   return undefined
+}
+
+/** The Blocked reason's prefix for a browser whose memory cannot be read (e2e/core/masonGap.ts CHROME_MEMORY_GAP). */
+export const MEMORY_GAP = 'mason-gap:browser-memory'
+
+/** How long one `mason forward` call may take: an add waits for the node to attach the forward. */
+const FORWARD_TIMEOUT_MS = 60_000
+
+/** The error a Mason REST answer carries, with its code, as the Mason client throws one. */
+async function answerError(answer, what) {
+  const body = await answer.json().catch(() => undefined)
+  const { code, message } = body?.error ?? {}
+  return Object.assign(
+    new Error(`${what}: ${message ?? `HTTP ${answer.status}`}`),
+    { code: code ?? `HTTP_${answer.status}` }
+  )
+}
+
+/**
+ * The DevTools forwards of a run's leased browsers, on the Mason `target`
+ * the run is connected to: a loopback address on this machine whose
+ * `/json/list` lists the leased browser's pages (e2e/core/devtoolsForward.ts
+ * reads it).
+ * - `gap()` answers why this machine's `mason` cannot forward toward a
+ *   device, or undefined. It leases nothing.
+ * - `lease(maestro, device, …)` answers the device's handle on a lease
+ *   granted with `require: ["portForward"]`, without which Mason refuses a
+ *   forward. The Mason client's `lease` sends no `require`, so the grant is
+ *   asked over REST, and the client then takes it by its id (`claim`).
+ * - `open(device, lease)` makes the forward and answers `{ address, close }`.
+ *
+ * A Mason that refuses the lease's requirement or the forward is Blocked
+ * MEMORY_GAP with Mason's own words. `mason` runs with the run's Mason
+ * `homes`, but a HOME of its own in the system's temporary directory: its
+ * broker listens on a Unix socket under HOME, whose path may be 103 bytes
+ * long, which a run directory's can pass. The broker drops a forward whose
+ * owner, this process, has exited.
+ */
+export function devtoolsForwards({
+  target,
+  homes,
+  exec = execFile,
+  installed = installedMason,
+  fetchFn = fetch,
+  scratch = tmpdir(),
+  ownerPid = process.pid,
+  say = () => {},
+  sleep,
+  clock
+}) {
+  const leasesUrl = `${devicesUrl(target.origin)}/leases`
+  const headers = {
+    authorization: `Bearer ${target.key}`,
+    'content-type': 'application/json'
+  }
+  const mason = async (args, home) =>
+    await exec((await installed()).bin, ['forward', ...args], {
+      timeoutMs: FORWARD_TIMEOUT_MS,
+      env: {
+        ...masonCliEnv(homes),
+        ...(home == null ? {} : { HOME: home }),
+        // The run's target alone: an empty name or pin is none.
+        MASON_TARGET: '',
+        MASON_PIN: '',
+        MASON_URL: target.origin,
+        MASON_API_KEY: target.key
+      }
+    })
+  const said = ({ code, stdout, stderr }) =>
+    `${stderr}${stdout}`.trim().slice(0, 500) || `exit ${code}`
+
+  return {
+    gap: async () => {
+      const help = await mason(['--help'])
+      return help.code === 0 && help.stdout.includes('--to-device')
+        ? undefined
+        : `${MEMORY_GAP}: the mason installed on this machine cannot forward toward a device (mason forward add has no --to-device), so a leased browser's memory cannot be read`
+    },
+    lease: async (maestro, device, { ttlSec, holder }) => {
+      // One id for every try: Mason answers a repeated one with the lease it already granted.
+      const requestId = randomUUID()
+      const grant = async () => {
+        const answer = await fetchFn(leasesUrl, {
+          method: 'POST',
+          headers: { ...headers, 'x-maestro-request-id': requestId },
+          body: JSON.stringify({
+            device: device.id,
+            ttlSec,
+            holder,
+            require: ['portForward']
+          }),
+          signal: AbortSignal.timeout(60_000)
+        }).catch(error => {
+          throw Object.assign(
+            new Error(`Mason did not answer the lease: ${error.message}`),
+            { code: 'DAEMON_UNAVAILABLE' }
+          )
+        })
+        if (!answer.ok)
+          throw await answerError(answer, `leasing ${device.id} to forward`)
+        return (await answer.json()).lease.id
+      }
+      let id
+      try {
+        id = await rideOutHubOutage(grant, {
+          what: `the lease of ${device.id}`,
+          say,
+          sleep,
+          clock
+        })
+      } catch (error) {
+        if (error.code === 'CAPABILITY_UNAVAILABLE' || error.code === 'USAGE')
+          throw new Blocked(`${MEMORY_GAP}: ${error.message} (${error.code})`)
+        throw error
+      }
+      try {
+        return await maestro.claim(id, { attach: false })
+      } catch (error) {
+        // No handle will release it.
+        await fetchFn(`${leasesUrl}/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+          headers,
+          signal: AbortSignal.timeout(30_000)
+        }).catch(() => undefined)
+        throw error
+      }
+    },
+    open: async (device, lease) => {
+      const home = mkdtempSync(join(scratch, 'mf-'))
+      const forget = () => rmSync(home, { recursive: true, force: true })
+      const remove = async id => {
+        const removed = await mason(['rm', id, '--json'], home)
+        if (removed.code !== 0)
+          throw new Error(
+            `the DevTools forward of ${device} was not removed: ${said(removed)}`
+          )
+        forget()
+      }
+      const added = await mason(
+        [
+          'add',
+          '--device',
+          device,
+          '--lease',
+          lease,
+          '--to-device',
+          'devtools',
+          '--owner-pid',
+          String(ownerPid),
+          '--label',
+          'devtools',
+          '--json'
+        ],
+        home
+      )
+      let forward
+      try {
+        forward = added.code === 0 ? JSON.parse(added.stdout) : undefined
+      } catch {
+        // Read below as no forward.
+      }
+      if (
+        forward?.direction !== 'toDevice' ||
+        !/^127\.0\.0\.1:\d+$/.test(forward.localAddress ?? '')
+      ) {
+        if (forward?.forward != null)
+          await remove(forward.forward).catch(error => say(error.message))
+        else forget()
+        throw new Blocked(
+          `${MEMORY_GAP}: Mason made no DevTools forward to ${device}: ${said(added)}`
+        )
+      }
+      return {
+        address: forward.localAddress,
+        close: async () => await remove(forward.forward)
+      }
+    }
+  }
 }
 
 /** Renews the handle's lease at two thirds of its window, until stopped. */

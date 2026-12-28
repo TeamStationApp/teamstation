@@ -1,7 +1,7 @@
 import { appendFileSync, rmSync, writeFileSync } from 'node:fs'
 
+import type { PageDevtools } from '../../core/devtoolsForward'
 import type { MaestroDevice } from '../../core/maestro'
-import { CHROME_MEMORY_GAP, pageFor } from '../../core/masonGap'
 import { BlockedError } from '../../core/result'
 import { runEnv } from '../../core/runScope'
 import type {
@@ -25,7 +25,7 @@ import { type OwnerApi, ownerApi } from './ownerApi'
 import { masonMemorySampler, type MemoryDevice } from './samplers/masonMemory'
 import type { SoakSampler } from './soakRun'
 import { signInApp } from './soakSignIn'
-import { type CdpSender, chromeSampler, dropletSampler } from './soakWiring'
+import { chromeSamplers, dropletSampler, memoryDevtools } from './soakWiring'
 import {
   ANDROID_MAX_HOLD_MS,
   DEVELOP_APP,
@@ -411,13 +411,13 @@ export interface TargetedSession {
 /**
  * Memory samplers for a run's watchers: the develop app's memory on each
  * leased phone and tablet, and TeamStation TV's on the leased TV, through
- * Mason; Chrome's renderer and heap through DevTools; and the stack's
- * processes.
+ * Mason; Chrome's renderer and heap through its DevTools forward; and the
+ * stack's processes.
  */
 export function memorySamplers(
   world: Pick<StreamingWorld, 'handle'>,
   watchers: Array<Pick<Watcher, 'role' | 'device' | 'memoryDevice'>>,
-  chrome?: { browser: CdpSender; page: CdpSender }
+  chrome?: PageDevtools
 ): SoakSampler[] {
   const out: SoakSampler[] = []
   for (const { role, device, memoryDevice } of watchers) {
@@ -431,7 +431,7 @@ export function memorySamplers(
     } else if (role === 'tv' && memoryDevice != null) {
       out.push(masonMemorySampler(role, memoryDevice, TV_APP))
     } else if (role === 'chrome' && chrome != null) {
-      out.push(chromeSampler(chrome.browser, chrome.page))
+      out.push(...chromeSamplers(chrome))
     }
   }
   out.push(dropletSampler(world.handle))
@@ -496,6 +496,7 @@ export interface TargetedDeps {
   signInApp: typeof signInApp
   recordSessions: (world: StreamingWorld, file: string) => Promise<void>
   memorySamplers: typeof memorySamplers
+  memoryDevtools: typeof memoryDevtools
   publisher: (options: DropletPublisherOptions) => PublisherLike
   now: () => number
   sleep: (ms: number) => Promise<void>
@@ -511,6 +512,7 @@ export const realTargetedDeps: TargetedDeps = {
     await recordSessions(world, file)
   },
   memorySamplers,
+  memoryDevtools,
   publisher: options => new DropletPublisher(options),
   now: Date.now,
   sleep: realSleep
@@ -545,7 +547,7 @@ export async function runTargeted(
   const urlFiles: string[] = []
   const publishers = new Map<string, PublisherLike>()
   let closeBrowser: (() => Promise<void>) | undefined
-  let chromeCdp: { browser: CdpSender; page: CdpSender } | undefined
+  let chromePage: PageDevtools | undefined
   const control = (ctx.stack as HarnessStackHandle | undefined)?.control
   try {
     for (const role of setup.watchers) {
@@ -560,12 +562,13 @@ export async function runTargeted(
         await web.m.openLink({
           link: `${world.handle.origin}/signin/${await world.link(setup.chromeAs ?? 'viewer')()}`
         })
-        // DevTools only for the memory sampler, which no Mason step serves: a mesh browser has no page, and the row is Blocked on that gap.
+        // DevTools only for the memory samplers, which no Mason step serves.
         if (setup.memory === true) {
-          const page = pageFor(web, CHROME_MEMORY_GAP)
-          chromeCdp = {
-            browser: await page.browser().target().createCDPSession(),
-            page: await page.createCDPSession()
+          const page = await deps.memoryDevtools(web)
+          chromePage = page
+          closeBrowser = async () => {
+            page.close()
+            await web.close()
           }
         }
         // Every read goes through Mason's script step, on a mesh browser and a local one alike.
@@ -728,7 +731,7 @@ export async function runTargeted(
       look,
       now: deps.now,
       ...(setup.memory === true
-        ? { memory: deps.memorySamplers(world, watchers, chromeCdp) }
+        ? { memory: deps.memorySamplers(world, watchers, chromePage) }
         : {}),
       ...(control == null ? {} : { rules: rulesClient(control) }),
       writeArtifact: (name, text) => {

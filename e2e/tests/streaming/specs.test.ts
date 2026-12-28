@@ -28,6 +28,8 @@ interface Declared {
   codecs?: string[]
   /** Its Chrome plays nothing: any browser serves it. */
   plain?: boolean
+  /** What its Chrome needs beside `video`. */
+  browserNeeds?: string[]
   scenarioNeeds?: string[]
 }
 
@@ -60,7 +62,8 @@ const TABLE: Record<string, Declared> = {
       SAFARI
     ],
     services: ['stream-publisher'],
-    apps: ALL_APPS
+    apps: ALL_APPS,
+    browserNeeds: ['devtools']
   },
   'streaming/soak/two-hour': {
     scenario: 'six-surfaces',
@@ -74,7 +77,8 @@ const TABLE: Record<string, Declared> = {
       ['tv', ['apple-tv', 'tv-picture', 'memory-profiling']]
     ],
     services: ['stream-publisher', 'rtmp-bench'],
-    apps: ALL_APPS
+    apps: ALL_APPS,
+    browserNeeds: ['devtools']
   },
   'streaming/targeted/angle-ends': { scenario: 'finished-game', ...THREE },
   'streaming/targeted/cold-join': { scenario: 'grid-opens', ...THREE },
@@ -217,7 +221,10 @@ describe('the streaming specs in the harness vocabulary', function () {
           // Chrome plays the live cameras, device-less rows included, but for a plain row.
           expect(got.browser).deep.equals({
             role: 'browser',
-            needs: declared.plain === true ? [] : ['video'],
+            needs:
+              declared.plain === true
+                ? []
+                : ['video', ...(declared.browserNeeds ?? [])],
             ...(declared.codecs == null ? {} : { codecs: declared.codecs }),
             placement: declared.plain === true ? 'droplet' : 'mac'
           })

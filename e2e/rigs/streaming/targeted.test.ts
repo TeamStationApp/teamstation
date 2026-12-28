@@ -5,10 +5,12 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import type { PageDevtools } from '../../core/devtoolsForward'
 import { CHROME_MEMORY_GAP } from '../../core/masonGap'
 import { BlockedError } from '../../core/result'
 import type { E2eContext } from '../../core/spec'
 import { benchClock, type TileClock } from './clockReader'
+import { memoryDevtools } from './soakWiring'
 import { type StreamingWorld, TvSignInError } from './streamingSession'
 import { READ_SCRIPT } from './surfaces/chrome'
 import { awaitable, type Call, fakeDevice, png } from './surfaces/fakes.test'
@@ -342,26 +344,7 @@ function rig(
         evaluate: async (script: string) => {
           log.push('page evaluate')
           return `page ${script}`
-        },
-        createCDPSession: async () => ({
-          send: async (method: string) => {
-            log.push(`cdp ${method}`)
-            return { method }
-          },
-          on: (event: string) => {
-            log.push(`cdp on ${event}`)
-          }
-        }),
-        browser: () => ({
-          target: () => ({
-            createCDPSession: async () => ({
-              send: async (method: string) => {
-                log.push(`browser cdp ${method}`)
-                return { processInfo: [] }
-              }
-            })
-          })
-        })
+        }
       }
       return {
         m: chrome.device,
@@ -437,6 +420,7 @@ function rig(
   } as unknown as StreamingWorld
   const deps: TargetedDeps = {
     memorySamplers: () => [],
+    memoryDevtools,
     openWorld: async opened => {
       log.push(`world ${(opened.synthetic ?? []).join(',')}`)
       return world
@@ -657,7 +641,17 @@ describe('running a targeted scenario', function () {
   })
 
   it('samples memory for each watcher and the stack when asked, and writes into the run directory', async function () {
-    const r = rig({ androidJoinFails: false })
+    const r = rig({ androidJoinFails: false, mesh: true })
+    const page: PageDevtools = {
+      send: async method => {
+        r.log.push(`cdp ${method}`)
+        return { metrics: [{ name: 'JSHeapUsedSize', value: 5 }] }
+      },
+      on: () => () => {},
+      close: () => {
+        r.log.push('devtools closed')
+      }
+    }
     let names: string[] = []
     await runTargeted(
       r.ctx,
@@ -667,16 +661,19 @@ describe('running a targeted scenario', function () {
         names = (session.memory ?? []).map(sampler => sampler.name)
         // The TV's sampler runs on the TV attached through Mason, for TeamStation TV.
         await session.memory!.find(s => s.name === 'tv-memory')!.start!()
-        // Chrome's sampler reads through the browser's and the page's DevTools sessions.
-        const chrome = session.memory!.find(s => s.name === 'chrome')!
-        expect(await chrome.sample!(T0)).deep.equals([])
+        // Chrome's samplers read through the page's DevTools.
+        const heap = session.memory!.find(s => s.name === 'chrome-heap')!
+        expect(await heap.sample!(T0)).deep.equals([
+          { device: 'chrome', process: 'jsHeap', atMs: T0, bytes: 5 }
+        ])
         session.writeArtifact('note.txt', 'hello')
         await session.record.check(session.watchers[0], 'x', '', '', true)
       },
-      { ...r.deps, memorySamplers }
+      { ...r.deps, memorySamplers, memoryDevtools: async () => page }
     )
     expect(names).deep.equals([
-      'chrome',
+      'chrome-renderer',
+      'chrome-heap',
       'iphone-memory',
       'android-memory',
       'tv-memory',
@@ -684,8 +681,11 @@ describe('running a targeted scenario', function () {
     ])
     expect(r.log).includes('tv startSampler app.teamstation.tv')
     expect(readFileSync(join(r.dir, 'note.txt'), 'utf8')).equals('hello')
-    expect(r.log).includes('browser cdp SystemInfo.getProcessInfo')
     expect(r.log).includes('cdp Performance.getMetrics')
+    expect(r.log).not.includes('page read')
+    expect(r.log.indexOf('devtools closed')).equals(
+      r.log.indexOf('browser closed') - 1
+    )
   })
 
   it('U11 builds the Chrome watcher on a mesh browser: its reads and its surface go through Mason, its links through openLink, and its page is never read', async function () {
@@ -716,7 +716,7 @@ describe('running a targeted scenario', function () {
     ])
   })
 
-  it('U12 blocks a memory row on a mesh browser with the browser-memory gap, and lets go of the browser and the world', async function () {
+  it('U12 blocks a memory row on a browser with no DevTools forward with the browser-memory gap, and lets go of the browser and the world', async function () {
     const r = rig({ mesh: true })
     let ran = false
     const error = await rejection(
