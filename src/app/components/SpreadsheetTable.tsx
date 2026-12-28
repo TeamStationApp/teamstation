@@ -611,6 +611,9 @@ function OpenField({
         ref={input}
         testID={testID == null ? undefined : `${testID}-input`}
         accessibilityLabel={`Edit ${label}`}
+        // Android gives a new field `focus()` before it is on the screen, when
+        // no keyboard comes for it. This asks as it gets there.
+        autoFocus={Platform.OS === 'android'}
         value={draft}
         multiline={twoLines}
         autoCorrect={false}

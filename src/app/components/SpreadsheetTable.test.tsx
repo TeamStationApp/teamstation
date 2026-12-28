@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
-import { Keyboard, Platform } from 'react-native'
+import { Keyboard, Platform, TextInput } from 'react-native'
 import Animated from 'react-native-reanimated'
 
 import { firstStanding } from '../../test/fadingCopy'
@@ -435,6 +435,19 @@ describe('a table typed in place', () => {
       await wait(KEYBOARD_WAIT_MS * 2.5)
       expect(asked).equals(0)
       expect(told).deep.equals([])
+    })
+
+    it('asks as the field comes onto the screen, on Android alone', async () => {
+      for (const os of ['android', 'ios', 'web'] as const) {
+        Platform.OS = os
+        await mount(<Numbers />)
+        await open('Hawks', 'F1')
+        expect(
+          propsAbove<{ autoFocus?: boolean }>(field(), TextInput)[0]?.autoFocus,
+          os
+        ).equals(os === 'android')
+        await unmount()
+      }
     })
 
     it('leaves an iPhone’s alone', async () => {

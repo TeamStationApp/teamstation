@@ -11,8 +11,8 @@ export const KEYBOARD_ASKS = 3
 
 /**
  * On Android, asks for the keyboard again while none has come up for a field
- * that has just taken the focus: now and then the system lets the first ask
- * go, and the field stands there focused with nothing to type on. The field
+ * that has just taken the focus: should the system let the first ask go, the
+ * field would stand there focused with nothing to type on. The field
  * keeps the focus throughout, as a blur would commit it. It stops once a
  * keyboard has come, after a few asks, and by the function returned.
  */

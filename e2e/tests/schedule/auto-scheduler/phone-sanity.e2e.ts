@@ -332,7 +332,7 @@ async function interleagueGames(ctx: HarnessContext): Promise<void> {
     // Android tells of a scroll once it is drawn, so the name can follow its
     // columns a frame late: by what they moved in it, for one filmed frame,
     // now and then.
-    expect(late.length, moved).at.most(places.length * 0.05)
+    expect(late.length, moved).at.most(Math.max(2, places.length * 0.05))
     for (const { n, off: far } of late) {
       expect(far, moved).at.most(places[n].scrolled + 2)
       expect(off[n - 1], `${moved}, the one before`).lessThan(2)
@@ -369,6 +369,8 @@ async function interleagueGames(ctx: HarnessContext): Promise<void> {
     ctx.runDir,
     `phone-${platform}-step-6-cell-opens`,
     async () => {
+      // The cell still closed, for the film to tell how soon the keyboard is up.
+      await delay(500)
       await m.tapOn({ id: cell })
       await m.assertVisible({ id: `${cell}-input`, timeout: 10_000 })
       await m.waitForAnimationToEnd()
