@@ -4,6 +4,7 @@ import { Pressable, Text, View } from 'react-native'
 import { Button } from '../components/Button'
 import { CancelAction } from '../components/CancelAction'
 import { Modal } from '../components/Modal'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings } from '../locales/strings'
 import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -47,6 +48,7 @@ export function ConfirmSheet(props: ConfirmSheetProps): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
   const insets = useInsets()
+  const reduced = useMotionPreference(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
   // Done, it stays busy as it leaves, until it comes again.
@@ -82,7 +84,7 @@ export function ConfirmSheet(props: ConfirmSheetProps): React.ReactElement {
   return (
     <Modal
       transparent
-      animationType="slide"
+      animationType={reduced ? 'fade' : 'slide'}
       visible={visible}
       onRequestClose={onCancel}
       onDismiss={onDismiss}
