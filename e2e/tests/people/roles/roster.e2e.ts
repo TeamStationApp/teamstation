@@ -165,13 +165,16 @@ async function rosterSections(ctx: HarnessContext): Promise<void> {
   )
   // The place and the gear share the card's right-hand column without
   // touching, and the team's name keeps its words whole, on this phone and
-  // on a narrow one.
+  // on a narrow one, which has no room for the place beside the kind.
   for (const size of [PHONE, NARROW])
     expect(
       await cardColumn(admin, size, ids.teamAName),
       `${size.width} wide`
     ).deep.equals({
-      parts: ['1st Place', 'settings'],
+      parts:
+        size === NARROW
+          ? ['Team', '1st Place', 'settings']
+          : ['1st Place', 'Team', 'settings'],
       overlaps: [],
       brokenWords: []
     })

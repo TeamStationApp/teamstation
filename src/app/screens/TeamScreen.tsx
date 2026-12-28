@@ -37,12 +37,10 @@ import type { SponsoredRow } from '../../common/sponsors/types'
 import { type TabCorrection, useChatsTabGate } from '../chat/AgeGate'
 import { type ChatLink, ChatLinks } from '../chat/ChatLinks'
 import {
-  Badge,
   Card,
   CardBand,
   GameRow,
   HandoffView,
-  ManageGear,
   PillBand,
   PillTabs,
   PinnedContent,
@@ -51,20 +49,20 @@ import {
   ScheduleRow,
   Screen,
   SectionHeader,
-  SettingsGear,
   type Stat,
   StatGrid,
   TeamEmblem,
   useBreakpoint,
   useHeaderHandoff,
-  usePaneWidth,
   usePinnedHandoff,
   usePinnedTabs
 } from '../components'
 import { AddEventCard } from '../components/AddEventCard'
 import { ChoiceSheet } from '../components/ChoiceSheet'
-import { FollowButton } from '../components/FollowButton'
-import { KindPill } from '../components/KindPill'
+import { useFollowing } from '../components/FollowButton'
+import { HeroControls } from '../components/HeroControls'
+import { heroTileId, HeroTop } from '../components/HeroTop'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { AfterRows, listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import {
@@ -79,9 +77,11 @@ import {
   peopleSubtitle
 } from '../components/PeopleList'
 import type { PinnedHead } from '../components/pinnedHead'
+import { Reveal } from '../components/Reveal'
 import { positionLabel } from '../components/roleLabels'
 import { StatisticsTable } from '../components/StatisticsTable'
 import { ActiveView, TabPages } from '../components/TabPages'
+import { useMayManage } from '../components/useMayManage'
 import { EMPTY_PAGE, type PagedRows, usePagedList } from '../hooks/usePagedList'
 import { useStableCallback } from '../hooks/useStableCallback'
 import { lstrings, sprintf, videoCountLabel } from '../locales/strings'
@@ -282,9 +282,6 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
       onSignIn={() => props.onSignIn?.()}
     />
   )
-  const { fontScale } = useWindowDimensions()
-  const width = usePaneWidth()
-  const [identityWidth, setIdentityWidth] = useState<number>()
 
   // The team's name slides up into the header as its card goes under, and
   // comes back down when it returns. The header carries no title for this
@@ -529,25 +526,6 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
     reloads
   ])
 
-  const follows = onManage == null && (publicDetail != null || nonMemberView)
-  // Measure the card, since its reading-width cap can differ from the window.
-  const nameBelowControls = nameGoesBelowControls(
-    place != null,
-    onManage != null || follows,
-    identityWidth ?? width,
-    theme.rem(24) * fontScale
-  )
-  const identityWords = (
-    <View style={styles.identityText} testID="team-hero-words">
-      <Text style={styles.teamName}>{team.name}</Text>
-      {standing != null && (
-        <Text style={styles.teamMeta}>
-          {standing.w}–{standing.l}
-          {standing.t > 0 ? `–${standing.t}` : ''} · {standing.played} played
-        </Text>
-      )}
-    </View>
-  )
   // The whole list's, whichever of its rows are loaded.
   const counts = schedule.counts ?? videos.counts
 
@@ -604,65 +582,15 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
     <Screen {...pinned.screen} pagedList>
       <CardBand part={pinned.cardBand}>
         <Card style={styles.identity}>
-          <View
-            style={[
-              styles.identityTop,
-              nameBelowControls && styles.identityTopCompact
-            ]}
-            onLayout={event => {
-              setIdentityWidth(event.nativeEvent.layout.width)
-            }}
-          >
-            <TeamEmblem
-              teamId={team.id}
-              uri={team.logoUrl}
-              name={team.name}
-              size={3.5}
-            />
-            {nameBelowControls ? (
-              <View style={styles.identitySpace} />
-            ) : (
-              identityWords
-            )}
-            {place != null && onManage != null && (
-              <Badge label={placeLabel(place)} tone="honour" />
-            )}
-            <View
-              testID="team-card-end"
-              style={[
-                styles.identityEnd,
-                place == null && onManage == null && styles.identityEndLevel,
-                onManage != null && styles.identityEndRow
-              ]}
-            >
-              <KindPill label="Team" />
-              {place != null && onManage == null && (
-                <Badge label={placeLabel(place)} tone="honour" />
-              )}
-              {follows && (
-                <FollowButton
-                  client={client}
-                  group={{ kind: 'team', id: team.id }}
-                  name={team.name}
-                />
-              )}
-              {onManage != null && (
-                <View testID="team-card-gear" style={styles.gear}>
-                  {publicDetail == null ? (
-                    <ManageGear
-                      client={client}
-                      scopeType="team"
-                      scopeId={team.id}
-                      onPress={onManage}
-                    />
-                  ) : (
-                    <SettingsGear label="Team settings" onPress={onManage} />
-                  )}
-                </View>
-              )}
-            </View>
-          </View>
-          {nameBelowControls && identityWords}
+          <TeamHero
+            client={client}
+            team={team}
+            isPublic={publicDetail != null}
+            nonMemberView={nonMemberView}
+            standing={standing}
+            place={place}
+            onManage={onManage}
+          />
         </Card>
       </CardBand>
 
@@ -1064,11 +992,15 @@ export function ScheduleRows(props: {
       footer={
         <>
           <PagedListEnd list={list} />
-          {onCreateGame != null && (
-            <AfterRows gap={ROW_GAP}>
-              <AddEventCard variant="game" onPress={onCreateGame} />
-            </AfterRows>
-          )}
+          {/* It comes and goes with the viewer's role, as the card above does:
+              a page at its end is told, and is not pulled down as it goes. */}
+          <Reveal shown={onCreateGame != null} holdsPage>
+            {onCreateGame != null && (
+              <AfterRows gap={ROW_GAP}>
+                <AddEventCard variant="game" onPress={onCreateGame} />
+              </AfterRows>
+            )}
+          </Reveal>
         </>
       }
       onEndReached={() => {
@@ -1132,6 +1064,95 @@ function VideoRows(props: {
 /** The line under a roster name; see `peopleSubtitle`. */
 export const rosterSubtitle = peopleSubtitle
 export { inheritedPill }
+
+/**
+ * The top of the team's card. It asks by itself whether this person follows
+ * or manages the team, so an answer or a press draws the card again and not
+ * the screen's lists.
+ */
+function TeamHero({
+  client,
+  team,
+  isPublic,
+  nonMemberView,
+  standing,
+  place,
+  onManage
+}: {
+  client: TeamStationClient
+  team: TeamSummary
+  /** Shown from the public projection. */
+  isPublic: boolean
+  nonMemberView: boolean
+  standing?: StandingsRow
+  place?: number
+  onManage?: () => void
+}): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const { fontScale } = useWindowDimensions()
+  const follows = onManage == null && (isPublic || nonMemberView)
+  const follow = useFollowing(
+    client,
+    { kind: 'team', id: team.id },
+    team.name,
+    follows
+  )
+  const mayManage = useMayManage(
+    client,
+    'team',
+    team.id,
+    onManage != null && !isPublic
+  )
+  return (
+    <HeroTop
+      testID="team-hero-words"
+      tile={
+        <InPlaceFade id={heroTileId(team.name, team.logoUrl)} hold>
+          <TeamEmblem
+            teamId={team.id}
+            uri={team.logoUrl}
+            name={team.name}
+            size={3.5}
+          />
+        </InPlaceFade>
+      }
+      name={team.name}
+      nameStyle={styles.teamName}
+      second={{
+        words:
+          standing == null
+            ? undefined
+            : `${standing.w}–${standing.l}${standing.t > 0 ? `–${standing.t}` : ''} · ${standing.played} played`,
+        style: styles.teamMeta
+      }}
+      gapRem={theme.spaceMdRem}
+      goesBelow={cardWidth =>
+        nameGoesBelowControls(
+          place != null,
+          onManage != null || follows,
+          cardWidth,
+          theme.rem(24) * fontScale
+        )
+      }
+      controls={
+        <HeroControls
+          testID="team-card-end"
+          kind="Team"
+          place={place == null ? undefined : placeLabel(place)}
+          placeBeside={onManage != null}
+          follow={follow}
+          gear={{
+            shown: onManage != null && (isPublic || mayManage),
+            label: isPublic ? 'Team settings' : lstrings.manage_open,
+            onPress: onManage,
+            testID: 'team-card-gear'
+          }}
+        />
+      }
+    />
+  )
+}
 
 /** `1st Place`, `2nd Place`, `11th Place`. */
 function placeLabel(place: number): string {
@@ -1372,13 +1393,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
   identity: {
     gap: theme.rem(theme.spaceMdRem)
   },
-  identityTop: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: theme.rem(theme.spaceMdRem)
-  },
-  identityTopCompact: { gap: theme.rem(theme.spaceSmRem) },
-  identitySpace: { flex: 1 },
   crest: {
     width: theme.rem(3.25),
     height: theme.rem(3.25),
@@ -1400,30 +1414,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: theme.containerBackgroundColor
-  },
-  // As tall as the row, the place pinned to its top and the gear or Follow
-  // to its bottom.
-  identityEnd: {
-    alignSelf: 'stretch',
-    alignItems: 'flex-end',
-    justifyContent: 'space-between',
-    gap: theme.rem(theme.spaceXsRem)
-  },
-  identityEndLevel: {
-    alignSelf: 'center'
-  },
-  // The kind pill to the left of the gear.
-  identityEndRow: {
-    flexDirection: 'row',
-    alignItems: 'center'
-  },
-  // The bottom corner, with or without a place above it.
-  gear: {
-    alignSelf: 'flex-start'
-  },
-  identityText: {
-    flex: 1,
-    gap: theme.rem(0.125)
   },
   teamName: {
     fontFamily: theme.boldTextFont,

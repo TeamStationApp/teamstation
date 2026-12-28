@@ -8,6 +8,7 @@ import { asRosterEntry, TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import type { GroupRef } from '../../common/groupCreation'
 import type { ParentAction, ParentPreview } from '../../common/groupLinks'
+import { asLocality } from '../../common/locality'
 import {
   asGroupDetail,
   asPublicGroup,
@@ -31,6 +32,7 @@ import {
 import { copyOf } from '../../test/fadingCopy'
 import { propsAbove } from '../../test/fiberProps'
 import { rowLeaf, rowTextColor } from '../../test/gameFormDom'
+import { heroCard, heroRow } from '../../test/heroRow'
 import type { ChatAccess } from '../chat/AgeGate'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { divisionTint } from '../components/teamTile'
@@ -473,16 +475,54 @@ describe('the league page', () => {
       'rgb(31, 36, 24)'
     )
     // Its hero names what it is, left of the gear.
-    const pill = document.querySelector('[data-testid="hero-kind-pill"]')
-    expect(pill?.textContent).equals('League')
-    expect(
-      pill!.compareDocumentPosition(gear) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).not.equals(0)
+    const { kind, slot } = heroRow()
+    expect(kind).equals('League')
+    expect(slot.contains(gear)).equals(true)
     // The Auto-Scheduler is on each season's page: no tab draws its row.
     for (const tab of ['Seasons', 'Divisions', 'Teams', 'People']) {
       await press(tab)
       expect(text(), tab).not.includes('Auto-Scheduler')
     }
+  })
+  it('fades a new name, tile and place in where the old ones were, by a re-read', async () => {
+    const api = leagueClient()
+    await mount(page(api, detail))
+    // The header names the league too: this is the card's own.
+    const leaf = (words: string): HTMLElement =>
+      [...heroCard().querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+        node => node.textContent === words
+      )!
+    const was = ['Demo League', 'DL', 'Location not set'].map(leaf)
+    await act(async () => {
+      root!.render(
+        // As `mount` draws it, in a theme of its own.
+        <ThemeProvider>
+          {page(api, {
+            ...detail,
+            group: {
+              ...detail.group,
+              name: 'Visiting Circuit',
+              locality: asLocality({
+                city: 'San Diego',
+                region: 'CA',
+                country: 'US',
+                timezone: 'America/Los_Angeles'
+              })
+            }
+          })}
+        </ThemeProvider>
+      )
+    })
+    const [name, tile] = ['Visiting Circuit', 'VC'].map(leaf)
+    const place = copyOf(was[2]).view.previousElementSibling!
+    for (const old of was)
+      expect(copyOf(old).leaving, old.textContent ?? '').equals(true)
+    for (const now of [name, tile]) expect(copyOf(now).opacity).lessThan(1)
+    expect(place.textContent).includes('San Diego')
+    expect(propsAbove<RevealProps>(name, Reveal)[0].resizes).equals(true)
+    await settle(300)
+    for (const old of was) expect(old.isConnected).equals(false)
+    expect(copyOf(name).opacity).equals(1)
   })
   it('opens on Seasons, with Create Season for its admins and no Add', async () => {
     const asked: Paging[] = []
@@ -524,6 +564,9 @@ describe('the league page', () => {
     })
     await mount(render(api))
     await settle()
+    // Nor a gear, or room for one.
+    expect(parseFloat(heroRow().slot.style.width)).equals(0)
+    expect(button('League settings')).equals(undefined)
     expect(text()).includes('No seasons in this league yet.')
     expect(button('Create season')).equals(undefined)
     await press('Divisions')

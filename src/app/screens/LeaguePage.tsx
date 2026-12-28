@@ -28,16 +28,16 @@ import {
   ListRow,
   PillTabs,
   SectionHeader,
-  SettingsGear,
   useHandoff,
   useHeaderHandoff,
   useHeaderSlot
 } from '../components'
 import { ActionList, CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
-import { FollowButton } from '../components/FollowButton'
+import { useFollowing } from '../components/FollowButton'
+import { HeroControls } from '../components/HeroControls'
+import { heroTileId, HeroTop } from '../components/HeroTop'
 import { InPlaceFade } from '../components/InPlaceFade'
-import { KindOverFollow, KindPill } from '../components/KindPill'
 import { PillButton } from '../components/PillTabs'
 import { useMovedTransition } from '../components/presenceMotion'
 import { Reveal, useLeaving } from '../components/Reveal'
@@ -1009,43 +1009,51 @@ function LeagueHeroContent({
   detail: GroupDetail
   onSettings: () => void
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
   const { group } = detail
-  const league: GroupRef = { kind: 'league', id: group.id }
+  // A visitor who neither runs this league nor belongs to it follows it where
+  // an administrator has the gear.
+  const follow = useFollowing(
+    client,
+    { kind: 'league', id: group.id },
+    group.name,
+    !detail.canManage && detail.canSeePeople !== true
+  )
+  const place =
+    group.locality == null ? 'Location not set' : localityLabel(group.locality)
   return (
     <>
-      <View style={styles.identityTop}>
-        <GroupEmblem
-          kind="league"
-          id={group.id}
-          name={group.name}
-          uri={group.imageUrl}
-          size={2.25}
-        />
-        <Text style={styles.name}>{group.name}</Text>
-        {!detail.canManage && detail.canSeePeople !== true ? (
-          // A visitor who neither runs this league nor belongs to it
-          // follows it where an administrator has the gear.
-          <KindOverFollow label="League">
-            <FollowButton client={client} group={league} name={group.name} />
-          </KindOverFollow>
-        ) : (
-          <KindPill label="League" />
-        )}
-        {detail.canManage && (
-          <SettingsGear
-            label="League settings"
-            onPress={() => {
-              onSettings()
+      <HeroTop
+        tile={
+          <InPlaceFade id={heroTileId(group.name, group.imageUrl)} hold>
+            <GroupEmblem
+              kind="league"
+              id={group.id}
+              name={group.name}
+              uri={group.imageUrl}
+              size={2.25}
+            />
+          </InPlaceFade>
+        }
+        name={group.name}
+        nameStyle={styles.name}
+        gapRem={theme.spaceSmRem}
+        controls={
+          <HeroControls
+            kind="League"
+            follow={follow}
+            gear={{
+              shown: detail.canManage,
+              label: 'League settings',
+              onPress: onSettings
             }}
           />
-        )}
-      </View>
-      <Text style={styles.meta}>
-        {group.locality == null
-          ? 'Location not set'
-          : localityLabel(group.locality)}
-      </Text>
+        }
+      />
+      <InPlaceFade id={place} hold>
+        <Text style={styles.meta}>{place}</Text>
+      </InPlaceFade>
     </>
   )
 }
@@ -1067,13 +1075,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontWeight: '700'
   },
   identity: { gap: theme.rem(theme.spaceMdRem) },
-  identityTop: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: theme.rem(theme.spaceSmRem)
-  },
   name: {
-    flex: 1,
     fontFamily: theme.boldTextFont,
     fontSize: theme.rem(1.5),
     fontWeight: '700',

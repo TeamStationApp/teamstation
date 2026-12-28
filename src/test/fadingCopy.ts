@@ -104,3 +104,11 @@ export function standingText(root: Element = document.body): string {
   }
   return read
 }
+
+/** How opaque `node` is drawn, through every fading copy it is in. */
+export function opacityThrough(node: Element): number {
+  let opacity = 1
+  for (let at = node.parentElement; at != null; at = at.parentElement)
+    if (at.style.opacity !== '') opacity *= Number(at.style.opacity)
+  return opacity
+}
