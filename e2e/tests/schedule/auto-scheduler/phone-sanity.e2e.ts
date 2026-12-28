@@ -404,9 +404,9 @@ async function interleagueGames(ctx: HarnessContext): Promise<void> {
   await m.takeScreenshot(ctx.artifact(`step-6-${platform}-typed.png`))
   await closed()
   for (const games of ['2', '4', '2', '4', '2']) await retyped(games)
-  // More than there are games for: the page warns of it.
+  // More than there are games for: the step warns of it, until it is put right.
   await retyped('24')
-  const warnings = { id: 'early-warnings' }
+  const warnings = { id: 'interleague-warnings' }
   await m.scrollUntilVisible({ element: warnings, maxScrolls: 30 })
   await m.waitForAnimationToEnd()
   await m.assertVisible(warnings)
@@ -418,6 +418,7 @@ async function interleagueGames(ctx: HarnessContext): Promise<void> {
   })
   await m.waitForAnimationToEnd()
   await retyped('4')
+  await m.assertNotVisible({ ...warnings, timeout: 10_000 })
   // Whole and in sight, wherever the columns are scrolled to.
   const auto = '.*Auto-calculate interleague games.*'
   for (const [start, end] of [
