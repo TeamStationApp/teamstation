@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- fixed: Publishing a large schedule, or merging teams, no longer slows the server for everybody while it works out whose bell to light
 - changed: Test infrastructure: the schedule tests read their pages through Mason's own steps, so the Auto-Scheduler, field, venue, division, practice, league teams and sponsor tests run on the shared mesh browsers, and a read Mason cannot serve yet names its Mason gap
 - fixed: Adding an existing player from Set Team Rosters or Coach Game says who was notified once the add reaches the server, also when the add was made offline
 - fixed: On a tablet or computer, Coach Game's confirmations stand above its Cancel and Save Rosters buttons instead of over them
