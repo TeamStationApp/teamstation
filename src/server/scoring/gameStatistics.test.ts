@@ -8,15 +8,27 @@ import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import {
   statisticsForAction,
   statisticsForCount,
+  type StatisticsStep,
   statisticsWindow
 } from '../../common/gameStatistics'
-import type { GumboPlay } from '../../common/gumboPlay'
+import { asGumboPlay, type GumboPlay } from '../../common/gumboPlay'
 import { replayBoxScore } from '../../common/replay/replayBoxScore'
 import { stateBefore } from '../../common/replay/replayRewind'
 import { replaySourceOf } from '../../common/replay/replaySource'
+import { boardLineOf, boardLineOfPlays } from '../../common/scoring/boardLine'
+import {
+  currentDocumentOf,
+  documentOf,
+  PlayFolder
+} from '../../common/scoring/document'
+import * as gumbo from '../../common/scoring/gumbo'
+import type { StoredGame } from '../../common/scoring/session'
+import { type GameState, setupOf } from '../../common/scoring/state'
 import {
   finalGame,
+  importedThenReopenedGame,
   importedThenScoredGame,
+  inProgressGame,
   replayContext,
   SHORT_FIELDER,
   shortFielderGame,
@@ -39,6 +51,89 @@ const game = {
 const imported = JSON.parse(
   readFileSync(join(__dirname, '../stats/fixtures/imported1.json'), 'utf8')
 ) as { plays: GumboPlay[] }
+
+type Replay = typeof gumbo.replayPlays
+
+/** Runs `body` with every caller's `replayPlays` going through `through`. */
+function withReplays<T>(through: (real: Replay) => Replay, body: () => T): T {
+  const module = gumbo as unknown as { replayPlays: Replay }
+  const real = module.replayPlays
+  module.replayPlays = through(real)
+  try {
+    return body()
+  } finally {
+    module.replayPlays = real
+  }
+}
+
+/**
+ * The same boxes made the long way: the starting box from a replay of its
+ * own, every play counted at every step, and a folder for each document.
+ */
+function stepByStep(stored: StoredGame): {
+  initial: ReturnType<typeof replayBoxScore> | null
+  boxes: Array<Omit<StatisticsStep, 'at'>>
+} {
+  const plays = [...stored.plays].sort(
+    (a, b) => a.about.atBatIndex - b.about.atBatIndex
+  )
+  const first = plays.findIndex(play => gumbo.storedRecordOf(play) != null)
+  const prefix = first < 0 ? plays : plays.slice(0, first)
+  const boxes: Array<Omit<StatisticsStep, 'at'>> = prefix.map((_, index) => ({
+    position: null,
+    ...importedStatistics(game, prefix.slice(0, index + 1))
+  }))
+  const source = replaySourceOf(game, stored)
+  if (source == null) return { initial: null, boxes }
+  const importedIndices = new Set(prefix.map(play => play.about.atBatIndex))
+  const documents = (state: GameState): GumboPlay[] => {
+    const { allPlays, currentPlay } = state.liveData.plays
+    const { away, home } = state.liveData.linescore.teams
+    const stamp = { setupBefore: setupOf(state), actions: [] }
+    return [
+      ...allPlays
+        .filter(play => !importedIndices.has(play.about.atBatIndex))
+        .map(play => documentOf(state, play, stamp)),
+      ...(currentPlay == null
+        ? []
+        : [
+            asGumboPlay({
+              ...currentDocumentOf(state, currentPlay, stamp),
+              result: {
+                ...currentPlay.result,
+                eventType:
+                  currentPlay.result.eventType === ''
+                    ? 'game_advisory'
+                    : currentPlay.result.eventType,
+                awayScore: away.runs,
+                homeScore: home.runs
+              }
+            })
+          ])
+    ]
+  }
+  const taken = new Map<number, number>()
+  gumbo.replayPlays(stored, source.context, (state, atBatIndex) => {
+    const actionIndex = taken.get(atBatIndex) ?? 0
+    taken.set(atBatIndex, actionIndex + 1)
+    const box = replayBoxScore(state)
+    boxes.push({
+      position: { atBatIndex, actionIndex },
+      ...(prefix.length === 0
+        ? { box, message: null }
+        : importedStatistics(
+            game,
+            [...prefix, ...documents(state)],
+            box,
+            boardLineOf(state, boardLineOfPlays(prefix))
+          ))
+    })
+  })
+  return {
+    initial: prefix.length === 0 ? replayBoxScore(source.timeline.start) : null,
+    boxes
+  }
+}
 
 describe('unified historical game statistics', function () {
   this.timeout(60000)
@@ -210,6 +305,61 @@ describe('unified historical game statistics', function () {
     expect(stats.boxes.at(-1)?.box?.away.runs).equals(
       stored.plays.at(-1)?.result.awayScore
     )
+  })
+  it('gives the boxes a whole count of every step does, from one replay (U3)', async () => {
+    const games: Array<[string, StoredGame, number]> = [
+      ['scored', await finalGame(), 1],
+      ['in progress', await inProgressGame(), 1],
+      ['imported', { plays: imported.plays, currentPlay: null }, 0],
+      ['imported, then scored', await importedThenScoredGame(), 1],
+      [
+        'imported, then scored and reopened',
+        await importedThenReopenedGame(),
+        1
+      ]
+    ]
+    for (const [name, stored, replays] of games) {
+      let calls = 0
+      const { initial, boxes } = withReplays(
+        real =>
+          (...args) => {
+            calls++
+            return real(...args)
+          },
+        () => historicalStatistics(game, stored)
+      )
+      expect(calls, name).equals(replays)
+      expect(boxes.length, name).above(8)
+      expect(
+        { initial, boxes: boxes.map(({ at, ...step }) => step) },
+        name
+      ).deep.equals(stepByStep(stored))
+    }
+  })
+  it('walks a state’s plays once for all of its documents (U8)', async () => {
+    const stored = await importedThenReopenedGame()
+    const walked: Array<{ steps: number; plays: number }> = []
+    withReplays(
+      real => (game, context, onAction, beforeAction) =>
+        real(
+          game,
+          context,
+          (state, ...rest) => {
+            const before = PlayFolder.steps
+            onAction?.(state, ...rest)
+            walked.push({
+              steps: PlayFolder.steps - before,
+              plays: state.liveData.plays.allPlays.length
+            })
+          },
+          beforeAction
+        ),
+      () => historicalStatistics(game, stored)
+    )
+    expect(walked.length).above(20)
+    expect(walked.at(-1)?.steps).above(8)
+    for (const [step, { steps, plays }] of walked.entries())
+      expect(steps, `step ${step}`).at.most(plays + 1)
   })
   it('never substitutes native-only totals for an incomplete imported prefix', async () => {
     const stored = await importedThenScoredGame()

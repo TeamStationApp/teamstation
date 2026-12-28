@@ -2,6 +2,17 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import {
+  contextOf,
+  type GameSides,
+  POSITIONS,
+  randomFrom,
+  scriptedGame
+} from '../../../tools/dbLoad/scoredGames'
+import {
+  importedThenScoredGame,
+  replayContext
+} from '../../test/replayGameFixture'
+import {
   after,
   close,
   F,
@@ -13,19 +24,23 @@ import {
   walk
 } from '../../test/scoringGames'
 import { PRESETS } from '../gameRules/presets'
+import type { GameRules } from '../gameRules/types'
 import { userIdOfGumbo } from '../userId'
 import { type ScoringAction, usesRunnerChain } from './actions'
 import { applyAction } from './apply'
 import {
   fielderOf,
   finishedPlateLine,
+  playCounter,
   positionOf,
   statLines,
   strikeoutBatter
 } from './credits'
-import { BASEBALL_GAME_RULES } from './gameRules'
+import { BASEBALL_GAME_RULES, rulesOf } from './gameRules'
+import { replayPlays } from './gumbo'
 import { freshGame, newSetup } from './lineup'
 import {
+  copyGame,
   type FielderRef,
   type GamePlay,
   type GameState,
@@ -532,6 +547,255 @@ describe('stat lines by the game’s rules', function () {
     expect(statLines(plays, BASEBALL_GAME_RULES.rules)).deep.equals(
       statLines(plays)
     )
+  })
+})
+
+describe('counting each finished play of a replay once', function () {
+  this.timeout(20000)
+
+  /**
+   * Checks one replay's counters against `statLines` at each state it is
+   * given: of the finished plays, as the board counts them, and with the
+   * at-bat in progress, as the box does.
+   */
+  function sameLines(rules: GameRules): (state: GameState) => void {
+    const finished = playCounter(rules)
+    const every = playCounter(rules)
+    return state => {
+      const { allPlays, currentPlay } = state.liveData.plays
+      const plays = currentPlay == null ? allPlays : [...allPlays, currentPlay]
+      expect(finished(allPlays)).deep.equals(statLines(allPlays, rules))
+      expect(every(plays)).deep.equals(statLines(plays, rules))
+    }
+  }
+
+  /** Applies each action as a replay does, checking the lines after each. */
+  function replayed(start: GameState, ...actions: ScoringAction[]): GameState {
+    const check = sameLines(rulesOf(start).rules)
+    let state = start
+    for (const action of actions) {
+      const applied = applyAction(copyGame(state), action, {
+        inPlace: true,
+        replay: true
+      })
+      expect(applied.problems, JSON.stringify(action)).deep.equals([])
+      state = applied.state
+      check(state)
+    }
+    return state
+  }
+
+  const strikeouts = (count: number): ScoringAction[] =>
+    Array.from({ length: count }, () => [strike, strike, strike, close]).flat()
+  const linesOf = (state: GameState): ReturnType<typeof statLines> =>
+    statLines(state.liveData.plays.allPlays, rulesOf(state).rules)
+
+  const roster = (base: number): GameSides['home']['players'] =>
+    Array.from({ length: 12 }, (_, i) => ({
+      gumboId: base + i,
+      first: 'Load',
+      last: `Player ${i}`,
+      ...(i < POSITIONS.length ? { position: POSITIONS[i] } : {})
+    }))
+  const sides: GameSides = {
+    away: { id: 'tem_away', name: 'Away', players: roster(1000) },
+    home: { id: 'tem_home', name: 'Home', players: roster(2000) }
+  }
+
+  it('gives the lines of scripted games with relievers and corrections after every action', async function () {
+    for (const seed of [3, 9, 17]) {
+      const stored = await scriptedGame('gam_counted', sides, {
+        innings: 4,
+        final: seed === 9,
+        random: randomFrom(seed),
+        reliefEvery: 2,
+        correctEvery: 5
+      })
+      expect(stored.lineupChanges).above(0)
+      expect(stored.corrections).above(0)
+      const check = sameLines(BASEBALL_GAME_RULES.rules)
+      let actions = 0
+      const { problems } = replayPlays(
+        stored,
+        contextOf('gam_counted', sides),
+        state => {
+          check(state)
+          actions++
+        }
+      )
+      expect(problems).deep.equals([])
+      expect(actions).above(100)
+    }
+  })
+
+  it('gives the lines of a game imported first and then scored here', async function () {
+    const check = sameLines(BASEBALL_GAME_RULES.rules)
+    const replay = replayPlays(
+      await importedThenScoredGame(),
+      replayContext(),
+      check
+    )
+    expect(replay.derived).above(2)
+    expect(replay.segments.length).above(2)
+  })
+
+  it('gives the lines of a game with ten fielders', function () {
+    const state = replayed(
+      tenFielders(),
+      { type: 'ballInPlay', contact: 'swing', fielder: SF },
+      { type: 'result', eventType: 'field_out', outBy: 'catch' },
+      close,
+      ...strikeouts(4)
+    )
+    expect(credits(state.liveData.plays.allPlays[0])).includes('SF f_putout')
+    expect(linesOf(state).pitching[F.P].outs).equals(2 + 1)
+  })
+
+  it('charges a strikeout to the batter a pinch hitter replaced', function () {
+    const state = replayed(
+      game(),
+      {
+        type: 'lineup',
+        kind: 'addPlayer',
+        player: 19,
+        side: 'away',
+        name: 'Bench'
+      },
+      strike,
+      strike,
+      {
+        type: 'lineup',
+        kind: 'substitute',
+        side: 'away',
+        player: 19,
+        replaces: 1
+      },
+      ...strikeouts(1).slice(2),
+      ...strikeouts(4)
+    )
+    expect(linesOf(state).batting[1]).includes({ pa: 1, k: 1 })
+    expect(linesOf(state).batting[19]).equals(undefined)
+  })
+
+  it('keeps each pitcher’s last batter through a change inside an at-bat', function () {
+    const state = replayed(
+      game(),
+      ...strikeouts(1),
+      {
+        type: 'lineup',
+        kind: 'addPlayer',
+        player: 20,
+        side: 'home',
+        name: 'Reliever'
+      },
+      strike,
+      { type: 'pitch', call: 'B' },
+      {
+        type: 'lineup',
+        kind: 'substitute',
+        side: 'home',
+        player: 20,
+        replaces: F.P,
+        position: 'P'
+      },
+      ...strikeouts(1).slice(1),
+      ...strikeouts(7)
+    )
+    const { pitching } = linesOf(state)
+    expect(pitching[F.P]).includes({ pitches: 5, toLastBatter: 2 })
+    expect(pitching[20].toLastBatter).equals(3)
+  })
+
+  it('counts an intentional walk, which hides no pitch', function () {
+    const state = replayed(
+      game(),
+      ...strikeouts(1),
+      { type: 'result', eventType: 'intent_walk' },
+      ...strikeouts(4)
+    )
+    expect(linesOf(state).batting[2]).includes({ pa: 1, ab: 0, bb: 1 })
+    expect(linesOf(state).pitching[F.P].toLastBatter).equals(3)
+  })
+
+  it('counts by other rules than Baseball’s: an automatic out and a foul-out', function () {
+    const plays = structuredClone(
+      after(game(), ...strikeouts(8)).liveData.plays.allPlays
+    )
+    plays[1].result.eventType = 'ts_automatic_out'
+    plays[2].source.teamstation.foulOut = true
+    for (const foulOutIsStrikeout of [true, false]) {
+      const rules = { ...PRESETS['ipride.C'].rules, foulOutIsStrikeout }
+      const count = playCounter(rules)
+      for (let length = 0; length <= plays.length; length++) {
+        const list = plays.slice(0, length)
+        expect(count(list), `${length} plays`).deep.equals(
+          statLines(list, rules)
+        )
+      }
+      const { batting, pitching } = count(plays)
+      // Five of the eight outs are against him, one of them automatic.
+      expect(pitching[F.P].outs).equals(4)
+      expect(batting[2]).equals(undefined)
+      expect(batting[3].k).equals(foulOutIsStrikeout ? 1 : 0)
+    }
+  })
+
+  it('starts again for a shorter list, and for one with another play in the middle', function () {
+    const { rules } = BASEBALL_GAME_RULES
+    const { allPlays } = after(game(), ...strikeouts(8)).liveData.plays
+    const other = [...allPlays]
+    other[2] = structuredClone(allPlays[2])
+    other[2].result.eventType = 'walk'
+    const count = playCounter(rules)
+    for (const list of [
+      allPlays,
+      allPlays.slice(0, 4),
+      allPlays,
+      other,
+      allPlays,
+      allPlays.slice(0, 1),
+      [],
+      allPlays
+    ])
+      expect(count(list)).deep.equals(statLines(list, rules))
+    expect(count(other)).not.deep.equals(count(allPlays))
+  })
+
+  it('leaves an answer it gave as it was, and takes nothing from a change to it', function () {
+    const { rules } = BASEBALL_GAME_RULES
+    const { allPlays } = after(game(), ...strikeouts(8)).liveData.plays
+    const count = playCounter(rules)
+    const early = count(allPlays.slice(0, 5))
+    const before = structuredClone(early)
+    const late = count(allPlays)
+    expect(early).deep.equals(before)
+    late.batting[1].k = 99
+    late.pitching[F.P].outs = 99
+    expect(count(allPlays)).deep.equals(statLines(allPlays, rules))
+  })
+
+  it('reads a play again only while it is one of the last two', function () {
+    const reads = new Map<number, number>()
+    const plays = after(game(), ...strikeouts(9)).liveData.plays.allPlays.map(
+      (play, index) => {
+        const { runners } = play
+        return Object.defineProperty({ ...play }, 'runners', {
+          get: () => {
+            reads.set(index, (reads.get(index) ?? 0) + 1)
+            return runners
+          }
+        })
+      }
+    )
+    const count = playCounter(BASEBALL_GAME_RULES.rules)
+    for (let length = 1; length <= plays.length; length++)
+      for (let action = 0; action < 5; action++) count(plays.slice(0, length))
+    // Ten times as one of the last two, then once to be kept.
+    expect([...reads.values()]).deep.equals([
+      ...plays.slice(2).map(() => 11),
+      10,
+      5
+    ])
   })
 })
 

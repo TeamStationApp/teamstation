@@ -105,7 +105,11 @@ const tsSuites = [
   'src/server/scoring/gameStatistics.integration.test.ts',
   'src/server/routes/gameStatistics.integration.test.ts',
   'src/server/scoreboard/boardTimeline.integration.test.ts',
-  'src/server/scoring/lineTimeline.integration.test.ts'
+  'src/server/scoring/lineTimeline.integration.test.ts',
+  // A replay counts each finished play once.
+  'src/common/scoring/credits.test.ts',
+  'src/common/scoring/scoreboardOf.test.ts',
+  'src/common/scoring/gumbo.test.ts'
 ]
 
 /** The `.test.tsx` suites, each bundled alone. */

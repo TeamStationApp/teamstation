@@ -1056,6 +1056,7 @@ describe('one playback build for a game’s viewers', function () {
       for (let state = 1; state <= 3; state++) {
         expected.push(...(await today(gameId)))
         reads.push(...twenty(gameId))
+        await until(`build ${state} held`, () => builds.count === state)
         await allWaiting(state)
         expect(builds.count).equals(state)
         if (state < 3) await score(gameId, ball)
@@ -1111,6 +1112,7 @@ describe('one playback build for a game’s viewers', function () {
         })
       })
       const first = shared(gameId, stranger, {}, narrow)
+      await until('the build held', () => builds.count === 1)
       await allWaiting(1)
       const waiting = shared(gameId, homeCoach, {}, narrow)
       await allWaiting(1)

@@ -282,6 +282,107 @@ export function finishedPlateLine(
   return { id, hits: HITS.has(type) ? 1 : 0, atBats: counts.ab ? 1 : 0 }
 }
 
+/** Each batter's line and each pitcher's line, by player. */
+export interface StatLines {
+  batting: Record<number, BattingLine>
+  pitching: Record<number, PitchingLine>
+}
+
+/** What counts a list of plays: `statLines`, or a `playCounter`. */
+export type CountPlays = (
+  plays: readonly GamePlay[],
+  rules: GameRules
+) => StatLines
+
+/** The lines as far as they have been counted. */
+interface Tally extends StatLines {
+  /** The play each pitcher last threw a pitch in, by his id. */
+  lastThrownIn: Map<number, GamePlay>
+}
+
+/**
+ * Lines keyed by ids read from stored plays: without a prototype, no id can
+ * reach Object.prototype.
+ */
+function copyLines<Line extends object>(
+  lines: Record<number, Line> = {}
+): Record<number, Line> {
+  const copy: Record<number, Line> = Object.create(null)
+  for (const id in lines) copy[id] = { ...lines[id] }
+  return copy
+}
+
+function copyTally(tally?: Tally): Tally {
+  return {
+    batting: copyLines(tally?.batting),
+    pitching: copyLines(tally?.pitching),
+    lastThrownIn: new Map(tally?.lastThrownIn)
+  }
+}
+
+/** Counts one more play on a tally. */
+function countPlay(tally: Tally, play: GamePlay, rules: GameRules): void {
+  const { batting, pitching, lastThrownIn } = tally
+  const bat = (id: number): BattingLine => (batting[id] ??= blankBatting())
+  const pitch = (id: number): PitchingLine => (pitching[id] ??= blankPitching())
+  const type = storedEventType(
+    play.result.eventType,
+    play.source.teamstation.outcome
+  )
+  const batter = play.matchup.batter.id
+  const pitcher = pitch(play.matchup.pitcher.id)
+  let thrown = false
+  for (const event of play.playEvents) {
+    if (!event.isPitch || !isRecordedPitch(event.details)) continue
+    thrown = true
+    const ownerId = event.player?.id ?? play.matchup.pitcher.id
+    const owner = pitch(ownerId)
+    owner.pitches++
+    if (owner.toLastBatter != null)
+      owner.toLastBatter =
+        lastThrownIn.get(ownerId) === play ? owner.toLastBatter + 1 : 1
+    lastThrownIn.set(ownerId, play)
+    owner.strikes = addStatCount(owner.strikes, pitchStrike(event.details))
+  }
+  const automaticOut = type === 'ts_automatic_out'
+  for (const runner of play.runners) {
+    if (runner.movement.isOut && !automaticOut) pitcher.outs++
+    if (runner.movement.runScored === true && !runner.movement.isOut) {
+      bat(runner.details.runner.id).r++
+      pitcher.r++
+    }
+  }
+  const counts = battingCounts(type)
+  if (!play.about.isComplete || !counts.pa) return
+  // A declared intentional walk throws no pitch, so it hides none.
+  if (type !== 'intent_walk' && !thrown) pitcher.toLastBatter = null
+  // Only a play the rules count as a strikeout goes to the man a pinch
+  // hitter replaced; a foul-out that is no K stays the pinch hitter's.
+  const isK =
+    counts.k &&
+    (play.source.teamstation.foulOut !== true || rules.foulOutIsStrikeout)
+  const line = bat(isK ? strikeoutBatter(play, rules.strikesForOut) : batter)
+  line.pa++
+  if (counts.ab) line.ab++
+  if (HITS.has(type)) {
+    line.h++
+    pitcher.h++
+  }
+  if (isK) {
+    line.k++
+    pitcher.k++
+  }
+  if (WALKS.has(type)) {
+    line.bb++
+    pitcher.bb++
+  }
+  if (type === 'hit_by_pitch') {
+    line.hbp++
+    pitcher.hbp++
+  }
+  if (play.result.rbi > 0) bat(batter).rbi += play.result.rbi
+}
+
 /**
  * Each batter's line and each pitcher's line, worked out from the plays,
  * counted by the game's rules as the stats builder counts them: a foul-out
@@ -291,74 +392,42 @@ export function finishedPlateLine(
 export function statLines(
   plays: readonly GamePlay[],
   rules: GameRules = BASEBALL_GAME_RULES.rules
-): {
-  batting: Record<number, BattingLine>
-  pitching: Record<number, PitchingLine>
-} {
-  // Keyed by ids read from stored plays: without a prototype, no id can reach
-  // Object.prototype.
-  const batting: Record<number, BattingLine> = Object.create(null)
-  const pitching: Record<number, PitchingLine> = Object.create(null)
-  const bat = (id: number): BattingLine => (batting[id] ??= blankBatting())
-  const pitch = (id: number): PitchingLine => (pitching[id] ??= blankPitching())
-  /** The play each pitcher last threw a pitch in. */
-  const lastThrownIn = new Map<PitchingLine, GamePlay>()
-  for (const play of plays) {
-    const type = storedEventType(
-      play.result.eventType,
-      play.source.teamstation.outcome
-    )
-    const batter = play.matchup.batter.id
-    const pitcher = pitch(play.matchup.pitcher.id)
-    let thrown = false
-    for (const event of play.playEvents) {
-      if (!event.isPitch || !isRecordedPitch(event.details)) continue
-      thrown = true
-      const owner = pitch(event.player?.id ?? play.matchup.pitcher.id)
-      owner.pitches++
-      if (owner.toLastBatter != null)
-        owner.toLastBatter =
-          lastThrownIn.get(owner) === play ? owner.toLastBatter + 1 : 1
-      lastThrownIn.set(owner, play)
-      owner.strikes = addStatCount(owner.strikes, pitchStrike(event.details))
+): StatLines {
+  const tally = copyTally()
+  for (const play of plays) countPlay(tally, play, rules)
+  return { batting: tally.batting, pitching: tally.pitching }
+}
+
+/**
+ * `statLines` for the plays of one replay under one game's rules, asked for
+ * again after each action. It keeps the count of the plays it was given
+ * before, so an action costs the plays it adds and not the whole game.
+ *
+ * A play is told by identity: `copyGame` shares finished plays from one state
+ * of a replay to the next, and nothing changes one. A play that has just
+ * finished is copied once more by the next action, and the at-bat in progress
+ * by every action, so the last two plays are counted afresh each time. Plays
+ * that do not go on from the ones counted are counted from the first.
+ *
+ * Each answer is the caller's own; a later call does not change it.
+ */
+export function playCounter(
+  rules: GameRules
+): (plays: readonly GamePlay[]) => StatLines {
+  let kept = copyTally()
+  let counted: readonly GamePlay[] = []
+  return plays => {
+    const settled = plays.slice(0, -2)
+    if (counted.some((play, index) => play !== settled[index])) {
+      kept = copyTally()
+      counted = []
     }
-    const automaticOut = type === 'ts_automatic_out'
-    for (const runner of play.runners) {
-      if (runner.movement.isOut && !automaticOut) pitcher.outs++
-      if (runner.movement.runScored === true && !runner.movement.isOut) {
-        bat(runner.details.runner.id).r++
-        pitcher.r++
-      }
-    }
-    const counts = battingCounts(type)
-    if (!play.about.isComplete || !counts.pa) continue
-    // A declared intentional walk throws no pitch, so it hides none.
-    if (type !== 'intent_walk' && !thrown) pitcher.toLastBatter = null
-    // Only a play the rules count as a strikeout goes to the man a pinch
-    // hitter replaced; a foul-out that is no K stays the pinch hitter's.
-    const isK =
-      counts.k &&
-      (play.source.teamstation.foulOut !== true || rules.foulOutIsStrikeout)
-    const line = bat(isK ? strikeoutBatter(play, rules.strikesForOut) : batter)
-    line.pa++
-    if (counts.ab) line.ab++
-    if (HITS.has(type)) {
-      line.h++
-      pitcher.h++
-    }
-    if (isK) {
-      line.k++
-      pitcher.k++
-    }
-    if (WALKS.has(type)) {
-      line.bb++
-      pitcher.bb++
-    }
-    if (type === 'hit_by_pitch') {
-      line.hbp++
-      pitcher.hbp++
-    }
-    if (play.result.rbi > 0) bat(batter).rbi += play.result.rbi
+    for (const play of settled.slice(counted.length))
+      countPlay(kept, play, rules)
+    counted = settled
+    const tally = copyTally(kept)
+    for (const play of plays.slice(settled.length))
+      countPlay(tally, play, rules)
+    return { batting: tally.batting, pitching: tally.pitching }
   }
-  return { batting, pitching }
 }

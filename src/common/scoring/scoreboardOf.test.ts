@@ -3,12 +3,23 @@ import { readFileSync } from 'node:fs'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import {
+  finalGame,
+  importedThenScoredGame,
+  inProgressGame,
+  replayContext,
+  scored,
+  TEN_FIELDER_RULES,
+  tenFielderSetup
+} from '../../test/replayGameFixture'
 import { replayBoxScore } from '../replay/replayBoxScore'
 import type { GameScoreboard } from '../scoreboard'
 import { userIdOfGumbo } from '../userId'
 import type { ScoringAction } from './actions'
 import { applyAction } from './apply'
+import { playCounter } from './credits'
 import { BASEBALL_GAME_RULES } from './gameRules'
+import { replayPlays } from './gumbo'
 import { freshGame, newSetup } from './lineup'
 import { nextDecision } from './rules'
 import { scoreboardOfGame } from './scoreboardOf'
@@ -210,6 +221,40 @@ describe('what a scored game puts on its scoreboard', function () {
       batterAtBats: box.find(each => each.id === 19)?.ab ?? 0
     })
     expect(scoreboardOfGame(twoStrikes).batterAtBats).equals(0)
+  })
+
+  it('is the same after every action when a replay counts each finished play once', async function () {
+    const tenFielders = tenFielderSetup()
+    const caught: ScoringAction = {
+      type: 'ballInPlay',
+      contact: 'swing',
+      fielder: tenFielders.sides.home.defense.SF ?? undefined
+    }
+    const catches = Array.from({ length: 3 }, (): ScoringAction[] => [
+      caught,
+      { type: 'result', eventType: 'field_out', outBy: 'catch' },
+      { type: 'gameFlow', kind: 'closePlay' }
+    ]).flat()
+    for (const [stored, context] of [
+      [await finalGame(), replayContext()],
+      [await inProgressGame(), replayContext()],
+      [await importedThenScoredGame(), replayContext()],
+      [
+        await scored(catches, tenFielders, undefined, TEN_FIELDER_RULES),
+        replayContext(tenFielders, TEN_FIELDER_RULES)
+      ]
+    ] as const) {
+      const count = playCounter(context.rules.rules)
+      let boards = 0
+      const { problems } = replayPlays(stored, context, state => {
+        expect(scoreboardOfGame(state, count)).deep.equals(
+          scoreboardOfGame(state)
+        )
+        boards++
+      })
+      expect(problems).deep.equals([])
+      expect(boards).above(8)
+    }
   })
 })
 
