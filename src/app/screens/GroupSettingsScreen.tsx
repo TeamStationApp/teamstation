@@ -521,6 +521,7 @@ export function GroupSettingsScreen({
                   teamId={detail.group.id}
                   divisions={detail.participatingDivisions}
                   disabled={busy}
+                  gap={theme.rem(PAGE_GAP_REM)}
                   onLeft={() => {
                     setRevision(value => value + 1)
                     onChanged?.()
@@ -551,6 +552,10 @@ export function GroupSettingsScreen({
                   teamId={detail.group.id}
                   teamName={detail.group.name}
                   parents={detail.parents}
+                  gap={theme.rem(PAGE_GAP_REM)}
+                  above={detail.participatingDivisions
+                    .map(division => division.id)
+                    .join(' ')}
                   onLeft={() => {
                     setRevision(value => value + 1)
                     onChanged?.()

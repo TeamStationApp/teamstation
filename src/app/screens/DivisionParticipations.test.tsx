@@ -8,8 +8,11 @@ import { propsAbove } from '../../test/fiberProps'
 import {
   animationsEnd,
   find,
+  layOutAll,
   mount,
+  preferMotion,
   press,
+  settle,
   text,
   unmount
 } from '../../test/gameFormDom'
@@ -18,6 +21,7 @@ import {
   createModalPresence,
   ModalPresenceProvider
 } from '../components/modalPresence'
+import { Reveal, type RevealProps } from '../components/Reveal'
 import {
   DivisionParticipations,
   participationExplanation
@@ -274,8 +278,13 @@ describe('confirmed division participation departure', () => {
       const button = find(confirm)!
       expect(drawn()).not.equals(null)
       await press(confirm)
-      // The list has gone; the same sheet is still drawn, on its way out.
-      expect(drawn()).equals(null)
+      // The list has gone, or is on its way out with nothing in it to press;
+      // the same sheet is still drawn, on its way out too.
+      const leaving = drawn()
+      if (leaving != null)
+        expect(propsAbove<RevealProps>(leaving, Reveal).at(-1)?.shown).equals(
+          false
+        )
       expect(find(confirm)).not.equals(undefined)
       expect(document.contains(button.closest('[aria-modal="true"]'))).equals(
         true
@@ -285,6 +294,80 @@ describe('confirmed division participation departure', () => {
       ).equals(false)
       await animationsEnd()
       expect(find(confirm)).equals(undefined)
+      expect(drawn()).equals(null)
       expect(text()).equals('')
     })
+
+  it('collapses the division left, with nothing in it to press, then the section with the last', async () => {
+    const putBack = preferMotion(false)
+    try {
+      const api = client()
+      api.endParticipation = async () => {}
+      let left = divisions
+      let read: () => void = () => undefined
+      function Host(): React.ReactElement {
+        const [groups, setGroups] = React.useState(divisions)
+        read = () => {
+          setGroups(left)
+        }
+        return (
+          <DivisionParticipations
+            client={api}
+            teamId="canonical"
+            divisions={groups}
+            gap={20}
+            onLeft={read}
+          />
+        )
+      }
+      await mount(<Host />)
+      await layOutAll()
+      const [winter, spring] = divisions.map(({ name }) =>
+        find(`Leave division ${name}`)!
+      )
+      const around = (node: Element): RevealProps[] =>
+        propsAbove<RevealProps>(node, Reveal)
+      expect(around(winter).map(({ shown }) => shown)).deep.equals([
+        true,
+        true,
+        true
+      ])
+      expect(around(winter).at(-1)?.gapBefore).equals(20)
+
+      left = divisions.slice(1)
+      await act(async () => {
+        read()
+      })
+      expect(document.contains(winter)).equals(true)
+      expect(winter.closest('[inert]')).not.equals(null)
+      expect(around(winter)[0].shown).equals(false)
+      expect(spring.closest('[inert]')).equals(null)
+      expect(around(spring)[0].shown).equals(true)
+      // The row that stays can be pressed throughout.
+      await press('Leave division Spring Playoffs')
+      expect(text()).includes('Leave Spring Playoffs?')
+      await press('Cancel')
+      await settle(500)
+      expect(document.contains(winter)).equals(false)
+      expect(document.contains(spring)).equals(true)
+
+      left = []
+      await act(async () => {
+        read()
+      })
+      const section = document.querySelector(
+        '[data-testid="division-participations"]'
+      )!
+      expect(section.closest('[inert]')).not.equals(null)
+      // Header, hint and card go as one, drawn as they last were.
+      expect(section.textContent)
+        .includes(participationExplanation)
+        .and.includes('Spring Playoffs')
+      expect(around(section)[0].shown).equals(false)
+      await settle(500)
+      expect(document.contains(section)).equals(false)
+    } finally {
+      putBack()
+    }
+  })
 })

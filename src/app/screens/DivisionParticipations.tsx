@@ -16,12 +16,15 @@ export function DivisionParticipations({
   teamId,
   divisions,
   disabled = false,
+  gap,
   onLeft
 }: {
   client: TeamStationClient
   teamId: string
   divisions: PublicGroup[]
   disabled?: boolean
+  /** The gap the page leaves above the section, which comes and goes with it. */
+  gap?: number
   onLeft: () => void
 }): React.ReactElement {
   const styles = getStyles(useTheme())
@@ -31,6 +34,7 @@ export function DivisionParticipations({
       owner={{ kind: 'team', id: teamId, name: '' }}
       groups={divisions}
       disabled={disabled}
+      gap={gap}
       onLeft={onLeft}
       around={list => (
         <View style={styles.section} testID="division-participations">

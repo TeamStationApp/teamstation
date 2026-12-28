@@ -2,9 +2,17 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React from 'react'
 
-import { find, mount, press, unmount } from '../../test/gameFormDom'
+import { propsOf } from '../../test/fiberProps'
+import {
+  find,
+  mount,
+  preferMotion,
+  press,
+  unmount
+} from '../../test/gameFormDom'
 import { tsBallpark } from '../theme/tsBallpark'
 import { BreakParentSheet } from './BreakParentSheet'
+import { type AppModalProps, Modal } from './Modal'
 
 const preview = { effects: [], expected: {}, explanation: [], actions: [] }
 describe('parent review cancellation', () => {
@@ -34,6 +42,25 @@ describe('parent review cancellation', () => {
     expect(kept).equals(1)
     expect(broken).equals(0)
   })
+  for (const { reduced, comes } of [
+    { reduced: false, comes: 'slide' },
+    { reduced: true, comes: 'fade' }
+  ])
+    it(`comes by a ${comes} with Reduce Motion ${reduced ? 'on' : 'off'}`, async () => {
+      const putBack = preferMotion(reduced)
+      try {
+        await mount(
+          <BreakParentSheet
+            preview={preview}
+            onKeep={() => {}}
+            onBreak={() => {}}
+          />
+        )
+        expect(propsOf<AppModalProps>(Modal)[0].animationType).equals(comes)
+      } finally {
+        putBack()
+      }
+    })
   it('disables cancellation and dismissal during a write', async () => {
     let kept = 0
     await mount(

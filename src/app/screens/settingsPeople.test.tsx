@@ -6,20 +6,26 @@ import { asInvite, asManagePage, TeamStationClient } from '../../common/api'
 import { parseEmailList } from '../../common/emailList'
 import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
 import { userIdOfGumbo } from '../../common/userId'
+import { propsAbove, propsOf } from '../../test/fiberProps'
 import {
   animationsEnd,
   fill,
   find,
+  layOutAll,
   mount,
+  preferMotion,
   press,
   settle,
   text,
   unmount
 } from '../../test/gameFormDom'
+import { BreakParentSheet } from '../components/BreakParentSheet'
+import { type AppModalProps, Modal } from '../components/Modal'
 import {
   createModalPresence,
   ModalPresenceProvider
 } from '../components/modalPresence'
+import { Reveal, type RevealProps } from '../components/Reveal'
 import { AddPeopleScreen } from './AddPeopleScreen'
 import { GroupLocationPage } from './GroupLocationPage'
 import { GroupPeoplePage } from './GroupPeoplePage'
@@ -596,6 +602,159 @@ describe('settings people flows', function () {
     await confirm('Leave Harbor League')
     expect(writes).equals(1)
     expect(left).equals(1)
+  })
+})
+
+describe('the parents a team leaves', () => {
+  afterEach(unmount)
+  // Two kinds of one id: two rows.
+  const both = (['league', 'division'] as const).map(kind =>
+    asPublicGroup({
+      kind,
+      id: 'harbor',
+      name: `Harbor ${kind}`,
+      imageUrl: null,
+      locality: null
+    })
+  )
+  const another = asPublicGroup({ ...both[0], id: 'bay', name: 'Bay league' })
+  function reviewed(): TeamStationClient {
+    const api = client()
+    api.parentPreview = async actions => ({
+      actions,
+      effects: actions,
+      expected: {},
+      explanation: ['Remove the Bluebirds']
+    })
+    api.changeParents = async () => {}
+    return api
+  }
+  /**
+   * The section on a page that can read its parents again: once one is left,
+   * they are what `after` says.
+   */
+  async function page(
+    api: TeamStationClient,
+    after: () => typeof both = () => both
+  ): Promise<(parents: typeof both, above?: string) => Promise<void>> {
+    let give: (next: { parents: typeof both; above: string }) => void = () =>
+      undefined
+    function Host(): React.ReactElement {
+      const [given, setGiven] = React.useState({ parents: both, above: 'one' })
+      give = setGiven
+      return (
+        <ParentOrganizations
+          client={api}
+          teamId={group.id}
+          teamName="Bluebirds"
+          {...given}
+          onLeft={() => {
+            setGiven({ parents: after(), above: 'one' })
+          }}
+        />
+      )
+    }
+    await mount(
+      <ModalPresenceProvider presence={createModalPresence(60000)}>
+        <Host />
+      </ModalPresenceProvider>
+    )
+    return async (parents, above = 'one') => {
+      await act(async () => {
+        give({ parents, above })
+      })
+    }
+  }
+  const section = (): RevealProps =>
+    propsOf<RevealProps>(Reveal).find(
+      ({ testID }) => testID === 'parent-organizations'
+    )!
+  const alert = (): Element | null => document.querySelector('[role="alert"]')
+
+  it('collapses the row left, and the section with the last, as the sheet leaves the way it came', async () => {
+    const putBack = preferMotion(false)
+    try {
+      let parents = both
+      await page(reviewed(), () => parents)
+      await layOutAll()
+      for (const [index, { name }] of both.entries()) {
+        const row = find(`Leave ${name}`)!
+        expect(row.closest('[inert]')).equals(null)
+        await press(`Leave ${name}`)
+        await settle()
+        const sheet = (): AppModalProps | undefined => {
+          const [drawn] = propsOf<AppModalProps>(Modal)
+          return propsOf(BreakParentSheet).length === 0 ? undefined : drawn
+        }
+        expect(sheet()).not.equals(undefined)
+        parents = both.slice(index + 1)
+        await confirm(`Leave ${name}`)
+        // The same sheet is drawn still, and so is the row, out of reach.
+        expect(text()).includes('will no longer manage Bluebirds')
+        expect(
+          propsAbove<RevealProps>(row, Reveal).some(({ shown }) => !shown!)
+        ).equals(true)
+        expect(row.closest('[inert]')).not.equals(null)
+        expect(section().shown).equals(index === 0)
+        await animationsEnd()
+        await settle(500)
+        expect(propsOf(BreakParentSheet)).lengthOf(0)
+        expect(document.contains(row)).equals(false)
+      }
+      expect(text()).equals('')
+    } finally {
+      putBack()
+    }
+  })
+
+  it('eases in the line of a review that could not be read, and out as it is asked for again', async () => {
+    const putBack = preferMotion(false)
+    try {
+      const api = reviewed()
+      api.parentPreview = async () => {
+        throw new Error('Review unavailable')
+      }
+      await page(api)
+      await press('Leave Harbor league')
+      await settle()
+      const line = alert()!
+      const held = (): RevealProps => propsAbove<RevealProps>(line, Reveal)[0]
+      expect(line.textContent).equals('Review unavailable')
+      expect(held()).includes({ shown: true, gapBefore: 12 })
+      await layOutAll()
+      await settle(500)
+      const answers = reviewed()
+      api.parentPreview = async actions => await answers.parentPreview(actions)
+      await press('Leave Harbor league')
+      expect(document.contains(line)).equals(true)
+      expect(line.textContent).equals('Review unavailable')
+      expect(line.closest('[inert]')).not.equals(null)
+      await settle(500)
+      expect(alert()).equals(null)
+      expect(text()).includes('will no longer manage Bluebirds')
+    } finally {
+      putBack()
+    }
+  })
+
+  it('with Reduce Motion, fades the line to its new place unless the section carries it', async () => {
+    const api = reviewed()
+    api.parentPreview = async () => {
+      throw new Error('Review unavailable')
+    }
+    const give = await page(api)
+    await press('Leave Harbor league')
+    await settle(500)
+    const moves = (): { section: boolean; line: boolean } => ({
+      section: section().layout != null,
+      line: propsAbove<RevealProps>(alert()!, Reveal)[0].layout != null
+    })
+    expect(moves()).deep.equals({ section: false, line: false })
+    await give([...both, another])
+    expect(moves()).deep.equals({ section: false, line: true })
+    await settle(500)
+    await give(both, 'one two')
+    expect(moves()).deep.equals({ section: true, line: false })
   })
 })
 

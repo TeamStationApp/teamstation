@@ -34,6 +34,7 @@ import { Reveal, type RevealProps } from '../components/Reveal'
 import { SponsorFeaturesCard } from '../sponsors/SponsorFeaturesCard'
 import { tsBallpark } from '../theme/tsBallpark'
 import { UmpireSettingsCard } from '../umpires/UmpireSettingsCard'
+import { DivisionParticipations } from './DivisionParticipations'
 import { GroupSettingsScreen } from './GroupSettingsScreen'
 import { InvitationsWaiting } from './InvitationsWaiting'
 import { SafesportRow } from './SafesportRow'
@@ -843,6 +844,81 @@ describe('group settings identity and individual saves', () => {
       await unmount()
     }
   })
+  for (const reduced of [true, false])
+    it(`${reduced ? 'fades the parents to their new place' : 'leaves the parents to the layout'} as a division above them comes or goes, with Reduce Motion ${reduced ? 'on' : 'off'}`, async () => {
+      const putBack = preferMotion(reduced)
+      try {
+        const f = fixture('team')
+        const own = await f.client.group({ kind: 'team', id: 'canonical' })
+        const [parent, winter, spring] = (
+          ['league', 'division', 'division'] as const
+        ).map((kind, index) =>
+          asPublicGroup({
+            kind,
+            id: `related-${index}`,
+            name: ['Harbor League', 'Winter Weekends', 'Spring Playoffs'][
+              index
+            ],
+            locality: null,
+            imageUrl: null
+          })
+        )
+        let divisions = [winter]
+        f.client.group = async () => ({
+          ...own,
+          parents: [parent],
+          participatingDivisions: divisions
+        })
+        f.client.endParticipation = async () => {}
+        await mount(
+          <GroupSettingsScreen
+            client={f.client}
+            groupRef={{ kind: 'team', id: 'canonical' }}
+          />
+        )
+        await settle(500)
+        // Its `layout` is there only for the render that moves it.
+        const parents = (): RevealProps =>
+          propsOf<RevealProps>(Reveal).find(
+            ({ testID }) => testID === 'parent-organizations'
+          )!
+        const above = (name: string): RevealProps[] =>
+          propsAbove<RevealProps>(find(`Leave division ${name}`)!, Reveal)
+        expect(parents().layout).equals(undefined)
+        // What the first read holds stands at once.
+        expect(
+          above('Winter Weekends').map(({ appear }) => appear ?? false)
+        ).not.includes(true)
+        /** The page reads its group again after a participation ends. */
+        const reread = async (next: typeof divisions): Promise<boolean> => {
+          divisions = next
+          const [{ onLeft }] = propsOf<{ onLeft: () => void }>(
+            DivisionParticipations
+          )
+          await act(async () => {
+            onLeft()
+          })
+          return parents().layout != null
+        }
+        expect(await reread([winter])).equals(false)
+        expect(await reread([winter, spring])).equals(reduced)
+        expect(
+          above('Spring Playoffs').some(({ appear }) => appear === true)
+        ).equals(true)
+        await settle(500)
+        expect(await reread([spring])).equals(reduced)
+        await settle(500)
+        expect(await reread([])).equals(reduced)
+        await settle(500)
+        expect(text()).not.includes('DIVISION PARTICIPATIONS')
+        // The first of a team that has none brings header, hint and card.
+        expect(await reread([winter])).equals(reduced)
+        expect(text()).includes('DIVISION PARTICIPATIONS')
+        expect(above('Winter Weekends').at(-1)?.shown).equals(true)
+      } finally {
+        putBack()
+      }
+    })
   for (const kind of ['team', 'division', 'league'] as const)
     it(`shows ${kind} identity and saves the name without leaving settings`, async () => {
       const f = fixture(kind)

@@ -5,6 +5,7 @@ import type { ParentPreview } from '../../common/groupLinks'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
 import { Modal } from './Modal'
+import { useMotionPreference } from './useMotionPreference'
 
 export interface BreakParentSheetProps {
   preview: ParentPreview
@@ -20,7 +21,8 @@ export interface BreakParentSheetProps {
 }
 
 /**
- * The review that slides up before a parent link is broken.
+ * The review that slides up before a parent link is broken, or, with Reduce
+ * Motion on, fades in.
  *
  * The preview's first lines are the links that will go, one per effect, and
  * those lead in bold: they are what the person is deciding. What stays the
@@ -43,12 +45,13 @@ export function BreakParentSheet(
   } = props
   const theme = useTheme()
   const styles = getStyles(theme)
+  const reduced = useMotionPreference(true)
   const changes = preview.explanation.slice(0, preview.effects.length)
   const notes = preview.explanation.slice(preview.effects.length)
   return (
     <Modal
       transparent
-      animationType="slide"
+      animationType={reduced ? 'fade' : 'slide'}
       visible
       onRequestClose={() => {
         if (!busy) onKeep()

@@ -1,10 +1,12 @@
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useMemo, useRef } from 'react'
 
 import type { TeamStationClient } from '../../common/api'
 import type { PublicGroup } from '../../common/publicGroups'
 import { SectionHeader } from '../components'
-import { ActionList } from '../components/ActionRow'
+import { FieldRowsCard } from '../components/FieldRowsCard'
+import { Reveal } from '../components/Reveal'
 import { useConfirmedAction } from '../components/useConfirmedAction'
+import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import {
   GroupRelationshipRow,
   relationshipDetails
@@ -13,12 +15,18 @@ import { participationExplanation } from './participationExplanation'
 
 const itself = (list: React.ReactElement): React.ReactElement => list
 
+/**
+ * The divisions a team plays in, or the teams that play in a division, one
+ * card of rows. A row that ends collapses out of the card, and the last one
+ * takes with it all the list is drawn in; one that comes grows in the same way.
+ */
 export function ParticipationList({
   client,
   owner,
   groups,
   disabled = false,
   onLeft,
+  gap = 0,
   around = itself
 }: {
   client: TeamStationClient
@@ -26,12 +34,16 @@ export function ParticipationList({
   groups: PublicGroup[]
   disabled?: boolean
   onLeft: () => void
+  /** The gap the page leaves above the list, which comes and goes with it. */
+  gap?: number
   /**
-   * What the list is drawn in, while there is one. The sheet that ended the
-   * last participation is drawn beside it, and stays until it has left.
+   * What the list is drawn in, while there is one and as it leaves. The sheet
+   * that ended the last participation is drawn beside it, and stays until it
+   * has left.
    */
   around?: (list: React.ReactElement) => React.ReactElement
 }): React.ReactElement {
+  const styles = getStyles(useTheme())
   const divisionSide = owner.kind === 'division'
   const confirmation = useConfirmedAction(
     client,
@@ -54,21 +66,27 @@ export function ParticipationList({
     shown.current.client === client &&
     shown.current.kind === owner.kind &&
     shown.current.id === owner.id
+  // What the list goes on drawing as it leaves.
+  const kept = useRef(groups)
+  if (groups.length > 0) kept.current = groups
+  const listed = kept.current
+  const rows = useMemo(
+    () => listed.map(group => ({ id: group.id, group })),
+    [listed]
+  )
   const list = (
     <>
       {divisionSide && <SectionHeader title="Participating teams" />}
       {/* Each side's collection is one shared card. */}
-      <ActionList
-        bounded
+      <FieldRowsCard
+        fields={rows}
         testID={
           divisionSide
             ? 'participating-teams-list'
             : 'division-participations-card'
         }
-      >
-        {groups.map(group => (
+        row={({ group }) => (
           <GroupRelationshipRow
-            key={group.id}
             group={group}
             action={divisionSide ? 'End' : 'Leave'}
             label={
@@ -109,14 +127,20 @@ export function ParticipationList({
               })
             }}
           />
-        ))}
-      </ActionList>
+        )}
+      />
     </>
   )
   return (
     <>
-      {groups.length > 0 && around(list)}
+      <Reveal shown={groups.length > 0} gapBefore={gap} style={styles.section}>
+        {around(list)}
+      </Reveal>
       {confirmation.sheet}
     </>
   )
 }
+
+const getStyles = cacheStyles((theme: Theme) => ({
+  section: { gap: theme.rem(0.75) }
+}))

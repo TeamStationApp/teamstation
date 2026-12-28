@@ -39,6 +39,7 @@ import { DangerText } from './DangerText'
 import { type AppModalProps, Modal } from './Modal'
 import { createModalPresence, ModalPresenceProvider } from './modalPresence'
 import { PeopleList, peopleSubtitle, PersonRow } from './PeopleList'
+import { Reveal, type RevealProps } from './Reveal'
 import { leagueTint, personTint, teamTint } from './teamTile'
 import { useConfirmedAction } from './useConfirmedAction'
 
@@ -359,6 +360,45 @@ describe('relationship list presentation and confirmation', () => {
       ['division', 'two']
     ])
     expect(changed).equals(1)
+  })
+  it('collapses a team that ended out of the card, and the list with the last', async () => {
+    const putBack = preferMotion(false)
+    try {
+      const draw = (groups: PublicGroup[]): React.ReactElement => (
+        <ParticipationList
+          client={api}
+          owner={{ kind: 'division', id: 'division', name: 'Demo Division' }}
+          groups={groups}
+          onLeft={() => {}}
+        />
+      )
+      const both = [group('team'), group('team', 'two')]
+      await render(draw(both))
+      await layOutAll()
+      const card = document.querySelector<HTMLElement>(
+        '[data-testid="participating-teams-list"]'
+      )!
+      // Two rows and the divider between them, on a card with no padding.
+      expect(card.children).lengthOf(3)
+      expect(['', '0px']).includes(getComputedStyle(card).padding)
+      const list = propsAbove<RevealProps>(card, Reveal).at(-1)!
+      expect(list.style).deep.equals({ gap: tsBallpark.rem(0.75) })
+      const first = find('End participation for Demo one')!
+      const second = find('End participation for Demo two')!
+      await render(draw(both.slice(1)))
+      expect(first.closest('[inert]')).not.equals(null)
+      expect(second.closest('[inert]')).equals(null)
+      await settle(500)
+      expect(document.contains(first)).equals(false)
+      expect(document.contains(second)).equals(true)
+      await render(draw([]))
+      expect(text().toLowerCase()).includes('participating teams')
+      expect(second.closest('[inert]')).not.equals(null)
+      await settle(500)
+      expect(text()).equals('')
+    } finally {
+      putBack()
+    }
   })
   it('invalidates pending confirmation when an item disappears or permissions change', async () => {
     let writes = 0
