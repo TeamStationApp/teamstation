@@ -21,6 +21,7 @@ import { addedNotice, missingPeople } from '../../../rigs/people/addPeopleLogic'
  */
 
 const RESULTS = '[data-testid="account-search-results"]'
+const ROWS = `${RESULTS} [role="button"]`
 const WINDOW = { width: 1280, height: 900 }
 
 interface Sheet {
@@ -30,6 +31,8 @@ interface Sheet {
   search: string
   /** Member `n`'s name as the search lists it. */
   name: (n: number) => string
+  /** Member `n`'s affiliation line, as Demo Hawks' administrator may read it. */
+  line: (n: number) => string
 }
 
 /** Demo Hawks' Add People, open for its administrator. */
@@ -47,7 +50,8 @@ async function openSheet(ctx: HarnessContext): Promise<Sheet> {
     world,
     web,
     search: world.ids.memberSearch,
-    name: n => world.ids[`member${n}Name`]
+    name: n => world.ids[`member${n}Name`],
+    line: n => world.ids[`member${n}Line`]
   }
 }
 
@@ -104,6 +108,33 @@ async function nonceMasks(
       ? { text: pattern }
       : { text: pattern, index: String(index) }
   })
+}
+
+/** The results on show, top to bottom: each row's label, tile, name and affiliation line. */
+async function resultRows(
+  web: WebSession
+): Promise<
+  Array<{ label: string | null; tile: string; name: string; line: string }>
+> {
+  return await web.web.evaluate(
+    (rows: string) =>
+      Array.from(document.querySelectorAll(rows)).map(row => {
+        const tile = row.querySelector('[data-testid="emblem"]')
+        const words = row.lastElementChild
+        if (tile === null || words === null || words.children.length === 0)
+          throw new Error(`A result row of another shape: ${row.outerHTML}`)
+        const [name, ...lines] = Array.from(words.children).map(
+          child => (child as HTMLElement).innerText
+        )
+        return {
+          label: row.getAttribute('aria-label'),
+          tile: (tile as HTMLElement).innerText,
+          name,
+          line: lines.join('\n')
+        }
+      }),
+    ROWS
+  )
 }
 
 /** Waits until nothing matches `css`. */
@@ -211,7 +242,7 @@ export default defineHarness({
   scenarios: {
     overlay: async ctx => {
       const sheet = await openSheet(ctx)
-      const { web, name } = sheet
+      const { web, name, line } = sheet
       const emailTop = async (): Promise<number> =>
         await web.web.evaluate((selector: string) => {
           const field = document.querySelector(selector)
@@ -224,35 +255,29 @@ export default defineHarness({
         const before = await emailTop()
         await fill(web, 'Search users', sheet.search)
         await web.m.assertVisible({ text: `Select ${name(0)}`, timeout: 10000 })
-        const shown = await web.web.evaluate(
-          (rows: string) => document.querySelectorAll(rows).length,
-          `${RESULTS} [role="button"]`
-        )
+        const shown = await resultRows(web)
         const top = await emailTop()
-        const identity = await web.web.evaluate(
-          (row: string) => {
-            const found = document.querySelector(row)
-            if (found === null) throw new Error(`No row at ${row}`)
-            return found.textContent
-          },
-          `[aria-label="Select ${name(0)}"]`
-        )
         await ctx.checkpoint('account-results', {
           expect: [
             { text: `Select ${name(0)}` },
             { id: 'account-search-results' }
           ],
-          // The sheet's form and the overlay around the rows. Everything that
-          // carries this run's names is masked: the search, each result row,
-          // every control labelled with a name (the account row and its
-          // emblem, whose colour follows the account), and every drawn text
-          // that names the world's team or people.
+          // The sheet's form, and the overlay with each row's affiliation
+          // line. Everything that carries this run's names is masked: the
+          // search, each result's tile, whose colour follows the account, and
+          // its name, every other control labelled with a name (the account
+          // row and its emblem), and every drawn text that names the world's
+          // team or people.
           golden: {
             mask: [
               { css: '[aria-label="Search users"]' },
-              { css: `${RESULTS} [role="button"]`, every: true },
+              { css: `${ROWS} [data-testid="emblem"]`, every: true },
               {
-                css: `[aria-label*="${nonceOf(sheet.search)}"]`,
+                css: `${ROWS} > :last-child > :first-child`,
+                every: true
+              },
+              {
+                css: `[aria-label*="${nonceOf(sheet.search)}"]:not(${ROWS})`,
                 every: true
               },
               ...(await nonceMasks(web, nonceOf(sheet.search)))
@@ -260,12 +285,22 @@ export default defineHarness({
           },
           readBack: async () => {
             // Five of the six, over the form: the address field stays put.
-            expect(shown, 'results').equals(5)
+            // Each has its initials, and under its name the line of its
+            // teams, guardians or guarded players. The first also plays on
+            // Demo Eagles, in league B, which the searcher may not see and
+            // so does not read.
+            expect(shown, 'results').deep.equals(
+              [0, 1, 2, 3, 4].map(n => ({
+                label: `Select ${name(n)}`,
+                tile: 'MB',
+                name: name(n),
+                line: line(n)
+              }))
+            )
+            expect(line(1)).equals('Guardian of Cal Ripken · Demo Owls')
+            expect(line(2)).equals('Guardians: Freddie Freeman · Demo Owls')
+            expect(line(4)).equals('Demo Robins')
             expect(top, 'the address field').equals(before)
-            // The row's initials, and an affiliation line that names only
-            // teams the searcher may see: not Demo Eagles, in league B.
-            expect(identity).includes('MB')
-            expect(identity).not.includes('Demo Eagles')
           }
         })
       })
@@ -289,6 +324,12 @@ export default defineHarness({
           { id: 'account-search-results', absent: true }
         ]
       })
+      // The sixth plays only on Demo Eagles, so has no line at all.
+      await fill(web, 'Search users', `${sheet.search}5`)
+      await web.m.assertVisible({ text: `Select ${name(5)}`, timeout: 10000 })
+      expect(await resultRows(web)).deep.equals([
+        { label: `Select ${name(5)}`, tile: 'MB', name: name(5), line: '' }
+      ])
       // Nothing found says so; Escape and Close each put the results away.
       await fill(web, 'Search users', 'Nobody matching')
       await contains(web, 'No accounts match')
