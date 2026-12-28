@@ -1,4 +1,5 @@
 import { type AddressInfo, connect, createServer, type Socket } from 'node:net'
+import { mock } from 'node:test'
 
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
@@ -55,6 +56,7 @@ describe('Valkey keepalive and bounded recovery', function () {
   })
 
   afterEach(async function () {
+    mock.timers.reset()
     for (const close of closing.splice(0)) await close()
     for await (const keys of admin.scanIterator({ MATCH: `${prefix}:*` }))
       if (keys.length > 0) await admin.del(keys)
@@ -435,6 +437,9 @@ describe('Valkey keepalive and bounded recovery', function () {
   })
 
   it('uses one first-connection budget and a 500 ms budget on later feed calls', async function () {
+    // Only this test moves the clock the budgets run on. The connection is
+    // real and opens in its own time, within the suite's limit.
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
     const feed = new ValkeyFeed({
       url: testRedisUrl,
       prefix,
@@ -444,26 +449,54 @@ describe('Valkey keepalive and bounded recovery', function () {
     closing.push(async () => {
       await feed.close()
     })
-    const publisher = (feed as unknown as { publisher: ScoreboardClient })
-      .publisher
+    const internals = feed as unknown as {
+      publisher: ScoreboardClient
+      publisherConnecting: Promise<void>
+    }
     let attempts = 0
-    Object.assign(publisher, {
+    let sent = (): void => undefined
+    Object.assign(internals.publisher, {
       get: async () => {
         attempts++
+        sent()
         return await new Promise(() => undefined)
       }
     })
-    for (const budget of [100, 500]) {
-      const started = Date.now()
-      let failed = false
-      try {
-        await feed.leader()
-      } catch {
-        failed = true
-      }
-      expect(failed).equals(true)
-      expect(Date.now() - started).within(budget - 10, budget + 150)
+    const calling = (): { sending: Promise<void>; problem: () => unknown } => {
+      let problem: unknown
+      // A call that fails before its command is sent ends the wait for it.
+      const sending = new Promise<void>((resolve, reject) => {
+        sent = resolve
+        feed.leader().catch((error: unknown) => {
+          problem = error
+          reject(error)
+        })
+      })
+      return { sending, problem: () => problem }
     }
+    // A call's failure is seen only once the event loop has turned.
+    const pass = async (ms: number): Promise<void> => {
+      mock.timers.tick(ms)
+      await new Promise(resolve => setImmediate(resolve))
+    }
+
+    // Connecting takes 60 ms of the first call's 100, its command the rest.
+    const first = calling()
+    mock.timers.tick(60)
+    await first.sending
+    await pass(39)
+    expect(first.problem()).equals(undefined)
+    await pass(1)
+    expect(first.problem()).instanceOf(ValkeyTimeout)
+
+    // Later calls are those after the connection has settled.
+    await internals.publisherConnecting
+    const later = calling()
+    await later.sending
+    await pass(499)
+    expect(later.problem()).equals(undefined)
+    await pass(1)
+    expect(later.problem()).instanceOf(ValkeyTimeout)
     expect(attempts).equals(2)
   })
 

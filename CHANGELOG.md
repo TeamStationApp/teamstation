@@ -6,6 +6,7 @@
 - fixed: Tests: the roster editor's test bundles build in batches that read the app once, instead of once a bundle, so the check of those bundles no longer runs out of time
 - fixed: Tests: the live scoreboard's tests of a database short of connections wait for each check, instead of failing on a busy test machine
 - fixed: Tests: the rating wheel's tests turn its frames by hand, instead of failing on a busy test machine
+- fixed: Tests: the test of how long the change feed's calls wait for Valkey moves its own clock, instead of failing when the connection opens slowly
 - fixed: In the phone apps, buttons draw their icons whole, instead of losing a sliver off the bottom of icons such as Share and the settings gear
 - changed: On the web, what fades in place of something else, such as an icon, a label or a message, slows to a stop instead of fading at a constant rate
 - changed: Test infrastructure: the runner uses Mason's 2.14.0 client, and a test can set reduced motion and a phone's safe-area insets on a shared mesh browser through Mason's own emulation; a test that also reads the page's network log stays blocked until Mason releases one
