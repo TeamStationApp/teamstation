@@ -11,6 +11,7 @@ import {
 
 import { asHttpsUrl } from '../common/distribution'
 import { asAppLinksConfig, asOrigin } from './appLinks/config'
+import { GOOGLE_ISSUER } from './auth/google/settings'
 import type { SpaceSettings } from './media/spacesHls'
 import { asOAuthConfig } from './oauth/config'
 
@@ -37,6 +38,22 @@ export const asServerConfig = asObject({
    * map sends no `Referer`, so it cannot carry an HTTP-referrer restriction.
    */
   googleMaps: asOptional(asObject({ webApiKey: asString })),
+  /**
+   * Sign in with Google: the web client's credentials, and which of the
+   * website and the two apps offer it. Without credentials, none does.
+   * `issuer` is Google unless a test names a stand-in: `https`, or `http` on
+   * 127.0.0.1 (`src/server/auth/google/settings.ts`).
+   */
+  googleSignIn: asOptional(
+    asObject({
+      clientId: asString,
+      clientSecret: asString,
+      issuer: asOptional(asString, GOOGLE_ISSUER),
+      web: asOptional(asBoolean, false),
+      ios: asOptional(asBoolean, false),
+      android: asOptional(asBoolean, false)
+    })
+  ),
   /** The address-search and geocoding service (Photon) of a server with no Google Places key. */
   eventGeocoderUrl: asOptional(asString),
   googlePlaces: asOptional(
