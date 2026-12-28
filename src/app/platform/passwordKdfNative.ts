@@ -2,10 +2,8 @@ import {
   type ArgonParameters,
   asArgonParameters,
   bytesHex,
-  hexBytes,
-  legacyPasswordBytes,
-  MAX_PASSWORD_BYTES,
-  passwordBytes
+  hashedPasswordBytes,
+  hexBytes
 } from '../../common/passwordProtocol'
 
 export interface NativeArgonInput {
@@ -24,13 +22,7 @@ export async function nativePasswordKdf(
   { asGiven = false }: { asGiven?: boolean } = {}
 ): Promise<string> {
   const p = asArgonParameters(parameters)
-  const bytes = asGiven
-    ? legacyPasswordBytes(password)
-    : passwordBytes(password)
-  if (bytes.length > MAX_PASSWORD_BYTES) {
-    bytes.fill(0)
-    throw new Error('Password is too long')
-  }
+  const bytes = hashedPasswordBytes(password, asGiven)
   try {
     const result = await derive({
       password: bytes,
