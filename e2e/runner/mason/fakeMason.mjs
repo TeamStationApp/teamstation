@@ -362,7 +362,10 @@ export function startFakeMason({
     if (at >= 0) {
       const [row] = state.refusals.splice(at, 1)
       if (row.throws != null) throw row.throws
-      return refusal(row.status, row.error)
+      return answer(row.status, {
+        error: row.error,
+        ...(row.code == null ? {} : { code: row.code })
+      })
     }
     if (headers.Authorization !== `Bearer ${key}`)
       return refusal(401, 'Not signed in')
@@ -384,9 +387,9 @@ export function startFakeMason({
     fetchFn,
     state,
     calls: state.calls,
-    /** The next `method` call whose path matches (and whose body `when` accepts) answers `status` and `error`, or throws `throws`. */
-    refuse: (method, path, status, error, throws, when) =>
-      state.refusals.push({ method, path, status, error, throws, when }),
+    /** The next `method` call whose path matches (and whose body `when` accepts) answers `status`, `error` and `code`, or throws `throws`. */
+    refuse: (method, path, status, error, throws, when, code) =>
+      state.refusals.push({ method, path, status, error, throws, when, code }),
     /** The next machines made end this way at their first read, one each, in order. */
     endWith: (...endings) => state.endings.push(...endings),
     machine: id => state.machines.get(id),

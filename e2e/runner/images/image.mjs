@@ -31,6 +31,9 @@ export const IMAGE_SH = join(HERE, 'stack.sh')
 export const STREAMTEST_JSON = join(HERE, 'streamtest.json')
 export const STREAMTEST_SH = join(HERE, 'streamtest.sh')
 
+/** The builder's disk floor: a VM host gives a VM 10 GB by default, which the image's packages nearly fill. DigitalOcean's 4-core sizes carry 160 GB. */
+export const BUILDER_DISK_GB = 50
+
 /** The image's settings. */
 export const imageConfig = (file = IMAGE_JSON) =>
   JSON.parse(readFileSync(file, 'utf8'))
@@ -137,6 +140,7 @@ export async function imageSnapshot(
         labels: [BUILDER_LABEL, ...labels],
         ttlMinutes: BUILDER_TTL_MINUTES,
         size: config.builderSize,
+        minDiskGb: BUILDER_DISK_GB,
         region
       }),
       { say, onCreated: made => (builder = made) }
