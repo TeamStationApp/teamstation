@@ -316,7 +316,9 @@ solid yellow bottom sheet in every theme, with dark readable text, rounded top
 corners and a slight shadow. Its single primary action is a content-width blue
 pill centered at the bottom; dismiss through the close control or backdrop.
 Keep available content visible behind the sheet. Game video restrictions keep
-the main poster, camera choices and highlight thumbnails visible. Open the
+the main poster and the camera choices visible for everybody who may not watch.
+A signed-in nonmember keeps the highlight thumbnails too. Signed out, the
+highlights are an inline login card, and the list is not asked for. Open the
 warning only on a playback attempt, and never load restricted video sources.
 Signed-out viewers see Log in / Sign up; signed-in nonmembers can request
 membership in one participating team, subject to administrator approval.

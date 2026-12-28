@@ -1231,6 +1231,13 @@ const gameIdParam = {
   schema: { type: 'string' }
 }
 
+const highlightKeyParam = {
+  name: 'key',
+  in: 'path',
+  required: true,
+  schema: { type: 'string' }
+}
+
 /**
  * A queued write's key: the same request sent again with it is answered as
  * the first was and writes nothing; the same key on another request is 409.
@@ -2127,7 +2134,9 @@ const nodeSettingsSchema = {
         },
         // Not required: a body from an app before the setting keeps the
         // node's own.
-        tailSec: { type: 'number', minimum: 0, maximum: 600 }
+        tailSec: { type: 'number', minimum: 0, maximum: 600 },
+        // Nor this one: how many days a shared highlight's link works.
+        shareDays: { type: 'integer', minimum: 1, maximum: 365 }
       }
     }
   }
@@ -5982,6 +5991,9 @@ export function openApiDocument(version: string): OpenApiDocument {
             '`coachSides` is the sides whose team the caller coaches or ' +
             'assists (the coach or assistant flag, which every admin of the ' +
             'team holds), and so whose lineup they may save. ' +
+            '`canShare` is whether the caller may make links to its ' +
+            'highlights: a player of either team, their guardian, or anybody ' +
+            'who holds a role on one. ' +
             '`assignedRoles` lists the caller’s roles by `away` and `home`, ' +
             'including division/league inheritance but excluding implied privileges. ' +
             'It filters hero actions only; authorization flags remain unchanged. ' +
@@ -5995,7 +6007,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             'alone (`h`, `e`, `bb`, `k`, `hr` and `hbp` are null), the line ' +
             'score\u2019s `innings` carry each inning\u2019s `num` and each side\u2019s `runs` ' +
             'alone, and ' +
-            '`canScore` and `canDj` are false and `coachSides` empty. ' +
+            '`canScore`, `canDj` and `canShare` are false and `coachSides` empty. ' +
             'Private notes, arrival timing, ingest details, scoring ownership and ' +
             'scoreboard access are null in this public projection. Playback ' +
             'and detailed statistics still require team membership. ' +
@@ -7755,16 +7767,17 @@ export function openApiDocument(version: string): OpenApiDocument {
             'at `startOffsetSec` and stops at `endOffsetSec`, the node’s ' +
             '`highlights.tailSec` past the play or the end of the recording. When the ' +
             "game's plays did not add up to its imported line score, " +
-            '`withheld` is `scoreMismatch` and the list is empty. Guests and ' +
-            'nonmembers may read the list and signed stills; playback remains members-only.',
-          security: [],
+            '`withheld` is `scoreMismatch` and the list is empty. Anybody ' +
+            'signed in may read the list and its signed stills; playback ' +
+            'remains members-only.',
+          security: [{ bearer: [] }],
           parameters: [
             {
               name: 'personalized',
               in: 'query',
               schema: { type: 'string', enum: ['1'] },
               description:
-                'Omitted: public preview behavior. 1 requires signed-in playback access (404 otherwise) and adds preferred, true when the viewer or a guarded player is credited, including assists.'
+                'Omitted: the list as anybody signed in reads it. 1 requires playback access (404 otherwise) and adds preferred, true when the viewer or a guarded player is credited, including assists.'
             },
             {
               name: 'participant',
@@ -7782,6 +7795,152 @@ export function openApiDocument(version: string): OpenApiDocument {
           ],
           responses: {
             200: { description: 'Highlights in game order, oldest first' },
+            400: errorResponse,
+            401: errorResponse,
+            404: errorResponse
+          }
+        }
+      },
+      '/games/{gameId}/highlight-links': {
+        post: {
+          summary: 'Make a link that plays one highlight',
+          description:
+            'For a player of either team, their guardian, or anybody who holds ' +
+            'a role on one (`canShare`). Whoever has the link plays the ' +
+            'highlight without signing in, until `expiresAt`: the node’s ' +
+            '`highlights.shareDays` from now, which a later change of that ' +
+            'setting does not move. Every call makes a new link. A play the ' +
+            'video’s highlight list does not show is 404.',
+          security: [{ bearer: [] }],
+          parameters: [gameIdParam],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['videoId', 'atBatIndex'],
+                  properties: {
+                    videoId: { type: 'string' },
+                    atBatIndex: {
+                      type: 'integer',
+                      minimum: 0,
+                      description: 'The highlight’s own `atBatIndex`'
+                    }
+                  }
+                }
+              }
+            }
+          },
+          responses: {
+            201: {
+              description: 'The link',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    required: ['key', 'url', 'expiresAt'],
+                    properties: {
+                      key: {
+                        type: 'string',
+                        description: '22 Base58 characters, which name nothing'
+                      },
+                      url: { type: 'string', description: 'The page to share' },
+                      expiresAt: { type: 'string', format: 'date-time' }
+                    }
+                  }
+                }
+              }
+            },
+            400: errorResponse,
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse
+          }
+        }
+      },
+      '/highlight-links/{key}': {
+        get: {
+          summary: 'What a shared highlight’s link plays',
+          description:
+            'Answered to whoever has the link, signed in or not. It says where ' +
+            'the highlight starts and stops in the recording, and names no ' +
+            'person, team, score or game. An unknown or expired key, a hidden ' +
+            'or deleted video, a play no longer on show and a game whose ' +
+            'highlights are withheld are one 404.',
+          security: [],
+          parameters: [highlightKeyParam],
+          responses: {
+            200: {
+              description: 'The highlight',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    required: [
+                      'startOffsetSec',
+                      'endOffsetSec',
+                      'stillUrl',
+                      'playback',
+                      'expiresAt'
+                    ],
+                    properties: {
+                      startOffsetSec: { type: 'number' },
+                      endOffsetSec: { type: 'number' },
+                      stillUrl: {
+                        type: 'string',
+                        description:
+                          'One frame at the moment of the play, signed'
+                      },
+                      playback: {
+                        type: 'object',
+                        description:
+                          'As `/videos/{videoId}/playback` answers a member: a ' +
+                          'signed `url`, good until its own `expiresAt`.'
+                      },
+                      expiresAt: {
+                        type: 'string',
+                        format: 'date-time',
+                        description: 'When the link stops working'
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            404: errorResponse
+          }
+        }
+      },
+      '/highlight-links/{key}/viewers': {
+        post: {
+          summary: 'Open a shared highlight’s game as whoever is signed in',
+          description:
+            'Lets the caller see that one game as a member does, for good, and ' +
+            'nothing else of its teams. Asking again grants nothing new. A ' +
+            'machine token is refused.',
+          security: [{ bearer: [] }],
+          parameters: [highlightKeyParam],
+          responses: {
+            200: {
+              description:
+                'The game, its video, and where the highlight starts',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    required: ['gameId', 'videoId', 'startOffsetSec'],
+                    properties: {
+                      gameId: { type: 'string' },
+                      videoId: { type: 'string' },
+                      startOffsetSec: { type: 'number' }
+                    }
+                  }
+                }
+              }
+            },
+            401: errorResponse,
+            403: errorResponse,
             404: errorResponse
           }
         }

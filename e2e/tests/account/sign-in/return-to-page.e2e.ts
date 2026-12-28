@@ -96,10 +96,13 @@ export default defineHarness({
       // The second camera, not the one the link named.
       await m.tapOn({ text: 'First Base' })
       await m.tapOn({ text: 'Play game video' })
+      // The highlights' login card, under the sheet, has a button of the same
+      // words: the sheet's is the one below its message.
+      const asked = { text: 'Log in or create an account first.*' }
       await ctx.checkpoint('asked-to-sign-in', {
-        expect: [{ text: 'Log in / Sign up' }]
+        expect: [asked, { text: 'Log in / Sign up' }]
       })
-      await m.tapOn({ text: 'Log in / Sign up' })
+      await m.tapOn({ text: 'Log in / Sign up', below: asked })
       await typeIntoField(m, EMAIL_FIELD, guest.email)
       await m.pressKey({ key: 'ENTER' })
       await ctx.checkpoint('code-requested', {

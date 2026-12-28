@@ -499,6 +499,81 @@ describe('api client', function () {
     ])
   })
 
+  it('makes a link to one highlight', async function () {
+    const link = {
+      key: '7Yq3nWcR',
+      url: 'https://app.example.test/h/7Yq3nWcR',
+      expiresAt: '2026-05-09T18:00:00.000Z'
+    }
+    const { fetch, calls } = stubFetch(201, link)
+    const client = new TeamStationClient({
+      baseUrl: 'http://example.com/api/v1',
+      fetch
+    })
+    expect(
+      await client.makeHighlightLink('game/one', {
+        videoId: 'video-1',
+        atBatIndex: 4
+      })
+    ).deep.equals(link)
+    expect(calls[0].method).equals('POST')
+    expect(calls[0].url).equals(
+      'http://example.com/api/v1/games/game%2Fone/highlight-links'
+    )
+    expect(JSON.parse(calls[0].body!)).deep.equals({
+      videoId: 'video-1',
+      atBatIndex: 4
+    })
+  })
+
+  it('reads a shared highlight, and keeps nothing its cleaner does not name', async function () {
+    const shared = {
+      startOffsetSec: 22,
+      endOffsetSec: 57,
+      stillUrl: '/api/v1/videos/video-1/still?t=52&sig=s',
+      playback: {
+        videoId: 'video-1',
+        storage: 'disk',
+        url: '/api/v1/media/video-1?sig=s',
+        expiresAt: '2026-05-02T19:00:00.000Z',
+        durationSec: 600,
+        unavailable: false
+      },
+      expiresAt: '2026-05-09T18:00:00.000Z'
+    }
+    const { fetch, calls } = stubFetch(200, { ...shared, batter: 'Babe Ruth' })
+    const answer = await new TeamStationClient({
+      baseUrl: 'http://example.com/api/v1',
+      fetch
+    }).sharedHighlight('7Yq3nWcR')
+    expect(answer).to.include({
+      startOffsetSec: 22,
+      endOffsetSec: 57,
+      stillUrl: shared.stillUrl,
+      expiresAt: shared.expiresAt
+    })
+    expect(answer.playback.url).equals(shared.playback.url)
+    expect(answer).not.to.have.property('batter')
+    expect(calls[0].url).equals(
+      'http://example.com/api/v1/highlight-links/7Yq3nWcR'
+    )
+  })
+
+  it("asks to be let into a shared highlight's game", async function () {
+    const game = { gameId: 'game-1', videoId: 'video-1', startOffsetSec: 22 }
+    const { fetch, calls } = stubFetch(200, game)
+    expect(
+      await new TeamStationClient({
+        baseUrl: 'http://example.com/api/v1',
+        fetch
+      }).viewSharedHighlight('7Yq3nWcR')
+    ).deep.equals(game)
+    expect(calls[0].method).equals('POST')
+    expect(calls[0].url).equals(
+      'http://example.com/api/v1/highlight-links/7Yq3nWcR/viewers'
+    )
+  })
+
   it('lists, makes and revokes the account’s API keys', async function () {
     const key = {
       id: 'uak_1',

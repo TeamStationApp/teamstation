@@ -45,6 +45,7 @@ const scratchName = `teamstation_highlights_${Date.now()}`
 const scratchUrl = adminUrl.replace(/\/[^/]*$/, `/${scratchName}`)
 
 const ADMIN = 'tok_highlights_admin_0000000000000000'
+const READER = 'tok_highlights_reader_000000000000000'
 
 const admin = mintUserId(() => false)
 const ada = mintUserId(id => id === admin.userId)
@@ -593,8 +594,8 @@ describe('the highlight routes', function () {
       await rename('Fernando', 'Tatis')
     })
 
-    // Read by the site administrator, who reads every name in full; a video's
-    // highlights read signed out name them in the public format.
+    // Read by the site administrator, who reads every name in full; anybody
+    // else signed in reads them in the public format, and nobody signed out.
     it("words a video's titles and descriptions, naming each person once", async function () {
       expect(await videoAnswer()).deep.equals([
         {
@@ -612,12 +613,14 @@ describe('the highlight routes', function () {
           description: 'Top 1st: Kyle Tucker singles. Kyle Tucker scores. 0–0'
         }
       ])
-      const signedOut = (await (
-        await fetch(`${base}/videos/${namedGame.videoId}/highlights`)
+      const path = `${base}/videos/${namedGame.videoId}/highlights`
+      const reader = (await (
+        await fetch(path, { headers: { authorization: `Bearer ${READER}` } })
       ).json()) as { highlights: Array<{ title: string }> }
-      expect(
-        signedOut.highlights.map(highlight => highlight.title)
-      ).deep.equals([
+      const signedOut = await fetch(path)
+      expect(signedOut.status).equals(401)
+      expect(await signedOut.text()).not.includes('Fernando')
+      expect(reader.highlights.map(highlight => highlight.title)).deep.equals([
         'Home run: Fernando T',
         'Out at 1st: Fernando T (1B) from Adam L (SS)',
         'Single: Kyle Tucker'
@@ -699,13 +702,18 @@ describe('the highlight routes', function () {
     )
     await db
       .insertInto('auth_sessions')
-      .values({
-        id: makeId('authSession'),
-        user_id: userIdOfGumbo(admin.userId),
-        token_hash: hashToken(ADMIN),
-        created_at: now,
-        expires_at: new Date(now.getTime() + 3_600_000)
-      })
+      .values(
+        [
+          { made: admin, token: ADMIN },
+          { made: dee, token: READER }
+        ].map(({ made, token }) => ({
+          id: makeId('authSession'),
+          user_id: userIdOfGumbo(made.userId),
+          token_hash: hashToken(token),
+          created_at: now,
+          expires_at: new Date(now.getTime() + 3_600_000)
+        }))
+      )
       .execute()
     await db
       .insertInto('teams')

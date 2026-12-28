@@ -402,7 +402,8 @@ describe("Tess's deny list", function () {
       'routes/account.ts',
       'routes/merges.ts',
       'routes/onboarding.ts',
-      'routes/pictures.ts'
+      'routes/pictures.ts',
+      'routes/teams.ts'
     ])
   })
 

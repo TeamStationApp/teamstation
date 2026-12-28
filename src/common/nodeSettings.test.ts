@@ -48,7 +48,8 @@ describe('node settings', function () {
         leadSec: 30,
         leadSecByEventType: { strikeout: 10 },
         mergeWithinSec: 5,
-        tailSec: 5
+        tailSec: 5,
+        shareDays: 7
       },
       distribution: { betaBuildsUrl: '', appStoreUrl: '', iosAppStoreUrl: '' },
       jev: { configured: false },
@@ -384,6 +385,31 @@ describe('node settings', function () {
       asNodeSettings({ ...defaultNodeSettings, highlights: older }).highlights
         .tailSec
     ).equals(5)
+  })
+
+  it('keeps a shared highlight’s link 1 to 365 whole days, 7 by default', function () {
+    for (const value of [1, 7, 365])
+      expect(
+        asNodeSettings(with_(s => (s.highlights.shareDays = value))).highlights
+          .shareDays
+      ).equals(value)
+    for (const value of [0, -1, 366, 1.5, Number.NaN, '7', false])
+      expect(
+        refused(
+          with_(s => {
+            ;(s.highlights as { shareDays: unknown }).shareDays = value
+          })
+        ),
+        String(value)
+      ).equals(
+        'highlights.shareDays must be a whole number of days from 1 to 365'
+      )
+    // A document saved by an app from before the setting.
+    const { shareDays: _days, ...older } = defaultNodeSettings.highlights
+    expect(
+      asNodeSettings({ ...defaultNodeSettings, highlights: older }).highlights
+        .shareDays
+    ).equals(7)
   })
 
   it('refuses each value out of range, naming it', function () {

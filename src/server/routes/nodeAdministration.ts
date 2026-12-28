@@ -219,16 +219,20 @@ export function nodeAdministrationRoutes(
     requireActor,
     withAsync(async (req, res) => {
       if (req.actor == null) throw unauthorized()
-      // An app from before a highlight's tail was a setting sends none: the
-      // node's own stays, rather than going back to the default.
+      // An app from before a highlight's tail or a shared link's days were
+      // settings sends none: the node's own stays, rather than going back to
+      // the default.
       const body = req.body as { highlights?: Record<string, unknown> } | null
       const highlights = body?.highlights
       if (
         highlights != null &&
         typeof highlights === 'object' &&
-        highlights.tailSec == null
-      )
-        highlights.tailSec = (await highlightSettings(db, true)).tailSec
+        (highlights.tailSec == null || highlights.shareDays == null)
+      ) {
+        const own = await highlightSettings(db, true)
+        highlights.tailSec ??= own.tailSec
+        highlights.shareDays ??= own.shareDays
+      }
       const settings = cleanBody(asNodeSettingsUpdate, req.body)
       const { replacedSampleKey } = await setNodeSettings(
         db,

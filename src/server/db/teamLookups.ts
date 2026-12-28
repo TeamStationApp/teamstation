@@ -1,6 +1,7 @@
 import type { Kysely } from 'kysely'
 
 import type { TeamStanding } from '../highlights'
+import { anyOf } from './anyOf'
 import type { Database } from './database'
 
 /**
@@ -30,12 +31,18 @@ export async function teamNames(
  * nobody here runs, is not somebody we put on a screen: we have no roster for
  * them, so a highlight credited to one of their players can only say that
  * *somebody* did something.
+ *
+ * Of the teams in `teamIds`, or of every team on the node when a caller cannot
+ * say which it needs.
  */
 export async function teamStandings(
-  db: Kysely<Database>
+  db: Kysely<Database>,
+  teamIds?: readonly string[]
 ): Promise<Map<string, TeamStanding>> {
+  if (teamIds?.length === 0) return new Map()
   const rows = await db
     .selectFrom('teams')
+    .$if(teamIds != null, qb => qb.where('teams.id', '=', anyOf(teamIds ?? [])))
     .leftJoin('memberships', join =>
       join
         .onRef('memberships.team_id', '=', 'teams.id')

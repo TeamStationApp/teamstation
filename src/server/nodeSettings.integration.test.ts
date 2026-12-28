@@ -60,7 +60,8 @@ describe('node settings', function () {
       leadSec: 20,
       leadSecByEventType: { strikeout: 8, walk: 4 },
       mergeWithinSec: 2,
-      tailSec: 9
+      tailSec: 9,
+      shareDays: 30
     },
     distribution: {
       betaBuildsUrl: 'https://builds.example.test',
@@ -145,10 +146,11 @@ describe('node settings', function () {
         'highlights.leadSec',
         'highlights.leadSecByEventType',
         'highlights.mergeWithinSec',
-        'highlights.tailSec'
+        'highlights.tailSec',
+        'highlights.shareDays'
       ])
       .execute()
-    expect(rows).has.length(13)
+    expect(rows).has.length(14)
     expect(new Set(rows.map(row => row.updated_by))).deep.equals(
       new Set([userIdOfGumbo(105)])
     )
@@ -194,12 +196,12 @@ describe('node settings', function () {
     ).deep.equals(defaultNodeSettings.scoreboard.tvLandscape)
   })
 
-  it('keeps the node’s tail when an app that sends no tailSec saves', async () => {
+  it('keeps the node’s tail and its links’ days when an app that sends neither saves', async () => {
     // The node's own, saved by an app that knows the setting.
     expect(
       (await f.h.request('PUT', '/node/settings', changed, 105)).status
     ).equals(200)
-    const { tailSec: _tail, ...older } = changed.highlights
+    const { tailSec: _tail, shareDays: _days, ...older } = changed.highlights
     const set = await f.h.request(
       'PUT',
       '/node/settings',
@@ -207,11 +209,9 @@ describe('node settings', function () {
       105
     )
     expect(set.status).equals(200)
-    expect((await set.json()).highlights.tailSec).equals(
-      changed.highlights.tailSec
-    )
-    expect((await highlightSettings(f.h.db, true)).tailSec).equals(
-      changed.highlights.tailSec
+    expect((await set.json()).highlights).deep.equals(changed.highlights)
+    expect(await highlightSettings(f.h.db, true)).deep.equals(
+      changed.highlights
     )
   })
 
@@ -597,7 +597,8 @@ describe('node settings', function () {
       ['highlights.leadSec', 900],
       ['highlights.mergeWithinSec', 4],
       ['highlights.leadSecByEventType', { Strikeout: 10 }],
-      ['highlights.tailSec', 'five']
+      ['highlights.tailSec', 'five'],
+      ['highlights.shareDays', 0]
     ]
     for (const [key, value] of rows)
       await f.h.db

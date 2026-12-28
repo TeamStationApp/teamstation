@@ -1386,6 +1386,12 @@ export const asGameDetail = withEventMetadata(
      * server, and false.
      */
     canDj: asOptional(asBoolean, false),
+    /**
+     * Whether this viewer may share the game's highlights: whoever holds a role
+     * on either team or plays on one, and their guardians. Absent from an older
+     * server, and false.
+     */
+    canShare: asOptional(asBoolean, false),
     /** Assigned roles, including division/league inheritance, without implied privileges. UI only. */
     assignedRoles: asOptional(
       asObject({ away: asArray(asRole), home: asArray(asRole) }),
@@ -1409,8 +1415,9 @@ export const asGameDetail = withEventMetadata(
     ),
     /**
      * Whether this caller is not a member of either team, including signed-out viewers: `linescore`
-     * then carries each side's runs alone, `canScore` and `canDj` are false,
-     * and the box score and playback answer `membersOnly`. False for members.
+     * then carries each side's runs alone, `canScore`, `canDj` and `canShare`
+     * are false, and the box score and playback answer `membersOnly`. False
+     * for members.
      */
     nonMemberView: asBoolean,
     /**
@@ -1461,6 +1468,16 @@ export type HighlightsResponse = Omit<
   ReturnType<typeof asHighlightsResponse>,
   'highlights'
 > & { highlights: Highlight[] }
+
+/** A link that plays one highlight, as whoever made it is answered. */
+export const asHighlightLink = asObject({
+  key: asString,
+  /** The page the link opens. */
+  url: asString,
+  /** When it stops working. */
+  expiresAt: asString
+})
+export type HighlightLink = ReturnType<typeof asHighlightLink>
 
 export type TvHighlight = Highlight & { preferred: boolean }
 const asTvHighlights = asObject({
@@ -2199,6 +2216,32 @@ export type Playback = Omit<
   pending?: boolean
   codecs?: string | null
 }
+
+/**
+ * What a shared highlight's link plays, for anybody who has it: the moment,
+ * and nothing about whose it is.
+ */
+export const asSharedHighlight = asObject({
+  startOffsetSec: asNumber,
+  endOffsetSec: asNumber,
+  /** One frame of the video at the moment of the play. */
+  stillUrl: asString,
+  playback: asPlayback,
+  /** When the link stops working. */
+  expiresAt: asString
+})
+export type SharedHighlight = Omit<
+  ReturnType<typeof asSharedHighlight>,
+  'playback'
+> & { playback: Playback }
+
+/** The game a shared highlight is from, once its viewer has been let in. */
+export const asSharedHighlightGame = asObject({
+  gameId: asString,
+  videoId: asString,
+  startOffsetSec: asNumber
+})
+export type SharedHighlightGame = ReturnType<typeof asSharedHighlightGame>
 
 const cleanDivisionSummary = asObject({
   id: asString,
@@ -7860,6 +7903,44 @@ export class TeamStationClient {
       'GET',
       `/videos/${encodeURIComponent(videoId)}/highlights`,
       asHighlightsResponse
+    )
+  }
+
+  /**
+   * Makes a link that plays one highlight for whoever has it, signed in or
+   * not, until it expires. Every call makes a new one.
+   */
+  async makeHighlightLink(
+    gameId: string,
+    play: { videoId: string; atBatIndex: number }
+  ): Promise<HighlightLink> {
+    return await this.request(
+      'POST',
+      `/games/${encodeURIComponent(gameId)}/highlight-links`,
+      asHighlightLink,
+      play
+    )
+  }
+
+  /** What a shared highlight's link plays. It needs no login. */
+  async sharedHighlight(key: string): Promise<SharedHighlight> {
+    return await this.request(
+      'GET',
+      `/highlight-links/${encodeURIComponent(key)}`,
+      asSharedHighlight
+    )
+  }
+
+  /**
+   * Opens a shared highlight's game to whoever is signed in, for good, and
+   * answers where in it the highlight starts.
+   */
+  async viewSharedHighlight(key: string): Promise<SharedHighlightGame> {
+    return await this.request(
+      'POST',
+      `/highlight-links/${encodeURIComponent(key)}/viewers`,
+      asSharedHighlightGame,
+      {}
     )
   }
 

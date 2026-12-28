@@ -33,17 +33,28 @@ export const asUserId: Cleaner<UserId> = raw => {
   return raw
 }
 
-/** Encode a value without losing precision through a JavaScript number. */
-export function userIdOfValue(value: bigint): UserId {
-  if (typeof value !== 'bigint' || value <= 0n || value >= LIMIT) {
-    throw new TypeError('Expected a positive 128-bit user id value')
+/**
+ * A 128-bit value as 22 Base58 characters, padded with the alphabet's zero, so
+ * every value is as long as every other.
+ */
+export function base58Of(value: bigint): string {
+  if (typeof value !== 'bigint' || value < 0n || value >= LIMIT) {
+    throw new TypeError('Expected a 128-bit value')
   }
   let digits = ''
   while (value > 0n) {
     digits = ALPHABET[Number(value % 58n)] + digits
     value /= 58n
   }
-  return 'usr_' + digits.padStart(22, '1')
+  return digits.padStart(22, '1')
+}
+
+/** Encode a value without losing precision through a JavaScript number. */
+export function userIdOfValue(value: bigint): UserId {
+  if (typeof value !== 'bigint' || value <= 0n || value >= LIMIT) {
+    throw new TypeError('Expected a positive 128-bit user id value')
+  }
+  return 'usr_' + base58Of(value)
 }
 
 /** Gumbo documents carry positive safe integers, never strings. */
