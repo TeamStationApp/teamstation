@@ -15,7 +15,7 @@ import {
 } from './targeted'
 
 /**
- * The eight targeted scenarios' steps (`e2e/tests/streaming/targeted/`). Each
+ * The targeted scenarios' steps (`e2e/tests/streaming/targeted/`). Each
  * acts on the synthetic cameras or a watcher, then looks, and records what it
  * saw against what the streaming fixes claim. Times come from the session's
  * clock, so the steps run against a fake session in their unit tests.
@@ -665,78 +665,117 @@ export function panelRowScript(label: string): string {
 /** How long the held camera read waits at most: a backstop, since the scenario releases it after about 90 s. */
 export const PANEL_HOLD_MS = 180_000
 
+/** One scenario of the owner's camera panel with its reads unanswered. */
+interface UnansweredReads {
+  /** The step's id, and the scenario's when it cannot run. */
+  step: string
+  blocked: string
+  expected: string
+  /** How many reads the rule holds; every one when left out. */
+  times?: number
+  /** How many must have been held. */
+  least: number
+}
+
 /**
- * WEB11: the owner's camera panel reads on after a request that is never
- * answered. The stack's fault server holds the panel's next read of the
- * game's cameras (`live-streams`) while SynthC ends, then lets it through.
+ * The owner's camera panel while the stack's fault server holds its reads of
+ * the game's cameras (`live-streams`): SynthC ends meanwhile, and the held
+ * reads are let through 75 s later.
  */
-export const ownerPanel: TargetedScenario = {
-  setup: { synthetic: THREE, watchers: ['chrome'], chromeAs: 'owner' },
-  run: async session => {
-    const chrome = session.watchers.find(w => w.role === 'chrome')!
-    const rules = session.rules
-    if (rules == null || chrome.evaluate == null || chrome.open == null) {
-      await session.record.step(
-        chrome,
-        'owner-panel',
-        'the owner’s camera panel',
-        rules == null ? 'no fault server' : 'no page to read',
-        'blocked'
-      )
-      return
-    }
-    await chrome.open(session.world.links.web)
-    await session.sleep(10_000)
-    const rule = await rules.hold({
-      class: 'live-streams',
-      action: 'hold-then-release',
-      conversation: session.world.world.gameId,
-      times: 1,
-      holdMs: PANEL_HOLD_MS
-    })
-    let matched = 0
-    let settled = 0
-    try {
-      await session.sleep(15_000)
-      await session.publishers.get('SynthC')!.stop()
-      await session.owner.endCamera(
-        session.world.world.gameId,
-        session.streamId('SynthC')
-      )
-      await session.sleep(75_000)
-      settled = await rules.release(rule.id)
-      matched = (await rules.view(rule.id))?.matched ?? 0
-    } finally {
-      await rules.clear(rule.id)
-    }
-    const shown = await waitFor(
-      async () => {
-        const row = (await chrome.evaluate!(panelRowScript('SynthC'))) as
-          string | null
-        return { ok: /ended/i.test(row ?? ''), value: row }
-      },
-      {
-        timeoutMs: 30_000,
-        everyMs: 5000,
-        sleep: session.sleep,
-        now: session.now
+function unansweredReads(what: UnansweredReads): TargetedScenario {
+  const { step, blocked, expected, times, least } = what
+  return {
+    setup: { synthetic: THREE, watchers: ['chrome'], chromeAs: 'owner' },
+    run: async session => {
+      const chrome = session.watchers.find(w => w.role === 'chrome')!
+      const rules = session.rules
+      if (rules == null || chrome.evaluate == null || chrome.open == null) {
+        await session.record.step(
+          chrome,
+          blocked,
+          'the owner’s camera panel',
+          rules == null ? 'no fault server' : 'no page to read',
+          'blocked'
+        )
+        return
       }
-    )
-    await session.record.check(
-      chrome,
-      'owner-panel-unanswered-read',
-      'within 30 s of the held read being answered, the panel shows SynthC ended, without a reload',
-      `${
+      await chrome.open(session.world.links.web)
+      await session.sleep(10_000)
+      const rule = await rules.hold({
+        class: 'live-streams',
+        action: 'hold-then-release',
+        conversation: session.world.world.gameId,
+        ...(times == null ? {} : { times }),
+        holdMs: PANEL_HOLD_MS
+      })
+      let matched = 0
+      let settled = 0
+      try {
+        await session.sleep(15_000)
+        await session.publishers.get('SynthC')!.stop()
+        await session.owner.endCamera(
+          session.world.world.gameId,
+          session.streamId('SynthC')
+        )
+        await session.sleep(75_000)
+        settled = await rules.release(rule.id)
+        matched = (await rules.view(rule.id))?.matched ?? 0
+      } finally {
+        await rules.clear(rule.id)
+      }
+      const shown = await waitFor(
+        async () => {
+          const row = (await chrome.evaluate!(panelRowScript('SynthC'))) as
+            string | null
+          return { ok: /ended/i.test(row ?? ''), value: row }
+        },
+        {
+          timeoutMs: 30_000,
+          everyMs: 5000,
+          sleep: session.sleep,
+          now: session.now
+        }
+      )
+      const held =
         matched === 0
           ? 'no read was held; '
           : settled === 0
             ? 'the held read was dropped or timed out before its release; '
-            : ''
-      }row: ${JSON.stringify(shown.value)}`,
-      matched > 0 && settled > 0 && shown.ok
-    )
+            : least > 1
+              ? `${matched} reads were held; `
+              : ''
+      await session.record.check(
+        chrome,
+        step,
+        expected,
+        `${held}row: ${JSON.stringify(shown.value)}`,
+        matched >= least && settled > 0 && shown.ok
+      )
+    }
   }
 }
+
+/**
+ * WEB11: the owner's camera panel reads on after a request that is never
+ * answered: its next read is held while SynthC ends, then let through.
+ */
+export const ownerPanel: TargetedScenario = unansweredReads({
+  step: 'owner-panel-unanswered-read',
+  blocked: 'owner-panel',
+  expected:
+    'within 30 s of the held read being answered, the panel shows SynthC ended, without a reload',
+  times: 1,
+  least: 1
+})
+
+/** WEB11 through an outage: every read is held, and the panel goes on asking. */
+export const ownerPanelOutage: TargetedScenario = unansweredReads({
+  step: 'owner-panel-outage-unanswered-reads',
+  blocked: 'owner-panel-outage',
+  expected:
+    'while no read is answered the panel makes at least three, and within 30 s of their release it shows SynthC ended, without a reload',
+  least: 3
+})
 
 /** TV cold start, TV10, TVSYNC09, S03–S04: the TV with four cameras. */
 export const tvCameras: TargetedScenario = {

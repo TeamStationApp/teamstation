@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Text, View } from 'react-native'
+import { Text } from 'react-native'
 
 import {
   type CameraSource,
@@ -10,9 +10,11 @@ import {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { Button } from '../components/Button'
+import { EasedHolds } from '../components/EasedHolds'
 import { useSceneShown } from '../components/sceneShown'
 import { SectionHeader } from '../components/SectionHeader'
 import { phoneStreamActions } from '../components/streamActions'
+import { useReadUntilAnswered } from '../hooks/useReadUntilAnswered'
 import { useScreenScope } from '../hooks/useScreenScope'
 import { useUserTopic } from '../hooks/useUserTopic'
 import { lstrings, sprintf } from '../locales/strings'
@@ -20,6 +22,7 @@ import { usePublishingReport } from '../player/useVideoListRefresh'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { AngleNamePrompt } from './AngleNamePrompt'
 import { launchWebCamera } from './cameraDeepLinks'
+import { CameraPanelBody, useCameraPanelView } from './CameraPanelBody'
 import { CameraRow } from './CameraRow'
 import {
   type Angle,
@@ -87,7 +90,8 @@ export function CameraAnglesPanel({
   const mounted = useRef(false)
 
   // A newer read, a covered scene, or a changed session invalidates older answers.
-  const refresh = useCallback(async () => {
+  // One that fails throws, so that it is made again (`useReadUntilAnswered`).
+  const read = useCallback(async () => {
     if (!mounted.current) return
     const reading = ++revision.current
     try {
@@ -105,7 +109,7 @@ export function CameraAnglesPanel({
       if (revision.current === reading && cameras.gameId === gameId)
         setStreams(cameras)
     } catch (caught) {
-      if (revision.current !== reading) return
+      if (revision.current !== reading) throw caught
       if (
         caught instanceof HttpError &&
         (caught.code === 'notFound' ||
@@ -118,8 +122,10 @@ export function CameraAnglesPanel({
         setSheet(undefined)
         launch.current?.abort()
       } else setAccess(old => (old === undefined ? null : old))
+      throw caught
     }
   }, [client, gameId])
+  const { read: refresh } = useReadUntilAnswered(read)
   useEffect(() => {
     if (!shown || signedIn !== true) return
     mounted.current = true
@@ -132,7 +138,8 @@ export function CameraAnglesPanel({
   }, [shown, signedIn, refresh])
   // A camera starting or stopping on the game is its event scope's notice; a
   // role to film given or taken, and a request to film answered, ring the
-  // person's bell. Each reads again once; nothing reads on a timer.
+  // person's bell. Each reads once. Only a read that fails is made again on a
+  // timer, until one is answered.
   const scoped = useScreenScope(refresh, client)
   useEffect(() => {
     if (shown && signedIn === true) scoped().catch(() => undefined)
@@ -492,53 +499,58 @@ export function CameraAnglesPanel({
     }
   }
 
-  if (signedIn === null) return null
-  if (
-    signedIn &&
-    (access === undefined || (access?.canFilm === true && streams == null))
-  )
-    return null
-  const empty = !hasVideo && active.length + ended.length === 0
-  if (!empty && access?.canFilm !== true) return null
+  const drawn = useCameraPanelView({
+    signedIn,
+    access,
+    camerasRead: streams != null,
+    hasCameras: active.length + ended.length > 0,
+    hasVideo
+  })
   return (
-    <View style={styles.section}>
-      {empty ? (
-        <StreamEmptyState
-          client={client}
-          access={access ?? null}
-          filmingHint={lstrings.stream_empty_external}
-          onRecord={record}
-          onRequested={() => {
-            revision.current++
-            setAccess(old => (old == null ? old : { ...old, requested: true }))
-          }}
-        />
-      ) : (
-        <>
-          <SectionHeader title={lstrings.stream_cameras_title} />
-          <ComingRows rows={activeRows}>{row}</ComingRows>
-          <MovedBelow above={aboveRecord}>
-            <StreamPill
-              label={lstrings.stream_record_video}
-              testID="record-video"
-              disabled={limit != null}
-              onPress={record}
-            />
-          </MovedBelow>
-          <RevealBelow
-            above={aboveRecord}
-            shown={limit != null}
-            gapBefore={theme.rem(theme.spaceMdRem)}
-          >
-            <Text style={styles.limit} testID="record-video-limit">
-              {limit}
-            </Text>
-          </RevealBelow>
-          <ComingRows rows={endedRows}>{row}</ComingRows>
-        </>
-      )}
+    <>
+      <CameraPanelBody view={drawn.view}>
+        {drawn.view === 'empty' ? (
+          <StreamEmptyState
+            client={client}
+            access={drawn.access}
+            filmingHint={lstrings.stream_empty_external}
+            onRecord={record}
+            onRequested={() => {
+              revision.current++
+              setAccess(old =>
+                old == null ? old : { ...old, requested: true }
+              )
+            }}
+          />
+        ) : (
+          <>
+            <SectionHeader title={lstrings.stream_cameras_title} />
+            <ComingRows rows={activeRows}>{row}</ComingRows>
+            <MovedBelow above={aboveRecord}>
+              <EasedHolds>
+                <StreamPill
+                  label={lstrings.stream_record_video}
+                  testID="record-video"
+                  disabled={limit != null}
+                  onPress={record}
+                />
+              </EasedHolds>
+            </MovedBelow>
+            <RevealBelow
+              above={aboveRecord}
+              shown={limit != null}
+              gapBefore={theme.rem(theme.spaceMdRem)}
+            >
+              <Text style={styles.limit} testID="record-video-limit">
+                {limit}
+              </Text>
+            </RevealBelow>
+            <ComingRows rows={endedRows}>{row}</ComingRows>
+          </>
+        )}
+      </CameraPanelBody>
       <SlidingSheets>{asked()}</SlidingSheets>
-    </View>
+    </>
   )
 }
 
@@ -546,7 +558,6 @@ export function CameraAnglesPanel({
 const EMBLEM_REM = 2.5
 
 const getStyles = cacheStyles((theme: Theme) => ({
-  section: { gap: theme.rem(theme.spaceMdRem) },
   // As the row's own note: its size, under the camera's name.
   otherError: {
     paddingLeft: theme.rem(EMBLEM_REM + theme.spaceSmRem),

@@ -32,6 +32,7 @@ import {
   gapSeek,
   HOLE_MARGIN_MS,
   ownerPanel,
+  ownerPanelOutage,
   panelRowScript,
   publisherOutage,
   streamCuts,
@@ -714,7 +715,11 @@ describe("the owner's camera panel scenario", function () {
               `the stack's control answered ${method} ${route} with 502`
             )
           if (method === 'PUT') {
-            matched = Math.min(1, options.reads ?? 2)
+            // Held as often as the rule lets it, `times` or without end.
+            matched = Math.min(
+              (body as { times?: number }).times ?? Infinity,
+              options.reads ?? 2
+            )
             return {
               rule: { ...(body as object), id: 'r4', matched: 0, held: 0 }
             }
@@ -875,6 +880,76 @@ describe("the owner's camera panel scenario", function () {
       verdict: 'blocked',
       observed: 'no page to read'
     })
+  })
+
+  it('U13 holds every read through the outage, and sees the panel catch up after three or more', async function () {
+    const world = makeWorld(THREE)
+    const { watcher: w } = chrome(world, endedRow(world))
+    const fake = session(world, [w])
+    const faults = faultControl(world, { reads: 5 })
+    fake.session.rules = rulesClient(faults.control)
+    await ownerPanelOutage.run(fake.session)
+    expect(verdictsOf(fake.steps)).deep.equals([
+      ['chrome', 'owner-panel-outage-unanswered-reads', 'passed']
+    ])
+    expect(fake.steps[0].observed).equals(
+      '5 reads were held; row: "SynthC · Ended"'
+    )
+    expect(faults.calls[0]).deep.equals([
+      'PUT',
+      'rules',
+      {
+        class: 'live-streams',
+        action: 'hold-then-release',
+        conversation: 'g1',
+        holdMs: 180_000
+      }
+    ])
+    expect(faults.calls.at(-1)?.slice(0, 2)).deep.equals(['DELETE', 'rules/r4'])
+    expect(faults.at.get('POST rules/r4/release')).equals(T0 + 100_000)
+  })
+
+  it('U13 fails the outage with fewer than three reads held, or with them dropped', async function () {
+    for (const [options, observed] of [
+      [{ reads: 2 }, '2 reads were held; row: "SynthC · Ended"'],
+      [{ reads: 0 }, 'no read was held; row: "SynthC · Ended"'],
+      [
+        { reads: 5, dropped: true },
+        'the held read was dropped or timed out before its release; row: "SynthC · Ended"'
+      ]
+    ] as const) {
+      const world = makeWorld(THREE)
+      const fake = session(world, [chrome(world, endedRow(world)).watcher])
+      fake.session.rules = rulesClient(faultControl(world, options).control)
+      await ownerPanelOutage.run(fake.session)
+      expect(fake.steps[0].verdict).equals('failed')
+      expect(fake.steps[0].observed).equals(observed)
+    }
+  })
+
+  it('U13 clears the outage’s rule when a step throws, and blocks without a fault server', async function () {
+    const world = makeWorld(THREE)
+    const { watcher: w } = chrome(world, endedRow(world))
+    const fake = session(world, [w])
+    const faults = faultControl(world)
+    fake.session.rules = rulesClient(faults.control)
+    fake.session.owner = {
+      endCamera: async () => {
+        throw new Error('the API refused the end')
+      }
+    }
+    const error = await ownerPanelOutage.run(fake.session).then(
+      () => undefined,
+      (failure: unknown) => failure as Error
+    )
+    expect(error?.message).equals('the API refused the end')
+    expect(faults.calls.at(-1)?.slice(0, 2)).deep.equals(['DELETE', 'rules/r4'])
+
+    const bare = session(world, [w])
+    await ownerPanelOutage.run(bare.session)
+    expect(verdictsOf(bare.steps)).deep.equals([
+      ['chrome', 'owner-panel-outage', 'blocked']
+    ])
   })
 
   it("finds the shortest row that names the camera in Chrome's page", function () {
