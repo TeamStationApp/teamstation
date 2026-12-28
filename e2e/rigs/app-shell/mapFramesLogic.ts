@@ -1,3 +1,4 @@
+import { GOOGLE_MAPS_SCRIPT } from '../../../src/test/googleMapsIntercept'
 import {
   type MotionFlag,
   type MotionSamples,
@@ -505,7 +506,7 @@ export function answeringPage(
     Node.prototype.appendChild = function (node) {
       if (
         !(node instanceof HTMLScriptElement) ||
-        !node.src.startsWith('https://maps.googleapis.com/maps/api/js?')
+        !node.src.startsWith(${scriptLiteral(GOOGLE_MAPS_SCRIPT)})
       )
         return append.call(this, node)
       setTimeout(answer, 50, node.src)
