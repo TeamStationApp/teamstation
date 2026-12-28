@@ -12,9 +12,13 @@
 // the serial padded with `a`, which remote() does not take as a machine id.
 // `testingSecrets`, when given, is the teamstation-e2e project's list of
 // secrets (names and variants, no values); without it the project is not
-// there (404), as on a master that holds none.
-// `state.publicAddressOf`, when set, gives a machine asked with `publicIp` its
-// `address` from the create on, as a VM host's machine has it.
+// there (404), as on a master that holds none. A machine gets its `address`
+// when it turns `ready`: `addressOf(machine, pair)`, where `pair` is the pair
+// it holds or undefined, and by default its own `198.51.100.<n>` (n counting
+// ready machines from 1), apart from its pair's IP, as on DigitalOcean. An `addressOf` that answers undefined
+// leaves the machine ready with no address. The pool's `build` awaits the
+// publisher (`const publisher = await publishing`) before it reads the
+// stack's address, so a publisher without an address fails `up` first.
 
 export const FAKE_KEY = 'fake-mason-key-value'
 
@@ -26,14 +30,14 @@ export function startFakeMason({
   spaces = [],
   machines = [],
   testingSecrets,
-  idOf = (prefix, serial) => `${prefix}-${String(serial).padStart(10, 'a')}`
+  idOf = (prefix, serial) => `${prefix}-${String(serial).padStart(10, 'a')}`,
+  addressOf
 } = {}) {
   const state = {
     machines: new Map(machines.map(row => [row.id, { labels: [], ...row }])),
     filtersByLabel,
     ignoresCors: false,
     placedIn: undefined,
-    publicAddressOf: undefined,
     pairs: pairs.map(row => ({ state: 'free', region: 'sfo3', ...row })),
     snapshots: new Map(
       snapshots.map(row => [row.id ?? row.name, { state: 'available', ...row }])
@@ -46,6 +50,8 @@ export function startFakeMason({
   }
   let serial = 0
   const nextId = prefix => idOf(prefix, ++serial)
+  let readied = 0
+  const ownAddress = () => `198.51.100.${(readied++ % 254) + 1}`
   const answer = (status, body) => ({
     status,
     text: async () => (body === undefined ? '' : JSON.stringify(body))
@@ -76,9 +82,12 @@ export function startFakeMason({
   const advance = machine => {
     if (machine.state === 'creating') {
       const ending = machine.ending
-      if (ending == null)
+      if (ending == null) {
         Object.assign(machine, { state: 'ready', readyAt: Date.now() })
-      else {
+        const address =
+          addressOf == null ? ownAddress() : addressOf(machine, pairOf(machine))
+        if (address !== undefined) machine.address = address
+      } else {
         Object.assign(machine, ending)
         if (ending.log != null) state.logs.set(machine.id, ending.log)
         if (machine.state === 'destroyed') release(machine)
@@ -133,10 +142,7 @@ export function startFakeMason({
           request: body,
           createdAt: Date.now(),
           expiresAt: Date.now() + (body.ttlMinutes ?? 60) * 60_000,
-          ending: state.endings.shift(),
-          ...(body.publicIp === true && state.publicAddressOf != null
-            ? { address: state.publicAddressOf(id) }
-            : {})
+          ending: state.endings.shift()
         }
         state.machines.set(id, machine)
         if (pair != null)

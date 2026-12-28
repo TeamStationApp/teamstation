@@ -662,34 +662,40 @@ export function panelRowScript(label: string): string {
   })()`
 }
 
-/** WEB11: the owner's camera panel reads on after a request that is never answered. */
+/** How long the held camera read waits at most: a backstop, since the scenario releases it after about 90 s. */
+export const PANEL_HOLD_MS = 180_000
+
+/**
+ * WEB11: the owner's camera panel reads on after a request that is never
+ * answered. The stack's fault server holds the panel's next read of the
+ * game's cameras (`live-streams`) while SynthC ends, then lets it through.
+ */
 export const ownerPanel: TargetedScenario = {
   setup: { synthetic: THREE, watchers: ['chrome'], chromeAs: 'owner' },
   run: async session => {
     const chrome = session.watchers.find(w => w.role === 'chrome')!
-    if (chrome.cdp == null || chrome.evaluate == null || chrome.open == null) {
+    const rules = session.rules
+    if (rules == null || chrome.evaluate == null || chrome.open == null) {
       await session.record.step(
         chrome,
         'owner-panel',
         'the owner’s camera panel',
-        'no DevTools session',
+        rules == null ? 'no fault server' : 'no page to read',
         'blocked'
       )
       return
     }
     await chrome.open(session.world.links.web)
     await session.sleep(10_000)
-    let held: string | null = null
-    chrome.cdp.on('Fetch.requestPaused', (event: { requestId: string }) => {
-      if (held == null) held = event.requestId
-      else
-        chrome
-          .cdp!.send('Fetch.continueRequest', { requestId: event.requestId })
-          .catch(() => undefined)
+    const rule = await rules.hold({
+      class: 'live-streams',
+      action: 'hold-then-release',
+      conversation: session.world.world.gameId,
+      times: 1,
+      holdMs: PANEL_HOLD_MS
     })
-    await chrome.cdp.send('Fetch.enable', {
-      patterns: [{ urlPattern: '*live-streams*', requestStage: 'Request' }]
-    })
+    let matched = 0
+    let settled = 0
     try {
       await session.sleep(15_000)
       await session.publishers.get('SynthC')!.stop()
@@ -698,11 +704,10 @@ export const ownerPanel: TargetedScenario = {
         session.streamId('SynthC')
       )
       await session.sleep(75_000)
+      settled = await rules.release(rule.id)
+      matched = (await rules.view(rule.id))?.matched ?? 0
     } finally {
-      if (held != null) {
-        await chrome.cdp.send('Fetch.continueRequest', { requestId: held })
-      }
-      await chrome.cdp.send('Fetch.disable')
+      await rules.clear(rule.id)
     }
     const shown = await waitFor(
       async () => {
@@ -721,8 +726,14 @@ export const ownerPanel: TargetedScenario = {
       chrome,
       'owner-panel-unanswered-read',
       'within 30 s of the held read being answered, the panel shows SynthC ended, without a reload',
-      `${held == null ? 'no read was held; ' : ''}row: ${JSON.stringify(shown.value)}`,
-      held != null && shown.ok
+      `${
+        matched === 0
+          ? 'no read was held; '
+          : settled === 0
+            ? 'the held read was dropped or timed out before its release; '
+            : ''
+      }row: ${JSON.stringify(shown.value)}`,
+      matched > 0 && settled > 0 && shown.ok
     )
   }
 }

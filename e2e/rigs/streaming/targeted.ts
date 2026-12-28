@@ -1,9 +1,15 @@
 import { appendFileSync, rmSync, writeFileSync } from 'node:fs'
 
 import type { MaestroDevice } from '../../core/maestro'
+import { CHROME_MEMORY_GAP, pageFor } from '../../core/masonGap'
 import { BlockedError } from '../../core/result'
 import { runEnv } from '../../core/runScope'
-import type { E2eContext } from '../../core/spec'
+import type {
+  E2eContext,
+  HarnessStackHandle,
+  StackControl
+} from '../../core/spec'
+import type { RuleSpec, RuleView } from '../../faults/requestRules'
 import {
   type ClockBase,
   MIN_CONFIDENCE,
@@ -65,12 +71,6 @@ export interface TargetedDriver extends SoakSurfaceDriver {
   readClocks?: () => Promise<TileClock[]>
 }
 
-/** The part of a Chrome DevTools session a scenario needs. */
-export interface CdpLike {
-  send: (method: string, params?: Record<string, unknown>) => Promise<unknown>
-  on: (event: string, listener: (params: any) => void) => unknown
-}
-
 /** The TV beyond its surface: launched cold, read, and signed in. */
 export interface TvControl {
   coldLaunch: () => Promise<void>
@@ -85,9 +85,7 @@ export interface Watcher {
   surface: TargetedDriver
   /** A PNG of what it shows now, where the surface can take one. */
   screenshot?: () => Promise<Uint8Array>
-  /** Chrome's DevTools session on the game's page. */
-  cdp?: CdpLike
-  /** Chrome's page, for reading what it shows. */
+  /** Chrome's page, for reading what it shows, through Mason. */
   evaluate?: (script: string) => Promise<unknown>
   /** Opens a link in this watcher's page or app. */
   open?: (link: string) => Promise<void>
@@ -337,6 +335,43 @@ export interface Seek {
   reached: boolean
 }
 
+/**
+ * The stack's fault-server request rules (`e2e/faults/requestRules.ts`), over
+ * its control routes: a rule that holds a request of a class, released and
+ * cleared by its id.
+ */
+export interface RulesClient {
+  /** Installs a rule (`PUT rules`, the rule itself as the body) and answers it, with its id. */
+  hold: (rule: RuleSpec) => Promise<RuleView>
+  /** Settles what the rule holds now (`POST rules/<id>/release`); answers how many. */
+  release: (id: string) => Promise<number>
+  /** The rule with its live counts (`GET rules`), or undefined when it is gone. */
+  view: (id: string) => Promise<RuleView | undefined>
+  /** Removes the rule, settling anything it still holds (`DELETE rules/<id>`). */
+  clear: (id: string) => Promise<void>
+}
+
+/** A rules client over a stack's control routes. */
+export function rulesClient(control: Pick<StackControl, 'call'>): RulesClient {
+  return {
+    hold: async rule =>
+      ((await control.call('PUT', 'rules', rule)) as { rule: RuleView }).rule,
+    release: async id =>
+      (
+        (await control.call('POST', `rules/${id}/release`)) as {
+          settled: number
+        }
+      ).settled,
+    view: async id =>
+      (
+        (await control.call('GET', 'rules')) as { rules: RuleView[] }
+      ).rules.find(rule => rule.id === id),
+    clear: async id => {
+      await control.call('DELETE', `rules/${id}`)
+    }
+  }
+}
+
 export interface TargetedSession {
   world: StreamingWorld
   watchers: Watcher[]
@@ -367,6 +402,8 @@ export interface TargetedSession {
   now: () => number
   /** The memory samplers, when the scenario asked for them. */
   memory?: SoakSampler[]
+  /** The stack's fault-server request rules; absent on a stack with no fault control. */
+  rules?: RulesClient
   /** Writes a text file into the run directory. */
   writeArtifact: (name: string, text: string) => void
 }
@@ -509,6 +546,7 @@ export async function runTargeted(
   const publishers = new Map<string, PublisherLike>()
   let closeBrowser: (() => Promise<void>) | undefined
   let chromeCdp: { browser: CdpSender; page: CdpSender } | undefined
+  const control = (ctx.stack as HarnessStackHandle | undefined)?.control
   try {
     for (const role of setup.watchers) {
       if (role === 'chrome') {
@@ -522,30 +560,26 @@ export async function runTargeted(
         await web.m.openLink({
           link: `${world.handle.origin}/signin/${await world.link(setup.chromeAs ?? 'viewer')()}`
         })
-        const cdp = await web.page.createCDPSession()
+        // DevTools only for the memory sampler, which no Mason step serves: a mesh browser has no page, and the row is Blocked on that gap.
         if (setup.memory === true) {
+          const page = pageFor(web, CHROME_MEMORY_GAP)
           chromeCdp = {
-            browser: await web.page.browser().target().createCDPSession(),
-            page: cdp
+            browser: await page.browser().target().createCDPSession(),
+            page: await page.createCDPSession()
           }
         }
+        // Every read goes through Mason's script step, on a mesh browser and a local one alike.
+        const evaluate = async (script: string): Promise<unknown> =>
+          await web.web.evaluate(script)
         watchers.push({
           role,
           surface: new ChromeSurface({
             device: web.m,
-            page: {
-              evaluate: async (script: string) =>
-                await web.page.evaluate(script)
-            },
+            page: { evaluate },
             gameUrl: world.links.web
           }),
           screenshot: async () => await web.m.screenshot(),
-          cdp: {
-            send: async (method, params) =>
-              await cdp.send(method as never, params as never),
-            on: (event, listener) => cdp.on(event as never, listener)
-          },
-          evaluate: async script => await web.page.evaluate(script),
+          evaluate,
           open: async link => {
             await web.m.openLink({ link })
           }
@@ -696,6 +730,7 @@ export async function runTargeted(
       ...(setup.memory === true
         ? { memory: deps.memorySamplers(world, watchers, chromeCdp) }
         : {}),
+      ...(control == null ? {} : { rules: rulesClient(control) }),
       writeArtifact: (name, text) => {
         writeFileSync(ctx.artifact(name), text)
       },

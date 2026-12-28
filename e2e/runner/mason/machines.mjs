@@ -10,6 +10,7 @@
 //     .addresses()                       the testing names (address pairs)
 //     .snapshot(name) / .takeSnapshot()  images
 //     .createSpace() / .deleteSpace()    a Space of the stack's own
+//   addressOf(machine)                   a ready machine's public address
 //
 // Every call is given CALL_TIMEOUT_MS to answer, a Space's create
 // SPACE_CREATE_CALL_MS. A read that fails on the network, times out, or that
@@ -21,6 +22,7 @@ import { readFileSync } from 'node:fs'
 import { masonTarget } from '../mason.mjs'
 import { networkFailure, RETRY_STATUSES } from '../netRetry.mjs'
 import { hide, rememberSecret } from '../redact.mjs'
+import { Blocked } from '../secrets.mjs'
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -112,15 +114,17 @@ export function platformOf(
 }
 
 /**
- * The body of a machine request. `size` gives the minimums; `fromSnapshot`
- * makes it on an image, whose platform it takes; otherwise `platform`
- * (images/stack.json's base by default).
+ * The body of a machine request. `size` gives the minimums, and `minDiskGb`
+ * a disk minimum beside them; `fromSnapshot` makes it on an image, whose
+ * platform it takes; otherwise `platform` (images/stack.json's base by
+ * default).
  */
 export function requestOf({
   purpose,
   labels = [],
   ttlMinutes,
   size,
+  minDiskGb,
   fromSnapshot,
   platform,
   addressPairName,
@@ -135,6 +139,7 @@ export function requestOf({
       ? { platform: platform ?? platformOf() }
       : { fromSnapshot }),
     ...(size == null ? {} : sizeOf(size)),
+    ...(minDiskGb == null ? {} : { minDiskGb }),
     ttlMinutes,
     purpose: String(purpose).slice(0, 200),
     labels: labels.map(validLabel),
@@ -165,69 +170,29 @@ const tail = (logs, lines = 15) =>
     .slice(-lines)
     .join('\n')
 
-/** The address a droplet's link-local metadata service gives its public interface; each try is short. */
-export const PUBLIC_ADDRESS_COMMAND =
-  'curl -fsS --max-time 5 http://169.254.169.254/metadata/v1/interfaces/public/0/ipv4/address'
+/** A dotted IPv4 address, every octet at most 255. */
+const IPV4 =
+  /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/
 
 /**
- * How long publicAddressOf reads the metadata service in all, tries and pauses
- * together; the longest one try may take through the relay; and the shortest
- * a try may be given (curl's 5 s and the relay's start), so none starts that
- * the bound would cut short.
+ * A ready machine's public address: the `address` of the record Mason
+ * answered for it (GET /api/v2/test-machines/<id>, what `mason machine show
+ * <id> --json` prints). On DigitalOcean it is the droplet's own IP, which it
+ * sends from, not a reserved IP it holds; on a VM host it is the IP on
+ * its eth0. A record with none blocks, as Mason's gap; one that is not IPv4
+ * is an error.
  */
-export const PUBLIC_ADDRESS_WAIT_MS = 120_000
-export const PUBLIC_ADDRESS_TRY_MS = 30_000
-export const PUBLIC_ADDRESS_MIN_TRY_MS = 8000
-/** The pauses between its tries: doubling from the first, never past the last. */
-export const PUBLIC_ADDRESS_PAUSE_MS = [2000, 15_000]
-
-const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/
-
-/**
- * A machine's own public address. Mason's machine answer `machine` gives it
- * as `address` once the machine has one (a machine on a VM host has no
- * metadata service at all): that is taken without asking the machine.
- * Otherwise it is read on the machine through `host`, its remote() (ssh over
- * Mason's relay), from the metadata service, which may not answer a machine
- * just ready: a try that fails (connect, timeout, an error status, a relay
- * failure) or answers no address is asked again after a pause (doubling,
- * capped), for up to `waitMs` in all, and then fails with the last miss. The
- * bound holds the tries' time too: each try's timeout is cut to what is left,
- * and no pause is taken unless a try of PUBLIC_ADDRESS_MIN_TRY_MS still fits
- * after it. Only the first try runs whatever is left (`waitMs` 0 still asks
- * once).
- */
-export async function publicAddressOf(
-  host,
-  {
-    machine,
-    waitMs = PUBLIC_ADDRESS_WAIT_MS,
-    sleep = wait,
-    clock = () => Date.now()
-  } = {}
-) {
-  const recorded = String(machine?.address ?? '').trim()
-  if (IPV4.test(recorded)) return recorded
-  const until = clock() + waitMs
-  let [pause] = PUBLIC_ADDRESS_PAUSE_MS
-  for (let attempt = 1; ; attempt++) {
-    const read = await host.ssh(PUBLIC_ADDRESS_COMMAND, undefined, {
-      timeoutMs: Math.max(
-        PUBLIC_ADDRESS_MIN_TRY_MS,
-        Math.min(PUBLIC_ADDRESS_TRY_MS, until - clock())
-      )
-    })
-    const address = String(read.stdout ?? '').trim()
-    if (read.code === 0 && IPV4.test(address)) return address
-    const miss =
-      String(read.stderr ?? '').trim() || address || `exit ${read.code}`
-    if (clock() + pause + PUBLIC_ADDRESS_MIN_TRY_MS > until)
-      throw new Error(
-        `could not read ${host.machine ?? 'the machine'}'s public address in ${attempt} ${attempt === 1 ? 'try' : 'tries'} over ${Math.round(waitMs / 1000)} s: ${miss}`
-      )
-    await sleep(pause)
-    pause = Math.min(pause * 2, PUBLIC_ADDRESS_PAUSE_MS[1])
-  }
+export function addressOf(machine) {
+  const address = machine?.address
+  if (address == null || address === '')
+    throw new Blocked(
+      `mason-gap:machine-address: Mason answered ${machine?.id ?? 'a machine'} ready with no public address`
+    )
+  if (typeof address !== 'string' || !IPV4.test(address))
+    throw new Error(
+      `Mason's address for ${machine.id} is not an IPv4 address: ${JSON.stringify(address)}`
+    )
+  return address
 }
 
 /**

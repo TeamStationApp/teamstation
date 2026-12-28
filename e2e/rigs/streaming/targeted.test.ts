@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { CHROME_MEMORY_GAP } from '../../core/masonGap'
 import { BlockedError } from '../../core/result'
 import type { E2eContext } from '../../core/spec'
 import { benchClock, type TileClock } from './clockReader'
@@ -318,6 +319,12 @@ interface Rig {
 function rig(
   options: {
     androidJoinFails?: boolean
+    /** A mesh browser: no puppeteer page, as a Mason mesh browser has none. */
+    mesh?: boolean
+    /** The stack's control routes; the rig's stack has none without it. */
+    control?: {
+      call: (method: string, route: string, body?: unknown) => Promise<any>
+    }
   } = {}
 ): Rig {
   const dir = mkdtempSync(join(tmpdir(), 'targeted-run-'))
@@ -328,14 +335,51 @@ function rig(
   const ctx = {
     artifact: (name: string) => join(dir, name),
     device: (role: string) => `id-${role}`,
+    ...(options.control == null ? {} : { stack: { control: options.control } }),
     browser: async (size: { width: number }, emulation: unknown) => {
       log.push(`browser ${size.width} ${JSON.stringify(emulation)}`)
+      const page = {
+        evaluate: async (script: string) => {
+          log.push('page evaluate')
+          return `page ${script}`
+        },
+        createCDPSession: async () => ({
+          send: async (method: string) => {
+            log.push(`cdp ${method}`)
+            return { method }
+          },
+          on: (event: string) => {
+            log.push(`cdp on ${event}`)
+          }
+        }),
+        browser: () => ({
+          target: () => ({
+            createCDPSession: async () => ({
+              send: async (method: string) => {
+                log.push(`browser cdp ${method}`)
+                return { processInfo: [] }
+              }
+            })
+          })
+        })
+      }
       return {
         m: chrome.device,
-        page: {
+        get page() {
+          log.push('page read')
+          if (options.mesh === true)
+            throw new BlockedError(
+              'runner:needs-mason-browser: this read uses the puppeteer page'
+            )
+          return page
+        },
+        web: {
           // The player is up once joined: one tile playing under the bar.
-          evaluate: async (script: string) =>
-            script === READ_SCRIPT
+          evaluate: async (script: string) => {
+            log.push(
+              `web evaluate ${script === READ_SCRIPT ? 'READ_SCRIPT' : script.slice(0, 40)}`
+            )
+            return script === READ_SCRIPT
               ? JSON.stringify({
                   tiles: [{ angle: 'SynthA', frames: 30, readyState: 4 }],
                   bar: {
@@ -346,26 +390,8 @@ function rig(
                   visible: true,
                   signIn: false
                 })
-              : `evaluated ${script}`,
-          createCDPSession: async () => ({
-            send: async (method: string) => {
-              log.push(`cdp ${method}`)
-              return { method }
-            },
-            on: (event: string) => {
-              log.push(`cdp on ${event}`)
-            }
-          }),
-          browser: () => ({
-            target: () => ({
-              createCDPSession: async () => ({
-                send: async (method: string) => {
-                  log.push(`browser cdp ${method}`)
-                  return { processInfo: [] }
-                }
-              })
-            })
-          })
+              : `evaluated ${script}`
+          }
         },
         close: async () => {
           log.push('browser closed')
@@ -554,8 +580,9 @@ describe('running a targeted scenario', function () {
           'no synthetic camera "SynthZ"'
         )
         const [chrome, tv, iphone] = session.watchers
-        await chrome.cdp!.send('Fetch.enable', {})
-        chrome.cdp!.on('Fetch.requestPaused', () => {})
+        expect(chrome).not.has.property('cdp')
+        // A stack without fault control has no rules client.
+        expect(session.rules).equals(undefined)
         expect(await chrome.evaluate!('1')).equals('evaluated 1')
         await chrome.open!('https://stack.example.test/x')
         expect(await chrome.screenshot!()).instanceOf(Uint8Array)
@@ -580,8 +607,10 @@ describe('running a targeted scenario', function () {
     expect(r.log).includes(
       'publisher SynthA https://pub.example.test/__e2e/publishers rtmp://h:1936/live/key-a'
     )
-    expect(r.log).includes('cdp Fetch.enable')
-    expect(r.log).includes('cdp on Fetch.requestPaused')
+    // Chrome's reads went through Mason, its join's READ_SCRIPT too, and no DevTools session was opened.
+    expect(r.log).includes('web evaluate READ_SCRIPT')
+    expect(r.log).includes('web evaluate 1')
+    expect(r.log.filter(line => /^page |cdp/.test(line))).deep.equals([])
     // Once before the TV joins, so its home lists the live game, and once by
     // the scenario: stopped, then launched, on the leased TV.
     const coldLaunch = [
@@ -657,6 +686,101 @@ describe('running a targeted scenario', function () {
     expect(readFileSync(join(r.dir, 'note.txt'), 'utf8')).equals('hello')
     expect(r.log).includes('browser cdp SystemInfo.getProcessInfo')
     expect(r.log).includes('cdp Performance.getMetrics')
+  })
+
+  it('U11 builds the Chrome watcher on a mesh browser: its reads and its surface go through Mason, its links through openLink, and its page is never read', async function () {
+    const r = rig({ mesh: true })
+    await runTargeted(
+      r.ctx,
+      '/repo',
+      { synthetic: ['SynthA'], watchers: ['chrome'] },
+      async session => {
+        const [chrome] = session.watchers
+        expect(chrome.role).equals('chrome')
+        expect(await chrome.evaluate!('document.title')).equals(
+          'evaluated document.title'
+        )
+        await chrome.open!('https://stack.example.test/games/g1')
+        // ChromeSurface's own reads: its probe reads the page through Mason.
+        await chrome.surface.probe()
+        await session.record.check(chrome, 'x', '', '', true)
+      },
+      r.deps
+    )
+    expect(r.log).includes('web evaluate READ_SCRIPT')
+    expect(r.log).includes('web evaluate document.title')
+    expect(r.log).not.includes('page read')
+    expect(r.chromeCalls).deep.includes([
+      'openLink',
+      { link: 'https://stack.example.test/games/g1' }
+    ])
+  })
+
+  it('U12 blocks a memory row on a mesh browser with the browser-memory gap, and lets go of the browser and the world', async function () {
+    const r = rig({ mesh: true })
+    let ran = false
+    const error = await rejection(
+      runTargeted(
+        r.ctx,
+        '/repo',
+        { synthetic: ['SynthA'], watchers: ['chrome'], memory: true },
+        async () => {
+          ran = true
+        },
+        { ...r.deps, memorySamplers }
+      )
+    )
+    expect(error).instanceOf(BlockedError)
+    expect(error.message).equals(CHROME_MEMORY_GAP)
+    expect(ran).equals(false)
+    expect(r.log.slice(-2)).deep.equals(['browser closed', 'world closed'])
+  })
+
+  it("gives the session a rules client over the stack's control routes", async function () {
+    const calls: Array<[string, string, unknown]> = []
+    const control = {
+      call: async (method: string, route: string, body?: unknown) => {
+        calls.push([method, route, body])
+        if (method === 'PUT') return { rule: { id: 'r7', matched: 0, held: 0 } }
+        if (method === 'POST') return { settled: 1 }
+        if (method === 'GET')
+          return { rules: [{ id: 'r6' }, { id: 'r7', matched: 1, held: 0 }] }
+        return { cleared: ['r7'], settled: 0 }
+      }
+    }
+    const r = rig({ control })
+    const rule = {
+      class: 'live-streams',
+      action: 'hold-then-release' as const,
+      conversation: 'g1',
+      times: 1
+    }
+    await runTargeted(
+      r.ctx,
+      '/repo',
+      { synthetic: ['SynthA'], watchers: ['chrome'] },
+      async session => {
+        const rules = session.rules!
+        expect((await rules.hold(rule)).id).equals('r7')
+        expect(await rules.release('r7')).equals(1)
+        expect(await rules.view('r7')).deep.equals({
+          id: 'r7',
+          matched: 1,
+          held: 0
+        })
+        expect(await rules.view('r9')).equals(undefined)
+        await rules.clear('r7')
+        await session.record.check(session.watchers[0], 'x', '', '', true)
+      },
+      r.deps
+    )
+    expect(calls).deep.equals([
+      ['PUT', 'rules', rule],
+      ['POST', 'rules/r7/release', undefined],
+      ['GET', 'rules', undefined],
+      ['GET', 'rules', undefined],
+      ['DELETE', 'rules/r7', undefined]
+    ])
   })
 
   it('takes no samplers when not asked', async function () {
