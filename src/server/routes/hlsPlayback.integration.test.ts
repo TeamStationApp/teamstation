@@ -94,11 +94,12 @@ describe('playback through an API node without media files', function () {
   const hls = async (
     id: string,
     file: string,
-    token = signQueryToken(media.mediaSecret, `hls:${id}`)
+    token = signQueryToken(media.mediaSecret, `hls:${id}`),
+    query = ''
   ): Promise<Response> =>
     await f.h.request(
       'GET',
-      `/videos/${id}/hls/${file}?t=${token}`,
+      `/videos/${id}/hls/${file}?t=${token}${query}`,
       undefined,
       null
     )
@@ -168,6 +169,72 @@ describe('playback through an API node without media files', function () {
     reads.length = 0
     expect(await (await hls('vid_live', 'index.m3u8')).text()).equals(finalBody)
     expect(reads).length(0)
+  })
+
+  it('offers and answers deltas while a video is open, and neither once it closes or is verified (I3)', async () => {
+    const id = 'vid_delta'
+    const secret = '0123456789abcdef0123456789abcdef'
+    await f.h.db
+      .insertInto('videos')
+      .values({
+        id,
+        title: 'Demo camera',
+        game_id: 'gam_origin',
+        kind: 'live',
+        status: 'live',
+        storage: 'spaces',
+        space_secret: secret
+      })
+      .execute()
+    const body = (count: number): string =>
+      '#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-MAP:URI="init.mp4"\n' +
+      Array.from(
+        { length: count },
+        (_, n) => `#EXTINF:4,\nseg${String(n).padStart(6, '0')}.m4s\n`
+      ).join('')
+    const pieces = (text: string): number =>
+      text.split('\n').filter(line => line.endsWith('.m4s')).length
+    const asked = async (query = '&_HLS_skip=YES'): Promise<string> => {
+      const response = await hls(id, 'index.m3u8', undefined, query)
+      expect(response.status).equals(200)
+      return await response.text()
+    }
+    /** The Space is read at most once a second. */
+    const nextRead = async (): Promise<void> => {
+      await new Promise(resolve => setTimeout(resolve, 1050))
+    }
+    const path = `${id}-${secret}`
+    await put(path, 'index.m3u8', body(1))
+    const first = await asked()
+    expect(first).contains('#EXT-X-SERVER-CONTROL:CAN-SKIP-UNTIL=120.0\n')
+    expect(first).not.contains('#EXT-X-SKIP:')
+    expect(pieces(first)).equals(1)
+
+    await put(path, 'index.m3u8', body(60))
+    await nextRead()
+    const delta = await asked()
+    expect(delta).contains('#EXT-X-SKIP:SKIPPED-SEGMENTS=30\n')
+    expect(pieces(delta)).equals(30)
+    expect(pieces(await asked(''))).equals(60)
+
+    const expectWhole = async (): Promise<void> => {
+      for (const query of ['', '&_HLS_skip=YES', '&_HLS_skip=v2']) {
+        const closed = await asked(query)
+        expect(closed).contains('#EXT-X-ENDLIST')
+        expect(closed).not.contains('SERVER-CONTROL')
+        expect(closed).not.contains('#EXT-X-SKIP:')
+        expect(pieces(closed)).equals(60)
+      }
+    }
+    await put(path, 'index.m3u8', body(60) + '#EXT-X-ENDLIST\n')
+    await nextRead()
+    await expectWhole()
+    await f.h.db
+      .updateTable('videos')
+      .set({ spaces_verified_at: new Date() })
+      .where('id', '=', id)
+      .execute()
+    await expectWhole()
   })
 
   it('serves an open video’s master fresh with max-age=1, and its final one with max-age=3600 once verified', async () => {

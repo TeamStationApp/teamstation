@@ -36,6 +36,7 @@ import {
   playbackAnswer,
   type PlaybackVideo
 } from '../media/playbackAnswer'
+import { deltaForm } from '../media/skippablePlaylist'
 import {
   mediaVariant,
   PlaylistCache,
@@ -467,7 +468,12 @@ export function mediaRoutes(
       // has let in (by the token `/playback` minted) ever sees.
       const path = { id: videoId, spaceSecret: video.space_secret }
       if (file === 'index.m3u8' && !verified) {
-        const open = await playback.live(path)
+        // A delta for a player that asks: `private`, so no shared cache can
+        // hand one player's form to another.
+        const open = await playback.live(
+          path,
+          deltaForm(req.query._HLS_skip, req.get('user-agent'))
+        )
         if (open == null) throw notFound()
         res.type('application/vnd.apple.mpegurl')
         res.setHeader('cache-control', 'private, max-age=1')

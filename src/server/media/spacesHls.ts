@@ -1,9 +1,19 @@
-import { type LivePlaylistOptions, LivePlaylists } from './livePlaylists'
+import {
+  CLOSED_KEEP_MS,
+  IDLE_KEEP_MS,
+  type LivePlaylistOptions,
+  LivePlaylists
+} from './livePlaylists'
 import {
   isReadOnlySourceKey,
   presignGetUrl,
   type ReadOnlySpaceSource
 } from './presign'
+import {
+  type DeltaForm,
+  type ServedText,
+  SkippablePlaylist
+} from './skippablePlaylist'
 import { videoKey, type VideoPath } from './videoPrefix'
 
 /**
@@ -201,11 +211,36 @@ const MASTER_KEPT_MS = 60 * 60_000
 const MASTER_WAIT_MS = 1000
 
 /**
+ * How long a copy of an open playlist from the Space may go unread and still
+ * be extended. It hears of no change, only what each read finds. A viewer can
+ * hold what another worker, or Valkey, served in between, and lines of it may
+ * have changed since. A player asks for a delta only while its own playlist is
+ * younger than half the skip boundary, so after a shorter gap those lines are
+ * still ones a delta lists.
+ */
+const UNREAD_MS = 60_000
+
+/** How often the copies from the Space are looked over for ones to drop. */
+const SWEEP_MS = 1000
+
+/** An open playlist as last read from the Space. */
+interface SpaceCopy {
+  /** The body as the Space has it. */
+  raw: string
+  playlist: SkippablePlaylist
+  /** The signing window its presigned URLs, if any, are of. */
+  window: number
+  readAt: number
+  closedAt?: number
+}
+
+/**
  * Shared by the viewers on one API worker, including their in-flight reads.
  *
  * An open `index.m3u8` comes from Valkey when the worker follows live
  * playlists there (`LivePlaylists`), each line rewritten once; otherwise, or
- * while Valkey cannot give it, from the Space, at most once a second. An open
+ * while Valkey cannot give it, from the Space, at most once a second. Either
+ * way a player that asks for a delta update gets one when one is right. An open
  * `master.m3u8` always comes from the Space, at most once a second; while the
  * Space cannot answer, or is slow to, the last one read is served.
  */
@@ -223,6 +258,10 @@ export class SpacePlayback {
     { at: number; body: Promise<string | undefined> }
   >()
 
+  /** The open playlists viewers were given from the Space, by object key. */
+  private readonly copies = new Map<string, SpaceCopy>()
+  private sweptAt = -Infinity
+
   private readonly rewritten = new Map<
     string,
     { body: string; window: number; result: string }
@@ -239,22 +278,91 @@ export class SpacePlayback {
 
   /**
    * An open video's `index.m3u8`, rewritten for a player: from Valkey when it
-   * has the list, or from the Space, read at most once a second.
+   * has the list, or from the Space, read at most once a second. The delta
+   * update `form` asks for when one is right, the whole playlist otherwise.
    */
-  async live(video: VideoPath): Promise<string | undefined> {
+  async live(
+    video: VideoPath,
+    form: DeltaForm = 'none'
+  ): Promise<string | undefined> {
     if (this.following != null) {
       // A signed URL lasts its window: a copy signed in the last is redone.
-      const window = this.rotate()
-      const epoch = video.spaceSecret == null ? window : 0
       const followed = await this.following.read(
         video,
-        text => rewriteMediaPlaylist(text, uri => this.sign(video, uri)),
-        epoch
+        text => this.serve(video, text),
+        this.rotate(),
+        form
       )
       if (followed != null) return followed
     }
     const body = await this.get(video, 'index.m3u8', false)
-    return body == null ? undefined : this.rewrite(video, 'index.m3u8', body)
+    if (body == null) return undefined
+    const { playlist } = this.copy(video, body)
+    return playlist.delta(form) ?? playlist.full
+  }
+
+  /** This worker's copy of an open playlist, brought up to `body`. */
+  private copy(video: VideoPath, body: string): SpaceCopy {
+    const window = this.rotate()
+    const at = this.now()
+    if (at - this.sweptAt >= SWEEP_MS) {
+      this.sweptAt = at
+      for (const [key, { readAt, closedAt }] of this.copies)
+        if (
+          at - readAt > IDLE_KEEP_MS ||
+          (closedAt != null && at - closedAt > CLOSED_KEEP_MS)
+        )
+          this.copies.delete(key)
+    }
+    const key = spaceKey(video, 'index.m3u8')
+    let held = this.copies.get(key)
+    if (held == null) {
+      held = {
+        raw: '',
+        playlist: new SkippablePlaylist(),
+        window,
+        readAt: at
+      }
+      this.copies.set(key, held)
+    }
+    const { raw, playlist } = held
+    const expired = playlist.presigned && held.window !== window
+    if (body !== raw || expired) {
+      if (
+        !expired &&
+        at - held.readAt <= UNREAD_MS &&
+        raw.endsWith('\n') &&
+        body.startsWith(raw)
+      )
+        playlist.append(this.serve(video, body.slice(raw.length)))
+      else playlist.replace(this.serve(video, body))
+      held.raw = body
+      held.window = window
+      held.closedAt = playlist.closed ? at : undefined
+    }
+    held.readAt = at
+    return held
+  }
+
+  /** Playlist text rewritten for a player, and whether its URLs expire. */
+  private serve(video: VideoPath, text: string): ServedText {
+    let presigned = false
+    const rewritten = rewriteMediaPlaylist(text, uri => {
+      presigned ||= !this.isPublic(video, uri)
+      return this.sign(video, uri)
+    })
+    return { text: rewritten, presigned }
+  }
+
+  /**
+   * Whether an object is served by a plain URL: it is under the video's secret
+   * path, and not lent by the read-only source.
+   */
+  private isPublic(video: VideoPath, uri: string): boolean {
+    return (
+      video.spaceSecret != null &&
+      !isReadOnlySourceKey(this.source.space, spaceKey(video, uri))
+    )
   }
 
   /**
@@ -267,10 +375,7 @@ export class SpacePlayback {
     if (!/^(?:video\.mp4|init(?:\d{6,})?\.mp4|seg\d{6,}\.m4s)$/.test(uri))
       throw new Error('Invalid media object URI')
     const key = spaceKey(video, uri)
-    if (
-      video.spaceSecret != null &&
-      !isReadOnlySourceKey(this.source.space, key)
-    )
+    if (this.isPublic(video, uri))
       return `${mediaBase(this.source.space)}/${key}`
     const window = this.rotate()
     let url = this.signed.get(key)

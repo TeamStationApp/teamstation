@@ -1,5 +1,10 @@
 import type { ScoreboardClient } from '../scoreboard/scoreboardStore'
 import { onceAMinute, runValkey } from '../valkey/client'
+import {
+  type DeltaForm,
+  type ServedText,
+  SkippablePlaylist
+} from './skippablePlaylist'
 import type { VideoPath } from './videoPrefix'
 
 /**
@@ -18,7 +23,8 @@ import type { VideoPath } from './videoPrefix'
  *
  * An API worker follows the channel for the playlists its viewers have open
  * and reads only the entries it has not seen, so it never reads the Space for
- * a live playlist while Valkey has it, and rewrites each line once.
+ * a live playlist while Valkey has it, and rewrites each line once. A viewer
+ * whose player asks gets a delta update of its copy (`SkippablePlaylist`).
  */
 
 /**
@@ -250,9 +256,9 @@ export interface LivePlaylistOptions extends LivePlaylistClients {
 }
 
 /** A rewritten copy is kept this long after its playlist closes. */
-const CLOSED_KEEP_MS = 60_000
+export const CLOSED_KEEP_MS = 60_000
 /** A copy nobody has asked for in this long is dropped, and read again. */
-const IDLE_KEEP_MS = 10 * 60_000
+export const IDLE_KEEP_MS = 10 * 60_000
 /** How long a list found missing, or Valkey failing, is not asked again. */
 const RETRY_MS = 1000
 /**
@@ -274,12 +280,12 @@ const STILL_MS = 15_000
 
 interface Followed {
   video: VideoPath
-  /** Changes when the rewrite of a line would (a signing window). */
+  /** The signing window its presigned URLs, if any, are of. */
   epoch: number
-  rewrite: (text: string) => string
+  rewrite: (text: string) => ServedText
   gen: number
   count: number
-  rewritten: string
+  playlist: SkippablePlaylist
   closedAt?: number
   readAt: number
   /** The read or update in progress; updates are applied in order. */
@@ -289,7 +295,7 @@ interface Followed {
 /**
  * An API worker's copies of the live playlists its viewers have open.
  *
- * For each it keeps `{ gen, count, rewritten }`. A notice with its own `g`
+ * For each it keeps `{ gen, count, playlist }`. A notice with its own `g`
  * and an `n` beyond its count reads only the new entries and rewrites only
  * them; one with another `g`, or an `n` below its count, reads the whole list
  * and the generation again in one `MULTI`. A subscriber that reconnects may
@@ -371,13 +377,15 @@ export class LivePlaylists {
   }
 
   /**
-   * The rewritten open playlist, or undefined when Valkey cannot give it and
-   * the Space must be read.
+   * The rewritten open playlist, or the delta of it that `form` asks for when
+   * one is right; undefined when Valkey cannot give it and the Space must be
+   * read. A copy with presigned URLs is read again when `epoch` changes.
    */
   async read(
     video: VideoPath,
-    rewrite: (text: string) => string,
-    epoch = 0
+    rewrite: (text: string) => ServedText,
+    epoch: number,
+    form: DeltaForm
   ): Promise<string | undefined> {
     if (!this.usable()) return undefined
     const at = this.now()
@@ -391,7 +399,8 @@ export class LivePlaylists {
     let held = this.followed.get(video.id)
     if (
       held != null &&
-      (held.video.spaceSecret !== video.spaceSecret || held.epoch !== epoch)
+      (held.video.spaceSecret !== video.spaceSecret ||
+        (held.playlist.presigned && held.epoch !== epoch))
     ) {
       this.followed.delete(video.id)
       held = undefined
@@ -403,7 +412,7 @@ export class LivePlaylists {
         rewrite,
         gen: 0,
         count: 0,
-        rewritten: '',
+        playlist: new SkippablePlaylist(),
         readAt: at,
         chain: Promise.resolve()
       }
@@ -419,7 +428,7 @@ export class LivePlaylists {
     if (this.followed.get(video.id) !== held || held.count === 0)
       return undefined
     if (held.closedAt == null && this.stillFor(video.id, at)) return undefined
-    return held.rewritten
+    return held.playlist.delta(form) ?? held.playlist.full
   }
 
   /**
@@ -522,7 +531,8 @@ export class LivePlaylists {
         await this.reload(held)
         return
       }
-      this.take(held, entries)
+      held.playlist.append(rewriteAll(held, entries))
+      this.took(held, entries.length)
     } catch (error) {
       this.fail(held, error)
     }
@@ -543,23 +553,20 @@ export class LivePlaylists {
         this.missing.set(held.video.id, this.now())
         return
       }
+      held.playlist.replace(rewriteAll(held, entries))
       held.gen = Number(gen ?? 0)
       held.count = 0
-      held.rewritten = ''
       held.closedAt = undefined
-      this.take(held, entries)
+      this.took(held, entries.length)
     } catch (error) {
       this.fail(held, error)
     }
   }
 
-  private take(held: Followed, entries: string[]): void {
-    for (const text of entries) {
-      held.rewritten += held.rewrite(text)
-      if (held.closedAt == null && text.includes('#EXT-X-ENDLIST'))
-        held.closedAt = this.now()
-    }
-    held.count += entries.length
+  /** Notes that a copy has taken `entries` more of its list. */
+  private took(held: Followed, entries: number): void {
+    if (held.playlist.closed) held.closedAt ??= this.now()
+    held.count += entries
     const { id } = held.video
     const grew = this.grown.get(id)
     if (grew?.gen !== held.gen || grew.count !== held.count)
@@ -591,4 +598,8 @@ export class LivePlaylists {
     for (const [id, loggedAt] of this.stills)
       if (at - loggedAt >= STALL_LOG_MS) this.stills.delete(id)
   }
+}
+
+function rewriteAll(held: Followed, entries: string[]): ServedText {
+  return held.rewrite(entries.join(''))
 }

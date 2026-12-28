@@ -173,6 +173,18 @@ describe('where a live playlist’s newest footage ends (U26)', function () {
     expect(realEndSec('<html>')).equals(undefined)
   })
 
+  it('reads the same end from a playlist that offers delta updates (U21)', function () {
+    const plain =
+      '#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\na.m4s\n#EXTINF:2.5,\nb.m4s\n'
+    const offering = plain.replace(
+      'DURATION:4\n',
+      'DURATION:4\n#EXT-X-SERVER-CONTROL:CAN-SKIP-UNTIL=120.0\n'
+    )
+    expect(offering).not.equals(plain)
+    expect(realEndSec(offering)).equals(6.5)
+    expect(realEndSec(plain)).equals(6.5)
+  })
+
   it('reads it off the playlist at its address, and nothing on a refusal or no network', async function () {
     const real = globalThis.fetch
     const answers: Array<() => Promise<Response>> = [

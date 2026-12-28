@@ -371,6 +371,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/media/posters.js',
   'server/media/presign.js',
   'server/media/republishImages.js',
+  'server/media/skippablePlaylist.js',
   'server/media/sliceRecording.js',
   'server/media/spaceFrames.js',
   'server/media/spacesHls.js',
