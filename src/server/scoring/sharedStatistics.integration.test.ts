@@ -5,6 +5,7 @@ import { Kysely, PostgresDialect, sql, type UpdateObject } from 'kysely'
 import { after, afterEach, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
+import { batterActions, randomFrom } from '../../../tools/dbLoad/scoredGames'
 import {
   BASEBALL_GAME_RULES,
   type GameRulesForGame
@@ -19,6 +20,7 @@ import { makeId } from '../../common/ids'
 import { formatName } from '../../common/names'
 import { NO_OVERRIDES } from '../../common/scoreboard'
 import type { ScoringAction } from '../../common/scoring/actions'
+import { ScoringSession } from '../../common/scoring/session'
 import type { GameSetup } from '../../common/scoring/state'
 import { withoutNames } from '../../common/scoring/storedNames'
 import { userIdOfGumbo } from '../../common/userId'
@@ -45,6 +47,7 @@ import {
   addGame,
   addPerson,
   addScorableTeams,
+  directStore,
   type Person,
   scoreDirectly,
   scratchDatabase,
@@ -54,6 +57,7 @@ import { closeInto } from '../admin/people'
 import type { Database } from '../db/database'
 import { REPLAY_SEED, type ReplaySeed, seedReplay } from '../dev/replaySeed'
 import { postGamePlays, readPlays } from '../events/postPlays'
+import { refreshRadarSpeeds } from '../events/radarSpeeds'
 import * as gameRules from '../gameRules/loadGameRules'
 import {
   lockGameRules,
@@ -71,6 +75,7 @@ import {
   playbackLine
 } from './gameStatistics'
 import * as historical from './historicalStatistics'
+import { keptReplays, type Lane } from './keptReplays'
 import * as lineTimelines from './lineTimeline'
 import * as openRow from './openRow'
 import * as readerBoxesModule from './readerBoxes'
@@ -82,6 +87,9 @@ const strike: ScoringAction = { type: 'pitch', call: 'C' }
 const ball: ScoringAction = { type: 'pitch', call: 'B' }
 const close: ScoringAction = { type: 'gameFlow', kind: 'closePlay' }
 const strikeout: ScoringAction[] = [strike, strike, strike, close]
+
+/** What a build with a coach's names asked when it replayed every play. */
+const QUERIES_OF_A_BUILD = 76
 
 describe('one playback build for a game’s viewers', function () {
   this.timeout(600000)
@@ -1320,6 +1328,34 @@ describe('one playback build for a game’s viewers', function () {
       expect(counts[1]).equals(counts[0])
       expect(counts[0]).lessThan(45)
     })
+
+    it('asks as much for a build a play later as for a first one, of a long game as of a short one (I4)', async () => {
+      connect(2)
+      const counts: number[] = []
+      for (const batters of [4, 60]) {
+        const gameId = await newGame()
+        const { take, bat } = await scorerOf(gameId, {
+          teams: REPLAY_TEAMS,
+          setup
+        })
+        await bat(batters)
+        expect((await readPlays(db, gameId)).length).equals(batters)
+        for (const kept of [false, true]) {
+          if (kept) await take(strike)
+          else keptReplays.clear()
+          sent.length = 0
+          await shared(gameId, homeCoach, {}, narrow)
+          counts.push(sent.length)
+          expect(sent.filter(sql => sql.includes('"gumbo"'))).length(3)
+        }
+      }
+      console.log(
+        `queries of a build, first and a play later, 4 plays and 60: ${counts.join(', ')}`
+      )
+      expect(new Set(counts).size).equals(1)
+      // As many as before replays were kept.
+      expect(counts[0]).most(QUERIES_OF_A_BUILD)
+    })
   })
 
   describe('the board and line already held', () => {
@@ -1502,6 +1538,360 @@ describe('one playback build for a game’s viewers', function () {
       for (const open of gates) open()
       const [board] = await Promise.all(views)
       expect(board).deep.equals((await shared(gameId, nobody)).board)
+    })
+  })
+
+  /** A scorer of a game, whose saves go straight to the database. */
+  const scorerOf = async (
+    gameId: string,
+    world: { teams: typeof REPLAY_TEAMS; setup: GameSetup },
+    clock: { now: number } = { now: Date.now() }
+  ): Promise<{
+    session: ScoringSession
+    take: (...actions: ScoringAction[]) => Promise<void>
+    /** Scores this many batters, in one save. */
+    bat: (batters: number) => Promise<void>
+  }> => {
+    const session = await ScoringSession.open(
+      directStore(db),
+      gameId,
+      { gamePk: gameId, rules: BASEBALL_GAME_RULES, ...world },
+      {
+        now: () => new Date(clock.now),
+        setTimer: () => null,
+        clearTimer: () => undefined
+      }
+    )
+    const take = async (...actions: ScoringAction[]): Promise<void> => {
+      for (const action of actions) {
+        clock.now += 1000
+        expect(session.apply(action).problems).deep.equals([])
+      }
+      await session.flush()
+      expect(session.problem).equals(null)
+    }
+    const random = randomFrom(5)
+    return {
+      session,
+      take,
+      bat: async batters => {
+        for (let i = 0; i < batters; i++)
+          for (const action of batterActions(session.state, random)) {
+            clock.now += 1000
+            expect(session.apply(action).problems).deep.equals([])
+          }
+        await take(ball)
+      }
+    }
+  }
+
+  describe('replays that go on from what is kept', () => {
+    const LANES: Lane[] = ['board', 'line', 'box', 'placeholder']
+
+    /** A game between teams of their own, whose players have full names. */
+    const privateWorld = async (): Promise<{
+      gameId: string
+      world: Awaited<ReturnType<typeof addScorableTeams>>
+      /** Every full name, which only some readers may see, by player. */
+      full: Map<number, string>
+    }> => {
+      const world = await addScorableTeams(
+        db,
+        { home: 'Larks', away: 'Terns' },
+        1
+      )
+      const full = new Map<number, string>()
+      for (const side of ['away', 'home'] as const)
+        for (const [i, id] of world.setup.sides[side].players.entries()) {
+          const letter = String.fromCharCode(97 + i)
+          const last = `${side === 'away' ? 'Tern' : 'Lark'}${letter}son`
+          await db
+            .updateTable('users')
+            .set({ first_name: `Walt${letter}`, last_name: last })
+            .where('id', '=', userIdOfGumbo(id))
+            .execute()
+          await db
+            .insertInto('memberships')
+            .values({
+              id: makeId('membership'),
+              user_id: userIdOfGumbo(id),
+              team_id: world.teams[side].id,
+              role: 'member',
+              is_player: true
+            })
+            .execute()
+          full.set(id, `Walt${letter} ${last}`)
+        }
+      await coaches(homeCoach, world.teams.home.id)
+      return { gameId: await newGame(world.teams), world, full }
+    }
+
+    it('gives the direct answer’s bytes after every kind of change to one game (I1)', async () => {
+      const { gameId, world } = await privateWorld()
+      const clock = { now: Date.parse('2026-05-01T18:05:00Z') }
+      const { session, take, bat } = await scorerOf(gameId, world, clock)
+      const home = world.setup.sides.home
+      const member = readerOf(await addPerson(db, 'a member'))
+      await db
+        .insertInto('memberships')
+        .values({
+          id: makeId('membership'),
+          user_id: member.userId,
+          team_id: world.teams.home.id,
+          role: 'member',
+          is_player: false
+        })
+        .execute()
+      const readers: Array<[string, Reader | undefined]> = [
+        ['the public', nobody],
+        [
+          'a player',
+          { userId: userIdOfGumbo(home.battingOrder[0]), isAdmin: false }
+        ],
+        ['his coach', homeCoach],
+        ['a member', member]
+      ]
+      let version = 0
+      const row = async (
+        cause: 'dashboard' | 'publisher',
+        rest: Partial<Parameters<typeof logScoreboard>[1]>
+      ): Promise<void> => {
+        await logScoreboard(db, {
+          gameId,
+          version: ++version,
+          at: clock.now,
+          cause,
+          actorId: null,
+          publisher: undefined,
+          overrides: NO_OVERRIDES,
+          ...rest
+        })
+      }
+      const changes: Array<[string, () => Promise<unknown>]> = [
+        [
+          'a game of twelve batters',
+          async () => {
+            await bat(12)
+          }
+        ],
+        [
+          'a pitch',
+          async () => {
+            await take(strike)
+          }
+        ],
+        [
+          'a ball in play',
+          async () => {
+            await take({ type: 'ballInPlay', contact: 'swing' })
+          }
+        ],
+        [
+          'its result',
+          async () => {
+            await take({ type: 'result', eventType: 'single' })
+          }
+        ],
+        [
+          'a close',
+          async () => {
+            await take(close, ball)
+          }
+        ],
+        [
+          'an undo',
+          async () => {
+            session.undo()
+            await session.flush()
+          }
+        ],
+        [
+          'a correction of the 3rd play',
+          async () => {
+            const play = (await readPlays(db, gameId))[2]
+            const gumbo = structuredClone(play.gumbo) as {
+              teamStation: { actions: ScoringAction[] }
+            }
+            const { actions } = gumbo.teamStation
+            const at = actions.findIndex(action => action.type === 'pitch')
+            expect(actions[at]).not.deep.equals(actions[at + 1])
+            actions.splice(at, 2, actions[at + 1], actions[at])
+            await db
+              .updateTable('events')
+              .set({ gumbo: JSON.stringify(gumbo) })
+              .where('id', '=', play.id)
+              .execute()
+            await cool(gameId)
+          }
+        ],
+        [
+          'a substitution',
+          async () => {
+            const side = session.state.liveData.linescore.isTopInning
+              ? 'home'
+              : 'away'
+            const team = world.setup.sides[side]
+            await take({
+              type: 'lineup',
+              kind: 'substitute',
+              side,
+              player: team.players[9],
+              replaces: team.defense.P!,
+              position: 'P'
+            })
+          }
+        ],
+        [
+          'a radar speed',
+          async () => {
+            await take(strike)
+            await shared(gameId, homeCoach)
+            await row('publisher', {
+              radar: { pitchSpeed: 82 },
+              publisher: {
+                state: { pitchSpeed: 82 },
+                receivedAt: clock.now
+              }
+            })
+            await refreshRadarSpeeds(db, gameId)
+          }
+        ],
+        [
+          'a scoreboard override',
+          async () => {
+            await row('dashboard', {
+              overrides: {
+                ...NO_OVERRIDES,
+                overrideCountEnabled: true,
+                overrideCount: { balls: 3, strikes: 2, outs: 1 }
+              }
+            })
+          }
+        ],
+        [
+          'a rename',
+          async () => {
+            await db
+              .updateTable('users')
+              .set({ first_name: 'Rube' })
+              .where('id', '=', userIdOfGumbo(home.battingOrder[3]))
+              .execute()
+          }
+        ],
+        [
+          'a merge of two accounts',
+          async () => {
+            const into = await addPerson(db, 'Survivor Ruth')
+            const merge = await closeInto(
+              db,
+              userIdOfGumbo(home.battingOrder[1]),
+              into.userId
+            )
+            expect(merge.closed).equals(true)
+          }
+        ],
+        [
+          'other rules',
+          async () => {
+            await writeLockedRules(db, gameId, TEN_FIELDER_RULES)
+          }
+        ],
+        [
+          'the first rules again',
+          async () => {
+            await writeLockedRules(db, gameId, BASEBALL_GAME_RULES)
+          }
+        ]
+      ]
+      let before = ''
+      console.log('the shared answer against the direct one, after:')
+      for (const [what, change] of changes) {
+        await change()
+        const answers = new Set<string>()
+        let compared = 0
+        for (const [who, reader] of readers) {
+          const which = `${what}, ${who}`
+          const whole = await sameAsDirect(gameId, reader, {}, which)
+          answers.add(whole)
+          const times = (JSON.parse(whole) as GameStatistics).boxes.map(
+            step => step.at
+          )
+          const middle = times[Math.floor(times.length / 2)]
+          for (const cut of [
+            { at: middle },
+            { fromMs: times[3], toMs: middle }
+          ])
+            await sameAsDirect(gameId, reader, cut, which)
+          compared += 3
+        }
+        const [first] = answers
+        expect(first, `${what} moves the answer`).not.equals(before)
+        expect(answers.size, 'readers with names of their own').least(3)
+        before = first
+        // The game replays only part of the way with ten fielders.
+        for (const lane of LANES)
+          expect(
+            keptReplays.kept(gameId, lane)?.plays.length,
+            `${what}: ${lane}`
+          ).above(what === 'other rules' ? 1 : 9)
+        console.log(`  ${what}: ${compared} answers the same`)
+      }
+    })
+
+    it('keeps no private name, and none for a coach whose role has ended (I2)', async () => {
+      const { gameId, world, full } = await privateWorld()
+      const { take, bat } = await scorerOf(gameId, world)
+      await bat(12)
+      const namedIn = (part: unknown): string[] => {
+        const text = JSON.stringify(part)
+        return [...full.values()].filter(name => text.includes(name))
+      }
+      const player = {
+        userId: userIdOfGumbo(world.setup.sides.away.battingOrder[0]),
+        isAdmin: false
+      }
+      const counts: Record<string, number> = {}
+      for (const change of [ball, strike]) {
+        await take(change)
+        await playbackBoard(db, gameId, {})
+        await playbackLine(db, gameId, {})
+        for (const [who, reader, names] of [
+          ['a coach', homeCoach, 10],
+          ['a player', player, 1],
+          ['a site admin', admin, 20]
+        ] as const) {
+          const answer = await shared(gameId, reader)
+          expect(namedIn(answer.readerNames), who).length(names)
+          counts[who] = namedIn(answer.boxes).length
+          expect(counts[who], who).above(0)
+          for (const lane of LANES) {
+            const kept = keptReplays.kept(gameId, lane)
+            expect(kept?.plays.length, lane).above(9)
+            expect(namedIn(kept), `${lane}, after ${who}`).deep.equals([])
+          }
+        }
+      }
+      // A label is in every lane but the one of placeholders.
+      const labels = (await shared(gameId, nobody)).boxes
+        .at(-1)!
+        .box!.home.batting.map(one => one.name)
+      expect(JSON.stringify(keptReplays.kept(gameId, 'box'))).include(labels[0])
+      expect(JSON.stringify(keptReplays.kept(gameId, 'placeholder'))).include(
+        JSON.stringify(`\u0000${world.setup.sides.home.battingOrder[0]}`)
+      )
+      await db
+        .deleteFrom('scope_roles')
+        .where('user_id', '=', homeCoach.userId)
+        .where('scope_id', '=', world.teams.home.id)
+        .execute()
+      const ended = await shared(gameId, homeCoach)
+      expect(ended).not.have.property('readerNames')
+      expect(namedIn(ended)).deep.equals([])
+      await take(ball)
+      expect(namedIn(await shared(gameId, homeCoach))).deep.equals([])
+      console.log(
+        `full names in the boxes: ${JSON.stringify(counts)}; in the lanes ${LANES.join(', ')}: none; in the boxes of a coach whose role has ended: none`
+      )
     })
   })
 

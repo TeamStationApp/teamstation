@@ -57,6 +57,9 @@ import { errorHandler } from '../middleware/withErrors'
 import { openApiDocument } from '../openapi'
 import { eventRoutes } from '../routes/events'
 import { scoreboardRoutes } from '../routes/scoreboard'
+import { gameStatistics, playbackLine } from '../scoring/gameStatistics'
+import { keptReplays } from '../scoring/keptReplays'
+import { runSpoken } from '../users/readerNames'
 import { attachScoreboard } from './attachScoreboard'
 import {
   type BoardStep,
@@ -620,6 +623,77 @@ describe('the board timeline', function () {
         steps: []
       })
       expect(await computeBoardTimeline(db, 'gam_nothere')).equals(undefined)
+    })
+
+    it('gives what a whole replay does after each post, and keeps nothing of a transaction’s or a model’s read (I3)', async function () {
+      const gameId = await newGame()
+      const score = await scorer(gameId, direct)
+      const inside = async (): ReturnType<typeof computeBoardTimeline> =>
+        await db
+          .transaction()
+          .execute(async trx => await computeBoardTimeline(trx, gameId))
+      const kept = (): unknown => keptReplays.kept(gameId, 'board')
+      for (const [i, action] of situationActions(setup).entries()) {
+        clock += 1000
+        await score(action)
+        const before = kept()
+        const whole = await inside()
+        const spoken = await runSpoken(
+          async () => await computeBoardTimeline(db, gameId)
+        )
+        expect(spoken?.steps.length).equals(whole?.steps.length)
+        expect(kept(), 'left as it was').equals(before)
+        // As in a process that has just started.
+        if (i === 9) keptReplays.clear()
+        expect(await computeBoardTimeline(db, gameId)).deep.equals(whole)
+        expect(kept()).not.equals(before)
+      }
+
+      // A play with no action times is at its row's time, which no digest
+      // holds.
+      await sql`update events set gumbo = gumbo #- '{teamStation,actionTimes}' where "gameId" = ${gameId}`.execute(
+        db
+      )
+      const untimed = await computeBoardTimeline(db, gameId)
+      const end = Date.parse('2026-01-01T00:00:00Z')
+      await db
+        .updateTable('events')
+        .set({ endTime: new Date(end) })
+        .where('gameId', '=', gameId)
+        .where('atBatIndex', '=', 0)
+        .execute()
+      const moved = await computeBoardTimeline(db, gameId)
+      expect(moved?.steps[0].at).equals(end)
+      expect(moved).not.deep.equals(untimed)
+      expect(moved).deep.equals(await inside())
+    })
+
+    it('replays the board alone when the line is held, and the line alone when the board is (I3)', async function () {
+      const gameId = await newGame()
+      const score = await scorer(gameId, direct)
+      const lanes = (): unknown[] =>
+        (['board', 'line'] as const).map(lane => keptReplays.kept(gameId, lane))
+      for (const action of situationActions(setup).slice(0, 6)) {
+        clock += 1000
+        await score(action)
+      }
+      await gameStatistics(db, gameId)
+      for (const held of ['board', 'line'] as const) {
+        clock += 1000
+        await score({ type: 'pitch', call: 'F' })
+        if (held === 'board') await boardTimeline(db, gameId)
+        else await playbackLine(db, gameId, {})
+        const [board, line] = lanes()
+        const answer = await gameStatistics(db, gameId)
+        const [boardAfter, lineAfter] = lanes()
+        expect(boardAfter === board, `${held} held`).equals(held === 'board')
+        expect(lineAfter === line, `${held} held`).equals(held === 'line')
+        expect(answer.board).deep.equals(
+          await db
+            .transaction()
+            .execute(async trx => await computeBoardTimeline(trx, gameId))
+        )
+      }
     })
 
     it('stops at an action that no longer applies, and says so', async function () {

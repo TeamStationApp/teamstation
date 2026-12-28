@@ -27,6 +27,8 @@ import {
 import type { Database } from '../db/database'
 import { postGamePlays, readPlays } from '../events/postPlays'
 import { scopeStampOf } from '../users/nameBook'
+import { runSpoken } from '../users/readerNames'
+import { keptReplays } from './keptReplays'
 import {
   computeLineTimeline,
   heldLineTimeline,
@@ -369,6 +371,53 @@ describe('the line timeline (U2)', function () {
     } finally {
       await rename(context.teams.home.name)
     }
+  })
+
+  it('gives what a whole replay does after each post, and keeps nothing of a transaction’s or a model’s read (I3)', async function () {
+    const gameId = await newGame()
+    const inside = async (): ReturnType<typeof computeLineTimeline> =>
+      await db
+        .transaction()
+        .execute(async trx => await computeLineTimeline(trx, gameId))
+    const kept = (): unknown => keptReplays.kept(gameId, 'line')
+    const actions = [
+      ...homeRun,
+      ...single,
+      ...strikeout,
+      ...strikeout,
+      ...strikeout,
+      ...homeRun
+    ]
+    for (const [i, action] of actions.entries()) {
+      await score(gameId, [action])
+      const before = kept()
+      const whole = await inside()
+      expect(
+        await runSpoken(async () => await computeLineTimeline(db, gameId))
+      ).deep.equals(whole)
+      expect(kept(), 'left as it was').equals(before)
+      // As in a process that has just started.
+      if (i === 9) keptReplays.clear()
+      expect(await computeLineTimeline(db, gameId)).deep.equals(whole)
+      expect(kept()).not.equals(before)
+    }
+
+    // A play with no action times is at its row's time, which no digest holds.
+    await sql`update events set gumbo = gumbo #- '{teamStation,actionTimes}' where "gameId" = ${gameId}`.execute(
+      db
+    )
+    const untimed = await computeLineTimeline(db, gameId)
+    const end = Date.parse('2026-01-01T00:00:00Z')
+    await db
+      .updateTable('events')
+      .set({ endTime: new Date(end) })
+      .where('gameId', '=', gameId)
+      .where('atBatIndex', '=', 0)
+      .execute()
+    const moved = await computeLineTimeline(db, gameId)
+    expect(moved?.steps[0].at).equals(end)
+    expect(moved).not.deep.equals(untimed)
+    expect(moved).deep.equals(await inside())
   })
 
   it('builds once per version and forgets the oldest', async function () {

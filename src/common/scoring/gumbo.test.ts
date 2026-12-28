@@ -4,7 +4,10 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import {
+  finalGame,
   importedThenReopenedGame,
+  importedThenScoredGame,
+  inProgressGame,
   replayContext
 } from '../../test/replayGameFixture'
 import {
@@ -24,13 +27,16 @@ import { comparablePlay } from './comparable'
 import { currentDocumentOf, documentOf } from './document'
 import { BASEBALL_GAME_RULES } from './gameRules'
 import {
+  actionForReplay,
   FINAL_INDEX,
   foldCurrentPlay,
   foldFinal,
   foldPlay,
   playFolder,
   recordOf,
+  replayPlay,
   replayPlays,
+  replayStart,
   type Segment,
   segmentAfter,
   storedRecordOf
@@ -44,7 +50,7 @@ import {
 } from './linescore'
 import { addPlayer, newSetup } from './lineup'
 import { appearedBySide, appearedIn } from './rosterAvailability'
-import { copyState, type GameState, setupOf } from './state'
+import { copyGame, copyState, type GameState, setupOf } from './state'
 
 /**
  * Scores a list of actions the way a session does: each completed play is
@@ -1042,6 +1048,197 @@ describe('reading a game back', function () {
         }
       })
     ).equals(null)
+  })
+})
+
+describe('a replay in its parts (U4)', function () {
+  type Args = Parameters<typeof replayPlays>
+  type Call =
+    | ['before', ...Parameters<NonNullable<Args[3]>>]
+    | ['action', ...Parameters<NonNullable<Args[2]>>]
+
+  /**
+   * `replayPlays` as it was before it had parts, from the state it starts in:
+   * every logged play in one loop, which its callers' callbacks watch.
+   */
+  function inOneLoop(
+    stored: Args[0],
+    context: Args[1],
+    base: GameState,
+    onAction: NonNullable<Args[2]>,
+    beforeAction: NonNullable<Args[3]>
+  ): Pick<ReturnType<typeof replayPlays>, 'state' | 'segments' | 'problems'> {
+    const reopened = stored.currentPlay?.about.atBatIndex
+    const plays = [
+      ...stored.plays
+        .filter(play => play.about.atBatIndex !== reopened)
+        .sort((a, b) => a.about.atBatIndex - b.about.atBatIndex),
+      ...(stored.currentPlay == null ? [] : [stored.currentPlay])
+    ]
+    let state = base
+    const segments: ReturnType<typeof replayPlays>['segments'] = []
+    const problems: ReturnType<typeof replayPlays>['problems'] = []
+    for (const play of plays) {
+      const record = recordOf(play, context.teams)
+      if (record == null) continue
+      const { atBatIndex } = play.about
+      const kept: ScoringAction[] = []
+      const times: Array<string | undefined> = []
+      for (const [i, stored] of record.actions.entries()) {
+        if (problems.length > 0) break
+        const action = actionForReplay(record, state, stored)
+        beforeAction(state, action)
+        const before = state
+        const applied = applyAction(copyGame(state), action, {
+          inPlace: true,
+          replay: true
+        })
+        if (applied.problems.length > 0) {
+          problems.push(...applied.problems)
+          break
+        }
+        state = applied.state
+        kept.push(action)
+        times.push(record.actionTimes?.[i])
+        onAction(state, atBatIndex, record.actionTimes?.[i], action, before)
+      }
+      segments.push({
+        atBatIndex,
+        actions: kept,
+        actionTimes: times,
+        ...(record.playbackTimes == null
+          ? {}
+          : { playbackTimes: record.playbackTimes.slice(0, kept.length) })
+      })
+    }
+    return { state, segments, problems }
+  }
+
+  /** A strike three dropped, then the batter's step to first, as saved before chains. */
+  function droppedThirdStrike(): Args[0] {
+    const actions: ScoringAction[] = [
+      strike,
+      strike,
+      { type: 'result', eventType: 'strikeout' },
+      { type: 'runnerMovement', runner: 1, to: '1B', reason: 'Advance' }
+    ]
+    const { current } = score(game(), [strike])
+    const play = structuredClone(current) as unknown as {
+      teamStation: { actions: unknown[]; liveScoring?: true }
+    }
+    play.teamStation.actions = actions
+    delete play.teamStation.liveScoring
+    return { plays: [], currentPlay: asCurrentPlay(play) }
+  }
+
+  it('applies what the whole replay does, and shows its callers the same', async function () {
+    const broken = await finalGame()
+    ;(
+      broken.plays[4] as unknown as { teamStation: { actions: unknown[] } }
+    ).teamStation.actions.splice(1, 0, {
+      type: 'fieldingPlay',
+      fielders: [9205],
+      error: 9205
+    })
+    const timed = await finalGame()
+    for (const play of timed.plays) {
+      const record = (play as unknown as { teamStation: any }).teamStation
+      record.playbackTimes = record.actions.map((_: unknown, i: number) =>
+        new Date(i * 1000).toISOString()
+      )
+    }
+    const games: Array<[string, Args[0], Args[1], number]> = [
+      ['finished', await finalGame(), replayContext(), 0],
+      ['in progress', await inProgressGame(), replayContext(), 0],
+      ['imported first', await importedThenScoredGame(), replayContext(), 0],
+      ['reopened', await importedThenReopenedGame(), replayContext(), 0],
+      ['with playback times', timed, replayContext(), 0],
+      ['an action no longer applies', broken, replayContext(), 1],
+      [
+        'an old dropped third strike',
+        droppedThirdStrike(),
+        {
+          gamePk: 'g1',
+          teams: TEAMS,
+          setup: setupOf(game()),
+          rules: BASEBALL_GAME_RULES
+        },
+        0
+      ],
+      ['nothing', { plays: [], currentPlay: null }, replayContext(), 0]
+    ]
+    for (const [name, stored, context, problems] of games) {
+      const watch = (): {
+        calls: Call[]
+        onAction: NonNullable<Args[2]>
+        beforeAction: NonNullable<Args[3]>
+      } => {
+        const calls: Call[] = []
+        return {
+          calls,
+          onAction: (...given) => calls.push(['action', ...given]),
+          beforeAction: (...given) => calls.push(['before', ...given])
+        }
+      }
+      const now = watch()
+      const whole = replayPlays(stored, context, now.onAction, now.beforeAction)
+      const old = watch()
+      const loop = inOneLoop(
+        stored,
+        context,
+        whole.base,
+        old.onAction,
+        old.beforeAction
+      )
+      expect(
+        {
+          state: whole.state,
+          segments: whole.segments,
+          problems: whole.problems
+        },
+        name
+      ).deep.equals(loop)
+      expect(whole.problems.length, name).equals(problems)
+      expect(now.calls.length, name).equals(old.calls.length)
+      expect(now.calls, name).deep.equals(old.calls)
+      for (const call of now.calls)
+        expect(call.length, name).equals(call[0] === 'action' ? 6 : 3)
+
+      // The parts, in a loop of their own.
+      const { base, imported, logged } = replayStart(stored, context)
+      expect(base, name).deep.equals(whole.base)
+      expect(imported.length, name).equals(whole.derived)
+      let state = base
+      const segments: typeof whole.segments = []
+      for (const play of logged) {
+        const start = JSON.stringify(state)
+        const replayed = replayPlay(state, play)
+        expect(
+          JSON.stringify(state) === start,
+          'the game before a play is left as it was'
+        ).equals(true)
+        state = replayed.state
+        segments.push(replayed.segment)
+        if (replayed.problems.length > 0) {
+          expect(replayed.problems, name).deep.equals(whole.problems)
+          break
+        }
+      }
+      expect(state, name).deep.equals(whole.state)
+      expect(segments, name).deep.equals(
+        whole.segments.slice(0, segments.length)
+      )
+      if (problems === 0)
+        expect(segments.length, name).equals(whole.segments.length)
+    }
+    const { logged } = replayStart(games[6][1], games[6][2])
+    const marked: ScoringAction[] = []
+    replayPlay(
+      replayStart(games[6][1], games[6][2]).base,
+      logged[0],
+      (_state, _index, _time, action) => marked.push(action)
+    )
+    expect(marked.at(-1)).have.property('legacyDroppedThirdStrike', true)
   })
 })
 

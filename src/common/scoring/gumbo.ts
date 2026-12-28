@@ -339,36 +339,40 @@ export function actionForReplay(
     : stored
 }
 
+/** What a replay is made in: the game's teams, lineups, fence and rules. */
+export interface ReplayContext {
+  gamePk: string
+  teams: Record<Side, GameTeam>
+  setup: GameSetup
+  fenceDistanceFt?: number
+  rules: GameRulesForGame
+}
+
+/** A play whose actions a replay applies, and the record that holds them. */
+export interface LoggedPlay {
+  atBatIndex: number
+  play: GumboPlay | CurrentPlay
+  record: TeamStationRecord
+}
+
 /**
- * Rebuilds a game from what the server stored. Plays before the first one
- * TeamStation scored are read from their documents. At that play the lineup,
- * the defence and the order come from its `setupBefore`, read once; from
- * there every play's actions are applied in order, the current play's last.
- * A completed play at the current play's index was reopened by an undo, so
- * only the current play's actions count for it.
- *
- * `onAction`, when given, sees the game after each action it applies, with
- * the play's index and the action's time where its record holds one: the
- * board timeline reads the board after every action from it.
+ * Where a replay of a stored game starts, and what it then applies. Plays
+ * before the first one TeamStation scored are read from their documents. At
+ * that play the lineup, the defence and the order come from its
+ * `setupBefore`, read once. A completed play at the current play's index was
+ * reopened by an undo, so only the current play's actions count for it.
  */
-export function replayPlays(
+export function replayStart(
   stored: { plays: GumboPlay[]; currentPlay: CurrentPlay | null },
-  context: {
-    gamePk: string
-    teams: Record<Side, GameTeam>
-    setup: GameSetup
-    fenceDistanceFt?: number
-    rules: GameRulesForGame
-  },
-  onAction?: (
-    state: GameState,
-    atBatIndex: number,
-    actionTime: string | undefined,
-    action: ScoringAction,
-    before: GameState
-  ) => void,
-  beforeAction?: (state: GameState, action: ScoringAction) => void
-): Replayed {
+  context: ReplayContext
+): {
+  /** The game before any logged action: fresh, or after the derived plays. */
+  base: GameState
+  /** Plays read from their documents. */
+  imported: GumboPlay[]
+  /** The plays with a record, in order, the current play's last. */
+  logged: LoggedPlay[]
+} {
   const reopened = stored.currentPlay?.about.atBatIndex
   const plays = [...stored.plays]
     .filter(play => play.about.atBatIndex !== reopened)
@@ -376,69 +380,132 @@ export function replayPlays(
   const records = plays.map(play => recordOf(play, context.teams))
   const firstLogged = records.findIndex(record => record != null)
   const currentRecord = recordOf(stored.currentPlay, context.teams)
-  const prefix = firstLogged < 0 ? plays : plays.slice(0, firstLogged)
+  const imported = firstLogged < 0 ? plays : plays.slice(0, firstLogged)
   const setup =
     (firstLogged < 0 ? null : records[firstLogged]?.setupBefore) ??
     currentRecord?.setupBefore ??
     context.setup
-  let state = freshGame(
+  const fresh = freshGame(
     context.gamePk,
     context.teams,
     setup,
     context.fenceDistanceFt,
     context.rules
   )
-  if (prefix.length > 0) state = fromDocuments(state, prefix)
-  const base = state
-  const segments: Replayed['segments'] = []
-  const problems: Problem[] = []
-  const logged: Array<{ atBatIndex: number; record: TeamStationRecord }> = []
-  if (firstLogged >= 0)
-    plays.slice(firstLogged).forEach((play, i) => {
-      const record = records[firstLogged + i]
-      if (record != null)
-        logged.push({ atBatIndex: play.about.atBatIndex, record })
-    })
+  const logged: LoggedPlay[] = []
+  plays.forEach((play, i) => {
+    const record = records[i]
+    if (record != null)
+      logged.push({ atBatIndex: play.about.atBatIndex, play, record })
+  })
   if (stored.currentPlay != null && currentRecord != null)
     logged.push({
       atBatIndex: stored.currentPlay.about.atBatIndex,
+      play: stored.currentPlay,
       record: currentRecord
     })
-  for (const { atBatIndex, record } of logged) {
-    const kept: ScoringAction[] = []
-    const times: Array<string | undefined> = []
-    for (const [i, stored] of record.actions.entries()) {
-      if (problems.length > 0) break
-      const action = actionForReplay(record, state, stored)
-      beforeAction?.(state, action)
-      // `copyGame` shares the finished plays an earlier copy made, where
-      // `applyAction`'s own copy copies every one of them again: at 85 plate
-      // appearances that made a replay 330 ms, and every save replays the
-      // game to keep its lineups. A refused action leaves `state` whole.
-      const before = state
-      const applied = applyAction(copyGame(state), action, {
-        inPlace: true,
-        replay: true
-      })
-      if (applied.problems.length > 0) {
-        problems.push(...applied.problems)
-        break
-      }
-      state = applied.state
-      kept.push(action)
-      times.push(record.actionTimes?.[i])
-      onAction?.(state, atBatIndex, record.actionTimes?.[i], action, before)
+  return {
+    base: imported.length > 0 ? fromDocuments(fresh, imported) : fresh,
+    imported,
+    logged
+  }
+}
+
+/** Sees the game after each action a replay applies, and before it. */
+export type OnAction = (
+  state: GameState,
+  atBatIndex: number,
+  actionTime: string | undefined,
+  action: ScoringAction,
+  before: GameState
+) => void
+
+/**
+ * Applies one logged play's actions to the game as it stood before the play.
+ * It stops at an action that no longer applies, and never changes `start`.
+ */
+export function replayPlay(
+  start: GameState,
+  { atBatIndex, record }: Pick<LoggedPlay, 'atBatIndex' | 'record'>,
+  onAction?: OnAction,
+  beforeAction?: (state: GameState, action: ScoringAction) => void
+): {
+  state: GameState
+  segment: Replayed['segments'][number]
+  problems: Problem[]
+} {
+  let state = start
+  let problems: Problem[] = []
+  const kept: ScoringAction[] = []
+  const times: Array<string | undefined> = []
+  for (const [i, stored] of record.actions.entries()) {
+    const action = actionForReplay(record, state, stored)
+    beforeAction?.(state, action)
+    // `copyGame` shares the finished plays an earlier copy made, where
+    // `applyAction`'s own copy copies every one of them again: at 85 plate
+    // appearances that made a replay 330 ms, and every save replays the
+    // game to keep its lineups. A refused action leaves `state` whole.
+    const before = state
+    const applied = applyAction(copyGame(state), action, {
+      inPlace: true,
+      replay: true
+    })
+    if (applied.problems.length > 0) {
+      problems = applied.problems
+      break
     }
-    segments.push({
+    state = applied.state
+    kept.push(action)
+    times.push(record.actionTimes?.[i])
+    onAction?.(state, atBatIndex, record.actionTimes?.[i], action, before)
+  }
+  return {
+    state,
+    segment: {
       atBatIndex,
       actions: kept,
       actionTimes: times,
       ...(record.playbackTimes == null
         ? {}
         : { playbackTimes: record.playbackTimes.slice(0, kept.length) })
-    })
+    },
+    problems
   }
-  return { state, base, segments, derived: prefix.length, problems }
+}
+
+/**
+ * Rebuilds a game from what the server stored: from where `replayStart` says,
+ * every play's actions are applied in order (`replayPlay`). An action that no
+ * longer applies ends it: that play keeps the actions before it, and the
+ * plays after it have none.
+ *
+ * `onAction`, when given, sees the game after each action it applies, with
+ * the play's index and the action's time where its record holds one: the
+ * board timeline reads the board after every action from it.
+ */
+export function replayPlays(
+  stored: { plays: GumboPlay[]; currentPlay: CurrentPlay | null },
+  context: ReplayContext,
+  onAction?: OnAction,
+  beforeAction?: (state: GameState, action: ScoringAction) => void
+): Replayed {
+  const { base, imported, logged } = replayStart(stored, context)
+  let state = base
+  const segments: Replayed['segments'] = []
+  const problems: Problem[] = []
+  for (const { atBatIndex, record } of logged) {
+    const actions = problems.length > 0 ? [] : record.actions
+    const replayed = replayPlay(
+      state,
+      { atBatIndex, record: { ...record, actions } },
+      onAction,
+      beforeAction
+    )
+    state = replayed.state
+    segments.push(replayed.segment)
+    problems.push(...replayed.problems)
+  }
+  return { state, base, segments, derived: imported.length, problems }
 }
 
 /** A player named on a stored play, by his user id, as this game knows him. */

@@ -492,6 +492,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/scoring/gameStatistics.js',
   'server/scoring/gumboIds.js',
   'server/scoring/historicalStatistics.js',
+  'server/scoring/keptReplays.js',
   'server/scoring/lineTimeline.js',
   'server/scoring/mergeConflicts.js',
   'server/scoring/offlineManifest.js',

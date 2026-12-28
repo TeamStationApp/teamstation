@@ -8,13 +8,15 @@ import {
   boardLineOf,
   boardLineOfPlays
 } from '../../common/scoring/boardLine'
-import { replayPlays, storedRecordOf } from '../../common/scoring/gumbo'
+import { storedRecordOf } from '../../common/scoring/gumbo'
 import { forPlayback } from '../../common/scoring/playbackTimes'
 import type { SessionContext, StoredGame } from '../../common/scoring/session'
 import type { Database } from '../db/database'
 import { readSnapshot } from '../db/readSnapshot'
 import { atBatInProgress } from '../events/atBatInProgress'
 import { scopeStampOf } from '../users/nameBook'
+import { isSpoken } from '../users/readerNames'
+import { keptReplays, type Replay, wholeReplay } from './keptReplays'
 import { resolveScoringGame } from './openRow'
 import { contextOf } from './replayContext'
 
@@ -65,7 +67,11 @@ export async function lineTimelineVersion(
   return row?.version
 }
 
-/** Every step of a game's line score; undefined when there is no game. */
+/**
+ * Every step of a game's line score; undefined when there is no game. A read
+ * inside a caller's transaction, which may see what nobody else can, and one
+ * whose names go to a model replay the whole game and keep nothing of it.
+ */
 export async function computeLineTimeline(
   db: Kysely<Database>,
   gameId: string,
@@ -76,7 +82,14 @@ export async function computeLineTimeline(
     async trx => await readLineTimeline(trx, gameId)
   )
   if (read == null) return undefined
-  const timeline = replayLineTimeline(gameId, read, log)
+  const timeline = replayLineTimeline(
+    gameId,
+    read,
+    log,
+    db.isTransaction || isSpoken()
+      ? wholeReplay
+      : keptReplays.replay(gameId, 'line')
+  )
   stamps.set(timeline, read.stamp)
   return timeline
 }
@@ -157,7 +170,8 @@ export async function readLineTimeline(
 export function replayLineTimeline(
   gameId: string,
   read: LineTimelineRead,
-  log: (message: string) => void = () => undefined
+  log: (message: string) => void = () => undefined,
+  replay: Replay = wholeReplay
 ): LineTimeline {
   const { version, game, plays, stored, context } = read
 
@@ -181,19 +195,23 @@ export function replayLineTimeline(
       const about = stored.currentPlay.about as { startTime?: unknown }
       fallback.set(stored.currentPlay.about.atBatIndex, msOf(about.startTime))
     }
-    const replayed = replayPlays(
+    // The row's own times are added here: no step of the replay holds them.
+    const replayed = replay(
       {
         plays: stored.plays.map(forPlayback),
         currentPlay: forPlayback(stored.currentPlay)
       },
       context,
-      (state, atBatIndex, time) => {
-        lines.push({
-          at: msOf(time) ?? fallback.get(atBatIndex),
+      importedLine,
+      () =>
+        (state, { time }) => ({
+          at: msOf(time),
           line: boardLineOf(state, importedLine)
         })
-      }
     )
+    for (const { atBatIndex, steps } of replayed.plays)
+      for (const { at, line } of steps)
+        lines.push({ at: at ?? fallback.get(atBatIndex), line })
     if (replayed.problems.length > 0)
       log(
         `line timeline: game ${gameId} replays only to ${replayed.problems[0].message}`

@@ -18,7 +18,7 @@ import {
   type PlateRules,
   playCounter
 } from '../../common/scoring/credits'
-import { replayPlays, storedRecordOf } from '../../common/scoring/gumbo'
+import { storedRecordOf } from '../../common/scoring/gumbo'
 import { forPlayback } from '../../common/scoring/playbackTimes'
 import { radarPacket } from '../../common/scoring/radarSpeeds'
 import { scoreboardOfGame } from '../../common/scoring/scoreboardOf'
@@ -28,6 +28,7 @@ import type { NameOf } from '../../common/scoring/storedNames'
 import type { Database, ScoreboardLogTable } from '../db/database'
 import { readSnapshot } from '../db/readSnapshot'
 import { atBatOf } from '../events/atBatInProgress'
+import { keptReplays, type Replay, wholeReplay } from '../scoring/keptReplays'
 import { namedScoringGame } from '../scoring/openRow'
 import { contextOf } from '../scoring/replayContext'
 import {
@@ -74,7 +75,11 @@ export interface BoardTimeline {
   steps: BoardStep[]
 }
 
-/** Every step of a game's board; undefined when there is no such game. */
+/**
+ * Every step of a game's board; undefined when there is no such game. A read
+ * inside a caller's transaction, which may see what nobody else can, and one
+ * whose names go to a model replay the whole game and keep nothing of it.
+ */
 export async function computeBoardTimeline(
   db: Kysely<Database>,
   gameId: string,
@@ -87,7 +92,14 @@ export async function computeBoardTimeline(
     async trx => await readBoardTimeline(trx, gameId)
   )
   if (read == null) return undefined
-  const timeline = replayBoardTimeline(gameId, read, log)
+  const timeline = replayBoardTimeline(
+    gameId,
+    read,
+    log,
+    db.isTransaction || isSpoken()
+      ? wholeReplay
+      : keptReplays.replay(gameId, 'board')
+  )
   stamps.set(timeline, read.stamp)
   return timeline
 }
@@ -219,7 +231,8 @@ export async function readBoardTimeline(
 export function replayBoardTimeline(
   gameId: string,
   read: BoardTimelineRead,
-  log: (message: string) => void = () => undefined
+  log: (message: string) => void = () => undefined,
+  replay: Replay = wholeReplay
 ): BoardTimeline {
   const { game, plays, stored, context, names } = read
 
@@ -239,7 +252,8 @@ export function replayBoardTimeline(
     scoring.push(...inOrder(imported, msOf(game.start_at) ?? 0))
   if (context != null) {
     // A play without action times puts all its actions at its end, or, for
-    // the at-bat in progress, at its start.
+    // the at-bat in progress, at its start. Those are the row's times, which
+    // the play itself need not have, so no step of the replay holds them.
     const fallback = new Map<number, number | undefined>()
     for (const row of plays)
       fallback.set(row.atBatIndex, msOf(row.endTime ?? row.startTime))
@@ -251,20 +265,24 @@ export function replayBoardTimeline(
     const boards: Array<{ at: number | undefined; state: GameScoreboard }> = [
       ...imported
     ]
-    const count = playCounter(context.rules.rules)
-    const replayed = replayPlays(
+    const replayed = replay(
       {
         plays: stored.plays.map(forPlayback),
         currentPlay: forPlayback(stored.currentPlay)
       },
       context,
-      (state, atBatIndex, time) => {
-        boards.push({
-          at: msOf(time) ?? fallback.get(atBatIndex),
+      null,
+      () => {
+        const count = playCounter(context.rules.rules)
+        return (state, { time }) => ({
+          at: msOf(time),
           state: scoreboardOfGame(state, count)
         })
       }
     )
+    for (const { atBatIndex, steps } of replayed.plays)
+      for (const { at, state } of steps)
+        boards.push({ at: at ?? fallback.get(atBatIndex), state })
     if (replayed.problems.length > 0) {
       log(
         `scoreboard timeline: game ${gameId} replays only to ${replayed.problems[0].message}`

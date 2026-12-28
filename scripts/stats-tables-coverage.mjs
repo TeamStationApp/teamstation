@@ -109,7 +109,9 @@ const tsSuites = [
   // A replay counts each finished play once.
   'src/common/scoring/credits.test.ts',
   'src/common/scoring/scoreboardOf.test.ts',
-  'src/common/scoring/gumbo.test.ts'
+  'src/common/scoring/gumbo.test.ts',
+  // A replay goes on from the last unchanged play.
+  'src/server/scoring/keptReplays.test.ts'
 ]
 
 /** The `.test.tsx` suites, each bundled alone. */

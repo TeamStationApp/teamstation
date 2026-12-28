@@ -276,10 +276,14 @@ export function situationActions(
     })
 }
 
-/** Two teams with nine players each, which a game between them can score. */
+/**
+ * Two teams with nine players each, which a game between them can score, and
+ * `bench` more on each who start on the bench.
+ */
 export async function addScorableTeams(
   db: Kysely<Database>,
-  names: { home: string; away: string }
+  names: { home: string; away: string },
+  bench = 0
 ): Promise<Pick<SessionContext, 'teams' | 'setup'>> {
   const teams = {
     home: {
@@ -293,7 +297,7 @@ export async function addScorableTeams(
   const held = new Set<number>()
   const roster = { home: [] as number[], away: [] as number[] }
   for (const side of ['away', 'home'] as const) {
-    for (let i = 0; i < 9; i++) {
+    for (let i = 0; i < 9 + bench; i++) {
       const made = mintUserId(id => held.has(id))
       held.add(made.userId)
       await insertFixtureUsers(db, {
@@ -318,16 +322,13 @@ export async function addScorableTeams(
       shortName: `Home ${i + 1}`
     }))
   })
+  for (const team of [setup.sides.away, setup.sides.home])
+    team.battingOrder = team.battingOrder.slice(0, 9)
   return { teams, setup }
 }
 
-/** Scores actions on a game the way the app does, writing straight to the database. */
-export async function scoreDirectly(
-  db: Kysely<Database>,
-  gameId: string,
-  context: Pick<SessionContext, 'teams' | 'setup'>,
-  actions: ScoringAction[]
-): Promise<void> {
+/** Where a scorer's session writes: straight to the database. */
+export function directStore(db: Kysely<Database>): EventStore {
   const load = async (id: string): ReturnType<EventStore['load']> => {
     const game = await db
       .selectFrom('games')
@@ -343,7 +344,7 @@ export async function scoreDirectly(
           : asScoringMutation(game.scoring_mutation)
     }
   }
-  const store: EventStore = {
+  return {
     load,
     save: async (id, change) => {
       await postGamePlays(
@@ -358,8 +359,17 @@ export async function scoreDirectly(
       return await load(id)
     }
   }
+}
+
+/** Scores actions on a game the way the app does, writing straight to the database. */
+export async function scoreDirectly(
+  db: Kysely<Database>,
+  gameId: string,
+  context: Pick<SessionContext, 'teams' | 'setup'>,
+  actions: ScoringAction[]
+): Promise<void> {
   const session = await ScoringSession.open(
-    store,
+    directStore(db),
     gameId,
     { gamePk: gameId, rules: BASEBALL_GAME_RULES, ...context },
     { setTimer: () => null, clearTimer: () => undefined }

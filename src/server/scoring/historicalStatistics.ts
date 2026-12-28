@@ -10,11 +10,7 @@ import type { ReplayGame } from '../../common/replay/replaySource'
 import { replayContextOf } from '../../common/replay/replayTimeline'
 import { boardLineOf, boardLineOfPlays } from '../../common/scoring/boardLine'
 import { playCounter } from '../../common/scoring/credits'
-import {
-  playFolder,
-  replayPlays,
-  storedRecordOf
-} from '../../common/scoring/gumbo'
+import { playFolder, storedRecordOf } from '../../common/scoring/gumbo'
 import { forPlayback } from '../../common/scoring/playbackTimes'
 import type { StoredGame } from '../../common/scoring/session'
 import { setupOf } from '../../common/scoring/state'
@@ -22,6 +18,7 @@ import { namesIn } from '../../common/scoring/storedNames'
 import { inningsPitched } from '../../common/statExtras'
 import { pitchersInOrder } from '../stats/boxScoreOrder'
 import { expandedGameStatLines } from '../stats/expandedStats'
+import { type Replay, wholeReplay } from './keptReplays'
 import { scoringIdsIn } from './projection'
 
 const INCOMPLETE = 'Player statistics are incomplete in the recorded plays.'
@@ -134,10 +131,14 @@ export function importedStatistics(
   }
 }
 
+/** A step before its time is put in the game's order. */
+type Draft = Omit<StatisticsStep, 'at'> & { at?: number }
+
 /** Historical boxes for both imported documents and native scoring actions. */
 export function historicalStatistics(
   game: ReplayGame & { startAt?: string | null },
-  stored: StoredGame
+  stored: StoredGame,
+  replay: Replay = wholeReplay
 ): { initial: ReplayBoxScore | null; boxes: StatisticsStep[] } {
   const plays = [...stored.plays]
     .filter(
@@ -148,7 +149,7 @@ export function historicalStatistics(
   const prefix = first < 0 ? plays : plays.slice(0, first)
   const importedLine = prefix.length > 0 ? boardLineOfPlays(prefix) : undefined
   const context = replayContextOf(game, stored)
-  const drafts: Array<Omit<StatisticsStep, 'at'> & { at?: number }> = []
+  const drafts: Draft[] = []
   for (let index = 0; index < prefix.length; index++) {
     const play = prefix[index]
     drafts.push({
@@ -159,23 +160,26 @@ export function historicalStatistics(
   }
   let initial: ReplayBoxScore | null = null
   if (context !== null) {
-    const count = playCounter(context.rules.rules)
-    const indices = new Map<number, number>()
-    const { base } = replayPlays(
+    const { base, plays: replayed } = replay(
       {
         plays: plays.map(forPlayback),
         currentPlay: forPlayback(stored.currentPlay)
       },
       context,
-      (state, atBatIndex, time) => {
-        const actionIndex = indices.get(atBatIndex) ?? 0
-        indices.set(atBatIndex, actionIndex + 1)
-        const play =
-          plays.find(play => play.about.atBatIndex === atBatIndex) ??
-          stored.currentPlay
-        let box = replayBoxScore(state, null, count)
-        let message: string | null = null
-        if (prefix.length > 0) {
+      { game, prefix },
+      () => {
+        const count = playCounter(context.rules.rules)
+        return (state, { atBatIndex, actionIndex, time }): Draft => {
+          const play =
+            plays.find(play => play.about.atBatIndex === atBatIndex) ??
+            stored.currentPlay
+          const at =
+            timeOf(time) ??
+            timeOf(play?.about.endTime) ??
+            timeOf(play?.about.startTime)
+          const position = { atBatIndex, actionIndex }
+          const box = replayBoxScore(state, null, count)
+          if (prefix.length === 0) return { at, position, box, message: null }
           const importedIndices = new Set(
             prefix.map(play => play.about.atBatIndex)
           )
@@ -206,38 +210,22 @@ export function historicalStatistics(
               })
               return completed
             })
-          const combined = importedStatistics(
-            game,
-            [...prefix, ...native],
-            box,
-            boardLineOf(state, importedLine)
-          )
-          // No partial native-only tables masquerade as complete game statistics.
-          if (combined.box === null) {
-            drafts.push({
-              at:
-                timeOf(time) ??
-                timeOf(play?.about.endTime) ??
-                timeOf(play?.about.startTime),
-              position: { atBatIndex, actionIndex },
-              ...combined
-            })
-            return
+          // Its box is null when the plays cannot say: no partial native-only
+          // tables masquerade as complete game statistics.
+          return {
+            at,
+            position,
+            ...importedStatistics(
+              game,
+              [...prefix, ...native],
+              box,
+              boardLineOf(state, importedLine)
+            )
           }
-          box = combined.box
-          message = combined.message
         }
-        drafts.push({
-          at:
-            timeOf(time) ??
-            timeOf(play?.about.endTime) ??
-            timeOf(play?.about.startTime),
-          position: { atBatIndex, actionIndex },
-          box,
-          message
-        })
       }
     )
+    for (const { steps } of replayed) drafts.push(...steps)
     // Imported prehistory is not visible before its first dated play. Replay's
     // native starting position is selected separately by its action cursor.
     if (prefix.length === 0) initial = replayBoxScore(base)

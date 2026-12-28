@@ -27,6 +27,7 @@ import {
 import type { GameScope } from '../users/nameBook'
 import type { Reader } from '../users/readerNames'
 import { historicalStatistics } from './historicalStatistics'
+import { keptReplays, type Replay } from './keptReplays'
 import {
   heldLineTimeline,
   readLineTimeline,
@@ -279,14 +280,21 @@ async function boxesFor(
     boxes: statisticsWindow(boxes, query)
   })
   if (readerNames == null) return cut(build)
-  const fold = (names: Record<string, string>): Boxes =>
-    historicalStatistics(build.game, withReaderNames(build.source, names))
+  // A fold with the reader's own names replays the whole game: what a lane
+  // keeps is for everybody.
+  const fold = (names: Record<string, string>, replay?: Replay): Boxes =>
+    historicalStatistics(
+      build.game,
+      withReaderNames(build.source, names),
+      replay
+    )
   let found = reaches.get(build)
   if (found == null) {
     found = (async () => {
       // The build this reader may just have made ends in a fold of its own.
       await loopTurn()
-      return nameReachOf(build.source, build, fold)
+      const replay = keptReplays.replay(build.game.id, 'placeholder')
+      return nameReachOf(build.source, build, names => fold(names, replay))
     })()
     reaches.set(build, found)
     found.catch(() => reaches.delete(build))
@@ -340,8 +348,9 @@ type Known = { base: string; stamp: string } & Awaited<
  * which the stamp covers; the timelines say nothing of any others, so a game
  * whose rules are not locked has both read and replayed here.
  *
- * Each replay and the fold hold the event loop for a while, so the loop has a
- * turn after each: other requests wait for one of them at most, not for all.
+ * Each replay and the fold goes on from what this process kept of the game's
+ * last one. With nothing kept it holds the event loop for a while, so the loop
+ * has a turn after each: other requests wait for one of them at most.
  */
 async function readPlayback(
   trx: Transaction<Database>,
@@ -416,12 +425,22 @@ async function readPlayback(
     }
     let board = heldBoard
     if (boardRead != null) {
-      board = replayBoardTimeline(gameId, boardRead)
+      board = replayBoardTimeline(
+        gameId,
+        boardRead,
+        undefined,
+        keptReplays.replay(gameId, 'board')
+      )
       await loopTurn()
     }
     let line = heldLine
     if (lineRead != null) {
-      line = replayLineTimeline(gameId, lineRead)
+      line = replayLineTimeline(
+        gameId,
+        lineRead,
+        undefined,
+        keptReplays.replay(gameId, 'line')
+      )
       await loopTurn()
     }
     if (board == null || line == null) throw notFound()
@@ -429,7 +448,7 @@ async function readPlayback(
       version: `${board.version}:${line.version}:${game.play_generation}`,
       board,
       line,
-      ...historicalStatistics(facts, source),
+      ...historicalStatistics(facts, source, keptReplays.replay(gameId, 'box')),
       source
     }
     await loopTurn()
