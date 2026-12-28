@@ -58,7 +58,8 @@ describe('statistics’ lines', () => {
       isAdmin: true,
       leagueIds: new Set<string>(),
       divisionIds: new Set<string>(),
-      teamIds: new Set<string>()
+      teamIds: new Set<string>(),
+      gameIds: new Set<string>()
     }
     for (const [perspective, team] of [
       ['batting', 'batting_team_id'],

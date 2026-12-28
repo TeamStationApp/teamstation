@@ -791,6 +791,7 @@ describe('fixture worlds', function () {
       false
     )
     const scope = {
+      gameId: notStarted.id,
       homeTeamId: notStarted.home_team_id,
       awayTeamId: notStarted.away_team_id,
       divisionId: notStarted.division_id

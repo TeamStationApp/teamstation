@@ -545,6 +545,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/serverConfig.js',
   'server/serverConfigSchema.js',
   'server/settings.js',
+  'server/sharing/gameAccess.js',
   'server/socket/bindUpgrades.js',
   'server/socket/boundaries.js',
   'server/socket/chatFanout.js',

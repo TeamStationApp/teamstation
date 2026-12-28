@@ -94,6 +94,7 @@ export function scoreboardRoutes(
     const game = await db
       .selectFrom('games')
       .select([
+        'id as gameId',
         'home_team_id as homeTeamId',
         'away_team_id as awayTeamId',
         'division_id as divisionId',

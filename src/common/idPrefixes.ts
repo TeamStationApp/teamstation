@@ -26,6 +26,7 @@ export const idPrefixes = {
   eventPlayer: 'evp',
   externalId: 'ext',
   game: 'gam',
+  gameAccess: 'gac',
   gamePlayArchive: 'gpa',
   gamePlayerStats: 'gps',
   directorUpload: 'dup',

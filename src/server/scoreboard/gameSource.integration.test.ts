@@ -203,6 +203,7 @@ describe('the game as a scoreboard source', function () {
       homeScore: 3
     })
     expect(await gameRecord(db, gameId)).deep.equals({
+      gameId,
       startAt: startAt.getTime(),
       status: 'scheduled',
       homeTeamId: home,

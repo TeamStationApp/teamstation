@@ -93,6 +93,7 @@ export async function storeAnalytics(
           .innerJoin('games', 'games.id', 'videos.game_id')
           .select([
             'videos.hidden',
+            'games.id as gameId',
             'games.home_team_id as homeTeamId',
             'games.away_team_id as awayTeamId',
             'games.division_id as divisionId',

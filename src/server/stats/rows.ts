@@ -2,6 +2,7 @@ import { type Kysely, type RawBuilder, sql, type SqlBool } from 'kysely'
 
 import { asStatExtras } from '../../common/statExtras'
 import {
+  asMember,
   crossDivisionScope,
   visibleGamesWhere,
   type VisibleScopes
@@ -224,7 +225,7 @@ export async function statRows(
     ])
 
   if (filter.visibleGames != null) {
-    const allowed = visibleGamesWhere(filter.visibleGames)
+    const allowed = visibleGamesWhere(asMember(filter.visibleGames))
     if (allowed != null) query = query.where(allowed)
   }
   if (filter.includeExhibitions === false)

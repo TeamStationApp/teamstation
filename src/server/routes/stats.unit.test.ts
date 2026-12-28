@@ -23,7 +23,8 @@ const ADMIN = {
   isAdmin: true,
   leagueIds: new Set<string>(),
   divisionIds: new Set<string>(),
-  teamIds: new Set<string>()
+  teamIds: new Set<string>(),
+  gameIds: new Set<string>()
 }
 
 async function get(
