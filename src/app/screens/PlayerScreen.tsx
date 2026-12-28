@@ -50,6 +50,7 @@ import { Reveal } from '../components/Reveal'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { TabPages } from '../components/TabPages'
 import { usePagedList } from '../hooks/usePagedList'
+import { edgeMarginRem } from '../layout/margins'
 import { lstrings, sprintf } from '../locales/strings'
 import { readWithRetry } from '../retryRead'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -171,8 +172,10 @@ export type PlayerTab = 'videos' | 'stats' | 'teams' | 'settings' | 'walkup'
 const IDENTITY_GAP_REM = 0.125
 /** A highlight's height before it has been measured. */
 const HIGHLIGHT_ROW_HEIGHT = 131
+/** The space between this page's cards, in rem, at every width. */
+const cardGapRem = (theme: Theme): number => edgeMarginRem(theme, 'phone')
 /** A list's space between its cards; the page ends at its last card. */
-const ROW_GAP = listGap(theme => theme.spaceMdRem)
+const ROW_GAP = listGap(cardGapRem)
 
 const highlightKey = (highlight: PlayerHighlight): string =>
   `${highlight.eventId} ${highlight.videoId}`
@@ -230,7 +233,7 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
   const roles = rolesFailed ? undefined : props.roles
   const theme = useTheme()
   const styles = getStyles(theme)
-  const gap = theme.rem(theme.spaceMdRem)
+  const gap = theme.rem(cardGapRem(theme))
 
   const savedPlayer = useRef<
     { userId: string; entry: RosterEntry; profileName: string } | undefined
@@ -1269,7 +1272,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     textAlign: 'center'
   },
   section: {
-    gap: theme.rem(theme.spaceMdRem)
+    gap: theme.rem(cardGapRem(theme))
   },
   identity: {
     gap: theme.rem(theme.spaceMdRem)

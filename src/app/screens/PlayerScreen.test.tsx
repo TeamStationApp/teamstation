@@ -42,6 +42,7 @@ import { App } from '../App'
 import { chat } from '../chat/chatViews.test.helpers'
 import type { PinnedHead } from '../components/pinnedHead'
 import { personTint } from '../components/teamTile'
+import { edgeMarginRem } from '../layout/margins'
 import { lstrings } from '../locales/strings'
 import { parseRoute, routePath } from '../navigation/routes'
 import { currentRoute, showRoute } from '../navigation/useAddressBar'
@@ -112,6 +113,8 @@ const tabSides = (): string[] =>
     )
   ].map(node => getComputedStyle(node).height)
 const px = (rem: number): string => `${tsBallpark.rem(rem)}px`
+/** The space between the page's cards: a phone's side margin. */
+const CARD_GAP_REM = edgeMarginRem(tsBallpark, 'phone')
 /**
  * Which tab's content is on the screen. PillTabs says which is selected only
  * through `accessibilityState`, which the web build does not render, so the
@@ -665,7 +668,7 @@ describe('a player’s filters', function () {
     // Its highlights are a gap apart, with nothing after the last.
     expectSpacedRows(
       [...document.querySelectorAll('[data-testid^="player-highlight-"]')],
-      tsBallpark.spaceMdRem
+      CARD_GAP_REM
     )
     // The Stats tab keeps its own filter.
     expect(asked.stats).deep.equals([{ teamId: 't1' }])
@@ -3545,6 +3548,38 @@ describe('a player’s page when the viewer’s roles are not known', function (
     expect(growing(requestButton())).equals(false)
   })
 
+  it('stands the Settings cards one card gap apart, each that comes and goes taking its own gap back', async function () {
+    const { client } = fullClient()
+    await render(page(client, { roles: admin }))
+    const gap = px(CARD_GAP_REM)
+    expect(gap).equals('16px')
+    const tab = section('playerTabContent')!.firstElementChild!
+    expect(getComputedStyle(tab).gap).equals(gap)
+    /** The piece of the tab that holds `node`. */
+    const piece = (node: Element | null): HTMLElement =>
+      [...tab.children].find(child => child.contains(node)) as HTMLElement
+    const margins = (node: Element | null): string[] => {
+      const { marginTop, marginBottom } = getComputedStyle(piece(node))
+      return [marginTop, marginBottom]
+    }
+    const paddings = (node: Element | null): string[] => {
+      const { paddingTop, paddingBottom } = getComputedStyle(
+        piece(node).firstElementChild!
+      )
+      return [paddingTop, paddingBottom]
+    }
+    const form = field('Jersey number')
+    expect(margins(form)).deep.equals(['0px', `-${gap}`])
+    expect(paddings(form)).deep.equals(['0px', gap])
+    for (const node of [
+      field('E-mail address'),
+      section('playerRemoveFromTeam')
+    ]) {
+      expect(margins(node)).deep.equals([`-${gap}`, '0px'])
+      expect(paddings(node)).deep.equals([gap, '0px'])
+    }
+  })
+
   it('G9 lets a save answered after the roles were read again reach nothing but the shell', async function () {
     for (const whileAsked of [false, true]) {
       const { client } = fullClient()
@@ -3714,6 +3749,26 @@ describe('a player’s stats tables', function () {
       node => node.textContent === 'Ravens' && node.children.length === 0
     )!
     expect(name.closest('[data-testid="frozen-figures"]')).equals(null)
+  })
+
+  it('stands the batting and pitching cards one card gap apart', async function () {
+    await showStats({
+      ...stats,
+      batting: batting(9, 4),
+      pitching: pitching(13)
+    })
+    const tab = document.querySelector(
+      '[data-testid="playerTabContent"]'
+    )!.firstElementChild!
+    const holding = (words: string): Element | undefined =>
+      [...tab.children].find(child =>
+        (child.textContent ?? '').startsWith(words)
+      )
+    expect(holding(lstrings.player_batting)).not.equals(undefined)
+    expect(holding(lstrings.player_batting)?.nextElementSibling).equals(
+      holding(lstrings.player_pitching)
+    )
+    expect(getComputedStyle(tab).gap).equals(px(CARD_GAP_REM))
   })
 
   it('draws a narrowed page as a row per game, vs at home and @ away', async function () {
