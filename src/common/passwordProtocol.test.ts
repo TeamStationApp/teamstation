@@ -1,10 +1,12 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { withoutEngineNormalize } from '../test/engineNormalize'
 import {
   testPasswordCosts,
   testPasswordParameters
 } from '../test/passwordFixtures'
+import { asAccountPasswordBody } from './accountSettings'
 import {
   asArgonParameters,
   asClientHash,
@@ -15,6 +17,7 @@ import {
   checkNewPassword,
   clientHashesOf,
   clientParameters,
+  hashedPasswordBytes,
   hexBytes,
   legacyClientHashesOf,
   legacyPasswordBytes,
@@ -22,7 +25,8 @@ import {
   newPasswordRequirements,
   passwordBytes,
   type PasswordKdf,
-  rejectRawPassword
+  rejectRawPassword,
+  samePassword
 } from './passwordProtocol'
 import { PASSWORD_VECTORS } from './passwordVectors'
 
@@ -175,14 +179,53 @@ describe('Argon2 password protocol', () => {
     }).not.throws()
   })
 
-  it('encodes each fixed password vector to its canonical and legacy bytes', () => {
-    for (const vector of PASSWORD_VECTORS) {
-      expect(bytesHex(passwordBytes(vector.password)), vector.id).equals(
-        vector.canonicalBytes
+  it("encodes each fixed password vector to its canonical and legacy bytes without the engine's normalize", async () => {
+    await withoutEngineNormalize(() => {
+      for (const { id, password, ...vector } of PASSWORD_VECTORS) {
+        for (const [asGiven, bytes] of [
+          [false, vector.canonicalBytes],
+          [true, vector.legacyBytes]
+        ] as const)
+          expect(bytesHex(hashedPasswordBytes(password, asGiven)), id).equals(
+            bytes
+          )
+        expect(bytesHex(passwordBytes(password)), id).equals(
+          vector.canonicalBytes
+        )
+        expect(bytesHex(legacyPasswordBytes(password)), id).equals(
+          vector.legacyBytes
+        )
+        // Every form of it is the same password, with the same rules.
+        for (const form of legacyPasswordForms(password)) {
+          expect(samePassword(form, password), id).equals(true)
+          expect(newPasswordRequirements(form), id).deep.equals(
+            newPasswordRequirements(password)
+          )
+        }
+        expect(samePassword(`${password}x`, password), id).equals(false)
+      }
+    })
+  })
+
+  it('refuses over 1024 bytes in the form it hashes', () => {
+    // U+0958 is 3 bytes as given and 6 in NFC.
+    const grows = '\u0958'.repeat(171)
+    expect(hashedPasswordBytes(grows, true)).length(513)
+    expect(() => hashedPasswordBytes(grows, false)).throws(
+      'Password is too long'
+    )
+    expect(hashedPasswordBytes('a'.repeat(1024), false)).length(1024)
+    for (const asGiven of [false, true])
+      expect(() => hashedPasswordBytes('a'.repeat(1025), asGiven)).throws(
+        'Password is too long'
       )
-      expect(bytesHex(legacyPasswordBytes(vector.password)), vector.id).equals(
-        vector.legacyBytes
-      )
+  })
+
+  it('counts a titlecase Greek capital as uppercase, typed as U+1FBC or as U+0391 U+0345', () => {
+    for (const capital of ['\u1fbc', '\u0391\u0345']) {
+      const requirements = newPasswordRequirements(`${capital}bcdefg1`)
+      expect(requirements.uppercase).equals(true)
+      expect(requirements.valid).equals(true)
     }
   })
 
@@ -311,6 +354,17 @@ describe('Argon2 password protocol', () => {
     expect(() => asLegacyClientHashes([a, b, 'c'.repeat(64)])).throws(
       'At most 2'
     )
+    // Too many is said first, before any hash is read.
+    const four = [a, b, 'c'.repeat(64), 'zz']
+    expect(() => asLegacyClientHashes(four)).throws('At most 2')
+    expect(() =>
+      asAccountPasswordBody({
+        clientHash: a,
+        clientParameters: testPasswordParameters,
+        currentClientHash: b,
+        currentLegacyClientHashes: four
+      })
+    ).throws('At most 2')
     expect(() => asLegacyClientHashes([a, a])).throws('distinct')
     expect(() => asLegacyClientHashes(a)).throws('list')
     expect(() => asLegacyClientHashes(['zz'])).throws('hex')

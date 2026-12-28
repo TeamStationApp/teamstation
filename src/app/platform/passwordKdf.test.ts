@@ -6,6 +6,7 @@ import {
   PASSWORD_VECTORS,
   VECTOR_PARAMETERS
 } from '../../common/passwordVectors'
+import { withoutEngineNormalize } from '../../test/engineNormalize'
 import { testPasswordParameters } from '../../test/passwordFixtures'
 import { passwordKdf, workerPasswordKdf } from './passwordKdf'
 import { nativePasswordKdf } from './passwordKdfNative'
@@ -88,7 +89,7 @@ describe('password platform adapters', () => {
       expect(terminated).equals(true)
     }
   })
-  it('runs the actual WASM worker entry and returns sanitized errors', async () => {
+  it("runs the actual WASM worker entry without the engine's normalize, and returns sanitized errors", async () => {
     const previous = globalThis.self
     let result: unknown
     const scope = {
@@ -114,27 +115,29 @@ describe('password platform adapters', () => {
       expect(result).deep.equals({
         hash: '2c3fd536d6c57a72de37aa167fe3cad0146a547d8a14e13e8fa98f499449044a'
       })
-      for (const vector of PASSWORD_VECTORS) {
-        await scope.onmessage!({
-          data: { password: vector.password, parameters: VECTOR_PARAMETERS }
-        })
-        expect(result, vector.id).deep.equals({ hash: vector.canonicalHash })
-        // As given, the same bytes: the same hash, with no second derive.
-        if (vector.legacyBytes === vector.canonicalBytes) {
-          expect(vector.legacyHash, vector.id).equals(vector.canonicalHash)
-          continue
-        }
-        await scope.onmessage!({
-          data: {
-            password: vector.password,
-            parameters: VECTOR_PARAMETERS,
-            asGiven: true
+      await withoutEngineNormalize(async () => {
+        for (const vector of PASSWORD_VECTORS) {
+          await scope.onmessage!({
+            data: { password: vector.password, parameters: VECTOR_PARAMETERS }
+          })
+          expect(result, vector.id).deep.equals({ hash: vector.canonicalHash })
+          // As given, the same bytes: the same hash, with no second derive.
+          if (vector.legacyBytes === vector.canonicalBytes) {
+            expect(vector.legacyHash, vector.id).equals(vector.canonicalHash)
+            continue
           }
-        })
-        expect(result, `${vector.id} as given`).deep.equals({
-          hash: vector.legacyHash
-        })
-      }
+          await scope.onmessage!({
+            data: {
+              password: vector.password,
+              parameters: VECTOR_PARAMETERS,
+              asGiven: true
+            }
+          })
+          expect(result, `${vector.id} as given`).deep.equals({
+            hash: vector.legacyHash
+          })
+        }
+      })
       await scope.onmessage!({ data: { password: 'secret', parameters: null } })
       expect(result).deep.equals({ error: true })
     } finally {
@@ -169,24 +172,68 @@ describe('password platform adapters', () => {
       }
   })
 
-  it('hands the native Argon2 module exactly the bytes of each fixed vector', async () => {
-    for (const vector of PASSWORD_VECTORS) {
-      for (const asGiven of [false, true]) {
-        let seen = ''
-        await nativePasswordKdf(
-          vector.password,
-          VECTOR_PARAMETERS,
-          async p => {
-            seen = bytesHex(p.password)
-            return new Uint8Array(32)
-          },
-          { asGiven }
-        )
-        expect(seen, `${vector.id} asGiven ${String(asGiven)}`).equals(
-          asGiven ? vector.legacyBytes : vector.canonicalBytes
-        )
+  it('refuses 1025 bytes in the NFC form or as given, and clears them', async () => {
+    const inNfc = '\u0958'.repeat(170) + 'abcde'
+    const asTyped = 'x'.repeat(1025)
+    const original = Uint8Array.from.bind(Uint8Array)
+    const made: Uint8Array[] = []
+    Object.assign(Uint8Array, {
+      from: (values: number[]) => {
+        const bytes = original(values)
+        made.push(bytes)
+        return bytes
       }
+    })
+    try {
+      for (const [password, asGiven] of [
+        [inNfc, false],
+        [asTyped, true]
+      ] as const)
+        for (const derive of [
+          passwordKdf,
+          async () =>
+            await nativePasswordKdf(
+              password,
+              testPasswordParameters,
+              async () => new Uint8Array(32),
+              { asGiven }
+            )
+        ]) {
+          made.length = 0
+          const refused = await derive(password, testPasswordParameters, {
+            asGiven
+          }).catch(String)
+          expect(refused).includes('too long')
+          expect(made).length(1)
+          expect(made[0]).length(1025)
+          expect(made[0].every(byte => byte === 0)).equals(true)
+        }
+    } finally {
+      // `from` is inherited: the one put in front of it goes.
+      Reflect.deleteProperty(Uint8Array, 'from')
     }
+  })
+
+  it("hands the native Argon2 module exactly the bytes of each fixed vector without the engine's normalize", async () => {
+    await withoutEngineNormalize(async () => {
+      for (const vector of PASSWORD_VECTORS) {
+        for (const asGiven of [false, true]) {
+          let seen = ''
+          await nativePasswordKdf(
+            vector.password,
+            VECTOR_PARAMETERS,
+            async p => {
+              seen = bytesHex(p.password)
+              return new Uint8Array(32)
+            },
+            { asGiven }
+          )
+          expect(seen, `${vector.id} asGiven ${String(asGiven)}`).equals(
+            asGiven ? vector.legacyBytes : vector.canonicalBytes
+          )
+        }
+      }
+    })
   })
 
   it('passes asGiven to the worker', async () => {

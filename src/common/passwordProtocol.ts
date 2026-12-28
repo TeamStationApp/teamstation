@@ -1,5 +1,7 @@
 import { asArray, asObject, asOptional, asString } from 'cleaners'
 
+import { nfc, nfd } from './unicode/normalize'
+
 export interface ArgonParameters {
   algorithm: 'argon2id'
   version: 19
@@ -56,11 +58,12 @@ const asClientHashList = asArray(asClientHash)
 export function asLegacyClientHashes(raw: unknown): string[] {
   if (!Array.isArray(raw))
     throw new TypeError('Expected a list of client hashes')
-  const hashes = asClientHashList(raw)
-  if (hashes.length > MAX_LEGACY_CLIENT_HASHES)
+  // Before any element is read, so a long list costs nothing.
+  if (raw.length > MAX_LEGACY_CLIENT_HASHES)
     throw new TypeError(
       `At most ${MAX_LEGACY_CLIENT_HASHES} legacy client hashes are accepted`
     )
+  const hashes = asClientHashList(raw)
   if (new Set(hashes).size !== hashes.length)
     throw new TypeError('Legacy client hashes must be distinct')
   return hashes
@@ -143,18 +146,16 @@ export function clientParameters(
 /**
  * The bytes every client hashes for a password: the UTF-8 of its NFC form, so
  * an é typed composed on one device and decomposed on another is the same
- * password. The form is each engine's own `normalize('NFC')`: Hermes uses the
- * phone's Unicode library and browsers and Node use ICU, which agree for the
- * characters the fixed vectors cover but are not guaranteed to for every
- * string (rare scripts, characters newer than a phone's Unicode tables).
+ * password. The form comes from this repository's own tables (`nfc`), never
+ * the engine's `normalize`, so it is the same on every phone and browser.
  */
 export function passwordBytes(password: string): Uint8Array {
-  return legacyPasswordBytes(password.normalize('NFC'))
+  return legacyPasswordBytes(nfc(password))
 }
 
 /** Whether two entries are one password: the same NFC form (`passwordBytes`). */
 export function samePassword(a: string, b: string): boolean {
-  return a.normalize('NFC') === b.normalize('NFC')
+  return nfc(a) === nfc(b)
 }
 
 /** Most legacy hashes a sign-in carries: the NFD form, and the form as entered. */
@@ -167,8 +168,8 @@ export const MAX_LEGACY_CLIENT_HASHES = 2
  * has one form (any ASCII password).
  */
 export function legacyPasswordForms(password: string): string[] {
-  const canonical = password.normalize('NFC')
-  const forms = [password.normalize('NFD'), password]
+  const canonical = nfc(password)
+  const forms = [nfd(password), password]
   return forms.filter(
     (form, i) => form !== canonical && forms.indexOf(form) === i
   )
@@ -264,6 +265,25 @@ export function legacyPasswordBytes(password: string): Uint8Array {
   }
   return Uint8Array.from(bytes)
 }
+
+/**
+ * The bytes a client hashes: the canonical ones (`passwordBytes`), or with
+ * `asGiven` the password's code points as given (`legacyPasswordBytes`). Over
+ * MAX_PASSWORD_BYTES they are cleared and "Password is too long" is thrown.
+ */
+export function hashedPasswordBytes(
+  password: string,
+  asGiven: boolean
+): Uint8Array {
+  const bytes = asGiven
+    ? legacyPasswordBytes(password)
+    : passwordBytes(password)
+  if (bytes.length > MAX_PASSWORD_BYTES) {
+    bytes.fill(0)
+    throw new Error('Password is too long')
+  }
+  return bytes
+}
 export function newPasswordRequirements(password: string): {
   length: boolean
   uppercase: boolean
@@ -273,14 +293,17 @@ export function newPasswordRequirements(password: string): {
   tooLong: boolean
   valid: boolean
 } {
-  // Counted as it is hashed, in its NFC form, however it was typed.
-  const count = Array.from(password.normalize('NFC')).length
+  // Read as it is hashed, in its NFC form, however it was typed.
+  const canonical = nfc(password)
+  const count = Array.from(canonical).length
   const long = count > 16
   const length = count >= 8
-  const uppercase = /\p{Lu}/u.test(password)
-  const lowercase = /\p{Ll}/u.test(password)
-  const number = /\p{Nd}/u.test(password)
-  const tooLong = passwordBytes(password).length > MAX_PASSWORD_BYTES
+  // A titlecase letter counts: a Greek capital with a small iota is one
+  // character in NFC, and typed as two its first is uppercase.
+  const uppercase = /[\p{Lu}\p{Lt}]/u.test(canonical)
+  const lowercase = /\p{Ll}/u.test(canonical)
+  const number = /\p{Nd}/u.test(canonical)
+  const tooLong = legacyPasswordBytes(canonical).length > MAX_PASSWORD_BYTES
   return {
     length,
     uppercase,
