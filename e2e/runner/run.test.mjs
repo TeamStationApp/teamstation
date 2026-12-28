@@ -6977,6 +6977,83 @@ describe('the runner', () => {
     assert.ok(said.includes('released IPHONE1@node-m'))
   })
 
+  it("U15 U16 hands a memory row its browser's DevTools forward, and blocks it before any lease or stack when Mason has none", async () => {
+    const needs = needsOf({
+      surfaces: {
+        'web-chromium': {
+          devices: [],
+          browser: { role: 'browser', needs: ['video', 'devtools'] }
+        }
+      }
+    })
+    const runWith = async (runId, { forwardTargets, gap }) => {
+      const maestro = fakeMaestro({
+        devices: [
+          meshBrowser('browser-video-1', {
+            features: ['gpu', 'videoDecode'],
+            forwardTargets
+          })
+        ]
+      })
+      let address
+      const harness = harnessOf()
+      const runScenario = harness.runScenario
+      harness.runScenario = async (...args) => {
+        address = (await args[3].browser.lease()).devtools
+        return await runScenario(...args)
+      }
+      const made = []
+      const deps = depsOf({
+        maestro,
+        needs,
+        harness,
+        devtoolsForwards: given => {
+          made.push(given)
+          return {
+            gap: async () => gap,
+            lease: async (client, device, leaseOptions) =>
+              await client.lease({ device: device.id, ...leaseOptions }),
+            open: async () => ({
+              address: '127.0.0.1:41000',
+              close: async () => {
+                maestro.calls.push(['forward removed'])
+              }
+            })
+          }
+        }
+      })
+      const { code, result } = await runOne(
+        options({
+          surface: 'web-chromium',
+          runId,
+          runDir: join(dir, runId)
+        }),
+        deps
+      )
+      return { code, result, address, made, maestro }
+    }
+
+    const served = await runWith('memory', { forwardTargets: ['devtools'] })
+    assert.equal(served.code, 0, said.join('\n'))
+    assert.equal(served.address, '127.0.0.1:41000')
+    assert.equal(served.made[0].target.origin, 'https://mason.test')
+    assert.equal(served.made[0].homes.root, join(dir, 'memory', 'mason'))
+    const steps = served.maestro.calls.map(call => call[0])
+    assert.ok(steps.indexOf('forward removed') < steps.indexOf('release'))
+
+    const oldNode = await runWith('old-node', {})
+    const oldCli = await runWith('old-cli', {
+      forwardTargets: ['devtools'],
+      gap: 'mason-gap:browser-memory: too old'
+    })
+    for (const blocked of [oldNode, oldCli]) {
+      assert.deepEqual([blocked.code, blocked.result.status], [2, 'blocked'])
+      assert.match(blocked.result.reason, /^mason-gap:browser-memory: /)
+      assert.ok(!blocked.maestro.calls.some(call => call[0] === 'lease'))
+      assert.equal(blocked.address, undefined)
+    }
+  })
+
   it("tells a lone run's signal handler its id, directory and target, and writes result.json Blocked when a signal stops it", async () => {
     let view
     let targetAtStart = 'unset'

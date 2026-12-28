@@ -1396,6 +1396,7 @@ async function runScenarioInRun(
         const session: WebSession = {
           m: device,
           web: masonPage(device),
+          ...(leased.devtools == null ? {} : { devtools: leased.devtools }),
           get page(): WebSession['page'] {
             throw new BlockedError(pageGap(spec.id))
           },

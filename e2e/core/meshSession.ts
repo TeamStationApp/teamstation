@@ -21,6 +21,8 @@ export interface LeasedBrowser {
   version: string
   /** The features the leased browser itself carries, not only those its need asked for. */
   features?: string[]
+  /** Its DevTools forward's address on this machine, when the row's browser need has `devtools`. */
+  devtools?: string
   release: () => Promise<void>
 }
 

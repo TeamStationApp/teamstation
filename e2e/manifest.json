@@ -89257,7 +89257,8 @@
           "browser": {
             "role": "browser",
             "needs": [
-              "video"
+              "video",
+              "devtools"
             ]
           }
         }
@@ -89588,7 +89589,8 @@
           "browser": {
             "role": "browser",
             "needs": [
-              "video"
+              "video",
+              "devtools"
             ]
           }
         }

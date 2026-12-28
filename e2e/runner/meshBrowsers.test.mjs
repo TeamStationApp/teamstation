@@ -13,7 +13,8 @@ import {
   featureText,
   GOLDEN_CHROMIUM_BUILD,
   goldenNeed,
-  isBrowser
+  isBrowser,
+  takesGpuBrowser
 } from './meshBrowsers.mjs'
 import { fakeMaestro, meshBrowser, meshDevice } from './test/fakes.mjs'
 
@@ -852,5 +853,126 @@ describe('mesh browsers', () => {
       message: `runner:needs-mason-browser:generic@chromium-${GOLDEN_CHROMIUM_BUILD}: no free Mason browser carries generic on Chromium ${GOLDEN_CHROMIUM_BUILD} (a golden row runs only on GOLDEN_CHROMIUM_BUILD) (the mesh lists browser-generic-1@node-m chromium-${OTHER}, browser-generic-2@node-m chromium-${GOLDEN_CHROMIUM_BUILD} (held)); waited 1 min for one, and took no other build`
     })
     assert.ok(!maestro.calls.some(call => call[0] === 'lease'))
+  })
+
+  describe('for a row that reads its memory', () => {
+    const MEMORY = { role: 'browser', needs: ['video', 'devtools'] }
+    const VIDEO = ['gpu', 'videoDecode']
+    const forwardable = (id, extra) =>
+      meshBrowser(id, {
+        features: VIDEO,
+        forwardTargets: ['devtools'],
+        ...extra
+      })
+
+    /** devtoolsForwards, recording each step beside the client's calls. */
+    const fakeForwards = (calls, { openError, closeError } = {}) => ({
+      lease: async (client, device, options) => {
+        calls.push(['lease to forward', device.id])
+        return await client.lease({ device: device.id, ...options })
+      },
+      open: async (device, lease) => {
+        calls.push(['forward', device, lease])
+        if (openError != null) throw openError
+        return {
+          address: '127.0.0.1:41000',
+          close: async () => {
+            calls.push(['forward removed', device])
+            if (closeError != null) throw closeError
+          }
+        }
+      }
+    })
+    const steps = maestro =>
+      maestro.calls.filter(call => call[0] !== 'devices').map(call => call[0])
+    const poolOf = (maestro, need, options) =>
+      browserPool(maestro, need, {
+        ttlSec: 600,
+        holder: 'e2e-run r1',
+        timers,
+        ...options
+      })
+
+    it('U15 leases a browser Mason forwards DevTools to, hands on the address, and removes the forward before the lease', async () => {
+      const maestro = fakeMaestro({
+        devices: [
+          meshBrowser('browser-video-1', { features: VIDEO }),
+          forwardable('browser-video-2')
+        ]
+      })
+      const pool = poolOf(maestro, MEMORY, {
+        forwards: fakeForwards(maestro.calls)
+      })
+      const browser = await pool.open()
+      assert.equal(browser.id, 'browser-video-2@node-m')
+      assert.equal(browser.devtools, '127.0.0.1:41000')
+      await pool.close()
+      assert.deepEqual(steps(maestro), [
+        'lease to forward',
+        'lease',
+        'forward',
+        'forward removed',
+        'release'
+      ])
+    })
+
+    it('U15 forwards nothing for a row that does not read memory', async () => {
+      const maestro = fakeMaestro({ devices: [forwardable('browser-video-1')] })
+      const pool = poolOf(
+        maestro,
+        { role: 'browser', needs: ['video'] },
+        { forwards: fakeForwards(maestro.calls) }
+      )
+      assert.equal('devtools' in (await pool.open()), false)
+      await pool.close()
+      assert.deepEqual(steps(maestro), ['lease', 'release'])
+    })
+
+    it('U15 releases the browser when the forward is refused, and when it will not go', async () => {
+      const refusal = new Error('refused')
+      const refused = fakeMaestro({ devices: [forwardable('browser-video-1')] })
+      await assert.rejects(
+        poolOf(refused, MEMORY, {
+          forwards: fakeForwards(refused.calls, { openError: refusal })
+        }).open(),
+        refusal
+      )
+      assert.equal(steps(refused).at(-1), 'release')
+
+      const said = []
+      const stuck = fakeMaestro({ devices: [forwardable('browser-video-1')] })
+      const pool = poolOf(stuck, MEMORY, {
+        say: line => said.push(line),
+        forwards: fakeForwards(stuck.calls, {
+          closeError: new Error('not removed')
+        })
+      })
+      await pool.open()
+      await pool.close()
+      assert.deepEqual(steps(stuck).slice(-2), ['forward removed', 'release'])
+      assert.ok(said.includes('not removed'))
+    })
+
+    it('U16 is a memory gap where Mason lists no DevTools forward, and the usual one where no browser plays video', () => {
+      assert.deepEqual(featuresFor(MEMORY), ['devtools', 'videoDecode'])
+      assert.equal(
+        browserGap([forwardable('browser-video-1')], MEMORY),
+        undefined
+      )
+      assert.equal(
+        browserGap(
+          [meshBrowser('browser-video-1', { features: VIDEO })],
+          MEMORY
+        ),
+        'mason-gap:browser-memory: Mason lists no DevTools forward to a browser that carries videoDecode, so its memory cannot be read'
+      )
+      assert.match(
+        browserGap([meshBrowser('browser-generic-1')], MEMORY),
+        /^runner:needs-mason-browser:devtools\+videoDecode: /
+      )
+      // Reaching a page's DevTools asks for no GPU.
+      assert.equal(takesGpuBrowser(['devtools']), false)
+      assert.equal(takesGpuBrowser(['devtools', 'videoDecode']), true)
+    })
   })
 })

@@ -1,14 +1,15 @@
 import { rmSync, writeFileSync } from 'node:fs'
 
-import { localExec } from '../../core/localExec'
+import { connectPage, type PageDevtools } from '../../core/devtoolsForward'
 import { type MachineRemote, machineRemote } from '../../core/machine'
+import { CHROME_MEMORY_GAP } from '../../core/masonGap'
 import { BlockedError } from '../../core/result'
 import { runEnv } from '../../core/runScope'
-import type { E2eContext } from '../../core/spec'
+import type { E2eContext, WebSession } from '../../core/spec'
 import type { StreamingHandle } from '../../core/streamingStack'
 import { DropletPublisher, requirePublisher } from './dropletPublisher'
 import { PhonePublisher } from './phonePublisher'
-import { sampleChrome } from './samplers/chromeProcess'
+import { rendererSampler, sampleHeap } from './samplers/chromeProcess'
 import { sampleDroplet } from './samplers/droplet'
 import { masonMemorySampler } from './samplers/masonMemory'
 import type { Exec } from './samplers/sample'
@@ -117,27 +118,33 @@ export function dropletSampler(
   }
 }
 
-/** The part of a DevTools session a memory sample sends. */
-export interface CdpSender {
-  send: (method: never) => Promise<unknown>
+/**
+ * The DevTools session Chrome's memory is read over: the page the browser
+ * shows now, through the forward the runner made. It lasts while the tab does.
+ * A browser with no forward is Blocked, naming that gap.
+ */
+export async function memoryDevtools(
+  browser: Pick<WebSession, 'devtools' | 'web'>
+): Promise<PageDevtools> {
+  if (browser.devtools == null) throw new BlockedError(CHROME_MEMORY_GAP)
+  return await connectPage(
+    browser.devtools,
+    async () => await browser.web.url()
+  )
 }
 
-/** Chrome's renderer and JS heap, read through its browser and page DevTools sessions. */
-export function chromeSampler(
-  browserCdp: CdpSender,
-  pageCdp: CdpSender
-): SoakSampler {
-  return {
-    name: 'chrome',
-    sample: async now =>
-      await sampleChrome({
-        browser: async (method: string) =>
-          await browserCdp.send(method as never),
-        page: async (method: string) => await pageCdp.send(method as never),
-        exec: localExec,
-        now: () => now
-      })
-  }
+/**
+ * Chrome's renderer and its page's JS heap, a sampler each: one that Chrome
+ * will not read is Blocked with its reason, and the other is still judged.
+ */
+export function chromeSamplers(page: PageDevtools): SoakSampler[] {
+  return [
+    { name: 'chrome-renderer', sample: rendererSampler(page) },
+    {
+      name: 'chrome-heap',
+      sample: async now => await sampleHeap(page, now)
+    }
+  ]
 }
 
 /**
@@ -189,6 +196,7 @@ export interface SoakPartsDeps {
   }
   signInTv: typeof pairSoakTv
   signIn: typeof signInSoakSurface
+  memoryDevtools: typeof memoryDevtools
   recordSessions: (world: SoakWorld, file: string) => Promise<void>
 }
 
@@ -207,6 +215,7 @@ export const realSoakPartsDeps: SoakPartsDeps = {
   },
   signInTv: pairSoakTv,
   signIn: signInSoakSurface,
+  memoryDevtools,
   recordSessions: async (world, file) => {
     await recordSessions(world, file)
   }
@@ -286,9 +295,11 @@ export async function soakParts(
       throw new Error('the soak world has no Synthetic camera')
     writeFileSync(urlFile, rtmpUrl(handle, synthetic.key), { mode: 0o600 })
 
-    const page = web.page
-    const browserCdp = await page.browser().target().createCDPSession()
-    const pageCdp = await page.createCDPSession()
+    const chromePage = await deps.memoryDevtools(web)
+    closeWeb = async () => {
+      chromePage.close()
+      await web.close()
+    }
     const tvMemory = masonMemorySampler('tv', await tvDevice(), TV_APP)
 
     const parts: SoakParts = {
@@ -318,7 +329,7 @@ export async function soakParts(
         chrome: new ChromeSurface({
           device: web.m,
           page: {
-            evaluate: async (script: string) => await page.evaluate(script)
+            evaluate: async (script: string) => await web.web.evaluate(script)
           },
           gameUrl: links.web
         })
@@ -356,7 +367,7 @@ export async function soakParts(
         tvMemory,
         masonMemorySampler('publisherB', publisherB, androidId),
         masonMemorySampler('android', android, androidId),
-        chromeSampler(browserCdp, pageCdp),
+        ...chromeSamplers(chromePage),
         dropletSampler(handle)
       ],
       provenance: {
@@ -371,7 +382,7 @@ export async function soakParts(
       parts,
       cleanup: async () => {
         rmSync(urlFile, { force: true })
-        await web.close()
+        await closeWeb?.()
       }
     }
   } catch (error) {

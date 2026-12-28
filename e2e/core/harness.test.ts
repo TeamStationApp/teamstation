@@ -2115,7 +2115,8 @@ describe('the harness entry', function () {
     const meshPool = (
       calls: string[],
       ids: string[],
-      features: string[] = []
+      features: string[] = [],
+      devtools?: string
     ): MasonBrowsers => ({
       features,
       lease: async () => {
@@ -2133,6 +2134,7 @@ describe('the harness entry', function () {
           id,
           version: 'Chrome/158.0.8127.0',
           ...(features.length > 0 ? { features } : {}),
+          ...(devtools == null ? {} : { devtools }),
           release: async () => {
             calls.push(`release ${id}`)
           }
@@ -2150,6 +2152,30 @@ describe('the harness entry', function () {
         calls.push(`attach ${String(options.device)}`)
         return fakeDevice(String(options.device), calls, overrides)
       }
+    })
+
+    it("hands the session the leased browser's DevTools forward, and none without one", async function () {
+      const seen: Array<string | undefined> = []
+      for (const devtools of ['127.0.0.1:41000', undefined]) {
+        const calls: string[] = []
+        const result = await runScenario(
+          webSpec(async ctx => {
+            const session = await ctx.browser(SIZE)
+            seen.push(session.devtools)
+          }),
+          'go',
+          meshHandoff(),
+          {
+            maestro: meshClient(calls, [], {
+              evalBrowserScript: async () => ({ data: '[1280,800]' })
+            }),
+            browser: meshPool(calls, ['browser-video-1@node-m'], [], devtools)
+          },
+          deps
+        )
+        expect(result.status).equals('passed', result.reason)
+      }
+      expect(seen).deep.equals(['127.0.0.1:41000', undefined])
     })
 
     it("U13 reads the mesh session's page through web on the leased device, while page still says Blocked", async function () {

@@ -90,10 +90,10 @@ export const MOTION_FRAMES_GAP = masonGap(
   "no step gives a page's frames with the time of each, which checkMotion reads"
 )
 
-/** A browser's renderer and heap memory (CDP `SystemInfo`, `Performance`), for the Chrome memory sampler. */
+/** A browser's renderer and heap memory, read over its DevTools forward (CDP `Tracing`, `Performance`), for the Chrome memory samplers. */
 export const CHROME_MEMORY_GAP = masonGap(
   'browser-memory',
-  "no Mason step reads a browser's renderer and heap memory"
+  'the leased browser has no DevTools forward, which its renderer and heap memory are read through'
 )
 
 /**

@@ -38,12 +38,18 @@ const APP_ORDER = ['teamstation-ios', 'teamstation-android', 'teamstation-tvos']
 
 /**
  * The browser every streaming row opens: Chrome plays the game's live
- * cameras (the owner in owner-panel included), and the Chrome memory sampler
- * reads the runner's own browser processes. `video` places it on the Mac.
+ * cameras (the owner in owner-panel included). `video` leases one that
+ * decodes them.
  */
 export const STREAMING_BROWSER: BrowserNeed = {
   role: 'browser',
   needs: ['video']
+}
+
+/** The browser of a row that samples Chrome's memory, read over a DevTools forward to it. */
+export const MEMORY_BROWSER: BrowserNeed = {
+  ...STREAMING_BROWSER,
+  needs: [...STREAMING_BROWSER.needs, 'devtools']
 }
 
 /** Every watcher a targeted scenario can have. */
@@ -146,7 +152,10 @@ export function defineTargeted(options: {
     surfaces: {
       'web-chromium': {
         devices: watcherRoles(setup.watchers, { memory: setup.memory }),
-        browser: STREAMING_BROWSER
+        browser:
+          setup.memory === true && setup.watchers.includes('chrome')
+            ? MEMORY_BROWSER
+            : STREAMING_BROWSER
       }
     },
     services: ['stream-publisher'],

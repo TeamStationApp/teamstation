@@ -283,6 +283,12 @@ export interface WebSession {
    * browser: a mesh browser has no `page`. Never for acting on the UI.
    */
   web: MasonPage
+  /**
+   * The address on this machine that serves the leased browser's pages over
+   * DevTools (`core/devtoolsForward.ts`), when the spec's browser need has
+   * `devtools`. For reading Chrome's memory, never for acting on the UI.
+   */
+  devtools?: string
   deviceClass: string
   /** Emulates another window size, keeping the page and what it holds. */
   resize: (size: { width: number; height: number }) => Promise<void>

@@ -1,13 +1,16 @@
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { expect } from 'chai'
+import { WebSocketServer } from 'ws'
 
 import type { FixtureAccount } from '../../../src/server/dev/fixtures/accounts'
 import type { MachineRemote } from '../../core/machine'
 import { BlockedError, HarnessError } from '../../core/result'
-import type { E2eContext } from '../../core/spec'
+import type { E2eContext, WebSession } from '../../core/spec'
 import type { StreamingHandle } from '../../core/streamingStack'
 import type { MemorySample } from './soakRecords'
 import type { SoakSampler } from './soakRun'
@@ -16,6 +19,7 @@ import {
   DROPLET_SAMPLE_TIMEOUT_MS,
   dropletSampler,
   gameLinks,
+  memoryDevtools,
   requireRtmpBench,
   REVOKE_SESSIONS,
   rtmpUrl,
@@ -152,25 +156,17 @@ function partsRig(): {
 } {
   const dir = mkdtempSync(join(tmpdir(), 'soak-parts-'))
   const log: string[] = []
-  const cdp = {
-    send: async (method: string) => {
-      log.push(`cdp ${method}`)
-      return {}
-    }
-  }
   const chrome = fakeDevice()
   const ctx = {
     artifact: (name: string) => join(dir, name),
     device: (role: string) => `id-${role}`,
     browser: async () => ({
       m: chrome.device,
-      page: {
-        evaluate: async () => null,
-        createCDPSession: async () => cdp,
-        browser: () => ({
-          target: () => ({ createCDPSession: async () => cdp })
-        })
+      // As on a mesh browser, which has no puppeteer page.
+      get page() {
+        throw new BlockedError('runner:needs-mason-browser')
       },
+      web: { evaluate: async (script: string) => `evaluated ${script}` },
       close: async () => {
         log.push('browser closed')
       }
@@ -226,6 +222,16 @@ function partsRig(): {
     signIn: async (_device, account) => {
       log.push(`signed in ${account.email}`)
     },
+    memoryDevtools: async () => ({
+      send: async method => {
+        log.push(`cdp ${method}`)
+        return { metrics: [{ name: 'JSHeapUsedSize', value: 5 }] }
+      },
+      on: () => () => {},
+      close: () => {
+        log.push('devtools closed')
+      }
+    }),
     recordSessions: async (_world, file) => {
       log.push(`sessions ${file}`)
     }
@@ -292,8 +298,12 @@ describe('building the soak parts', function () {
       'tv-memory',
       'publisherB-memory',
       'android-memory',
-      'chrome',
+      'chrome-renderer',
+      'chrome-heap',
       'stack'
+    ])
+    expect(await parts.samplers[7].sample!(3)).deep.equals([
+      { device: 'chrome', process: 'jsHeap', atMs: 3, bytes: 5 }
     ])
     await parts.samplers[3].start!()
     expect(r.tvCalls).deep.equals([
@@ -329,7 +339,7 @@ describe('building the soak parts', function () {
       'rtmp://203.0.113.7:1935/live/key-s'
     )
     await cleanup()
-    expect(r.log.at(-1)).equals('browser closed')
+    expect(r.log.slice(-2)).deep.equals(['devtools closed', 'browser closed'])
     expect(existsSync(urlFile)).equals(false)
   })
 
@@ -390,6 +400,50 @@ describe('building the soak parts', function () {
         (error: unknown) => (error as Error).message
       )
     ).equals('the soak world has no Synthetic camera')
+  })
+})
+
+describe("Chrome's DevTools for the memory samplers", function () {
+  it('U16 connects to the page the browser shows, and is blocked by name without a forward', async function () {
+    const url = 'https://stack.example.test/games/g1'
+    const web = { url: async () => url } as unknown as WebSession['web']
+    const server = createServer((req, res) => {
+      res.end(
+        JSON.stringify([
+          {
+            type: 'page',
+            url,
+            webSocketDebuggerUrl: `ws://${req.headers.host}/devtools/page/run`
+          }
+        ])
+      )
+    })
+    const sockets = new WebSocketServer({ server })
+    sockets.on('connection', socket => {
+      socket.on('message', (data: Buffer) => {
+        const { id } = JSON.parse(data.toString()) as { id: number }
+        socket.send(JSON.stringify({ id, result: { answered: true } }))
+      })
+    })
+    await new Promise<void>(resolve => {
+      server.listen(0, '127.0.0.1', resolve)
+    })
+    try {
+      const { port } = server.address() as AddressInfo
+      const page = await memoryDevtools({ devtools: `127.0.0.1:${port}`, web })
+      expect(await page.send('Performance.enable')).deep.equals({
+        answered: true
+      })
+      page.close()
+    } finally {
+      server.closeAllConnections()
+      server.close()
+    }
+    const blocked = await memoryDevtools({ web }).catch(
+      (error: unknown) => error
+    )
+    expect(blocked).instanceOf(BlockedError)
+    expect((blocked as Error).message).contains('mason-gap:browser-memory')
   })
 })
 

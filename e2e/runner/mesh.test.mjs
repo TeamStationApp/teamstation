@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
 import {
@@ -21,6 +23,7 @@ import {
 import {
   allMatchesExcluded,
   candidates,
+  devtoolsForwards,
   excludedSet,
   hubsOf,
   isExcluded,
@@ -36,6 +39,7 @@ import {
   webcamCropOf
 } from './mesh.mjs'
 import {
+  callerLease,
   deviceInUse,
   fakeLeases,
   fakeMaestro,
@@ -1114,5 +1118,258 @@ describe('the hub calls on the Mason client', () => {
       label: 'e2e-run probe lane-a @node-m'
     })
     await leased.release()
+  })
+})
+
+describe("a leased browser's DevTools forward", () => {
+  const BROWSER = 'browser-video-1@node-m'
+  const FORWARD = {
+    forward: 'fw-1',
+    direction: 'toDevice',
+    target: 'devtools',
+    localAddress: '127.0.0.1:41000',
+    label: 'devtools'
+  }
+  const ok = answer => ({
+    code: 0,
+    stdout: typeof answer === 'string' ? answer : JSON.stringify(answer),
+    stderr: ''
+  })
+
+  /** The forwards over a stub `mason`, whose `answers` are by subcommand, and a stub of Mason's lease route. */
+  const forwardsOf = ({ answers = {}, fetchFn, ...rest } = {}) => {
+    const calls = []
+    const scratch = mkdtempSync(join(tmpdir(), 'mesh-forward-'))
+    return {
+      calls,
+      scratch,
+      forwards: devtoolsForwards({
+        target: { origin: 'https://mason.test', key: 'k-1' },
+        homes: {
+          daemon: '/run/mason/daemon',
+          config: '/run/mason/config.json',
+          cli: '/run/mason/home'
+        },
+        installed: async () => ({ bin: '/opt/mason' }),
+        exec: async (file, args, options) => {
+          calls.push({ file, args, env: options.env, limit: options.timeoutMs })
+          return answers[args[1]] ?? ok({})
+        },
+        fetchFn,
+        scratch,
+        ownerPid: 77,
+        sleep: async () => {},
+        ...rest
+      })
+    }
+  }
+  const answer = (status, body) =>
+    new Response(JSON.stringify(body), { status })
+
+  it("U15 adds the forward for this process on the run's target alone, answers its address, and removes it", async () => {
+    const { forwards, calls, scratch } = forwardsOf({
+      answers: { add: ok(FORWARD) }
+    })
+    const forward = await forwards.open(BROWSER, 'lease-1')
+    assert.equal(forward.address, '127.0.0.1:41000')
+    const [add] = calls
+    assert.deepEqual(
+      [add.file, ...add.args],
+      [
+        '/opt/mason',
+        'forward',
+        'add',
+        '--device',
+        BROWSER,
+        '--lease',
+        'lease-1',
+        '--to-device',
+        'devtools',
+        '--owner-pid',
+        '77',
+        '--label',
+        'devtools',
+        '--json'
+      ]
+    )
+    // The key is handed in the environment, never on the command line.
+    assert.ok(!add.args.join(' ').includes('k-1'))
+    const [home] = readdirSync(scratch)
+    assert.deepEqual(add.env, {
+      MASON_DAEMON_HOME: '/run/mason/daemon',
+      MASON_CONFIG: '/run/mason/config.json',
+      HOME: join(scratch, home),
+      MASON_TARGET: '',
+      MASON_PIN: '',
+      MASON_URL: 'https://mason.test',
+      MASON_API_KEY: 'k-1'
+    })
+    assert.ok(add.limit > 0)
+    await forward.close()
+    assert.deepEqual(calls[1].args, ['forward', 'rm', 'fw-1', '--json'])
+    // The same broker's: it is found under the same HOME, which then goes.
+    assert.equal(calls[1].env.HOME, add.env.HOME)
+    assert.equal(existsSync(add.env.HOME), false)
+  })
+
+  it('fails the removal Mason refuses, with its words', async () => {
+    const { forwards } = forwardsOf({
+      answers: {
+        add: ok(FORWARD),
+        rm: { code: 1, stdout: '', stderr: 'Error: the broker is gone\n' }
+      }
+    })
+    const forward = await forwards.open(BROWSER, 'lease-1')
+    await assert.rejects(forward.close(), {
+      message: `the DevTools forward of ${BROWSER} was not removed: Error: the broker is gone`
+    })
+  })
+
+  it('U16 is Blocked with the reason when Mason refuses the forward, or answers with another kind of one, which it removes', async () => {
+    const refusal =
+      'Error: a devtools forward needs testDevices.shell (FORBIDDEN)'
+    const refused = forwardsOf({
+      answers: { add: { code: 1, stdout: '', stderr: refusal } }
+    })
+    await assert.rejects(refused.forwards.open(BROWSER, 'lease-1'), {
+      name: 'Blocked',
+      message: `mason-gap:browser-memory: Mason made no DevTools forward to ${BROWSER}: ${refusal}`
+    })
+    assert.deepEqual(readdirSync(refused.scratch), [])
+    const silent = forwardsOf({
+      answers: { add: { code: 3, stdout: '', stderr: '' } }
+    })
+    await assert.rejects(silent.forwards.open(BROWSER, 'l'), /: exit 3$/)
+    const older = forwardsOf({
+      answers: {
+        add: ok({ forward: 'fw-2', deviceHost: '127.0.0.1', devicePort: 41001 })
+      }
+    })
+    await assert.rejects(older.forwards.open(BROWSER, 'l'), { name: 'Blocked' })
+    assert.deepEqual(older.calls[1].args, ['forward', 'rm', 'fw-2', '--json'])
+    assert.deepEqual(readdirSync(older.scratch), [])
+    // A forward that will not go is said, and the refusal still stands.
+    const lines = []
+    const stuck = forwardsOf({
+      say: line => lines.push(line),
+      answers: {
+        add: ok({ forward: 'fw-3' }),
+        rm: { code: 1, stdout: '', stderr: 'no' }
+      }
+    })
+    await assert.rejects(stuck.forwards.open(BROWSER, 'l'), { name: 'Blocked' })
+    assert.deepEqual(lines, [
+      `the DevTools forward of ${BROWSER} was not removed: no`
+    ])
+    const garbled = forwardsOf({ answers: { add: ok('not json') } })
+    await assert.rejects(garbled.forwards.open(BROWSER, 'l'), /not json$/)
+  })
+
+  it('U16 answers the gap of a mason that cannot forward toward a device, and none for one that can', async () => {
+    const older = forwardsOf({
+      answers: { '--help': ok('mason forward add --local 127.0.0.1:<port>') }
+    })
+    assert.match(
+      await older.forwards.gap(),
+      /^mason-gap:browser-memory: the mason installed on this machine cannot forward toward a device/
+    )
+    const newer = forwardsOf({
+      answers: { '--help': ok('mason forward add --to-device <target>') }
+    })
+    assert.equal(await newer.forwards.gap(), undefined)
+  })
+
+  it('U15 leases a browser with portForward required, then takes the lease by its id', async () => {
+    const requests = []
+    const leases = []
+    const maestro = fakeMaestro({
+      devices: [meshDevice('browser-video-1')],
+      leases
+    })
+    const { forwards } = forwardsOf({
+      fetchFn: async (url, request) => {
+        requests.push({ url, ...request })
+        // Away once: the same request, by its id, is sent again.
+        if (requests.length === 1) throw new TypeError('fetch failed')
+        leases.push(callerLease('lease-9', BROWSER))
+        return answer(200, { ok: true, lease: { id: 'lease-9' } })
+      }
+    })
+    const leased = await leaseDevice(
+      maestro,
+      { id: BROWSER },
+      { ttlSec: 600, holder: 'e2e-run r1', timers: manualTimers(), forwards }
+    )
+    assert.equal(leased.handle.lease.id, 'lease-9')
+    assert.equal(requests.length, 2)
+    const [first, second] = requests
+    assert.equal(first.url, 'https://mason.test/api/v2/test-devices/leases')
+    assert.equal(first.method, 'POST')
+    assert.equal(first.headers.authorization, 'Bearer k-1')
+    assert.equal(
+      first.headers['x-maestro-request-id'],
+      second.headers['x-maestro-request-id']
+    )
+    assert.deepEqual(JSON.parse(second.body), {
+      device: BROWSER,
+      ttlSec: 600,
+      holder: 'e2e-run r1',
+      require: ['portForward']
+    })
+    assert.deepEqual(
+      maestro.calls.filter(call => ['lease', 'claim'].includes(call[0])),
+      [['claim', 'lease-9', { attach: false }]]
+    )
+    await leased.release()
+    assert.deepEqual(maestro.calls.at(-1), ['release', BROWSER])
+  })
+
+  it('U16 is Blocked when Mason will not lease the browser to forward, tries the next when another holder has it, and passes other failures on', async () => {
+    const leaseWith = async (status, body) =>
+      await leaseFirstFree(fakeMaestro(), [{ id: BROWSER }], {
+        ttlSec: 60,
+        holder: 'h',
+        forwards: forwardsOf({ fetchFn: async () => answer(status, body) })
+          .forwards
+      })
+    await assert.rejects(
+      leaseWith(501, {
+        error: {
+          code: 'CAPABILITY_UNAVAILABLE',
+          message: `${BROWSER}'s node runs a Mason without port forwarding`
+        }
+      }),
+      {
+        name: 'Blocked',
+        message: `mason-gap:browser-memory: leasing ${BROWSER} to forward: ${BROWSER}'s node runs a Mason without port forwarding (CAPABILITY_UNAVAILABLE)`
+      }
+    )
+    assert.equal(
+      await leaseWith(409, { error: { code: 'DEVICE_IN_USE', message: 'x' } }),
+      undefined
+    )
+    await assert.rejects(leaseWith(500, 'oops'), { code: 'HTTP_500' })
+  })
+
+  it('gives back a lease the client could not take', async () => {
+    const requests = []
+    const { forwards } = forwardsOf({
+      fetchFn: async (url, { method }) => {
+        requests.push([method, url])
+        return answer(200, { lease: { id: 'lease-9' } })
+      }
+    })
+    await assert.rejects(
+      forwards.lease(
+        fakeMaestro(),
+        { id: BROWSER },
+        { ttlSec: 1, holder: 'h' }
+      ),
+      { code: 'LEASE_EXPIRED' }
+    )
+    assert.deepEqual(requests.at(-1), [
+      'DELETE',
+      'https://mason.test/api/v2/test-devices/leases/lease-9'
+    ])
   })
 })

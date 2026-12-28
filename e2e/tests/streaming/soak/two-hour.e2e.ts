@@ -9,7 +9,7 @@ import {
   soakSchedule
 } from '../../../rigs/streaming/soakSchedule'
 import { soakParts } from '../../../rigs/streaming/soakWiring'
-import { STREAMING_BROWSER } from '../../../rigs/streaming/targetedSpec'
+import { MEMORY_BROWSER } from '../../../rigs/streaming/targetedSpec'
 
 /**
  * Two hours of one game filmed by two phones and a synthetic camera, watched
@@ -76,7 +76,7 @@ export default defineHarness({
           simulator: 'never'
         }
       ],
-      browser: STREAMING_BROWSER
+      browser: MEMORY_BROWSER
     }
   },
   services: ['stream-publisher', 'rtmp-bench'],
