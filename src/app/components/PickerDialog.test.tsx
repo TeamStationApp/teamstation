@@ -2,10 +2,22 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { KeyboardAvoidingView, Platform, ScrollView, Text } from 'react-native'
+import {
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  type ViewStyle
+} from 'react-native'
 
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
-import { type KeptDialog, PickerDialog, useKeptDialog } from './PickerDialog'
+import {
+  DIALOG_ROOM_REM,
+  type KeptDialog,
+  PickerDialog,
+  useKeptDialog
+} from './PickerDialog'
 import { EXIT_MS, stateMotion } from './stateMotion'
 
 let root: Root | undefined
@@ -171,6 +183,70 @@ describe('the picker dialog', function () {
     const fibers = drawn()
     expect(widest(fibers)).equals(getTheme().rem(28))
     await close(fibers)
+  })
+
+  it('keeps its room inside its scroller, whose edge is the dialog’s, so no shadow is cut', async function () {
+    const theme = getTheme()
+    const flat = (style: unknown): Record<string, unknown> =>
+      StyleSheet.flatten(style as ViewStyle) ?? {}
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    const show = async (
+      props: Partial<React.ComponentProps<typeof PickerDialog>>
+    ): Promise<{
+      dialog: Record<string, unknown>
+      scroller: Fiber | undefined
+    }> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <PickerDialog
+              key={JSON.stringify(props)}
+              onClose={() => {}}
+              {...props}
+            >
+              <Text testID="picked">A calendar</Text>
+            </PickerDialog>
+          </ThemeProvider>
+        )
+        await new Promise(resolve => setTimeout(resolve, 15))
+      })
+      const fibers = drawn()
+      const dialog = fibers.find(
+        one => one.memoizedProps?.accessibilityViewIsModal === true
+      )
+      return {
+        dialog: flat(dialog?.memoizedProps?.style),
+        scroller: fibers.find(one => one.type === ScrollView)
+      }
+    }
+    const room = theme.rem(DIALOG_ROOM_REM)
+    // Fading, scaling, and standing in the swap of what it holds.
+    for (const props of [
+      {},
+      { visible: true },
+      { visible: true, fades: true },
+      { holds: 'one' },
+      { holds: 'two' }
+    ]) {
+      const told = JSON.stringify(props)
+      const { dialog, scroller } = await show(props)
+      expect(dialog.padding, told).equals(undefined)
+      expect(
+        flat(scroller?.memoizedProps?.contentContainerStyle).padding,
+        told
+      ).equals(room)
+      const edge = flat(scroller?.memoizedProps?.style)
+      expect(edge.borderRadius, told).equals(dialog.borderRadius)
+      expect(edge.flexShrink, told).equals(1)
+    }
+    // One that scrolls only what is in it keeps the room itself.
+    for (const props of [{}, { visible: true }]) {
+      const { dialog, scroller } = await show({ ...props, scrollable: false })
+      expect(dialog.padding).equals(room)
+      expect(scroller).equals(undefined)
+    }
   })
 
   it('scales from its centre over a fading backdrop, and stays drawn while it leaves', async function () {

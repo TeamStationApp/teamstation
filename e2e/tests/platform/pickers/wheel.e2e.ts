@@ -248,6 +248,29 @@ async function signedIn(
   }
 }
 
+/** How far past "Use" the nearest box around it that cuts what it holds is. */
+async function roomOfUse({
+  web
+}: WebSession): Promise<{ left: number; right: number; below: number }> {
+  return await web.evaluate(() => {
+    const buttons = [
+      ...document.querySelectorAll<HTMLElement>('[role="button"]')
+    ].filter(node => String(node.textContent).trim() === 'Use')
+    const button = buttons[buttons.length - 1]
+    let box = button.parentElement
+    while (box !== null && getComputedStyle(box).overflowX === 'visible')
+      box = box.parentElement
+    if (box === null) throw new Error('nothing around Use cuts what it holds')
+    const inner = button.getBoundingClientRect()
+    const outer = box.getBoundingClientRect()
+    return {
+      left: inner.left - outer.left,
+      right: outer.right - inner.right,
+      below: outer.bottom - inner.bottom
+    }
+  })
+}
+
 /** The privacy the team stores, as the server has it. */
 async function storedPrivacy(
   ctx: HarnessContext,
@@ -268,6 +291,7 @@ export default defineHarness({
     'The privacy and time pop-ups use the native wheel where the surface has one and the scrolling column elsewhere, and keep the value chosen',
   kind: 'e2e',
   covers: [
+    'src/app/components/PickerDialog.tsx',
     'src/app/components/Wheel.tsx',
     'src/app/components/IosWheel.tsx',
     'src/app/components/ScrollWheel.tsx',
@@ -373,6 +397,12 @@ export default defineHarness({
         }
         await ctx.checkpoint('privacy-open', {
           expect: [{ text: 'Show players as.*' }, { text: 'Use' }],
+          readBack: async () => {
+            if (p.web == null) return
+            // The button's shadow reaches 11 px past it.
+            for (const [side, room] of Object.entries(await roomOfUse(p.web)))
+              expect(room, `the room ${side} of Use`).at.least(16)
+          },
           golden: await p.golden()
         })
         await p.tap('Use')

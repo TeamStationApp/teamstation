@@ -3000,123 +3000,146 @@ describe('a venue’s writes that fail', () => {
     expect(hasLabel('Field name')).equals(true)
   })
 
-  it('scrolls a refused dialog to why and to its button, unless both can be seen', async () => {
-    const box = Object.getOwnPropertyDescriptor(
-      window.Element.prototype,
-      'getBoundingClientRect'
-    )!
-    // Where the dialog, its message and its button stand, by what they hold.
-    let message = [500, 576]
-    let button = [592, 640]
-    const rect = ([top, bottom]: number[]): DOMRect =>
-      ({ left: 0, top, width: 300, height: bottom - top }) as unknown as DOMRect
-    const alert = (): Element | null => document.querySelector('[role="alert"]')
-    /** The element so many above the message. */
-    const over = (levels: number): Element | null | undefined => {
-      let node: Element | null | undefined = alert()
-      for (let level = 0; level < levels; level++) node = node?.parentElement
-      return node
-    }
-    const placed = function (this: Element): DOMRect {
-      if (alert() == null) return rect([0, 0])
-      if (this === over(1)) return rect(message)
-      // Past the message's `Reveal` and its room: the whole, and the scroll
-      // view that holds it in its content.
-      if (this === over(5)) return rect([32, 704])
-      if (this === over(8)) return rect([32, 608])
-      if (inDialog(this) && this.textContent === 'Add field')
-        return rect(button)
-      return rect([0, 0])
-    }
-    const scrolled: ScrollToOptions[] = []
-    const scroll = Object.getOwnPropertyDescriptor(
-      window.HTMLElement.prototype,
-      'scroll'
-    )
-    Object.defineProperty(window.HTMLElement.prototype, 'scroll', {
-      configurable: true,
-      writable: true,
-      value: (to: ScrollToOptions) => {
-        scrolled.push(to)
-      }
-    })
-    Object.defineProperty(window.Element.prototype, 'getBoundingClientRect', {
-      ...box,
-      value: placed
-    })
-    /** How faint the dialog's contents are drawn. */
-    const seen = (): number => Number(getComputedStyle(over(6)!).opacity)
-    const cases = [
-      { reduced: false, message: [500, 576], button: [592, 640], to: 96 },
-      { reduced: true, message: [500, 576], button: [592, 640], to: 96 },
-      // Taller than the window: from its first line.
-      { reduced: true, message: [82, 640], button: [656, 704], to: 50 },
-      { reduced: false, message: [400, 420], button: [436, 484], to: null },
-      { reduced: true, message: [400, 420], button: [436, 484], to: null }
+  // Where each case's message and button stand, and where it scrolls to.
+  for (const [title, cases] of [
+    [
+      'scrolls a refused dialog to why and to its button',
+      [
+        { reduced: false, message: [500, 576], button: [592, 640], to: 96 },
+        { reduced: true, message: [500, 576], button: [592, 640], to: 96 },
+        // Taller than the window: from its first line.
+        { reduced: true, message: [82, 640], button: [656, 704], to: 50 },
+        // In the scroll view, but in the room its dialog keeps clear.
+        { reduced: false, message: [484, 560], button: [576, 624], to: 96 }
+      ]
+    ],
+    [
+      'leaves a refused dialog where it is when both can be seen',
+      [
+        { reduced: false, message: [468, 544], button: [560, 608], to: null },
+        { reduced: false, message: [400, 420], button: [436, 484], to: null },
+        { reduced: true, message: [400, 420], button: [436, 484], to: null }
+      ]
     ]
-    try {
-      for (const each of cases) {
-        const restore = preferMotion(each.reduced)
-        try {
-          ;({ message, button } = each)
-          scrolled.length = 0
-          const { client, held } = heldClient(venueDetail({ rights: owner() }))
-          await mount(
-            <VenueScreen
-              client={client}
-              venueId="ven_demo"
-              onOpenField={() => undefined}
-              onClaimed={() => undefined}
-            />
-          )
-          await press('Add field')
-          await fill('Field name', 'North diamond')
-          await tapText('Add field')
-          await held[0].answer(new Error('That name is taken'))
-          // Not before the words have grown in, each new height waited for, or
-          // with Reduce Motion before the button is drawn where it went.
-          await layOutAll()
-          expect(scrolled).deep.equals([])
-          let faintest = 1
-          let faintAt: number | undefined
-          for (let step = 0; step < 80; step++) {
-            await settle(10)
-            faintest = Math.min(faintest, seen())
-            if (scrolled.length > 0) faintAt ??= seen()
-          }
-          // With Reduce Motion it scrolls out of sight, and comes back.
-          if (each.reduced && each.to != null) {
-            expect(faintest).lessThan(0.1)
-            expect(faintAt).lessThan(0.6)
-          } else expect(faintest).equals(1)
-          expect(seen()).closeTo(1, 0.001)
-          expect(scrolled).deep.equals(
-            each.to == null
-              ? []
-              : [
-                  {
-                    top: each.to,
-                    left: 0,
-                    behavior: each.reduced ? 'auto' : 'smooth'
-                  }
-                ]
-          )
-          await unmount()
-        } finally {
-          restore()
-        }
-      }
-    } finally {
-      Object.defineProperty(
+  ] as const)
+    it(title, async () => {
+      const box = Object.getOwnPropertyDescriptor(
         window.Element.prototype,
-        'getBoundingClientRect',
-        box
+        'getBoundingClientRect'
+      )!
+      // Where the dialog, its message and its button stand, by what they hold.
+      let message: readonly number[] = []
+      let button: readonly number[] = []
+      const rect = ([top, bottom]: readonly number[]): DOMRect =>
+        ({
+          left: 0,
+          top,
+          width: 300,
+          height: bottom - top
+        }) as unknown as DOMRect
+      const alert = (): Element | null =>
+        document.querySelector('[role="alert"]')
+      /** The element so many above the message. */
+      const over = (levels: number): Element | null | undefined => {
+        let node: Element | null | undefined = alert()
+        for (let level = 0; level < levels; level++) node = node?.parentElement
+        return node
+      }
+      const placed = function (this: Element): DOMRect {
+        if (alert() == null) return rect([0, 0])
+        if (this === over(1)) return rect(message)
+        // Past the message's `Reveal` and its room: the whole, and the scroll
+        // view that holds it in its content, with a rem of room all round.
+        if (this === over(5)) return rect([32, 704])
+        if (this === over(8)) return rect([16, 624])
+        if (inDialog(this) && this.textContent === 'Add field')
+          return rect(button)
+        return rect([0, 0])
+      }
+      const scrolled: ScrollToOptions[] = []
+      const scroll = Object.getOwnPropertyDescriptor(
+        window.HTMLElement.prototype,
+        'scroll'
       )
-      if (scroll == null)
-        delete (window.HTMLElement.prototype as Partial<HTMLElement>).scroll
-      else Object.defineProperty(window.HTMLElement.prototype, 'scroll', scroll)
-    }
-  })
+      Object.defineProperty(window.HTMLElement.prototype, 'scroll', {
+        configurable: true,
+        writable: true,
+        value: (to: ScrollToOptions) => {
+          scrolled.push(to)
+        }
+      })
+      Object.defineProperty(window.Element.prototype, 'getBoundingClientRect', {
+        ...box,
+        value: placed
+      })
+      /** How faint the dialog's contents are drawn. */
+      const seen = (): number => Number(getComputedStyle(over(6)!).opacity)
+      try {
+        for (const each of cases) {
+          const restore = preferMotion(each.reduced)
+          try {
+            ;({ message, button } = each)
+            scrolled.length = 0
+            const { client, held } = heldClient(
+              venueDetail({ rights: owner() })
+            )
+            await mount(
+              <VenueScreen
+                client={client}
+                venueId="ven_demo"
+                onOpenField={() => undefined}
+                onClaimed={() => undefined}
+              />
+            )
+            await press('Add field')
+            await fill('Field name', 'North diamond')
+            await tapText('Add field')
+            await held[0].answer(new Error('That name is taken'))
+            // Not before the words have grown in, each new height waited for, or
+            // with Reduce Motion before the button is drawn where it went.
+            await layOutAll()
+            expect(scrolled).deep.equals([])
+            let faintest = 1
+            let faintAt: number | undefined
+            for (let step = 0; step < 80; step++) {
+              await settle(10)
+              faintest = Math.min(faintest, seen())
+              if (scrolled.length > 0) faintAt ??= seen()
+            }
+            // With Reduce Motion it scrolls out of sight, and comes back.
+            if (each.reduced && each.to != null) {
+              expect(faintest).lessThan(0.1)
+              expect(faintAt).lessThan(0.6)
+            } else expect(faintest).equals(1)
+            expect(seen()).closeTo(1, 0.001)
+            expect(scrolled).deep.equals(
+              each.to == null
+                ? []
+                : [
+                    {
+                      top: each.to,
+                      left: 0,
+                      behavior: each.reduced ? 'auto' : 'smooth'
+                    }
+                  ]
+            )
+            await unmount()
+          } finally {
+            restore()
+          }
+        }
+      } finally {
+        Object.defineProperty(
+          window.Element.prototype,
+          'getBoundingClientRect',
+          box
+        )
+        if (scroll == null)
+          delete (window.HTMLElement.prototype as Partial<HTMLElement>).scroll
+        else
+          Object.defineProperty(window.HTMLElement.prototype, 'scroll', scroll)
+      }
+    })
 })
 
 describe('what comes and goes on a venue', () => {
