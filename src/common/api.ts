@@ -5771,7 +5771,9 @@ export class TeamStationClient {
         checkActive
       )
       currentClientHash = current.clientHash
-      currentLegacyClientHashes = current.legacyClientHashes
+      // One request carries all of them: the account's own settings say
+      // whether its record can hold an older form.
+      currentLegacyClientHashes = await current.legacy()
       checkActive()
     }
     // Hashed from the NFC form, which the stored record then says.
@@ -5836,6 +5838,12 @@ export class TeamStationClient {
     )
   }
 
+  /**
+   * Offers the password's canonical hash, and the hashes of its older forms
+   * only once that is refused, so most sign-ins are one request. The second
+   * request carries the canonical hash again: the server moves the record on
+   * to it when an older one matches.
+   */
   async signInWithPassword(email: string, password: string): Promise<Session> {
     const derive = this.requirePasswordKdf()
     const parameters = await this.request(
@@ -5844,10 +5852,25 @@ export class TeamStationClient {
       raw => asArgonParameters(raw),
       { email }
     )
-    const session = await this.request('POST', '/auth/password', asSession, {
-      email,
-      ...(await clientHashesOf(derive, password, parameters)),
-      deviceModel: this.deviceModel
+    const { clientHash, normalized, legacy } = await clientHashesOf(
+      derive,
+      password,
+      parameters
+    )
+    const offer = async (legacyClientHashes: string[]): Promise<Session> =>
+      await this.request('POST', '/auth/password', asSession, {
+        email,
+        clientHash,
+        legacyClientHashes,
+        normalized,
+        deviceModel: this.deviceModel
+      })
+    const session = await offer([]).catch(async (error: unknown) => {
+      if (!(error instanceof HttpError) || error.code !== 'unauthorized')
+        throw error
+      const legacyClientHashes = await legacy()
+      if (legacyClientHashes.length === 0) throw error
+      return await offer(legacyClientHashes)
     })
     this.token = session.token
     return session

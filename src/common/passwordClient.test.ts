@@ -6,17 +6,27 @@ import {
   testPasswordParameters
 } from '../test/passwordFixtures'
 import { TeamStationClient } from './api'
+import { HttpError, unauthorized } from './errors'
 import type { PasswordKdf } from './passwordProtocol'
 import { userIdOfGumbo } from './userId'
 
 /**
  * A client whose fake server answers the password routes for one account,
  * whose saved client parameters are `saved` (its server parameters four times
- * the iterations). Every request's route and body is kept in `calls`.
+ * the iterations). Every request's route and body is kept in `calls`, and
+ * `onRequest` runs at each. `signIns` is how each sign-in in turn is answered:
+ * a refusal, or 'offline' for a lost connection. Past its end they succeed.
  */
 function fakePasswordServer(
   saved: Record<string, unknown> & { iterations: number },
-  passwordKdf: PasswordKdf
+  passwordKdf: PasswordKdf,
+  {
+    signIns = [],
+    onRequest
+  }: {
+    signIns?: Array<HttpError | 'offline'>
+    onRequest?: () => void
+  } = {}
 ): {
   api: TeamStationClient
   calls: Array<{ route: string; body: Record<string, unknown> }>
@@ -54,6 +64,15 @@ function fakePasswordServer(
             : input.url
       const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}')
       calls.push({ route, body })
+      onRequest?.()
+      if (route.endsWith('/auth/password')) {
+        const refusal = signIns.shift()
+        if (refusal === 'offline') throw new TypeError('Failed to fetch')
+        if (refusal != null)
+          return new Response(JSON.stringify(refusal.toApiError()), {
+            status: refusal.status
+          })
+      }
       return new Response(
         JSON.stringify(
           route.endsWith('/parameters')
@@ -74,40 +93,21 @@ describe('password API client', () => {
   it('cancels password submission when leaving during each preparation or hashing step', async () => {
     for (const stage of ['start', 'calibration', 'account', 'current', 'new']) {
       const controller = new AbortController()
-      let writes = 0
       const cancelAt = (step: string): void => {
         if (stage === step) controller.abort()
       }
-      const client = new TeamStationClient({
-        baseUrl: 'https://example.test',
-        passwordKdf: async password => {
+      const { api: client, calls } = fakePasswordServer(
+        { ...testPasswordParameters },
+        async password => {
           cancelAt(password === 'current password' ? 'current' : 'new')
           return 'ab'.repeat(32)
         },
-        fetch: async (_input, init) => {
-          if (init?.method === 'PUT') writes++
-          cancelAt('account')
-          return new Response(
-            JSON.stringify({
-              user: {
-                id: userIdOfGumbo(101),
-                gumboId: null,
-                displayName: 'Demo',
-                isAdmin: false,
-                avatarUrl: null
-              },
-              emails: [],
-              hasPassword: true,
-              passwordNeedsUpgrade: false,
-              passwordParameters: {
-                client: testPasswordParameters,
-                server: testPasswordParameters
-              },
-              newPasswordSalt: 'ff'.repeat(16)
-            })
-          )
+        {
+          onRequest: () => {
+            cancelAt('account')
+          }
         }
-      })
+      )
       cancelAt('start')
       const preparation = Promise.resolve().then(() => {
         cancelAt('calibration')
@@ -125,7 +125,10 @@ describe('password API client', () => {
       } catch (error) {
         expect(String(error), stage).includes('Password change cancelled')
       }
-      expect(writes, stage).equals(0)
+      expect(
+        calls.filter(call => call.route.endsWith('/me/account/password')),
+        stage
+      ).deep.equals([])
     }
   })
   it('sends only client proofs and chosen parameters, honoring saved costs for old passwords', async () => {
@@ -213,46 +216,110 @@ describe('password API client', () => {
 })
 
 describe('legacy client hashes', () => {
-  /** A client whose server answers with `client` for the account's parameters. */
+  /** Each form's own hash: `aa…` for the canonical one, then `b1…`, `b2…`. */
   const harness = (
-    client: Record<string, unknown> & { iterations: number }
+    client: Record<string, unknown> & { iterations: number },
+    signIns: Array<HttpError | 'offline'> = []
   ): {
     api: TeamStationClient
-    bodies: Array<Record<string, unknown>>
+    calls: Array<{ route: string; body: Record<string, unknown> }>
     derived: Array<[string, boolean]>
   } => {
     const derived: Array<[string, boolean]> = []
     const { api, calls } = fakePasswordServer(
       client,
       async (password, _p, options) => {
-        derived.push([password, options?.asGiven === true])
-        return 'ab'.repeat(32)
-      }
-    )
-    return {
-      api,
-      get bodies() {
-        return calls.map(call => call.body)
+        const asGiven = options?.asGiven === true
+        derived.push([password, asGiven])
+        return asGiven
+          ? `b${derived.filter(call => call[1]).length}`.repeat(32)
+          : 'aa'.repeat(32)
       },
-      derived
-    }
+      { signIns }
+    )
+    return { api, calls, derived }
   }
+  const unmarked = { ...testPasswordParameters }
+  const marked = { ...testPasswordParameters, normalized: true }
   const accented = 'Accent parity 9 \u00e9'
+  const wrong = (): HttpError => unauthorized('Wrong e-mail or password')
+  const routesOf = (calls: Array<{ route: string }>): string[] =>
+    calls.map(call => call.route.replace('https://example.com/api/v1', ''))
+  const signInBody = (legacyClientHashes: string[]): object => ({
+    email: 'a@example.com',
+    clientHash: 'aa'.repeat(32),
+    legacyClientHashes,
+    normalized: true
+  })
 
-  it('offers legacy hashes only to a record not yet marked canonical', async () => {
-    const unmarked = harness({ ...testPasswordParameters })
-    await unmarked.api.signInWithPassword('a@example.com', accented)
-    expect(unmarked.bodies[1].legacyClientHashes).deep.equals(['ab'.repeat(32)])
-    // An updated client says its hash is of the NFC form.
-    expect(unmarked.bodies[1].normalized).equals(true)
-    expect(unmarked.derived).deep.equals([
-      [accented, false],
-      ['Accent parity 9 e\u0301', true]
+  it('signs in with one handshake and one request when the canonical hash is right', async () => {
+    const { api, calls, derived } = harness(unmarked)
+    await api.signInWithPassword('a@example.com', accented)
+    expect(routesOf(calls)).deep.equals([
+      '/auth/password/parameters',
+      '/auth/password'
     ])
-    const marked = harness({ ...testPasswordParameters, normalized: true })
-    await marked.api.signInWithPassword('a@example.com', accented)
-    expect(marked.bodies[1].legacyClientHashes).deep.equals([])
-    expect(marked.derived).deep.equals([[accented, false]])
+    expect(calls[1].body).deep.equals(signInBody([]))
+    expect(derived).deep.equals([[accented, false]])
+    expect(api.token).equals('fixture')
+  })
+
+  it('offers its legacy hashes beside the canonical one once that is refused', async () => {
+    // An é of each kind: neither NFC nor NFD, so two legacy forms.
+    const mixed = 'Mixed 9 e\u0301 \u00e9'
+    const { api, calls, derived } = harness(unmarked, [wrong()])
+    await api.signInWithPassword('a@example.com', mixed)
+    expect(routesOf(calls)).deep.equals([
+      '/auth/password/parameters',
+      '/auth/password',
+      '/auth/password'
+    ])
+    expect(calls[1].body).deep.equals(signInBody([]))
+    expect(calls[2].body).deep.equals(
+      signInBody(['b1'.repeat(32), 'b2'.repeat(32)])
+    )
+    expect(derived).deep.equals([
+      [mixed, false],
+      ['Mixed 9 e\u0301 e\u0301', true],
+      [mixed, true]
+    ])
+    expect(api.token).equals('fixture')
+    expect(JSON.stringify(calls)).not.includes('Mixed 9')
+  })
+
+  it('shows the second refusal when both requests are refused', async () => {
+    const { api, calls } = harness(unmarked, [
+      wrong(),
+      unauthorized('The second refusal')
+    ])
+    const refused = await api
+      .signInWithPassword('a@example.com', accented)
+      .catch(String)
+    expect(refused).includes('The second refusal')
+    expect(calls).length(3)
+    expect(api.token).equals(undefined)
+  })
+
+  it('makes no second request without a legacy hash to offer, or after any other failure', async () => {
+    const busy = new HttpError('unavailable', 'Password verification is busy')
+    const limited = new HttpError('rateLimited', 'Too many attempts')
+    for (const [what, saved, password, refusal, shown] of [
+      ['ASCII', unmarked, 'abcdefghijklmnopq', wrong(), 'Wrong e-mail'],
+      // A server from before the handshake lost its mark says so.
+      ['marked', marked, accented, wrong(), 'Wrong e-mail'],
+      ['429', unmarked, accented, limited, 'Too many attempts'],
+      ['503', unmarked, accented, busy, 'busy'],
+      ['offline', unmarked, accented, 'offline', 'Cannot reach TeamStation']
+    ] as const) {
+      const { api, calls, derived } = harness(saved, [refusal])
+      const refused = await api
+        .signInWithPassword('a@example.com', password)
+        .catch(String)
+      expect(refused, what).includes(shown)
+      expect(calls, what).length(2)
+      expect(calls[1].body, what).deep.equals(signInBody([]))
+      expect(derived, what).deep.equals([[password, false]])
+    }
   })
 
   it("stops before the current password's legacy hashes once the editor is left", async () => {
@@ -287,15 +354,20 @@ describe('legacy client hashes', () => {
     )
   })
 
-  it("offers the current password's legacy hashes only to an unmarked record", async () => {
-    const unmarked = harness({ ...testPasswordParameters })
-    await unmarked.api.setAccountPassword('new invented password', accented)
-    expect(unmarked.bodies.at(-1)!.currentLegacyClientHashes).deep.equals([
-      'ab'.repeat(32)
-    ])
-    const marked = harness({ ...testPasswordParameters, normalized: true })
-    await marked.api.setAccountPassword('new invented password', accented)
-    expect(marked.bodies.at(-1)!.currentLegacyClientHashes).deep.equals([])
+  it("sends the current password's legacy hashes at once, only for an unmarked record", async () => {
+    for (const [saved, legacy] of [
+      [unmarked, ['b1'.repeat(32)]],
+      [marked, []]
+    ] as const) {
+      const { api, calls } = harness(saved)
+      await api.setAccountPassword('new invented password', accented)
+      expect(routesOf(calls)).deep.equals([
+        '/me/account',
+        '/me/account/password'
+      ])
+      expect(calls[1].body.currentClientHash).equals('aa'.repeat(32))
+      expect(calls[1].body.currentLegacyClientHashes).deep.equals(legacy)
+    }
   })
 })
 
