@@ -35,7 +35,6 @@ function fakePage(answers: unknown[] = [null]): any {
     listeners,
     reads: [] as unknown[][],
     waits: [] as unknown[][],
-    sent: [] as unknown[],
     failWait: false,
     async evaluateOnNewDocument() {},
     on(event: string, listener: Listener) {
@@ -51,13 +50,6 @@ function fakePage(answers: unknown[] = [null]): any {
       page.waits.push(args)
       if (page.failWait) throw new Error('waited too long')
       return 'handle'
-    },
-    async createCDPSession() {
-      return {
-        send: async (method: string, params: unknown) => {
-          page.sent.push([method, params])
-        }
-      }
     },
     setDefaultTimeout() {}
   }
@@ -376,11 +368,17 @@ describe('rosters-and-defense', function () {
     expect(steps).deep.include(['takeScreenshot', { path: '/run/picture.png' }])
   })
 
-  it('emulates the safe area on a kept session', async function () {
-    const page = fakePage()
-    await emulateSafeArea({ page }, { bottom: 34 })
-    expect(page.sent).deep.equals([
-      ['Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 34 } }]
+  it('emulates the safe area through Mason', async function () {
+    const set: unknown[] = []
+    const m = {
+      setDeviceEmulation: async (value: unknown) => {
+        set.push(value)
+      },
+      evalBrowserScript: async () => ({ data: '[0,0,34,0]' })
+    }
+    await emulateSafeArea({ m }, { bottom: 34 })
+    expect(set).deep.equals([
+      { safeAreaInsets: { top: 0, right: 0, bottom: 34, left: 0 } }
     ])
   })
 

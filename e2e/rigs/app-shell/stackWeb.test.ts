@@ -5,7 +5,6 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { MEDIA_FEATURES_GAP } from '../../core/masonGap'
 import { isWaitTimeout } from '../../core/masonPage'
 import { BlockedError } from '../../core/result'
 import {
@@ -19,6 +18,7 @@ import {
   bodyText,
   contains,
   fill,
+  gateNow,
   labeled,
   measure,
   navigationWindow,
@@ -308,35 +308,64 @@ describe('the navigation specs’ browser window', function () {
       ])
     })
 
-    it('with the gate, is Blocked on a Mason browser by the media features gap', async function () {
+    /** Gives a fake session Mason's emulation: what it was asked for, and a page that wants reduced motion until told not to. */
+    const emulating = (
+      session: Pick<FakeWeb, 'm' | 'dom'>,
+      takes = true
+    ): unknown[] => {
+      const set: unknown[] = []
+      let reduced = true
+      const win = session.dom.window as unknown as Record<string, any>
+      win.matchMedia = (query: string) => ({
+        matches: query.includes('no-preference') ? !reduced : reduced
+      })
+      Object.assign(session.m, {
+        setDeviceEmulation: async (value: unknown) => {
+          set.push(value)
+          if (takes) reduced = false
+        }
+      })
+      return set
+    }
+    const FULL_MOTION = {
+      mediaFeatures: { 'prefers-reduced-motion': 'no-preference' }
+    }
+
+    it('with the gate, asks the browser for full motion before the first page', async function () {
       const session = meshSession(fakeWeb(''))
+      const set = emulating(session)
       const { ctx, asked } = windowCtx(session)
+      await navigationWindow(ctx, 'reader', { gate: true })
+      expect(asked[1]).to.have.keys('touch', 'beforeLoad')
+      expect(set).deep.equals([FULL_MOTION])
+      expect(session.calls.map(([name]) => name)).deep.equals([
+        'evalBrowserScript',
+        'openLink'
+      ])
+    })
+
+    it('with the gate, is Blocked and closes the window when the browser still wants reduced motion', async function () {
+      const session = meshSession(fakeWeb(''))
+      emulating(session, false)
+      const { ctx } = windowCtx(session)
       const error = await thrown(
         navigationWindow(ctx, 'reader', { gate: true })
       )
       expect(error).instanceOf(BlockedError)
-      expect(error.message).equals(MEDIA_FEATURES_GAP)
-      expect(asked[1]).to.have.keys('touch', 'beforeLoad')
-      expect(session.calls, 'the window is closed').deep.equals([
-        ['close', undefined]
-      ])
+      expect(error.message).equals(
+        'mason-gap:browser-emulation: setDeviceEmulation did not set (prefers-reduced-motion: no-preference)'
+      )
+      expect(session.calls.at(-1)).deep.equals(['close', undefined])
     })
 
-    it('with the gate, asks a browser that has a page for full motion', async function () {
-      const emulated: unknown[] = []
-      const session = {
-        ...fakeWeb(''),
-        page: {
-          emulateMediaFeatures: async (features: unknown) => {
-            emulated.push(features)
-          }
-        }
-      }
-      const { ctx } = windowCtx(session)
-      await navigationWindow(ctx, 'reader', { gate: true })
-      expect(emulated).deep.equals([
-        [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
-      ])
+    it('gates an open page once the browser wants full motion', async function () {
+      const session = meshSession(fakeWeb(''))
+      const set = emulating(session)
+      const win = session.dom.window as unknown as Record<string, any>
+      win.requestAnimationFrame = () => 0
+      await gateNow(session)
+      expect(set).deep.equals([FULL_MOTION])
+      expect(typeof win.__release).equals('function')
     })
   })
 })

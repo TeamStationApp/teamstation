@@ -41121,6 +41121,99 @@
       "file": "e2e/tests/platform/analytics/video-watch.e2e.ts"
     },
     {
+      "id": "platform/browser/emulation#media-features",
+      "title": "A Mason browser passes the emulated viewer settings to the page",
+      "kind": "integration",
+      "covers": [
+        "e2e/core/meshSession.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 1,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/browser/emulation",
+      "file": "e2e/tests/platform/browser/emulation.integration.ts"
+    },
+    {
+      "id": "platform/browser/emulation#reduced-motion",
+      "title": "A Mason browser passes the emulated viewer settings to the page",
+      "kind": "integration",
+      "covers": [
+        "e2e/core/meshSession.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 1,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/browser/emulation",
+      "file": "e2e/tests/platform/browser/emulation.integration.ts"
+    },
+    {
+      "id": "platform/browser/emulation#safe-area",
+      "title": "A Mason browser passes the emulated viewer settings to the page",
+      "kind": "integration",
+      "covers": [
+        "e2e/core/meshSession.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 1,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/browser/emulation",
+      "file": "e2e/tests/platform/browser/emulation.integration.ts"
+    },
+    {
       "id": "platform/browser/observation#network",
       "title": "Browser observations read the page without capturing network responses",
       "kind": "integration",

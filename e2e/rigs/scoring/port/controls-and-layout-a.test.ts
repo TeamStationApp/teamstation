@@ -37,7 +37,6 @@ function fakePage(answers: unknown[] = []): any {
     listeners,
     evaluated: [] as string[],
     waited: [] as unknown[][],
-    media: [] as unknown[],
     found: null as unknown,
     timeout: 0,
     setRects(next: Array<typeof BOX>) {
@@ -69,9 +68,6 @@ function fakePage(answers: unknown[] = []): any {
       this.waited.push(['$', css])
       return this.found
     },
-    async emulateMediaFeatures(features: unknown) {
-      this.media.push(features)
-    },
     setDefaultTimeout(ms: number) {
       this.timeout = ms
     }
@@ -94,6 +90,7 @@ function fakeDevice(): { m: any; steps: unknown[][] } {
       pointerMove: record('pointerMove'),
       pointerUp: record('pointerUp'),
       takeScreenshot: record('takeScreenshot'),
+      setDeviceEmulation: record('setDeviceEmulation'),
       evalBrowserScript: record('evalBrowserScript'),
       dragAndDrop: record('dragAndDrop'),
       vars: async () => ({ fieldProbe: '1' })
@@ -389,12 +386,19 @@ describe('controls-and-layout-a', function () {
   })
 
   it('sets reduced motion and takes pictures', async function () {
-    const { field, steps, page } = fieldOn()
+    const { field, steps } = fieldOn()
+    field.m.evalBrowserScript = async () => ({ data: '[]' })
     await field.reducedMotion(true)
     await field.reducedMotion(false)
-    expect(page.media).deep.equals([
-      [{ name: 'prefers-reduced-motion', value: 'reduce' }],
-      [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
+    expect(steps).deep.equals([
+      [
+        'setDeviceEmulation',
+        { mediaFeatures: { 'prefers-reduced-motion': 'reduce' } }
+      ],
+      [
+        'setDeviceEmulation',
+        { mediaFeatures: { 'prefers-reduced-motion': 'no-preference' } }
+      ]
     ])
     await field.shot('x')
     expect(steps.at(-1)).deep.equals(['takeScreenshot', { path: '/run/x.png' }])

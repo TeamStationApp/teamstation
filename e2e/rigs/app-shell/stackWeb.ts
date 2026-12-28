@@ -3,8 +3,8 @@ import { appendFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
-import { MEDIA_FEATURES_GAP, pageFor } from '../../core/masonGap'
 import { isWaitTimeout } from '../../core/masonPage'
+import { emulateMedia } from '../../core/meshSession'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext, WebSession } from '../../core/spec'
 import { exists, waitForCss, type Web } from '../../core/webReads'
@@ -147,9 +147,9 @@ export async function navigationWindow(
   })
   try {
     if (options.gate === true)
-      await pageFor(session, MEDIA_FEATURES_GAP).emulateMediaFeatures([
-        { name: 'prefers-reduced-motion', value: 'no-preference' }
-      ])
+      await emulateMedia(session.m, {
+        'prefers-reduced-motion': 'no-preference'
+      })
     await session.m.openLink({ link: `${originOf(ctx)}/` })
     await clearSignInLimits(ctx)
     await ctx.signIn(role, session.m)
@@ -162,17 +162,11 @@ export async function navigationWindow(
 
 /**
  * Lets the open page's animation clock be held (`measure`) until its next
- * load, in a browser that runs no script before a page's own. Such a browser
- * cannot be told to want motion either, so it must already.
+ * load, in a browser that runs no script before a page's own. Motion is
+ * wanted whatever the browser prefers.
  */
 export async function gateNow(web: Web): Promise<void> {
-  const reduced = await web.web.evaluate(
-    () => matchMedia('(prefers-reduced-motion: reduce)').matches
-  )
-  if (reduced)
-    throw new BlockedError(
-      'mason-gap:reduced-motion: this browser asks for reduced motion'
-    )
+  await emulateMedia(web.m, { 'prefers-reduced-motion': 'no-preference' })
   await web.web.evaluate(installGate)
 }
 

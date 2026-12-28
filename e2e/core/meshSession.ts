@@ -2,7 +2,7 @@ import type { Emulation } from './browserCdp'
 import type { PermissionBrowser } from './browserPermission'
 import { browserClassOf } from './goldens'
 import type { MaestroDevice } from './maestro'
-import { masonCommand, masonGap } from './masonGap'
+import { masonCommand, masonGap, NETWORK_LOG_WAITS } from './masonGap'
 import { BlockedError } from './result'
 
 /**
@@ -38,18 +38,17 @@ export const BROWSER_GAP = 'runner:needs-mason-browser'
 
 /**
  * The Mason gap behind each emulation a Mason browser cannot yet apply,
- * by the key the spec passes: each was CDP's through puppeteer. `timeZone`
- * and `touch` are not here: a mesh browser is set to each after the attach
- * through Mason's `setDeviceEmulation` (`emulateZone`, `emulateTouch`), then
- * read back (`zoneOf` and `zoneGap`, `touchOf` and `touchGap`).
+ * by the key the spec passes: each was CDP's through puppeteer. `timeZone`,
+ * `touch` and `reducedMotion` are not here: a mesh browser is set to each
+ * after the attach through Mason's `setDeviceEmulation` (`emulateZone`,
+ * `emulateTouch`, `emulateMedia`), then read back.
  */
 const EMULATION_GAPS: Partial<Record<keyof Emulation, [string, string]>> = {
   clock: ['browser-init-script', 'mason#80: no script runs before a page'],
   beforeLoad: ['browser-init-script', 'mason#80: no script runs before a page'],
-  reducedMotion: ['browser-emulation', 'mason#79: no reduced-motion emulation'],
   observeNetwork: [
     'browser-network-log',
-    "mason#77: no log of the page's requests and responses"
+    `mason#77: no log of the page's requests and responses (${NETWORK_LOG_WAITS})`
   ],
   widest: ['browser-resize', 'mason#68: a resize does not reach the page']
 }
@@ -210,6 +209,86 @@ export function touchGap(read: TouchRead | undefined): string {
     'browser-emulation',
     `mason#79: setDeviceEmulation did not turn on touch (ctx.browser touch: maxTouchPoints ${read?.maxTouchPoints ?? 'unread'}, pointer: coarse ${read?.coarse ?? 'unread'})`
   )
+}
+
+/** The media features Mason's `setDeviceEmulation` takes, with the values of each. */
+export interface MediaFeatures {
+  'prefers-reduced-motion'?: 'reduce' | 'no-preference'
+  'prefers-contrast'?: 'more' | 'less' | 'custom' | 'no-preference'
+  'prefers-color-scheme'?: 'dark' | 'light'
+  'forced-colors'?: 'active' | 'none'
+}
+
+/**
+ * Sets the browser's media features through Mason's `setDeviceEmulation`
+ * (`emulate`), then reads each back with `matchMedia`. A feature left out
+ * keeps its value. One the page does not match is a `browser-emulation`
+ * Blocked naming it.
+ */
+export async function emulateMedia(
+  m: MaestroDevice,
+  features: MediaFeatures
+): Promise<void> {
+  await emulate(m, { mediaFeatures: features })
+  const queries = Object.entries(features).map(
+    ([name, value]) => `(${name}: ${value})`
+  )
+  const result = (await m.evalBrowserScript({
+    script: `return JSON.stringify(${JSON.stringify(queries)}.filter(query => !matchMedia(query).matches))`
+  })) as { data?: unknown }
+  const unmet =
+    typeof result?.data === 'string'
+      ? (JSON.parse(result.data) as string[])
+      : queries
+  if (unmet.length > 0)
+    throw new BlockedError(
+      masonGap(
+        'browser-emulation',
+        `setDeviceEmulation did not set ${unmet.join(', ')}`
+      )
+    )
+}
+
+/** A phone's safe-area insets, in CSS pixels; a side left out is 0. */
+export interface SafeAreaInsets {
+  top?: number
+  right?: number
+  bottom?: number
+  left?: number
+}
+
+/** Answers `env(safe-area-inset-*)`, top, right, bottom and left, from an element it adds and removes. */
+const READ_INSETS = `const probe = document.createElement('div')
+probe.style.cssText = 'position:fixed;visibility:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)'
+document.documentElement.appendChild(probe)
+try {
+  const style = getComputedStyle(probe)
+  return JSON.stringify([style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft].map(parseFloat))
+} finally {
+  probe.remove()
+}`
+
+/**
+ * Sets the insets the page's `env(safe-area-inset-*)` answers through Mason's
+ * `setDeviceEmulation` (`emulate`), all four at once, then reads them back.
+ * Insets the page does not take are a `browser-emulation` Blocked.
+ */
+export async function emulateSafeArea(
+  m: MaestroDevice,
+  { top = 0, right = 0, bottom = 0, left = 0 }: SafeAreaInsets
+): Promise<void> {
+  await emulate(m, { safeAreaInsets: { top, right, bottom, left } })
+  const result = (await m.evalBrowserScript({ script: READ_INSETS })) as {
+    data?: unknown
+  }
+  const asked = JSON.stringify([top, right, bottom, left])
+  if (result?.data !== asked)
+    throw new BlockedError(
+      masonGap(
+        'browser-emulation',
+        `setDeviceEmulation did not set the safe-area insets (top, right, bottom, left: asked ${asked}, the page reads ${typeof result?.data === 'string' ? result.data : 'nothing'})`
+      )
+    )
 }
 
 /** The Blocked reason for a resize of a Mason browser's page. */

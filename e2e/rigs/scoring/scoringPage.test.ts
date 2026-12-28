@@ -20,7 +20,6 @@ import {
   fieldDriver,
   findScene,
   openScoringBrowser,
-  pageFor,
   readerPage,
   requestList
 } from './scoringPage'
@@ -166,8 +165,10 @@ describe('the scoring page over Mason', function () {
       ['on', 'mason#77'],
       ['waitForResponse', 'mason#77'],
       ['evaluateOnNewDocument', 'mason#80'],
-      ['emulateMediaFeatures', 'mason#79'],
-      ['createCDPSession', 'mason#79'],
+      [
+        'createCDPSession',
+        "runner:needs-mason-browser: the row uses the puppeteer page's createCDPSession"
+      ],
       ['setOfflineMode', 'runner:needs-mason-browser']
     ]) {
       const error = await failure(() => page[member])
@@ -203,14 +204,15 @@ describe('the scoring page over Mason', function () {
     expect(watched.page).equals(puppeteer)
     expect(String(probes[0])).includes('qaRoots')
     expect(asked).deep.equals([{}, { observeNetwork: true }])
-    expect(pageFor(watched.session, { reducedMotion: true })).equals(puppeteer)
-    // Mason emulates touch, so a touch row reads through Mason like any other.
-    const touched = await openScoringBrowser(
-      { browser: async () => web.session },
-      size,
-      { touch: size }
-    )
-    expect(await touched.page.evaluate('1')).equals(1)
+    // Mason emulates touch and reduced motion, so such a row reads through Mason like any other.
+    for (const emulation of [{ touch: size }, { reducedMotion: true }]) {
+      const emulated = await openScoringBrowser(
+        { browser: async () => web.session },
+        size,
+        emulation
+      )
+      expect(await emulated.page.evaluate('1')).equals(1)
+    }
     expect(probes).length(1)
   })
 
