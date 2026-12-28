@@ -5993,7 +5993,9 @@ export function openApiDocument(version: string): OpenApiDocument {
             'team holds), and so whose lineup they may save. ' +
             '`canShare` is whether the caller may make links to its ' +
             'highlights: a player of either team, their guardian, or anybody ' +
-            'who holds a role on one. ' +
+            'who holds a role on one. `canInvite` is whether they may make an ' +
+            'invite to the game: the same people, until 72 hours after its ' +
+            'scheduled ending. ' +
             '`assignedRoles` lists the caller’s roles by `away` and `home`, ' +
             'including division/league inheritance but excluding implied privileges. ' +
             'It filters hero actions only; authorization flags remain unchanged. ' +
@@ -6007,7 +6009,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             'alone (`h`, `e`, `bb`, `k`, `hr` and `hbp` are null), the line ' +
             'score\u2019s `innings` carry each inning\u2019s `num` and each side\u2019s `runs` ' +
             'alone, and ' +
-            '`canScore`, `canDj` and `canShare` are false and `coachSides` empty. ' +
+            '`canScore`, `canDj`, `canShare` and `canInvite` are false and ' +
+            '`coachSides` empty. ' +
             'Private notes, arrival timing, ingest details, scoring ownership and ' +
             'scoreboard access are null in this public projection. Playback ' +
             'and detailed statistics still require team membership. ' +
@@ -7856,6 +7859,47 @@ export function openApiDocument(version: string): OpenApiDocument {
             401: errorResponse,
             403: errorResponse,
             404: errorResponse
+          }
+        }
+      },
+      '/games/{gameId}/invites': {
+        post: {
+          summary: 'Make an invite to one game',
+          description:
+            'For whoever may share the game (`canInvite`). Anybody signed in ' +
+            'who redeems the code (`POST /join/{code}/redeem`) sees that one ' +
+            'game as a member does, for good, and nothing else of its teams. ' +
+            'Many people may use one code, until `expiresAt`: 72 hours after ' +
+            'the game’s end time, or after its start and the usual three ' +
+            'hours when it has none. That is worked out now, and moving the ' +
+            'game later does not change it. Every call makes a new code. A ' +
+            'game past its 72 hours, or with no start time, is 409.',
+          security: [{ bearer: [] }],
+          parameters: [gameIdParam],
+          responses: {
+            201: {
+              description: 'The invite',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    required: ['code', 'url', 'expiresAt'],
+                    properties: {
+                      code: {
+                        type: 'string',
+                        description: 'Six Base58 characters, whose case matters'
+                      },
+                      url: { type: 'string', description: 'The page to share' },
+                      expiresAt: { type: 'string', format: 'date-time' }
+                    }
+                  }
+                }
+              }
+            },
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse,
+            409: errorResponse
           }
         }
       },
@@ -11376,7 +11420,9 @@ export function openApiDocument(version: string): OpenApiDocument {
           description:
             'Answered whether or not anybody is signed in: somebody with no ' +
             'account has to be told what they are being invited to before ' +
-            'they hand over an address. An unknown code answers 404.',
+            'they hand over an address. An unknown code answers 404, and so ' +
+            'does every code of six Base58 characters, a game’s or a ' +
+            'group’s, which says what it is only by being redeemed.',
           parameters: [
             {
               name: 'code',
@@ -11403,7 +11449,21 @@ export function openApiDocument(version: string): OpenApiDocument {
           summary: 'Take up an invitation as whoever is signed in',
           description:
             '`granted` is false when they already had the access, which is ' +
-            'not a failure and does not cost the invite a use.',
+            'not a failure and does not cost the invite a use.\n\n' +
+            'A code of six Base58 characters is a game’s ' +
+            '(`POST /games/{gameId}/invites`), or a group’s own of that shape. ' +
+            'Its case matters for a game. The person who used a game’s code ' +
+            'may send it again after it has expired. One that is unknown or ' +
+            'no longer works is 404, the same for both, and counts against ' +
+            'the account, whichever of its sessions and keys sent it: the ' +
+            'third starts a wait of 10 minutes, each one after doubles it to ' +
+            '1280 minutes, and from the eleventh it is 24 hours. ' +
+            '`details.retryAfterSec` is there when one started. During a wait ' +
+            'every such code is 429, unchecked and uncounted, with ' +
+            '`details.reason` `inviteCodeWait` and the seconds left in ' +
+            '`details.retryAfterSec`. The same incorrect code counts once, ' +
+            'and the first use of a good one clears the count. A machine ' +
+            'token is refused such a code.',
           security: [{ bearer: [] }],
           parameters: [
             {
@@ -11428,7 +11488,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                         properties: {
                           kind: {
                             type: 'string',
-                            enum: ['league', 'division', 'team']
+                            enum: ['league', 'division', 'team', 'game']
                           },
                           id: { type: 'string' },
                           name: { type: 'string' }
@@ -11441,7 +11501,9 @@ export function openApiDocument(version: string): OpenApiDocument {
             },
             400: errorResponse,
             401: errorResponse,
-            404: errorResponse
+            403: errorResponse,
+            404: errorResponse,
+            429: errorResponse
           }
         }
       },
@@ -11453,7 +11515,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             'account is made when that code is typed or its link opened — ' +
             'never here — so an address nobody can read gets nowhere. The ' +
             'answer is the same whether or not the address already has an ' +
-            'account.',
+            'account. A code of six Base58 characters is 404: it is redeemed ' +
+            'after an ordinary sign-in. No API key may call this.',
           parameters: [
             {
               name: 'code',

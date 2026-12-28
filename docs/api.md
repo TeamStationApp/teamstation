@@ -239,6 +239,26 @@ lets the caller into that one game for good and answers `{gameId, videoId,
 startOffsetSec}`. An unknown or expired key, a hidden video, a play no longer on
 show and a game whose highlights are withheld are all the same 404.
 
+`POST /games/:gameId/invites`, for the same people, answers `{code, url,
+expiresAt}`: six Base58 characters whose case matters, which let anybody signed
+in into that one game for good. It works until 72 hours after the game's
+scheduled ending, worked out when it is made; past that, a new one is 409.
+Whether a six-character code is good is said only by redeeming it.
+`GET /join/:code` and `POST /join/:code/email-code` are 404 for every one of
+them, a group's own of that shape included. `POST /join/:code/redeem` answers
+`{granted, scope}`, the scope's `kind` `game` with the game's id. An unknown
+code and an expired one are the same 404, and count against the account:
+
+- The first two start no wait. The third starts 10 minutes, each one after
+  doubles it to 1280 minutes, and from the eleventh it is 24 hours. The 404 that
+  starts a wait carries it in `details.retryAfterSec`.
+- During a wait every six-character code is 429, unchecked and uncounted, with
+  `details.reason` `inviteCodeWait` and the seconds left in
+  `details.retryAfterSec`.
+- The same incorrect code sent again, as a reload does, counts once. The first
+  use of a good code clears the count.
+- Somebody who has used a game's code may send it again after it has expired.
+
 Sign-in requests carry a local `next` path, including the selected game, tab
 and video. Email-link verification and approved-request claims return it in
 the session so opening an email link can restore the same screen after an app
@@ -310,7 +330,7 @@ owner cannot. Its permissions are `<area>:read` for `GET` and `HEAD`, and
 | `schedule`                   | Games, events, requests, schedule and practice previews, league times on a field     |
 | `league`, `division`, `team` | Their details, and what belongs to each                                              |
 | `umpire`                     | Umpire management                                                                    |
-| `people`                     | People, roles and invites; guardians to read only                                    |
+| `people`                     | People, roles and invites, redeeming them included; guardians to read only           |
 | `venue`                      | Venues, fields, claims and place search                                              |
 | `live`                       | A game's stream keys and cameras                                                     |
 | `video`                      | Recorded video and highlights, sending a recording in and downloading one            |
@@ -319,10 +339,16 @@ owner cannot. Its permissions are `<area>:read` for `GET` and `HEAD`, and
 | `merge`                      | Merging another account into the key's own, and merging two player records           |
 
 No key may call what `KEPT_REFUSED` lists there, whatever it holds: signing in
-and out, join codes, passwords, deleting the account, the keys themselves, age
-and SafeSport settings, linking or unlinking a guardian, relationship requests,
-chat, push registrations, Tess, and administering the node or its people. Chat
-is encrypted for the person's own devices, so a key has nothing to read there.
+and out, asking for an invite's sign-in code, passwords, deleting the account,
+the keys themselves, age and SafeSport settings, linking or unlinking a
+guardian, relationship requests, chat, push registrations, Tess, and
+administering the node or its people. Chat is encrypted for the person's own
+devices, so a key has nothing to read there.
+
+A key redeems every invite its owner can, `POST /join/:code/redeem` with
+`people:write`, and what it gives is the owner's. Incorrect six-character codes
+it sends count against the owner's account, and a wait they start is the
+owner's too (see **Public video previews and membership requests**).
 
 Hold a key with `merge:write` like a password. It cannot sign in, but whoever
 has it can merge an account of their own into its owner's, and that account's

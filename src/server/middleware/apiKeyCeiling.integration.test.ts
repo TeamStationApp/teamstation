@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { expect } from 'chai'
+import { sql } from 'kysely'
 import { after, afterEach, before, describe, it } from 'mocha'
 
 import {
@@ -19,6 +20,8 @@ import {
 } from '../../test/guardianFixture'
 import { jpegBytes, pngBytes } from '../../test/sponsorMedia'
 import { hashToken, makeToken } from '../auth/tokens'
+import { rolesAt } from '../invites/people'
+import { invitePerson } from '../invites/personRequests'
 import { apiKeyRoutes } from '../routes/apiKeys'
 import { followRoutes } from '../routes/follows'
 import { liveRoutes } from '../routes/live'
@@ -346,6 +349,70 @@ describe('the API key ceiling', function () {
     )
   })
 
+  it('reads an invite with people read, and redeems a team’s, a division’s, a league’s and a person’s with people write', async function () {
+    const { db } = f.h
+    const owner = 207
+    const ownerId = userIdOfGumbo(owner)
+    const reader = await keyFor(owner, ['people:read'])
+    const writer = await keyFor(owner, ['people:write'])
+    const outside = await keyFor(owner, ['schedule:write', 'video:write'])
+    const redeemed = async (path: string): Promise<unknown> => {
+      const answer = await f.h.request('POST', `${path}/redeem`, {}, writer)
+      expect(answer.status, await answer.clone().text()).equals(200)
+      return await answer.json()
+    }
+    for (const [kind, id, table, column] of [
+      ['team', f.teamA, 'memberships', 'team_id'],
+      ['division', f.divisionA, 'division_members', 'division_id'],
+      ['league', f.leagueA, 'league_members', 'league_id']
+    ] as const) {
+      const made = await f.h.request(
+        'POST',
+        '/invites',
+        { scopeType: kind, scopeId: id },
+        101
+      )
+      expect(made.status).equals(201)
+      const path = `/join/${((await made.json()) as { code: string }).code}`
+      expect(await status('GET', path, reader)).equals(200)
+      await refusal('GET', path, outside)
+      await refusal('POST', `${path}/redeem`, reader, {})
+      await refusal('POST', `${path}/redeem`, outside, {})
+      await refusal('POST', `${path}/email-code`, writer, {
+        email: 'new@example.test'
+      })
+      expect(await redeemed(path)).deep.include({ granted: true })
+      const { rows } = await sql<{ id: string }>`
+        select ${sql.ref(column)} as id from ${sql.table(table)}
+        where user_id = ${ownerId} and ${sql.ref(column)} = ${id}
+      `.execute(db)
+      expect(rows, kind).deep.equals([{ id }])
+      // Their own session finds it taken up.
+      const again = await f.h.request('POST', `${path}/redeem`, {}, owner)
+      expect(await again.json()).deep.include({ granted: false })
+    }
+
+    // Made out to one person, who alone may take it up.
+    const { invite } = await invitePerson(
+      db,
+      { userId: userIdOfGumbo(101), isAdmin: false, scopes: [] },
+      { kind: 'team', id: f.teamA },
+      {
+        email: f.emails[owner],
+        flags: ['scorekeeper'],
+        idempotencyKey: 'ceiling-personal'
+      }
+    )
+    const path = `/join/${invite.code}`
+    const other = await keyFor(208, ['people:write'])
+    expect(await status('POST', `${path}/redeem`, other, {})).equals(403)
+    expect(await status('POST', `${path}/redeem`, machineToken, {})).equals(403)
+    expect(await redeemed(path)).deep.include({ granted: true })
+    expect(await rolesAt(db, 'team', f.teamA, ownerId)).deep.equals([
+      'scorekeeper'
+    ])
+  })
+
   it('adds, changes and removes a sponsor row with sponsor write', async function () {
     const league = `/leagues/${f.leagueA}/sponsors`
     const reader = await keyFor(101, ['sponsor:read'])
@@ -443,7 +510,7 @@ describe('the API key ceiling', function () {
     for (const [method, path] of [
       ['GET', '/auth/me'],
       ['GET', '/oauth/approvals/oap_1'],
-      ['GET', '/join/CODE1'],
+      ['POST', '/join/CODE1/email-code'],
       ['DELETE', '/me/account'],
       ['PUT', '/me/account/password'],
       ['PUT', '/me/account/age'],

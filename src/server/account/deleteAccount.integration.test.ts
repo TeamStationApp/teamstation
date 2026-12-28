@@ -677,7 +677,7 @@ describe('deleting an account', function () {
     expect(await saved(staying.id)).equals(1)
   })
 
-  it('removes the single games the person and every account merged into it were let into, and nobody else’s', async () => {
+  it('removes the single games the person and every account merged into it were let into, with their invite codes, and nobody else’s', async () => {
     const proof = 'bc'.repeat(32)
     const leaving = await person('Ozzie Smith', 'ozzie@example.test', proof)
     const merged = await person('Ozzie Smith', 'osmith@example.test', proof)
@@ -707,14 +707,43 @@ describe('deleting an account', function () {
         }))
       )
       .execute()
+    await h.db
+      .insertInto('game_invites')
+      .values({
+        code: 'aB3xYz',
+        game_id: 'gam_deleteLetIn',
+        created_by: leaving.id,
+        expires_at: new Date()
+      })
+      .execute()
+    const everyone = [leaving, merged, staying]
+    await h.db
+      .insertInto('game_invite_redemptions')
+      .values(everyone.map(each => ({ code: 'aB3xYz', user_id: each.id })))
+      .execute()
+    await h.db
+      .insertInto('incorrect_invite_codes')
+      .values(everyone.map(each => ({ code: 'zzzzzz', user_id: each.id })))
+      .execute()
+    await h.db
+      .insertInto('invite_code_attempts')
+      .values(everyone.map(each => ({ user_id: each.id, wait_until: null })))
+      .execute()
 
     expect(
       (await h.request('DELETE', ROOT, undefined, leaving.session)).status
     ).equals(204)
 
-    expect(
-      await h.db.selectFrom('game_access').select('user_id').execute()
-    ).deep.equals([{ user_id: staying.id }])
+    for (const table of [
+      'game_access',
+      'game_invite_redemptions',
+      'incorrect_invite_codes',
+      'invite_code_attempts'
+    ] as const)
+      expect(
+        await h.db.selectFrom(table).select('user_id').execute(),
+        table
+      ).deep.equals([{ user_id: staying.id }])
   })
 
   it('removes the umpire notices chosen by the person and every account merged into it, and nobody else’s', async () => {

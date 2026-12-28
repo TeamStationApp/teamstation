@@ -35,6 +35,8 @@ describe('API traffic budgets', () => {
       ['GET', '/highlight-links/abc', 'aggregate'],
       ['POST', '/highlight-links/abc/viewers', 'ordinary'],
       ['POST', '/games/abc/highlight-links', 'ordinary'],
+      ['POST', '/games/abc/invites', 'ordinary'],
+      ['POST', '/join/abc/redeem', 'ordinary'],
       ['GET', '/events', 'aggregate'],
       ['GET', '/chat/conversations', 'aggregate'],
       ['PUT', '/groups/team/abc', 'aggregate'],

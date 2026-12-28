@@ -392,6 +392,22 @@ export const enUs = {
   highlights_no_video_start:
     'This video has no start time recorded, so plays cannot be placed on it.',
 
+  // Sharing a game, or one highlight of it, by link
+  share_game: 'Share game invite',
+  share_highlight: 'Share highlight: %s',
+  share_copied: 'Link copied',
+  share_ready: 'Link ready. Tap share again.',
+  share_failed: 'The link could not be made. Try again.',
+
+  // The page a shared highlight's link opens
+  highlight_link_title: 'Highlight',
+  highlight_link_end:
+    'Log in to watch the full game and see more great highlights.',
+  highlight_link_submit: 'Log in',
+  highlight_link_sound: 'Turn sound on',
+  highlight_link_expired: 'This highlight link has expired or is not valid.',
+  highlight_link_failed: 'This highlight could not be opened.',
+
   // One player
   player_videos: 'Videos',
   player_stats: 'Stats',
@@ -1336,6 +1352,14 @@ export const enUs = {
   join_for_another_email:
     'This invitation was sent to another e-mail address. Sign in with that address to accept it.',
 
+  // A six-character code, which is checked only after login
+  game_code_incorrect: 'This invite code is not valid. Ask for a new link.',
+  game_code_wait_minutes_one: 'You can try another code in %s minute.',
+  game_code_wait_minutes_many: 'You can try another code in %s minutes.',
+  game_code_wait_hours_one: 'You can try another code in %s hour.',
+  game_code_wait_hours_many: 'You can try another code in %s hours.',
+  game_code_failed: 'This invite could not be opened.',
+
   // Scoring control presentation (engine action identifiers stay stable)
   scoring_control_more: 'MORE',
   scoring_control_song: 'SONG',
@@ -1635,6 +1659,7 @@ export const enUs = {
   common_done: 'Done',
   common_back: 'Back',
   common_retry: 'Try again',
+  common_go_home: 'Go to TeamStation',
   common_loading: 'Loading…',
   common_not_found: 'That game is not here',
   common_not_found_detail:

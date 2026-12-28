@@ -26,11 +26,11 @@ export { DELETED_NAME }
  * every play, highlight, lineup, scoreboard and notification that names the
  * person reads from this row, since none of them keeps a copy; its
  * addresses, password, picture, bats and throws, walk-up songs, family links,
- * roles, follows, tags, the single games they were let into, notifications,
- * saved umpire availability, umpire notification settings and Tess
- * conversation go; and it is marked deleted, which keeps it disabled for
- * good: no sign-in, no lifted suspension and no import gives it a way in, a
- * role or a family link again.
+ * roles, follows, tags, the single games they were let into with the invite
+ * codes they sent, notifications, saved umpire availability, umpire
+ * notification settings and Tess conversation go; and it is marked deleted,
+ * which keeps it disabled for good: no sign-in, no lifted suspension and no
+ * import gives it a way in, a role or a family link again.
  * Its import ids and RSVPs stay, with its plays and stats, so a later import
  * of a game it played in still credits the deleted row rather than making a
  * second person.
@@ -187,11 +187,14 @@ export async function deleteAccount(
     // What they followed, how they were tagged, and their notifications.
     await trx.deleteFrom('follows').where('user_id', 'in', userIds).execute()
     await trx.deleteFrom('user_tags').where('user_id', 'in', userIds).execute()
-    // The single games they were let into.
-    await trx
-      .deleteFrom('game_access')
-      .where('user_id', 'in', userIds)
-      .execute()
+    // The single games they were let into, and the invite codes they sent.
+    for (const table of [
+      'game_access',
+      'game_invite_redemptions',
+      'incorrect_invite_codes',
+      'invite_code_attempts'
+    ] as const)
+      await trx.deleteFrom(table).where('user_id', 'in', userIds).execute()
     await trx
       .deleteFrom('notification_receipts')
       .where('user_id', 'in', userIds)
