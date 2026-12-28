@@ -6,7 +6,9 @@ import {
   finalGame,
   firstActionOfHalf,
   HOME_PLAYERS,
+  importedThenReopenedGame,
   importedThenScoredGame,
+  inProgressGame,
   MemoryStore,
   replayActions,
   replayContext,
@@ -16,7 +18,8 @@ import {
   tenFielderSetup
 } from '../../test/replayGameFixture'
 import type { ScoringAction } from '../scoring/actions'
-import { statLines } from '../scoring/credits'
+import { playCounter, statLines } from '../scoring/credits'
+import { replayPlays } from '../scoring/gumbo'
 import type { Position } from '../scoring/state'
 import { asReplayBoxScore } from './replayBoxSchema'
 import {
@@ -275,6 +278,30 @@ describe('replay box score', function () {
     for (const line of box.away.batting)
       expect(line.ab).equals(lines.batting[line.id]?.ab ?? 0)
     expect(box.away.batting.reduce((sum, line) => sum + line.ab, 0)).equals(3)
+  })
+
+  it('is the same after every action when a replay counts each finished play once', async function () {
+    for (const stored of [
+      await finalGame(),
+      await inProgressGame(),
+      await importedThenScoredGame(),
+      await importedThenReopenedGame()
+    ]) {
+      const count = playCounter(context.rules.rules)
+      let boxes = 0
+      const { problems } = replayPlays(stored, context, state => {
+        const from = { inning: 1, half: 'bottom' } as const
+        expect(replayBoxScore(state, null, count)).deep.equals(
+          replayBoxScore(state)
+        )
+        expect(replayBoxScore(state, from, count)).deep.equals(
+          replayBoxScore(state, from)
+        )
+        boxes++
+      })
+      expect(problems).deep.equals([])
+      expect(boxes).above(8)
+    }
   })
 
   it('has no blank innings when nothing was imported', async function () {

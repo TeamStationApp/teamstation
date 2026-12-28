@@ -1,5 +1,5 @@
 import type { GameScoreboard } from '../scoreboard'
-import { statLines } from './credits'
+import { type CountPlays, statLines } from './credits'
 import { rulesOf } from './gameRules'
 import { fieldingSide } from './rules'
 import type { GameState } from './state'
@@ -14,8 +14,14 @@ import type { GameState } from './state'
  * progress counts once it closes. The scorer's own field scoreboard and a
  * game's public scoreboard both read a game through this, so the two cannot
  * disagree. It reads a game and never changes or stores one.
+ *
+ * `count` counts the plays. A replay that asks after each action passes one
+ * `playCounter` of the game's rules, which counts each finished play once.
  */
-export function scoreboardOfGame(state: GameState): GameScoreboard {
+export function scoreboardOfGame(
+  state: GameState,
+  count: CountPlays = statLines
+): GameScoreboard {
   const line = state.liveData.linescore
   const pitcher = line.defense.P
   const batterId = line.offense.batter?.id
@@ -23,7 +29,7 @@ export function scoreboardOfGame(state: GameState): GameScoreboard {
   const batting =
     batterId == null
       ? undefined
-      : statLines(state.liveData.plays.allPlays, rules).batting[batterId]
+      : count(state.liveData.plays.allPlays, rules).batting[batterId]
   return {
     inGame: true,
     balls: line.balls,

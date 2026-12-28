@@ -677,6 +677,45 @@ export async function importedThenScoredGame(
   return await scored(actions.slice(third), setup, store)
 }
 
+/**
+ * The top of the 1st imported from elsewhere, and the game scored here from
+ * there to the end of the 2nd: Gil relieves Cole, Stanton pinch-hits, and the
+ * last strikeout, closed and saved, is opened again by an undo and goes on
+ * with a foul.
+ */
+export async function importedThenReopenedGame(
+  setup = replaySetup()
+): Promise<StoredGame> {
+  const actions = replayActions(setup)
+  const from = firstActionOfHalf(actions, 1, 'bottom', setup)
+  const to = firstActionOfHalf(actions, 3, 'top', setup)
+  const store = new MemoryStore()
+  for (const play of (await scored(actions.slice(0, from), setup)).plays)
+    store.plays.set(play.about.atBatIndex, asImported(play))
+  await scored(actions.slice(from, to), setup, store)
+  const session = await ScoringSession.open(
+    store,
+    REPLAY_GAME_ID,
+    replayContext(setup),
+    {
+      now: () => new Date('2026-09-26T17:00:00Z'),
+      setTimer: () => null,
+      clearTimer: () => undefined
+    }
+  )
+  // The close, then the third strike.
+  for (const applied of [
+    session.undo(),
+    session.undo(),
+    session.apply(pitch('F'))
+  ])
+    if (applied.problems.length > 0)
+      throw new Error(applied.problems[0].message)
+  await session.flush()
+  session.close()
+  return store.stored()
+}
+
 /** The game after a timeline's first `count` steps, as a replay shows it. */
 export function stateAfterSteps(
   timeline: { start: GameState; steps: Array<{ actions: ScoringAction[] }> },

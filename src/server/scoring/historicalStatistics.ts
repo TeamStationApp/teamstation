@@ -6,13 +6,15 @@ import {
   replayBoxScore,
   type ReplaySide
 } from '../../common/replay/replayBoxScore'
-import {
-  type ReplayGame,
-  replaySourceOf
-} from '../../common/replay/replaySource'
+import type { ReplayGame } from '../../common/replay/replaySource'
+import { replayContextOf } from '../../common/replay/replayTimeline'
 import { boardLineOf, boardLineOfPlays } from '../../common/scoring/boardLine'
-import { currentDocumentOf, documentOf } from '../../common/scoring/document'
-import { replayPlays, storedRecordOf } from '../../common/scoring/gumbo'
+import { playCounter } from '../../common/scoring/credits'
+import {
+  playFolder,
+  replayPlays,
+  storedRecordOf
+} from '../../common/scoring/gumbo'
 import { forPlayback } from '../../common/scoring/playbackTimes'
 import type { StoredGame } from '../../common/scoring/session'
 import { setupOf } from '../../common/scoring/state'
@@ -145,7 +147,7 @@ export function historicalStatistics(
   const first = plays.findIndex(play => storedRecordOf(play) !== null)
   const prefix = first < 0 ? plays : plays.slice(0, first)
   const importedLine = prefix.length > 0 ? boardLineOfPlays(prefix) : undefined
-  const source = replaySourceOf(game, stored)
+  const context = replayContextOf(game, stored)
   const drafts: Array<Omit<StatisticsStep, 'at'> & { at?: number }> = []
   for (let index = 0; index < prefix.length; index++) {
     const play = prefix[index]
@@ -156,40 +158,40 @@ export function historicalStatistics(
     })
   }
   let initial: ReplayBoxScore | null = null
-  if (source !== null) {
-    initial =
-      prefix.length === 0
-        ? replayBoxScore(source.timeline.start)
-        : importedStatistics(game, prefix).box
+  if (context !== null) {
+    const count = playCounter(context.rules.rules)
     const indices = new Map<number, number>()
-    replayPlays(
+    const { base } = replayPlays(
       {
         plays: plays.map(forPlayback),
         currentPlay: forPlayback(stored.currentPlay)
       },
-      source.context,
+      context,
       (state, atBatIndex, time) => {
         const actionIndex = indices.get(atBatIndex) ?? 0
         indices.set(atBatIndex, actionIndex + 1)
         const play =
           plays.find(play => play.about.atBatIndex === atBatIndex) ??
           stored.currentPlay
-        let box = replayBoxScore(state)
+        let box = replayBoxScore(state, null, count)
         let message: string | null = null
         if (prefix.length > 0) {
           const importedIndices = new Set(
             prefix.map(play => play.about.atBatIndex)
           )
           const current = state.liveData.plays.currentPlay
+          // One folder over this state, asked in the game's order, walks its
+          // plays once for all their documents.
+          const folder = playFolder(state)
+          const stamp = { setupBefore: setupOf(state), actions: [] }
           const native = [
             ...state.liveData.plays.allPlays,
             ...(current === null ? [] : [current])
           ]
             .filter(play => !importedIndices.has(play.about.atBatIndex))
             .map(play => {
-              const stamp = { setupBefore: setupOf(state), actions: [] }
-              if (play !== current) return documentOf(state, play, stamp)
-              const document = currentDocumentOf(state, play, stamp)
+              if (play !== current) return folder.play(play, stamp)
+              const document = folder.current(play, stamp)
               const completed = asGumboPlay({
                 ...document,
                 result: {
@@ -236,6 +238,9 @@ export function historicalStatistics(
         })
       }
     )
+    // Imported prehistory is not visible before its first dated play. Replay's
+    // native starting position is selected separately by its action cursor.
+    if (prefix.length === 0) initial = replayBoxScore(base)
   }
   let previous =
     drafts.find(step => step.at !== undefined)?.at ?? timeOf(game.startAt) ?? 0
@@ -243,9 +248,7 @@ export function historicalStatistics(
     previous = Math.max(previous, step.at ?? previous)
     return { ...step, at: previous }
   })
-  // Imported prehistory is not visible before its first dated play. Replay's
-  // native starting position is selected separately by its action cursor.
-  return { initial: prefix.length === 0 ? initial : null, boxes }
+  return { initial, boxes }
 }
 
 function timeOf(value: unknown): number | undefined {

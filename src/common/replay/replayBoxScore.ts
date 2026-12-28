@@ -1,5 +1,5 @@
 import { lastBatterFirstPitch } from '../advancedStats'
-import { statLines } from '../scoring/credits'
+import { type CountPlays, statLines } from '../scoring/credits'
 import { rulesOf } from '../scoring/gameRules'
 import type { GamePlay, GameState, Side } from '../scoring/state'
 import { addStatCount, inningsPitched } from '../statExtras'
@@ -181,12 +181,18 @@ function runsByInning(
   return innings
 }
 
+/**
+ * The box at `state`. `count` counts the plays: a replay that asks after each
+ * action passes one `playCounter` of the game's rules, which counts each
+ * finished play once.
+ */
 export function replayBoxScore(
   state: GameState,
-  from: ReplayBoxScore['from'] = null
+  from: ReplayBoxScore['from'] = null,
+  count: CountPlays = statLines
 ): ReplayBoxScore {
   const plays = playsOf(state)
-  const lines = statLines(plays, rulesOf(state).rules)
+  const lines = count(plays, rulesOf(state).rules)
   const names = namesOf(state)
   const runs = new Map<number, { r: number; er: number }>()
   for (const play of plays)

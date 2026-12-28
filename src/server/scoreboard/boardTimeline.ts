@@ -15,7 +15,8 @@ import {
 } from '../../common/scoreboard'
 import {
   finishedPlateLine,
-  type PlateRules
+  type PlateRules,
+  playCounter
 } from '../../common/scoring/credits'
 import { replayPlays, storedRecordOf } from '../../common/scoring/gumbo'
 import { forPlayback } from '../../common/scoring/playbackTimes'
@@ -250,6 +251,7 @@ export function replayBoardTimeline(
     const boards: Array<{ at: number | undefined; state: GameScoreboard }> = [
       ...imported
     ]
+    const count = playCounter(context.rules.rules)
     const replayed = replayPlays(
       {
         plays: stored.plays.map(forPlayback),
@@ -259,7 +261,7 @@ export function replayBoardTimeline(
       (state, atBatIndex, time) => {
         boards.push({
           at: msOf(time) ?? fallback.get(atBatIndex),
-          state: scoreboardOfGame(state)
+          state: scoreboardOfGame(state, count)
         })
       }
     )

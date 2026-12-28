@@ -4,6 +4,10 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import {
+  importedThenReopenedGame,
+  replayContext
+} from '../../test/replayGameFixture'
+import {
   after,
   ball,
   endHalf,
@@ -17,12 +21,14 @@ import { userIdOfGumbo } from '../userId'
 import type { ScoringAction } from './actions'
 import { applyAction } from './apply'
 import { comparablePlay } from './comparable'
+import { currentDocumentOf, documentOf } from './document'
 import { BASEBALL_GAME_RULES } from './gameRules'
 import {
   FINAL_INDEX,
   foldCurrentPlay,
   foldFinal,
   foldPlay,
+  playFolder,
   recordOf,
   replayPlays,
   type Segment,
@@ -401,6 +407,55 @@ describe('folding a play for the server', function () {
       hasOut: false,
       hasReview: false
     })
+  })
+})
+
+describe('one folder for all of a state’s documents', function () {
+  this.timeout(20000)
+
+  it('gives each play the document a folder of its own does, after every action (U8)', async function () {
+    const stored = await importedThenReopenedGame()
+    const imported = new Set(
+      stored.plays
+        .filter(play => storedRecordOf(play) == null)
+        .map(play => play.about.atBatIndex)
+    )
+    expect(imported.size).above(2)
+    const reopened = stored.currentPlay!.about.atBatIndex
+    const changes = new Set<string>()
+    let open = 0
+    const { problems } = replayPlays(stored, replayContext(), state => {
+      const { allPlays, currentPlay } = state.liveData.plays
+      const stamp = { setupBefore: setupOf(state), actions: [] }
+      const native = allPlays.filter(
+        play => !imported.has(play.about.atBatIndex)
+      )
+      const folder = playFolder(state)
+      const together = [
+        ...native.map(play => folder.play(play, stamp)),
+        ...(currentPlay == null ? [] : [folder.current(currentPlay, stamp)])
+      ]
+      expect(together).deep.equals([
+        ...native.map(play => documentOf(state, play, stamp)),
+        ...(currentPlay == null
+          ? []
+          : [currentDocumentOf(state, currentPlay, stamp)])
+      ])
+      if (currentPlay?.about.atBatIndex === reopened) open++
+      for (const document of together)
+        for (const event of (document.playEvents ?? []) as Array<{
+          isSubstitution?: boolean
+          details?: { eventType?: string }
+        }>)
+          if (event.isSubstitution === true)
+            changes.add(event.details?.eventType ?? '')
+    })
+    expect(problems).deep.equals([])
+    expect([...changes]).includes.members([
+      'pitching_substitution',
+      'offensive_substitution'
+    ])
+    expect(open).above(2)
   })
 })
 
