@@ -266,7 +266,7 @@ describe('the API document', function () {
       }
     }
   })
-  it('declares the normalized mark and the legacy client hashes of password sign-in and change', function () {
+  it('declares the normalized mark and the legacy client hashes of password sign-in and change, and a handshake with no mark', function () {
     const paths = openApiDocument('0.0.0').paths as Record<string, any>
     const bodyOf = (operation: any): any =>
       operation.requestBody.content['application/json'].schema
@@ -303,8 +303,12 @@ describe('the API document', function () {
     expect(Object.keys(handshake.properties)).deep.equals(handshake.required)
     expect(paths['/auth/password'].post.responses).to.include.keys(
       '401',
+      '413',
       '429',
       '503'
+    )
+    expect(paths['/auth/password/parameters'].post.responses).to.include.keys(
+      '413'
     )
   })
   it('describes every route the server answers', function () {

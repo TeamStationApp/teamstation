@@ -25,12 +25,14 @@ import {
   decoyRecord,
   hashPassword,
   matchingClientHash,
+  MAX_UNKNOWN_WAITS,
   nativeArgon,
   passwordCandidates,
   PasswordHasher,
   type PasswordRecord,
   readPasswordRecord,
-  sameCredential
+  sameCredential,
+  unknownHashDigest
 } from './passwords'
 
 /** A record whose digest is `hash`, for checks with a made-up digest. */
@@ -46,6 +48,68 @@ const recordHolding = (hash: string, normalized = false): PasswordRecord => ({
   },
   hash
 })
+
+/** A hasher whose clock, hashes and waits move only when a test says. */
+function heldHasher(mostWaits?: number): {
+  hasher: PasswordHasher
+  clock: { ms: number }
+  hashes: Array<{ end: () => void; fail: () => void }>
+  waits: Array<{ ms: number; end: () => void }>
+  /** Starts a check of an unknown address, which hashes 24 iterations. */
+  unknown: (address: string) => Promise<string | undefined>
+  /** Starts an account's check, of 6 iterations. */
+  account: (id: string) => Promise<string>
+} {
+  const clock = { ms: 0 }
+  const hashes: Array<{ end: () => void; fail: () => void }> = []
+  const waits: Array<{ ms: number; end: () => void }> = []
+  const hasher = new PasswordHasher(
+    async () =>
+      await new Promise<string>((resolve, reject) => {
+        hashes.push({
+          end: () => {
+            resolve('ab'.repeat(32))
+          },
+          fail: () => {
+            reject(new Error('native failure'))
+          }
+        })
+      }),
+    {
+      now: () => clock.ms,
+      sleep: async ms => {
+        await new Promise<void>(resolve => {
+          waits.push({ ms, end: resolve })
+        })
+      },
+      ...(mostWaits == null ? {} : { mostWaits })
+    }
+  )
+  return {
+    hasher,
+    clock,
+    hashes,
+    waits,
+    unknown: async address =>
+      await hasher.checkUnknown(
+        new Uint8Array(),
+        { ...testPasswordParameters, iterations: 24 },
+        address
+      ),
+    account: async id =>
+      await hasher.run(new Uint8Array(), testPasswordParameters, id)
+  }
+}
+/** Lets every promise that can settle now do so. */
+const settle = async (): Promise<void> => {
+  await new Promise(resolve => setImmediate(resolve))
+}
+/** The status a check is refused with. */
+const refusal = async (check: Promise<unknown>): Promise<unknown> =>
+  await check.then(
+    () => 'not refused',
+    (error: unknown) => (error as { status?: number }).status ?? String(error)
+  )
 
 describe('native server Argon2id', function () {
   this.timeout(30000)
@@ -227,6 +291,158 @@ describe('native server Argon2id', function () {
     await third
     releases[0]()
     await first
+  })
+
+  describe('unknown addresses', () => {
+    /** The hasher after an account's 6 iterations took 100 ms. */
+    const timed = async (
+      mostWaits?: number
+    ): Promise<ReturnType<typeof heldHasher>> => {
+      const held = heldHasher(mostWaits)
+      const first = held.account('first')
+      held.clock.ms += 100
+      held.hashes.shift()!.end()
+      await first
+      return held
+    }
+
+    it('hashes one unknown address and has a second wait the time its own costs take, with a slot left for an account', async () => {
+      const { hashes, waits, unknown, account } = await timed()
+      const one = unknown('a')
+      const two = unknown('b')
+      await settle()
+      expect(hashes).length(1)
+      // 24 iterations, where 6 took 100 ms.
+      expect(waits.map(wait => wait.ms)).deep.equals([400])
+      const signIn = account('1')
+      expect(hashes).length(2)
+      hashes[1].end()
+      expect(await signIn).equals('ab'.repeat(32))
+      waits[0].end()
+      expect(await two).equals(undefined)
+      hashes[0].end()
+      expect(await one).equals('ab'.repeat(32))
+      expect(hashes).length(2)
+    })
+
+    it('answers busy to an unknown address and an account alike while both slots are taken', async () => {
+      const { hashes, waits, unknown, account } = await timed()
+      const running = [unknown('a'), account('1')]
+      expect(await refusal(unknown('b'))).equals(503)
+      expect(await refusal(account('2'))).equals(503)
+      expect(hashes).length(2)
+      expect(waits).length(0)
+      hashes.forEach(hash => {
+        hash.end()
+      })
+      await Promise.all(running)
+    })
+
+    it('answers busy to the same address again, while it is hashed and while it waits', async () => {
+      const { hashes, waits, unknown } = await timed()
+      const one = unknown('a')
+      const two = unknown('b')
+      expect(await refusal(unknown('a'))).equals(503)
+      expect(await refusal(unknown('b'))).equals(503)
+      expect(waits).length(1)
+      hashes[0].end()
+      waits[0].end()
+      await Promise.all([one, two])
+      // Free again once each has its answer.
+      const again = unknown('b')
+      hashes[1].end()
+      expect(await again).equals('ab'.repeat(32))
+    })
+
+    it("counts a wait from its own start when it began before the worker's first hash ended", async () => {
+      const { clock, hashes, waits, unknown } = heldHasher()
+      const one = unknown('a')
+      clock.ms += 150
+      const two = unknown('b')
+      await settle()
+      expect(waits).length(0)
+      clock.ms += 250
+      hashes[0].end()
+      await one
+      await settle()
+      // The check took 400 ms, and this wait had already lasted 250 of them.
+      expect(waits.map(wait => wait.ms)).deep.equals([150])
+      waits[0].end()
+      expect(await two).equals(undefined)
+    })
+
+    it('hashes a waiting address when the first hash failed, and frees the slot a failure held', async () => {
+      const { hashes, waits, unknown } = heldHasher()
+      const one = unknown('a')
+      const two = unknown('b')
+      await settle()
+      expect(hashes).length(1)
+      hashes[0].fail()
+      expect(await refusal(one)).includes('native failure')
+      await settle()
+      expect(hashes).length(2)
+      expect(waits).length(0)
+      hashes[1].end()
+      expect(await two).equals('ab'.repeat(32))
+    })
+
+    it('answers busy at once past the most waits allowed, keeps nothing of that address, and still has a slot for an account', async () => {
+      const { hashes, waits, unknown, account } = await timed(3)
+      const running = unknown('a')
+      const waiting = ['b', 'c', 'd'].map(unknown)
+      expect(waits).length(3)
+      expect(await refusal(unknown('e'))).equals(503)
+      expect(waits).length(3)
+      const signIn = account('1')
+      hashes[1].end()
+      expect(await signIn).equals('ab'.repeat(32))
+      waits[0].end()
+      expect(await waiting[0]).equals(undefined)
+      // Served as soon as one wait has ended.
+      const later = unknown('e')
+      expect(waits).length(4)
+      waits.forEach(wait => {
+        wait.end()
+      })
+      expect(await later).equals(undefined)
+      hashes[0].end()
+      await Promise.all([running, ...waiting])
+    })
+
+    it('lets 1,000 wait by default, and refuses the next', async () => {
+      expect(MAX_UNKNOWN_WAITS).equals(1000)
+      const { hashes, waits, unknown } = await timed()
+      const running = unknown('running')
+      const waiting = Array.from(
+        { length: 1000 },
+        async (_, i) => await unknown(`n${i}`)
+      )
+      expect(waits).length(1000)
+      expect(await refusal(unknown('one more'))).equals(503)
+      expect(waits).length(1000)
+      waits.forEach(wait => {
+        wait.end()
+      })
+      hashes[0].end()
+      await Promise.all([running, ...waiting])
+    })
+
+    it('never matches a candidate that waited', async () => {
+      const { hashes, waits, hasher, unknown } = await timed()
+      const running = unknown('a')
+      const record = decoyRecord('b@example.com', 'fixture')
+      const check = matchingClientHash(['a1'.repeat(32)], record, {
+        digestOf: async (hash, against) =>
+          await unknownHashDigest(hash, against, 'b@example.com', hasher)
+      })
+      expect(waits).length(1)
+      // As long as a check at the costs this address was answered.
+      expect(waits[0].ms).closeTo((record.server.iterations * 100) / 6, 0.001)
+      waits[0].end()
+      expect(await check).equals(undefined)
+      hashes[0].end()
+      await running
+    })
   })
 
   it("derives each fixed vector's client hashes from its bytes", async () => {

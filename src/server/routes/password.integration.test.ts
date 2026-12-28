@@ -16,7 +16,8 @@ import { userIdOfGumbo } from '../../common/userId'
 import {
   type AccountHarness,
   accountHarness,
-  HarnessHasher
+  HarnessHasher,
+  hasherDefaults
 } from '../../test/accountHarness'
 import { traceHttp, traceNote } from '../../test/httpTrace'
 import {
@@ -33,9 +34,10 @@ import {
   credentialKey,
   hashPassword,
   nativeArgon,
-  readPasswordRecord
+  readPasswordRecord,
+  unknownHashDigest
 } from '../auth/passwords'
-import { recordAttempts } from '../auth/rateLimit'
+import { clientNetwork, recordAttempts } from '../auth/rateLimit'
 import { authRoutes } from './auth'
 
 const legacy = '$2b$11$legacy-fixture-not-a-live-password'
@@ -70,8 +72,8 @@ describe('password hashing and email-reset HTTP protocol', function () {
       .where('path', 'like', '%/auth/password')
       .execute()
     h.controls.failMail = false
-    h.hasher.controls.digest = nativeArgon
-    secondWorker.controls.digest = nativeArgon
+    Object.assign(h.hasher.controls, hasherDefaults)
+    Object.assign(secondWorker.controls, hasherDefaults)
     await h.db
       .updateTable('users')
       .set({ password_hash: legacy, login_enabled: true, merged_into: null })
@@ -707,7 +709,7 @@ describe('password hashing and email-reset HTTP protocol', function () {
       (await signIn({ email, clientHash: 'cd'.repeat(32) })).status
     const slow = readPasswordRecord(invalid)!
     const holding = async (
-      accountKey: string,
+      check: () => Promise<unknown>,
       during: () => Promise<number[]>
     ): Promise<number[]> => {
       let released = false
@@ -718,11 +720,9 @@ describe('password hashing and email-reset HTTP protocol', function () {
         })
         return 'ff'.repeat(32)
       }
-      const held = clientHashDigest(proof, slow, accountKey, h.hasher).finally(
-        () => {
-          released = true
-        }
-      )
+      const held = check().finally(() => {
+        released = true
+      })
       h.hasher.controls.digest = nativeArgon
       try {
         const statuses = await during()
@@ -738,11 +738,13 @@ describe('password hashing and email-reset HTTP protocol', function () {
       await wrong(free)
     ]
     const forAlex = await holding(
-      userIdOfGumbo(101),
+      async () =>
+        await clientHashDigest(proof, slow, userIdOfGumbo(101), h.hasher),
       async () => await pair('alex@example.com', 'missing@example.com')
     )
     const forUnknown = await holding(
-      'unknown:missing@example.com',
+      async () =>
+        await unknownHashDigest(proof, slow, 'missing@example.com', h.hasher),
       async () => await pair('missing@example.com', 'alex@example.com')
     )
     expect(forAlex).deep.equals([503, 401])
@@ -751,26 +753,6 @@ describe('password hashing and email-reset HTTP protocol', function () {
     expect(await pair('alex@example.com', 'missing@example.com')).deep.equals([
       401, 401
     ])
-  })
-
-  it('caps one client spraying unknown addresses, each of which costs a verify', async function () {
-    // Every unknown address costs an Argon2 check, so the cap on a client's
-    // attempts across every address is what bounds the work.
-    this.timeout(240000)
-    const attempt = async (client: string, email: string): Promise<number> =>
-      (await signIn({ email, clientHash: proof }, client)).status
-    let refusedAt = -1
-    for (let i = 0; i < 80 && refusedAt < 0; i++) {
-      const status = await attempt('203.0.113.9', `spray-${i}@example.com`)
-      if (status === 429) refusedAt = i
-      else expect(status, `address ${i}`).equals(401)
-    }
-    // Refused at the client's cap (50 an hour), though each address was
-    // tried once, far under its own limit.
-    expect(refusedAt).equals(50)
-    expect(await charged('203.0.113.9', 'password.ip')).equals(50)
-    // Another client is not held up by it.
-    expect(await attempt('203.0.113.10', 'spray-x@example.com')).equals(401)
   })
 
   describe('passwords with more than one Unicode form', () => {
@@ -938,6 +920,7 @@ describe('password hashing and email-reset HTTP protocol', function () {
           authRoutes(db.withPlugin(counting), {
             sendCode,
             hasher: new HarnessHasher({
+              ...hasherDefaults,
               digest: async () => 'ff'.repeat(32)
             })
           })
@@ -1354,6 +1337,139 @@ describe('password hashing and email-reset HTTP protocol', function () {
       )
       expect(credentialKey(upgraded)).equals(credentialKey(older))
       expect((await update(pending)).status).equals(200)
+    })
+
+    it('signs an account in while twenty unknown addresses are tried at once, one of them hashed at a time', async () => {
+      await withRecordOf(canonicalHash, true)
+      const right = { clientHash: canonicalHash, normalized: true }
+      // The first hash that ends gives the hasher how long one takes.
+      expect((await signIn(right)).status).equals(200)
+      const hashes: Array<() => void> = []
+      const waits: Array<() => void> = []
+      let hashing = 0
+      let mostHashing = 0
+      h.hasher.controls.digest = async (input, parameters) => {
+        mostHashing = Math.max(mostHashing, ++hashing)
+        try {
+          await new Promise<void>(resolve => hashes.push(resolve))
+          return await nativeArgon(input, parameters)
+        } finally {
+          hashing--
+        }
+      }
+      h.hasher.controls.sleep = async () => {
+        await new Promise<void>(resolve => waits.push(resolve))
+      }
+      const reached = async (what: () => boolean): Promise<void> => {
+        for (let i = 0; i < 500 && !what(); i++)
+          await new Promise(resolve => setTimeout(resolve, 10))
+        expect(what(), 'the requests reached the hasher').equals(true)
+      }
+      const spray = Array.from(
+        { length: 20 },
+        async (_, i) =>
+          (await signIn({ email: `spray-${i}@example.com`, clientHash: proof }))
+            .status
+      )
+      await reached(() => hashes.length === 1 && waits.length === 19)
+      expect(mostHashing).equals(1)
+      traceNote('one unknown address is hashed and 19 wait')
+      const account = signIn(right)
+      await reached(() => hashes.length === 2)
+      // Both slots taken: one more is told to come back.
+      expect(
+        (await signIn({ email: 'spray-x@example.com', clientHash: proof }))
+          .status
+      ).equals(503)
+      hashes[1]()
+      expect((await account).status).equals(200)
+      traceNote('alex@example.com signed in while they were held')
+      hashes[0]()
+      waits.forEach(end => {
+        end()
+      })
+      expect(await Promise.all(spray)).deep.equals(Array(20).fill(401))
+      expect(hashes).length(2)
+    })
+
+    it('caps one client across unknown addresses, and not another client', async () => {
+      const attempt = async (address: string, email: string): Promise<number> =>
+        (await signIn({ email, clientHash: proof }, address)).status
+      await seedAttempts(49, '203.0.113.9', 'password.ip')
+      traceNote('203.0.113.9 has used 49 attempts')
+      expect(await attempt('203.0.113.9', 'spray-1@example.com')).equals(401)
+      expect(await attempt('203.0.113.9', 'spray-2@example.com')).equals(429)
+      expect(await charged('203.0.113.9', 'password.ip')).equals(50)
+      expect(await attempt('203.0.113.10', 'spray-2@example.com')).equals(401)
+    })
+
+    it("counts an IPv6 client's /64 as one for both password routes, and each address alone for an email code", async () => {
+      const [one, two, next] = [
+        '2001:db8:0:1::1',
+        '2001:db8:0:1::2',
+        '2001:db8:0:2::1'
+      ]
+      const network = clientNetwork(one)
+      const from = async (
+        address: string,
+        route: string,
+        sent: Record<string, unknown>
+      ): Promise<number> => {
+        const response = await fetch(`${h.origin}/api/v1${route}`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-forwarded-for': address
+          },
+          body: JSON.stringify(sent)
+        })
+        traceNote(`from the client at ${address}`)
+        await traceHttp('POST', route, sent, response)
+        return response.status
+      }
+      for (const [route, scope, sent, answered] of [
+        ['/auth/password', 'password.ip', { clientHash: proof }, 401],
+        ['/auth/password/parameters', 'passwordParameters.client', {}, 200]
+      ] as const) {
+        await seedAttempts(48, network, scope)
+        traceNote(`${network} has used 48 attempts of ${route}`)
+        const ask = async (address: string, email: string): Promise<number> =>
+          await from(address, route, { email, ...sent })
+        expect(await ask(one, 'n1@example.com'), route).equals(answered)
+        expect(await ask(two, 'n2@example.com'), route).equals(answered)
+        expect(await ask(one, 'n3@example.com'), route).equals(429)
+        expect(await ask(two, 'n4@example.com'), route).equals(429)
+        expect(await ask(next, 'n5@example.com'), route).equals(answered)
+      }
+      await h.resetLimits()
+      for (const address of [one, two])
+        expect(
+          await from(address, '/auth/email-code', {
+            email: `${address.at(-1)}@example.com`
+          })
+        ).equals(202)
+      for (const address of [one, two])
+        expect(await charged(address, 'emailCode.ip')).equals(1)
+    })
+
+    it('refuses a sign-in over 4 KB before it is charged or hashed', async () => {
+      let hashes = 0
+      h.hasher.controls.digest = async () => {
+        hashes++
+        return 'ff'.repeat(32)
+      }
+      const sent = { clientHash: proof, unread: 'x'.repeat(4 * 1024) }
+      const size = JSON.stringify({ email: 'alex@example.com', ...sent }).length
+      const response = await h.request(
+        'POST',
+        '/auth/password',
+        { email: 'alex@example.com', ...sent },
+        null
+      )
+      traceNote(`that body was ${size} bytes`)
+      expect(response.status).equals(413)
+      expect(await noteAttempts()).equals(0)
+      expect(hashes).equals(0)
     })
   })
 })

@@ -58,31 +58,44 @@ export type MountExtra = (
   fixture: { db: Kysely<Database>; media: MediaContext }
 ) => void
 
+/** What a test may replace in the harness's hasher, to hold a check or a wait open. */
+export interface HasherControls {
+  digest: typeof nativeArgon
+  sleep: (ms: number) => Promise<void>
+}
+export const hasherDefaults: Readonly<HasherControls> = {
+  digest: nativeArgon,
+  sleep: async ms => {
+    await new Promise(resolve => setTimeout(resolve, ms))
+  }
+}
+
 /**
- * A hasher that checks an unknown address at the default costs, not the
- * made-up ones it was answered, which would take seconds for each. Every
- * other hash runs as it is. A test may put a digest of its own in `controls`,
- * to hold a check open.
+ * A hasher that checks an unknown address, and has it wait, at the default
+ * costs, not the made-up ones it was answered, which would take seconds for
+ * each. Every other hash runs as it is.
  */
 export class HarnessHasher extends PasswordHasher {
-  constructor(
-    readonly controls: { digest: typeof nativeArgon } = { digest: nativeArgon }
-  ) {
-    super(async (input, parameters) => await controls.digest(input, parameters))
+  constructor(readonly controls: HasherControls = { ...hasherDefaults }) {
+    super(
+      async (input, parameters) => await controls.digest(input, parameters),
+      {
+        sleep: async ms => {
+          await controls.sleep(ms)
+        }
+      }
+    )
   }
 
-  override async run(
+  override async checkUnknown(
     input: Uint8Array,
     parameters: ArgonParameters,
-    accountKey?: string
-  ): Promise<string> {
-    const unknown = accountKey?.startsWith('account:unknown:') === true
-    return await super.run(
+    addressKey: string
+  ): Promise<string | undefined> {
+    return await super.checkUnknown(
       input,
-      unknown
-        ? { ...parameters, iterations: DEFAULT_PASSWORD_COSTS.iterations * 4 }
-        : parameters,
-      accountKey
+      { ...parameters, iterations: DEFAULT_PASSWORD_COSTS.iterations * 4 },
+      addressKey
     )
   }
 }

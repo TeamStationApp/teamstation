@@ -112,4 +112,28 @@ describe('device schedule result body boundary', function () {
       )
     ).equals(413)
   })
+
+  it('holds the public password routes to 4 KB, and no other sign-in', async () => {
+    const post = async (path: string, body: object): Promise<number> =>
+      await request(path, JSON.stringify(body), false, 'POST')
+    const padded = { pad: 'x'.repeat(4 * 1024) }
+    // The longest valid sign-in, each character of its email and device
+    // model written as an escape of six.
+    const escaped = (length: number): string => '\\u00e9'.repeat(length)
+    const hash = 'ab'.repeat(32)
+    const longest = `{"email":"${escaped(254)}","clientHash":"${hash}","legacyClientHashes":["${hash}","${hash}"],"normalized":true,"deviceModel":"${escaped(80)}"}`
+    for (const path of [
+      '/api/v1/auth/password',
+      '/api/v1/auth/password/',
+      '/API/v1/Auth/PASSWORD',
+      '/api/v1/auth/password/parameters',
+      '/api/v1/auth/password/parameters/',
+      '/api/v1/auth/PASSWORD/Parameters'
+    ]) {
+      expect(await post(path, padded), path).equals(413)
+      const response = await send(path, longest, false, 'POST')
+      expect(await response.json(), path).deep.equals({ parsed: true })
+    }
+    expect(await post('/api/v1/auth/code', padded)).equals(200)
+  })
 })

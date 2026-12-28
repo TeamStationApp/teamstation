@@ -43,25 +43,130 @@ export function readPasswordRecord(
 }
 
 /**
+ * The most unknown addresses that wait in a worker at a time. Each holds a
+ * socket, a timer and a small body for the seconds a check takes, so a flood
+ * of them has a bound. It is high on purpose: the "busy" past it tells an
+ * unknown address from an account.
+ */
+export const MAX_UNKNOWN_WAITS = 1000
+
+const busy = (): Error =>
+  unavailable('Password verification is busy. Please try again')
+
+/** The passes over a KiB a hash makes: what its time grows with. */
+const workOf = (p: ArgonParameters): number => p.iterations * p.memoryKiB
+
+/**
  * Two native jobs per worker (at most 128 MiB of Argon2 memory), one per
  * account. A costly account cannot monopolize verification for other accounts.
  * Overload fails promptly instead of queuing password-equivalent input.
+ *
+ * Unknown addresses hold at most one of the two (`checkUnknown`), so sign-ins
+ * sprayed across them always leave a slot for a real one.
  */
 export class PasswordHasher {
   private readonly active = new Set<string>()
-  constructor(private readonly derive = nativeArgon) {}
+  /** Unknown addresses waiting as long as a check, holding no slot. */
+  private readonly waiting = new Set<string>()
+  /** Settles when the running check of an unknown address ends, however it does. */
+  private unknownCheck: Promise<void> | undefined
+  /** Milliseconds for each unit of work, from the last hash that finished. */
+  private msPerWork: number | undefined
+  private readonly now: () => number
+  private readonly sleep: (ms: number) => Promise<void>
+  private readonly mostWaits: number
+
+  constructor(
+    private readonly derive = nativeArgon,
+    {
+      now = () => performance.now(),
+      sleep = async ms => {
+        await new Promise(resolve => setTimeout(resolve, ms))
+      },
+      mostWaits = MAX_UNKNOWN_WAITS
+    }: {
+      now?: () => number
+      sleep?: (ms: number) => Promise<void>
+      mostWaits?: number
+    } = {}
+  ) {
+    this.now = now
+    this.sleep = sleep
+    this.mostWaits = mostWaits
+  }
+
   async run(
     input: Uint8Array,
     parameters: ArgonParameters,
     accountKey = parameters.salt
   ): Promise<string> {
-    if (this.active.size >= 2 || this.active.has(accountKey))
-      throw unavailable('Password verification is busy. Please try again')
+    if (this.active.size >= 2 || this.active.has(accountKey)) throw busy()
     this.active.add(accountKey)
     try {
-      return await this.derive(input, parameters)
+      const started = this.now()
+      const digest = await this.derive(input, parameters)
+      this.msPerWork = (this.now() - started) / workOf(parameters)
+      return digest
     } finally {
       this.active.delete(accountKey)
+    }
+  }
+
+  /**
+   * The digest of a check for an unknown address, or undefined, meaning no
+   * match, after about the time that check would have taken: when another
+   * unknown address is already being hashed, this one waits instead, holds no
+   * slot and hashes nothing. The time follows the last hash that finished, so
+   * it follows the machine's load.
+   */
+  async checkUnknown(
+    input: Uint8Array,
+    parameters: ArgonParameters,
+    addressKey: string
+  ): Promise<string | undefined> {
+    const started = this.now()
+    for (;;) {
+      if (
+        this.active.size >= 2 ||
+        this.active.has(addressKey) ||
+        this.waiting.has(addressKey)
+      )
+        throw busy()
+      const running = this.unknownCheck
+      if (running == null)
+        return await this.runUnknown(input, parameters, addressKey)
+      if (this.waiting.size >= this.mostWaits) throw busy()
+      this.waiting.add(addressKey)
+      try {
+        // Until this worker's first hash ends there is no time to wait for.
+        if (this.msPerWork == null) await running
+        if (this.msPerWork != null) {
+          const lasts = this.msPerWork * workOf(parameters)
+          await this.sleep(Math.max(0, lasts - (this.now() - started)))
+          return undefined
+        }
+      } finally {
+        this.waiting.delete(addressKey)
+      }
+      // That first check failed: try for the slot it left.
+    }
+  }
+
+  /** Hashes for an unknown address, as the one that holds a slot. */
+  private async runUnknown(
+    input: Uint8Array,
+    parameters: ArgonParameters,
+    addressKey: string
+  ): Promise<string> {
+    let ended!: () => void
+    this.unknownCheck = new Promise(resolve => {
+      ended = resolve
+    })
+    try {
+      return await this.run(input, parameters, addressKey)
+    } finally {
+      this.unknownCheck = undefined
+      ended()
     }
   }
 }
@@ -126,8 +231,8 @@ export async function createPasswordRecord(
 }
 /**
  * The server digest of a client hash under a record's server parameters, run
- * in `accountKey`'s slot of `hasher` (the account's id, or for an unknown
- * address the address; by default the record's own salt).
+ * in `accountKey`'s slot of `hasher` (the account's id; by default the
+ * record's own salt).
  */
 export async function clientHashDigest(
   clientHash: string,
@@ -142,6 +247,23 @@ export async function clientHashDigest(
       record.server,
       accountKey == null ? record.client.salt : `account:${accountKey}`
     )
+  } finally {
+    input.fill(0)
+  }
+}
+/**
+ * As `clientHashDigest`, for the unknown address `email`: undefined, after
+ * about as long, when the hasher made it wait instead (`checkUnknown`).
+ */
+export async function unknownHashDigest(
+  clientHash: string,
+  record: PasswordRecord,
+  email: string,
+  hasher = passwordHasher
+): Promise<string | undefined> {
+  const input = Buffer.from(asClientHash(clientHash), 'hex')
+  try {
+    return await hasher.checkUnknown(input, record.server, `unknown:${email}`)
   } finally {
     input.fill(0)
   }
@@ -187,7 +309,8 @@ export interface PasswordMatch {
  * until one matches. A marked record holds the canonical hash, so only that
  * candidate can match it; a legacy one is still checked, and refused.
  * `beforeFurther` runs before each candidate after the first, and ends the
- * check by throwing. `digestOf` derives one candidate's digest.
+ * check by throwing. `digestOf` derives one candidate's digest, or answers
+ * undefined for one that does not match.
  */
 export async function matchingClientHash(
   candidates: string[],
@@ -196,7 +319,10 @@ export async function matchingClientHash(
     digestOf = clientHashDigest,
     beforeFurther = async () => {}
   }: {
-    digestOf?: (clientHash: string, record: PasswordRecord) => Promise<string>
+    digestOf?: (
+      clientHash: string,
+      record: PasswordRecord
+    ) => Promise<string | undefined>
     beforeFurther?: () => Promise<void>
   } = {}
 ): Promise<PasswordMatch | undefined> {
@@ -204,6 +330,7 @@ export async function matchingClientHash(
   for (const [found, candidate] of candidates.entries()) {
     if (found > 0) await beforeFurther()
     const digest = await digestOf(candidate, record)
+    if (digest == null) continue
     if (found === 0) canonicalDigest = digest
     if (
       digestMatches(digest, record) &&

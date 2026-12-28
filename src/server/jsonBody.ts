@@ -2,9 +2,15 @@ import express, { type RequestHandler } from 'express'
 
 import { badRequest, unauthorized } from '../common/errors'
 
-/** Most bodies: a sign-in, a setting, a batch of log lines. */
+/** Most bodies: a setting, an email code, a batch of log lines. */
 const smallBody = express.json({ limit: '1mb' })
 const analyticsBody = express.json({ limit: '64kb' })
+/**
+ * A password sign-in or its handshake. The parsed body is kept, keys nobody
+ * reads included, for as long as the request waits for a hash, and a thousand
+ * may wait at once. The longest valid one is well under this.
+ */
+const passwordBody = express.json({ limit: '4kb' })
 
 /**
  * A parser that reads a body only for somebody signed in: anybody else is
@@ -55,17 +61,22 @@ const tessBody = signedInOnly(express.json({ limit: '8mb' }))
 const pictureBody = signedInOnly(pictureParser)
 
 /**
- * The requests whose body is a whole set at once, or a picture, by method and
- * path, with the parser each gets. Every other route, the ones answered
- * without a session included, keeps the 1 MB a request has always been
- * allowed, so nobody can make the server parse megabytes for a sign-in or a
- * log line.
+ * The requests with a limit of their own, by method and path, with the parser
+ * each gets: a body that is a whole set at once or a picture, and the ones
+ * held to less. Every other route, the ones answered without a session
+ * included, keeps the 1 MB a request has always been allowed, so nobody can
+ * make the server parse megabytes for an email code or a log line.
  */
-const LARGE_BODIES: ReadonlyArray<{
+const BODY_PARSERS: ReadonlyArray<{
   method: string
   path: RegExp
   parser: RequestHandler
 }> = [
+  {
+    method: 'POST',
+    path: /^\/api\/v1\/auth\/password(?:\/parameters)?$/,
+    parser: passwordBody
+  },
   {
     method: 'PUT',
     path: /^\/api\/v1\/(?:schedule|practice)-previews\/[^/]+\/result$/,
@@ -172,10 +183,10 @@ const LARGE_BODIES: ReadonlyArray<{
 export const jsonBody: RequestHandler = (req, res, next) => {
   // Express accepts case differences and one trailing slash on these routes.
   const path = req.path.toLowerCase().replace(/\/$/, '')
-  const large = LARGE_BODIES.find(
+  const own = BODY_PARSERS.find(
     entry => entry.method === req.method && entry.path.test(path)
   )
-  const parser = large?.parser ?? smallBody
+  const parser = own?.parser ?? smallBody
   parser(req, res, next)
 }
 

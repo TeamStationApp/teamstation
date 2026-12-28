@@ -1,4 +1,5 @@
 import type { Request } from 'express'
+import { ipKeyGenerator } from 'express-rate-limit'
 import type { Kysely } from 'kysely'
 
 import { rateLimited } from '../../common/errors'
@@ -45,6 +46,14 @@ export function clientIp(req: Request): string | null {
   const bare = raw.replace(/^::ffff:/, '')
   if (bare === '' || bare === '127.0.0.1' || bare === '::1') return null
   return bare
+}
+
+/**
+ * The network a client address counts as in a limit: an IPv4 address itself,
+ * or an IPv6 address's /64, since one client can use every address of its own.
+ */
+export function clientNetwork(ip: string): string {
+  return ipKeyGenerator(ip, 64)
 }
 
 /**

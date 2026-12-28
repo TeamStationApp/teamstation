@@ -18,6 +18,7 @@ import { serverConfig } from '../serverConfig'
 import {
   checkLimits,
   clientIp,
+  clientNetwork,
   type LimitRule,
   recordAttempts
 } from './rateLimit'
@@ -52,6 +53,15 @@ describe('clientIp', function () {
     expect(clientIp(asRequest('::1'))).equals(null)
     expect(clientIp(asRequest('::ffff:127.0.0.1'))).equals(null)
     expect(clientIp(asRequest(undefined))).equals(null)
+  })
+})
+
+describe('clientNetwork', function () {
+  it('keeps an IPv4 address, and counts an IPv6 /64 as one client', function () {
+    expect(clientNetwork('203.0.113.7')).equals('203.0.113.7')
+    const one = clientNetwork('2001:db8:0:1::7')
+    expect(clientNetwork('2001:db8:0:1:ffff:ffff:ffff:ffff')).equals(one)
+    expect(clientNetwork('2001:db8:0:2::7')).not.equals(one)
   })
 })
 
