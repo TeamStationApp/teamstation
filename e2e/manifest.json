@@ -7920,6 +7920,166 @@
       "file": "e2e/tests/app-shell/lists/long-lists-phone.e2e.ts"
     },
     {
+      "id": "app-shell/maps/covered-map#event-card-space",
+      "title": "A web map loads when its screen is first shown, and what changes on it fades or eases",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/MapFrame.tsx",
+        "src/app/components/PinMap.tsx",
+        "src/app/components/EventMap.tsx",
+        "src/app/components/EventMapPlace.tsx",
+        "src/app/components/sceneShown.ts",
+        "src/app/navigation/sceneSlot.tsx",
+        "src/app/screens/EventInfoTab.tsx",
+        "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/VenueScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "map-venue"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/maps/covered-map",
+      "file": "e2e/tests/app-shell/maps/covered-map.e2e.ts"
+    },
+    {
+      "id": "app-shell/maps/covered-map#field-then-venue",
+      "title": "A web map loads when its screen is first shown, and what changes on it fades or eases",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/MapFrame.tsx",
+        "src/app/components/PinMap.tsx",
+        "src/app/components/EventMap.tsx",
+        "src/app/components/EventMapPlace.tsx",
+        "src/app/components/sceneShown.ts",
+        "src/app/navigation/sceneSlot.tsx",
+        "src/app/screens/EventInfoTab.tsx",
+        "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/VenueScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "map-venue"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/maps/covered-map",
+      "file": "e2e/tests/app-shell/maps/covered-map.e2e.ts"
+    },
+    {
+      "id": "app-shell/maps/covered-map#frame-swap",
+      "title": "A web map loads when its screen is first shown, and what changes on it fades or eases",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/MapFrame.tsx",
+        "src/app/components/PinMap.tsx",
+        "src/app/components/EventMap.tsx",
+        "src/app/components/EventMapPlace.tsx",
+        "src/app/components/sceneShown.ts",
+        "src/app/navigation/sceneSlot.tsx",
+        "src/app/screens/EventInfoTab.tsx",
+        "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/VenueScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "map-venue"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/maps/covered-map",
+      "file": "e2e/tests/app-shell/maps/covered-map.e2e.ts"
+    },
+    {
+      "id": "app-shell/maps/covered-map#panel-fades",
+      "title": "A web map loads when its screen is first shown, and what changes on it fades or eases",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/MapFrame.tsx",
+        "src/app/components/PinMap.tsx",
+        "src/app/components/EventMap.tsx",
+        "src/app/components/EventMapPlace.tsx",
+        "src/app/components/sceneShown.ts",
+        "src/app/navigation/sceneSlot.tsx",
+        "src/app/screens/EventInfoTab.tsx",
+        "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/VenueScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "map-venue"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/maps/covered-map",
+      "file": "e2e/tests/app-shell/maps/covered-map.e2e.ts"
+    },
+    {
       "id": "app-shell/maps/frame-policy#event-map-leaflet",
       "title": "The field, venue and event maps draw in their sandboxed frame under the page policy, and a frame that cannot start shows a panel",
       "kind": "e2e",

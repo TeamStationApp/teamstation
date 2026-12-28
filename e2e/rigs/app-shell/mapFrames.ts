@@ -1,15 +1,26 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { FixtureManifest } from '../../core/fixtures'
 import { ROOT } from '../../core/manifest'
+import { masonCannot } from '../../core/masonCannot'
 import { FRAME_SCRIPT_GAP, pageFor } from '../../core/masonGap'
 import { readJson } from '../../core/readback'
 import type { HarnessContext, WebSession } from '../../core/spec'
 import { waitForCss } from '../../core/webReads'
 import { scriptLiteral } from '../pageScript'
+import { decodePng, type Rect } from '../streaming/surfaces/regions'
 import { tapPoint } from '../tapPoint'
-import { jsonAnswer, keyedVenue, type VenueRead } from './mapFramesLogic'
+import {
+  answeringPage,
+  documentRetry,
+  type GoogleAnswer,
+  jsonAnswer,
+  keyedVenue,
+  mapDrawn,
+  type VenueRead,
+  type WatchedSample
+} from './mapFramesLogic'
 
 /**
  * The web maps on a stack's own build, under the page's real
@@ -19,7 +30,10 @@ import { jsonAnswer, keyedVenue, type VenueRead } from './mapFramesLogic'
  * mocks. The page itself is read through the session's `web`. A map draws
  * in a sandboxed frame of an opaque origin, which no script of the page can
  * enter, so what is in it is read through `src/test/mapFrameProbe.ts` over
- * the puppeteer page, and is Blocked on mason#118 on a mesh browser.
+ * the puppeteer page, and is Blocked on mason#118 on a mesh browser. A
+ * scenario for a mesh browser reads the map frames the page holds
+ * (`mapFramesByScene`, `watchMapFrames`) and the map in a screenshot
+ * (`drawnMap`, `retryPoint`) instead.
  */
 
 /** Google's Maps JavaScript API, wherever the page asks for it. */
@@ -42,8 +56,12 @@ export const STUB_PIN = `document.querySelector('[data-google-maps-stub] [data-l
 
 /** How Google, the map frame's page and the tiles answer, as a scenario sets it. */
 export interface MapAnswers {
-  google: 'draws' | 'refuses'
-  frame: 'serves' | 'refusesFraming' | 'fails'
+  google: GoogleAnswer
+  /**
+   * `answersGoogle` serves the stack's page with Google's script answered
+   * inside it, for a mesh browser, whose mocks do not reach the frame.
+   */
+  frame: 'serves' | 'answersGoogle' | 'refusesFraming' | 'fails'
   tiles: 'serve' | 'fail'
   /** GET answers by URL pattern, as JSON, for reads the stack cannot answer. */
   reads: Record<string, unknown>
@@ -64,7 +82,10 @@ export interface MapRun {
 }
 
 /** The map-venue world, its owner signed in, and Google answered by the stub. */
-export async function openMaps(ctx: HarnessContext): Promise<MapRun> {
+export async function openMaps(
+  ctx: HarnessContext,
+  frame: MapAnswers['frame'] = 'serves'
+): Promise<MapRun> {
   const world = await ctx.fixture('map-venue')
   const session = await ctx.browser({ width: 390, height: 844 })
   const { m } = session
@@ -76,9 +97,22 @@ export async function openMaps(ctx: HarnessContext): Promise<MapRun> {
   )
   const answers: MapAnswers = {
     google: 'draws',
-    frame: 'serves',
+    frame,
     tiles: 'serve',
     reads: {}
+  }
+  /** The stack's own map page, and the headers a browser holds it to. */
+  const served = await fetch(`${origin}/mapFrame.html`)
+  if (!served.ok) throw new Error(`The map page answered ${served.status}`)
+  const page = await served.text()
+  const pageHeaders: Record<string, string> = { 'cache-control': 'no-store' }
+  for (const name of [
+    'content-type',
+    'content-security-policy',
+    'x-frame-options'
+  ]) {
+    const value = served.headers.get(name)
+    if (value !== null) pageHeaders[name] = value
   }
   const answer = async (): Promise<void> => {
     await m.clearNetworkMocks()
@@ -95,6 +129,15 @@ export async function openMaps(ctx: HarnessContext): Promise<MapRun> {
           body: '<!doctype html>'
         }
       })
+    if (answers.frame === 'answersGoogle')
+      await m.mockNetwork({
+        url: MAP_FRAME,
+        response: {
+          status: 200,
+          headers: pageHeaders,
+          body: answeringPage(page, answers.google, stub)
+        }
+      })
     for (const [url, body] of Object.entries(answers.reads))
       await m.mockNetwork({ url, method: 'GET', response: jsonAnswer(body) })
     await m.mockNetwork({
@@ -103,7 +146,7 @@ export async function openMaps(ctx: HarnessContext): Promise<MapRun> {
       response: {
         status: 200,
         headers: { 'content-type': 'application/javascript' },
-        body: answers.google === 'draws' ? stub : REFUSED
+        body: { draws: stub, refuses: REFUSED, silent: '' }[answers.google]
       }
     })
     await m.mockNetwork({
@@ -226,4 +269,234 @@ export async function waitForAppPanel(run: MapRun): Promise<void> {
   await waitForCss(run.session, APP_PANEL, {
     timeout: MAP_FRAME_READY_MS + 5000
   })
+}
+
+/** A scene of the stack: the one on show, or the one kept hidden beneath it. */
+export type Scene = 'top' | 'covered'
+
+/** A pin map in one scene: its frame, or the space kept for one not started. */
+export const mapIn = (scene: Scene): string =>
+  `[data-scene-role="${scene}"] :is(${PIN_MAP}, [data-testid="pin-map-held"])`
+
+/** How many map frames the page holds in each scene, by the scene's role. */
+export async function mapFramesByScene(
+  run: MapRun
+): Promise<Record<string, number>> {
+  return await run.session.web.evaluate(() => {
+    const counts: Record<string, number> = {}
+    for (const frame of document.querySelectorAll(
+      'iframe[src$="/mapFrame.html"]'
+    )) {
+      const scene = frame.closest('[data-scene-role]')
+      const role =
+        scene === null ? 'none' : String(scene.getAttribute('data-scene-role'))
+      counts[role] = role in counts ? counts[role] + 1 : 1
+    }
+    return counts
+  })
+}
+
+/**
+ * How many map pages the browser has asked for, by Mason's network log;
+ * undefined where the browser or the client has none. Each asks for Google's
+ * script once as it starts, which `answersGoogle` keeps off the network.
+ */
+export async function mapPageRequests(
+  run: MapRun
+): Promise<number | undefined> {
+  try {
+    const { data } = await run.m.getNetworkLog({
+      output: 'mapPages',
+      url: MAP_FRAME,
+      types: ['request']
+    })
+    const log = (typeof data === 'string' ? JSON.parse(data) : data) as {
+      entries: unknown[]
+    }
+    return log.entries.length
+  } catch (error) {
+    if (masonCannot(error, { commands: ['getNetworkLog'] })) return undefined
+    throw error
+  }
+}
+
+/** Waits until no scene is sliding in or out. */
+export async function scenesRest(run: MapRun): Promise<void> {
+  await run.session.web.waitFor(
+    () =>
+      document.querySelector(
+        '[data-scene-role="incoming"], [data-scene-role="outgoing"]'
+      ) === null,
+    { pollMs: 50, timeout: 10000 }
+  )
+}
+
+/** Where the first element matching `css` is in the window. */
+export async function boxOf(run: MapRun, css: string): Promise<Rect> {
+  return await run.session.web.evaluate((selector: string) => {
+    const box = document.querySelector(selector)!.getBoundingClientRect()
+    return { x: box.x, y: box.y, width: box.width, height: box.height }
+  }, css)
+}
+
+/**
+ * Puts one scene's pin map in the middle of the window, or as near as its
+ * page goes, and answers where it then is. A covered scene is laid out and
+ * keeps its scroll while hidden, so this moves it too.
+ */
+export async function scrollMapToMiddle(
+  run: MapRun,
+  scene: Scene
+): Promise<Rect> {
+  const css = mapIn(scene)
+  await waitForCss(run.session, css, { timeout: 30000 })
+  let last: Rect | undefined
+  // Again until it stands: what is above it may still be loading.
+  for (let tries = 0; tries < 20; tries++) {
+    await run.session.web.evaluate((selector: string) => {
+      const map = document.querySelector(selector)!
+      let page = map.parentElement
+      while (
+        page !== null &&
+        !(
+          page.scrollHeight > page.clientHeight + 1 &&
+          /auto|scroll/.test(getComputedStyle(page).overflowY)
+        )
+      )
+        page = page.parentElement
+      if (page === null) return
+      const box = map.getBoundingClientRect()
+      page.scrollTop += box.top + box.height / 2 - innerHeight / 2
+    }, css)
+    await new Promise(resolve => setTimeout(resolve, 300))
+    const box = await boxOf(run, css)
+    if (last != null && Math.abs(box.y - last.y) < 1) return box
+    last = box
+  }
+  throw new Error(`The ${scene} scene’s map never stood still`)
+}
+
+/** The window's width, in the CSS pixels a box is measured in. */
+const widthOf = async (run: MapRun): Promise<number> =>
+  await run.session.web.evaluate(() => innerWidth)
+
+/** Reads `read` off a screenshot until it finds something, or `timeout` ends. */
+async function seen<T>(
+  run: MapRun,
+  what: string,
+  timeout: number,
+  read: (png: Uint8Array) => T | undefined
+): Promise<T> {
+  const deadline = Date.now() + timeout
+  for (;;) {
+    const png = await run.m.screenshot()
+    const found = read(png)
+    if (found !== undefined) return found
+    if (Date.now() > deadline) {
+      writeFileSync(run.ctx.artifact('never-seen.png'), png)
+      throw new Error(`Never seen in a screenshot: ${what}`)
+    }
+    await new Promise(resolve => setTimeout(resolve, 250))
+  }
+}
+
+/** Waits until a screenshot shows the stub's map in `box`. */
+export async function drawnMap(
+  run: MapRun,
+  box: Rect,
+  timeout = 20000
+): Promise<void> {
+  const width = await widthOf(run)
+  await seen(run, 'the map, drawn', timeout, png =>
+    mapDrawn(decodePng(png), box, width) ? true : undefined
+  )
+}
+
+/** Where the Retry of the map document's own panel is, once `box` shows it. */
+export async function retryPoint(
+  run: MapRun,
+  box: Rect,
+  timeout = 20000
+): Promise<{ x: number; y: number }> {
+  const width = await widthOf(run)
+  return await seen(run, 'the map document’s Retry', timeout, png =>
+    documentRetry(decodePng(png), box, width)
+  )
+}
+
+/** The attribute that tells a map frame from the one that takes its place. */
+export const MARK = 'data-e2e-map'
+
+/** Marks the first map frame in `scene`. */
+export async function markMapFrame(run: MapRun, scene: Scene): Promise<void> {
+  await run.session.web.evaluate(
+    (role: string, mark: string) => {
+      document
+        .querySelector(
+          `[data-scene-role="${role}"] iframe[src$="/mapFrame.html"]`
+        )!
+        .setAttribute(mark, '')
+    },
+    scene,
+    MARK
+  )
+}
+
+/**
+ * Marks the map frame on show, and records every map frame of its scene on
+ * each animation frame until the answered function is called. `checkMotion`
+ * cannot tell two of them apart: they have one test id and one box, and it
+ * takes a new element for a like one that has just left.
+ */
+export async function watchMapFrames(
+  run: MapRun
+): Promise<() => Promise<WatchedSample[]>> {
+  await markMapFrame(run, 'top')
+  await run.session.web.evaluate((mark: string) => {
+    const watch = { on: true, samples: [] as unknown[] }
+    ;(window as unknown as { __maps: unknown }).__maps = watch
+    const scene = document.querySelector('[data-scene-role="top"]')!
+    let page: Element | null = scene.querySelector(`[${mark}]`)
+    while (
+      page !== null &&
+      !/auto|scroll/.test(getComputedStyle(page).overflowY)
+    )
+      page = page.parentElement
+    const round = (value: number): number => Math.round(value * 100) / 100
+    const look = (time: number): void => {
+      if (!watch.on) return
+      watch.samples.push({
+        t: time,
+        page: page === null ? 0 : page.scrollHeight,
+        frames: Array.from(
+          scene.querySelectorAll('iframe[src$="/mapFrame.html"]')
+        ).map(frame => {
+          let strength =
+            getComputedStyle(frame).visibility === 'visible' ? 1 : 0
+          for (
+            let node: Element | null = frame;
+            node !== null;
+            node = node.parentElement
+          )
+            strength *= Number(getComputedStyle(node).opacity)
+          const box = frame.getBoundingClientRect()
+          return {
+            marked: frame.hasAttribute(mark),
+            strength: round(strength),
+            box: [box.x, box.y, box.width, box.height].map(round)
+          }
+        })
+      })
+      requestAnimationFrame(look)
+    }
+    requestAnimationFrame(look)
+  }, MARK)
+  return async () =>
+    await run.session.web.evaluate(() => {
+      const watch = (
+        window as unknown as { __maps: { on: boolean; samples: any[] } }
+      ).__maps
+      watch.on = false
+      return watch.samples as WatchedSample[]
+    })
 }
