@@ -16,6 +16,7 @@ import {
   Moved,
   MoveScope,
   nextFrame,
+  useCarriedWords,
   useErrorLine,
   useMoved
 } from './Moved'
@@ -50,6 +51,29 @@ describe('what moves with a page', () => {
     )
     expect(find('faded').style.animationName).equals('')
     expect(find('fading').style.animationName).equals('FadeIn')
+  })
+
+  it('changes a card’s words at once on a phone, whose views have no style to read', async () => {
+    undo.push(onPhone())
+    let say: (words: string) => void = () => undefined
+    function Card(): React.ReactElement {
+      const [words, setWords] = React.useState('one')
+      say = setWords
+      const box = React.useRef<React.ComponentRef<typeof View>>(
+        Object.create(null)
+      )
+      return <Text testID="words">{useCarriedWords(words, box)}</Text>
+    }
+    for (const reduced of [true, false]) {
+      undo.push(preferMotion(reduced))
+      await mount(<Card />)
+      expect(find('words').textContent).equals('one')
+      await act(async () => {
+        say('two')
+      })
+      expect(find('words').textContent).equals('two')
+      await unmount()
+    }
   })
 
   it('keeps an error line while what went with it fades, only with Reduce Motion on', async () => {

@@ -472,9 +472,10 @@ export function useCarriedWords(
   if (held && !waits) setDrawn(said)
   const before = useRef('')
   // Effects run from the inside out: a move of the card has not started yet.
+  // A phone's view has no style to read one from.
   useLayoutEffect(() => {
-    before.current = moveOf(box.current)
-  }, [said, box])
+    if (waits) before.current = moveOf(box.current)
+  }, [said, waits, box])
   // By now it has, if the change moved the card.
   useEffect(() => {
     if (!waits || !held) return
