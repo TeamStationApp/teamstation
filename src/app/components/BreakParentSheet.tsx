@@ -4,7 +4,9 @@ import { Pressable, Text, View } from 'react-native'
 import type { ParentPreview } from '../../common/groupLinks'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
+import { InPlaceFade } from './InPlaceFade'
 import { Modal } from './Modal'
+import { Reveal } from './Reveal'
 import { useMotionPreference } from './useMotionPreference'
 
 export interface BreakParentSheetProps {
@@ -34,7 +36,7 @@ export function BreakParentSheet(
   const {
     preview,
     busy = false,
-    error,
+    error = '',
     onBreak,
     onKeep,
     title = 'Review relationship changes',
@@ -82,17 +84,19 @@ export function BreakParentSheet(
               {line}
             </Text>
           ))}
-          {error != null && error !== '' && (
+          <Reveal shown={error !== ''} gapBefore={theme.rem(theme.spaceSmRem)}>
             <Text accessibilityRole="alert" style={styles.error}>
               {error}
             </Text>
-          )}
-          <Button
-            label={confirmLabel}
-            color={danger ? theme.dangerColor : undefined}
-            busy={busy}
-            onPress={onBreak}
-          />
+          </Reveal>
+          <InPlaceFade id={busy ? 'busy' : 'ready'}>
+            <Button
+              label={confirmLabel}
+              color={danger ? theme.dangerColor : undefined}
+              busy={busy}
+              onPress={onBreak}
+            />
+          </InPlaceFade>
           {cancelLabel == null ? (
             <Button
               label="Keep relationship"

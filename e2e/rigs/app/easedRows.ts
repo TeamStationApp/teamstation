@@ -5,7 +5,9 @@ import type { MasonPage } from '../../core/masonPage'
 
 /**
  * One painted frame: the time in ms, and of each view watched its height on
- * show and its opacity (both 0 while it is not on the page) and its top.
+ * show and its opacity (both 0 while it is not on the page) and its top, in
+ * the page it scrolls with: one scrolled to its end comes down in the window,
+ * all of it, as it gets shorter.
  */
 export interface EasedFrame {
   at: number
@@ -38,6 +40,7 @@ export async function watchEased(
         const own = node.getBoundingClientRect()
         let { top, bottom } = own
         let opacity = 1
+        let scrolled = 0
         for (
           let at: Element | null = node;
           at !== null;
@@ -45,6 +48,7 @@ export async function watchEased(
         ) {
           const style = getComputedStyle(at)
           opacity *= Number(style.opacity)
+          if (/auto|scroll/.test(style.overflowY)) scrolled += at.scrollTop
           // What a box that shrinks round it, and no scroller, cuts off.
           if (style.overflowY === 'hidden' || style.overflowY === 'clip') {
             const box = at.getBoundingClientRect()
@@ -52,7 +56,11 @@ export async function watchEased(
             bottom = Math.min(bottom, box.bottom)
           }
         }
-        return { height: Math.max(0, bottom - top), opacity, top: own.top }
+        return {
+          height: Math.max(0, bottom - top),
+          opacity,
+          top: own.top + scrolled
+        }
       }
       // A message comes after the frame it was sent in has been painted.
       const painted = new MessageChannel()

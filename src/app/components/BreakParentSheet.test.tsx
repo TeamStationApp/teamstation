@@ -2,17 +2,22 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React from 'react'
 
-import { propsOf } from '../../test/fiberProps'
+import { propsAbove, propsOf } from '../../test/fiberProps'
 import {
   find,
+  layOutAll,
   mount,
   preferMotion,
   press,
+  redraw,
+  settle,
   unmount
 } from '../../test/gameFormDom'
 import { tsBallpark } from '../theme/tsBallpark'
 import { BreakParentSheet } from './BreakParentSheet'
+import { InPlaceFade } from './InPlaceFade'
 import { type AppModalProps, Modal } from './Modal'
+import { Reveal, type RevealProps } from './Reveal'
 
 const preview = { effects: [], expected: {}, explanation: [], actions: [] }
 describe('parent review cancellation', () => {
@@ -61,6 +66,45 @@ describe('parent review cancellation', () => {
         putBack()
       }
     })
+  it('eases its refusal in and out, and its button to the spinner and back', async () => {
+    const putBack = preferMotion(false)
+    try {
+      const draw = async (busy: boolean, error = ''): Promise<void> => {
+        await redraw(
+          <BreakParentSheet
+            preview={preview}
+            busy={busy}
+            error={error}
+            onKeep={() => {}}
+            onBreak={() => {}}
+          />
+        )
+      }
+      const line = (): Element | null =>
+        document.querySelector('[role="alert"]')
+      const ids = (): unknown[] =>
+        propsOf<{ id: string }>(InPlaceFade).map(({ id }) => id)
+      await draw(false)
+      expect(line()).equals(null)
+      expect(ids()).deep.equals(['ready'])
+      await draw(true)
+      expect(ids()).deep.equals(['busy'])
+      await draw(false, 'Relationship changed. Retry.')
+      const words = line()!
+      expect(words.textContent).equals('Relationship changed. Retry.')
+      const held = (): RevealProps => propsAbove<RevealProps>(words, Reveal)[0]
+      expect(held().shown).equals(true)
+      await layOutAll()
+      await draw(true)
+      // Asked again, it leaves with the words it had.
+      expect(held().shown).equals(false)
+      expect(words.textContent).equals('Relationship changed. Retry.')
+      await settle(500)
+      expect(line()).equals(null)
+    } finally {
+      putBack()
+    }
+  })
   it('disables cancellation and dismissal during a write', async () => {
     let kept = 0
     await mount(

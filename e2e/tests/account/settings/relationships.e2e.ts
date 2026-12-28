@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
-import { checkMotion } from '../../../core/motion'
+import { type Accepted, checkMotion } from '../../../core/motion'
 import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { recordScreen } from '../../../core/video'
@@ -145,8 +145,12 @@ const PARENTS_CARD = '[data-testid="parent-organizations-card"]'
 const TEAMS = '[data-testid="participating-teams-list"]'
 const LINE = `${PARENTS} [role="alert"]`
 const SHEET = '[aria-modal="true"] [role="button"]'
-/** So tall that the name and both sections are in the window at once. */
-const TALL = { width: 402, height: 1600 }
+/**
+ * So tall that the whole page is in the window: with Reduce Motion on, one
+ * scrolled to its end comes down at once as a row goes.
+ */
+const TALL = { width: 402, height: 2000 }
+const SECTIONS = ['division-participations', 'parent-organizations']
 const REFUSED = 'The review is not available.'
 
 const pause = async (ms: number): Promise<void> => {
@@ -164,7 +168,7 @@ async function easing(
     press?: string
     reducedMotion?: boolean
     /** Where only what is watched is judged: what else changes at once. */
-    besides?: Array<string | RegExp>
+    besides?: Accepted[]
   }
 ): Promise<{ frames: EasedFrame[]; pressed: string | null }> {
   const reducedMotion = options.reducedMotion === true
@@ -180,7 +184,15 @@ async function easing(
       dir: ctx.artifact('motion'),
       strip: false,
       reducedMotion,
-      ignore: options.besides
+      // A sheet's empty box, as large as the window, is there at once while
+      // the sheet in it slides and its scrim fades.
+      ignore: [
+        '[dialog]',
+        // With Reduce Motion on the boxes round the rows, which draw nothing,
+        // are at their new height at once, while what they hold fades.
+        ...(reducedMotion ? SECTIONS.map(name => ({ name })) : []),
+        ...(options.besides ?? [])
+      ]
     }
   )
   const seen = await easedFrames(web.web)
@@ -236,11 +248,19 @@ async function sheetGone(web: Opened['web']): Promise<void> {
   )
 }
 
+/** Confirms the sheet, whose button has the row's own words. */
 async function leaveParent(web: Opened['web'], name: string): Promise<void> {
-  await web.m.tapOn({
-    css: `[aria-modal="true"] [role="button"][aria-label="Leave ${name}"]`,
-    timeout: 15000
-  })
+  await evaluate(
+    web,
+    (css: string, label: string) => {
+      for (const node of document.querySelectorAll(css))
+        if (node.textContent === label)
+          node.setAttribute('data-e2e-confirm-leave', '')
+    },
+    SHEET,
+    `Leave ${name}`
+  )
+  await web.m.tapOn({ css: '[data-e2e-confirm-leave]', timeout: 15000 })
 }
 
 /** Puts a participation back, then has the page read its group again. */
@@ -599,11 +619,8 @@ export default defineHarness({
       const names = (
         read.body.participatingDivisions as Array<{ id: string; name: string }>
       ).map(({ id, name }) => ({ id, name }))
-      const ours = (read.body.parents as Array<{ name: string }>).map(
-        ({ name }) => name
-      )
       expect(names).lengthOf(2)
-      expect(ours).lengthOf(2)
+      expect(read.body.parents).lengthOf(2)
       const settings = `/groups/team/${ids.teamA}/settings`
       await go(opened, web, settings, 'PARENT ORGANIZATIONS')
       // As the list has them: the row below the one left moves up.
@@ -653,7 +670,9 @@ export default defineHarness({
             )
             await sheetGone(web)
           }
-          const [parent] = ours
+          // Its other parent, the league, stays: left first, it would take
+          // the division, which is in it, along.
+          const parent = opened.division
           await near(web, `Leave ${parent}`)
           await web.m.mockNetwork({
             url: '*/api/v1/parent-previews',
@@ -746,7 +765,7 @@ export default defineHarness({
       const second = await openAs(ctx, opened, 'admin', TALL)
       await go(opened, second, settings, 'PARENT ORGANIZATIONS')
       for (const [index, { id }] of names.entries()) {
-        await fill(second, 'Team name', `${opened.team} ${index}`)
+        await fill(second, 'Name', `${opened.team} ${index}`)
         const came = await easing(
           ctx,
           second,
@@ -790,7 +809,7 @@ export default defineHarness({
       )
       faded(gone.frames, 1, 'Parent Organizations')
       await sheetGone(still)
-      await fill(still, 'Team name', `${calm.team} B`)
+      await fill(still, 'Name', `${calm.team} B`)
       const back = await easing(
         ctx,
         still,
@@ -810,7 +829,8 @@ export default defineHarness({
         }
       )
       faded(back.frames, 1, 'Parent Organizations')
-      const calmParent = ours[0].replace(opened.nonce, calm.nonce)
+      const calmParent = calm.division
+      await near(still, `Leave ${calmParent}`)
       await still.m.mockNetwork({
         url: '*/api/v1/parent-previews',
         response: {
