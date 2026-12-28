@@ -346,24 +346,33 @@ async function type(value: string): Promise<void> {
 }
 
 /**
- * The props a React Native field was given, read off the rendered input's
- * fiber: the web renderer drops Android-only props such as
- * `disableFullscreenUI` from the DOM.
+ * The props of the nearest component around a node that was given this one,
+ * read off the node's fiber.
  */
-function fieldProps(input: Element | null): Record<string, unknown> {
-  const key = Object.keys(input ?? {}).find(name =>
+function propsWith(
+  node: Element | null,
+  prop: string
+): Record<string, unknown> {
+  const key = Object.keys(node ?? {}).find(name =>
     name.startsWith('__reactFiber$')
   )
   interface Fiber {
     memoizedProps?: Record<string, unknown>
     return?: Fiber
   }
-  let fiber = (key == null ? undefined : (input as never)[key]) as
+  let fiber = (key == null ? undefined : (node as never)[key]) as
     Fiber | undefined
-  while (fiber != null && fiber.memoizedProps?.onChangeText == null)
+  while (fiber != null && fiber.memoizedProps?.[prop] == null)
     fiber = fiber.return
   return fiber?.memoizedProps ?? {}
 }
+
+/**
+ * The props a React Native field was given: the web renderer drops
+ * Android-only props such as `disableFullscreenUI` from the DOM.
+ */
+const fieldProps = (input: Element | null): Record<string, unknown> =>
+  propsWith(input, 'onChangeText')
 
 describe('Record Video on a phone', function () {
   afterEach(async function () {
@@ -1446,6 +1455,31 @@ describe('the empty state of a game’s Videos tab', function () {
   })
 })
 
+/** The app's state, turned as a test says, and how many listen to it. */
+function fakeAppState(): AppStateLike & {
+  turn: (state: string) => Promise<void>
+  listening: () => number
+} {
+  const listeners = new Set<(state: string) => void>()
+  return {
+    addEventListener: (_type, listener) => {
+      listeners.add(listener)
+      return {
+        remove: () => {
+          listeners.delete(listener)
+        }
+      }
+    },
+    turn: async state => {
+      await act(async () => {
+        for (const listener of listeners) listener(state)
+        await delay(20)
+      })
+    },
+    listening: () => listeners.size
+  }
+}
+
 describe('what somebody may do changing while the panel is up', function () {
   let poll: ReturnType<typeof heldPoll>
   beforeEach(function () {
@@ -1482,30 +1516,6 @@ describe('what somebody may do changing while the panel is up', function () {
       now: next => {
         answer = next
       }
-    }
-  }
-
-  function fakeAppState(): AppStateLike & {
-    turn: (state: string) => Promise<void>
-    listening: () => number
-  } {
-    const listeners = new Set<(state: string) => void>()
-    return {
-      addEventListener: (_type, listener) => {
-        listeners.add(listener)
-        return {
-          remove: () => {
-            listeners.delete(listener)
-          }
-        }
-      },
-      turn: async state => {
-        await act(async () => {
-          for (const listener of listeners) listener(state)
-          await delay(20)
-        })
-      },
-      listening: () => listeners.size
     }
   }
 
@@ -1932,7 +1942,7 @@ describe('what somebody may do changing while the panel is up', function () {
     expect(answers.asked()).equals(1)
     await appState.turn('active')
     expect(answers.asked()).equals(1)
-    expect(appState.listening()).equals(1)
+    expect(appState.listening()).equals(2)
     await act(async () => {
       root?.unmount()
     })
@@ -2441,6 +2451,7 @@ describe('setting up a camera on a phone', function () {
     await settle()
     expect(text()).not.contains('Stream using RTMP')
     expect(text()).contains('Backstop')
+    await gone()
     expect(text()).not.contains('No videos')
   })
 
@@ -3970,7 +3981,7 @@ function failingCameras(fake: FakeClient): { failing: boolean } {
 async function drawWeb(
   fake: FakeClient,
   props: { hasVideo?: boolean } = {}
-): Promise<(next: { hasVideo?: boolean }) => Promise<void>> {
+): Promise<DrawnPanel> {
   const host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -3992,7 +4003,61 @@ async function drawWeb(
     })
   }
   await draw(props)
-  return draw
+  return { draw, again: heldPoll().poll }
+}
+
+/** A panel on show, however it is read again. */
+interface DrawnPanel {
+  /** Draws it again with other props. */
+  draw: (next: { hasVideo?: boolean }) => Promise<void>
+  /** Has it read again what the person may do, for anybody. */
+  again: () => Promise<void>
+}
+
+/** Draws the phone's panel, and again with other props on the same one. */
+async function drawPhone(
+  fake: FakeClient,
+  props: { hasVideo?: boolean; signedIn?: boolean } = {},
+  native = fakePhoneStreamModule({ capabilities: CAN_RECORD }),
+  appState = fakeAppState()
+): Promise<DrawnPanel> {
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  const phone = makePhoneStream(native)
+  const deviceId = async (): Promise<string> => DEVICE_ID
+  const links = fakeLinks()
+  const { signedIn = true } = props
+  const draw = async ({ hasVideo = false }): Promise<void> => {
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <UserTopicProvider socket={bell}>
+            <CameraAnglesPanel
+              signedIn={signedIn}
+              client={fake.client}
+              gameId="gam_1"
+              phone={phone}
+              deviceId={deviceId}
+              Screen={FakeScreen as never}
+              links={links}
+              hasVideo={hasVideo}
+              appState={appState}
+            />
+          </UserTopicProvider>
+        </ThemeProvider>
+      )
+      await delay(20)
+    })
+  }
+  await draw(props)
+  return {
+    draw,
+    // The bell is heard only for somebody who films or has asked to.
+    again: async () => {
+      await appState.turn('active')
+    }
+  }
 }
 
 const LIVE = stream({
@@ -4162,12 +4227,6 @@ async function during<T>(read: () => T): Promise<T[]> {
 const leaving = (node: HTMLElement | null): boolean =>
   node?.closest('[aria-hidden="true"][inert]') != null
 
-/** Each copy of a line, and whether it is on its way out. */
-const linesOf = (testId: string): string[] =>
-  [...document.querySelectorAll<HTMLElement>(`[data-testid="${testId}"]`)].map(
-    line => `${line.textContent}${leaving(line) ? ', leaving' : ''}`
-  )
-
 /** Expects heights on their way between none and the 50 px of every view. */
 function expectMoved(seen: number[], way: 'grows' | 'shrinks'): void {
   const heights = seen.filter(height => !Number.isNaN(height))
@@ -4181,10 +4240,26 @@ function expectMoved(seen: number[], way: 'grows' | 'shrinks'): void {
   else expect(last).lessThan(first)
 }
 
-describe('what a late answer changes on the web camera panel', function () {
+const height = (node: HTMLElement | null) => (): number =>
+  parseFloat(easing(node)?.style.height ?? '')
+/** Each copy of a line, and whether it is on its way out. */
+const linesOf = (testId: string): string[] =>
+  [...document.querySelectorAll<HTMLElement>(`[data-testid="${testId}"]`)].map(
+    line => `${line.textContent}${leaving(line) ? ', leaving' : ''}`
+  )
+const viewer = (requested = false): (() => Promise<StreamAccess>) =>
+  access({ canRequest: true, requested })
+const films = access({ canFilm: true })
+/** The heading over a game's cameras. */
+const camerasTitle = (): HTMLElement =>
+  [...document.querySelectorAll<HTMLElement>('div')].find(
+    node => node.children.length === 0 && node.textContent === 'CAMERAS'
+  )!
+
+/** Motion on, every view laid out and the retries held, for each case. */
+function movingPanels(): { retries: () => ReturnType<typeof heldRetries> } {
   let retries: ReturnType<typeof heldRetries>
   let restore: Array<() => void> = []
-  const { poll } = heldPoll()
   beforeEach(function () {
     retries = heldRetries()
     restore = [retries.restore, preferMotion(false), layOutEveryView()]
@@ -4197,34 +4272,45 @@ describe('what a late answer changes on the web camera panel', function () {
     document.body.replaceChildren()
     for (const back of restore) back()
   })
-  const height = (node: HTMLElement | null) => (): number =>
-    parseFloat(easing(node)?.style.height ?? '')
-  const viewer = (requested = false): (() => Promise<StreamAccess>) =>
-    access({ canRequest: true, requested })
-  const films = access({ canFilm: true })
+  return { retries: () => retries }
+}
 
-  it('U23 keeps "No videos" until the cameras are read, then crosses to them', async function () {
+/**
+ * The cases of what moves as a late answer changes the panel, which are the
+ * same on the web and on a phone.
+ */
+function lateAnswerCases(
+  drawPanel: (
+    fake: FakeClient,
+    props?: { hasVideo?: boolean }
+  ) => Promise<DrawnPanel>,
+  keeps: string,
+  moves: string
+): void {
+  const { retries } = movingPanels()
+
+  it(`${keeps} keeps "No videos" until the cameras are read, then crosses to them`, async function () {
     const fake = fakeClient()
     const cameras = failingCameras(fake)
     fake.access = async () => {
       throw offline()
     }
-    await drawWeb(fake)
+    await drawPanel(fake)
     await gone()
     const empty = byTestId('stream-empty-state')
     expect(empty).not.equals(null)
 
     fake.access = films
     cameras.failing = true
-    await retries.run()
+    await retries().run()
     expect(byTestId('stream-empty-state')).equals(empty)
     expect(leaving(empty)).equals(false)
     expect(byTestId('record-video')).equals(null)
-    expect(retries.pending()).equals(1)
+    expect(retries().pending()).equals(1)
 
     cameras.failing = false
     fake.mine = [LIVE]
-    await retries.run()
+    await retries().run()
     expect(byTestId('stream-empty-state')).equals(empty)
     expect(leaving(empty)).equals(true)
     expect(byTestId('angle-row-one')).not.equals(null)
@@ -4234,10 +4320,10 @@ describe('what a late answer changes on the web camera panel', function () {
     expect(byTestId('angle-row-one')).not.equals(null)
   })
 
-  it('U24 grows "No videos" in, and shrinks it out for the game’s first video', async function () {
+  it(`${moves} grows "No videos" in, and shrinks it out for the game’s first video`, async function () {
     const fake = fakeClient()
     fake.access = viewer()
-    const draw = await drawWeb(fake)
+    const { draw } = await drawPanel(fake)
     const empty = byTestId('stream-empty-state')
     expectMoved(await during(height(empty)), 'grows')
     expect(easing(empty)!.style.height).equals('auto')
@@ -4250,33 +4336,10 @@ describe('what a late answer changes on the web camera panel', function () {
     expect(text()).equals('')
   })
 
-  it('U24 grows the section in, and shrinks it out with the role as an open sheet slides away', async function () {
-    const fake = fakeClient()
-    fake.access = films
-    await drawWeb(fake, { hasVideo: true })
-    const title = [...document.querySelectorAll<HTMLElement>('div')].find(
-      node => node.children.length === 0 && node.textContent === 'CAMERAS'
-    )!
-    expectMoved(await during(height(title)), 'grows')
-    await pressId('record-video')
-    const sheet = byTestId('angle-name-prompt')
-    expect(sheet).not.equals(null)
-
-    fake.access = viewer()
-    await poll()
-    expect(leaving(title)).equals(true)
-    expect(byTestId('angle-name-prompt')).equals(sheet)
-    expectMoved(await during(height(title)), 'shrinks')
-    expect(byTestId('record-video')).equals(null)
-    expect(byTestId('angle-name-prompt'), 'sliding away').equals(sheet)
-    await settle()
-    expect(byTestId('angle-name-prompt')).equals(null)
-  })
-
-  it('U24 grows one group of lines in as the other shrinks out, each with its gap', async function () {
+  it(`${moves} grows one group of lines in as the other shrinks out, each with its gap`, async function () {
     const fake = fakeClient()
     fake.access = viewer()
-    await drawWeb(fake)
+    const { again } = await drawPanel(fake)
     await gone()
     for (const [from, to, next] of [
       ['request-access', 'record-video', films],
@@ -4284,7 +4347,7 @@ describe('what a late answer changes on the web camera panel', function () {
     ] as const) {
       const goes = easing(byTestId(from))!
       fake.access = next
-      await poll()
+      await again()
       const comes = easing(byTestId(to))!
       expect(leaving(byTestId(from)), from).equals(true)
       expect(leaving(byTestId(to)), to).equals(false)
@@ -4323,17 +4386,17 @@ describe('what a late answer changes on the web camera panel', function () {
           : pill.textContent) + (leaving(pill) ? ', leaving' : '')
     )
 
-  it('U24 crosses the request pill when a read says it was asked or declined', async function () {
+  it(`${moves} crosses the request pill when a read says it was asked or declined`, async function () {
     const fake = fakeClient()
     fake.access = viewer()
-    await drawWeb(fake)
+    const { again } = await drawPanel(fake)
     fake.access = viewer(true)
-    await poll()
+    await again()
     expect(pills()).deep.equals(['Request sent', 'Request access, leaving'])
     await gone()
     expect(pills()).deep.equals(['Request sent'])
     fake.access = viewer()
-    await poll()
+    await again()
     expect(pills()).deep.equals(['Request access', 'Request sent, leaving'])
     await gone()
     expect(pills()).deep.equals(['Request access'])
@@ -4341,7 +4404,7 @@ describe('what a late answer changes on the web camera panel', function () {
     expect(fake.requests).to.have.length(1)
   })
 
-  it('U24 crosses the pill to its spinner and on, with a failure’s line growing in and out', async function () {
+  it(`${moves} crosses the pill to its spinner and on, with a failure’s line growing in and out`, async function () {
     const fake = fakeClient()
     fake.access = viewer()
     let answer: (sent: unknown) => void = () => undefined
@@ -4351,7 +4414,7 @@ describe('what a late answer changes on the web camera panel', function () {
         answer = resolve
         fail = reject
       })
-    await drawWeb(fake)
+    await drawPanel(fake)
     await gone()
     await pressId('request-access')
     expect(pills()).deep.equals(['sending', 'Request access, leaving'])
@@ -4385,7 +4448,7 @@ describe('what a late answer changes on the web camera panel', function () {
     expect(pills()).deep.equals(['Request sent'])
   })
 
-  it('U24 crosses once to Request sent when a read has the request before its answer', async function () {
+  it(`${moves} crosses once to Request sent when a read has the request before its answer`, async function () {
     const fake = fakeClient()
     fake.access = viewer()
     let answer: (sent: unknown) => void = () => undefined
@@ -4393,11 +4456,11 @@ describe('what a late answer changes on the web camera panel', function () {
       await new Promise(resolve => {
         answer = resolve
       })
-    await drawWeb(fake)
+    const { again } = await drawPanel(fake)
     await pressId('request-access')
     await gone()
     fake.access = viewer(true)
-    await poll()
+    await again()
     expect(pills()).deep.equals(['Request sent', 'sending, leaving'])
     await gone()
     await act(async () => {
@@ -4407,19 +4470,19 @@ describe('what a late answer changes on the web camera panel', function () {
     expect(pills()).deep.equals(['Request sent'])
   })
 
-  it('U24 eases Record Video to full as a retry’s answer frees a place, its limit line shrinking out', async function () {
+  it(`${moves} eases Record Video to full as a retry’s answer frees a place, its limit line shrinking out`, async function () {
     const fake = fakeClient()
     fake.canAdd = 0
     const cameras = failingCameras(fake)
-    await drawWeb(fake, { hasVideo: true })
+    const { again } = await drawPanel(fake, { hasVideo: true })
     await gone()
     const pill = byTestId('record-video')!
     expect(pill.style.opacity).equals('0.5')
     cameras.failing = true
-    await poll()
+    await again()
     cameras.failing = false
     fake.canAdd = 1
-    await retries.run()
+    await retries().run()
     const limit = byTestId('record-video-limit')
     const seen = await during(() => [
       Number(pill.style.opacity),
@@ -4438,21 +4501,624 @@ describe('what a late answer changes on the web camera panel', function () {
     expect(byTestId('record-video-limit')).equals(null)
   })
 
-  it('U24 crosses the limit line’s words when a read has another limit', async function () {
+  it(`${moves} crosses the limit line’s words when a read has another limit`, async function () {
     const fake = fakeClient()
     fake.gameCanAdd = 0
     fake.maxGameCameras = 7
     fake.canAdd = 0
-    await drawWeb(fake, { hasVideo: true })
+    const { again } = await drawPanel(fake, { hasVideo: true })
     await gone()
     fake.gameCanAdd = 1
-    await poll()
+    await again()
     const game = 'This game already has 7 cameras. End one to add another.'
     const own =
       'You already have 4 cameras on this game. End one to add another.'
     expect(linesOf('record-video-limit')).deep.equals([own, `${game}, leaving`])
     await gone()
     expect(linesOf('record-video-limit')).deep.equals([own])
+  })
+}
+
+describe('what a late answer changes on the web camera panel', function () {
+  lateAnswerCases(drawWeb, 'U23', 'U24')
+
+  it('U24 grows the section in, and shrinks it out with the role as an open sheet slides away', async function () {
+    const fake = fakeClient()
+    fake.access = films
+    const { again } = await drawWeb(fake, { hasVideo: true })
+    const title = camerasTitle()
+    expectMoved(await during(height(title)), 'grows')
+    await pressId('record-video')
+    const sheet = byTestId('angle-name-prompt')
+    expect(sheet).not.equals(null)
+
+    fake.access = viewer()
+    await again()
+    expect(leaving(title)).equals(true)
+    expect(byTestId('angle-name-prompt')).equals(sheet)
+    expectMoved(await during(height(title)), 'shrinks')
+    expect(byTestId('record-video')).equals(null)
+    expect(byTestId('angle-name-prompt'), 'sliding away').equals(sheet)
+    await settle()
+    expect(byTestId('angle-name-prompt')).equals(null)
+  })
+})
+
+/** Has each read of the cameras wait until a test answers it. */
+function heldCameras(fake: FakeClient): Array<{
+  answer: (mine: LiveStream[]) => Promise<void>
+  fail: () => Promise<void>
+}> {
+  const reads: ReturnType<typeof heldCameras> = []
+  fake.client.liveStreams = async () =>
+    await new Promise<GameLiveStreams>((resolve, reject) => {
+      reads.push({
+        answer: async mine => {
+          await act(async () => {
+            resolve(listOf(mine))
+            await delay(20)
+          })
+        },
+        fail: async () => {
+          await act(async () => {
+            reject(offline())
+            await delay(20)
+          })
+        }
+      })
+    })
+  return reads
+}
+
+function listOf(mine: LiveStream[]): GameLiveStreams {
+  return {
+    gameId: 'gam_1',
+    mine,
+    others: [],
+    canAdd: 4,
+    maxCameras: 4,
+    gameCanAdd: 4,
+    maxGameCameras: 4,
+    discarded: []
+  }
+}
+
+describe('the phone camera list after a failed read', function () {
+  let retries: ReturnType<typeof heldRetries>
+  const { poll } = heldPoll()
+  beforeEach(function () {
+    retries = heldRetries()
+  })
+  afterEach(async function () {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    document.body.replaceChildren()
+    retries.restore()
+  })
+  const state = (id = 'one'): string | null | undefined =>
+    byTestId(`angle-state-${id}`)?.textContent
+  const phoneModule = (): FakePhoneStreamModule =>
+    fakePhoneStreamModule({ capabilities: CAN_RECORD })
+  /** An upload lands, after which the cameras alone are read. */
+  const uploaded = async (native: FakePhoneStreamModule): Promise<void> => {
+    await act(async () => {
+      native.emitUpload({
+        liveStreamId: 'landed',
+        state: 'uploaded',
+        fraction: 1,
+        bytesSent: 1,
+        bytesTotal: 1
+      })
+      await delay(20)
+    })
+  }
+
+  it('U14 shows the camera ended once the read made again is answered, with no other notice', async function () {
+    const fake = fakeClient()
+    fake.mine = [LIVE]
+    const cameras = failingCameras(fake)
+    await drawPhone(fake, { hasVideo: true })
+    expect(state()).contains('Live')
+    expect(retries.waits).deep.equals([])
+
+    fake.mine = [ENDED]
+    cameras.failing = true
+    await poll()
+    expect(state()).contains('Live')
+    expect(retries.pending()).equals(1)
+
+    cameras.failing = false
+    await retries.run()
+    await gone()
+    expect(state()).equals('Ended')
+    expect(retries.pending()).equals(0)
+    expect(fake.listed).equals(3)
+  })
+
+  it('U15 waits longer each time the cameras fail, though access is answered', async function () {
+    const fake = fakeClient()
+    const cameras = failingCameras(fake)
+    cameras.failing = true
+    await drawPhone(fake, { hasVideo: true })
+    await retries.run()
+    await retries.run()
+    expect(retries.waits).to.have.length(3)
+    expect(retries.waits[0]).within(1000, 1200)
+    expect(retries.waits[1]).within(2000, 2400)
+    expect(retries.waits[2]).within(4000, 4800)
+  })
+
+  it('U16 makes the whole read again when the cameras’ own fails, after End and after an upload', async function () {
+    const fake = fakeClient()
+    fake.mine = [{ ...LIVE, source: undefined, deviceId: OTHER_DEVICE }]
+    const cameras = failingCameras(fake)
+    let asked = 0
+    fake.access = async () => {
+      asked += 1
+      return await films()
+    }
+    const native = phoneModule()
+    await drawPhone(fake, { hasVideo: true }, native)
+    expect(asked).equals(1)
+
+    cameras.failing = true
+    await pressId('angle-end-one')
+    await pressId('end-camera-confirm')
+    await settle()
+    expect(fake.acted).deep.equals(['end one'])
+    expect(asked, 'the cameras alone').equals(1)
+    expect(retries.pending()).equals(1)
+    fake.mine = [ENDED]
+    cameras.failing = false
+    await retries.run()
+    await gone()
+    expect(asked).equals(2)
+    expect(state()).equals('Ended')
+
+    cameras.failing = true
+    await uploaded(native)
+    expect(asked).equals(2)
+    expect(retries.pending()).equals(1)
+    cameras.failing = false
+    await retries.run()
+    expect(asked).equals(3)
+    expect(retries.pending()).equals(0)
+  })
+
+  it('U16 still makes a whole read owed after the cameras’ own is refused, and finds the role gone', async function () {
+    const fake = fakeClient()
+    fake.mine = [LIVE]
+    const cameras = failingCameras(fake)
+    const native = phoneModule()
+    await drawPhone(fake, { hasVideo: true }, native)
+    cameras.failing = true
+    await poll()
+    expect(retries.pending()).equals(1)
+
+    cameras.failing = false
+    fake.allowed = false
+    await uploaded(native)
+    expect(retries.pending(), 'still owed').equals(1)
+    expect(state()).contains('Live')
+    await retries.run()
+    await gone()
+    expect(text()).equals('')
+    expect(retries.pending()).equals(0)
+  })
+
+  for (const [who, answer, drawn] of [
+    ['films', films, 'record-video'],
+    ['has not asked to', viewer(), 'request-access']
+  ] as const) {
+    it(`U17 brings the camera area back by itself for somebody who ${who}`, async function () {
+      const fake = fakeClient()
+      fake.access = async () => {
+        throw offline()
+      }
+      await drawPhone(fake)
+      expect(text()).contains('No videos')
+      expect(byTestId(drawn)).equals(null)
+      expect(retries.pending()).equals(1)
+      fake.access = answer
+      await retries.run()
+      expect(byTestId(drawn)).not.equals(null)
+      expect(retries.pending()).equals(0)
+    })
+  }
+
+  it('U18 asks nothing again after a 404, and keeps what somebody may do through a failed read', async function () {
+    const fake = fakeClient()
+    fake.mine = [LIVE]
+    await drawPhone(fake, { hasVideo: true })
+    fake.access = async () => {
+      throw offline()
+    }
+    await poll()
+    expect(state()).contains('Live')
+    expect(byTestId('record-video')).not.equals(null)
+    expect(retries.waits).to.have.length(1)
+
+    fake.access = async () => {
+      throw new HttpError('notFound', 'Not found')
+    }
+    await retries.run()
+    await gone()
+    expect(text()).equals('')
+    expect(retries.pending()).equals(0)
+    expect(retries.waits).to.have.length(1)
+  })
+
+  it('U19 asks nothing in the background, and once on coming to the front', async function () {
+    const fake = fakeClient()
+    let asked = 0
+    fake.access = async () => {
+      asked += 1
+      throw offline()
+    }
+    const appState = fakeAppState()
+    await drawPhone(fake, { hasVideo: true }, phoneModule(), appState)
+    expect(retries.pending()).equals(1)
+    await appState.turn('background')
+    expect(retries.pending()).equals(0)
+    expect(asked).equals(1)
+
+    fake.access = async () => {
+      asked += 1
+      return await films()
+    }
+    await appState.turn('active')
+    expect(asked).equals(2)
+    expect(retries.pending()).equals(0)
+    expect(byTestId('record-video')).not.equals(null)
+  })
+
+  it('U20 sets no timer for a failure that comes once the panel has gone', async function () {
+    const fake = fakeClient()
+    const native = phoneModule()
+    await drawPhone(fake, { hasVideo: true }, native)
+    const reads = heldCameras(fake)
+    let fail: (error: Error) => void = () => undefined
+    await uploaded(native)
+    fake.access = async () =>
+      await new Promise((_resolve, reject) => {
+        fail = reject
+      })
+    await poll()
+    expect(reads).to.have.length(1)
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    await reads[0].fail()
+    await act(async () => {
+      fail(offline())
+      await delay(10)
+    })
+    expect(retries.waits).deep.equals([])
+  })
+
+  for (const [first, second] of [
+    ['whole', 'whole'],
+    ['whole', 'cameras'],
+    ['cameras', 'whole']
+  ]) {
+    it(`U25 passes over an older answer: a slow ${first} read, then a ${second} one`, async function () {
+      const fake = fakeClient()
+      fake.mine = [LIVE]
+      const native = phoneModule()
+      await drawPhone(fake, { hasVideo: true }, native)
+      const reads = heldCameras(fake)
+      for (const kind of [first, second])
+        if (kind === 'whole') await poll()
+        else await uploaded(native)
+      expect(reads).to.have.length(2)
+      await reads[1].answer([ENDED])
+      await gone()
+      expect(state()).equals('Ended')
+      await reads[0].answer([LIVE])
+      await gone()
+      expect(state()).equals('Ended')
+      expect(retries.waits).deep.equals([])
+    })
+  }
+
+  const OTHER_LIVE = { ...LIVE, id: 'two', label: 'First Base' }
+  const OTHER_ENDED = { ...OTHER_LIVE, state: 'ended' as const }
+
+  /** Two cameras, one of them being deleted, until a test answers it. */
+  async function deleting(): Promise<{
+    reads: ReturnType<typeof heldCameras>
+    deleted: (mine: LiveStream[]) => Promise<void>
+  }> {
+    const fake = fakeClient()
+    fake.mine = [ENDED, OTHER_LIVE]
+    await drawPhone(fake, { hasVideo: true })
+    const reads = heldCameras(fake)
+    let answer: (list: GameLiveStreams) => void = () => undefined
+    fake.client.discardLiveStream = async () =>
+      await new Promise(resolve => {
+        answer = resolve
+      })
+    await poll()
+    expect(reads).to.have.length(1)
+    await pressId('angle-delete-one')
+    await pressId('delete-video-confirm')
+    return {
+      reads,
+      deleted: async mine => {
+        await act(async () => {
+          answer(listOf(mine))
+          await delay(20)
+        })
+        await settle()
+      }
+    }
+  }
+
+  it('U25 never brings a deleted camera back from a read begun before', async function () {
+    const { reads, deleted } = await deleting()
+    await deleted([OTHER_LIVE])
+    await gone()
+    expect(state()).equals(undefined)
+    await reads[0].answer([ENDED, OTHER_LIVE])
+    await gone()
+    expect(state()).equals(undefined)
+    expect(state('two')).contains('Live')
+  })
+
+  for (const order of ['before', 'after'])
+    for (const fails of [false, true])
+      it(`U25 reads the cameras after a delete, whose list is older than a read answered just ${order} it${fails ? ', and again when that fails' : ''}`, async function () {
+        const { reads, deleted } = await deleting()
+        const late = async (): Promise<void> => {
+          await reads[0].answer([ENDED, OTHER_ENDED])
+        }
+        if (order === 'before') await late()
+        await deleted([OTHER_LIVE])
+        if (order === 'after') await late()
+        expect(reads, 'one more').to.have.length(2)
+        if (fails) {
+          await reads[1].fail()
+          expect(retries.pending()).equals(1)
+          await retries.run()
+          expect(reads).to.have.length(3)
+        }
+        await reads[reads.length - 1].answer([OTHER_ENDED])
+        await gone()
+        expect(state('two')).equals('Ended')
+        expect(state()).equals(undefined)
+        expect(retries.pending()).equals(0)
+      })
+})
+
+describe('the phone camera list after a failed read, as it moves', function () {
+  lateAnswerCases(drawPhone, 'U26', 'U26')
+
+  it('U26 crosses "No videos" to a take waiting on this phone', async function () {
+    const fake = fakeClient()
+    const cameras = failingCameras(fake)
+    fake.access = async () => {
+      throw offline()
+    }
+    const native = fakePhoneStreamModule({
+      capabilities: CAN_RECORD,
+      recordings: [take()]
+    })
+    const { again } = await drawPhone(fake, {}, native)
+    await gone()
+    const empty = byTestId('stream-empty-state')
+    expect(empty).not.equals(null)
+    fake.access = films
+    cameras.failing = true
+    await again()
+    expect(leaving(empty)).equals(false)
+    cameras.failing = false
+    await again()
+    expect(byTestId('stream-empty-state')).equals(empty)
+    expect(leaving(empty)).equals(true)
+    expect(leaving(byTestId('upload-row-liv_1'))).equals(false)
+    await gone()
+    expect(byTestId('stream-empty-state')).equals(null)
+    expect(byTestId('upload-row-liv_1')).not.equals(null)
+  })
+
+  it('U26 draws "No videos" at once signed out, and shrinks it out, asking for nothing', async function () {
+    const fake = fakeClient()
+    let asked = 0
+    fake.access = async () => {
+      asked += 1
+      return await films()
+    }
+    const appState = fakeAppState()
+    const { draw } = await drawPhone(
+      fake,
+      { signedIn: false },
+      undefined,
+      appState
+    )
+    const empty = byTestId('stream-empty-state')
+    expect(easing(empty)!.style.height, 'from the first').equals('auto')
+    expect(appState.listening()).equals(0)
+    await draw({ hasVideo: true })
+    expect(byTestId('stream-empty-state')).equals(empty)
+    expect(leaving(empty)).equals(true)
+    expectMoved(await during(height(empty)), 'shrinks')
+    expect(text()).equals('')
+    await draw({ hasVideo: false })
+    expectMoved(
+      await during(() => height(byTestId('stream-empty-state'))()),
+      'grows'
+    )
+    expect(asked + fake.listed).equals(0)
+    expect(appState.listening()).equals(0)
+  })
+
+  it('U26 keeps the section up under the name sheet when the role goes, until it is closed', async function () {
+    const fake = fakeClient()
+    fake.access = films
+    const { again } = await drawPhone(fake, { hasVideo: true })
+    const title = camerasTitle()
+    expectMoved(await during(height(title)), 'grows')
+    await pressId('record-video')
+    const sheet = byTestId('angle-name-prompt')
+    expect(sheet).not.equals(null)
+    fake.access = viewer()
+    await again()
+    await gone()
+    expect(leaving(title)).equals(false)
+    expect(byTestId('angle-name-prompt')).equals(sheet)
+
+    await press(button('Cancel'))
+    expect(byTestId('angle-name-prompt'), 'sliding away').equals(sheet)
+    expect(leaving(title)).equals(true)
+    expectMoved(await during(height(title)), 'shrinks')
+    expect(byTestId('record-video')).equals(null)
+    await settle()
+    expect(byTestId('angle-name-prompt')).equals(null)
+  })
+
+  it('U26 does the same under a camera’s action sheet, which opens afresh each time', async function () {
+    const fake = fakeClient()
+    fake.access = films
+    fake.mine = [LIVE]
+    fake.end = async () => {
+      throw new Error('No signal')
+    }
+    const { again } = await drawPhone(fake, { hasVideo: true })
+    await gone()
+    const title = camerasTitle()
+    const end = (): string | null | undefined =>
+      byTestId('stream-action-end')?.textContent
+    await pressId('angle-more-one')
+    await pressId('stream-action-end')
+    await pressId('stream-action-end')
+    expect(text()).contains('No signal')
+    await pressId('stream-action-end')
+    expect(end()).equals('Tap again: End')
+    await press(button('Cancel'))
+    expect(end(), 'sliding away').equals('Tap again: End')
+    await settle()
+    expect(end()).equals(undefined)
+
+    await pressId('angle-more-one')
+    expect(end()).equals('End')
+    expect(text()).not.contains('No signal')
+    fake.access = viewer()
+    await again()
+    await gone()
+    expect(leaving(title)).equals(false)
+    await press(button('Cancel'))
+    expect(end(), 'sliding away').equals('End')
+    expect(leaving(title)).equals(true)
+    expectMoved(await during(height(title)), 'shrinks')
+    expect(byTestId('record-video')).equals(null)
+    await settle()
+    expect(end()).equals(undefined)
+  })
+
+  it('U26 leaves another camera’s action sheet up when an older one’s action finishes', async function () {
+    const fake = fakeClient()
+    fake.mine = [{ ...LIVE, state: 'idle' }]
+    fake.others = [{ ...LIVE, id: 'two', state: 'idle' }]
+    let finish: () => void = () => undefined
+    fake.end = async () => {
+      await new Promise<void>(resolve => {
+        finish = resolve
+      })
+      return stream()
+    }
+    await drawPhone(fake, { hasVideo: true })
+    await pressId('angle-more-one')
+    await pressId('stream-action-end')
+    if (fake.acted.length === 0) await pressId('stream-action-end')
+    expect(fake.acted).deep.equals(['end one'])
+    await press(button('Cancel'))
+    await settle()
+    await pressId('angle-more-two')
+    await act(async () => {
+      finish()
+      await delay(20)
+    })
+    await settle()
+    expect(sheetActions()).deep.equals(['end'])
+  })
+
+  for (const [reduced, motion] of [
+    [false, 'slide'],
+    [true, 'fade']
+  ] as const)
+    it(`U26 has the action and End sheets ${motion} with Reduce Motion ${reduced ? 'on' : 'off'}`, async function () {
+      const restore = preferMotion(reduced)
+      try {
+        const fake = fakeClient()
+        fake.mine = [{ ...LIVE, deviceId: OTHER_DEVICE }]
+        await drawPhone(fake, { hasVideo: true })
+        await pressId('angle-more-one')
+        expect(
+          propsWith(byTestId('stream-action-end'), 'animationType')
+            .animationType
+        ).equals(motion)
+        await press(button('Cancel'))
+        await settle()
+        await pressId('angle-end-one')
+        expect(
+          propsWith(byTestId('end-camera-sheet'), 'animationType').animationType
+        ).equals(motion)
+      } finally {
+        restore()
+      }
+    })
+
+  it('U26 grows the panel’s message in and shrinks it out, each with its gap', async function () {
+    const fake = fakeClient()
+    fake.mine = [stream({ id: 'one' })]
+    fake.next = async () => {
+      throw new HttpError('gone', 'This camera was ended')
+    }
+    await drawPhone(fake, { hasVideo: true })
+    await gone()
+    await pressId('angle-row-one')
+    const line = byTestId('camera-panel-message')
+    expect(line?.textContent).equals('This camera was ended')
+    expect(easing(line)!.style.marginTop).equals('-14px')
+    expectMoved(await during(height(line)), 'grows')
+    await pressId('record-video')
+    expect(leaving(line)).equals(true)
+    expect(line?.textContent).equals('This camera was ended')
+    expectMoved(await during(height(line)), 'shrinks')
+    expect(byTestId('camera-panel-message')).equals(null)
+  })
+
+  it('U26 crosses the panel’s message to another camera’s', async function () {
+    const fake = fakeClient()
+    fake.mine = [
+      stream({ id: 'liv_1', label: 'Home Plate' }),
+      stream({ id: 'liv_2', label: 'Dugout', slot: 2 })
+    ]
+    const native = fakePhoneStreamModule({
+      capabilities: CAN_RECORD,
+      recordings: ['liv_1', 'liv_2'].map(liveStreamId =>
+        take({
+          liveStreamId,
+          uploadId: `upl_${liveStreamId}`,
+          uploadRunning: true
+        })
+      )
+    })
+    await drawPhone(fake, { hasVideo: true }, native)
+    await gone()
+    await pressId('angle-row-liv_1')
+    await gone()
+    const [first] = linesOf('camera-panel-message')
+    expect(first).contains('Home Plate is still uploading')
+    await pressId('angle-row-liv_2')
+    const [second, ...old] = linesOf('camera-panel-message')
+    expect(second).contains('Dugout is still uploading')
+    expect(old).deep.equals([`${first}, leaving`])
+    await gone()
+    expect(linesOf('camera-panel-message')).deep.equals([second])
   })
 })
 

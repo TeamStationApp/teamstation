@@ -10,6 +10,7 @@ import {
   phoneStreamActions,
   runStreamAction
 } from '../components/streamActions'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
@@ -48,6 +49,7 @@ export function StreamActionSheet(
   const { visible, client, gameId, stream, mine, elsewhere } = props
   const { onClose, onChanged, onDismiss } = props
   const styles = getStyles(useTheme())
+  const reduced = useMotionPreference(true)
   const [armed, setArmed] = useState<PhoneStreamAction | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
@@ -91,7 +93,7 @@ export function StreamActionSheet(
   return (
     <Modal
       transparent
-      animationType="slide"
+      animationType={reduced ? 'fade' : 'slide'}
       visible={visible}
       onRequestClose={onClose}
       onDismiss={onDismiss}
