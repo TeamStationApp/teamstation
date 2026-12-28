@@ -8,6 +8,41 @@ import { compactSnapCrop, homeGlyphCenters } from './tabBarLogic'
 
 type Handset = Awaited<ReturnType<typeof openTabBar>>
 
+/** What `openAccessibility` needs of a phone. */
+type SettingsPhone = Pick<Handset, 'hierarchy' | 'scrollUntilVisible' | 'tapOn'>
+
+/**
+ * Opens Accessibility from wherever Settings was left: iOS brings it back on
+ * the page last used, so its Back is tapped until the main list shows. That
+ * list may be scrolled past the row, so it is looked for both ways.
+ */
+export async function openAccessibility(
+  handset: SettingsPhone,
+  settle = 700
+): Promise<void> {
+  for (let page = 0; page < 6; page++) {
+    const back = boxOf(
+      flatten(await handset.hierarchy()).find(node => node.id === 'BackButton')
+    )
+    if (back == null) break
+    await handset.tapOn({
+      point: `${Math.round(back.x + back.width / 2)},${Math.round(back.y + back.height / 2)}`
+    })
+    await delay(settle)
+  }
+  const look = async (direction: 'DOWN' | 'UP'): Promise<void> => {
+    await handset.scrollUntilVisible({
+      element: { text: 'Accessibility' },
+      direction,
+      timeout: 10000
+    })
+  }
+  await look('DOWN').catch(async () => {
+    await look('UP')
+  })
+  await handset.tapOn({ text: 'Accessibility' })
+}
+
 /** Open the real iOS preference and read its switch before changing it. */
 async function motionSwitch(
   handset: Handset
@@ -19,14 +54,7 @@ async function motionSwitch(
       () => false
     )
   if (!(await visible('Reduce Motion'))) {
-    if (!(await visible('Motion'))) {
-      await handset.scrollUntilVisible({
-        element: { text: 'Accessibility' },
-        direction: 'DOWN',
-        timeout: 10000
-      })
-      await handset.tapOn({ text: 'Accessibility' })
-    }
+    if (!(await visible('Motion'))) await openAccessibility(handset)
     await handset.scrollUntilVisible({
       element: { text: 'Motion' },
       direction: 'DOWN',
