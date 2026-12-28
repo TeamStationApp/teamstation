@@ -629,12 +629,22 @@ async function tagHistory(ctx: HarnessContext): Promise<void> {
     ).to.not.equal(undefined)
     const pill = centre(videos.bounds!)
     await m.tapOnPoint(tapPoint(pill))
-    // Host 01 in full to a viewer who may see full names, `Host 0` otherwise.
-    await m.assertVisible({ text: 'Strikeout: Host 0.*', timeout: 20000 })
-    // In points, kept clear of the screen's edges: a short phone's 700 sits
-    // on its home gesture.
     let card: Node | undefined
     if (browser) {
+      const listed = (nodes: Node[]): Node | undefined =>
+        nodes.find(
+          node =>
+            (node.text ?? '').startsWith('Play highlight: Strikeout: Host 0') &&
+            node.bounds != null &&
+            node.bounds.width > 0
+        )
+      // Listed, not on screen: under Safari's Top toolbar the card starts
+      // below the screen, and the strokes under here bring it up.
+      await until(
+        async () => listed(await flat()) != null,
+        'The highlights must list the tagged play',
+        20000
+      )
       // Safari names the card by its button's own label alone, "Play
       // highlight: Strikeout: Host 01" (GameScreen.tsx HighlightRow): the
       // EventTagText inside it, which reads the tag, is not in its tree, so
@@ -648,12 +658,7 @@ async function tagHistory(ctx: HarnessContext): Promise<void> {
       for (let attempt = 0; ; attempt++) {
         const nodes = await flat()
         const height = screenHeightOf(nodes) ?? 852
-        const found = nodes.find(
-          node =>
-            (node.text ?? '').startsWith('Play highlight: Strikeout: Host 0') &&
-            node.bounds != null &&
-            node.bounds.width > 0
-        )
+        const found = listed(nodes)
         // What covers the page's foot: the bottom navigation and Safari's
         // toolbar.
         const covers = nodes
@@ -684,6 +689,10 @@ async function tagHistory(ctx: HarnessContext): Promise<void> {
         await sleep(500)
       }
     } else {
+      // Host 01 in full to a viewer who may see full names, `Host 0` otherwise.
+      await m.assertVisible({ text: 'Strikeout: Host 0.*', timeout: 20000 })
+      // In points, kept clear of the screen's edges: a short phone's 700 sits
+      // on its home gesture.
       await safeSwipe(
         m,
         { x: 360, y: 700 },
