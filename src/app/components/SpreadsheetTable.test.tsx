@@ -13,6 +13,7 @@ import {
   unmount
 } from '../../test/gameFormDom'
 import { layOutEach } from '../../test/revealDom'
+import { fakeWindowSize } from '../../test/windowSize'
 import { InPlaceFade } from './InPlaceFade'
 import {
   SpreadsheetCell,
@@ -405,4 +406,131 @@ describe('a table typed in place', () => {
       for (const one of undo.reverse()) one()
     }
   })
+
+  const BANDS = ['Majors', 'Minors'].map((title, at) => ({
+    id: title,
+    title,
+    tint: at === 0 ? '#1D4ED8' : '#B91C1C'
+  }))
+  const BANDED = BANDS.flatMap(band =>
+    COLUMNS.map(column => ({ ...column, id: `${band.id}-${column.id}`, band }))
+  )
+  const heading = (words: string): HTMLElement =>
+    [...document.querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+      node => node.textContent === words
+    )!
+  /** The coloured box a band's name is pinned in. */
+  const bandOf = (title: string): HTMLElement =>
+    cell(`spreadsheet-band-${title}`).parentElement!.parentElement!
+  /** The box an element is in that has a width of its own. */
+  const widthOf = (node: HTMLElement): string => {
+    let at = node
+    while (at.style.width === '') at = at.parentElement!
+    return at.style.width
+  }
+
+  it('fills each band’s heading over its columns, both halves as high', async () => {
+    let show: (columns: typeof BANDED) => void = () => undefined
+    function Host(): React.ReactElement {
+      const [columns, setColumns] = useState(BANDED)
+      show = setColumns
+      return <Numbers columns={columns} />
+    }
+    await mount(<Host />)
+    for (const { title } of BANDS) {
+      const box = bandOf(title)
+      expect(getComputedStyle(box).height).equals('51px')
+      expect(widthOf(heading(title))).equals('192px')
+    }
+    expect(getComputedStyle(bandOf('Majors')).backgroundColor).equals(
+      'rgb(29, 78, 216)'
+    )
+    // The names' half has a blank row as high over its own heading.
+    const blank = heading('Team').parentElement!.previousElementSibling!
+    expect(getComputedStyle(blank).height).equals('52px')
+    // As a column goes, its band is as wide as what is left of it.
+    await act(async () => {
+      show(BANDED.slice(0, 3))
+    })
+    await settle(500)
+    expect(widthOf(heading('Minors'))).equals('96px')
+  })
+
+  it('gives a row the height asked for, its name and cells at its top, with a picture', async () => {
+    await mount(
+      <Numbers
+        rowHeight={row => (row.id === 'owls' ? 128 : 64)}
+        picture={row => <span data-testid={`picture-${row.id}`} />}
+      />
+    )
+    const rowOf = (node: Element): HTMLElement => {
+      let at = node as HTMLElement
+      while (getComputedStyle(at).borderBottomWidth !== '1px')
+        at = at.parentElement!
+      return at
+    }
+    const heights = ['hawks', 'owls'].flatMap(id =>
+      [cell(`picture-${id}`), cell(`${id}/f1`)].map(node => {
+        const { height, alignItems } = getComputedStyle(rowOf(node))
+        return `${height} ${alignItems}`
+      })
+    )
+    expect(heights).deep.equals([
+      '64px flex-start',
+      '64px flex-start',
+      '128px flex-start',
+      '128px flex-start'
+    ])
+  })
+
+  it('leaves a table without any of these as it was', async () => {
+    await mount(<Numbers />)
+    expect(heading('Team').parentElement!.previousElementSibling).equals(null)
+    expect(cell('spreadsheet-foot')).equals(null)
+  })
+
+  for (const reduced of [false, true])
+    it(`stands a foot under its own band, and shrinks it out${reduced ? ', with Reduce Motion on too' : ''}`, async () => {
+      let show: (foot: boolean) => void = () => undefined
+      function Host(): React.ReactElement {
+        const [foot, setFoot] = useState(false)
+        show = setFoot
+        return (
+          <Numbers
+            columns={BANDED}
+            foot={
+              foot
+                ? { bandId: 'Minors', size: 'one', content: <b>Share</b> }
+                : undefined
+            }
+          />
+        )
+      }
+      const undo = [
+        preferMotion(reduced),
+        layOutEach(() => 60),
+        fakeWindowSize({ width: 1200 })
+      ]
+      try {
+        await mount(<Host />)
+        await act(async () => {
+          show(true)
+        })
+        await settle(500)
+        const band = [...cell('spreadsheet-foot').querySelectorAll('b')]
+        expect(band.map(node => node.textContent)).deep.equals(['Share'])
+        expect(widthOf(band[0])).equals('192px')
+        await act(async () => {
+          show(false)
+        })
+        await settle(40)
+        const going = parseFloat(cell('spreadsheet-foot').style.height)
+        expect(going).greaterThan(0)
+        expect(going).lessThan(60)
+        await settle(500)
+        expect(cell('spreadsheet-foot')).equals(null)
+      } finally {
+        for (const one of undo.reverse()) one()
+      }
+    })
 })

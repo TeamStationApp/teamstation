@@ -63,18 +63,18 @@ import { holdUnseen, letGo, tapUnderHeld } from '../../../rigs/unseenMoves'
  *   crossover on the home team's league's fields, no team or coach in two
  *   places, home and away even, and both leagues' own games placed; what the
  *   preview says of them, and the motion of its options and filters; a group
- *   whose games did not all fit; and nothing said of pairing until Eastside is
- *   read.
+ *   whose games did not all fit; and nothing said of a group's numbers until
+ *   Eastside is read.
  * - `reject-and-recalculate`: a rejected crossover is placed again in the same
  *   run, with both leagues' games and the group kept; and the motion of
  *   rejecting one and of adding it back by hand.
  * - `three-and-same-league`: three leagues in one group; a group of two
- *   divisions of one league; the switches of step 9; and the motion of the
+ *   divisions of one league; the switches of step 10; and the motion of the
  *   steps and the early warnings as a league joins and a number changes.
  */
 
 const SIZE = { width: 1280, height: 900 }
-/** Tall enough for steps 1 to 6 at once, and for step 6 to the last button. */
+/** Tall enough for steps 1 to 7 at once, and for step 7 to the last button. */
 const FILM = { width: 1280, height: 2000 }
 
 /** Watches the build's log from the page's first load. */
@@ -93,7 +93,7 @@ async function open(
   const s: Session = { ctx, web, reduced: false, reports: [] }
   await saveRun(s, world, added, groups)
   await visit(s, schedulerPath(world))
-  await pageHolds(web, 'Step 9: Other constraints')
+  await pageHolds(web, 'Step 10: Other constraints')
   return s
 }
 
@@ -311,10 +311,10 @@ async function twoLeagues(ctx: HarnessContext): Promise<void> {
   await letIn()
   await waitForBuild(s)
   await s.web.page.waitForSelector(
-    '[data-testid="group-cell-grp_majors-interleagueGames"]:not([aria-disabled="true"])',
+    `${interleagueCss(world)}:not([aria-disabled="true"])`,
     { timeout: 10_000 }
   )
-  expect(await bodyText(s.web)).not.includes('can’t pair up')
+  expect(await bodyText(s.web)).not.includes('interleague games instead of')
   const teams = await teamsOf(s, world, ['westside', 'eastside'])
   const found = await built(s)
   const log = await buildLog(s.web)
@@ -660,6 +660,10 @@ async function warned(s: Session, words: string, there = true): Promise<void> {
   )
 }
 
+/** Westside's own Majors' # Interleague, in step 6. */
+const interleagueCss = (world: World): string =>
+  `[data-testid="interleague-cell-${divisionOf(world, 'westside', 'Majors')}-interleague"]`
+
 const totalCss = (division: string): string =>
   `[data-testid="grid-cell-${division}-regularGames"]`
 
@@ -723,7 +727,7 @@ async function setupHeld(
 
 /**
  * Opens the steps with one league still to be read, which say nothing of
- * pairing or of early warnings and hold the group's cells until then, and
+ * its numbers or of early warnings and hold the group's cells until then, and
  * answers what lets it be read.
  */
 async function unreadOpened(
@@ -734,16 +738,19 @@ async function unreadOpened(
   const letIn = await setupHeld(s, setupPath(leagueOf(world, league)))
   await visit(s, schedulerPath(world))
   await s.web.page.waitForSelector(
-    '[data-testid="group-cell-grp_majors-interleagueGames"][aria-disabled="true"]',
+    `${interleagueCss(world)}[aria-disabled="true"]`,
     { timeout: 30_000 }
   )
+  const called = league[0].toUpperCase() + league.slice(1)
+  await labelled(s.web, `${called} ${world.nonce}, Majors: not read yet`)
   await behindLoaded(s)
   await s.web.m.waitForAnimationToEnd()
   const said = await bodyText(s.web)
-  expect(said).includes('Step 9: Other constraints')
+  expect(said).includes('Step 10: Other constraints')
   expect(said).includes('Early warnings')
   for (const claim of [
-    'can’t pair up',
+    'interleague games instead of',
+    'asks for',
     'No early warnings.',
     'an odd number',
     'Must fix'
@@ -792,7 +799,7 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
     const steps = async (s: Session): Promise<void> => {
       const { web } = s
       if (s.filming === true) {
-        // Fifteen teams of 3 is odd: the yellow card, over the grids.
+        // Five teams of 3 and ten of 2 is odd: a note, over the grids.
         await saveRun(
           s,
           world,
@@ -801,14 +808,12 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
         )
         await visit(s, schedulerPath(world))
         await waitForBuild(s)
-        const interleague =
-          '[data-testid="group-cell-grp_majors-interleagueGames"]'
-        await motion(s, 'yellow card', async () => {
-          await typed(s, interleague, '3')
-          await pageHolds(web, 'Majors can’t pair up: 15 teams')
+        await motion(s, 'note', async () => {
+          await typed(s, interleagueCss(world), '3')
+          await pageHolds(web, 'will play 2 interleague games instead of 3.')
         })
-        await motion(s, 'no yellow card', async () => {
-          await typed(s, interleague, '2')
+        await motion(s, 'no note', async () => {
+          await typed(s, interleagueCss(world), '2')
         })
       }
       await saveRun(
@@ -940,7 +945,10 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
       'last league read',
       async () => {
         await letIn()
-        await pageHolds(s.web, 'Majors can’t pair up: 15 teams')
+        await pageHolds(
+          s.web,
+          `Westside ${world.nonce} Majors: 1 of its 5 teams will play 2 interleague games instead of 3.`
+        )
       },
       [
         called,
@@ -964,7 +972,7 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
     [majorsGroup(world, keys, 4)]
   )
   const { web } = s
-  // A row of step 9 is its switch, wherever it is pressed.
+  // A row of step 10 is its switch, wherever it is pressed.
   for (const label of [
     'Count interdivision games in both divisions',
     'Avoid manager/head coach double bookings'
@@ -985,7 +993,7 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
       )
     }
   }
-  expect(await bodyText(web)).includes('Step 9: Other constraints')
+  expect(await bodyText(web)).includes('Step 10: Other constraints')
   // The whole page at once, in a window tall enough for it.
   const tall = await session(ctx, 'admin', TALL)
   await visit(tall, schedulerPath(world))

@@ -1,15 +1,17 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, useState } from 'react'
 import { Platform, ScrollView } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import type { SetupDivision } from '../../common/divisionScheduling'
+import { standingText } from '../../test/fadingCopy'
 import { propsAbove } from '../../test/fiberProps'
 import {
   fill,
   find,
   mount,
+  preferMotion,
   press,
   settle,
   text,
@@ -106,7 +108,7 @@ describe('the division schedule grid', () => {
           'Constraints',
           'Game MINS',
           'Between MINS',
-          '# Total',
+          '# Games',
           '# Regular',
           '# Exhibition',
           'Doubleheaders',
@@ -119,7 +121,7 @@ describe('the division schedule grid', () => {
       'Constraints',
       'Game MINS',
       'Between MINS',
-      '# Total',
+      '# Games',
       'Doubleheaders',
       'Max weekday games',
       'Max weekend games',
@@ -130,7 +132,7 @@ describe('the division schedule grid', () => {
     expect(hasLabel('Demo Regular Time between games in minutes: 15')).equals(
       true
     )
-    expect(hasLabel('Demo Regular Total games: 5')).equals(true)
+    expect(hasLabel('Demo Regular Games: 5')).equals(true)
     // Exhibition games are not scheduled: no column shows or edits them.
     expect(hasLabel('Demo Regular Exhibition games: 2')).equals(false)
     expect(
@@ -180,7 +182,7 @@ describe('the division schedule grid', () => {
     for (const label of [
       'Demo Fall Time between games in minutes: 15',
       'Demo Regular Game length in minutes: 120',
-      'Demo Regular Total games: 5'
+      'Demo Regular Games: 5'
     ]) {
       await tapLabel(label)
       expect(hasLabel(`Edit ${label.replace(/: \d+$/, '')}`)).equals(true)
@@ -587,12 +589,76 @@ describe('one league’s division schedule grid in a run', () => {
     expect(text()).includes('# Interleague')
   })
 
-  it('checks and greys a division in a group, whose size, minutes and interleague games are its group’s', async () => {
+  it('fades the numbers a group’s tables set over the old ones, in place', async () => {
+    const back = preferMotion(false)
+    let set: (changes: Partial<SetupDivision['settings']>) => void = () =>
+      undefined
+    function Host(): React.ReactElement {
+      const [settings, setSettings] = useState(DIVISION.settings)
+      set = changes => {
+        setSettings(before => ({ ...before, ...changes }))
+      }
+      return (
+        <DivisionScheduleGrid
+          groupOf={() => ({ interleague: 3 })}
+          divisions={[{ ...DIVISION, settings }]}
+          onEdit={() => undefined}
+          onSaveNumber={async () => null}
+          onOpenDivision={() => undefined}
+          onOpenDivisionPage={() => undefined}
+          onChooseDays={() => undefined}
+        />
+      )
+    }
+    try {
+      await mount(<Host />)
+      const cells = [
+        'Size: ',
+        'Game length in minutes: ',
+        'Time between games in minutes: ',
+        'Games: '
+      ].map(name =>
+        document.querySelector(`[aria-label^="${DIVISION.name} ${name}"]`)!
+      )
+      expect(cells.map(cell => cell.textContent)).deep.equals([
+        'T-ball',
+        '120',
+        '15',
+        '5'
+      ])
+      await act(async () => {
+        set({
+          fieldSize: '46/60',
+          gameMinutes: 90,
+          bufferMinutes: 10,
+          regularGames: 8
+        })
+      })
+      expect(cells.map(cell => standingText(cell))).deep.equals([
+        '46/60',
+        '90',
+        '10',
+        '8'
+      ])
+      // Each old one is still on its way out, over the new.
+      expect(cells.map(cell => cell.textContent)).deep.equals([
+        '46/60T-ball',
+        '90120',
+        '1015',
+        '85'
+      ])
+    } finally {
+      back()
+    }
+  })
+
+  it('checks and greys a division in a group, whose size, minutes and games are set with its group', async () => {
     await mountGrid({ sea_a: 3 })
     const own = [
       'Size: T-ball',
       'Game length in minutes: 120',
-      'Time between games in minutes: 15'
+      'Time between games in minutes: 15',
+      'Games: 5'
     ]
     for (const cell of own) {
       expect(
@@ -609,8 +675,20 @@ describe('one league’s division schedule grid in a run', () => {
     expect(labelled('sea_a # Interleague: 3')).not.equals(null)
     // The rest of its row is still its own.
     await tapLabel('sea_a Doubleheaders: Allowed')
-    await tapLabel('sea_a Total games: 5')
+    await tapLabel('sea_a Most games a team plays on weekdays in a week: 1')
     expect(document.querySelector('input')).not.equals(null)
+    await act(async () => {
+      document.querySelector('input')!.dispatchEvent(
+        new window.KeyboardEvent('keydown', {
+          key: 'Tab',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true
+        })
+      )
+    })
+    // Back past its games and minutes, there is no cell before it to open.
+    expect(document.querySelector('input')).equals(null)
     // One in no group: its own box and cells, and no interleague game.
     await tapLabel('Auto-schedule sea_b')
     await tapLabel('sea_b Size: T-ball')

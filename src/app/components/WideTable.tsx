@@ -1,7 +1,15 @@
-import React, { createContext, useContext, useMemo, useRef } from 'react'
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useRef
+} from 'react'
 import { Platform, ScrollView, View } from 'react-native'
+import { useAnimatedRef, useScrollOffset } from 'react-native-reanimated'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { TableOffset } from './WideTableTitle'
 
 export interface WideTableProps {
   /**
@@ -9,6 +17,8 @@ export interface WideTableProps {
    * colour and rules then run to the edge.
    */
   flush?: boolean
+  /** It has a `WideTableTitle` in it, for its whole life. */
+  titled?: boolean
   children: React.ReactNode
 }
 
@@ -81,6 +91,17 @@ export function offsetShowing(
 export function WideTable(props: WideTableProps): React.ReactElement {
   const styles = getStyles(useTheme())
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null)
+  // Read on the animation thread, for its titles to follow in the same frame.
+  const follows = props.titled === true && Platform.OS !== 'web'
+  const followed = useAnimatedRef<ScrollView>()
+  const along = useScrollOffset(follows ? followed : null)
+  const attach = useCallback(
+    (node: React.ComponentRef<typeof ScrollView> | null) => {
+      scroll.current = node
+      if (follows) followed(node)
+    },
+    [followed, follows]
+  )
   const offset = useRef(0)
   const viewport = useRef(0)
   const held = useRef<{ x: number; until: number } | undefined>(undefined)
@@ -102,13 +123,14 @@ export function WideTable(props: WideTableProps): React.ReactElement {
   )
   return (
     <ScrollView
-      ref={scroll}
+      ref={attach}
       horizontal
       showsHorizontalScrollIndicator
       // A tap on another cell's input while one has the keyboard reaches
       // that cell, rather than only putting the keyboard away.
       keyboardShouldPersistTaps="handled"
-      scrollEventThrottle={16}
+      // Every frame for a title, on a screen that draws 120 a second too.
+      scrollEventThrottle={follows ? 1 : 16}
       onLayout={event => {
         viewport.current = event.nativeEvent.layout.width
       }}
@@ -139,7 +161,9 @@ export function WideTable(props: WideTableProps): React.ReactElement {
       */}
       <View style={styles.body}>
         <HoldContext.Provider value={hold}>
-          {props.children}
+          <TableOffset.Provider value={follows ? along : undefined}>
+            {props.children}
+          </TableOffset.Provider>
         </HoldContext.Provider>
       </View>
     </ScrollView>

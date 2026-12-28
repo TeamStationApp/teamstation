@@ -383,9 +383,9 @@ export function GroupDivisionsScreen({
           <StepHeader title="How it works" />
           <Text style={styles.meta}>
             Grouped divisions play interleague games against each other, set in
-            the group table. Tap a grouped division and another, then Group
-            Divisions, to add it to that group. Tap a grouped division, then
-            Ungroup, to take it out.
+            step 6. Tap a grouped division and another, then Group Divisions, to
+            add it to that group. Tap a grouped division, then Ungroup, to take
+            it out.
           </Text>
         </Moved>
       </MoveScope>

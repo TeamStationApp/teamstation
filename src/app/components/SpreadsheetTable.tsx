@@ -15,9 +15,11 @@ import {
   type NativeSyntheticEvent,
   Platform,
   Pressable,
+  type StyleProp,
   Text,
   TextInput,
-  View
+  View,
+  type ViewStyle
 } from 'react-native'
 import Animated, {
   type BaseAnimationBuilder,
@@ -48,6 +50,7 @@ import { useBreakpoint } from './useBreakpoint'
 import { useMotionPreference } from './useMotionPreference'
 import { useTextRem } from './useTextRem'
 import { WideTable, type WideTableSpan } from './WideTable'
+import { TITLE_CLIP, type TitleSpan, WideTableTitle } from './WideTableTitle'
 
 type Input = React.ComponentRef<typeof TextInput>
 type Button = React.ComponentRef<typeof View>
@@ -283,6 +286,11 @@ export interface SpreadsheetCellProps {
   /** It can't be opened. */
   disabled?: boolean
   keyboardType?: KeyboardTypeOptions
+  /**
+   * Its keys only leave it: Tab, Enter and a phone's Return keep what was
+   * typed and open no other cell.
+   */
+  leaves?: boolean
   /** Its button takes the focus as it is first drawn, on the web. */
   takesFocus?: boolean
   testID?: string
@@ -315,8 +323,9 @@ export function useOpening(open: boolean): string {
 /**
  * A value that turns into a text field with it selected when tapped. Enter
  * commits and moves down, Shift+Enter up, Tab right and Shift+Tab left; Esc
- * leaves it as it was. Leaving the field commits it. A refused text keeps the
- * cell open, the table saying why.
+ * leaves it as it was. One that `leaves` only closes, whichever key it is.
+ * Leaving the field commits it. A refused text keeps the cell open, the table
+ * saying why.
  */
 export function SpreadsheetCell(
   props: SpreadsheetCellProps
@@ -445,6 +454,7 @@ function OpenField({
   label,
   entry,
   twoLines = false,
+  leaves = false,
   keyboardType,
   testID,
   accepts,
@@ -491,7 +501,7 @@ function OpenField({
   /** A key's commit: a refused text stays, selected, to be typed over. */
   const commitByKey = (move: CellMove, text?: string): void => {
     keyed.current = true
-    if (commit(move, text)) return
+    if (commit(leaves ? 'stay' : move, text)) return
     keyed.current = false
     selectAllAfterFocus(input.current, () => draft.length)
   }
@@ -605,8 +615,10 @@ function OpenField({
         autoCapitalize="none"
         selectTextOnFocus
         keyboardType={keyboardType}
-        returnKeyType={twoLines ? 'default' : 'next'}
-        submitBehavior={twoLines ? 'newline' : 'submit'}
+        returnKeyType={twoLines ? 'default' : leaves ? 'done' : 'next'}
+        submitBehavior={
+          twoLines ? 'newline' : leaves ? 'blurAndSubmit' : 'submit'
+        }
         onFocus={() => {
           // A tick later too, so typing replaces the text on every platform.
           selectAllAfterFocus(input.current, () => draft.length)
@@ -640,6 +652,23 @@ export interface SpreadsheetColumn {
   spoken?: string
   /** Its title is pressed, for its rows in order. */
   onPress?: () => void
+  /** The heading it stands under with the columns beside it of the same one. */
+  band?: SpreadsheetBand
+}
+
+/** A heading over neighbouring columns, filled with its colour. */
+export interface SpreadsheetBand {
+  id: string
+  title: string
+  tint: string
+}
+
+/** What stands in a table's last row, under one of its bands. */
+export interface SpreadsheetFoot {
+  bandId: string
+  /** What decides its height. */
+  size: string
+  content: React.ReactNode
 }
 
 export interface SpreadsheetTableProps<R extends SpreadsheetRow> {
@@ -650,6 +679,21 @@ export interface SpreadsheetTableProps<R extends SpreadsheetRow> {
   cell: (row: R, column: SpreadsheetColumn) => React.ReactNode
   /** The head's height, in points; room for a title of two lines if left out. */
   headerHeight?: number
+  /**
+   * A row's height, in points, its rule included, where rows differ: its name
+   * and its cells then stand at its top.
+   */
+  rowHeight?: (row: R) => number
+  /** A picture before a row's name. */
+  picture?: (row: R) => React.ReactNode
+  /**
+   * A last row, which grows in and shrinks out, for something of one band's:
+   * under its columns, or on a phone, whose columns scroll, across the card.
+   * It moves the same with Reduce Motion on, so a page's arrangement leaves it
+   * out.
+   * Undefined without one; left out by a table that never has any.
+   */
+  foot?: SpreadsheetFoot
   /**
    * What a copy of a cell gives, or undefined for the browser's own. `typed`
    * is the whole text selected in its field, when that is open.
@@ -766,6 +810,59 @@ function ColumnBox({
 
 const CLIPPED = { overflow: 'hidden' as const }
 const INERT = { pointerEvents: 'none' as const }
+
+type DrawnColumns = Readonly<ReturnType<typeof useColumns>>
+
+/** The columns drawn that stand under one band, in order. */
+interface DrawnBand {
+  /** Undefined for columns under none. */
+  band: SpreadsheetBand | undefined
+  columns: DrawnColumns
+}
+
+function bandsOf(columns: DrawnColumns): DrawnBand[] {
+  const bands: DrawnBand[] = []
+  for (const drawn of columns) {
+    const { band } = drawn.column
+    const last = bands.at(-1)
+    if (last != null && last.band?.id === band?.id)
+      last.columns = [...last.columns, drawn]
+    else bands.push({ band, columns: [drawn] })
+  }
+  return bands
+}
+
+/**
+ * A box as wide as a band's columns are drawn, which comes and goes with them.
+ */
+function BandBox({
+  columns,
+  layout,
+  children
+}: {
+  columns: DrawnColumns
+  layout: BaseAnimationBuilder | undefined
+  children: React.ReactNode
+}): React.ReactElement {
+  const textRem = useTextRem()
+  const shown = columns.some(column => column.shown)
+  const shares = columns.map(({ share }) => share)
+  const widths = columns.map(({ column }) => textRem(column.widthRem))
+  const eased = useAnimatedStyle(() => ({
+    width: widths.reduce((sum, width, at) => sum + width * shares[at].value, 0),
+    opacity: Math.max(...shares.map(share => share.value))
+  }))
+  const whole = widths.reduce((sum, width) => sum + width, 0)
+  return (
+    <Animated.View
+      layout={shown ? layout : undefined}
+      aria-hidden={!shown}
+      style={[TITLE_CLIP, !shown && INERT, eased]}
+    >
+      <View style={{ width: whole }}>{children}</View>
+    </Animated.View>
+  )
+}
 
 /** The whole of a title its cell may cut, under a browser's pointer. */
 function hoverTitle(title: string | undefined): (node: unknown) => void {
@@ -888,6 +985,9 @@ function TableFrame<R extends SpreadsheetRow>({
   columns,
   cell,
   headerHeight,
+  rowHeight,
+  picture,
+  foot,
   copyText,
   onPaste,
   scrollToKeyboard,
@@ -997,14 +1097,32 @@ function TableFrame<R extends SpreadsheetRow>({
   )
   // With Reduce Motion on, what moves the table cross-fades it whole, except
   // in a render that changes its own height.
+  const heights = rowHeight == null ? '' : rows.map(rowHeight).join(' ')
   const { moved, resized } = useMovedAround(
-    new Map([[TABLE, `${why} ${rows.map(rowKey).join(' ')}`]])
+    new Map([
+      [
+        TABLE,
+        `${why} ${rows.map(rowKey).join(' ')} ${heights} ${foot?.size ?? ''}`
+      ]
+    ])
   )
   const head = [
     styles.row,
     { height: headerHeight ?? textRem(HEADER_HEIGHT_REM) }
   ]
-  const body = [styles.row, { height: textRem(SPREADSHEET_ROW_REM) }]
+  const bands = bandsOf(drawnColumns)
+  const spansOf = (columns: DrawnColumns): TitleSpan[] =>
+    columns.map(({ column, share }) => ({
+      width: textRem(column.widthRem),
+      share
+    }))
+  const banded = bands.some(({ band }) => band != null)
+  const bandHead = [styles.row, { height: textRem(HEADER_HEIGHT_REM) }]
+  const body = (row: R): StyleProp<ViewStyle> => [
+    styles.row,
+    rowHeight != null && styles.atTop,
+    { height: rowHeight?.(row) ?? textRem(SPREADSHEET_ROW_REM) }
+  ]
   /** One half of each row, which comes, goes and moves with its other half. */
   const half = (
     draw: (row: R) => React.ReactNode,
@@ -1018,6 +1136,7 @@ function TableFrame<R extends SpreadsheetRow>({
         appear={fresh && (view == null || !reduced)}
         fadesOut={view == null}
         paced
+        resizes={rowHeight != null}
         layout={shown ? reordered : undefined}
         onGone={() => {
           onGone?.(key)
@@ -1091,14 +1210,30 @@ function TableFrame<R extends SpreadsheetRow>({
           { width: textRem(phone ? PHONE_NAMES_REM : WIDE_NAMES_REM) }
         ]}
       >
+        {banded && <View style={bandHead} />}
         <View style={head}>
           <Text style={[styles.name, styles.headText]}>{nameTitle}</Text>
         </View>
         {half(row => (
           <View
-            style={[body, row.tint != null && { backgroundColor: row.tint }]}
+            style={[
+              body(row),
+              row.tint != null && { backgroundColor: row.tint }
+            ]}
           >
-            {onPressRow == null ? (
+            {picture != null ? (
+              <View
+                style={[
+                  styles.pictured,
+                  { height: textRem(SPREADSHEET_ROW_REM) - 1 }
+                ]}
+              >
+                {picture(row)}
+                <Text numberOfLines={2} style={[styles.rowName, styles.grows]}>
+                  {row.name}
+                </Text>
+              </View>
+            ) : onPressRow == null ? (
               <Text
                 numberOfLines={2}
                 style={[
@@ -1131,13 +1266,54 @@ function TableFrame<R extends SpreadsheetRow>({
         ))}
       </View>
       <View style={styles.cells}>
-        <WideTable>
+        <WideTable titled={banded}>
+          {banded && (
+            <View style={bandHead}>
+              {bands.map(({ band, columns }) => (
+                <BandBox
+                  key={band?.id ?? columns[0].key}
+                  columns={columns}
+                  layout={columnsReordered}
+                >
+                  {band != null && (
+                    <View
+                      style={[
+                        styles.band,
+                        {
+                          height: textRem(HEADER_HEIGHT_REM) - 1,
+                          backgroundColor: band.tint
+                        }
+                      ]}
+                    >
+                      <WideTableTitle
+                        before={spansOf(
+                          drawnColumns.slice(
+                            0,
+                            drawnColumns.indexOf(columns[0])
+                          )
+                        )}
+                        over={spansOf(columns)}
+                      >
+                        <Text
+                          testID={`spreadsheet-band-${band.id}`}
+                          numberOfLines={2}
+                          style={[styles.rowName, styles.onTint, styles.cell]}
+                        >
+                          {band.title}
+                        </Text>
+                      </WideTableTitle>
+                    </View>
+                  )}
+                </BandBox>
+              ))}
+            </View>
+          )}
           <View style={head}>
             {drawnColumns.map(at => inColumn(at, headTitle(at.column)))}
           </View>
           {half(
             row => (
-              <View style={body}>
+              <View style={body(row)}>
                 {drawnColumns.map(({ column, shown, share }) => (
                   <CellNode.Provider key={column.id} value={cell(row, column)}>
                     <CellBox
@@ -1156,6 +1332,33 @@ function TableFrame<R extends SpreadsheetRow>({
             ),
             drawn.gone
           )}
+          {!phone && (
+            <Reveal
+              eases
+              resizes
+              shown={foot != null}
+              appear
+              testID="spreadsheet-foot"
+            >
+              <View style={styles.foot}>
+                {bands.map(({ band, columns }) => (
+                  <BandBox
+                    key={band?.id ?? columns[0].key}
+                    columns={columns}
+                    layout={columnsReordered}
+                  >
+                    <InPlaceFade
+                      id={foot?.bandId === band?.id ? 'foot' : 'none'}
+                    >
+                      {foot?.bandId === band?.id && (
+                        <View style={styles.footCell}>{foot?.content}</View>
+                      )}
+                    </InPlaceFade>
+                  </BandBox>
+                ))}
+              </View>
+            </Reveal>
+          )}
         </WideTable>
       </View>
     </View>
@@ -1167,6 +1370,21 @@ function TableFrame<R extends SpreadsheetRow>({
       testID={testID}
     >
       {table}
+      {phone && (
+        <Reveal
+          eases
+          resizes
+          shown={foot != null}
+          appear
+          testID="spreadsheet-foot"
+        >
+          <InPlaceFade id={foot?.bandId ?? 'none'}>
+            <View style={[styles.footCell, styles.footAcross]}>
+              {foot?.content}
+            </View>
+          </InPlaceFade>
+        </Reveal>
+      )}
       <Reveal resizes shown={why !== ''}>
         <InPlaceFade id={why} hold>
           <Text accessibilityRole="alert" style={styles.error}>
@@ -1237,6 +1455,27 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.primaryTextColor
   },
   onTint: { color: '#FFFFFF' },
+  // A row that takes on a second line keeps its first where it was.
+  atTop: { alignItems: 'flex-start' as const },
+  pictured: {
+    flex: 1,
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: theme.rem(0.5),
+    paddingLeft: theme.rem(1),
+    paddingRight: theme.rem(0.375)
+  },
+  grows: { flex: 1 },
+  band: { justifyContent: 'center' as const },
+  foot: {
+    flexDirection: 'row' as const,
+    alignItems: 'flex-start' as const
+  },
+  footCell: {
+    paddingHorizontal: theme.rem(0.375),
+    paddingVertical: theme.rem(0.5)
+  },
+  footAcross: { paddingHorizontal: theme.rem(1) },
   cell: { paddingHorizontal: theme.rem(0.375) },
   button: { justifyContent: 'center' as const },
   value: { fontFamily: theme.regularTextFont },

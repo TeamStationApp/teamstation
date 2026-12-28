@@ -70,7 +70,8 @@ export interface GridGroup {
 const GROUP_COLUMNS: readonly GridColumn[] = [
   'fieldSize',
   'gameMinutes',
-  'bufferMinutes'
+  'bufferMinutes',
+  'regularGames'
 ]
 
 /** What a screen reader hears for a division's teams: every active team. */
@@ -115,7 +116,7 @@ export const GRID_COLUMNS: Column[] = [
   },
   {
     id: 'regularGames',
-    title: '# Total',
+    title: '# Games',
     widthRem: 5.5,
     value: division => String(division.settings.regularGames)
   },
@@ -414,7 +415,7 @@ export function DivisionScheduleGrid({
                           </Text>
                         </View>
                       )
-                    // Its group's, which the group's own table changes.
+                    // Its own among its group's, which the step before this one sets.
                     if (id === 'interleagueGames')
                       return (
                         <View
@@ -474,14 +475,16 @@ export function DivisionScheduleGrid({
                           onEdit(division.id, id)
                         }}
                       >
-                        <ValueText
-                          editable={
-                            group == null || !GROUP_COLUMNS.includes(id)
-                          }
-                          style={styles.value}
-                        >
-                          {value}
-                        </ValueText>
+                        <InPlaceFade id={value}>
+                          <ValueText
+                            editable={
+                              group == null || !GROUP_COLUMNS.includes(id)
+                            }
+                            style={styles.value}
+                          >
+                            {value}
+                          </ValueText>
+                        </InPlaceFade>
                       </Pressable>
                     )
                   })}

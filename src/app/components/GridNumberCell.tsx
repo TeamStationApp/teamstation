@@ -67,7 +67,7 @@ export const GRID_NUMBERS: Record<
 export const NUMBER_LABELS: Record<NumberColumn, string> = {
   gameMinutes: 'Game length in minutes',
   bufferMinutes: 'Time between games in minutes',
-  regularGames: 'Total games',
+  regularGames: 'Games',
   maxGamesOnWeekdays: 'Most games a team plays on weekdays in a week',
   maxGamesOnWeekend: 'Most games a team plays on the weekend in a week'
 }
@@ -349,6 +349,11 @@ export function GridNumberCell({
       <DraftInput {...given} draft={draft} />
     )
   }
+  const number = (
+    <ValueText editable={!disabled} style={textStyle}>
+      {value}
+    </ValueText>
+  )
   const shut = (Target: typeof Hold): React.ReactElement => (
     <Target
       accessibilityRole="button"
@@ -360,9 +365,12 @@ export function GridNumberCell({
       onLayout={onLayout}
       onPress={onOpen}
     >
-      <ValueText editable={!disabled} style={textStyle}>
-        {value}
-      </ValueText>
+      {steady ? (
+        number
+      ) : (
+        // A new number, set elsewhere on the page, fades over the old one.
+        <InPlaceFade id={String(value)}>{number}</InPlaceFade>
+      )}
     </Target>
   )
   if (steady)
