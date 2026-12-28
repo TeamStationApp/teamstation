@@ -6,6 +6,7 @@ import {
   eventsQuery,
   hasEventBy,
   leakedValues,
+  missingActors,
   missingEvents,
   otherViewers,
   PHONE_APP,
@@ -95,6 +96,32 @@ describe('analytics rows', function () {
     expect(otherViewers([...rows, row('logout', null, 's')], 'u2')).deep.equals(
       ['u1', null]
     )
+  })
+
+  it('names the events the right person has no row of', function () {
+    const rows = [
+      row('account_created', 'new', 's1'),
+      row('login_succeeded', 'admin', 's2')
+    ]
+    const wanted = [
+      { event: 'account_created', userId: 'new', who: 'the new account' },
+      { event: 'onboarding_completed', userId: 'new', who: 'the new account' },
+      { event: 'login_succeeded', userId: 'second', who: 'the second account' }
+    ]
+    expect(missingActors(rows, wanted)).deep.equals([
+      'onboarding_completed by the new account',
+      'login_succeeded by the second account'
+    ])
+    expect(
+      missingActors(
+        [
+          ...rows,
+          row('onboarding_completed', 'new', 's1'),
+          row('login_succeeded', 'second', 's3')
+        ],
+        wanted
+      )
+    ).deep.equals([])
   })
 
   it('finds a private value anywhere in the rows, never an empty one', function () {

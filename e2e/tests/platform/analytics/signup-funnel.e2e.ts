@@ -19,8 +19,8 @@ import {
 import {
   type AnalyticsRow,
   eventsQuery,
-  hasEventBy,
   leakedValues,
+  missingActors,
   missingEvents,
   PHONE_APP,
   PHONE_FUNNEL_EVENTS,
@@ -175,16 +175,23 @@ async function expectFunnel(
         ),
         ...rowsOf(all, people)
       ]
-      const missing = missingEvents(rows, options.events)
+      const by = { userId: options.newAccount, who: 'the new account' }
+      const missing = [
+        ...missingEvents(rows, options.events),
+        ...missingActors(rows, [
+          { event: 'account_created', ...by },
+          { event: 'onboarding_completed', ...by },
+          {
+            event: 'login_succeeded',
+            userId: second.userId,
+            who: 'the second account'
+          }
+        ])
+      ]
       expect(missing, `events missing: ${missing.join(', ')}`).deep.equals([])
     },
     90_000
   )
-  expect(hasEventBy(rows, 'account_created', options.newAccount)).equals(true)
-  expect(hasEventBy(rows, 'onboarding_completed', options.newAccount)).equals(
-    true
-  )
-  expect(hasEventBy(rows, 'login_succeeded', second.userId)).equals(true)
   expect(
     leakedValues(rows, [
       ...options.privateValues,
@@ -228,6 +235,23 @@ async function onWeb(ctx: HarnessContext): Promise<void> {
 
   await m.openLink({ link: `${ctx.stack.origin}/discover` })
   await searchAndFollow(m, world.ids.joinTeamName)
+  // Search counts a search once it settles, so the page stays until it has.
+  await analyticsRowsWhen(
+    ctx.stack.origin,
+    token,
+    eventsQuery({ since, app: WEB_APP }),
+    rows => {
+      const missing = missingActors(rows, [
+        {
+          event: 'search_submitted',
+          userId: newAccount,
+          who: 'the new account'
+        }
+      ])
+      expect(missing, `events missing: ${missing.join(', ')}`).deep.equals([])
+    },
+    30_000
+  )
 
   // The join team's invite link: asked, accepted, and the team looked at.
   await m.openLink({ link: `${ctx.stack.origin}/i/${world.ids.joinCode}` })
@@ -334,11 +358,6 @@ export default defineHarness({
   guards: [],
   faults: [],
   manual: false,
-  quarantine: {
-    reason:
-      "app bug: following a team on the web records no follow_changed event (measured 2026-12-07 on a stack at the search_submitted fix: the follow was never stored, 37 s before sign-out). The funnel also opens the invite link with a full page load right after its search, which can come within the Search tab's 250 ms settle, before the search is counted",
-    since: '2026-12-07'
-  },
   scenarios: {
     'signup-funnel': async ctx => {
       if (ctx.surface === 'web-chromium') await onWeb(ctx)

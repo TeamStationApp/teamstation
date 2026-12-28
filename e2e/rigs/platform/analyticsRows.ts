@@ -164,6 +164,23 @@ export function hasEventBy(
   return rows.some(row => row.event_name === event && row.user_id === userId)
 }
 
+/** An event one person must have a row of; `who` names them in a message. */
+export interface ActorEvent {
+  event: string
+  userId: string
+  who: string
+}
+
+/** Each of `wanted` that no row has, as `<event> by <who>`. */
+export function missingActors(
+  rows: AnalyticsRow[],
+  wanted: readonly ActorEvent[]
+): string[] {
+  return wanted
+    .filter(({ event, userId }) => !hasEventBy(rows, event, userId))
+    .map(({ event, who }) => `${event} by ${who}`)
+}
+
 /**
  * The private values (form entries, codes, names typed) found anywhere in
  * the rows. Empty values are never searched for.
