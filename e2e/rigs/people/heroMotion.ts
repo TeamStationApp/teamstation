@@ -178,12 +178,6 @@ export const UNDRAWN = [
   'headerHandoff'
 ]
 
-/**
- * The tab bar and its words, which shrink and grow by themselves as a page
- * scrolls, by the app or because it became shorter.
- */
-export const TAB_BAR = [/^tab-/, 'Home', 'Videos', 'Schedule', 'Search', 'Chat']
-
 /** What the fault server says when it fails a request. */
 export const FAILED = 'The fault server failed this request'
 

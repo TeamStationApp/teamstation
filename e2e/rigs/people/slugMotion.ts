@@ -87,6 +87,25 @@ export function motionPageOf(m: Web['m']): MotionPage {
 const KNOWN = ['pop-in', 'pop-out', 'exit-snap', 'swap']
 
 /**
+ * The tab bar and its words, which shrink and grow by themselves as a page
+ * scrolls, by the app or because it became shorter.
+ */
+export const TAB_BAR = [/^tab-/, 'Home', 'Videos', 'Schedule', 'Search', 'Chat']
+
+/**
+ * The app's offline banner and the tab bar it lifts. In a long run on a stack
+ * far away a request can fail to arrive, and the banner comes and goes within
+ * a recording that has nothing to do with it.
+ */
+const OFFLINE = ['offlineBanner', 'offlineBannerText']
+const onlyOffline = (elements: string[]): boolean =>
+  elements.every(name =>
+    [...OFFLINE, ...TAB_BAR].some(one =>
+      typeof one === 'string' ? one === name : one.test(name)
+    )
+  )
+
+/**
  * Runs `act`, which changes what the page shows, and fails unless something
  * moved, the page came to rest, and `checkMotion` flags no frame of it.
  */
@@ -121,8 +140,12 @@ export async function movesWell(
       report.settled,
       `${label}: the page rests before and after`
     ).deep.equals({ before: true, after: true })
+  const offline = report.flags.some(({ elements }) =>
+    elements.some(name => OFFLINE.includes(name))
+  )
   expect(
     report.flags
+      .filter(flag => !offline || !onlyOffline(flag.elements))
       .filter(flag => !known || !KNOWN.includes(flag.kind))
       .filter(flag => !dips || flag.kind !== 'backwards')
       .map(flag => `${flag.kind}: ${flag.detail}`),

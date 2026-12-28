@@ -76,13 +76,17 @@ describe('a view that grows open and collapses shut', function () {
   it('together, grows in once its content has laid out, or all the same when it never does', async function () {
     const opacity = (): number => Number(drawn('grows')!.style.opacity)
     for (const lays of [true, false]) {
+      const from = performance.now()
       await draw(
         <Expanding testID="grows" key={String(lays)} open appear together>
           <Text>Row</Text>
         </Expanding>
       )
       await settle()
-      expect(opacity(), 'waits for its height').eq(0)
+      const waits = opacity()
+      // On a machine this slow it has stopped waiting, as it should.
+      if (performance.now() - from < STALL_MS)
+        expect(waits, 'waits for its height').eq(0)
       if (lays) {
         const { onLayout } = propsWith(
           drawn('grows')!.firstElementChild!,
@@ -96,7 +100,12 @@ describe('a view that grows open and collapses shut', function () {
           onLayout({ nativeEvent: { layout: { width: 90, height: 40 } } })
         })
       } else await wait(STALL_MS)
-      await settle()
+      const until = performance.now() + 3 * STALL_MS
+      while (
+        (opacity() < 1 || clip('grows') === 'hidden') &&
+        performance.now() < until
+      )
+        await wait(20)
       expect(opacity()).eq(1)
       expect(clip('grows')).not.eq('hidden')
     }

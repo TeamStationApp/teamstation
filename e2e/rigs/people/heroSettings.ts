@@ -6,9 +6,9 @@ import {
   type HeroStage,
   inSheet,
   named,
-  pressed,
-  TAB_BAR
+  pressed
 } from './heroMotion'
+import { TAB_BAR } from './slugMotion'
 
 /** What the settings, Account and User management change once on show. */
 
