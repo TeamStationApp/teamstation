@@ -14,25 +14,38 @@ import {
   testPasswordKdf,
   testPasswordParameters
 } from '../../test/passwordFixtures'
+import { passwordMatches, withNormalizedMark } from '../../test/passwordRecords'
 import {
   canonicalUpgrade,
   clientHashDigest,
   createPasswordRecord,
   credentialKey,
+  DECOY_ITERATIONS,
   decoyParameters,
+  decoyRecord,
   hashPassword,
-  MarkedShare,
-  type MarkedShareStore,
   matchingClientHash,
   nativeArgon,
   passwordCandidates,
-  passwordDecoy,
   PasswordHasher,
-  passwordMatches,
+  type PasswordRecord,
   readPasswordRecord,
-  sameCredential,
-  withNormalizedMark
+  sameCredential
 } from './passwords'
+
+/** A record whose digest is `hash`, for checks with a made-up digest. */
+const recordHolding = (hash: string, normalized = false): PasswordRecord => ({
+  schema: 1,
+  client: normalized
+    ? normalizedParameters(testPasswordParameters)
+    : testPasswordParameters,
+  server: {
+    ...testPasswordParameters,
+    iterations: testPasswordParameters.iterations * 4,
+    salt: 'ee'.repeat(16)
+  },
+  hash
+})
 
 describe('native server Argon2id', function () {
   this.timeout(30000)
@@ -124,13 +137,48 @@ describe('native server Argon2id', function () {
     fails = false
     expect(await retry.run(new Uint8Array(), testPasswordParameters)).length(64)
   })
-  it('uses stable private decoy salts across requests and varies by normalized address', () => {
-    expect(decoyParameters('a@example.com', 'fixture')).deep.equals(
+  it('answers an unknown address the same made-up costs each time, from 160 to 250 iterations, and other ones for another address or secret', () => {
+    const answered = decoyParameters('a@example.com', 'fixture')
+    expect(decoyParameters('a@example.com', 'fixture')).deep.equals(answered)
+    expect(decoyParameters('b@example.com', 'fixture').salt).not.equals(
+      answered.salt
+    )
+    expect(decoyParameters('a@example.com', 'other').salt).not.equals(
+      answered.salt
+    )
+    const all = Array.from({ length: 2000 }, (_, i) =>
+      decoyParameters(`n${i}@example.com`, 'fixture')
+    )
+    const iterations = all.map(p => p.iterations)
+    expect(DECOY_ITERATIONS).deep.equals({ least: 160, most: 250 })
+    expect(Math.min(...iterations)).at.least(160)
+    expect(Math.max(...iterations)).at.most(250)
+    // Both halves of the range are used, about as often.
+    expect(iterations.filter(n => n < 205).length).within(800, 1200)
+    for (const p of all) {
+      expect(p).not.has.property('normalized')
+      expect(p).includes({ memoryKiB: 32768, parallelism: 4 })
+    }
+    // The secret alone moves an address's count as well as its salt.
+    expect(
+      all.filter(
+        (p, i) =>
+          decoyParameters(`n${i}@example.com`, 'other').iterations !==
+          p.iterations
+      ).length
+    ).greaterThan(1900)
+  })
+  it('makes an unknown address one readable record, at four times the iterations it is answered', () => {
+    const record = decoyRecord('a@example.com', 'fixture')
+    expect(decoyRecord('a@example.com', 'fixture')).deep.equals(record)
+    expect(readPasswordRecord(JSON.stringify(record))).deep.equals(record)
+    expect(record.client).deep.equals(
       decoyParameters('a@example.com', 'fixture')
     )
-    expect(decoyParameters('b@example.com', 'fixture').salt).not.equals(
-      decoyParameters('a@example.com', 'fixture').salt
-    )
+    expect(record.server.iterations).equals(record.client.iterations * 4)
+    expect(record.server.salt).not.equals(record.client.salt)
+    expect(decoyRecord('b@example.com', 'fixture').hash).not.equals(record.hash)
+    expect(decoyRecord('a@example.com', 'other').hash).not.equals(record.hash)
   })
   it('reserves capacity for another account while bounding total native work', async () => {
     const releases: Array<() => void> = []
@@ -209,162 +257,117 @@ describe('native server Argon2id', function () {
     )
   })
 
-  it('verifies candidates until one matches, and every one against a decoy when there is no record', async () => {
+  it('checks candidates until one matches, and every wrong one alike for an unmarked record, a marked one and an unknown address', async () => {
     const canonical = 'a1'.repeat(32)
-    // A readable record whose digest only `canonical` reaches under the fake
-    // digest below: counting calls needs no Argon2.
-    const record = JSON.stringify({
-      schema: 1,
-      client: testPasswordParameters,
-      server: {
-        ...testPasswordParameters,
-        iterations: testPasswordParameters.iterations * 4,
-        salt: 'ee'.repeat(16)
-      },
-      hash: '0d'.repeat(32)
-    })
-    expect(readPasswordRecord(record)).not.equals(null)
-    const counted = async (
-      candidates: string[],
-      stored: string | null
-    ): Promise<[number, number]> => {
-      let calls = 0
-      const { found } = await matchingClientHash(
-        candidates,
-        stored,
-        undefined,
-        async (hash, against) => {
-          calls++
-          return hash === canonical ? against.hash : 'ff'.repeat(32)
-        }
-      )
-      return [found, calls]
-    }
     const other = 'b2'.repeat(32)
     const third = 'c3'.repeat(32)
+    const wrong = 'd4'.repeat(32)
+    /** What was matched, and the checks and charges made, in order. */
+    const counted = async (
+      candidates: string[],
+      record: PasswordRecord
+    ): Promise<[number | undefined, string[]]> => {
+      const work: string[] = []
+      const match = await matchingClientHash(candidates, record, {
+        // Only `canonical` reaches the record's digest.
+        digestOf: async (hash, against) => {
+          work.push(hash.slice(0, 2))
+          return hash === canonical ? against.hash : 'ff'.repeat(32)
+        },
+        beforeFurther: async () => {
+          work.push('charge')
+        }
+      })
+      return [match?.found, work]
+    }
+    const unmarked = recordHolding('0d'.repeat(32))
+    const marked = recordHolding('0d'.repeat(32), true)
     // A match ends the work: the answer already tells whoever asked.
-    expect(await counted([canonical, other, third], record)).deep.equals([0, 1])
-    expect(await counted([other, canonical, third], record)).deep.equals([1, 2])
-    expect(await counted([other, third, 'd4'.repeat(32)], record)).deep.equals([
-      -1, 3
+    for (const record of [unmarked, marked])
+      expect(await counted([canonical, other, third], record)).deep.equals([
+        0,
+        ['a1']
+      ])
+    expect(await counted([other, canonical, third], unmarked)).deep.equals([
+      1,
+      ['b2', 'charge', 'a1']
     ])
-    // Unknown account or no password: the same work, never a match.
-    expect(await counted([canonical, other, third], null)).deep.equals([-1, 3])
-    expect(await counted([canonical], 'not a record')).deep.equals([-1, 1])
+    const every = ['b2', 'charge', 'c3', 'charge', 'd4']
+    for (const record of [unmarked, marked, decoyRecord('x', 'fixture')])
+      expect(await counted([other, third, wrong], record)).deep.equals([
+        undefined,
+        every
+      ])
+    // A marked record holds the canonical hash: a legacy candidate is
+    // checked there like any other, and never matches.
+    expect(await counted([other, canonical, third], marked)).deep.equals([
+      undefined,
+      ['b2', 'charge', 'a1', 'charge', 'c3']
+    ])
+  })
+
+  it('stops the check when a further candidate cannot be charged', async () => {
+    let checks = 0
+    let refused: unknown
+    await matchingClientHash(
+      ['a1'.repeat(32), 'b2'.repeat(32)],
+      recordHolding('0d'.repeat(32)),
+      {
+        digestOf: async () => {
+          checks++
+          return 'ff'.repeat(32)
+        },
+        beforeFurther: async () => {
+          throw new Error('over the limit')
+        }
+      }
+    ).catch((error: unknown) => {
+      refused = error
+    })
+    expect(String(refused)).includes('over the limit')
+    expect(checks).equals(1)
   })
 
   it('matches each fixed vector by its canonical or legacy hash', async () => {
     for (const vector of PASSWORD_VECTORS.filter(
       v => v.canonicalHash !== v.legacyHash
     )) {
-      const legacyRecord = await createPasswordRecord(
-        vector.legacyHash,
-        VECTOR_PARAMETERS
-      )
-      expect(
-        await matchingClientHash(
-          [vector.canonicalHash, vector.legacyHash],
-          legacyRecord
-        ),
-        vector.id
-      ).deep.includes({ found: 1 })
-      const canonicalRecord = await createPasswordRecord(
-        vector.canonicalHash,
-        VECTOR_PARAMETERS
-      )
-      expect(
-        await matchingClientHash(
-          [vector.canonicalHash, vector.legacyHash],
-          canonicalRecord
-        ),
-        vector.id
-      ).deep.includes({ found: 0 })
+      const candidates = [vector.canonicalHash, vector.legacyHash]
+      for (const [found, held] of candidates.entries()) {
+        const record = readPasswordRecord(
+          await createPasswordRecord(held, VECTOR_PARAMETERS)
+        )!
+        expect(
+          await matchingClientHash(candidates, record),
+          vector.id
+        ).deep.includes({ found })
+      }
     }
   })
 
-  it("keeps a record's own costs only when asked to", async () => {
-    const low = { ...VECTOR_PARAMETERS, iterations: 2 }
-    const kept = readPasswordRecord(
-      await createPasswordRecord('e5'.repeat(32), low, { keepCosts: true })
-    )
-    expect(kept!.client).deep.equals(low)
-    let refused = false
-    await createPasswordRecord('e5'.repeat(32), low).catch(() => {
-      refused = true
-    })
-    expect(refused).equals(true)
-  })
-
-  it('marks a decoy as often as real records are marked, the same way for each address', async () => {
-    const addresses = Array.from({ length: 200 }, (_, i) => `n${i}@example.com`)
-    const marked = (fraction: number): string[] =>
-      addresses.filter(
-        email => decoyParameters(email, 'secret', fraction).normalized === true
-      )
-    expect(marked(0)).deep.equals([])
-    expect(marked(1)).deep.equals(addresses)
-    const half = marked(0.5)
-    expect(half.length).within(60, 140)
-    // An address marked at a fraction stays marked as the fraction grows.
-    for (const email of half)
-      expect(decoyParameters(email, 'secret', 0.75).normalized).equals(true)
-    expect(marked(0.5)).deep.equals(half)
-    expect(decoyParameters('n1@example.com', 'secret')).not.has.property(
-      'normalized'
-    )
-  })
-
-  it('builds the decoy record without the hasher, once, readable at the default costs', () => {
-    const record = passwordDecoy()
-    expect(passwordDecoy()).equals(record)
-    expect(readPasswordRecord(JSON.stringify(record))).deep.equals(record)
-    expect(record.client).deep.includes({
-      memoryKiB: 32768,
-      iterations: 6,
-      parallelism: 4
-    })
-    expect(record.client).not.has.property('normalized')
-  })
-
-  it('verifies an unknown address against the one decoy record, which needs no hasher run of its own', async () => {
-    const against: unknown[] = []
-    expect(
-      await matchingClientHash(
-        ['a1'.repeat(32), 'b2'.repeat(32)],
-        null,
-        'unknown:x',
-        async (_hash, record) => {
-          against.push(record)
-          return 'ff'.repeat(32)
-        }
-      )
-    ).deep.equals({ found: -1 })
-    expect(against).deep.equals([passwordDecoy(), passwordDecoy()])
-  })
-
-  it("answers the canonical candidate's digest under the record's own server parameters", async () => {
+  it("upgrades a record to the canonical candidate's digest, keeping its costs, salts and credential", async () => {
     const legacy = 'b2'.repeat(32)
+    const canonical = 'a1'.repeat(32)
     const stored = await createPasswordRecord(legacy, testPasswordParameters)
     const record = readPasswordRecord(stored)!
-    const canonical = 'a1'.repeat(32)
-    const answer = await matchingClientHash([canonical, legacy], stored)
-    expect(answer).deep.equals({
+    const match = await matchingClientHash([canonical, legacy], record)
+    expect(match).deep.equals({
       found: 1,
       canonicalDigest: await clientHashDigest(canonical, record)
     })
-    // Upgraded with that digest, the record verifies the canonical hash and
-    // keeps its server parameters, so no Argon2 ran to make it.
-    const upgraded = canonicalUpgrade(stored, 1, answer.canonicalDigest!)!
+    const upgraded = canonicalUpgrade(stored, match!.canonicalDigest)!
     const after = readPasswordRecord(upgraded)!
     expect(after.server).deep.equals(record.server)
     expect(after.client).deep.equals({ ...record.client, normalized: true })
     expect(await passwordMatches(canonical, upgraded)).equals(true)
     expect(await passwordMatches(legacy, upgraded)).equals(false)
-    // A canonical match adds the mark alone; a marked record is left alone.
-    expect(canonicalUpgrade(stored, 0, 'ff'.repeat(32))).equals(
+    // After a canonical match the digest is the one it holds: the mark alone.
+    expect(canonicalUpgrade(stored, record.hash)).equals(
       withNormalizedMark(stored)
     )
-    expect(canonicalUpgrade(upgraded, 1, 'ff'.repeat(32))).equals(undefined)
+    // A marked record, and one that cannot be read, are left alone.
+    for (const left of [upgraded, null, 'not a record'])
+      expect(canonicalUpgrade(left, 'ff'.repeat(32))).equals(undefined)
     // The upgrade keeps the credential (its server salt), so another worker
     // that made it, a reset code and a password change in flight all still
     // see the same password; a newly set password is a new credential, even
@@ -375,12 +378,17 @@ describe('native server Argon2id', function () {
       normalizedParameters(testPasswordParameters)
     )
     expect(sameCredential(replaced, upgraded)).equals(false)
-    expect(
-      sameCredential(
-        await createPasswordRecord(canonical, testPasswordParameters),
-        await createPasswordRecord(canonical, testPasswordParameters)
-      )
-    ).equals(false)
+  })
+
+  it('refuses a new password below the minimum costs', async () => {
+    let refused = false
+    await createPasswordRecord('e5'.repeat(32), {
+      ...VECTOR_PARAMETERS,
+      iterations: 2
+    }).catch(() => {
+      refused = true
+    })
+    expect(refused).equals(true)
   })
 
   it('keeps the normalized mark out of server parameters', async () => {
@@ -392,10 +400,9 @@ describe('native server Argon2id', function () {
     )!
     expect(record.client.normalized).equals(true)
     expect(record.server).not.has.property('normalized')
-    expect(passwordDecoy().server).not.has.property('normalized')
   })
 
-  it('offers legacy candidates only for a record not yet marked, at most two', () => {
+  it('offers the canonical candidate, then each other legacy one, and the canonical one alone for a record known to be marked', () => {
     const h = 'a1'.repeat(32)
     const l1 = 'b2'.repeat(32)
     const l2 = 'c3'.repeat(32)
@@ -429,66 +436,6 @@ describe('native server Argon2id', function () {
     expect(sameCredential('', '')).equals(true)
     expect(sameCredential(stored, null)).equals(false)
     expect(sameCredential('legacy', 'other legacy')).equals(false)
-  })
-
-  it('answers the one kept marked share from every worker, raised by background counts and never lowered', async () => {
-    // One store, as the database is, for two workers.
-    let kept = 0
-    let reads = 0
-    let counts: number[] = []
-    const store: MarkedShareStore = {
-      count: async () => {
-        const next = counts.shift()
-        if (next == null) throw new Error('statement timeout')
-        return next
-      },
-      read: async () => {
-        reads++
-        return kept
-      },
-      raise: async share => {
-        kept = Math.max(kept, share)
-      }
-    }
-    let clock = 0
-    const first = new MarkedShare(store, () => clock)
-    const second = new MarkedShare(store, () => clock)
-    counts = [0.3]
-    // The answer never waits on the count it starts.
-    expect(await first.current()).equals(0)
-    await first.counted()
-    // Unfloored, and the other worker answers it at once, before any count
-    // of its own has finished.
-    counts = [0.1]
-    expect(await second.current()).equals(0.3)
-    expect(await first.current()).equals(0.3)
-    await second.counted()
-    // Its lower count did not lower the kept share.
-    expect(await second.current()).equals(0.3)
-    expect(await first.current()).equals(0.3)
-    // Every answer reads the kept value.
-    expect(reads).equals(5)
-    // Counted again after the window; a failed count keeps the share.
-    clock = 10 * 60_000
-    counts = [0.9]
-    await first.current()
-    await first.counted()
-    expect(await second.current()).equals(0.9)
-    await second.counted()
-    expect(await second.current()).equals(0.9)
-    // A failed read is the caller's to see, for every address alike.
-    let failed = false
-    await new MarkedShare({
-      ...store,
-      read: async () => {
-        throw new Error('connection lost')
-      }
-    })
-      .current()
-      .catch(() => {
-        failed = true
-      })
-    expect(failed).equals(true)
   })
 
   it('marks development seeds canonical', async () => {

@@ -11,12 +11,9 @@ import {
   dropScratchDatabase,
   testDatabaseUrl
 } from '../../../migrate/testDatabase'
+import { passwordMatches } from '../../../test/passwordRecords'
 import { fixturePositions } from '../../../test/umpireTypes'
-import {
-  nativeArgon,
-  passwordMatches,
-  readPasswordRecord
-} from '../../auth/passwords'
+import { nativeArgon, readPasswordRecord } from '../../auth/passwords'
 import { type Database, makeDatabase } from '../../db/database'
 import { serverConfig } from '../../serverConfig'
 import type { FixtureManifest } from './accounts'

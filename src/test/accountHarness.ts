@@ -11,6 +11,10 @@ import { Pool } from 'pg'
 
 import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from '../common/gameSocket'
 import { makeId } from '../common/ids'
+import {
+  type ArgonParameters,
+  DEFAULT_PASSWORD_COSTS
+} from '../common/passwordProtocol'
 import { userIdOfGumbo } from '../common/userId'
 import { migrations } from '../migrate/migrations'
 import {
@@ -21,7 +25,7 @@ import {
   testDatabaseUrl,
   waitForNoSessions
 } from '../migrate/testDatabase'
-import { databaseShareStore, MarkedShare } from '../server/auth/passwords'
+import { nativeArgon, PasswordHasher } from '../server/auth/passwords'
 import { createSession } from '../server/auth/sessions'
 import { makeToken } from '../server/auth/tokens'
 import type { Database, PooledDatabase } from '../server/db/database'
@@ -53,6 +57,35 @@ export type MountExtra = (
   app: express.Express,
   fixture: { db: Kysely<Database>; media: MediaContext }
 ) => void
+
+/**
+ * A hasher that checks an unknown address at the default costs, not the
+ * made-up ones it was answered, which would take seconds for each. Every
+ * other hash runs as it is. A test may put a digest of its own in `controls`,
+ * to hold a check open.
+ */
+export class HarnessHasher extends PasswordHasher {
+  constructor(
+    readonly controls: { digest: typeof nativeArgon } = { digest: nativeArgon }
+  ) {
+    super(async (input, parameters) => await controls.digest(input, parameters))
+  }
+
+  override async run(
+    input: Uint8Array,
+    parameters: ArgonParameters,
+    accountKey?: string
+  ): Promise<string> {
+    const unknown = accountKey?.startsWith('account:unknown:') === true
+    return await super.run(
+      input,
+      unknown
+        ? { ...parameters, iterations: DEFAULT_PASSWORD_COSTS.iterations * 4 }
+        : parameters,
+      accountKey
+    )
+  }
+}
 
 /** Real DB, real routes, real image uploads; external mail and S3 terminate locally. */
 export async function accountHarness(
@@ -138,7 +171,7 @@ export async function accountHarness(
     })
     .execute()
   const tokens = new Map<number, string>()
-  const markedShare = new MarkedShare(databaseShareStore(db))
+  const hasher = new HarnessHasher()
   for (const id of [101, 102])
     tokens.set(
       id,
@@ -279,7 +312,7 @@ export async function accountHarness(
   app.use(
     '/api/v1',
     authRoutes(db, {
-      markedShare,
+      hasher,
       space,
       sendCode,
       publicUrl: 'http://localhost',
@@ -382,7 +415,7 @@ export async function accountHarness(
     async resetLimits(): Promise<void> {
       await db.deleteFrom('rate_events').execute()
     },
-    markedShare,
+    hasher,
     async close(): Promise<void> {
       detachSearchSocket()
       // A socket the server upgraded is no longer one of its connections, and
@@ -445,8 +478,8 @@ export interface AccountHarness {
     user?: number | string | null
   ) => Promise<Response>
   resetLimits: () => Promise<void>
-  /** The share of marked password records the sign-in routes' decoys follow. */
-  markedShare: MarkedShare
+  /** What the sign-in routes check hashes with. */
+  hasher: HarnessHasher
   close: () => Promise<void>
 }
 export const accountTestPicture = {

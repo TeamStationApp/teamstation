@@ -10,11 +10,8 @@ import {
   dropScratchDatabase,
   testDatabaseUrl
 } from '../../../migrate/testDatabase'
-import {
-  nativeArgon,
-  passwordMatches,
-  readPasswordRecord
-} from '../../auth/passwords'
+import { passwordMatches } from '../../../test/passwordRecords'
+import { nativeArgon, readPasswordRecord } from '../../auth/passwords'
 import { type Database, makeDatabase } from '../../db/database'
 import { serverConfig } from '../../serverConfig'
 import { type FixtureManifest, makeNonce } from './accounts'
