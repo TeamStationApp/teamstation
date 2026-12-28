@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { Kysely, PostgresDialect } from 'kysely'
 import { after, before, describe, it } from 'mocha'
-import { Pool } from 'pg'
+import { Client, Pool } from 'pg'
 
 import {
   seedFixture,
@@ -24,8 +24,11 @@ import {
 } from '../../tools/dbLoad/scopeGolden'
 import { TEST_AMOUNTS } from '../../tools/dbLoad/testAmounts'
 import { openScratch, type Scratch } from '../../tools/dbLoad/testSupport'
+import { makeId } from '../common/ids'
 import {
   canFilm,
+  canSeeGame,
+  type GameScope,
   type RoleScopes,
   roleScopes,
   roleScopesForUsers,
@@ -38,6 +41,7 @@ import { hashToken } from './auth/tokens'
 import type { Database } from './db/database'
 import { checkScopeAgreement } from './dev/scopeAgreementCheck'
 import { publishingAuthority } from './live/controller'
+import { authorizeSubscribers } from './socket/gameSocket'
 
 const RUN = 'golden'
 
@@ -364,6 +368,187 @@ describe('who may see what, batched and one at a time', function () {
         ])
       })
     })
+
+  describe('the single games somebody was let into', function () {
+    const GAMES = 100
+    const VIEWERS = 200
+    const userOf = (label: string): string => labels.users.get(label)!
+    /** The games, of two teams nobody here is on. */
+    const games: string[] = []
+    /** The open people who hold every one of the games. */
+    let holders: string[]
+    let scope: GameScope
+
+    /** Every statement run, and how many rows each answered. */
+    const reads: Array<{ sql: string; rows: number }> = []
+    class ReadingClient extends Client {
+      override query(...args: any[]): any {
+        const answer = (super.query as (...given: any[]) => any)(...args)
+        return typeof answer?.then !== 'function'
+          ? answer
+          : answer.then((result: { rows: unknown[] }) => {
+              reads.push({ sql: String(args[0]), rows: result.rows.length })
+              return result
+            })
+      }
+    }
+    let reading: Kysely<Database>
+    const grantReads = (): Array<{ sql: string; rows: number }> =>
+      reads.filter(read => read.sql.includes('from "game_access"'))
+
+    before(async function () {
+      reading = new Kysely<Database>({
+        dialect: new PostgresDialect({
+          pool: new Pool({
+            connectionString: scratch.url,
+            Client: ReadingClient
+          })
+        })
+      })
+      const teams = { home: makeId('team'), away: makeId('team') }
+      await scratch.db
+        .insertInto('teams')
+        .values([
+          { id: teams.home, name: 'Let In Home' },
+          { id: teams.away, name: 'Let In Away' }
+        ])
+        .execute()
+      games.push(...Array.from({ length: GAMES }, () => makeId('game')))
+      await scratch.db
+        .insertInto('games')
+        .values(
+          games.map(id => ({
+            id,
+            home_team_id: teams.home,
+            away_team_id: teams.away,
+            division_id: null,
+            start_at: new Date()
+          }))
+        )
+        .execute()
+      scope = {
+        gameId: games[0],
+        homeTeamId: teams.home,
+        awayTeamId: teams.away,
+        divisionId: null
+      }
+      holders = (
+        await scratch.db
+          .selectFrom('users')
+          .select('id')
+          .where('disabled_at', 'is', null)
+          .where('merged_into', 'is', null)
+          .where('is_admin', '=', false)
+          .where('id', '<>', userOf('person.mergedKept'))
+          .orderBy('id')
+          .limit(VIEWERS)
+          .execute()
+      ).map(row => row.id)
+      expect(holders).lengthOf(VIEWERS)
+      for (const id of new Set([
+        ...holders,
+        // And a row closed into another, whose games the kept one sees.
+        userOf('person.merged')
+      ]))
+        await scratch.db
+          .insertInto('game_access')
+          .values(
+            games.map(gameId => ({
+              id: makeId('gameAccess'),
+              game_id: gameId,
+              user_id: id
+            }))
+          )
+          .execute()
+    })
+
+    after(async function () {
+      await scratch.db.deleteFrom('game_access').execute()
+      await scratch.db.deleteFrom('games').where('id', 'in', games).execute()
+      await reading?.destroy()
+    })
+
+    it('are answered for everybody at once as for each alone', async function () {
+      const batched = await visibleScopesForUsers(scratch.db, everybody)
+      let held = 0
+      for (const id of everybody) {
+        const alone = await visibleScopes(scratch.db, id, false)
+        expect([...batched.get(id)!.gameIds].sort(), id).deep.equals(
+          [...alone.gameIds].sort()
+        )
+        if (alone.gameIds.size > 0) held += 1
+      }
+      expect(held).least(VIEWERS)
+      expect(batched.get(userOf('person.mergedKept'))!.gameIds.size).equals(
+        GAMES
+      )
+      const { disagreements } = await checkScopeAgreement(scratch.db, {
+        print: () => undefined
+      })
+      expect(disagreements).deep.equals([])
+    })
+
+    it('are one query more, for one person and for 200', async function () {
+      for (const ids of [holders.slice(0, 1), holders]) {
+        reads.length = 0
+        await visibleScopesForUsers(reading, ids)
+        expect(grantReads()).lengthOf(1)
+        expect(grantReads()[0].rows).equals(ids.length * GAMES)
+      }
+    })
+
+    it('read for one game, answer about it as the whole read does', async function () {
+      const whole = await visibleScopesForUsers(scratch.db, everybody)
+      const other = makeId('game')
+      for (const gameId of [games[0], games[GAMES - 1], other]) {
+        const one = await visibleScopesForUsers(scratch.db, everybody, {
+          gameId
+        })
+        const asked = { ...scope, gameId }
+        for (const id of everybody) {
+          expect(canSeeGame(one.get(id)!, asked), id).equals(
+            canSeeGame(whole.get(id)!, asked)
+          )
+          expect(one.get(id)!.gameIds.size, id).most(1)
+        }
+      }
+    })
+
+    it('are one row at most for each of 200 people a play is delivered to', async function () {
+      const viewers = []
+      for (const userId of holders)
+        viewers.push({
+          userId,
+          token: (await createSession(scratch.db, userId, 'let-in')).token,
+          send: () => undefined,
+          signedOut: () => undefined,
+          resync: () => undefined
+        })
+      const logged: string[] = []
+      reads.length = 0
+      const seeing = await authorizeSubscribers(
+        viewers,
+        scope,
+        reading,
+        message => logged.push(message)
+      )
+      expect(logged).deep.equals([])
+      expect(seeing).deep.equals(viewers.map(() => true))
+      expect(grantReads()).lengthOf(1)
+      expect(grantReads()[0].rows).equals(VIEWERS)
+      // Of a game nobody was let into, none.
+      reads.length = 0
+      expect(
+        await authorizeSubscribers(
+          viewers,
+          { ...scope, gameId: makeId('game') },
+          reading,
+          message => logged.push(message)
+        )
+      ).deep.equals(viewers.map(() => false))
+      expect(grantReads()).deep.include({ ...grantReads()[0], rows: 0 })
+    })
+  })
 
   describe('roleScopesForUsers', function () {
     it('reads nothing for nobody, and the same reads however many', async function () {

@@ -153,6 +153,7 @@ describe('replay seed', function () {
   it('lets each member see the games, the outsider none, and only the scorer score', async function () {
     const final = await game(REPLAY_SEED.games.final)
     const scope = {
+      gameId: REPLAY_SEED.games.final,
       homeTeamId: final.homeTeamId,
       awayTeamId: final.awayTeamId,
       divisionId: final.divisionId

@@ -23,6 +23,7 @@ import { makeId } from '../../common/ids'
 import { type Role, ROLES } from '../../common/roles'
 import { asFieldSize } from '../../common/venues'
 import {
+  asMember,
   canSeeGame,
   canSeeTeam,
   gameScope,
@@ -131,7 +132,9 @@ export async function resolveEvent(
     .where('id', '=', id)
     .executeTakeFirst()
   if (game == null) throw notFound()
-  const canViewAttendance = canSeeGame(scopes, gameScope(game))
+  // Who comes is the teams' own: somebody let into the game alone reads none
+  // of it and answers for nobody.
+  const canViewAttendance = canSeeGame(asMember(scopes), gameScope(game))
   const rights = await scheduleRights(db, fresh.userId, fresh.isAdmin)
   const team = await db
     .selectFrom('teams')

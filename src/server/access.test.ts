@@ -4,6 +4,7 @@ import { describe, it } from 'mocha'
 import { withQueryReplies } from '../test/queryReplies'
 import {
   type AdminScopes,
+  asMember,
   canManageTeam,
   canSeeGame,
   canSeeTeam,
@@ -15,15 +16,18 @@ import {
 const scopes = (
   teamIds: string[],
   divisionIds: string[],
-  isAdmin = false
+  isAdmin = false,
+  gameIds: string[] = []
 ): VisibleScopes => ({
   teamIds: new Set(teamIds),
   divisionIds: new Set(divisionIds),
+  gameIds: new Set(gameIds),
   isAdmin
 })
 
 describe('access', function () {
   const game = {
+    gameId: 'gam_one',
     homeTeamId: 'tem_home',
     awayTeamId: 'tem_away',
     divisionId: 'sea_spring'
@@ -58,6 +62,7 @@ describe('access', function () {
 
   it('shows a crossover to the away team’s division where it counts in both', async function () {
     const row = {
+      id: 'gam_cross',
       home_team_id: 'tem_home',
       away_team_id: 'tem_away',
       division_id: 'sea_west',
@@ -85,6 +90,71 @@ describe('access', function () {
           .selectFrom('games')
           .select('games.id')
           .where(visibleGamesWhere(east)!)
+          .execute()
+      }
+    )
+  })
+
+  it('lets somebody into one game, and nothing else of its teams', async function () {
+    const granted = scopes([], [], false, ['gam_one'])
+    expect(canSeeGame(granted, game)).equals(true)
+    expect(canSeeGame(granted, { ...game, gameId: 'gam_two' })).equals(false)
+    expect(canSeeTeam(granted, 'tem_home')).equals(false)
+    expect(canSeeTeam(granted, 'tem_away')).equals(false)
+    // A list's condition says the same, in one parameter however many.
+    const two = scopes(['tem_other'], [], false, ['gam_one', 'gam_three'])
+    for (const [seen, where, sent] of [
+      [granted, '"games"."id" = any($1::text[])', [['gam_one']]],
+      [
+        two,
+        '("games"."home_team_id" in ($1) or "games"."away_team_id" in ($2) or "games"."id" = any($3::text[]))',
+        ['tem_other', 'tem_other', ['gam_one', 'gam_three']]
+      ]
+    ] as const)
+      await withQueryReplies(
+        ({ sql, parameters }) => {
+          expect(sql).includes(`where ${where}`)
+          expect(parameters).deep.equals(sent)
+          return []
+        },
+        async db => {
+          await db
+            .selectFrom('games')
+            .select('games.id')
+            .where(visibleGamesWhere(seen)!)
+            .execute()
+        }
+      )
+  })
+
+  it('takes the single games away where only membership counts', async function () {
+    const both = scopes(['tem_away'], ['sea_fall'], false, ['gam_two'])
+    const member = asMember(both)
+    expect(member.gameIds.size).equals(0)
+    expect([...member.teamIds]).deep.equals(['tem_away'])
+    expect([...member.divisionIds]).deep.equals(['sea_fall'])
+    const two = { ...game, gameId: 'gam_two', awayTeamId: 'tem_third' }
+    expect(canSeeGame(both, two)).equals(true)
+    expect(canSeeGame(member, two)).equals(false)
+    expect(canSeeGame(member, game)).equals(true)
+    // The scopes handed over are left as they were.
+    expect([...both.gameIds]).deep.equals(['gam_two'])
+    const none = scopes(['tem_home'], [])
+    expect(asMember(none)).equals(none)
+    // Nobody with a single game alone is left with a list that matches all.
+    await withQueryReplies(
+      ({ sql }) => {
+        expect(sql).not.includes('gam_')
+        expect(sql).match(/where (1 = 0|false)/)
+        return []
+      },
+      async db => {
+        await db
+          .selectFrom('games')
+          .select('games.id')
+          .where(
+            visibleGamesWhere(asMember(scopes([], [], false, ['gam_one'])))!
+          )
           .execute()
       }
     )

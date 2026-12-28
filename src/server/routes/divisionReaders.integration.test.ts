@@ -509,12 +509,14 @@ describe('division reader projections and privacy', function () {
     const empty = {
       teamIds: new Set<string>(),
       divisionIds: new Set<string>(),
+      gameIds: new Set<string>(),
       isAdmin: false
     }
     expect(await scheduleOf(f.h.db, media, { visible: empty })).deep.equals([])
     const removed = {
       teamIds: new Set([f.standaloneTeam]),
       divisionIds: new Set<string>(),
+      gameIds: new Set<string>(),
       isAdmin: false
     }
     expect(
@@ -523,6 +525,7 @@ describe('division reader projections and privacy', function () {
     const visible = {
       teamIds: new Set([f.teamA]),
       divisionIds: new Set<string>(),
+      gameIds: new Set<string>(),
       isAdmin: false
     }
     const future = await scheduleOf(f.h.db, media, {

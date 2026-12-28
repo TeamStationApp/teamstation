@@ -45,6 +45,7 @@ function sameScopes(a: VisibleScopes | undefined, b: VisibleScopes): boolean {
     a.isAdmin === b.isAdmin &&
     sorted(a.teamIds) === sorted(b.teamIds) &&
     sorted(a.divisionIds) === sorted(b.divisionIds) &&
+    sorted(a.gameIds) === sorted(b.gameIds) &&
     sorted(a.guardedIds) === sorted(b.guardedIds)
   )
 }

@@ -22,6 +22,7 @@ import { inningsPitched } from '../../common/statExtras'
 import { asUserId } from '../../common/userId'
 import {
   adminScopes,
+  asMember,
   canCoach,
   canKeepSongs,
   canManageRoster,
@@ -575,6 +576,7 @@ export function teamRoutes(
           ? {
               teamIds: new Set([teamId]),
               divisionIds: new Set(),
+              gameIds: new Set(),
               isAdmin: false
             }
           : scopes
@@ -891,7 +893,7 @@ export function teamRoutes(
         .innerJoin('games', 'games.id', 'videos.game_id')
         .select([
           'videos.id as id',
-          'videos.game_id as gameId',
+          'games.id as gameId',
           'videos.storage as storage',
           'videos.space_secret as spaceSecret',
           'videos.start_at as startAt',
@@ -958,7 +960,7 @@ export function teamRoutes(
         events.map(row => row.id)
       )
       // Each credit names its people by id, read from the game's book.
-      const gameId = video.gameId ?? ''
+      const { gameId } = video
       const book = (
         await gameNames(db, [gameId], { reader: readerOf(req.actor) })
       ).get(gameId)
@@ -1182,6 +1184,7 @@ export function teamRoutes(
       const game = await db
         .selectFrom('games')
         .select([
+          'id',
           'home_team_id',
           'away_team_id',
           'division_id',
@@ -1261,11 +1264,24 @@ export function teamRoutes(
       // this game's season. The average beside it and the Player screen its
       // name opens both read that one.
       const lineDivision = await lineDivisions(db, game)
+      // Somebody let into this game alone reads what a member of its two
+      // teams does: its own figures count only games seen by membership, which
+      // for him are none. The teams are added for this one read.
+      const membership = asMember(scopes)
       const divisionAvg = await averagesToDate(
         db,
         gameId,
         game.division_id,
-        scopes,
+        canSeeGame(membership, scope)
+          ? scopes
+          : {
+              ...membership,
+              teamIds: new Set([
+                ...membership.teamIds,
+                scope.homeTeamId,
+                scope.awayTeamId
+              ])
+            },
         rows,
         lineDivision
       )

@@ -22,7 +22,8 @@ describe('schedule readers hide games removed by the scheduler', () => {
     mock.method(access, 'guardedRows', async () => [])
     mock.method(access, 'visibleScopes', async () => ({
       teamIds: new Set(),
-      divisionIds: new Set(['division'])
+      divisionIds: new Set(['division']),
+      gameIds: new Set()
     }))
     await withQueryReplies(
       q => {

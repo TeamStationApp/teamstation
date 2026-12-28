@@ -114,7 +114,8 @@ describe('the game socket fan-out (U15)', function () {
   const today = makeId('game')
   const later = makeId('game')
   const elsewhere = makeId('game')
-  const scopeOf = (home: string, away: string): GameScope => ({
+  const scopeOf = (gameId: string, home: string, away: string): GameScope => ({
+    gameId,
     homeTeamId: home,
     awayTeamId: away,
     divisionId: null
@@ -262,8 +263,8 @@ describe('the game socket fan-out (U15)', function () {
     await Promise.all([one.listening, two.listening])
     const heardByOne = subscriber()
     const heardByTwo = subscriber()
-    one.watch(today, scopeOf(team, rival), heardByOne)
-    two.watch(today, scopeOf(team, rival), heardByTwo)
+    one.watch(today, scopeOf(today, team, rival), heardByOne)
+    two.watch(today, scopeOf(today, team, rival), heardByTwo)
     await notify({ game: today, kind: 'game' })
     await until(
       () => heardByOne.sent.length === 1 && heardByTwo.sent.length === 1,
@@ -298,7 +299,7 @@ describe('the game socket fan-out (U15)', function () {
     const one = fanout()
     await one.listening
     const heard = subscriber()
-    one.watch(today, scopeOf(team, rival), heard)
+    one.watch(today, scopeOf(today, team, rival), heard)
     const again = { game: today, kind: 'playEdits', generation: 0 }
     await notify(again)
     await notify(again)
@@ -330,7 +331,7 @@ describe('the game socket fan-out (U15)', function () {
     const one = fanout()
     await one.listening
     const heard = subscriber()
-    one.watch(today, scopeOf(team, rival), heard)
+    one.watch(today, scopeOf(today, team, rival), heard)
     await notify({ game: today, kind: 'plays' })
     await until(() => heard.sent.length > 0, 'the plays')
     expect(heard.sent[0]).to.include({ kind: 'playEdits' })
@@ -369,7 +370,7 @@ describe('the game socket fan-out (U15)', function () {
     const one = fanout({ cache })
     await one.listening
     const heard = subscriber()
-    one.watch(today, scopeOf(team, rival), heard)
+    one.watch(today, scopeOf(today, team, rival), heard)
     const step = (fromDigest: string, digest: string): unknown => ({
       game: today,
       kind: 'playEdits',
@@ -824,7 +825,7 @@ describe('the game socket fan-out (U15)', function () {
         const reading = fanout()
         try {
           const heard = subscriber()
-          reading.watch(id, scopeOf(team, rival), heard)
+          reading.watch(id, scopeOf(id, team, rival), heard)
           await reading.deliver(JSON.stringify(notice))
           expect(heard.sent[0]).to.include({ kind: 'playEdits' })
           expect(heard.sent[0].data).deep.equals(frame)
@@ -847,7 +848,7 @@ describe('the game socket fan-out (U15)', function () {
         const sockets = workers.map(worker =>
           Array.from({ length: 100 }, () => {
             const heard = subscriber()
-            worker.watch(id, scopeOf(team, rival), heard)
+            worker.watch(id, scopeOf(id, team, rival), heard)
             return heard
           })
         )
@@ -879,7 +880,7 @@ describe('the game socket fan-out (U15)', function () {
       const worker = fanout({ db: loggedDb, cache })
       try {
         const heard = subscriber()
-        worker.watch(id, scopeOf(team, rival), heard)
+        worker.watch(id, scopeOf(id, team, rival), heard)
         await worker.deliver(JSON.stringify(notice))
         expect(heard.sent.map(message => message.data)).deep.equals([frame])
         const committed = statements.indexOf('commit')
@@ -906,7 +907,7 @@ describe('the game socket fan-out (U15)', function () {
       }
       try {
         const heard = subscriber()
-        worker.watch(id, scopeOf(team, rival), heard)
+        worker.watch(id, scopeOf(id, team, rival), heard)
         // Not in Valkey, and the plays are no longer the ones it left.
         await worker.deliver(
           JSON.stringify({ ...notice, digest: 'somebody else' })
@@ -955,7 +956,7 @@ describe('the game socket fan-out (U15)', function () {
       const worker = fanout({ cache })
       try {
         const heard = subscriber()
-        worker.watch(id, scopeOf(team, rival), heard)
+        worker.watch(id, scopeOf(id, team, rival), heard)
         await worker.deliver(JSON.stringify(notice))
         expect(heard.sent[0].data).deep.equals(frame)
       } finally {
@@ -986,7 +987,7 @@ describe('the game socket fan-out (U15)', function () {
         expect(Date.now() - startedAt).below(1000)
         expect(notice.indexes).deep.equals([1])
         const heard = subscriber()
-        worker.watch(id, scopeOf(team, rival), heard)
+        worker.watch(id, scopeOf(id, team, rival), heard)
         startedAt = Date.now()
         // The delivery gives up on the frame and reads the plays itself.
         await worker.deliver(JSON.stringify(notice))
@@ -1079,6 +1080,7 @@ describe('the game socket fan-out (U15)', function () {
           const seeing = await authorizeSubscribers(
             [viewer()],
             {
+              gameId: game.id,
               homeTeamId: game.home_team_id,
               awayTeamId: game.away_team_id,
               divisionId: game.division_id
@@ -1170,7 +1172,7 @@ describe('the game socket fan-out (U15)', function () {
             }
             statements.length = 0
             const heard = viewer()
-            worker.watch(id, scopeOf(team, rival), heard)
+            worker.watch(id, scopeOf(id, team, rival), heard)
             await worker.deliver(JSON.stringify(notice))
             expect(heard.sent.map(message => message.kind)).deep.equals([kind])
             const held = inTransaction(statements)
@@ -1206,7 +1208,7 @@ describe('the game socket fan-out (U15)', function () {
           const worker = fanout({ db: held.db, authorize })
           try {
             const heard = viewer()
-            worker.watch(id, scopeOf(team, rival), heard)
+            worker.watch(id, scopeOf(id, team, rival), heard)
             const delivered = worker.deliver(JSON.stringify(notice))
             await until(held.committing, 'the commit')
             await wait(50)
@@ -1260,7 +1262,7 @@ describe('the game socket fan-out (U15)', function () {
         },
         resync: () => undefined
       }
-      one.watch(today, scopeOf(team, rival), holding)
+      one.watch(today, scopeOf(today, team, rival), holding)
       const first = one.deliver(
         JSON.stringify({ game: today, kind: 'playEdits', generation: 0 })
       )
@@ -1309,8 +1311,8 @@ describe('the game socket fan-out (U15)', function () {
       await one.listening
       const onToday = subscriber()
       const onLater = subscriber()
-      one.watch(today, scopeOf(team, rival), onToday)
-      one.watch(later, scopeOf(rival, team), onLater)
+      one.watch(today, scopeOf(today, team, rival), onToday)
+      one.watch(later, scopeOf(later, rival, team), onLater)
       await one.deliver(
         JSON.stringify({ game: today, kind: 'playEdits', generation: 0 })
       )
@@ -1333,8 +1335,8 @@ describe('the game socket fan-out (U15)', function () {
       await one.listening
       const onToday = subscriber()
       const onElsewhere = subscriber()
-      one.watch(today, scopeOf(team, rival), onToday)
-      one.watch(elsewhere, scopeOf(other, rival), onElsewhere)
+      one.watch(today, scopeOf(today, team, rival), onToday)
+      one.watch(elsewhere, scopeOf(elsewhere, other, rival), onElsewhere)
       await one.deliver(
         JSON.stringify({
           team,
@@ -1361,8 +1363,8 @@ describe('the game socket fan-out (U15)', function () {
       const two = fanout({ db: flaky })
       const onToday = subscriber()
       const onLater = subscriber()
-      two.watch(today, scopeOf(team, rival), onToday)
-      two.watch(later, scopeOf(rival, team), onLater)
+      two.watch(today, scopeOf(today, team, rival), onToday)
+      two.watch(later, scopeOf(later, rival, team), onLater)
       await two.listening
       await two.deliver(
         JSON.stringify({
@@ -1416,7 +1418,7 @@ describe('the game socket fan-out (U15)', function () {
       })
       await one.listening
       const onToday = subscriber()
-      one.watch(today, scopeOf(team, rival), onToday)
+      one.watch(today, scopeOf(today, team, rival), onToday)
       await one.deliver(JSON.stringify({ game: today, kind: 'game' }))
       expect(onToday.resynced.count).equals(1)
       expect(onToday.sent).deep.equals([])
@@ -1435,7 +1437,7 @@ describe('the game socket fan-out (U15)', function () {
       })
       await one.listening
       const onToday = subscriber()
-      one.watch(today, scopeOf(team, rival), onToday)
+      one.watch(today, scopeOf(today, team, rival), onToday)
       let failure: unknown
       await one
         .deliver(
@@ -1460,9 +1462,9 @@ describe('the game socket fan-out (U15)', function () {
     const onToday = subscriber()
     const onLater = subscriber()
     const onElsewhere = subscriber()
-    one.watch(today, scopeOf(team, rival), onToday)
-    one.watch(later, scopeOf(rival, team), onLater)
-    one.watch(elsewhere, scopeOf(other, rival), onElsewhere)
+    one.watch(today, scopeOf(today, team, rival), onToday)
+    one.watch(later, scopeOf(later, rival, team), onLater)
+    one.watch(elsewhere, scopeOf(elsewhere, other, rival), onElsewhere)
     await notify({
       team,
       kind: 'walkUpSong',
@@ -1514,7 +1516,7 @@ describe('the game socket fan-out (U15)', function () {
   it('sends the lineups as the lineups route answers them', async function () {
     const one = fanout()
     const heard = subscriber()
-    one.watch(today, scopeOf(team, rival), heard)
+    one.watch(today, scopeOf(today, team, rival), heard)
     await one.deliver(JSON.stringify({ game: today, kind: 'lineups' }))
     expect(heard.sent).lengthOf(1)
     const data = heard.sent[0].data as {
@@ -1561,9 +1563,9 @@ describe('the game socket fan-out (U15)', function () {
     const heard = subscriber()
     const blind = subscriber(false)
     const away = subscriber()
-    one.watch(today, scopeOf(team, rival), heard)
-    one.watch(today, scopeOf(team, rival), blind)
-    one.watch(later, scopeOf(rival, team), away)
+    one.watch(today, scopeOf(today, team, rival), heard)
+    one.watch(today, scopeOf(today, team, rival), blind)
+    one.watch(later, scopeOf(later, rival, team), away)
     await notify({ game: today, kind: 'plans', teamId: team, inning: 3 })
     await until(() => heard.sent.length === 1, 'the plans change')
     await wait(150)
@@ -1584,9 +1586,9 @@ describe('the game socket fan-out (U15)', function () {
     const one = fanout()
     const sees = subscriber()
     const blind = subscriber(false)
-    one.watch(today, scopeOf(team, rival), sees)
-    one.watch(today, scopeOf(team, rival), blind)
-    one.watch(today, scopeOf(team, rival), blind)
+    one.watch(today, scopeOf(today, team, rival), sees)
+    one.watch(today, scopeOf(today, team, rival), blind)
+    one.watch(today, scopeOf(today, team, rival), blind)
     expect(one.games()).deep.equals([today])
     await one.deliver(JSON.stringify({ game: today, kind: 'game' }))
     expect(sees.sent).lengthOf(1)
@@ -1621,7 +1623,7 @@ describe('the game socket fan-out (U15)', function () {
       .execute()
     const one = fanout()
     const heard = subscriber()
-    one.watch(gone, scopeOf(team, rival), heard)
+    one.watch(gone, scopeOf(gone, team, rival), heard)
     await db!.deleteFrom('games').where('id', '=', gone).execute()
     await one.deliver(
       JSON.stringify({ game: gone, kind: 'playEdits', generation: 0 })
@@ -1654,7 +1656,7 @@ describe('the game socket fan-out (U15)', function () {
       },
       coalesceMs: 1
     })
-    one.watch(today, scopeOf(team, rival), subscriber())
+    one.watch(today, scopeOf(today, team, rival), subscriber())
     logs.length = 0
     one.notified(
       JSON.stringify({ team, kind: 'walkUpSong', userId: userIdOfGumbo(1) })
@@ -1676,7 +1678,7 @@ describe('the game socket fan-out (U15)', function () {
     await one.listening
     expect(resyncs).equals(0)
     const heard = subscriber()
-    one.watch(today, scopeOf(team, rival), heard)
+    one.watch(today, scopeOf(today, team, rival), heard)
     await adminPool!.query(
       `select pg_terminate_backend(pid) from pg_stat_activity
        where datname = $1 and application_name = $2`,

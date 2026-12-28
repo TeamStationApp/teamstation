@@ -165,7 +165,8 @@ describe('walk-up songs', function () {
       resync: () => undefined
     }
   }
-  const scopeOf = (home: string, away: string): GameScope => ({
+  const scopeOf = (gameId: string, home: string, away: string): GameScope => ({
+    gameId,
     homeTeamId: home,
     awayTeamId: away,
     divisionId
@@ -625,9 +626,13 @@ describe('walk-up songs', function () {
     const onFinal = subscriber()
     const onLater = subscriber()
     const onElsewhere = subscriber()
-    fanout.watch(finalGame, scopeOf(teamId, rivalId), onFinal)
-    fanout.watch(laterGame, scopeOf(rivalId, teamId), onLater)
-    fanout.watch(elsewhereGame, scopeOf(otherId, rivalId), onElsewhere)
+    fanout.watch(finalGame, scopeOf(finalGame, teamId, rivalId), onFinal)
+    fanout.watch(laterGame, scopeOf(laterGame, rivalId, teamId), onLater)
+    fanout.watch(
+      elsewhereGame,
+      scopeOf(elsewhereGame, otherId, rivalId),
+      onElsewhere
+    )
 
     expect(
       (await send('PUT', songOf(teamId, secondId), songkeeperId, fixture))
