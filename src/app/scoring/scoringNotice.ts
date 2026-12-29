@@ -13,7 +13,8 @@ export interface SaveStatus {
 
 export interface ScoringNotice {
   text: string
-  kind: 'held' | 'report'
+  /** `held` and `reread` are pressed: for a way out, and to read the game again. */
+  kind: 'held' | 'report' | 'reread'
 }
 
 export function scoringNotice(input: {
