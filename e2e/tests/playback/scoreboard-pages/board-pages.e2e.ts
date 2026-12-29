@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { expect } from 'chai'
@@ -8,8 +8,9 @@ import {
   NO_OVERRIDES,
   SCOREBOARD_BOARD_SIZE
 } from '../../../../src/common/scoreboard'
+import type { MasonPage } from '../../../core/masonPage'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import type { Page } from '../../../core/web'
+import { expression, waitForCss } from '../../../core/webReads'
 import { stackSql } from '../../../rigs/coach/coachApp'
 import { override, publish } from '../../../rigs/scoreboardPublish'
 import {
@@ -23,18 +24,21 @@ import {
 import {
   anonymousSession,
   boardShows,
+  drawn,
   notFoundShown,
+  onGrounds,
   openPath,
   shot
 } from './boardPage'
+import { alphaFromGrounds, overGround, topLeft } from './pageAlpha'
 
 /**
- * The scoreboard pages in this machine's browser against the stack (the old
+ * The scoreboard pages in a Mason browser against the stack (the old
  * E6 to E8): the transparent sample, a live board drawing what is published
  * within a second, a closed board's branded 404 and its quiet form, and the
- * sizes TS Director measures. Nothing here plays video or draws 3D, so the
- * browser is headless Chromium on a browser droplet. Each page is opened by
- * maestro-d; the page is only read.
+ * sizes TS Director measures. Nothing here plays video or draws 3D, so any
+ * of the mesh's browsers serves. Each page is opened by Mason and read
+ * through it; the page is only read.
  */
 
 const FIXTURES = join(__dirname, '../../../../src/app/scoreboard/fixtures')
@@ -43,48 +47,57 @@ const MEASURE_SCRIPT = join(
   '../../../../mobile/apps/tsDirector/Packages/DirectorUI/Sources/DirectorUI/WebOverlayController.swift'
 )
 
-/** A PNG's alpha at a point (−1 with none asked), its highest, and its size. */
-function alphaOf(
-  png: Uint8Array,
-  at?: { x: number; y: number }
-): { at: number; max: number; width: number; height: number } {
-  const image = PNG.sync.read(Buffer.from(png))
-  let max = 0
-  for (let i = 3; i < image.data.length; i += 4)
-    max = Math.max(max, image.data[i])
-  const atPoint =
-    at == null ? -1 : image.data[(at.y * image.width + at.x) * 4 + 3]
-  return { at: atPoint, max, width: image.width, height: image.height }
+/** The computed backgrounds of the page's `html`, `body` and `#root`. */
+async function backgroundsOf(web: MasonPage): Promise<string[]> {
+  return await web.evaluate(() =>
+    [
+      document.documentElement,
+      document.body,
+      document.getElementById('root')
+    ].map(node => (node == null ? '' : getComputedStyle(node).backgroundColor))
+  )
 }
 
-/** How many pixels two same-sized PNGs differ in, outside `skip`'s boxes. */
+const CLEAR = 'rgba(0, 0, 0, 0)'
+
+/**
+ * How many pixels differ between the two PNGs of any pair, all of one size,
+ * outside `skip`'s boxes. Each pair is one picture and one capture over the
+ * same ground, so a difference in alpha shows on one of them as one in colour
+ * does. Two levels of a channel are let through: an alpha a few levels out of
+ * 255 is too.
+ */
 function pixelsDiffering(
-  a: Uint8Array,
-  b: Uint8Array,
+  pairs: Array<[Uint8Array, Uint8Array]>,
   /** Boxes, [x, y, width, height], whose pixels are not compared. */
   skip: number[][] = []
 ): number {
-  const one = PNG.sync.read(Buffer.from(a))
-  const two = PNG.sync.read(Buffer.from(b))
-  if (one.data.length !== two.data.length) return Infinity
+  const read = pairs.map(pair =>
+    pair.map(png => PNG.sync.read(Buffer.from(png)))
+  )
+  const [first] = read[0]
+  if (
+    read.flat().some(png => png.data.length !== first.data.length) ||
+    read.flat().some(png => png.width !== first.width)
+  )
+    return Infinity
   const skipped = (i: number): boolean => {
-    const x = (i / 4) % one.width
-    const y = Math.floor(i / 4 / one.width)
+    const x = (i / 4) % first.width
+    const y = Math.floor(i / 4 / first.width)
     return skip.some(
       ([left, top, width, height]) =>
         x >= left && x < left + width && y >= top && y < top + height
     )
   }
   let count = 0
-  for (let i = 0; i < one.data.length; i += 4) {
+  for (let i = 0; i < first.data.length; i += 4) {
     if (
       !skipped(i) &&
       // A few pixels of team-bar width change the gradient's rounded colour
-      // channels by one or two levels. Its alpha must agree.
-      (Math.abs(one.data[i] - two.data[i]) > 2 ||
-        Math.abs(one.data[i + 1] - two.data[i + 1]) > 2 ||
-        Math.abs(one.data[i + 2] - two.data[i + 2]) > 2 ||
-        one.data[i + 3] !== two.data[i + 3])
+      // channels by one or two levels.
+      read.some(([one, two]) =>
+        [i, i + 1, i + 2].some(at => Math.abs(one.data[at] - two.data[at]) > 2)
+      )
     )
       count++
   }
@@ -99,7 +112,7 @@ interface Layout {
   face: number[]
   parts: Record<string, number[]>
 }
-async function layoutOf(page: Page): Promise<Layout> {
+async function layoutOf(page: MasonPage): Promise<Layout> {
   await page.evaluate(async () => {
     await document.fonts.ready
   })
@@ -137,12 +150,12 @@ async function layoutOf(page: Page): Promise<Layout> {
   })
 }
 
-/** Director's measuring script, as the Swift file has it. */
+/** Director's measuring script, as the Swift file has it, as one expression. */
 function contentSizeScript(): string {
   const swift = readFileSync(MEASURE_SCRIPT, 'utf8')
   const match = /contentSizeScript = """\n([\s\S]*?)\n\s*"""/.exec(swift)
   if (match == null) throw new Error('contentSizeScript not found')
-  return match[1]
+  return match[1].trim().replace(/;$/, '')
 }
 
 /** E6: the sample is transparent, reserves its numeric columns, and asks for no session. */
@@ -152,11 +165,11 @@ async function sampleBoard(ctx: HarnessContext): Promise<void> {
     { width: 1280, height: 720 },
     true
   )
-  const { page } = session
+  // The page's requests are the one read Mason has not got here (mason#77).
   const requests: string[] = []
-  page.on('request', request => requests.push(request.url()))
-  await openPath(ctx, session, '/scoreboard-sample')
-  await page.waitForNetworkIdle({ idleTime: 500 })
+  session.page.on('request', request => requests.push(request.url()))
+  const page = await openPath(ctx, session, '/scoreboard-sample')
+  await session.page.waitForNetworkIdle({ idleTime: 500 })
   const board = await boardShows(page, 'the sample', one => one.drawn)
   expect(board).deep.include({
     away: 'VISITORS',
@@ -166,21 +179,11 @@ async function sampleBoard(ctx: HarnessContext): Promise<void> {
     count: '2-1',
     outs: 1
   })
-  const backgrounds = await page.evaluate(() =>
-    [
-      document.documentElement,
-      document.body,
-      document.getElementById('root')
-    ].map(node => (node == null ? '' : getComputedStyle(node).backgroundColor))
+  expect(await backgroundsOf(page)).deep.equals([CLEAR, CLEAR, CLEAR])
+  const alpha = alphaFromGrounds(await onGrounds(session))
+  expect(alpha.values[600 * alpha.width + 1000], 'alpha at (1000, 600)').equals(
+    0
   )
-  expect(backgrounds).deep.equals([
-    'rgba(0, 0, 0, 0)',
-    'rgba(0, 0, 0, 0)',
-    'rgba(0, 0, 0, 0)'
-  ])
-  const png = await page.screenshot({ omitBackground: true })
-  const alpha = alphaOf(png, { x: 1000, y: 600 })
-  expect(alpha.at, 'alpha at (1000, 600)').equals(0)
   const box = await page.evaluate(() => {
     const board = document.querySelector('[data-scoreboard="board"]')
     if (board === null) return []
@@ -196,8 +199,8 @@ async function sampleBoard(ctx: HarnessContext): Promise<void> {
   // 1.0's component, recorded from 1.0's `Scoreboard.tsx` (at 25f9496e) with
   // the same state in the same browser, in the 1920 × 1080 window B was
   // measured in (1.0's sizes grow with the window; the port's do not).
-  await session.resize({ width: 1920, height: 1080 })
-  const ported = await openPath(ctx, session, '/scoreboard-sample')
+  const wide = await anonymousSession(ctx, { width: 1920, height: 1080 })
+  const ported = await openPath(ctx, wide, '/scoreboard-sample')
   await boardShows(ported, 'the sample', one => one.drawn)
   const v1Layout: Layout = JSON.parse(
     readFileSync(join(FIXTURES, 'scoreboardV1Layout.json'), 'utf8')
@@ -228,10 +231,10 @@ async function sampleBoard(ctx: HarnessContext): Promise<void> {
   }
   expect(Math.ceil(v1Layout.face[2])).equals(SCOREBOARD_BOARD_SIZE.width)
   expect(Math.ceil(v1Layout.face[3])).equals(SCOREBOARD_BOARD_SIZE.height)
-  const clip = { x: 0, y: 0, ...SCOREBOARD_BOARD_SIZE }
+  const clip = SCOREBOARD_BOARD_SIZE
   const v1Png = readFileSync(join(FIXTURES, 'scoreboardV1.png'))
-  const portedPng = await ported.screenshot({ clip, omitBackground: true })
-  await ported.screenshot({ clip, path: ctx.artifact('sample-ported.png') })
+  const { black, white } = await onGrounds(wide)
+  writeFileSync(ctx.artifact('sample-ported.png'), topLeft(white, clip))
   // Every pixel but the letters: each part's box, where 1.0 put it and where
   // it is now, and a pixel round.
   const letters = Object.keys(v1Layout.parts).map(key => {
@@ -249,7 +252,13 @@ async function sampleBoard(ctx: HarnessContext): Promise<void> {
   // The wider numeric columns move the right-hand artwork. Keep comparing
   // the original team bars and the left edge of the board pixel by pixel.
   letters.push([185, 0, clip.width - 185, clip.height])
-  const differing = pixelsDiffering(v1Png, portedPng, letters)
+  const differing = pixelsDiffering(
+    [
+      [overGround(v1Png, 0), topLeft(black, clip)],
+      [overGround(v1Png, 255), topLeft(white, clip)]
+    ],
+    letters
+  )
   // Antialiasing on the turned bases and round dots differs from one drawing
   // of 1.0 to the next by about 200 pixels; layout does not.
   expect(differing, 'pixels differing in the original team-bar area').lessThan(
@@ -284,6 +293,34 @@ async function publishReachesPage(ctx: HarnessContext): Promise<void> {
   const session = await anonymousSession(ctx)
   const page = await openPath(ctx, session, `/scoreboard/${gameId}`)
   await boardShows(page, 'the first state', one => one.drawn)
+  const asked = Date.now()
+  await page.url()
+  const answer = Date.now() - asked
+  // The page watches its own board, every frame, from before the publish:
+  // the time then holds one answer of Mason's, and no poll's round trips.
+  const watch = page.evaluate(async (withinMs: number) => {
+    const until = Date.now() + withinMs
+    const lit = (name: string): string =>
+      Array.from(
+        document.querySelectorAll<HTMLElement>(`[data-scoreboard="${name}"]`)
+      )
+        .map(node => node.dataset.lit === 'true')
+        .join()
+    while (Date.now() < until) {
+      const count = document.querySelector('[data-scoreboard="count"]')
+      if (
+        count !== null &&
+        count.textContent === '3-2' &&
+        lit('out').split('true').length - 1 === 2 &&
+        [lit('base1'), lit('base2'), lit('base3')].join() === 'true,false,true'
+      )
+        return true
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    }
+    return false
+  }, 10_000)
+  // Awaited below; a publish that fails first is the error to report.
+  watch.catch(() => undefined)
   const published = await publishAt(ctx, gameId, boards.runner, {
     balls: 3,
     strikes: 2,
@@ -291,19 +328,19 @@ async function publishReachesPage(ctx: HarnessContext): Promise<void> {
     base1: true,
     base3: true
   })
-  const board = await boardShows(
-    page,
-    '3-2, two outs, first and third',
-    one =>
-      one.count === '3-2' &&
-      one.outs === 2 &&
-      one.bases.join() === 'true,false,true',
-    5000
-  )
+  const shown = await watch
   const took = Date.now() - published.sentAt
   published.done()
+  console.log(
+    `shown ${took} ms after the publish; one read of the page answers in ${answer} ms`
+  )
+  expect(shown, '3-2, two outs, first and third').equals(true)
   expect(took, `shown ${took} ms after the publish`).lessThan(1000)
-  expect(board.bases).deep.equals([true, false, true])
+  expect(await drawn(page)).deep.include({
+    count: '3-2',
+    outs: 2,
+    bases: [true, false, true]
+  })
   await shot(ctx, session, 'live')
 }
 
@@ -319,10 +356,17 @@ async function keepsWidth(ctx: HarnessContext): Promise<void> {
   }
   const part = (name: string): string => `[data-scoreboard="${name}"]`
   const width = async (): Promise<number> =>
-    await page.$eval(
-      part('board'),
-      element => element.getBoundingClientRect().width
-    )
+    await page.evaluate((css: string) => {
+      const node = document.querySelector(css)
+      if (node === null) throw new Error(`no ${css} on the page`)
+      return node.getBoundingClientRect().width
+    }, part('board'))
+  const text = async (name: string): Promise<string | null> =>
+    await page.evaluate((css: string) => {
+      const node = document.querySelector(css)
+      if (node === null) throw new Error(`no ${css} on the page`)
+      return node.textContent
+    }, part(name))
   await boardShows(page, 'live board', board => board.drawn)
   await page.evaluate(async () => {
     await document.fonts.ready
@@ -338,9 +382,7 @@ async function keepsWidth(ctx: HarnessContext): Promise<void> {
     })
     await until(
       `pitch ${speed}`,
-      async () =>
-        (await page.$eval(part('pitchSpeed'), e => e.textContent)) ===
-        `${speed}MPH`
+      async () => (await text('pitchSpeed')) === `${speed}MPH`
     )
     expect(await width(), `pitch ${speed}`).equals(baseline)
   }
@@ -350,17 +392,12 @@ async function keepsWidth(ctx: HarnessContext): Promise<void> {
     batterAtBats: 2,
     exitVelocity: 55
   })
-  await page.waitForSelector(part('exitSpeed'))
-  expect(await page.$eval(part('exitSpeed'), e => e.textContent)).equals(
-    'Exit: 55 MPH'
-  )
+  await waitForCss(session, part('exitSpeed'))
+  expect(await text('exitSpeed')).equals('Exit: 55 MPH')
   expect(await width()).equals(baseline)
   await send({ batterNumHits: 2, batterAtBats: 3 })
-  await page.waitForSelector(part('exitSpeed'), {
-    hidden: true,
-    timeout: 8000
-  })
-  expect(await page.$eval(part('batterLine'), e => e.textContent)).equals('2-3')
+  await waitForCss(session, part('exitSpeed'), { hidden: true, timeout: 8000 })
+  expect(await text('batterLine')).equals('2-3')
   expect(await width()).equals(baseline)
 }
 
@@ -388,8 +425,11 @@ async function quietClosedBoard(ctx: HarnessContext): Promise<void> {
   )
   await sleep(1500)
   expect(await notFoundShown(page)).equals(false)
-  const png = await page.screenshot({ omitBackground: true })
-  expect(alphaOf(png).max, 'the highest alpha on the page').equals(0)
+  expect(await backgroundsOf(page)).deep.equals([CLEAR, CLEAR, CLEAR])
+  const { values } = alphaFromGrounds(await onGrounds(session))
+  const highest = values.reduce((max, alpha) => Math.max(max, alpha), 0)
+  console.log(`the highest alpha of ${values.length} pixels is ${highest}`)
+  expect(highest, 'the highest alpha on the page').equals(0)
 }
 
 /**
@@ -477,7 +517,7 @@ async function directorMeasures(ctx: HarnessContext): Promise<void> {
   const pages: Array<{
     name: string
     path: string
-    ready: (p: Page) => Promise<unknown>
+    ready: (p: MasonPage) => Promise<unknown>
   }> = [
     {
       name: 'sample',
@@ -505,12 +545,11 @@ async function directorMeasures(ctx: HarnessContext): Promise<void> {
     const session = await anonymousSession(ctx, viewport)
     const page = await openPath(ctx, session, one.path)
     await one.ready(page)
-    await session.resize(viewport)
     await page.evaluate(async () => {
       await document.fonts.ready
     })
     await sleep(100)
-    const size = (await page.evaluate(contentSizeScript())) as number[]
+    const size = await expression<number[]>(session, contentSizeScript())
     if (one.name.startsWith('live, 40')) {
       // The longer team name carries the board past B. The height stays.
       expect(size[0], one.name).to.be.greaterThan(SCOREBOARD_BOARD_SIZE.width)
@@ -564,8 +603,7 @@ export default defineHarness({
   fixtures: ['scoreboard-games'],
   exclusive: false,
   surfaces: {
-    // The board draws no 3D and plays no video: headless Chromium on a
-    // browser droplet.
+    // The board draws no 3D and plays no video: any browser of the mesh.
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
   },
   services: [],

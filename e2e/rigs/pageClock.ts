@@ -1,5 +1,3 @@
-import type { Page } from '../core/web'
-
 /**
  * How far the page's clock is ahead of this machine's, in ms (behind it, less
  * than 0): a leased browser is on another computer. Asked a few times, and
@@ -7,7 +5,7 @@ import type { Page } from '../core/web'
  * than half of how long it took.
  */
 export async function pageClockAhead(
-  page: Pick<Page, 'evaluate'>,
+  page: { evaluate: (script: string) => Promise<unknown> },
   now: () => number = Date.now
 ): Promise<number> {
   let best = { took: Infinity, ahead: 0 }
