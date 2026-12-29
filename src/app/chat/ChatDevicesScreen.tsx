@@ -203,7 +203,8 @@ function ChatDevices(props: ChatDevicesScreenProps): React.ReactElement {
   const links = listing.links.filter(link => link.newDevice.id !== own)
   const holder = record.identity != null
   const localDecision = (link: (typeof links)[number]): React.ReactElement => (
-    <View style={styles.actions}>
+    // New buttons for another key: a press answers the digits it began on.
+    <View key={link.newDevice.boxPublicKey} style={styles.actions}>
       <Button
         label={lstrings.chat_devices_approve}
         accessibilityLabel={sprintf(
@@ -241,7 +242,8 @@ function ChatDevices(props: ChatDevicesScreenProps): React.ReactElement {
     const shared =
       controller != null &&
       (state.ready || (state.settled && state.readError == null && !holder))
-    if (shared) return <DeviceApprovalActions id={link.id} showCode={false} />
+    if (shared)
+      return <DeviceApprovalActions id={link.id} link={link} showCode={false} />
     if (controller != null && !state.settled && !holder)
       return <Text style={styles.muted}>{lstrings.common_loading}</Text>
     return (

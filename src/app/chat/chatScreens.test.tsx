@@ -3,7 +3,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Platform } from 'react-native'
+import { Platform, Text } from 'react-native'
 
 import type {
   ChatPendingLink,
@@ -20,9 +20,16 @@ import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks } from '../../test/chatAgeTesting'
 import { CHAT_USER, FakeKeys, MemoryStore } from '../../test/chatKeysFake'
 import { FakeSearchServer } from '../../test/fakeSearchSocket'
+import { propsAbove } from '../../test/fiberProps'
+import { preferMotion } from '../../test/gameFormDom'
+import { linesDrawn, standsWhole } from '../../test/linesAtOnce'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
+import { steadily } from '../../test/steadyClock'
 import { windowSize } from '../../test/tessTestKit'
 import { App } from '../App'
+import { Modal } from '../components/Modal'
+import { ModalPresenceProvider } from '../components/modalPresence'
+import { Reveal, type RevealProps } from '../components/Reveal'
 import { lstrings } from '../locales/strings'
 import { currentRoute, showRoute } from '../navigation/useAddressBar'
 import { AccountScreen } from '../screens/AccountScreen'
@@ -157,6 +164,31 @@ function labelled(label: string): HTMLElement | null {
 }
 
 const USER = CHAT_USER
+/** jsdom lays nothing out: tells the view around `node` how large it is. */
+async function layOut(
+  node: Element,
+  width: number,
+  height: number
+): Promise<void> {
+  let at: Element | null = node
+  while (at != null && (at as any).__reactLayoutHandler == null)
+    at = at.parentElement
+  await act(async () => {
+    ;(at as any).__reactLayoutHandler({
+      nativeEvent: { layout: { x: 0, y: 0, width, height } }
+    })
+  })
+}
+
+/** The line that says `words`, within `inside`. */
+const lineOf = (
+  words: string,
+  inside: ParentNode = document
+): HTMLElement | undefined =>
+  [...inside.querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+    node => node.textContent === words
+  )
+
 /** Whoever was signed in on this device before `USER`. */
 const BEFORE = userIdOfGumbo(8)
 
@@ -249,7 +281,7 @@ describe('shared chat device approvals', function () {
     controllers.push(deciding)
     deciding.start()
     expect(loads2).equals(0)
-    await deciding.decide(pending.id, 'approve')
+    await deciding.decide(pending.id, 'approve', pending.newDevice.boxPublicKey)
     expect(loads2).to.be.greaterThan(0)
     expect(fake2.calls).includes('approveChatLink')
 
@@ -459,6 +491,7 @@ describe('shared chat device approvals', function () {
         null
     )
     expect(text()).includes('Test phone asks to read your chats')
+    await fadedIn()
     await press('Later')
     await until(
       'dismissed modal',
@@ -515,6 +548,7 @@ describe('shared chat device approvals', function () {
     const approve = [
       ...modal.querySelectorAll<HTMLElement>('[role="button"]')
     ].find(node => node.textContent === 'Approve')!
+    await fadedIn()
     await act(async () => {
       approve.click()
       await delay(30)
@@ -618,7 +652,11 @@ describe('shared chat device approvals', function () {
       await blocked
       return await approve(...args)
     }
-    const first = controller.decide(pending.id, 'approve')
+    const first = controller.decide(
+      pending.id,
+      'approve',
+      pending.newDevice.boxPublicKey
+    )
     await until('busy decision', () => controller.snapshot().busy != null)
     await controller.decide(pending.id, 'decline')
     release()
@@ -655,14 +693,20 @@ describe('shared chat device approvals', function () {
     controllers.push(controller)
     controller.start()
     await until('ready controller', () => controller.snapshot().ready)
-    expect(await controller.decide(pending.id, 'approve')).equals(true)
+    expect(
+      await controller.decide(
+        pending.id,
+        'approve',
+        pending.newDevice.boxPublicKey
+      )
+    ).equals(true)
     request(fake, 'clk_declined')
     expect(await controller.decide('clk_declined', 'decline')).equals(true)
     // Gone from the server's list: answered elsewhere.
     expect(await controller.decide('clk_declined', 'decline')).equals(false)
 
     const { approveChatLink, declineChatLink } = client
-    request(fake, 'clk_late')
+    const late = request(fake, 'clk_late').newDevice.boxPublicKey
     for (const reason of ['linkApproved', 'linkDeclined', 'linkExpired']) {
       const refuse = async (): Promise<never> => {
         throw new HttpError('conflict', 'Too late', { reason })
@@ -671,7 +715,7 @@ describe('shared chat device approvals', function () {
       client.declineChatLink = refuse
       for (const decision of ['approve', 'decline'] as const)
         expect(
-          await controller.decide('clk_late', decision),
+          await controller.decide('clk_late', decision, late),
           `${decision}, ${reason}`
         ).equals(false)
       expect(controller.snapshot().error).equals(undefined)
@@ -688,11 +732,11 @@ describe('shared chat device approvals', function () {
     }
     const first = controller.decide('clk_late', 'decline')
     await until('busy decision', () => controller.snapshot().busy != null)
-    expect(await controller.decide('clk_late', 'approve')).equals(false)
+    expect(await controller.decide('clk_late', 'approve', late)).equals(false)
     release()
     expect(await first).equals(true)
     controller.stop()
-    expect(await controller.decide('clk_late', 'approve')).equals(false)
+    expect(await controller.decide('clk_late', 'approve', late)).equals(false)
   })
 
   it('reads approval keys without overwriting concurrent engine pins, epochs or PUKs', async function () {
@@ -725,7 +769,11 @@ describe('shared chat device approvals', function () {
       const run =
         action === 'refresh'
           ? controller.refresh()
-          : controller.decide(pending.id, 'approve')
+          : controller.decide(
+              pending.id,
+              'approve',
+              pending.newDevice.boxPublicKey
+            )
       await until('delayed key read', () => reading)
       const pin = b64(new Uint8Array(32).fill(3))
       const epoch = b64(new Uint8Array(32).fill(4))
@@ -838,6 +886,887 @@ describe('shared chat device approvals', function () {
     await controller.refresh()
     expect(controller.snapshot().revision).equals(revision + 1)
   })
+
+  const promptNow = (): HTMLElement | null =>
+    document.querySelector<HTMLElement>(
+      '[data-testid="chat-device-approval-prompt"]'
+    )
+
+  /** The live prompt's modal has faded in, as the browser reports it. */
+  async function fadedIn(): Promise<void> {
+    const faded = promptNow()!.closest('[aria-modal="true"]')!.parentElement!
+      .parentElement!
+    await act(async () => {
+      // React hears it by the name this DOM's styles have for it.
+      for (const name of ['animationend', 'webkitAnimationEnd'])
+        faded.dispatchEvent(new window.Event(name, { bubbles: true }))
+    })
+  }
+
+  /**
+   * One key as a browser sends it to what has the focus. Enter presses a
+   * button as it goes down and each time it repeats, Space as it is let go.
+   */
+  async function key(
+    name: 'Enter' | ' ' | 'Escape',
+    type: 'keydown' | 'repeat' | 'keyup'
+  ): Promise<void> {
+    await act(async () => {
+      const at = document.activeElement as HTMLElement
+      const goes = at.dispatchEvent(
+        new window.KeyboardEvent(type === 'keyup' ? type : 'keydown', {
+          key: name,
+          repeat: type === 'repeat',
+          bubbles: true,
+          cancelable: true
+        })
+      )
+      const presses =
+        name === 'Enter' ? type !== 'keyup' : name === ' ' && type === 'keyup'
+      if (goes && presses && at.getAttribute('role') === 'button') at.click()
+      await delay(5)
+    })
+  }
+
+  const focused = (): string => document.activeElement?.textContent ?? ''
+
+  /** A message being typed, over which the live prompt opens. */
+  async function promptOverTyping(again: boolean): Promise<{
+    fake: FakeKeys
+    controller: DeviceApprovals
+    pending: ChatPendingLink
+    field: HTMLElement
+    /** Neither being answered, answered nor put off. */
+    untouched: () => boolean
+  }> {
+    const { fake, controller, pending: first } = await fixture()
+    fake.pending = []
+    await controller.refresh()
+    await render(
+      <DeviceApprovalContext.Provider value={controller}>
+        <textarea data-testid="typing" />
+        <DeviceApprovalPrompt />
+      </DeviceApprovalContext.Provider>
+    )
+    const field = document.querySelector<HTMLElement>('[data-testid="typing"]')!
+    field.focus()
+    let pending = first
+    if (again) {
+      fake.pending = [first]
+      await act(async () => {
+        await controller.refresh()
+      })
+      await fadedIn()
+      await press('Later')
+      await until('the first to go', () => promptNow() == null)
+      expect(document.activeElement).equals(field)
+      pending = request(fake, 'clk_again')
+    } else fake.pending = [first]
+    await act(async () => {
+      await controller.refresh()
+    })
+    expect(promptNow()).not.equals(null)
+    return {
+      fake,
+      controller,
+      pending,
+      field,
+      untouched: () =>
+        controller.snapshot().busy === undefined &&
+        !controller.snapshot().dismissed.has(pending.id) &&
+        fake.pending.some(link => link.id === pending.id)
+    }
+  }
+
+  /** Android's Back, which asks the modal to close. */
+  const goBack = (): void => {
+    const [{ onRequestClose }] = propsAbove<{ onRequestClose: () => void }>(
+      promptNow()!,
+      Modal
+    )
+    onRequestClose()
+  }
+
+  for (const again of [false, true]) {
+    const opening = again ? 'opening again' : 'opening'
+    for (const reduced of [false, true])
+      it(
+        `rests the focus on the heading when ${opening}, and gives it back${reduced ? ', with Reduce Motion on' : ''}`,
+        steadily(async () => {
+          const putBack = preferMotion(reduced)
+          try {
+            const { field, untouched } = await promptOverTyping(again)
+            for (const at of [100, 100]) {
+              await settle(at)
+              for (const name of ['Enter', ' '] as const)
+                for (const type of ['keydown', 'repeat', 'keyup'] as const)
+                  await key(name, type)
+            }
+            await key('Enter', 'keydown')
+            await fadedIn()
+            const heading = document.activeElement!
+            expect(heading.textContent).equals(
+              'Test phone asks to read your chats'
+            )
+            expect(heading.closest('[role="button"]')).equals(null)
+            expect(heading.tagName).equals('H1')
+            // No stop of the Tab key, and no ring around it.
+            expect(heading.getAttribute('tabindex')).equals('-1')
+            expect(getComputedStyle(heading).outlineWidth).equals('0px')
+            await key('Enter', 'repeat')
+            await key('Enter', 'keyup')
+            for (const name of ['Enter', ' '] as const)
+              for (const type of ['keydown', 'repeat', 'keyup'] as const)
+                await key(name, type)
+            await settle(400)
+            expect(untouched(), 'untouched by typing').equals(true)
+            // Tab goes on to each of the buttons.
+            const buttons = [
+              ...promptNow()!.querySelectorAll<HTMLElement>('[role="button"]')
+            ]
+            expect(buttons.map(node => node.textContent)).deep.equals([
+              'Approve',
+              'Decline',
+              'Later'
+            ])
+            for (const node of buttons)
+              expect(node.tabIndex, node.textContent ?? '').equals(0)
+            await key('Escape', 'keydown')
+            await key('Escape', 'keyup')
+            await until('the prompt to close', () => promptNow() == null)
+            expect(document.activeElement).equals(field)
+          } finally {
+            putBack()
+          }
+        })
+      )
+
+    for (const how of ['Approve', 'Decline', 'Later', 'Back', 'Escape'])
+      it(
+        `answers ${how} once it has faded in, when ${opening}`,
+        steadily(async () => {
+          const { untouched } = await promptOverTyping(again)
+          const pressIt = async (): Promise<void> => {
+            if (how === 'Escape') {
+              await key('Escape', 'keydown')
+              await key('Escape', 'keyup')
+              return
+            }
+            await act(async () => {
+              if (how === 'Back') goBack()
+              else
+                [
+                  ...promptNow()!.querySelectorAll<HTMLElement>(
+                    '[role="button"]'
+                  )
+                ]
+                  .find(node => node.textContent === how)!
+                  .click()
+            })
+          }
+          for (const wait of [0, 50, 100, 80]) {
+            await settle(wait)
+            expect(getComputedStyle(promptNow()!).pointerEvents).equals('none')
+            await pressIt()
+            expect(untouched(), 'untouched as it fades in').equals(true)
+          }
+          // Down before it has faded in, and let go after.
+          if (how === 'Escape') await key('Escape', 'keydown')
+          await fadedIn()
+          if (how === 'Escape') await key('Escape', 'keyup')
+          expect(untouched(), 'nothing kept for later').equals(true)
+          expect(getComputedStyle(promptNow()!).pointerEvents).not.equals(
+            'none'
+          )
+          await pressIt()
+          await until(how, () => !untouched())
+        })
+      )
+  }
+
+  it(
+    'answers a press 700 ms after it opens, though its modal never says it has faded in',
+    steadily(async () => {
+      const { untouched } = await promptOverTyping(false)
+      for (const wait of [300, 100]) {
+        await settle(wait)
+        await press('Approve Test phone')
+        expect(untouched(), 'untouched as it fades in').equals(true)
+      }
+      await settle(260)
+      await press('Approve Test phone')
+      await until('the approval', () => !untouched())
+    })
+  )
+
+  it(
+    'waits again after another modal has had the screen',
+    steadily(async () => {
+      const { controller, fake } = await fixture()
+      request(fake, 'clk_second')
+      await controller.refresh()
+      const page = (claimed: boolean): React.ReactElement => (
+        <ModalPresenceProvider>
+          <DeviceApprovalContext.Provider value={controller}>
+            <DeviceApprovalPrompt />
+            <Modal claims visible={claimed} transparent>
+              <Text>Another</Text>
+            </Modal>
+          </DeviceApprovalContext.Provider>
+        </ModalPresenceProvider>
+      )
+      await render(page(false))
+      await fadedIn()
+      expect(getComputedStyle(promptNow()!).pointerEvents).not.equals('none')
+      await rerender(page(true))
+      // The end of its fade out, reported the same way.
+      await fadedIn()
+      await until('the prompt to wait', () => promptNow() == null)
+      // The page's keys are its own meanwhile, also as the request changes.
+      let heard = 0
+      const hear = (): void => {
+        heard++
+      }
+      document.body.addEventListener('keydown', hear)
+      await key('Enter', 'keydown')
+      fake.pending = fake.pending.slice(1)
+      await act(async () => {
+        await controller.refresh()
+      })
+      await key('Enter', 'keydown')
+      document.body.removeEventListener('keydown', hear)
+      expect(heard).equals(2)
+      await settle(700)
+      await rerender(page(false))
+      await until('the prompt again', () => promptNow() != null, 6000)
+      expect(getComputedStyle(promptNow()!).pointerEvents).equals('none')
+      await settle(700)
+      expect(getComputedStyle(promptNow()!).pointerEvents).not.equals('none')
+    })
+  )
+
+  it(
+    'leaves the focus on a button already reached, also after its press fails',
+    steadily(async () => {
+      const { fake, untouched } = await promptOverTyping(false)
+      const approve = button('Approve Test phone')!
+      const later = button('Later')!
+      approve.focus()
+      await fadedIn()
+      expect(document.activeElement).equals(approve)
+      fake.fail.add('approveChatLink')
+      await key('Enter', 'keydown')
+      await key('Enter', 'keyup')
+      await until(
+        'the error',
+        () => lineOf('approveChatLink failed', promptNow()!) != null
+      )
+      await settle(400)
+      expect(button('Approve Test phone')).equals(approve)
+      expect(button('Later')).equals(later)
+      expect(document.activeElement).equals(approve)
+      fake.fail.delete('approveChatLink')
+      await key('Enter', 'keydown')
+      await until('the approval', () => !untouched())
+    })
+  )
+
+  it(
+    'opens with no button focused for an outer keyboard on Android: the heading comes first, then Approve, Decline and Later, for each request',
+    steadily(async () => {
+      const was = Platform.OS
+      try {
+        Platform.OS = 'android'
+        const { controller, fake, codes, codeIn, prompt } = await promptOfTwo()
+        const drawn = (selector: string): HTMLElement[] =>
+          [...prompt().querySelectorAll<HTMLElement>(selector)].filter(
+            node => node.closest('[aria-hidden="true"]') == null
+          )
+        /** Whether Android gives a view the focus as it is drawn; a browser's
+         * view leaves that prop out, so it is read from what rendered it. */
+        const asksForFocus = (node: HTMLElement): boolean => {
+          interface Fiber {
+            memoizedProps: { hasTVPreferredFocus?: boolean } | null
+            stateNode: unknown
+            return: Fiber | null
+          }
+          const key = Object.keys(node).find(each =>
+            each.startsWith('__reactFiber$')
+          )!
+          let at = (node as unknown as Record<string, Fiber>)[key].return
+          while (at != null && !(at.stateNode instanceof HTMLElement)) {
+            if (at.memoizedProps?.hasTVPreferredFocus === true) return true
+            at = at.return
+          }
+          return false
+        }
+        /** What the keyboard's focus can rest on, in the order it goes. */
+        const stops = (): HTMLElement[] =>
+          drawn('[tabindex="0"], [role="button"]')
+        for (const [name, code, answer, call] of [
+          ['Test phone', codes[0], 1, 'approveChatLink'],
+          ['Test tablet', codes[1], 2, 'declineChatLink']
+        ] as const) {
+          await until(name, () => codeIn(code) != null)
+          await settle(700)
+          const title = `${name} asks to read your chats`
+          expect(stops().map(node => node.textContent)).deep.equals([
+            title,
+            'Approve',
+            'Decline',
+            'Later'
+          ])
+          // A screen reader has the heading first and once: what holds the
+          // focus around it has no name or role of its own.
+          expect(
+            drawn('h1, [role="heading"], [role="button"]').map(
+              node => node.textContent
+            )
+          ).deep.equals([title, 'Approve', 'Decline', 'Later'])
+          expect(stops()[0].getAttribute('role')).equals(null)
+          expect(stops()[0].getAttribute('aria-label')).equals(null)
+          expect(asksForFocus(stops()[0]), name).equals(true)
+          expect(stops().slice(1).some(asksForFocus)).equals(false)
+          const { links, dismissed } = controller.snapshot()
+          await act(async () => {
+            stops()[0].click()
+          })
+          expect(controller.snapshot().busy).equals(undefined)
+          expect(controller.snapshot().links).equals(links)
+          expect(controller.snapshot().dismissed).equals(dismissed)
+          expect(fake.calls).not.includes(call)
+          await act(async () => {
+            stops()[answer].click()
+          })
+          await until(call, () => fake.calls.includes(call))
+        }
+      } finally {
+        Platform.OS = was
+      }
+    })
+  )
+
+  for (const reduced of [false, true]) {
+    const motion = reduced ? ', with Reduce Motion on' : ''
+    it(
+      `answers nothing with a press or key held on into the next request${motion}`,
+      steadily(async () => {
+        const putBack = preferMotion(reduced)
+        try {
+          const { fake, controller, codes, codeIn, prompt } =
+            await promptOfTwo()
+          const later = (): HTMLElement =>
+            [...prompt().querySelectorAll<HTMLElement>('[role="button"]')].find(
+              node => node.textContent === 'Later'
+            )!
+          const held = later()
+          held.focus()
+          await key('Escape', 'keydown')
+          await key(' ', 'keydown')
+          // The first is answered on another device.
+          fake.pending = fake.pending.slice(1)
+          await act(async () => {
+            await controller.refresh()
+          })
+          await until('the next request', () => codeIn(codes[1]) != null)
+          expect(focused()).equals('Test tablet asks to read your chats')
+          await settle(400)
+          expect(getComputedStyle(prompt()).pointerEvents).not.equals('none')
+          await act(async () => {
+            held.click()
+          })
+          await key('Escape', 'repeat')
+          await key('Escape', 'keyup')
+          later().focus()
+          await key(' ', 'repeat')
+          await key(' ', 'keyup')
+          await key('Enter', 'repeat')
+          expect(controller.snapshot().dismissed.has('clk_second')).equals(
+            false
+          )
+          expect(codeIn(codes[1])).not.equals(null)
+          // A press of its own puts it off.
+          await key('Enter', 'keydown')
+          expect(controller.snapshot().dismissed.has('clk_second')).equals(true)
+        } finally {
+          putBack()
+        }
+      })
+    )
+  }
+
+  for (const place of [
+    'the live prompt',
+    'Notifications',
+    'a single notice',
+    'Chat devices'
+  ])
+    for (const reduced of place === 'the live prompt' ? [false, true] : [false])
+      it(
+        `shows new digits to compare when a device’s key has changed, in ${place}${reduced ? ', with Reduce Motion on' : ''}`,
+        steadily(async () => {
+          const putBack = preferMotion(reduced)
+          try {
+            const { fake, controller, client, pending } = await fixture()
+            const prompted = place === 'the live prompt'
+            if (!prompted) controller.dismiss(pending.id)
+            await render(
+              <DeviceApprovalContext.Provider value={controller}>
+                {prompted && <DeviceApprovalPrompt />}
+                {place === 'Notifications' && (
+                  <NotificationsScreen
+                    client={client}
+                    onOpen={() => undefined}
+                  />
+                )}
+                {place === 'a single notice' && (
+                  <NotificationDetailScreen
+                    client={client}
+                    id="aud_request"
+                    onChanged={() => undefined}
+                  />
+                )}
+                {place === 'Chat devices' && (
+                  <ChatDevicesScreen
+                    client={client}
+                    userId={USER}
+                    store={(controller as any).setup.store}
+                    device={DEVICE}
+                    pollMs={40}
+                  />
+                )}
+              </DeviceApprovalContext.Provider>
+            )
+            const codeOf = (link: ChatPendingLink): string =>
+              `Code ${linkCode(unb64(link.newDevice.boxPublicKey), link.id)}`
+            await until('its digits', () => labelled(codeOf(pending)) != null)
+            if (prompted) await fadedIn()
+            const next = newBoxKeyPair()
+            const changed: ChatPendingLink = {
+              ...pending,
+              newDevice: {
+                ...pending.newDevice,
+                boxPublicKey: b64(next.publicKey)
+              }
+            }
+            fake.pending = [changed]
+            const before = button('Approve Test phone')
+            await press('Approve Test phone')
+            await until(
+              'the new digits',
+              () =>
+                labelled(codeOf(changed)) != null &&
+                controller.snapshot().busy === undefined
+            )
+            expect(fake.calls).not.includes('approveChatLink')
+            await settle(400)
+            expect(labelled(codeOf(pending)), 'the old digits').equals(null)
+            expect(
+              lineOf(lstrings.chat_approval_code_changed),
+              'what to do'
+            ).not.equals(undefined)
+            const approve = button('Approve Test phone')!
+            expect(approve, 'a button of its own').not.equals(before)
+            expect(approve.getAttribute('aria-disabled')).not.equals('true')
+            expect(approve.getAttribute('aria-busy')).not.equals('true')
+            if (prompted)
+              expect(focused()).equals('Test phone asks to read your chats')
+            await press('Approve Test phone')
+            await until('the approval', () =>
+              fake.links.some(link => link.approved)
+            )
+            const { box } = fake.links.find(link => link.approved)!
+            expect(() =>
+              hpkeOpen(
+                'link',
+                next.secretKey,
+                linkAad({
+                  linkId: pending.id,
+                  newDeviceId: pending.newDevice.id
+                }),
+                unb64(box!)
+              )
+            ).not.throws()
+          } finally {
+            putBack()
+          }
+        })
+      )
+
+  it('approves only for the key it was given', async function () {
+    const { fake, controller, pending } = await fixture()
+    for (const key of [undefined, b64(newBoxKeyPair().publicKey)]) {
+      let said = ''
+      try {
+        await controller.decide(pending.id, 'approve', key)
+      } catch (error) {
+        said = (error as Error).message
+      }
+      expect(said).equals(lstrings.chat_approval_code_changed)
+    }
+    expect(fake.calls).not.includes('approveChatLink')
+    expect(controller.snapshot().errorFor).equals(pending.id)
+    expect(controller.snapshot().busy).equals(undefined)
+  })
+
+  /** The live prompt with two devices waiting, and what it shows of each. */
+  async function promptOfTwo(): Promise<{
+    fake: FakeKeys
+    controller: DeviceApprovals
+    /** The live prompt's own button. */
+    pressIn: (label: string) => Promise<void>
+    /** The six digits of the first and the second request. */
+    codes: [string, string]
+    /** The code the prompt draws, if it does. */
+    codeIn: (code: string) => HTMLElement | null
+    prompt: () => HTMLElement
+  }> {
+    const { fake, controller, pending } = await fixture()
+    const second = request(fake, 'clk_second')
+    second.newDevice.name = 'Test tablet'
+    await controller.refresh()
+    await render(
+      <DeviceApprovalContext.Provider value={controller}>
+        <DeviceApprovalPrompt />
+      </DeviceApprovalContext.Provider>
+    )
+    // Reduce Motion is heard just after the first draw.
+    await fadedIn()
+    await settle(400)
+    const prompt = (): HTMLElement =>
+      document.querySelector<HTMLElement>(
+        '[data-testid="chat-device-approval-prompt"]'
+      )!
+    const codeOf = (link: ChatPendingLink): string =>
+      linkCode(unb64(link.newDevice.boxPublicKey), link.id)
+    return {
+      fake,
+      controller,
+      prompt,
+      codes: [codeOf(pending), codeOf(second)],
+      codeIn: code => prompt().querySelector(`[aria-label="Code ${code}"]`),
+      pressIn: async label => {
+        const found = [
+          ...prompt().querySelectorAll<HTMLElement>('[role="button"]')
+        ].find(
+          node =>
+            (node.getAttribute('aria-label') ?? node.textContent) === label
+        )
+        expect(found, label).not.equals(undefined)
+        await act(async () => {
+          found!.click()
+          await delay(20)
+        })
+      }
+    }
+  }
+
+  for (const how of ['Decline Test phone', 'Later'])
+    for (const reduced of [false, true])
+      it(
+        `${reduced ? 'shows' : 'fades to'} the next request, which starts afresh, after ${how}${reduced ? ', at once with Reduce Motion on' : ''}`,
+        steadily(async () => {
+          const putBack = preferMotion(reduced)
+          try {
+            const { fake, prompt, codes, codeIn, pressIn } = await promptOfTwo()
+            const [first, second] = codes
+            expect(codeIn(first)).not.equals(null)
+            fake.fail.add('declineChatLink')
+            await pressIn('Decline Test phone')
+            await until(
+              'the error',
+              () => lineOf('declineChatLink failed', prompt()) != null
+            )
+            fake.fail.delete('declineChatLink')
+            await pressIn(how)
+            await until('the next request', () => codeIn(second) != null)
+
+            const layer = codeIn(first)?.closest<HTMLElement>(
+              '[aria-hidden="true"]'
+            )
+            if (reduced) expect(codeIn(first)).equals(null)
+            else {
+              expect(layer, 'the first, leaving').not.equals(undefined)
+              expect(layer).not.equals(null)
+              expect(getComputedStyle(layer!).pointerEvents).equals('none')
+              expect(layer!.textContent).not.includes(lstrings.common_loading)
+              expect(layer!.querySelectorAll('[role="button"]')).length(2)
+              await settle(400)
+              expect(codeIn(first)).equals(null)
+            }
+            expect(codeIn(second)!.closest('[aria-hidden="true"]')).equals(null)
+            await settle(400)
+            expect(lineOf('declineChatLink failed', prompt())).equals(undefined)
+            for (const label of ['Approve Test tablet', 'Decline Test tablet'])
+              expect(
+                prompt()
+                  .querySelector(`[aria-label="${label}"]`)!
+                  .getAttribute('aria-disabled'),
+                label
+              ).not.equals('true')
+          } finally {
+            putBack()
+          }
+        })
+      )
+
+  for (const [how, reduced] of [
+    ['Approve Test phone', false],
+    ['Decline Test phone', false],
+    ['Later', false],
+    ['Back', false],
+    ['an answer on another device', false],
+    ['Later', true]
+  ] as const)
+    for (const next of [
+      'Approve Test tablet',
+      'Decline Test tablet',
+      'Later',
+      'Back'
+    ] as const)
+      it(
+        `does nothing on ${next} until the next request can be read, after ${how}${reduced ? ', with Reduce Motion on' : ''}`,
+        steadily(async () => {
+          const putBack = preferMotion(reduced)
+          try {
+            const { fake, controller, prompt, codes, codeIn, pressIn } =
+              await promptOfTwo()
+            if (how === 'an answer on another device') {
+              fake.pending = fake.pending.filter(
+                link => link.id === 'clk_second'
+              )
+              await act(async () => {
+                await controller.refresh()
+              })
+            } else if (how === 'Back')
+              await act(async () => {
+                goBack()
+              })
+            else await pressIn(how)
+            await until(
+              'the next request, to be answered',
+              () =>
+                codeIn(codes[1]) != null &&
+                controller.snapshot().busy === undefined
+            )
+            const press = async (): Promise<void> => {
+              await act(async () => {
+                if (next === 'Back') {
+                  goBack()
+                  return
+                }
+                const found = [
+                  ...prompt().querySelectorAll<HTMLElement>('[role="button"]')
+                ].find(
+                  node =>
+                    (node.getAttribute('aria-label') ?? node.textContent) ===
+                    next
+                )!
+                // Neither dimmed nor said to be off meanwhile.
+                expect(found.getAttribute('aria-disabled')).not.equals('true')
+                found.click()
+              })
+            }
+            /** Neither being answered, answered nor put off. */
+            const untouched = (): boolean =>
+              controller.snapshot().busy === undefined &&
+              !controller.snapshot().dismissed.has('clk_second') &&
+              fake.pending.some(link => link.id === 'clk_second')
+            for (const wait of [0, 50, 50]) {
+              await settle(wait)
+              await press()
+              expect(untouched(), 'untouched by a press').equals(true)
+              expect(getComputedStyle(prompt()).pointerEvents).equals('none')
+            }
+            await settle(400)
+            expect(untouched(), 'nothing kept for later').equals(true)
+            expect(codeIn(codes[1])).not.equals(null)
+            expect(getComputedStyle(prompt()).pointerEvents).not.equals('none')
+            await press()
+            await until(
+              next,
+              () => !untouched() && controller.snapshot().busy === undefined
+            )
+          } finally {
+            putBack()
+          }
+        })
+      )
+
+  for (const late of [false, true])
+    it(
+      `does nothing on a press when a third request comes ${late ? 'as the end of the second’s fade is still to be heard' : 'while the second fades in'}`,
+      steadily(async () => {
+        const putBack = preferMotion(false)
+        const queue = globalThis.queueMicrotask
+        try {
+          const { fake, controller, prompt, codes, codeIn, pressIn } =
+            await promptOfTwo()
+          const third = request(fake, 'clk_third')
+          third.newDevice.name = 'Test laptop'
+          await act(async () => {
+            await controller.refresh()
+          })
+          await pressIn('Later')
+          await until('the second request', () => codeIn(codes[1]) != null)
+          await settle(50)
+          expect(getComputedStyle(prompt()).pointerEvents).equals('none')
+          // A busy phone hears of the end of a fade only once it is free.
+          const unheard: Array<() => void> = []
+          if (late) {
+            globalThis.queueMicrotask = task => {
+              unheard.push(task)
+            }
+            await settle(300)
+            expect(unheard).not.length(0)
+          }
+          // The second is answered on another device.
+          fake.pending = fake.pending.filter(link => link.id !== 'clk_second')
+          await act(async () => {
+            await controller.refresh()
+          })
+          const code = linkCode(unb64(third.newDevice.boxPublicKey), third.id)
+          expect(codeIn(code), 'the third request').not.equals(null)
+          globalThis.queueMicrotask = queue
+          await act(async () => {
+            for (const task of unheard) task()
+          })
+          const untouched = (): boolean =>
+            controller.snapshot().busy === undefined &&
+            fake.pending.some(link => link.id === 'clk_third')
+          const press = async (): Promise<void> => {
+            await act(async () => {
+              prompt()
+                .querySelector<HTMLElement>(
+                  '[aria-label="Approve Test laptop"]'
+                )!
+                .click()
+            })
+          }
+          // To beyond where the second's own fade would have ended.
+          for (const wait of [0, 50, 50, 50]) {
+            await settle(wait)
+            await press()
+            expect(untouched(), 'untouched by a press').equals(true)
+            expect(getComputedStyle(prompt()).pointerEvents).equals('none')
+          }
+          await settle(400)
+          expect(untouched(), 'nothing kept for later').equals(true)
+          expect(getComputedStyle(prompt()).pointerEvents).not.equals('none')
+          await press()
+          await until('the approval', () => !untouched())
+        } finally {
+          globalThis.queueMicrotask = queue
+          putBack()
+        }
+      })
+    )
+
+  for (const failed of [false, true])
+    for (const reduced of [false, true])
+      it(
+        `is never empty between two requests${failed ? ', an error showing' : ''}, however late the next is laid out${reduced ? ', with Reduce Motion on' : ''}`,
+        steadily(async () => {
+          const putBack = preferMotion(reduced)
+          let sampling = true
+          try {
+            const { fake, prompt, codes, codeIn, pressIn } = await promptOfTwo()
+            if (failed) {
+              fake.fail.add('declineChatLink')
+              await pressIn('Decline Test phone')
+              await until(
+                'the error',
+                () => lineOf('declineChatLink failed', prompt()) != null
+              )
+            }
+            await settle(400)
+            /** How much of a request shows: the opacities around its code. */
+            const showing = (code: string): number => {
+              let at: Element | null = codeIn(code)
+              if (at == null) return 0
+              let all = 1
+              for (; at != null && at !== prompt(); at = at.parentElement) {
+                const { opacity } = getComputedStyle(at)
+                if (opacity !== '') all *= Number(opacity)
+              }
+              return all
+            }
+            const seen: number[] = []
+            const sample = (): void => {
+              if (!sampling) return
+              seen.push(Math.max(...codes.map(showing)))
+              requestAnimationFrame(sample)
+            }
+            requestAnimationFrame(sample)
+            await pressIn('Later')
+            await until('the next request', () => codeIn(codes[1]) != null)
+            // A phone reports a layout some frames after the draw.
+            await settle(25)
+            await layOut(codeIn(codes[1])!, 300, 200)
+            // In steps: what a timer sets is drawn only as each one ends.
+            for (let step = 0; step < 40; step++) await settle(16)
+            expect(seen.length).greaterThan(20)
+            expect(seen.at(-1)).equals(1)
+            expect(showing(codes[0])).equals(0)
+            // Two fades that start together cross at a little under half.
+            expect(Math.min(...seen), seen.join()).least(reduced ? 1 : 0.4)
+          } finally {
+            sampling = false
+            putBack()
+          }
+        })
+      )
+
+  for (const reduced of [false, true])
+    it(
+      reduced
+        ? 'never clips the next request with Reduce Motion on'
+        : 'leaves the buttons’ shadows room while its height eases to the next request',
+      steadily(async () => {
+        const putBack = preferMotion(reduced)
+        try {
+          const { prompt, codes, codeIn, pressIn } = await promptOfTwo()
+          const box = prompt().firstElementChild as HTMLElement
+          const clips = (): boolean =>
+            getComputedStyle(box).overflowY === 'hidden'
+          await layOut(box.firstElementChild!, 300, 200)
+          expect(clips(), 'at rest').equals(false)
+          await pressIn('Later')
+          await until('the next request', () => codeIn(codes[1]) != null)
+          await layOut(box.firstElementChild!, 300, 240)
+          expect(clips(), 'as its height changes').equals(!reduced)
+
+          /** How far inside `box` its buttons stand, by the padding between. */
+          const inside = { Left: 0, Right: 0, Bottom: 0 }
+          const sides = ['Left', 'Right', 'Bottom'] as const
+          for (
+            let at = prompt().querySelector(
+              '[aria-label="Decline Test tablet"]'
+            )!.parentElement!;
+            at !== box;
+            at = at.parentElement!
+          )
+            for (const side of sides)
+              // One with no padding says nothing, or 0px.
+              inside[side] += Number.parseFloat(
+                `0${getComputedStyle(at)[`padding${side}`]}`
+              )
+          // The raised shadow: 8 points around the button, drawn 3 lower.
+          expect(inside.Left).least(8)
+          expect(inside.Right).least(8)
+          expect(inside.Bottom).least(8 + 3)
+          // Given back around it, so the buttons stand where they would.
+          for (const side of sides)
+            expect(getComputedStyle(box)[`margin${side}`], side).equals(
+              `-${inside[side]}px`
+            )
+          await settle(400)
+          expect(clips(), 'at rest again').equals(false)
+        } finally {
+          putBack()
+        }
+      })
+    )
 
   it('names each decision button for its requesting device', async function () {
     const { fake, controller, pending } = await fixture()
@@ -1147,6 +2076,110 @@ describe('Chat devices', function () {
     await until('declined', () => fake.pending.length === 0)
     controller.stop()
   })
+
+  for (const reduced of [false, true])
+    it(
+      `holds Approve and ${reduced ? 'shows and drops at once' : 'eases'} the error of a decision that failed${reduced ? ', with Reduce Motion on' : ''}`,
+      steadily(async () => {
+        const putBack = preferMotion(reduced)
+        const fake = new FakeKeys()
+        const store = new MemoryStore()
+        const client = fake.client()
+        const setup = { client, store, userId: USER, device: DEVICE }
+        await ensureEnrolled(setup)
+        const phone = newBoxKeyPair()
+        const phoneId = fake.addDevice('Pixel 10', 'android', phone.publicKey)
+        fake.pending = [
+          {
+            id: 'clk_phone',
+            newDevice: {
+              id: phoneId,
+              name: 'Pixel 10',
+              platform: 'android',
+              boxPublicKey: b64(phone.publicKey)
+            },
+            createdAt: '',
+            expiresAt: ''
+          }
+        ]
+        let refuse: () => void = () => undefined
+        client.declineChatLink = async () =>
+          await new Promise((_resolve, reject) => {
+            refuse = () => {
+              reject(new Error('That did not go through.'))
+            }
+          })
+        const controller = new DeviceApprovals(setup, undefined, 0)
+        controller.start()
+        try {
+          await render(
+            <DeviceApprovalContext.Provider value={controller}>
+              <ChatDevicesScreen
+                client={client}
+                userId={USER}
+                store={store}
+                device={DEVICE}
+                pollMs={40}
+              />
+            </DeviceApprovalContext.Provider>
+          )
+          await until('shared actions', () => controller.snapshot().ready)
+          await until('the request', () => button('Approve Pixel 10') != null)
+          const held = (): HTMLElement =>
+            button('Approve Pixel 10')!.parentElement!
+          const said = (): HTMLElement | undefined =>
+            lineOf('That did not go through.')
+          const ease = (): RevealProps =>
+            propsAbove<RevealProps>(said()!, Reveal)[0]
+          // Reduce Motion is heard just after the first draw.
+          await settle(400)
+          await layOut(held(), 84, 36)
+          await press('Decline Pixel 10')
+          await until('the press', () => controller.snapshot().busy != null)
+          expect(held().style.minWidth).equals('84px')
+          refuse()
+          await until('the error', () => said() != null)
+          await until('the end of it', () => controller.snapshot().busy == null)
+          expect(held().style.minWidth).equals('')
+          if (reduced) {
+            // First in the column that ends in the buttons, in no box of its own.
+            const row = held().parentElement!
+            expect(standsWhole(said()!, row)).equals(true)
+            expect(said()!.previousElementSibling).equals(null)
+            expect(said()!.nextElementSibling).equals(row)
+            const gone = await linesDrawn(
+              'That did not go through.',
+              async () => {
+                await press('Decline Pixel 10')
+              }
+            )
+            expect(gone).deep.equals({ left: 0, going: false })
+            expect(held().style.minWidth).equals('84px')
+          } else {
+            expect(ease().shown).equals(true)
+            expect(ease().gapAfter).greaterThan(0)
+            // The error's box comes first in the column that ends in the buttons.
+            const box = said()!.parentElement!.parentElement!
+            expect(box.previousElementSibling).equals(null)
+            expect(
+              box.nextElementSibling!.contains(button('Decline Pixel 10')!)
+            ).equals(true)
+            await layOut(said()!, 300, 28)
+            await settle(400)
+            await press('Decline Pixel 10')
+            expect(ease().shown).equals(false)
+            expect(held().style.minWidth).equals('84px')
+            await settle(400)
+            expect(said()).equals(undefined)
+          }
+          refuse()
+          await until('the second error', () => said() != null)
+        } finally {
+          controller.stop()
+          putBack()
+        }
+      })
+    )
 
   it('shows a failed shared read and still offers this device’s decision', async function () {
     const fake = new FakeKeys()

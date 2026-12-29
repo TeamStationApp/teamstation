@@ -1,5 +1,6 @@
 import type { ChatPendingLink } from '../../common/api'
 import type { GameSocket } from '../../common/gameSocket'
+import { lstrings } from '../locales/strings'
 import {
   approveLink,
   type ChatSetup,
@@ -245,10 +246,15 @@ export class DeviceApprovals {
    * Approves or declines a request, and answers whether the server took it:
    * false when it was already answered or had expired, when another decision
    * is out, or once stopped. Rejects when the decision fails.
+   *
+   * Approving goes only to `shownKey`, the device key whose six digits were on
+   * screen. A request that has another by now is not approved: it says so, and
+   * its new digits can be compared and approved by another press.
    */
   decide = async (
     id: string,
-    decision: 'approve' | 'decline'
+    decision: 'approve' | 'decline',
+    shownKey?: string
   ): Promise<boolean> => {
     if (!this.active || this.working) return false
     this.releaseHold()
@@ -270,8 +276,11 @@ export class DeviceApprovals {
         link => link.id === id && link.newDevice.id !== record.deviceId
       )
       if (link == null) return false
-      if (decision === 'approve') await approveLink(this.setup, record, link)
-      else await this.setup.client.declineChatLink(id)
+      if (decision === 'approve') {
+        if (link.newDevice.boxPublicKey !== shownKey)
+          throw new Error(lstrings.chat_approval_code_changed)
+        await approveLink(this.setup, record, link)
+      } else await this.setup.client.declineChatLink(id)
       return true
     } catch (error) {
       if (!current()) return false

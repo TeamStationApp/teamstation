@@ -12,6 +12,7 @@ import { confirmedChatAgeHooks } from '../../test/chatAgeTesting'
 import { propsAbove } from '../../test/fiberProps'
 import { buttons, filledButtons } from '../../test/filledButtons'
 import { layOutAll, preferMotion } from '../../test/gameFormDom'
+import { linesDrawn, standsWhole } from '../../test/linesAtOnce'
 import { expectSpacedRows } from '../../test/listGaps'
 import { listProps, reachEnd, rowsDrawn } from '../../test/PagedListStandIn'
 import { pageStill } from '../../test/pageStill'
@@ -3271,7 +3272,7 @@ describe('words that can grow, on a phone', function () {
           await pageStill()
           expect(roomy(id), `${id}, with its buttons`).equals(false)
           await publish({ links: [] })
-          expect(roomy(id), `${id}, decided`).equals(phone)
+          expect(roomy(id), `${id}, decided`).equals(false)
           await act(async () => root?.unmount())
           document.body.replaceChildren()
         })
@@ -3736,4 +3737,247 @@ describe('motion on a single notice', function () {
     expect(parts()).deep.equals([])
     expect(text()).includes('Approved')
   })
+})
+
+describe('a chat device’s request while it is answered', function () {
+  let putBack: () => void = () => undefined
+  afterEach(function () {
+    putBack()
+  })
+
+  const FAILED = 'That did not go through.'
+  const APPROVE = 'Approve Demo phone'
+  const DECLINE = 'Decline Demo phone'
+  /** The block that holds the actions: on the list’s card, and on a notice. */
+  const hosts = ['notification-approval', 'notice-approval'] as const
+
+  interface Shown extends ReturnType<typeof approvalsOf> {
+    block: () => HTMLElement
+    /** Tells the block its content is now `height` high, and looks a frame on. */
+    sized: (height: number) => Promise<void>
+    /** The server has the request answered, and the screen reads it again. */
+    answered: () => Promise<void>
+  }
+
+  /** The screen that holds `host`, with one device waiting. */
+  async function show(
+    host: (typeof hosts)[number],
+    reduced = false
+  ): Promise<Shown> {
+    putBack = preferMotion(reduced)
+    let item: Notification = {
+      ...invitation,
+      requestId: 'link',
+      type: 'chatDeviceApproval'
+    }
+    const client = {
+      notifications: async () => ({
+        items: item.canAct ? [item] : [],
+        hasPending: false,
+        nextCursor: null
+      }),
+      notification: async () => item,
+      viewNotification: async () => undefined
+    } as unknown as TeamStationClient
+    const approvals = approvalsOf()
+    await mount(
+      <DeviceApprovalContext.Provider value={approvals.controller}>
+        {host === 'notice-approval' ? (
+          <NotificationDetailScreen
+            id="link"
+            client={client}
+            onChanged={() => undefined}
+          />
+        ) : (
+          <NotificationsScreen client={client} onOpen={() => undefined} />
+        )}
+      </DeviceApprovalContext.Provider>
+    )
+    const block = (): HTMLElement => drawn(host)!
+    expect(block().textContent).equals('Loading…')
+    return {
+      ...approvals,
+      block,
+      sized: async height => {
+        layOut(block().firstElementChild!, 300, height)
+        await wait(20)
+      },
+      answered: async () => {
+        item = { ...item, status: 'accepted', canAct: false }
+        await refresh()
+      }
+    }
+  }
+  /** What holds Approve, or Decline, in the row of the two. */
+  const cell = (label: string): HTMLElement => button(label).parentElement!
+  const code = (): HTMLElement | null =>
+    document.querySelector('[aria-label^="Code "]')
+  const line = (words: string): HTMLElement | undefined =>
+    [...document.querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+      node => node.textContent === words
+    )
+  /** The motion around a line of the actions. */
+  const easeOf = (words: string): RevealProps =>
+    propsAbove<RevealProps>(line(words)!, Reveal)[0]
+  /** The box that grows and shrinks around a line of the actions. */
+  const boxOf = (words: string): HTMLElement =>
+    line(words)!.parentElement!.parentElement!
+  /** Past the time in which a height still counts as the last change's. */
+  const settled = async (): Promise<void> => {
+    await wait(520)
+    await pageStill()
+  }
+  const busy = { busy: 'link', error: undefined, errorFor: undefined }
+  const failed = { busy: undefined, error: FAILED, errorFor: 'link' }
+
+  for (const host of hosts) {
+    for (const [label, asked] of [
+      [APPROVE, 'approve link'],
+      [DECLINE, 'decline link']
+    ])
+      it(
+        `holds its buttons still while ${label} is out, on ${host}`,
+        steadily(async () => {
+          const { publish, pressed } = await show(host)
+          await publish(waiting('link'))
+          layOut(cell(APPROVE), 84, 36)
+          await press(label)
+          expect(pressed).deep.equals([asked])
+          await publish(busy)
+          expect(cell(APPROVE).style.minWidth).equals('84px')
+          expect(button(APPROVE).getAttribute('aria-busy')).equals('true')
+          // The spinner’s own width is not what it is held at.
+          layOut(cell(APPROVE), 40, 36)
+          expect(cell(APPROVE).style.minWidth).equals('84px')
+          expect(button(DECLINE).textContent).equals('Decline')
+          await publish(failed)
+          expect(cell(APPROVE).style.minWidth).equals('')
+        })
+      )
+
+    for (const [what, open, shut] of [
+      ['a failed decision', failed, busy],
+      ['a failed read', { readError: FAILED }, { readError: undefined }]
+    ] as const)
+      it(
+        `eases the error of ${what} in and out, on ${host}`,
+        steadily(async () => {
+          const { publish, sized, block } = await show(host)
+          await sized(20)
+          await publish(waiting('link'))
+          await sized(140)
+          expect(moving(host), 'the request').equals(true)
+          expect(parseFloat(block().style.height)).within(20.01, 139.99)
+          await settled()
+
+          await publish(open)
+          expect(easeOf(FAILED).shown).equals(true)
+          expect(easeOf(FAILED).gapAfter).equals(getTheme().rem(0.5))
+          layOut(line(FAILED)!, 300, 28)
+          await wait(40)
+          expect(parseFloat(boxOf(FAILED).style.height)).within(0.01, 27.99)
+          // The block goes with it, rather than easing after it.
+          await sized(150)
+          expect(moving(host), 'the error').equals(false)
+          expect(block().style.height).equals('150px')
+          await settled()
+
+          await publish(shut)
+          expect(easeOf(FAILED).shown).equals(false)
+          expect(line(FAILED)!.textContent).equals(FAILED)
+          await pageStill()
+          expect(line(FAILED)).equals(undefined)
+        })
+      )
+
+    for (const [what, open, shut] of [
+      ['a failed decision', failed, busy],
+      ['a failed read', { readError: FAILED }, { readError: undefined }]
+    ] as const)
+      it(
+        `with Reduce Motion, shows and drops the error of ${what} at once, and eases its block as before, on ${host}`,
+        steadily(async () => {
+          const { publish, sized, block } = await show(host, true)
+          await publish(waiting('link'))
+          await sized(140)
+          await settled()
+          const comes = await linesDrawn(FAILED, async () => {
+            await publish(open)
+          })
+          expect(comes, 'as it comes').deep.equals({ left: 1, going: false })
+          // The digits stand in a box of their own, and in it in what fades them.
+          const digits = code()!.parentElement!.parentElement!
+          expect(standsWhole(line(FAILED)!, digits)).equals(true)
+          await sized(168)
+          expect(moving(host)).equals(true)
+          expect(parseFloat(block().style.height)).within(140.01, 167.99)
+          await pageStill()
+          expect(block().style.height).equals('168px')
+          const goes = await linesDrawn(FAILED, async () => {
+            await publish(shut)
+          })
+          expect(goes, 'as it goes').deep.equals({ left: 0, going: false })
+        })
+      )
+
+    it(
+      `keeps its code and buttons until it has gone, on ${host}`,
+      steadily(async () => {
+        const { publish, pressed, block, answered } = await show(host)
+        await publish(waiting('link'))
+        await layOutAll()
+        const digits = code()!.textContent!
+        await publish(busy)
+        /** The request as it was while it was decided. */
+        const stands = (when: string): void => {
+          expect(block().textContent, when).includes(digits)
+          expect(block().textContent, when).not.includes('Loading…')
+          for (const label of [APPROVE, DECLINE])
+            expect(
+              button(label).getAttribute('aria-disabled'),
+              `${label}, ${when}`
+            ).equals('true')
+          expect(button(APPROVE).getAttribute('aria-busy'), when).equals('true')
+          expect(cell(APPROVE).style.minWidth, when).equals('300px')
+        }
+        await publish({ links: [] })
+        stands('off the list')
+        await publish({ busy: undefined })
+        stands('no longer busy')
+        await tap(APPROVE)
+        await tap(DECLINE)
+        expect(pressed).deep.equals([])
+        await answered()
+        stands('collapsing')
+        await pageStill()
+        expect(drawn(host)).equals(null)
+      })
+    )
+
+    it(
+      `keeps a request answered elsewhere, with no spinner, on ${host}`,
+      steadily(async () => {
+        const { publish, pressed, block } = await show(host)
+        await publish(waiting('link'))
+        const digits = code()!.textContent!
+        await publish({ links: [] })
+        expect(block().textContent).includes(digits)
+        expect(block().textContent).not.includes('Loading…')
+        expect(button(APPROVE).textContent).equals('Approve')
+        expect(button(APPROVE).getAttribute('aria-busy')).not.equals('true')
+        await tap(APPROVE)
+        await tap(DECLINE)
+        expect(pressed).deep.equals([])
+      })
+    )
+
+    it(
+      `says Loading… for a request it has not seen listed, on ${host}`,
+      steadily(async () => {
+        const { publish, block } = await show(host)
+        await publish(waiting('other'))
+        expect(block().textContent).equals('Loading…')
+      })
+    )
+  }
 })
