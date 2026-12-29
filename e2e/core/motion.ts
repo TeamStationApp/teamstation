@@ -744,7 +744,9 @@ export const SAMPLER = `(() => {
     }
     if (unmatched.length) {
       // The last frame's tracks that are not on the page now, by label and
-      // text: a new node takes the nearest such track (a leaving copy, a re-render).
+      // text: a new node takes the nearest such track (a leaving copy, a
+      // re-render), the nearest pairs first, so a copy left where a text
+      // stood keeps its track from the same words drawn elsewhere.
       const leaving = new Map()
       for (const k in prev) {
         // Nothing of it showed as it left (faded out, past the viewport, or
@@ -756,16 +758,36 @@ export const SAMPLER = `(() => {
         if (list) list.push(k)
         else leaving.set(key, [k])
       }
-      for (const [el, named, box, was] of unmatched) {
-        const list = leaving.get(keyOf(named[0], named[2])) || []
-        let id, best = Infinity, at = -1
-        for (let i = 0; i < list.length; i++) {
-          const p = prev[list[i]]
-          const d = Math.abs(p[0] - box[0]) + Math.abs(p[1] - box[1])
-          if (d < best) { best = d; at = i }
+      const wordsOf = named => keyOf(named[0], named[2])
+      // At one place, the one drawn as strongly: the copy, not what fades in over it.
+      const far = (k, box) => Math.abs(prev[k][0] - box[0]) + Math.abs(prev[k][1] - box[1]) + Math.abs(prev[k][4] - box[4])
+      // A frame lists so many pairs at most: a slow reading would hide a pop.
+      // A text whose pairs do not fit is matched one new node after another.
+      const copies = new Map(), paired = new Set(), pairs = []
+      for (const [, named] of unmatched) copies.set(wordsOf(named), (copies.get(wordsOf(named)) || 0) + 1)
+      let room = 2500
+      for (const [key, n] of copies) {
+        const size = n * (leaving.get(key) || []).length
+        if (size <= room) { paired.add(key); room -= size }
+      }
+      unmatched.forEach(([, named, box], i) => {
+        if (paired.has(wordsOf(named))) for (const k of leaving.get(wordsOf(named)) || []) pairs.push([far(k, box), i, k])
+      })
+      pairs.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+      const took = new Map(), taken = new Set()
+      for (const [, i, k] of pairs) {
+        if (took.has(i) || taken.has(k)) continue
+        took.set(i, k)
+        taken.add(k)
+      }
+      unmatched.forEach(([el, named, box, was], i) => {
+        let id = took.get(i)
+        if (id === undefined) {
+          let best = Infinity
+          for (const k of leaving.get(wordsOf(named)) || []) if (!taken.has(k) && far(k, box) < best) { best = far(k, box); id = k }
+          if (id !== undefined) taken.add(id)
         }
-        if (at >= 0) { id = list[at]; list[at] = list[list.length - 1]; list.pop() }
-        else {
+        if (id === undefined) {
           id = String(next++)
           tracks[id] = { label: named[0], text: named[1] }
           if (named[2]) tracks[id].content = named[2]
@@ -775,7 +797,7 @@ export const SAMPLER = `(() => {
         seen.add(id)
         boxes[id] = box
         judge(id, named)
-      }
+      })
     }
     // Only what changed since the last frame.
     const changed = {}, gone = []
