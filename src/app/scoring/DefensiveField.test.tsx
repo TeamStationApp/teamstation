@@ -271,15 +271,18 @@ describe('compact defensive field', function () {
     expect(defenseRosterMinimum(40, true)).equals(0)
   })
   it('shortens the roster by the notice band so it ends above the footer in a short window', function () {
-    // 844x238 on the scoring screen: the sheet ends NOTICE_TEXT_AREA above
-    // the window, leaving the roster area 114 points under the Defense tabs.
-    const area = 114
+    // 844x238 on the scoring screen: the sheet's content ends
+    // NOTICE_TEXT_AREA above the window, the band drawn over the sheet's
+    // padding, and the footer's buttons a rem above the band
+    // (`rosterBandGap`), leaving the roster area 106 points under the tabs.
+    const area = 106
     const minimum = defenseRosterMinimum(area, true)
     // Field viewport 60 + Help/Clear row 24 + gap 2 + the list fit the area.
     expect(60 + 24 + 2 + minimum).at.most(area)
-    expect(minimum).equals(28)
-    // Without the band (40 more points) the list keeps its full dense row.
-    expect(defenseRosterMinimum(area + 40, true)).equals(64)
+    expect(minimum).equals(20)
+    // Without the band and that rem (40 and 16 points) the list keeps its
+    // full dense row.
+    expect(defenseRosterMinimum(area + 56, true)).equals(64)
   })
   it('uses measured short sheet height to condense controls and retain list space', async function () {
     const host = document.createElement('div')

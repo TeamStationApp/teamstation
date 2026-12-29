@@ -1,5 +1,11 @@
 import React, { useCallback, useRef, useState } from 'react'
-import { StyleSheet, Text, View } from 'react-native'
+import {
+  Platform,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View
+} from 'react-native'
 import Animated, {
   type SharedValue,
   useAnimatedStyle,
@@ -27,6 +33,49 @@ import {
 } from './playerPresentation'
 
 type Spots = SharedValue<Record<string, NameplateSpot>>
+
+/**
+ * Room above and below a name's 12-point line on Android, in points. Space
+ * Grotesk's ascent and descent run past its 1 em box, and with
+ * `includeFontPadding: false` Android clips the glyphs to a line box exactly
+ * `NAMEPLATE_FONT` tall, so a descender (the "g" of "Senga") lost its last
+ * pixel. Two points each side give the glyph a 16-point box.
+ */
+export const NAMEPLATE_TEXT_ROOM = 2
+
+/**
+ * The font size, line height and vertical margin of a player's name line on
+ * `os`, and whether the phone's font size scales them. On Android the line box grows by `NAMEPLATE_TEXT_ROOM` above and below, and an
+ * equal negative margin holds its layout slot to `NAMEPLATE_FONT`: the plate
+ * keeps `nameplateSize`'s height, and with the leading split evenly the
+ * baseline, and so the name, stays where it was. All three are scaled here by
+ * the phone's font size (`fontScale`): Android scales no margin, and from 14
+ * grows a large size less than a small one, so its own line box and text would
+ * part. iOS and the web draw the whole glyph already and keep today's line.
+ */
+export function nameplateNameLine(
+  os: string,
+  fontScale: number
+): {
+  allowFontScaling: boolean
+  fontSize: number
+  lineHeight: number
+  marginVertical: number
+} {
+  return os === 'android'
+    ? {
+        allowFontScaling: false,
+        fontSize: NAMEPLATE_FONT * fontScale,
+        lineHeight: (NAMEPLATE_FONT + 2 * NAMEPLATE_TEXT_ROOM) * fontScale,
+        marginVertical: -NAMEPLATE_TEXT_ROOM * fontScale
+      }
+    : {
+        allowFontScaling: true,
+        fontSize: NAMEPLATE_FONT,
+        lineHeight: NAMEPLATE_FONT,
+        marginVertical: 0
+      }
+}
 
 /**
  * The field's nameplates on a phone: what the scene reports each frame it
@@ -92,6 +141,11 @@ function Nameplate({
   spots: Spots
 }): React.ReactElement {
   const { id } = face
+  const { fontScale } = useWindowDimensions()
+  const { allowFontScaling, ...nameLine } = nameplateNameLine(
+    Platform.OS,
+    fontScale
+  )
   const moved = useAnimatedStyle(() => {
     const spot = spots.value[id]
     return {
@@ -154,7 +208,7 @@ function Nameplate({
         >
           <Text
             numberOfLines={1}
-            allowFontScaling={face.emptyPosition === true ? false : undefined}
+            allowFontScaling={face.emptyPosition !== true && allowFontScaling}
             adjustsFontSizeToFit={face.emptyPosition === true}
             minimumFontScale={face.emptyPosition === true ? 0.75 : undefined}
             style={[
@@ -162,14 +216,12 @@ function Nameplate({
               {
                 maxWidth: face.fittedSize == null ? undefined : '100%',
                 width: face.emptyPosition === true ? '100%' : undefined,
-                fontSize:
-                  face.emptyPosition === true
-                    ? EMPTY_POSITION_FONT
-                    : NAMEPLATE_FONT,
-                lineHeight:
-                  face.emptyPosition === true
-                    ? EMPTY_POSITION_FONT
-                    : NAMEPLATE_FONT,
+                ...(face.emptyPosition === true
+                  ? {
+                      fontSize: EMPTY_POSITION_FONT,
+                      lineHeight: EMPTY_POSITION_FONT
+                    }
+                  : nameLine),
                 fontWeight: face.emptyPosition === true ? '700' : '400',
                 color: '#ffffff'
               }

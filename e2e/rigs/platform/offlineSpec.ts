@@ -48,7 +48,7 @@ export const OFFLINE_COVERS = [
 export function offlineSpec(
   fields: Pick<
     HarnessSpec,
-    'id' | 'title' | 'fixtures' | 'scenarios' | 'scenarioNeeds'
+    'id' | 'title' | 'fixtures' | 'scenarios' | 'scenarioNeeds' | 'scenarioOn'
   > & {
     surfaces?: HarnessSpec['surfaces']
     apps?: string[]

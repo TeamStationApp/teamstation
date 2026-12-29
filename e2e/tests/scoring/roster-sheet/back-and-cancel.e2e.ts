@@ -33,8 +33,6 @@ import { openShortRosters } from '../../../rigs/scoring/shortWindow'
  */
 
 const PHONE = { width: 390, height: 844 }
-/** Kept clear under the roster sheet for the screen's notice. */
-const NOTICE_STRIP = 40
 const SHEET = '[data-testid="Scoring sheet"]'
 const SAVE = '[aria-label="Save Rosters"]'
 const CARDS = '[data-roster-target^="lineup-"][data-roster-player]'
@@ -259,11 +257,11 @@ async function cleanWalk(r: Rosters, look: Look): Promise<void> {
       await r.gone(SHEET)
     })
     await r.rosters()
-    // Its own height, down to the notice strip, whatever the last sheet was
-    // pulled to.
+    // Its own height, down to the window's bottom, whatever the last sheet
+    // was pulled to: the notice strip is drawn over it, not kept under it.
     const sheet = await r.still(SHEET)
     expect(sheet.y).at.most(1)
-    expect(sheet.y + sheet.height).closeTo(PHONE.height - NOTICE_STRIP, 1)
+    expect(sheet.y + sheet.height).closeTo(PHONE.height, 1)
     await micAtRest(r.page)
     expect((await save(r)).dark).equals(true)
     expect((await save(r)).opacity).lessThan(1)

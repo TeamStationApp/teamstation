@@ -25,6 +25,7 @@ import {
   decodeFirstFrame,
   eachGrayFrame,
   encode,
+  filmForReview,
   frames,
   framesText,
   isVideoCheckError,
@@ -174,6 +175,66 @@ describe('the video layer', function () {
       expect(readFileSync(join(dir, 'nested', 'broken.mp4'), 'utf8')).equals(
         'partial'
       )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps a scenario’s own outcome when a review film is lost', async function () {
+    const dir = mkdtempSync(join(tmpdir(), 'video-review-'))
+    try {
+      const good = {
+        startRecording: async () => undefined,
+        stopRecording: async () => ({}),
+        artifact: async () => Buffer.from('movie')
+      }
+      const no = async (): Promise<never> => {
+        throw new Error('no video')
+      }
+      const film = async (
+        device: Partial<typeof good>,
+        action: () => Promise<void>
+      ): Promise<{ lost: string[]; failure?: unknown }> => {
+        const lost: string[] = []
+        const failure = await filmForReview(
+          { ...good, ...device },
+          dir,
+          'review',
+          action,
+          reason => lost.push(reason)
+        ).then(
+          () => undefined,
+          (error: unknown) => error
+        )
+        return { lost, failure }
+      }
+      let runs = 0
+      const act = async (): Promise<void> => {
+        runs++
+      }
+      expect(await film({}, act)).deep.equals({ lost: [], failure: undefined })
+      expect(readFileSync(join(dir, 'review.mp4'), 'utf8')).equals('movie')
+      // Lost at the start, the stop or the fetch: the action runs once and
+      // the reason is told.
+      for (const device of [
+        { startRecording: no },
+        { stopRecording: no },
+        { artifact: no }
+      ]) {
+        runs = 0
+        const { lost, failure } = await film(device, act)
+        expect(runs).equals(1)
+        expect(failure).equals(undefined)
+        expect(lost).deep.equals(['the review film review was lost: no video'])
+      }
+      // The action's own failure stands, whether or not its film is kept.
+      const broken = async (): Promise<void> => {
+        throw new Error('the action failed')
+      }
+      for (const device of [{}, { startRecording: no }, { stopRecording: no }])
+        expect(String((await film(device, broken)).failure)).includes(
+          'the action failed'
+        )
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

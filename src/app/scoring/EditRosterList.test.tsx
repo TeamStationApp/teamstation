@@ -26,6 +26,7 @@ import { ThemeProvider } from '../theme/ThemeContext'
 import { EditRosterList } from './EditRosterList'
 import { gameFixture } from './isUnscoredGame.test'
 import { RosterEditor, type RosterEditorDraft } from './RosterEditor'
+import { ROSTER_CARD_GAP } from './rosterLayout'
 import { initialScoringState } from './scoringMachine'
 import type { EditRosterRow } from './scoringRosterEdit'
 const row = (id: number, jersey: string): EditRosterRow => ({
@@ -572,6 +573,22 @@ describe('Roster tab motion', function () {
     restores = []
   })
 
+  it('stands the cards a rem apart, with no side inset of their own, eight points from the list’s ends', async function () {
+    await draw(false, {
+      rows: [row(1, '1'), row(2, '2')],
+      onEdit: () => undefined
+    })
+    const list = document.querySelector('[data-testid="Edit roster players"]')!
+    const style = getComputedStyle(list.firstElementChild!)
+    expect(style.gap).equals('16px')
+    expect(style.paddingTop).equals('8px')
+    expect(style.paddingBottom).equals('8px')
+    for (const side of [style.paddingLeft, style.paddingRight])
+      expect(['', '0px']).includes(side)
+    // The messages keep their eight points above the list.
+    expect(getComputedStyle(list.parentElement!).gap).equals('8px')
+  })
+
   for (const reduced of [false, true]) {
     const how = reduced ? 'only fading with Reduce Motion' : 'with its gap'
 
@@ -580,7 +597,7 @@ describe('Roster tab motion', function () {
       await expectEases({
         find: () => badge(2),
         side: 'marginBottom',
-        gap: 8,
+        gap: ROSTER_CARD_GAP,
         reduced,
         show: async () => {
           await update({ rows: [row(1, '1'), row(2, '2')] })
@@ -597,7 +614,7 @@ describe('Roster tab motion', function () {
       await expectEases({
         find: words('No players on this team.'),
         side: 'marginBottom',
-        gap: 8,
+        gap: ROSTER_CARD_GAP,
         reduced,
         show: async () => {
           await update({ rows: [] })
@@ -644,7 +661,7 @@ describe('Roster tab motion', function () {
     })
     expect(list().scrollTop).equals(0)
     await update({ rows: [row(1, '1'), row(2, '2')], loading: false })
-    const box = revealOf(badge(2)!, 'marginBottom', 8)
+    const box = revealOf(badge(2)!, 'marginBottom', ROSTER_CARD_GAP)
     expect(['', 'auto']).includes(box.style.height)
     expect(list().scrollTop).equals(240)
   })
@@ -659,13 +676,13 @@ describe('Roster tab motion', function () {
     expect(badge(1)).equals(null)
     await update({ visible: true })
     for (const id of [2, 3]) {
-      const box = revealOf(badge(id)!, 'marginBottom', 8)
+      const box = revealOf(badge(id)!, 'marginBottom', ROSTER_CARD_GAP)
       expect(['', 'auto']).includes(box.style.height)
       expect(['', '1']).includes(box.style.opacity)
     }
     // Shown, a row that comes grows in.
     await update({ rows: [row(2, '2'), row(3, '3'), row(4, '4')] })
-    const box = revealOf(badge(4)!, 'marginBottom', 8)
+    const box = revealOf(badge(4)!, 'marginBottom', ROSTER_CARD_GAP)
     expect(parseFloat(box.style.height)).lessThan(40)
   })
 
@@ -691,7 +708,7 @@ describe('Roster tab motion', function () {
         await update({ visible: true })
         await pass(350)
         await update({ rows: [...second, row(3, '3')] })
-        const box = revealOf(badge(3)!, 'marginBottom', 8)
+        const box = revealOf(badge(3)!, 'marginBottom', ROSTER_CARD_GAP)
         expect(parseFloat(box.style.height)).lessThan(40)
       } finally {
         Platform.OS = was

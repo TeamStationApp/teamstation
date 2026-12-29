@@ -406,6 +406,42 @@ export async function recordPage(
   }
 }
 
+/**
+ * `recordScreen` for a film kept only for review, which no check reads: when
+ * the recording does not start, stop or come back, `lost` is told why and
+ * the action's own outcome stands.
+ */
+export async function filmForReview(
+  device: RecordableDevice,
+  runDir: string,
+  name: string,
+  action: () => Promise<void>,
+  lost: (reason: string) => void
+): Promise<void> {
+  const say = (error: unknown): void => {
+    lost(
+      `the review film ${name} was lost: ${error instanceof Error ? error.message : String(error)}`
+    )
+  }
+  let ran = false
+  const outcome: { failure?: Error } = {}
+  try {
+    await recordScreen(device, runDir, name, async () => {
+      ran = true
+      try {
+        await action()
+      } catch (error) {
+        outcome.failure =
+          error instanceof Error ? error : new Error(JSON.stringify(error))
+      }
+    })
+  } catch (error) {
+    say(error)
+    if (!ran) await action()
+  }
+  if (outcome.failure != null) throw outcome.failure
+}
+
 /** The reason's prefix for a phone whose screen Mason does not stream at the rate asked. */
 export const SCREEN_STREAM_GAP = 'mason-gap:screen-stream-60fps'
 

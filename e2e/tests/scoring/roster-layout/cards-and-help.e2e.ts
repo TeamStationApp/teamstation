@@ -1,12 +1,14 @@
+import { ROSTER_CARD_GAP } from '../../../../src/app/scoring/rosterLayout'
 import { defineHarness } from '../../../core/spec'
 import { clearSignInLimits } from '../../../rigs/coach/coachApp'
 
 /**
  * The coach's game roster: each player card holds its switch centred inside
- * it, a game-only guest's card is as wide as a team player's, the header
- * fits the window, and the help sheet fits the screen and closes. The coach
- * of the Falcons (`existing-player-guest`, whose side has team players and
- * the guest Mike Trout) opens their game in the runner's browser.
+ * it, the cards stand a rem apart and a rem from the window's sides, a
+ * game-only guest's card is as wide as a team player's, the header fits the
+ * window, and the help sheet fits the screen and closes. The coach of the
+ * Falcons (`existing-player-guest`, whose side has team players and the
+ * guest Mike Trout) opens their game in the runner's browser.
  */
 export default defineHarness({
   id: 'scoring/roster-layout/cards-and-help',
@@ -69,6 +71,15 @@ export default defineHarness({
         const guest = document.querySelector('[aria-label*="game-only player"]');
         if (!guest || Math.abs(guest.getBoundingClientRect().width - cards[0].getBoundingClientRect().width) > 2)
           throw Error('Team and guest cards must have equal widths');
+        const column = [...cards, guest].map(card => card.getBoundingClientRect())
+          .sort((one, other) => one.top - other.top);
+        column.forEach((card, at) => {
+          if (Math.abs(card.left - ${ROSTER_CARD_GAP}) > 1 || Math.abs(innerWidth - card.right - ${ROSTER_CARD_GAP}) > 1)
+            throw Error('A card must stand a rem from both sides: ' + card.left + ', ' + (innerWidth - card.right));
+          const between = at === 0 ? ${ROSTER_CARD_GAP} : card.top - column[at - 1].bottom;
+          if (Math.abs(between - ${ROSTER_CARD_GAP}) > 1)
+            throw Error('Cards must stand a rem apart: ' + between);
+        });
         const header = document.querySelector('[aria-label="Game roster information"]').getBoundingClientRect();
         if (header.right > innerWidth || header.left < 0) throw Error('Header overflow');
         return 'Roster layout passed';`
