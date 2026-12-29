@@ -61,13 +61,13 @@ const saveDisabled = async (web: WebSession): Promise<string | null> =>
 
 /** Taps Save, and waits for its PUT to answer 200 and for Save to settle. */
 async function saved(web: WebSession, league: string): Promise<void> {
-  const response = web.page.waitForResponse(
-    r =>
-      r.request().method() === 'PUT' &&
-      r.url().endsWith(`/leagues/${league}/umpires`)
-  )
+  const since = await web.network.mark()
   await tap(web, 'Save')
-  expect((await response).status()).equals(200)
+  const { response } = await web.network.waitForResponse(
+    { url: `/leagues/${league}/umpires`, method: 'PUT' },
+    { since }
+  )
+  expect(response.status).equals(200)
   await saveSettled(web)
 }
 

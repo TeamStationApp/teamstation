@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- changed: Test infrastructure: the runner uses Mason's 2.14.1 client, and a browser test reads what the page asked for, what it was answered and what its sockets carried from Mason's network log, so the tests that were waiting for that log run on the shared mesh browsers
 - changed: On the Roster tab of a game's rosters, the players' cards stand as far apart as on the Lineup tab beside it, with the same margins at the sides
 - changed: A notice over the open rosters sheet lies over its bottom and moves nothing under it; Back, Cancel, the microphone and Save Rosters stand clear above it
 - fixed: The rosters sheet leaves no empty gap above the players when there is no next batter to choose
@@ -47,7 +48,7 @@
 - fixed: Tests: some of the chat's tests of keeping a reader's place and of holding a message no longer fail on a busy test machine
 - fixed: In the phone apps, buttons draw their icons whole, instead of losing a sliver off the bottom of icons such as Share and the settings gear
 - changed: On the web, what fades in place of something else, such as an icon, a label or a message, slows to a stop instead of fading at a constant rate
-- changed: Test infrastructure: the runner uses Mason's 2.14.0 client, and a test can set reduced motion and a phone's safe-area insets on a shared mesh browser through Mason's own emulation; a test that also reads the page's network log stays blocked until Mason releases one
+- changed: Test infrastructure: a test can set reduced motion and a phone's safe-area insets on a shared mesh browser through Mason's own emulation
 - changed: A single notice eases as it changes: from loading to its words, an answer's buttons going, an error opening and closing, its status word and a device approval's code and buttons; a button on its way out takes no press
 - changed: Notifications fades from one list to another, and from Loading to the first page, and eases a device approval's actions and the pressed Pending, Sent or History pill; a card's pressed button keeps its width while it works, so the one beside it stays where it was
 - fixed: Notifications says its title once: on the page, and in the header only after the page has scrolled past it

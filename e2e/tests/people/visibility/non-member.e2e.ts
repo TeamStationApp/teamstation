@@ -161,12 +161,7 @@ async function follower(ctx: HarnessContext): Promise<void> {
   const { ids } = world
   // Observed: the page's requests are read below, to show what it never asks.
   const grant = await signedIn(ctx, 'follower', PHONE, true)
-  // Every request the page makes from here on, to show what it never asks.
-  const requests: string[] = []
-  grant.page.on('request', request => {
-    const url = new URL(request.url())
-    requests.push(url.pathname + url.search)
-  })
+  const since = await grant.network.mark()
 
   // The team: the members' page, every name, no photo, and no name opens.
   await nonMemberRoster(ctx, grant, ids.teamA)
@@ -365,10 +360,18 @@ async function follower(ctx: HarnessContext): Promise<void> {
 
   // Nothing kept for members was asked for: no player stats, no box score,
   // no video and no still by the second.
-  const asked = requests.filter(path => path.startsWith('/api/'))
+  // Every request the page made on the way here, to show what it never asks.
+  const requests = await grant.network.exchanges(
+    { url: '/api/' },
+    { since, need: 'sent' }
+  )
+  const asked = requests
+    .map(({ url }) => new URL(url))
+    .map(url => url.pathname + url.search)
+    .filter(path => path.startsWith('/api/'))
   expect(asked.some(path => path.includes(`/games/${ids.game1}`))).equals(true)
   expect(asked.some(path => path.includes('/highlights'))).equals(true)
-  expect(membersOnlyAsks(asked)).deep.equals([])
+  expect(membersOnlyAsks(asked).map(path => path.split('?')[0])).deep.equals([])
 
   // Hank follows nothing here and opens the Hawks from Search: the same
   // page Grant reads, bar the Follow button.

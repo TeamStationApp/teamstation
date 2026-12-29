@@ -70,9 +70,7 @@ export async function clearSignInLimits(ctx: HarnessContext): Promise<void> {
 
 /**
  * A signed-out browser at `size`, on the app's Home. With `observeNetwork`
- * its page sees the requests and responses it makes (`page.on('request')`,
- * `page.on('response')`): without it, puppeteer subscribes to none, and a
- * list of them stays empty whatever the page asks.
+ * the session's `network` reads what its page asks for and is answered.
  */
 export async function signedOut(
   ctx: HarnessContext,

@@ -146,7 +146,7 @@ async function venueAndFieldWindows(ctx: HarnessContext): Promise<void> {
 /** A build within a field's dated windows, from the `setup` stage. */
 async function datedWindowsBuild(ctx: HarnessContext): Promise<void> {
   const { web, ids, visit } = await openStageWeb(ctx, 'setup', {
-    emulation: { observeNetwork: true }
+    emulation: { observeNetwork: 'bodies' }
   })
   const venueId = must(ids.venue, 'venue')
   const fieldId = must(ids.field, 'Field 1')
@@ -175,28 +175,25 @@ async function datedWindowsBuild(ctx: HarnessContext): Promise<void> {
   )
   await visit(stagePaths(ids).scheduler)
   await pageHolds(web, 'Build schedule')
-  const prepared = web.page.waitForResponse(
-    response =>
-      response.request().method() === 'POST' &&
-      response.url().endsWith('/schedule-previews/preparations') &&
-      response.status() === 201,
-    { timeout: 60000 }
-  )
-  const completed = web.page.waitForResponse(
-    response =>
-      response.request().method() === 'PUT' &&
-      response.url().endsWith('/result') &&
-      response.status() === 200,
-    { timeout: 180000 }
-  )
+  const { network } = web
   await tapText(web, 'Build schedule')
   await pageHolds(web, 'Work around them')
+  // Counted from here: the build's first request is refused, for the times
+  // already taken, which is what the page asks about.
+  const since = await network.mark()
   await tapText(web, 'Work around them')
-  const preparedBody = (await (await prepared).json()) as Record<
-    string,
-    unknown
-  >
-  const preview = (await (await completed).json()) as SchedulePreview
+  const prepared = await network.waitForResponse(
+    { url: '/schedule-previews/preparations', method: 'POST' },
+    { since, timeout: 60000, need: 'body' }
+  )
+  expect(prepared.response.status).equals(201)
+  const preparedBody = network.json(prepared) as Record<string, unknown>
+  const completed = await network.waitForResponse(
+    { url: '/schedule-previews/*/result', method: 'PUT' },
+    { since, timeout: 180000, need: 'body' }
+  )
+  expect(completed.response.status).equals(200)
+  const preview = network.json(completed) as SchedulePreview
   await pageHolds(web, 'Publish this option')
   await ctx.checkpoint('browser-built-within-windows', {
     expect: [{ text: 'Publish this option' }],
@@ -225,14 +222,13 @@ async function datedWindowsBuild(ctx: HarnessContext): Promise<void> {
       }
     }
   })
-  const publication = web.page.waitForResponse(
-    response =>
-      response.request().method() === 'POST' &&
-      response.url().endsWith('/publications'),
-    { timeout: 60000 }
-  )
+  const publishing = await network.mark()
   await tapText(web, 'Publish this option')
-  expect((await publication).status()).equals(200)
+  const { response: publication } = await network.waitForResponse(
+    { url: '/publications', method: 'POST' },
+    { since: publishing, timeout: 60000 }
+  )
+  expect(publication.status).equals(200)
   await pageHolds(web, 'games scheduled')
   await ctx.checkpoint('published', {
     expect: [{ text: '.*games scheduled.*' }]

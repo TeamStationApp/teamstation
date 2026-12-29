@@ -32,22 +32,6 @@ export async function masonCommand<T>(
   }
 }
 
-/** What the mason#77 gaps wait for: the fix is merged, and in no release. */
-export const NETWORK_LOG_WAITS =
-  'merged after Mason 2.14.0: it waits for the next Mason release'
-
-/** mason#77: the page's requests, responses and WebSocket frames. */
-export const NETWORK_LOG_GAP = masonGap(
-  'browser-network-log',
-  `mason#77: no log of the page's requests, responses and WebSocket frames (${NETWORK_LOG_WAITS})`
-)
-
-/** mason#77: a tab the page opens. */
-export const TAB_LOG_GAP = masonGap(
-  'browser-network-log',
-  `mason#77: no log of the tabs a page opens (${NETWORK_LOG_WAITS})`
-)
-
 /** mason#78: holding a request and releasing it (CDP `Fetch`). */
 export const REQUEST_HOLD_GAP = masonGap(
   'browser-request-hold',

@@ -28,7 +28,7 @@ import {
 } from '../../../rigs/schedule/schedulerSteps'
 
 async function summaryAndApprovals(ctx: HarnessContext): Promise<void> {
-  const world = await openPracticeWorld(ctx, { observeNetwork: true })
+  const world = await openPracticeWorld(ctx, { observeNetwork: 'bodies' })
   const { web, ids, manifest, visit, names } = world
   const guest = await ctx.browser(DESKTOP)
   await guest.m.openLink({ link: ctx.stack.origin + '/' })
@@ -124,16 +124,14 @@ async function summaryAndApprovals(ctx: HarnessContext): Promise<void> {
     }, selector)
     expect(checked).oneOf(['true', 'false'])
     if (checked === 'false') await tapUncovered(web.m, selector)
-    const result = web.page.waitForResponse(
-      r =>
-        new URL(r.url()).pathname === endpoint &&
-        r.request().method() === 'POST',
-      { timeout: 30000 }
-    )
+    const since = await web.network.mark()
     await tapLabel(web, 'Send divisional notifications')
-    const response = await result
-    expect(response.status()).equals(200)
-    return (await response.json()) as { teams: number; released: number }
+    const sent = await web.network.waitForResponse(
+      { url: endpoint, method: 'POST' },
+      { since, need: 'body' }
+    )
+    expect(sent.response.status).equals(200)
+    return web.network.json(sent) as { teams: number; released: number }
   }
   const first = await send()
   expect(first.released).equals(held.length)
@@ -222,12 +220,11 @@ async function summaryAndApprovals(ctx: HarnessContext): Promise<void> {
     ctx.artifact('send-api.log'),
     [
       '$ POST ' + endpoint,
-      JSON.stringify(first),
-      '$ GET /api/v1' + guestRequests,
-      JSON.stringify(requested),
+      JSON.stringify({ teams: first.teams, released: first.released }),
+      '$ GET /api/v1/game-requests lists every released request',
       'Released requests with fresh expiry ' + JSON.stringify(released),
       '$ POST ' + endpoint,
-      JSON.stringify(again)
+      JSON.stringify({ teams: again.teams, released: again.released })
     ].join('\n') + '\n'
   )
 }

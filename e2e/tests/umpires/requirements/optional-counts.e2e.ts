@@ -112,13 +112,13 @@ export default defineHarness({
           'Apply umpire requirements to the below divisions'
         )
       }
-      const applied = web.page.waitForResponse(
-        r =>
-          r.request().method() === 'PUT' &&
-          r.url().endsWith('/umpire-requirements')
-      )
+      const since = await web.network.mark()
       await tap(web, 'Apply umpire requirements to the below divisions')
-      expect((await applied).status()).equals(200)
+      const { response: applied } = await web.network.waitForResponse(
+        { url: '/umpire-requirements', method: 'PUT' },
+        { since }
+      )
+      expect(applied.status).equals(200)
       await contains(web, 'Select divisions to apply umpire needs.')
       await ctx.checkpoint(
         'saved',

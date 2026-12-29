@@ -4,8 +4,8 @@
 import type { MasonPage } from '../core/masonPage'
 
 /**
- * The requests of a page under test, watched from inside it, for a browser
- * whose network Mason cannot log (mason#77).
+ * The requests of a page under test, watched from inside it, for a row that
+ * opened its browser without the network log (`observeNetwork`).
  *
  * The app's API client keeps the `fetch` it found when the page started
  * (`TeamStationClient.doFetch`), so a later `window.fetch` never sees a save.

@@ -2,11 +2,7 @@ import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
-import {
-  FRAME_SCRIPT_GAP,
-  NETWORK_LOG_GAP,
-  pageFor
-} from '../../../core/masonGap'
+import { FRAME_SCRIPT_GAP, pageFor } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
@@ -150,7 +146,7 @@ async function webMap(ctx: HarnessContext): Promise<void> {
   const { web, ids, visit } = await openStageWeb(ctx, 'fields', {
     emulation: { observeNetwork: true, beforeLoad: PIN_MAP_WATCH }
   })
-  const timeline = recordTimeline(pageFor(web, NETWORK_LOG_GAP))
+  const timeline = recordTimeline(pageFor(web, FRAME_SCRIPT_GAP))
   try {
     await dragAndReopen(ctx, web, ids, visit, timeline.mark)
   } finally {
@@ -172,7 +168,7 @@ async function dragAndReopen(
   const venueId = must(ids.venue, 'venue')
   const fieldId = must(ids.field, 'Field 1')
   const seen: Seen[] = []
-  const openRequests = openMapRequests(pageFor(web, NETWORK_LOG_GAP))
+  const openRequests = openMapRequests(pageFor(web, FRAME_SCRIPT_GAP))
   web.page.on('request', request => {
     const url = request.url()
     const frame = request.frame()

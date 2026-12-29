@@ -7,6 +7,7 @@ import type {
 } from '../../../src/common/scheduleClearing'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext } from '../../core/spec'
+import { fakeNetwork } from '../scoring/fakeNetwork'
 import {
   fakeWeb,
   here,
@@ -17,7 +18,8 @@ import { type StageWeb, stageWorld } from './divisionStages'
 import {
   buildPracticeRun,
   clearPracticeCalendar,
-  openPracticeWorld
+  openPracticeWorld,
+  publishPracticeRun
 } from './practiceRuns'
 
 /** The world's manifest for one seed, with the `practice` stage's ids. */
@@ -93,8 +95,8 @@ describe('practiceRuns: the practice world', function () {
     expect(world.on('2027-03-08')).equals('2027-03-08')
   })
 
-  it('passes on the browser’s refusal to observe the network', async function () {
-    const refusal = new BlockedError('mason-gap:browser-network-log: none')
+  it('passes on a browser’s refusal to open', async function () {
+    const refusal = new BlockedError('mason-gap:browser-resize: none')
     let error: unknown
     await openPracticeWorld(
       context(async () => {
@@ -105,6 +107,31 @@ describe('practiceRuns: the practice world', function () {
       error = thrown
     })
     expect(error).equals(refusal)
+  })
+})
+
+describe('practiceRuns: publishing a practice run', function () {
+  it('answers its own request, not an earlier one to the same path', async function () {
+    const web = meshSession(
+      fakeWeb('<div role="button">Publish practices</div>')
+    )
+    const net = fakeNetwork()
+    Object.defineProperty(web, 'network', { value: net.network })
+    const path = '/api/v1/practice-previews/pre_1/publications'
+    const publish = (status: number, body: unknown): void => {
+      net
+        .send('POST', `https://stack.example.test${path}`)
+        .answer(status, JSON.stringify(body))
+    }
+    publish(409, { code: 'conflict' })
+    onTap(web, () => {
+      publish(200, { id: 'pre_1', status: 'published' })
+    })
+    expect(await publishPracticeRun(web, 'pre_1')).deep.equals({
+      path,
+      status: 200,
+      body: { id: 'pre_1', status: 'published' }
+    })
   })
 })
 
@@ -197,8 +224,24 @@ describe('practiceRuns: clearing the calendar', function () {
     }
     draw()
     const taps: string[] = []
+    const net = fakeNetwork()
+    const answer = (method: string, path: string, body: unknown): void => {
+      net
+        .send(method, `https://stack.example.test/api/v1/leagues/lea_1${path}`)
+        .answer(200, JSON.stringify(body))
+    }
+    // An earlier clearing's answers, which are not this one's.
+    answer('POST', '/schedule-clearings?dryRun=1', APPLIED)
+    answer('POST', '/schedule-clearings', COUNTED)
     onTap(web, (name, node) => {
       taps.push(name)
+      if (name === 'Review clearing') {
+        answer('GET', '/schedule-clearings', null)
+        answer('POST', '/schedule-setup', null)
+        answer('POST', '/schedule-clearings?dryRun=1', COUNTED)
+      }
+      if (name === 'Confirm clearing')
+        answer('POST', '/schedule-clearings', APPLIED)
       if (name === 'Previous month') month--
       if (name === 'Next month') month++
       draw()
@@ -208,32 +251,7 @@ describe('practiceRuns: clearing the calendar', function () {
           String(node.getAttribute('aria-checked') !== 'true')
         )
     })
-    const response = (
-      method: string,
-      url: string,
-      counts: unknown
-    ): unknown => ({
-      url: () => `https://stack.example.test/api/v1/leagues/lea_1${url}`,
-      request: () => ({ method: () => method }),
-      status: () => 200,
-      json: async () => counts
-    })
-    const responses = [
-      response('GET', '/schedule-clearings', null),
-      response('POST', '/schedule-setup', null),
-      response('POST', '/schedule-clearings', APPLIED),
-      response('POST', '/schedule-clearings?dryRun=1', COUNTED)
-    ]
-    // All the page serves is the wait for a response: any other read throws.
-    Object.defineProperty(web, 'page', {
-      value: {
-        waitForResponse: async (matches: (response: unknown) => boolean) => {
-          const found = responses.find(matches)
-          if (found === undefined) throw new Error('No response matched')
-          return found
-        }
-      }
-    })
+    Object.defineProperty(web, 'network', { value: net.network })
     return { web, taps }
   }
 

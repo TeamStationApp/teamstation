@@ -9,12 +9,10 @@ import {
   masonCommand,
   masonGap,
   MOTION_FRAMES_GAP,
-  NETWORK_LOG_GAP,
   pageFor,
   PUSH_DELIVERY_GAP,
   REDUCED_TRANSPARENCY_GAP,
   REQUEST_HOLD_GAP,
-  TAB_LOG_GAP,
   WORKER_LIST_GAP
 } from './masonGap'
 import { BlockedError } from './result'
@@ -89,17 +87,12 @@ describe('masonGap: driver-gap reasons the runner totals', function () {
 describe('pageFor: the page for a read Mason cannot serve yet', function () {
   it('answers the page of a session whose getter works', function () {
     const page = { name: 'the puppeteer page' } as unknown as WebSession['page']
-    expect(pageFor({ page }, NETWORK_LOG_GAP)).equals(page)
+    expect(pageFor({ page }, REQUEST_HOLD_GAP)).equals(page)
   })
 
   it('blocks a mesh session on the gap given, not on its missing page', function () {
     const session = meshSession(fakeWeb(''))
-    for (const gap of [
-      NETWORK_LOG_GAP,
-      FRAME_SCRIPT_GAP,
-      PUSH_DELIVERY_GAP,
-      COVERAGE_GAP
-    ]) {
+    for (const gap of [FRAME_SCRIPT_GAP, PUSH_DELIVERY_GAP, COVERAGE_GAP]) {
       let said: unknown
       try {
         pageFor(session, gap)
@@ -123,8 +116,6 @@ describe('pageFor: the page for a read Mason cannot serve yet', function () {
 
   it('names each gap by its capability and its Mason issue', function () {
     const gaps: Array<[string, string, string]> = [
-      [NETWORK_LOG_GAP, 'browser-network-log', 'mason#77'],
-      [TAB_LOG_GAP, 'browser-network-log', 'mason#77'],
       [REQUEST_HOLD_GAP, 'browser-request-hold', 'mason#78'],
       [ACCESSIBILITY_GAP, 'browser-accessibility', 'mason#78'],
       [FRAME_SCRIPT_GAP, 'browser-frame-script', 'mason#118'],
@@ -136,9 +127,6 @@ describe('pageFor: the page for a read Mason cannot serve yet', function () {
       expect(gap.startsWith(`mason-gap:${capability}: ${issue}: `), gap).equals(
         true
       )
-    // Merged is not released: the reason says what the row waits for.
-    for (const gap of [NETWORK_LOG_GAP, TAB_LOG_GAP])
-      expect(gap).includes('it waits for the next Mason release')
     // These capabilities have no Mason issue to name.
     expect(
       MOTION_FRAMES_GAP.startsWith('mason-gap:browser-screencast: ')

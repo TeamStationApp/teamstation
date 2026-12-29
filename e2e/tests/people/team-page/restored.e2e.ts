@@ -2,7 +2,6 @@ import { expect } from 'chai'
 
 import type { FixtureAccount, FixtureManifest } from '../../../core/fixtures'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import type { HTTPRequest } from '../../../core/web'
 import { waitForCss } from '../../../core/webReads'
 import {
   absent,
@@ -362,13 +361,8 @@ async function standingsKey(ctx: HarnessContext): Promise<void> {
 async function publicShell(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture(WORLD)
   const { ids } = world
-  // Observed, so the page's requests reach `requests` below.
   const v = await openWeb(ctx, WIDE, undefined, { observeNetwork: true })
   const { m } = v
-  const requests: string[] = []
-  v.session.page.on('request', (request: HTTPRequest) =>
-    requests.push(request.url())
-  )
   await v.visit(`/groups/team/${ids.teamA}`)
   await contains(v, 'GAME VIDEO LIBRARY')
   await ctx.checkpoint('public-team-after', {
@@ -391,13 +385,17 @@ async function publicShell(ctx: HarnessContext): Promise<void> {
     expect: [{ text: MEMBERS_ONLY }],
     readBack: async () => {
       // No private collection: the public game listing says so (`public=1`).
-      expect(
-        requests.filter(
-          url =>
-            /\/teams\/[^/]+\/(games|stats|roster|pitching)/.test(url) &&
-            new URL(url).searchParams.get('public') !== '1'
-        )
-      ).deep.equals([])
+      const requests = await v.session.network.exchanges(
+        { url: '/teams/' },
+        { need: 'sent' }
+      )
+      expect(requests.length, 'its reads were seen').greaterThan(0)
+      const priv = requests.filter(
+        ({ path, url }) =>
+          /\/teams\/[^/]+\/(games|stats|roster|pitching)/.test(path) &&
+          new URL(url).searchParams.get('public') !== '1'
+      )
+      expect(priv.map(({ path }) => path)).deep.equals([])
     }
   })
   await v.visit(`/teams/${ids.teamA}?tab=team`)

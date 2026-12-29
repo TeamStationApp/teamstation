@@ -24,10 +24,9 @@ import { calendarTo, DESKTOP, readerOf, tapUncovered } from './schedulerSteps'
 /**
  * Browser build actions and signed-in read-backs shared by the practices and
  * send scenarios. The browser opens at `size`: a screenshot is taken at the
- * size it opened with, whatever a later resize says. A scenario that waits
- * for a response (`web.page.waitForResponse`, `publishPracticeRun`,
- * `clearPracticeCalendar`) asks for `observeNetwork`: a mesh browser refuses
- * it as it opens (mason#77), so the row is blocked before its first step.
+ * size it opened with, whatever a later resize says. A scenario that parses an
+ * answer the page got (`publishPracticeRun`, `clearPracticeCalendar`) asks for
+ * `observeNetwork: 'bodies'`.
  */
 export async function openPracticeWorld(
   ctx: HarnessContext,
@@ -36,7 +35,7 @@ export async function openPracticeWorld(
     observeNetwork = false
   }: {
     size?: { width: number; height: number }
-    observeNetwork?: boolean
+    observeNetwork?: boolean | 'bodies'
   } = {}
 ): Promise<StageWeb & { on: (date: string) => string }> {
   const world = await openStageWeb(ctx, 'practice', {
@@ -125,20 +124,22 @@ export async function publishPracticeRun(
   id: string
 ): Promise<{ path: string; status: number; body: PracticePreview }> {
   const path = '/practice-previews/' + id + '/publications'
-  const response = web.page.waitForResponse(
-    r =>
-      new URL(r.url()).pathname === '/api/v1' + path &&
-      r.request().method() === 'POST',
-    { timeout: 60000 }
-  )
+  const since = await web.network.mark()
   await tapText(web, 'Publish practices')
-  const received = await response
-  expect(received.status()).equals(200)
-  const body = (await received.json()) as PracticePreview
+  const received = await web.network.waitForResponse(
+    {
+      url: '/api/v1' + path,
+      method: 'POST',
+      where: request => new URL(request.url).pathname === '/api/v1' + path
+    },
+    { since, timeout: 60000, need: 'body' }
+  )
+  expect(received.response.status).equals(200)
+  const body = web.network.json(received) as PracticePreview
   expect(body).deep.includes({ id, status: 'published' })
   return {
-    path: new URL(received.url()).pathname,
-    status: received.status(),
+    path: received.path,
+    status: received.response.status,
     body
   }
 }
@@ -183,30 +184,30 @@ export async function clearPracticeCalendar(
   }
   await tapText(web, 'Use this range')
   const route = '/api/v1/leagues/' + ids.league + '/schedule-clearings'
-  const result = async (
-    dry: boolean
-  ): ReturnType<typeof web.page.waitForResponse> =>
-    await web.page.waitForResponse(
-      r => {
-        const url = new URL(r.url())
-        return (
-          r.request().method() === 'POST' &&
-          url.pathname === route &&
-          (url.searchParams.get('dryRun') === '1') === dry
-        )
+  const result = async (dry: boolean, since: number): Promise<ClearCounts> => {
+    const reply = await web.network.waitForResponse(
+      {
+        url: route,
+        method: 'POST',
+        where: request => {
+          const url = new URL(request.url)
+          return (
+            url.pathname === route &&
+            (url.searchParams.get('dryRun') === '1') === dry
+          )
+        }
       },
-      { timeout: 30000 }
+      { since, need: 'body' }
     )
-  const dry = result(true)
+    expect(reply.response.status).equals(200)
+    return web.network.json(reply) as ClearCounts
+  }
+  const reviewing = await web.network.mark()
   await tapText(web, 'Review clearing')
-  const reply = await dry
-  expect(reply.status()).equals(200)
-  const counts = (await reply.json()) as ClearCounts
+  const counts = await result(true, reviewing)
   await pageHolds(web, 'Clear')
   if (beforeClear != null) await beforeClear(counts)
-  const applied = result(false)
+  const clearing = await web.network.mark()
   await tapLabel(web, 'Confirm clearing')
-  const saved = await applied
-  expect(saved.status()).equals(200)
-  return (await saved.json()) as ClearCounts
+  return await result(false, clearing)
 }
