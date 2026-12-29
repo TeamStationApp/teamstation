@@ -13,6 +13,7 @@ import {
   useWindowDimensions,
   View
 } from 'react-native'
+import { LayoutAnimationConfig } from 'react-native-reanimated'
 
 import {
   asGameSummary,
@@ -783,62 +784,62 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
               </ActiveView>
             )}
 
-            {tab === 'team' && (
-              <>
-                <PeopleList
-                  people={roster}
-                  kept={rosterRead ? TEAM_KEPT : undefined}
-                  adds={
-                    rosterRead
-                      ? {
-                          ...(onAddPeople == null
-                            ? {}
-                            : peopleAdds(team.name, onAddPeople)),
-                          ...(onAddPlayer == null
-                            ? {}
-                            : {
-                                player: {
-                                  label: lstrings.people_add_player,
-                                  accessibilityLabel: sprintf(
-                                    lstrings.people_add_player_to,
-                                    team.name
-                                  ),
-                                  onPress: () => {
-                                    setChoosingPlayer(true)
-                                  }
-                                }
-                              })
+            {tab === 'team' && rosterRead && (
+              // A roster refused on a later read goes whole, in that render:
+              // none of its rows fades for that.
+              <LayoutAnimationConfig skipExiting>
+                <View style={styles.people}>
+                  <PeopleList
+                    people={roster}
+                    kept={TEAM_KEPT}
+                    adds={{
+                      ...(onAddPeople == null
+                        ? {}
+                        : peopleAdds(team.name, onAddPeople)),
+                      ...(onAddPlayer == null
+                        ? {}
+                        : {
+                            player: {
+                              label: lstrings.people_add_player,
+                              accessibilityLabel: sprintf(
+                                lstrings.people_add_player_to,
+                                team.name
+                              ),
+                              onPress: () => {
+                                setChoosingPlayer(true)
+                              }
+                            }
+                          })
+                    }}
+                    onOpen={person => {
+                      // A player has a page, for anybody who may see it: a
+                      // non-member is answered `404` there, so their rows open
+                      // nothing. Your own other row opens your profile even
+                      // when you do not manage people. Anybody else's does, for
+                      // the team's administrators, coaches and assistants.
+                      if (
+                        person.isPlayer &&
+                        !nonMemberView &&
+                        onOpenPlayer != null
+                      )
+                        return () => {
+                          onOpenPlayer(person.userId, person.shortName, {
+                            onTeam: team.id
+                          })
                         }
-                      : undefined
-                  }
-                  onOpen={person => {
-                    // A player has a page, for anybody who may see it: a
-                    // non-member is answered `404` there, so their rows open
-                    // nothing. Your own other row opens your profile even
-                    // when you do not manage people. Anybody else's does, for
-                    // the team's administrators, coaches and assistants.
-                    if (
-                      person.isPlayer &&
-                      !nonMemberView &&
-                      onOpenPlayer != null
-                    )
-                      return () => {
-                        onOpenPlayer(person.userId, person.shortName, {
-                          onTeam: team.id
-                        })
-                      }
-                    if (
-                      !nonMemberView &&
-                      onOpenPerson != null &&
-                      (person.self || managesPeople)
-                    )
-                      return () => {
-                        onOpenPerson(person.userId, person.shortName, team.id)
-                      }
-                    return undefined
-                  }}
-                />
-              </>
+                      if (
+                        !nonMemberView &&
+                        onOpenPerson != null &&
+                        (person.self || managesPeople)
+                      )
+                        return () => {
+                          onOpenPerson(person.userId, person.shortName, team.id)
+                        }
+                      return undefined
+                    }}
+                  />
+                </View>
+              </LayoutAnimationConfig>
             )}
 
             {tab === 'stats' && (
@@ -1368,6 +1369,10 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   section: {
     gap: theme.rem(theme.spaceMdRem)
+  },
+  // The page's own gap, between the list's sections.
+  people: {
+    gap: theme.rem(theme.spaceLgRem)
   },
   identity: {
     gap: theme.rem(theme.spaceMdRem)
