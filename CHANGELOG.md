@@ -28,7 +28,7 @@
 - fixed: Notifications says a list is empty below the reason its last request could not be answered
 - fixed: Notifications and a single notice draw all their text in the app's font, and so does the line a long list shows when its next page cannot load
 - fixed: Team, League and Division management in settings have a line between their rows
-- fixed: A badge in a list row, such as League admin in a division's People, sits on the middle of its row instead of at the top
+- fixed: A long badge in a list of people, such as League admin, goes under a name it does not fit beside, instead of cutting the name short
 - changed: In a week of hours, a day's button eases between its on and off colours; in the phone app the day's column dims and brightens smoothly too, and a typed time eases the day's block to its new size
 - changed: A field's text colour eases as the field turns read-only and back, on every platform
 - changed: A text field's border eases as the field takes focus or shows an error, its error line grows in and closes, and on the web the time fields of a day turned off in a week of hours dim smoothly

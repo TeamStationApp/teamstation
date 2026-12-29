@@ -73,6 +73,11 @@ export interface ListRowProps {
   emblemUri?: string | null
   /** A face is a circle; everything else is a soft square. */
   emblemShape?: 'rounded' | 'circle'
+  /**
+   * A status, at the row's upper right, before the chevron. In a person's row
+   * with nothing under the name, a badge that does not fit beside the name
+   * goes under it instead; in any other row the name is cut short to fit.
+   */
   badgeLabel?: string
   badgeTone?: BadgeTone
   /**
@@ -151,6 +156,33 @@ export function ListRow(props: ListRowProps): React.ReactElement {
     />
   )
 
+  const name = (
+    <MutedText
+      muted={muted}
+      fades={fades}
+      color={theme.primaryTextColor}
+      style={[styles.title, props.keepTitle === true && styles.keptTitle]}
+      numberOfLines={props.titleNumberOfLines ?? 1}
+    >
+      {title}
+    </MutedText>
+  )
+  const number = trailing != null && (
+    <Text style={styles.trailing} numberOfLines={1}>
+      {trailing}
+    </Text>
+  )
+  // `Badge` keeps itself to the top of whatever holds it.
+  const badge = badgeLabel != null && (
+    <Badge label={badgeLabel} tone={badgeTone} />
+  )
+  const badgeWraps =
+    props.person != null &&
+    badgeLabel != null &&
+    subtitle == null &&
+    props.detail == null &&
+    props.detailContent == null
+
   const content = (
     <>
       {props.leading ??
@@ -168,52 +200,49 @@ export function ListRow(props: ListRowProps): React.ReactElement {
             />
           )
         ))}
-      <View style={props.keepTitle === true ? styles.keptText : styles.text}>
-        <MutedText
-          muted={muted}
-          fades={fades}
-          color={theme.primaryTextColor}
-          style={[styles.title, props.keepTitle === true && styles.keptTitle]}
-          numberOfLines={props.titleNumberOfLines ?? 1}
-        >
-          {title}
-        </MutedText>
-        {subtitle != null && (
-          <MutedText
-            muted={muted}
-            fades={fades}
-            color={theme.secondaryTextColor}
-            id={subtitleID}
-            style={styles.subtitle}
-            numberOfLines={subtitleNumberOfLines}
-          >
-            {subtitle}
-          </MutedText>
-        )}
-        {props.detail != null && (
-          <MutedText
-            muted={muted}
-            fades={fades}
-            color={theme.secondaryTextColor}
-            style={styles.subtitle}
-            numberOfLines={1}
-            testID={props.detailTestID}
-          >
-            {props.detail}
-          </MutedText>
-        )}
-        {props.detailContent}
-      </View>
-      {trailing != null && (
-        <Text style={styles.trailing} numberOfLines={1}>
-          {trailing}
-        </Text>
-      )}
-      {/* Badge sits at its parent's start; held here, it centres on the row. */}
-      {badgeLabel != null && (
-        <View>
-          <Badge label={badgeLabel} tone={badgeTone} />
+      {badgeWraps ? (
+        <View style={styles.wrapping}>
+          <View style={styles.nameLine}>
+            <View style={styles.nameColumn}>{name}</View>
+            {number}
+          </View>
+          {badge}
         </View>
+      ) : (
+        <>
+          <View
+            style={props.keepTitle === true ? styles.keptText : styles.text}
+          >
+            {name}
+            {subtitle != null && (
+              <MutedText
+                muted={muted}
+                fades={fades}
+                color={theme.secondaryTextColor}
+                id={subtitleID}
+                style={styles.subtitle}
+                numberOfLines={subtitleNumberOfLines}
+              >
+                {subtitle}
+              </MutedText>
+            )}
+            {props.detail != null && (
+              <MutedText
+                muted={muted}
+                fades={fades}
+                color={theme.secondaryTextColor}
+                style={styles.subtitle}
+                numberOfLines={1}
+                testID={props.detailTestID}
+              >
+                {props.detail}
+              </MutedText>
+            )}
+            {props.detailContent}
+          </View>
+          {number}
+          {badge}
+        </>
       )}
       {toggle ? (
         <View
@@ -330,6 +359,39 @@ export const getListRowStyles = cacheStyles((theme: Theme) => ({
     flex: 1,
     minWidth: 0,
     gap: theme.rem(0.125)
+  },
+  // A person's name and badge, as tall as the row's content: the badge goes to
+  // a second line exactly when the two and the gap are wider than the box.
+  wrapping: {
+    flex: 1,
+    minWidth: 0,
+    alignSelf: 'stretch',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignContent: 'stretch',
+    columnGap: theme.rem(theme.spaceMdRem),
+    rowGap: theme.rem(0.375)
+  },
+  // Asks for the name's whole width, so the box can tell whether both fit,
+  // and grows, which keeps a badge beside it at the right edge. An `auto`
+  // basis, never `flex: 1`: from a basis of 0, Yoga in the apps would measure
+  // the name as 0 wide and the badge would never go under it.
+  nameLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'center',
+    gap: theme.rem(theme.spaceMdRem),
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 'auto',
+    minWidth: 0,
+    maxWidth: '100%'
+  },
+  nameColumn: {
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 'auto',
+    minWidth: 0
   },
   // Grow, shrink and basis set apart, with no `flex`: beside `flex`, Yoga in
   // the apps reads an `auto` basis as 0 and the title gets only what is left.

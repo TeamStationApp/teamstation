@@ -52,8 +52,9 @@ async function keyboardAway(
 }
 
 const WORLD = 'team-restoration'
-/** The most a badge's middle may sit off its row's, in the tree's own unit. */
+/** A badge at its row's top is above the row's middle by more than this, in the tree's own unit. */
 const BADGE_OFF = 2
+const LONG_NAME = 'Christian Encarnacion-Strand'
 /** What a visitor's Stats says in place of its players' figures. */
 const MEMBERS_ONLY = '.*member of this team to see individual player stats.*'
 /** The sign-in page's title, which a signed-out app opens on. */
@@ -380,7 +381,8 @@ async function homeShell(ctx: HarnessContext): Promise<void> {
 /**
  * N2: management behind the gear, its rows divided, Back leaving a typed name
  * unsaved, a name saved on its own and the page back on its tab; a visitor's
- * sections; and the division's People, a badge on the middle of its row.
+ * sections; and two divisions' People, a badge beside a short name at its
+ * row's upper right, and under a name it does not fit beside.
  */
 async function gearManagement(ctx: HarnessContext): Promise<void> {
   const p = await signedIn(ctx)
@@ -463,11 +465,24 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
     { expect: [{ text: MEMBERS_ONLY }] },
     m
   )
-  // The league's administrator is one in its division too, and a badge says so.
+  // The league's administrator is one in its divisions too, and a badge says
+  // so. A name short enough for every phone, before a list of his is read.
+  const rename = async (first: string, last: string): Promise<void> => {
+    const control = ctx.stack.control
+    if (control == null)
+      throw new BlockedError(
+        'this stack has no control routes to rename a person through'
+      )
+    await control.sql(
+      'UPDATE users SET first_name = $2, last_name = $3, display_name = $4 WHERE id = $1',
+      [p.world.accounts.admin.userId, first, last, `${first} ${last}`]
+    )
+  }
+  await rename('Ty', 'Cobb')
   await p.visit(`groups/division/${ids.divisionA}?tab=people`)
   await p.show('ADMINS')
   await m.scrollUntilVisible({
-    element: { text: '.*Babe Ruth.*' },
+    element: { text: '.*Ty Cobb.*' },
     centerElement: true,
     timeout: 15000
   })
@@ -475,7 +490,7 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint(
     'division-people',
     {
-      expect: [{ text: '.*Babe Ruth.*' }],
+      expect: [{ text: '.*Ty Cobb.*' }],
       readBack: async () => {
         const drawn = buttonAround(
           (await m.hierarchy()) as Node,
@@ -487,9 +502,38 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
         expect(drawn, 'the League admin badge in its row').not.equals(undefined)
         const middle = ({ y, height }: Bounds): number => y + height / 2
         expect(
-          middle(drawn!.text) - middle(drawn!.button),
-          "the badge's middle, from its row's"
-        ).within(-BADGE_OFF, BADGE_OFF)
+          middle(drawn!.button) - middle(drawn!.text),
+          "the badge's middle, above its row's"
+        ).greaterThan(BADGE_OFF)
+      }
+    },
+    m
+  )
+  // A name no phone has room for beside the badge, on a list not read before.
+  await rename('Christian', 'Encarnacion-Strand')
+  await p.visit(`groups/division/${ids.playoffs}?tab=people`)
+  await p.show('ADMINS')
+  await m.scrollUntilVisible({
+    element: { text: `.*${LONG_NAME}.*` },
+    centerElement: true,
+    timeout: 15000
+  })
+  await m.waitForAnimationToEnd()
+  await ctx.checkpoint(
+    'badge-under-name',
+    {
+      expect: [{ text: `.*${LONG_NAME}.*` }],
+      readBack: async () => {
+        const tree = (await m.hierarchy()) as Node
+        const drawn = buttonAround(tree, 'League admin')
+        // As above: on iOS the picture alone shows it.
+        if (drawn == null && ctx.surface === 'ios-app') return
+        expect(drawn, 'the League admin badge in its row').not.equals(undefined)
+        const name = buttonAround(tree, LONG_NAME)?.text
+        expect(name, 'the name in its row').not.equals(undefined)
+        expect(drawn!.text.y, 'the badge, below the name').gte(
+          name!.y + name!.height
+        )
       }
     },
     m
