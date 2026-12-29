@@ -377,10 +377,12 @@ export const getListRowStyles = cacheStyles((theme: Theme) => ({
   // basis and no shrink: Yoga, in the apps, takes a box's one child that both
   // grows and shrinks as 0 wide, whatever its basis, and the badge would never
   // go under the name. `maxWidth` holds a longer name to the box.
+  // `space-between` keeps a number at the right edge, as nothing in it grows.
   nameLine: {
     flexDirection: 'row',
     alignItems: 'center',
     alignSelf: 'center',
+    justifyContent: 'space-between',
     gap: theme.rem(theme.spaceMdRem),
     flexGrow: 1,
     flexShrink: 0,
@@ -388,8 +390,10 @@ export const getListRowStyles = cacheStyles((theme: Theme) => ({
     minWidth: 0,
     maxWidth: '100%'
   },
+  // Never grows: React Native's Yoga would then measure the line as wide as
+  // the box, and even a short name's badge would go under it.
   nameColumn: {
-    flexGrow: 1,
+    flexGrow: 0,
     flexShrink: 1,
     flexBasis: 'auto',
     minWidth: 0

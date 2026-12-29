@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs'
+
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
@@ -25,6 +27,7 @@ import {
   viewportOf
 } from '../../../rigs/people/restoredDeviceLogic'
 import { signOutFromAccount } from '../../../rigs/people/signOutPhone'
+import { exactly } from '../../../rigs/search/searchRig'
 
 /**
  * The restored team page in the phone app: Home's team row opening the
@@ -81,6 +84,8 @@ interface Phone {
   /** Types `value` into the field `label`, clearing what it held. */
   input: (label: string, value: string) => Promise<void>
   show: (text: string) => Promise<void>
+  /** Scrolls down to `text`, which a short screen has below the fold. */
+  scrollDownTo: (text: string) => Promise<void>
   /** Back one screen: Android's Back, or the header's Back on iOS, which has none. */
   back: () => Promise<void>
 }
@@ -99,6 +104,9 @@ async function signedIn(ctx: HarnessContext): Promise<Phone> {
   const appId = ctx.app(appKind(ctx))
   const show = async (text: string): Promise<void> => {
     await m.assertVisible({ text, timeout: 15000 })
+  }
+  const scrollDownTo = async (text: string): Promise<void> => {
+    await m.scrollUntilVisible({ element: { text }, timeout: 15000 })
   }
   const visit = async (path: string): Promise<void> => {
     await openInApp(m, appId, appLink(path))
@@ -126,9 +134,11 @@ async function signedIn(ctx: HarnessContext): Promise<Phone> {
    * off-screen rows with their bounds, so `tapStep` swipes towards them;
    * Android's tree holds only what is on screen, so a control above the
    * fold (a game's teams, once the form was scrolled to Save) is found by
-   * scrolling back up.
+   * scrolling back up. The text is matched whole, as `tapStep` names a
+   * control: "Demo Managed Field" holds the word Manage too.
    */
-  const scrollTo = async (text: string): Promise<void> => {
+  const scrollTo = async (name: string): Promise<void> => {
+    const text = `^${exactly(name)}(, .*)?$`
     const below: boolean = await m
       .scrollUntilVisible({
         element: { text },
@@ -277,6 +287,7 @@ async function signedIn(ctx: HarnessContext): Promise<Phone> {
     teamTab,
     input,
     show,
+    scrollDownTo,
     back
   }
 }
@@ -424,7 +435,7 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
   await keyboardAway(m)
   await p.back()
   await p.show(hawks)
-  await p.show('Pending approval')
+  await p.scrollDownTo('Pending approval')
   await p.tap('Manage')
   await p.input('Name', 'Demo Renamed Hawks')
   await keyboardAway(m)
@@ -432,7 +443,7 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
   await p.show('Name saved')
   await p.back()
   await p.show('Demo Renamed Hawks')
-  await p.show('Pending approval')
+  await p.scrollDownTo('Pending approval')
   await ctx.checkpoint(
     'renamed',
     {
@@ -494,6 +505,18 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
   // iOS reads a row as one button, with no node for its badge: there the row's
   // height, below, tells a badge under the name from one beside it.
   let besideHeight: number | undefined
+  const measured: string[] = []
+  const measure = (tree: Node, name: string): number | undefined => {
+    const height = rowHeight(tree, name)
+    const badge = buttonAround(tree, 'League admin')
+    measured.push(
+      `${name}: row height ${height ?? 'not found'}, badge ${
+        badge == null ? 'not in the tree' : JSON.stringify(badge)
+      }`
+    )
+    writeFileSync(ctx.artifact('badge-rows.log'), measured.join('\n') + '\n')
+    return height
+  }
   await m.takeScreenshot({ path: ctx.artifact('badge-beside-name.png') })
   await ctx.checkpoint(
     'division-people',
@@ -501,7 +524,7 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
       expect: [{ text: '.*Ty Cobb.*' }],
       readBack: async () => {
         const tree = (await m.hierarchy()) as Node
-        besideHeight = rowHeight(tree, 'Ty Cobb')
+        besideHeight = measure(tree, 'Ty Cobb')
         expect(besideHeight, "the short name's row").not.equals(undefined)
         const drawn = buttonAround(tree, 'League admin')
         if (drawn == null && ctx.surface === 'ios-app') return
@@ -533,7 +556,7 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
       readBack: async () => {
         const tree = (await m.hierarchy()) as Node
         expect(
-          rowHeight(tree, LONG_NAME),
+          measure(tree, LONG_NAME),
           "the long name's row, taller by its badge's line"
         ).greaterThan(besideHeight! + BADGE_OFF)
         const drawn = buttonAround(tree, 'League admin')
