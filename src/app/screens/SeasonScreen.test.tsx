@@ -19,6 +19,7 @@ import { strengthAtChange, strengthOf } from '../../test/fadeWatch'
 import { copyOf } from '../../test/fadingCopy'
 import { propsAbove, propsOf } from '../../test/fiberProps'
 import { preferMotion } from '../../test/gameFormDom'
+import { steadily } from '../../test/steadyClock'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { SceneShownProvider } from '../components/sceneShown'
 import { EXIT_MS } from '../components/stateMotion'
@@ -421,65 +422,68 @@ describe('the Season screen', () => {
     expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
   })
 
-  it('ends with the Auto-Scheduler, below Player Assessments and Draft, each for whoever may open one', async () => {
-    const opens = (assessments: boolean, drafts: boolean): SeasonDetail => ({
-      ...spring([division('sea_c', 'C')]),
-      canOpenAssessments: assessments,
-      canOpenDrafts: drafts
+  it(
+    'ends with the Auto-Scheduler, below Player Assessments and Draft, each for whoever may open one',
+    steadily(async () => {
+      const opens = (assessments: boolean, drafts: boolean): SeasonDetail => ({
+        ...spring([division('sea_c', 'C')]),
+        canOpenAssessments: assessments,
+        canOpenDrafts: drafts
+      })
+      const card = (): Element | null =>
+        document.querySelector('[data-testid="season-programs"]')
+      const closing = (): boolean =>
+        revealsAbove(card()!).some(reveal => reveal.shown === false)
+      const f = fake(opens(true, true))
+      const moves = await mount(f)
+      // The loading words, drawn over the page, have faded.
+      await settle(300)
+      const page = text()
+      const at = ['Player Assessments', 'Draft', 'Auto-Scheduler'].map(row =>
+        page.lastIndexOf(row)
+      )
+      expect(at).deep.equals([...at].sort((a, b) => a - b))
+      expect(at[0]).greaterThan(-1)
+      const rows = [...card()!.querySelectorAll('[role="button"]')]
+      expect(rows.at(-1), 'the last program').equals(button('Draft'))
+      expect(
+        page.endsWith(button(AUTO_SCHEDULER)!.textContent ?? '-'),
+        'the last row'
+      ).equals(true)
+      await press('Player Assessments')
+      await press('Draft')
+      expect(moves.programs).deep.equals([
+        ['assessments', { kind: 'league', id: league.id }, 'szn_spring'],
+        ['drafts', { kind: 'league', id: league.id }, 'szn_spring']
+      ])
+      // One row goes: the card stays, its other row in it. With the test page's
+      // Reduce Motion each change waits for the Auto-Scheduler to fade out.
+      f.shown = opens(true, false)
+      await showAgain(f)
+      await settle(200)
+      await settle(600)
+      expect(button('Draft')).equals(undefined)
+      expect(button('Player Assessments')).not.equals(undefined)
+      expect(closing()).equals(false)
+      // The last goes, and the card with it: one Reveal closes around both.
+      f.shown = opens(false, false)
+      await showAgain(f)
+      await settle(200)
+      await settle()
+      expect(propsOf<RevealProps>(Reveal).at(-1)!.shown).equals(false)
+      expect(card()).equals(null)
+      // The Auto-Scheduler, below it, is there with no program too.
+      expect(button(AUTO_SCHEDULER)).not.equals(undefined)
+      // And opens again with its first.
+      f.shown = opens(false, true)
+      await showAgain(f)
+      await settle(200)
+      await settle(600)
+      expect(closing()).equals(false)
+      expect(button('Draft')).not.equals(undefined)
+      expect(button('Player Assessments')).equals(undefined)
     })
-    const card = (): Element | null =>
-      document.querySelector('[data-testid="season-programs"]')
-    const closing = (): boolean =>
-      revealsAbove(card()!).some(reveal => reveal.shown === false)
-    const f = fake(opens(true, true))
-    const moves = await mount(f)
-    // The loading words, drawn over the page, have faded.
-    await settle(300)
-    const page = text()
-    const at = ['Player Assessments', 'Draft', 'Auto-Scheduler'].map(row =>
-      page.lastIndexOf(row)
-    )
-    expect(at).deep.equals([...at].sort((a, b) => a - b))
-    expect(at[0]).greaterThan(-1)
-    const rows = [...card()!.querySelectorAll('[role="button"]')]
-    expect(rows.at(-1), 'the last program').equals(button('Draft'))
-    expect(
-      page.endsWith(button(AUTO_SCHEDULER)!.textContent ?? '-'),
-      'the last row'
-    ).equals(true)
-    await press('Player Assessments')
-    await press('Draft')
-    expect(moves.programs).deep.equals([
-      ['assessments', { kind: 'league', id: league.id }, 'szn_spring'],
-      ['drafts', { kind: 'league', id: league.id }, 'szn_spring']
-    ])
-    // One row goes: the card stays, its other row in it. With the test page's
-    // Reduce Motion each change waits for the Auto-Scheduler to fade out.
-    f.shown = opens(true, false)
-    await showAgain(f)
-    await settle(200)
-    await settle(600)
-    expect(button('Draft')).equals(undefined)
-    expect(button('Player Assessments')).not.equals(undefined)
-    expect(closing()).equals(false)
-    // The last goes, and the card with it: one Reveal closes around both.
-    f.shown = opens(false, false)
-    await showAgain(f)
-    await settle(200)
-    await settle()
-    expect(propsOf<RevealProps>(Reveal).at(-1)!.shown).equals(false)
-    expect(card()).equals(null)
-    // The Auto-Scheduler, below it, is there with no program too.
-    expect(button(AUTO_SCHEDULER)).not.equals(undefined)
-    // And opens again with its first.
-    f.shown = opens(false, true)
-    await showAgain(f)
-    await settle(200)
-    await settle(600)
-    expect(closing()).equals(false)
-    expect(button('Draft')).not.equals(undefined)
-    expect(button('Player Assessments')).equals(undefined)
-  })
+  )
 
   it('with Reduce Motion, moves the Auto-Scheduler for the programs only while it is faded out', async () => {
     const opens = (may: boolean): SeasonDetail => ({
@@ -526,32 +530,38 @@ describe('the Season screen', () => {
     expect(button(AUTO_SCHEDULER)).equals(undefined)
   })
 
-  it('cross-fades from loading to the season, and from a failure', async () => {
-    const f = fake(spring([division('sea_c', 'C')]))
-    let answer: () => void = () => undefined
-    const read = f.client.season.bind(f.client)
-    f.client.season = async id => {
-      await new Promise<void>(resolve => {
-        answer = resolve
+  it(
+    'cross-fades from loading to the season, and from a failure',
+    steadily(async () => {
+      const f = fake(spring([division('sea_c', 'C')]))
+      let answer: () => void = () => undefined
+      const read = f.client.season.bind(f.client)
+      f.client.season = async id => {
+        await new Promise<void>(resolve => {
+          answer = resolve
+        })
+        return await read(id)
+      }
+      const leaf = (words: string): Element =>
+        [...document.querySelectorAll('[dir="auto"]')].find(
+          node => node.textContent === words
+        )!
+      await mount(f)
+      const loading = leaf('Loading…')
+      expect(copyOf(loading).leaving).equals(false)
+      await act(async () => {
+        answer()
       })
-      return await read(id)
-    }
-    const leaf = (words: string): Element =>
-      [...document.querySelectorAll('[dir="auto"]')].find(
-        node => node.textContent === words
-      )!
-    await mount(f)
-    const loading = leaf('Loading…')
-    expect(copyOf(loading).leaving).equals(false)
-    await act(async () => {
-      answer()
+      expect(copyOf(loading).leaving).equals(true)
+      expect(copyOf(leaf('Spring 2027')).opacity).lessThan(0.5)
+      await settle(60)
+      expect(copyOf(loading).opacity).within(0.01, 0.99)
+      expect(copyOf(leaf('Spring 2027')).opacity).within(0.01, 0.99)
+      await settle(300)
+      expect(copyOf(leaf('Spring 2027')).opacity).equals(1)
+      expect(text()).not.includes('Loading…')
     })
-    expect(copyOf(loading).leaving).equals(true)
-    expect(copyOf(leaf('Spring 2027')).opacity).lessThan(0.5)
-    await settle(300)
-    expect(copyOf(leaf('Spring 2027')).opacity).equals(1)
-    expect(text()).not.includes('Loading…')
-  })
+  )
 
   it('says why it could not load, and retries', async () => {
     const f = fake(spring([division('sea_c', 'C')]))
@@ -563,27 +573,30 @@ describe('the Season screen', () => {
     expect(labelled('Open ')).deep.equals(['Open C'])
   })
 
-  it('shows a failed read again in the season’s place, with nothing to act on', async () => {
-    const f = fake(spring([division('sea_c', 'C')]))
-    const moves = await mount(f)
-    expect(button('Season settings')).not.equals(undefined)
-    // Deleted elsewhere: the read on its return answers 404.
-    await act(async () => {
-      root!.render(screen(f, moves, false))
+  it(
+    'shows a failed read again in the season’s place, with nothing to act on',
+    steadily(async () => {
+      const f = fake(spring([division('sea_c', 'C')]))
+      const moves = await mount(f)
+      expect(button('Season settings')).not.equals(undefined)
+      // Deleted elsewhere: the read on its return answers 404.
+      await act(async () => {
+        root!.render(screen(f, moves, false))
+      })
+      f.fail.read = true
+      await act(async () => {
+        root!.render(screen(f, moves, true))
+      })
+      // The season fades out as what failed comes in.
+      await settle(300)
+      expect(text()).includes('No such season')
+      for (const gone of ['Season settings', 'Add Division', 'Open C'])
+        expect(button(gone), gone).equals(undefined)
+      f.fail.read = false
+      await press('Retry season')
+      expect(labelled('Open ')).deep.equals(['Open C'])
     })
-    f.fail.read = true
-    await act(async () => {
-      root!.render(screen(f, moves, true))
-    })
-    // The season fades out as what failed comes in.
-    await settle(300)
-    expect(text()).includes('No such season')
-    for (const gone of ['Season settings', 'Add Division', 'Open C'])
-      expect(button(gone), gone).equals(undefined)
-    f.fail.read = false
-    await press('Retry season')
-    expect(labelled('Open ')).deep.equals(['Open C'])
-  })
+  )
 
   it("creates a division in it from the Add Division menu's first item", async () => {
     const moves = await mount(fake(spring([])))
@@ -633,36 +646,39 @@ describe('the Season screen', () => {
     expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
   })
 
-  it('opens the seasons to copy from only once the Add divisions sheet has gone, on iOS', async () => {
-    const os = Platform.OS
-    const f = fake(spring([]), [
-      summary('szn_fall', 'Fall 2026', '2026-11-30', [division('sea_x', 'X')])
-    ])
-    const seasonReads = (): number =>
-      f.calls.filter(call => call[0] === 'seasons').length
-    try {
-      Platform.OS = 'ios'
-      await mount(f)
-      await press('Add Division')
-      await act(async () => {
-        button('Copy divisions from a previous season')!.click()
-      })
-      await settle()
-      // iOS drops a modal presented over one still going down.
-      expect(button('Fall 2026')).equals(undefined)
-      expect(seasonReads()).equals(0)
-      await settle(EXIT_MS + 30)
-      expect(seasonReads()).equals(1)
-      await press('Fall 2026')
-      expect(f.calls.at(-1)?.slice(0, 3)).deep.equals([
-        'copy',
-        'szn_spring',
-        'szn_fall'
+  it(
+    'opens the seasons to copy from only once the Add divisions sheet has gone, on iOS',
+    steadily(async () => {
+      const os = Platform.OS
+      const f = fake(spring([]), [
+        summary('szn_fall', 'Fall 2026', '2026-11-30', [division('sea_x', 'X')])
       ])
-    } finally {
-      Platform.OS = os
-    }
-  })
+      const seasonReads = (): number =>
+        f.calls.filter(call => call[0] === 'seasons').length
+      try {
+        Platform.OS = 'ios'
+        await mount(f)
+        await press('Add Division')
+        await act(async () => {
+          button('Copy divisions from a previous season')!.click()
+        })
+        await settle()
+        // iOS drops a modal presented over one still going down.
+        expect(button('Fall 2026')).equals(undefined)
+        expect(seasonReads()).equals(0)
+        await settle(EXIT_MS + 30)
+        expect(seasonReads()).equals(1)
+        await press('Fall 2026')
+        expect(f.calls.at(-1)?.slice(0, 3)).deep.equals([
+          'copy',
+          'szn_spring',
+          'szn_fall'
+        ])
+      } finally {
+        Platform.OS = os
+      }
+    })
+  )
 
   it('says when a copy fails, retries it with its retry key, and says when the league has no other season', async () => {
     const f = fake(spring([]), [
@@ -783,164 +799,173 @@ describe('the Season screen', () => {
     ).deep.equals([])
   })
 
-  it('sorts its divisions with grips, and Done sends the order', async () => {
-    const f = fake(
-      spring([
-        division('sea_b', 'B'),
-        division('sea_c', 'C'),
-        division('sea_d', 'D')
-      ])
-    )
-    await mount(f)
-    expect(grips()).length(0)
-    await press('Sort divisions')
-    expect(grips()).length(3)
-    expect(button('Add Division')).equals(undefined)
-    expect(button('Done sorting divisions')!.textContent).equals('Done')
-    const row = (index: number): HTMLElement =>
-      document.querySelector<HTMLElement>(
-        `[data-roster-target="division-${index}"]`
-      )!
-    const key = async (node: HTMLElement, name: string): Promise<void> => {
-      await act(async () => {
-        node.dispatchEvent(
-          new window.KeyboardEvent('keydown', { key: name, bubbles: true })
-        )
-      })
-    }
-    // C up one: C, B, D.
-    await key(row(1), ' ')
-    await key(row(1), 'ArrowUp')
-    await key(row(1), 'Enter')
-    expect(labelled('Open ')).deep.equals(['Open C', 'Open B', 'Open D'])
-    // B down one: C, D, B.
-    await key(row(1), ' ')
-    await key(row(1), 'ArrowDown')
-    await key(row(1), 'Enter')
-    expect(labelled('Open ')).deep.equals(['Open C', 'Open D', 'Open B'])
-    await press('Done sorting divisions')
-    expect(f.calls).deep.equals([
-      ['sort', 'szn_spring', ['sea_c', 'sea_d', 'sea_b']]
-    ])
-    expect(grips()).length(0)
-    expect(labelled('Open ')).deep.equals(['Open C', 'Open D', 'Open B'])
-    // An order left as it was sends nothing.
-    await press('Sort divisions')
-    await press('Done sorting divisions')
-    expect(f.calls).length(1)
-  })
-
-  it('keeps the order arranged on show until the sort answers, and after it fails', async () => {
-    const f = fake(spring([division('sea_b', 'B'), division('sea_c', 'C')]))
-    await mount(f)
-    const sort = f.client.sortSeasonDivisions.bind(f.client)
-    let release = (): void => undefined
-    f.client.sortSeasonDivisions = async (id, ids) => {
-      await new Promise<void>(resolve => {
-        release = resolve
-      })
-      return await sort(id, ids)
-    }
-    const swap = async (): Promise<void> => {
-      const row = document.querySelector<HTMLElement>(
-        '[data-roster-target="division-1"]'
-      )!
-      for (const name of [' ', 'ArrowUp', 'Enter'])
+  it(
+    'sorts its divisions with grips, and Done sends the order',
+    steadily(async () => {
+      const f = fake(
+        spring([
+          division('sea_b', 'B'),
+          division('sea_c', 'C'),
+          division('sea_d', 'D')
+        ])
+      )
+      await mount(f)
+      expect(grips()).length(0)
+      await press('Sort divisions')
+      expect(grips()).length(3)
+      expect(button('Add Division')).equals(undefined)
+      expect(button('Done sorting divisions')!.textContent).equals('Done')
+      const row = (index: number): HTMLElement =>
+        document.querySelector<HTMLElement>(
+          `[data-roster-target="division-${index}"]`
+        )!
+      const key = async (node: HTMLElement, name: string): Promise<void> => {
         await act(async () => {
-          row.dispatchEvent(
+          node.dispatchEvent(
             new window.KeyboardEvent('keydown', { key: name, bubbles: true })
           )
         })
-    }
-    const gripCount = (): number => grips().length
-    await press('Sort divisions')
-    await swap()
-    await press('Done sorting divisions')
-    // Saving: the order arranged stays, with nothing to press meanwhile.
-    expect(text()).includes('Saving…')
-    expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
-    expect(button('Done sorting divisions')).equals(undefined)
-    expect(button('Sort divisions')).equals(undefined)
-    expect(button('Add Division')).equals(undefined)
-    await act(async () => {
-      release()
-    })
-    await settle()
-    await faded()
-    expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
-    expect(gripCount()).equals(0)
-    expect(text()).not.includes('Saving…')
-    // A save that fails keeps the order arranged, in Sort mode, to save again.
-    f.client.sortSeasonDivisions = sort
-    f.fail.change = true
-    await press('Sort divisions')
-    await swap()
-    await press('Done sorting divisions')
-    expect(text()).includes('The season is busy')
-    expect(labelled('Open ')).deep.equals(['Open B', 'Open C'])
-    expect(gripCount()).equals(2)
-    f.fail.change = false
-    await press('Done sorting divisions')
-    expect(f.calls.at(-1)).deep.equals([
-      'sort',
-      'szn_spring',
-      ['sea_b', 'sea_c']
-    ])
-    expect(gripCount()).equals(0)
-    expect(labelled('Open ')).deep.equals(['Open B', 'Open C'])
-  })
-
-  it('keeps the order arranged up with a read during Sort, and Done saves the whole list', async () => {
-    const f = fake(
-      spring([
-        division('sea_b', 'B'),
-        division('sea_c', 'C'),
-        division('sea_d', 'D')
+      }
+      // C up one: C, B, D.
+      await key(row(1), ' ')
+      await key(row(1), 'ArrowUp')
+      await key(row(1), 'Enter')
+      expect(labelled('Open ')).deep.equals(['Open C', 'Open B', 'Open D'])
+      // B down one: C, D, B.
+      await key(row(1), ' ')
+      await key(row(1), 'ArrowDown')
+      await key(row(1), 'Enter')
+      expect(labelled('Open ')).deep.equals(['Open C', 'Open D', 'Open B'])
+      await press('Done sorting divisions')
+      expect(f.calls).deep.equals([
+        ['sort', 'szn_spring', ['sea_c', 'sea_d', 'sea_b']]
       ])
-    )
-    const moves = await mount(f)
-    await press('Sort divisions')
-    await sortKeys(1, ['ArrowUp'])
-    expect(labelled('Open ')).deep.equals(['Open C', 'Open B', 'Open D'])
-    // Opened from Sort, B moves to another season; another admin adds E
-    // and renames D. Shown again, the screen reads the season again.
-    await act(async () => {
-      root!.render(screen(f, moves, false))
+      expect(grips()).length(0)
+      expect(labelled('Open ')).deep.equals(['Open C', 'Open D', 'Open B'])
+      // An order left as it was sends nothing.
+      await press('Sort divisions')
+      await press('Done sorting divisions')
+      expect(f.calls).length(1)
     })
-    f.shown = spring([
-      division('sea_c', 'C'),
-      division('sea_e', 'E'),
-      division('sea_d', 'D2')
-    ])
-    await act(async () => {
-      root!.render(screen(f, moves, true))
+  )
+
+  it(
+    'keeps the order arranged on show until the sort answers, and after it fails',
+    steadily(async () => {
+      const f = fake(spring([division('sea_b', 'B'), division('sea_c', 'C')]))
+      await mount(f)
+      const sort = f.client.sortSeasonDivisions.bind(f.client)
+      let release = (): void => undefined
+      f.client.sortSeasonDivisions = async (id, ids) => {
+        await new Promise<void>(resolve => {
+          release = resolve
+        })
+        return await sort(id, ids)
+      }
+      const swap = async (): Promise<void> => {
+        const row = document.querySelector<HTMLElement>(
+          '[data-roster-target="division-1"]'
+        )!
+        for (const name of [' ', 'ArrowUp', 'Enter'])
+          await act(async () => {
+            row.dispatchEvent(
+              new window.KeyboardEvent('keydown', { key: name, bubbles: true })
+            )
+          })
+      }
+      const gripCount = (): number => grips().length
+      await press('Sort divisions')
+      await swap()
+      await press('Done sorting divisions')
+      // Saving: the order arranged stays, with nothing to press meanwhile.
+      expect(text()).includes('Saving…')
+      expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
+      expect(button('Done sorting divisions')).equals(undefined)
+      expect(button('Sort divisions')).equals(undefined)
+      expect(button('Add Division')).equals(undefined)
+      await act(async () => {
+        release()
+      })
+      await settle()
+      await faded()
+      expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
+      expect(gripCount()).equals(0)
+      expect(text()).not.includes('Saving…')
+      // A save that fails keeps the order arranged, in Sort mode, to save again.
+      f.client.sortSeasonDivisions = sort
+      f.fail.change = true
+      await press('Sort divisions')
+      await swap()
+      await press('Done sorting divisions')
+      expect(text()).includes('The season is busy')
+      expect(labelled('Open ')).deep.equals(['Open B', 'Open C'])
+      expect(gripCount()).equals(2)
+      f.fail.change = false
+      await press('Done sorting divisions')
+      expect(f.calls.at(-1)).deep.equals([
+        'sort',
+        'szn_spring',
+        ['sea_b', 'sea_c']
+      ])
+      expect(gripCount()).equals(0)
+      expect(labelled('Open ')).deep.equals(['Open B', 'Open C'])
     })
-    await settle()
-    // B is gone, D is renamed where it was arranged, and E follows.
-    expect(labelled('Open ')).deep.equals(['Open C', 'Open D2', 'Open E'])
-    expect(grips()).length(3)
-    await sortKeys(2, ['ArrowUp', 'ArrowUp'])
-    expect(labelled('Open ')).deep.equals(['Open E', 'Open C', 'Open D2'])
-    await press('Done sorting divisions')
-    expect(f.calls).deep.equals([
-      ['sort', 'szn_spring', ['sea_e', 'sea_c', 'sea_d']]
-    ])
-    expect(text()).not.includes('List every division')
-    expect(grips()).length(0)
-    // A read that takes the admin's rights away ends Sort.
-    await press('Sort divisions')
-    f.shown = { ...f.shown, canManage: false }
-    await act(async () => {
-      root!.render(screen(f, moves, false))
+  )
+
+  it(
+    'keeps the order arranged up with a read during Sort, and Done saves the whole list',
+    steadily(async () => {
+      const f = fake(
+        spring([
+          division('sea_b', 'B'),
+          division('sea_c', 'C'),
+          division('sea_d', 'D')
+        ])
+      )
+      const moves = await mount(f)
+      await press('Sort divisions')
+      await sortKeys(1, ['ArrowUp'])
+      expect(labelled('Open ')).deep.equals(['Open C', 'Open B', 'Open D'])
+      // Opened from Sort, B moves to another season; another admin adds E
+      // and renames D. Shown again, the screen reads the season again.
+      await act(async () => {
+        root!.render(screen(f, moves, false))
+      })
+      f.shown = spring([
+        division('sea_c', 'C'),
+        division('sea_e', 'E'),
+        division('sea_d', 'D2')
+      ])
+      await act(async () => {
+        root!.render(screen(f, moves, true))
+      })
+      await settle()
+      // B is gone, D is renamed where it was arranged, and E follows.
+      expect(labelled('Open ')).deep.equals(['Open C', 'Open D2', 'Open E'])
+      expect(grips()).length(3)
+      await sortKeys(2, ['ArrowUp', 'ArrowUp'])
+      expect(labelled('Open ')).deep.equals(['Open E', 'Open C', 'Open D2'])
+      await press('Done sorting divisions')
+      expect(f.calls).deep.equals([
+        ['sort', 'szn_spring', ['sea_e', 'sea_c', 'sea_d']]
+      ])
+      expect(text()).not.includes('List every division')
+      expect(grips()).length(0)
+      // A read that takes the admin's rights away ends Sort.
+      await press('Sort divisions')
+      f.shown = { ...f.shown, canManage: false }
+      await act(async () => {
+        root!.render(screen(f, moves, false))
+      })
+      await act(async () => {
+        root!.render(screen(f, moves, true))
+      })
+      await settle()
+      await faded()
+      expect(grips()).length(0)
+      expect(button('Done sorting divisions')).equals(undefined)
     })
-    await act(async () => {
-      root!.render(screen(f, moves, true))
-    })
-    await settle()
-    await faded()
-    expect(grips()).length(0)
-    expect(button('Done sorting divisions')).equals(undefined)
-  })
+  )
 
   it('reads the season again after a refused sort, and the next Done saves', async () => {
     const f = fake(spring([division('sea_b', 'B'), division('sea_c', 'C')]))
@@ -997,34 +1022,37 @@ describe('the Season screen', () => {
     expect(labelled('Open ')).deep.equals(['Open B', 'Open C'])
   })
 
-  it('offers no Sort or Add Division while a copy runs', async () => {
-    const f = fake(spring([division('sea_b', 'B'), division('sea_c', 'C')]), [
-      summary('szn_fall', 'Fall 2026', '2026-11-30', [division('sea_x', 'X')])
-    ])
-    await mount(f)
-    const copy = f.client.copySeasonDivisions.bind(f.client)
-    let release = (): void => undefined
-    f.client.copySeasonDivisions = async (id, from, key) => {
-      await new Promise<void>(resolve => {
-        release = resolve
+  it(
+    'offers no Sort or Add Division while a copy runs',
+    steadily(async () => {
+      const f = fake(spring([division('sea_b', 'B'), division('sea_c', 'C')]), [
+        summary('szn_fall', 'Fall 2026', '2026-11-30', [division('sea_x', 'X')])
+      ])
+      await mount(f)
+      const copy = f.client.copySeasonDivisions.bind(f.client)
+      let release = (): void => undefined
+      f.client.copySeasonDivisions = async (id, from, key) => {
+        await new Promise<void>(resolve => {
+          release = resolve
+        })
+        return await copy(id, from, key)
+      }
+      await press('Add Division')
+      await press('Copy divisions from a previous season')
+      await press('Fall 2026')
+      expect(text()).includes('Saving…')
+      await faded()
+      expect(button('Sort divisions')).equals(undefined)
+      expect(button('Add Division')).equals(undefined)
+      await act(async () => {
+        release()
       })
-      return await copy(id, from, key)
-    }
-    await press('Add Division')
-    await press('Copy divisions from a previous season')
-    await press('Fall 2026')
-    expect(text()).includes('Saving…')
-    await faded()
-    expect(button('Sort divisions')).equals(undefined)
-    expect(button('Add Division')).equals(undefined)
-    await act(async () => {
-      release()
+      await settle()
+      expect(labelled('Open ')).deep.equals(['Open B', 'Open C', 'Open X'])
+      expect(button('Sort divisions')).not.equals(undefined)
+      expect(button('Add Division')).not.equals(undefined)
     })
-    await settle()
-    expect(labelled('Open ')).deep.equals(['Open B', 'Open C', 'Open X'])
-    expect(button('Sort divisions')).not.equals(undefined)
-    expect(button('Add Division')).not.equals(undefined)
-  })
+  )
 
   it('names its add pill Add Division, and its hero a Season', async () => {
     await mount(fake(spring([division('sea_c', 'C')])))

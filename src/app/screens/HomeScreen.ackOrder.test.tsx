@@ -14,6 +14,7 @@ import {
   heldTimers,
   testClock
 } from '../../test/fakeScreenScope'
+import { onSteadyClock } from '../../test/steadyClock'
 import { ScreenScopeProvider } from '../hooks/useScreenScope'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { HomeScreen } from './HomeScreen'
@@ -43,6 +44,7 @@ function trace(title: string, log: string[]): void {
 }
 
 describe('S3: Home waits for the home scope before it reads', function () {
+  onSteadyClock()
   let root: Root | undefined
   let timers: ReturnType<typeof heldTimers> | undefined
   afterEach(async function () {
