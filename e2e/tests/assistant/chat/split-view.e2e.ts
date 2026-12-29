@@ -127,7 +127,7 @@ export default defineHarness({
               'A video of a moving test pattern plays beside the chat column, and is neither blank nor black.'
           })
         },
-        { video: true, liveClock: true }
+        { video: true, liveClock: true, afterLoad: true }
       )
     },
     'fills-window-when-narrow': async ctx => {
