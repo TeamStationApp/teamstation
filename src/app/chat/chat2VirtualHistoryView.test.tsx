@@ -1450,7 +1450,9 @@ async function jumpPastTargets(
   await settle(
     () =>
       host!.querySelector('[data-testid="chat-attention-count"]')
-        ?.textContent === '3'
+        ?.textContent === '3' &&
+      // On a slow machine the pass that counts can lose the body it views.
+      (held == null || owner.attention('cnv_1')!.seen.has('msg_100'))
   )
   expect(layout.rowTop('msg_100') - scroller().scrollTop).lessThan(VIEWPORT / 2)
   for (const id of targets)

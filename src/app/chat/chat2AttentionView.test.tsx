@@ -6,6 +6,7 @@ import { AccessibilityInfo, Animated, Keyboard, Platform } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import { userIdOfGumbo } from '../../common/userId'
+import { onSteadyClock } from '../../test/steadyClock'
 import { fakeWindowSize } from '../../test/windowSize'
 import { HeaderSlotProvider } from '../components/headerSlot'
 import { lstrings } from '../locales/strings'
@@ -3146,6 +3147,402 @@ describe('attention composer overlay visibility', function () {
     expect(node.querySelector('[data-testid="chat-attention-count"]')).equals(
       null
     )
+  })
+})
+
+/**
+ * A phone that answers a measure late, or never. The clock is the steady one,
+ * so every time here is exact.
+ */
+describe('attention measured late', function () {
+  onSteadyClock()
+
+  type Measure = (
+    done: (x: number, y: number, width: number, height: number) => void
+  ) => void
+
+  /**
+   * A chat with one message for the reader, `msg_late`, below the reading area
+   * until `reach` moves it. `answers` is how long each measure takes, in ms,
+   * undefined for one that never answers; `calls` when each was asked for.
+   */
+  async function pane(more: Partial<ConversationView> = {}): Promise<{
+    node: HTMLElement
+    owner: ChatDraftOwner
+    state: ReturnType<typeof fixture>
+    history: HTMLElement
+    answers: { frame?: number; body?: number }
+    calls: { frame: number[]; body: number[] }
+    at: { top: number; none?: 'frame' | 'body' }
+    place: (top: number) => Promise<void>
+    reach: () => Promise<void>
+    begin: (ms?: number) => Promise<void>
+    count: () => string | undefined
+    viewed: () => boolean
+  }> {
+    const target = message({
+      id: 'msg_late',
+      seq: 220,
+      mentions: [userIdOfGumbo(1)]
+    })
+    const state = fixture(
+      view({ ownReadSeq: 200, messages: [target], ...more })
+    )
+    const workspace = newChatWorkspaceState()
+    workspace.drafts.set('cnv_1', {
+      text: '',
+      picked: [],
+      hasScrollPosition: true,
+      followNewest: false,
+      scrollOffset: 0
+    })
+    const owner = new ChatDraftOwner(workspace)
+    const node = await render(screen(state.engine, owner))
+    const find = (id: string): HTMLElement =>
+      node.querySelector<HTMLElement>(`[data-testid="${id}"]`)!
+    const answers: { frame?: number; body?: number } = { frame: 0, body: 0 }
+    const calls: { frame: number[]; body: number[] } = { frame: [], body: [] }
+    const at: { top: number; none?: 'frame' | 'body' } = { top: 1200 }
+    const late = (
+      name: 'frame' | 'body',
+      el: HTMLElement,
+      top: () => number,
+      height: number
+    ): void => {
+      Object.defineProperty(el, 'measureInWindow', {
+        configurable: true,
+        get: (): Measure => done => {
+          calls[name].push(performance.now())
+          const ms = answers[name]
+          const was = top()
+          const tall = at.none === name ? 0 : height
+          if (ms == null) return
+          if (ms === 0) done(0, was, 360, tall)
+          else
+            setTimeout(() => {
+              done(0, was, 360, tall)
+            }, ms)
+        },
+        set: () => {}
+      })
+    }
+    const history = find('chat-message-history')
+    const body = find('chat-message-body-msg_late')
+    late('frame', find('chat-viewport'), () => 0, 844)
+    late('body', body, () => at.top - history.scrollTop, 1000)
+    /** Where the list places the row: under a header this tall. */
+    const place = async (top: number): Promise<void> => {
+      await layout(find('chat-history-header'), 0, top)
+    }
+    await place(at.top)
+    /** A pass, begun as a body's layout begins one, and `ms` after it. */
+    const begin = async (ms = 0): Promise<void> => {
+      await layout(body, 0, 1000)
+      await act(async () => {
+        await wait(ms)
+      })
+    }
+    return {
+      node,
+      owner,
+      state,
+      history,
+      answers,
+      calls,
+      at,
+      place,
+      reach: async () => {
+        at.top = 300
+        await place(at.top)
+      },
+      begin,
+      count: () =>
+        node.querySelector('[data-testid="chat-attention-count"]')
+          ?.textContent ?? undefined,
+      viewed: () => owner.attention('cnv_1')!.seen.has('msg_late')
+    }
+  }
+
+  const gaps = (times: number[]): number[] =>
+    times.slice(1).map((t, i) => t - times[i])
+
+  for (const which of ['frame', 'body'] as const)
+    it(`counts a mention below when the ${which} always answers in 200 ms`, async function () {
+      const p = await pane()
+      p.answers[which] = 200
+      await p.begin(1000)
+      expect(p.count()).equals('1')
+    })
+
+  it('marks a message viewed when its body always answers in 200 ms', async function () {
+    const p = await pane()
+    p.at.top = 300
+    p.answers.body = 200
+    await p.begin(1000)
+    expect(p.viewed()).equals(true)
+  })
+
+  for (const which of ['frame', 'body'] as const)
+    it(`asks five times, each longer apart, when the ${which} never answers`, async function () {
+      const p = await pane()
+      p.answers[which] = undefined
+      p.calls[which].length = 0
+      await p.begin(20000)
+      expect(gaps(p.calls[which])).deep.equals([150, 300, 600, 1200])
+    })
+
+  it('lets a newer pass go first, and asks no more for the older', async function () {
+    const p = await pane()
+    p.answers.frame = undefined
+    await p.begin(1500)
+    p.answers.frame = 0
+    p.calls.frame.length = 0
+    await p.begin(10000)
+    expect(p.count()).equals('1')
+    expect(p.calls.frame).has.length(1)
+  })
+
+  it('views a message the reader scrolled past once its late body answers a later pass', async function () {
+    const p = await pane()
+    await p.begin(100)
+    expect(p.count()).equals('1')
+    p.answers.body = undefined
+    p.history.getBoundingClientRect = () => rect(0, 844)
+    Object.defineProperties(p.history, {
+      clientHeight: { configurable: true, value: 844 },
+      scrollHeight: { configurable: true, value: 3000 },
+      offsetHeight: { configurable: true, value: 844 },
+      offsetWidth: { configurable: true, value: 360 }
+    })
+    await act(async () => {
+      p.history.dispatchEvent(
+        new window.WheelEvent('wheel', { deltaY: 1500, bubbles: true })
+      )
+      p.history.scrollTop = 1500
+      p.history.dispatchEvent(new window.Event('scroll', { bubbles: true }))
+      await wait(1000)
+    })
+    p.answers.body = 0
+    await p.begin(0)
+    expect(p.viewed()).equals(true)
+  })
+
+  it('asks no more once the screen is gone', async function () {
+    const p = await pane()
+    p.answers.frame = undefined
+    p.calls.frame.length = 0
+    await p.begin(200)
+    const asked = p.calls.frame.length
+    await act(async () => {
+      root!.unmount()
+    })
+    root = undefined
+    await wait(20000)
+    expect(p.calls.frame).has.length(asked)
+  })
+
+  it('asks no more once the pane is inactive', async function () {
+    const p = await pane()
+    p.answers.frame = undefined
+    p.calls.frame.length = 0
+    await p.begin(200)
+    const asked = p.calls.frame.length
+    await render(screen(p.state.engine, p.owner, false))
+    await act(async () => {
+      await wait(20000)
+    })
+    expect(p.calls.frame).has.length(asked)
+  })
+
+  it('keeps a count that shows while its message’s body is late', async function () {
+    const p = await pane()
+    await p.begin(100)
+    p.answers.body = 500
+    await p.begin()
+    const seen: Array<string | undefined> = []
+    for (let ms = 0; ms < 1500; ms += 50) {
+      await act(async () => {
+        await wait(50)
+      })
+      seen.push(p.count())
+    }
+    expect([...new Set(seen)]).deep.equals(['1'])
+  })
+
+  it('keeps a count while only the row above its late body has been reached', async function () {
+    const p = await pane()
+    // The sender's name and a quote fill the row down to the body.
+    await p.place(300)
+    await p.begin(100)
+    expect(p.count()).equals('1')
+    p.answers.body = 200
+    await p.begin()
+    const seen: Array<string | undefined> = []
+    for (let ms = 0; ms < 1000; ms += 50) {
+      await act(async () => {
+        await wait(50)
+      })
+      seen.push(p.count())
+    }
+    expect([...new Set(seen)]).deep.equals(['1'])
+  })
+
+  it('lets go of a message the reader has reached while its body is late', async function () {
+    const p = await pane()
+    await p.begin(100)
+    expect(p.count()).equals('1')
+    await p.reach()
+    p.answers.body = 500
+    await p.begin(200)
+    expect(p.count()).equals(undefined)
+    expect(p.viewed()).equals(false)
+    await act(async () => {
+      await wait(1000)
+    })
+    expect(p.count()).equals(undefined)
+    expect(p.viewed()).equals(true)
+  })
+
+  it('gives up a count once its message’s body has missed the last limit', async function () {
+    const p = await pane()
+    await p.begin(100)
+    p.answers.body = undefined
+    await p.begin(4600)
+    expect(p.count()).equals('1')
+    await act(async () => {
+      await wait(100)
+    })
+    expect(p.count()).equals(undefined)
+  })
+
+  it('does not bring back a count that loading older messages took away', async function () {
+    const p = await pane()
+    await p.begin(100)
+    expect(p.count()).equals('1')
+    const [target] = p.state.engine.view('cnv_1')!.messages
+    const reply = message({
+      id: 'msg_reply',
+      seq: 221,
+      quote: {
+        id: 'msg_original',
+        authorId: userIdOfGumbo(2),
+        authorName: 'Aaron Judge',
+        snippet: '',
+        status: 'unavailable'
+      }
+    })
+    const next = view({
+      ownReadSeq: 200,
+      hasEarlier: true,
+      messages: [target, reply]
+    })
+    let loaded: (page: ConversationView) => void = () => {}
+    p.state.setLoad(
+      async () =>
+        await new Promise(resolve => {
+          loaded = resolve
+        })
+    )
+    await act(async () => {
+      p.state.update(next)
+      await wait(50)
+    })
+    expect(p.state.loads).equals(1)
+    expect(p.count()).equals(undefined)
+    // The reader reaches the message meanwhile, and its body is late.
+    p.at.top = 300
+    p.answers.body = 500
+    const page = {
+      ...next,
+      hasEarlier: false,
+      messages: [message({ id: 'msg_original', seq: 90 }), target, reply]
+    }
+    await act(async () => {
+      p.state.update(page)
+      loaded(page)
+      await wait(10)
+    })
+    const seen: Array<string | undefined> = []
+    for (let ms = 0; ms < 1500; ms += 50) {
+      await act(async () => {
+        await wait(50)
+      })
+      seen.push(p.count())
+    }
+    expect([...new Set(seen)]).deep.equals([undefined])
+    expect(p.viewed()).equals(true)
+  })
+
+  it('keeps a newer pass’s answer when an older one’s comes after it', async function () {
+    const p = await pane()
+    p.at.top = 300
+    p.answers.body = 500
+    await p.begin(700)
+    expect(p.viewed()).equals(false)
+    p.at.top = 1200
+    p.answers.body = 0
+    p.calls.body.length = 0
+    await p.begin(10000)
+    expect(p.viewed()).equals(false)
+    expect(p.count()).equals('1')
+    expect(p.calls.body).has.length(1)
+  })
+
+  for (const which of ['frame', 'body'] as const)
+    it(`asks once when the ${which} has nothing to measure`, async function () {
+      const p = await pane()
+      await p.begin(100)
+      p.at.none = which
+      p.calls.frame.length = 0
+      p.calls.body.length = 0
+      await p.begin(5000)
+      expect(p.calls.frame).has.length(1)
+      expect(p.calls.body).has.length(which === 'body' ? 1 : 0)
+    })
+
+  it('ends the repeats when the emoji picker covers the chat', async function () {
+    const p = await pane()
+    p.answers.frame = undefined
+    await p.begin(200)
+    await act(async () => {
+      p.node.querySelector<HTMLElement>('[aria-label="Emoji"]')!.click()
+      await wait()
+    })
+    p.at.top = 130
+    p.answers.frame = 0
+    p.calls.frame.length = 0
+    await act(async () => {
+      await wait(10000)
+    })
+    expect(p.viewed()).equals(false)
+    expect(p.calls.frame).has.length(0)
+  })
+
+  it('ends the repeats when a jump begins', async function () {
+    const p = await pane({
+      hasEarlier: true,
+      historyBefore: 150,
+      pins: [{ messageId: 'msg_old', pinnedAt: '2027-04-01T17:00:00.000Z' }]
+    })
+    p.state.setLoad(async () => await new Promise(() => {}))
+    p.answers.frame = undefined
+    await p.begin(200)
+    const pin = p.node.querySelector<HTMLElement>(
+      '[data-testid="chat-pinned-summary"]'
+    )
+    expect(pin, 'pin').not.equals(null)
+    await act(async () => {
+      pin!.click()
+      await wait()
+    })
+    p.at.top = 300
+    p.answers.frame = 0
+    p.calls.frame.length = 0
+    await act(async () => {
+      await wait(10000)
+    })
+    expect(p.viewed()).equals(false)
+    expect(p.calls.frame).has.length(0)
   })
 })
 
