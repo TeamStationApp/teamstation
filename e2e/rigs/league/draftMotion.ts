@@ -214,10 +214,14 @@ export async function eased(
  * The shared confirm dialog and sheet (`PickerDialog`, `DragSheet`) close in
  * one frame on the web, and a busy `Button` swaps its label for a spinner:
  * both older than this branch, tracked in #686. Their elements, with the
- * dialog's confirm label.
+ * dialog's confirm label and `words`, the title and the text of the one
+ * dialog that closes in the check, which go with it in that frame.
  */
-export function dialogClosing(confirm: string): Array<string | RegExp> {
-  return ['[dialog]', '[progressbar]', confirm]
+export function dialogClosing(
+  confirm: string,
+  words: Array<string | RegExp> = []
+): Array<string | RegExp> {
+  return ['[dialog]', '[progressbar]', confirm, ...words]
 }
 
 /** A report's samples, as `checkMotion` wrote them. */
@@ -337,7 +341,8 @@ export async function sweepRuns(run: MotionRun): Promise<void> {
     }, SWEEP)
   await element(run.web, SWEEP)
   const first = await at()
-  await new Promise(resolve => setTimeout(resolve, 400))
+  // Longer than the 500 ms it rests at the end of each pass.
+  await new Promise(resolve => setTimeout(resolve, 700))
   expect(await at(), 'the sweep moves').not.eq(first)
   await holdSweep(run)
 }
