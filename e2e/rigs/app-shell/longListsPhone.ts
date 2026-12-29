@@ -53,27 +53,91 @@ export async function pause(ms: number): Promise<void> {
   await new Promise(resolve => setTimeout(resolve, ms))
 }
 
-/** Every node on the screen. A busy phone can miss a read's deadline. */
-export async function all(m: any): Promise<ViewNode[]> {
-  for (let read = 0; ; read++) {
+/**
+ * How long the reads of a page may take. An iPhone's tree of a long page takes
+ * tens of seconds, so these only end a wait that brings nothing.
+ */
+export const limits = {
+  /**
+   * One read's answer. Mason's iPhone driver gives a read up after 60 s and
+   * may ask once more, so a read still open past both is never answered.
+   */
+  readMs: 150_000,
+  /**
+   * A page's reads until it stands still. The umpire schedule's sorts, the
+   * slowest scenario that passes, make a dozen of these waits in 35 minutes.
+   */
+  settleMs: 600_000,
+  /** A read that took this long is told in the run's log. */
+  slowMs: 10_000
+}
+
+/**
+ * Says in the run's log what the scenario does next. A run that is stopped
+ * keeps nothing else of where it was.
+ */
+export function progress(step: string): void {
+  console.error(`${new Date().toISOString().slice(11, 19)}Z ${step}`)
+}
+
+const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)} s`
+
+const reasonOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
+
+/**
+ * Every node on the screen. A busy phone can miss a read's deadline, so a
+ * read that fails is made again, up to eight times and until `until`. One
+ * that is never answered is not: the next would wait behind it.
+ */
+export async function all(
+  m: any,
+  until = Date.now() + limits.settleMs
+): Promise<ViewNode[]> {
+  for (let read = 1; ; read++) {
+    const started = Date.now()
+    const given = Math.max(1, Math.min(limits.readMs, until - started))
+    const signal = AbortSignal.timeout(given)
     try {
-      return flatten((await m.hierarchy()) as ViewNode)
+      const nodes = flatten((await m.hierarchy({ signal })) as ViewNode)
+      const took = Date.now() - started
+      if (took >= limits.slowMs)
+        progress(`hierarchy() took ${seconds(took)}, ${nodes.length} nodes`)
+      return nodes
     } catch (error) {
-      if (read === 7) throw error
+      const took = seconds(Date.now() - started)
+      if (signal.aborted)
+        throw new Error(
+          given < limits.readMs
+            ? `hierarchy() was cut off after ${took}: the time for reading the page was up`
+            : `hierarchy() gave no answer in ${took}`
+        )
+      progress(`hierarchy() failed after ${took}: ${reasonOf(error)}`)
+      if (read === 8) throw error
+      if (Date.now() >= until)
+        throw new Error(
+          `hierarchy() failed ${read} times until the page's time was up, last: ${reasonOf(error)}`
+        )
     }
   }
 }
 
 /** Reads until two agree half a second apart: a fling has stopped. */
 export async function settled(m: any): Promise<ViewNode[]> {
-  let last = JSON.stringify(await all(m))
-  for (let read = 0; read < 16; read++) {
+  const started = Date.now()
+  const until = started + limits.settleMs
+  let last = JSON.stringify(await all(m, until))
+  let reads = 1
+  while (reads < 17 && Date.now() < until) {
     await pause(500)
-    const now = await all(m)
+    const now = await all(m, until)
+    reads++
     if (JSON.stringify(now) === last) return now
     last = JSON.stringify(now)
   }
-  expect.fail('The screen never settled')
+  expect.fail(
+    `The screen never settled: ${reads} hierarchy() reads in ${seconds(Date.now() - started)}, no two in a row alike`
+  )
 }
 
 export async function visible(

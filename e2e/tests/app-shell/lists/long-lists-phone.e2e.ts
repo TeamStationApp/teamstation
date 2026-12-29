@@ -47,6 +47,7 @@ import {
   openPhone,
   pause,
   type Phone,
+  progress,
   settled,
   shown,
   signInPerson,
@@ -689,6 +690,7 @@ async function umpireSchedule({ ctx, phone, world }: Run): Promise<void> {
   const scrollTo = async (id: string): Promise<ViewNode[]> => {
     const target = placeOf(id, ids.gamePrefix)
     for (let stroke = 0; stroke < STROKES_TO_A_ROW; stroke++) {
+      progress(`stroke ${stroke + 1} to ${id}`)
       const nodes = await settled(m)
       const top = stackBottom(nodes)
       const bottom = lowest(nodes)
@@ -721,9 +723,11 @@ async function umpireSchedule({ ctx, phone, world }: Run): Promise<void> {
     await pause(700)
   }
 
+  progress('opening the umpire schedule')
   await openPath(phone, `umpires/${ids.league}`)
   await visible(m, 'Umpire')
   await pause(1500)
+  progress('reading the page it opens on')
   const opened = await settled(m)
   const anchor = byId(opened, `${ROW}${ids.nextGame}`)
   expect(anchor, "opens on the rule's game").not.equals(undefined)
@@ -742,6 +746,7 @@ async function umpireSchedule({ ctx, phone, world }: Run): Promise<void> {
     swipe < SWIPES_PAST_A_PAGE * 3 && !(least <= next - PAGE_ROWS);
     swipe++
   ) {
+    progress(`swipe ${swipe + 1} up to the older rows, read from ${least}`)
     await m.swipe({ start: '50%, 40%', end: '50%, 75%', duration: 600 })
     const moving = await settled(m)
     const reader = rowBelow(moving, ROW, stackBottom(moving))
@@ -765,6 +770,7 @@ async function umpireSchedule({ ctx, phone, world }: Run): Promise<void> {
   // Home team stands left of Away team, which a narrow phone has not on
   // screen yet (Android lists only what is).
   const headed = leftOf(atSignup, 'Home team')
+  progress('sliding the table sideways')
   await m.swipe({ start: '80%, 60%', end: '30%, 60%', duration: 600 })
   const across = await settled(m)
   expect(leftOf(across, 'Away team'), 'Away team comes on screen').lessThan(
@@ -778,6 +784,7 @@ async function umpireSchedule({ ctx, phone, world }: Run): Promise<void> {
   await ctx.checkpoint('umpire-sideways', { expect: [{ text: 'Away team' }] })
 
   // Typed, and dragged away from: the drag takes the keyboard, which saves.
+  progress('typing a note')
   for (let swipe = 0; swipe < 6; swipe++) {
     const nodes = await settled(m)
     const cell = byId(nodes, noteId)
@@ -820,6 +827,7 @@ async function umpireSchedule({ ctx, phone, world }: Run): Promise<void> {
   })
 
   // A sign-up on that row, which leaves the page where it is.
+  progress('signing up')
   for (let swipe = 0; swipe < 12; swipe++) {
     const nodes = await settled(m)
     const button = nodes.find(
@@ -845,6 +853,7 @@ async function umpireSchedule({ ctx, phone, world }: Run): Promise<void> {
     await m.swipe({ start: '30%, 60%', end: '80%, 60%', duration: 600 })
     expect(swipe, 'a Sign Up on the row').not.equals(11)
   }
+  progress('opening the leaderboard')
   await tapHighest('Leaderboard')
   await visible(m, 'SCHEDULED AND COMPLETED GAMES')
   await ctx.checkpoint('umpire-leaderboard', {
@@ -854,6 +863,7 @@ async function umpireSchedule({ ctx, phone, world }: Run): Promise<void> {
   await scrollTo(`${ROW}${gameId}`)
 
   // And taken off again, the same way.
+  progress('taking the sign-up off')
   const signedUp = async (): Promise<{
     nodes: ViewNode[]
     named: ViewNode | undefined
