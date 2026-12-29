@@ -107,6 +107,64 @@ export async function pillAndCount(
   }, byLabel(label))
 }
 
+/** A badge in a person's row, with the row and the name, as boxes. */
+export interface BadgeRow {
+  /** The name's own text. */
+  title: string
+  row: Box
+  name: Box
+  badge: Box
+  /** Whether the name, or the badge's words, are cut short. */
+  nameCut: boolean
+  badgeCut: boolean
+}
+
+/**
+ * Every badge reading `label` in a row that shows a person. The row is the
+ * nearest box around the badge that holds the person's picture too, whether
+ * or not it opens anything, and the name is its first text after the picture.
+ */
+export async function badgeRows(
+  web: WebSession,
+  label: string
+): Promise<BadgeRow[]> {
+  // No ?? or ?. in the page: sucrase turns them into helpers it lacks.
+  return await web.web.evaluate((text: string) => {
+    const box = (node: Element): Box => {
+      const { left, top, width, height } = node.getBoundingClientRect()
+      return { left, top, width, height }
+    }
+    const leaves = (node: Element): Element[] =>
+      [...node.querySelectorAll('*')].filter(
+        each => each.childElementCount === 0 && each.textContent !== ''
+      )
+    const cut = (node: Element): boolean => node.scrollWidth > node.clientWidth
+    const picture = '[data-testid="emblem"]'
+    const rows: BadgeRow[] = []
+    for (const badge of document.querySelectorAll(
+      '[data-testid="settings-pill-badge"]'
+    )) {
+      if (badge.textContent !== text) continue
+      let row = badge.parentElement
+      while (row !== null && row.querySelector(picture) === null)
+        row = row.parentElement
+      if (row === null) continue
+      const name = leaves(row).find(each => each.closest(picture) === null)
+      const words = leaves(badge)[0]
+      if (name === undefined || words === undefined) continue
+      rows.push({
+        title: String(name.textContent),
+        row: box(row),
+        name: box(name),
+        badge: box(badge),
+        nameCut: cut(name),
+        badgeCut: cut(words)
+      })
+    }
+    return rows
+  }, label)
+}
+
 /** Add People's switches, in order: each one's label, and whether on and locked. */
 export async function switchesOf(
   web: WebSession

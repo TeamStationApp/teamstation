@@ -11,6 +11,8 @@ import {
   waitForText,
   windowAs
 } from '../../../rigs/app-shell/gameHero'
+import { atRowTop } from '../../../rigs/platform/geometry'
+import { badgeRows } from '../../../rigs/platform/peopleSections'
 
 /** A phone-sized browser window, as the public reads a team's pages. */
 const WINDOW: HeroWindow = {
@@ -129,6 +131,12 @@ async function publicPages(
       expect: [{ text: 'Babe R' }, { text: 'League admin' }],
       readBack: async () => {
         expect(inert, 'the staff list has nothing to press').equals(true)
+        const rows = await badgeRows(session, 'League admin')
+        expect(rows, 'rows with a League admin badge').not.deep.equals([])
+        for (const { title, row, badge } of rows)
+          expect(
+            atRowTop(row, badge, { inset: 16, label: `${title}'s badge` })
+          ).equals(undefined)
         expect(await session.web.url(), 'nothing opened').equals(staffAddress)
       }
     })
