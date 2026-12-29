@@ -86,12 +86,16 @@ interface BarNode {
   children?: BarNode[]
 }
 
-/** The first of Android's own status bar nodes in a tree. */
+/** The first of Android's own status bar nodes in a tree that has a size. */
 function statusBarOf(node: BarNode): PixelBox | undefined {
+  const { id = '', bounds } = node
   if (
-    /^com\.android\.systemui:id\/status_bar(_container)?$/.test(node.id ?? '')
+    /^com\.android\.systemui:id\/status_bar(_container)?$/.test(id) &&
+    bounds != null &&
+    bounds.width > 0 &&
+    bounds.height > 0
   )
-    return node.bounds
+    return bounds
   for (const child of node.children ?? []) {
     const found = statusBarOf(child)
     if (found != null) return found
@@ -111,7 +115,7 @@ export function androidStatusBarBox(
 ): PixelBox | undefined {
   if (!deviceClass.startsWith('android-')) return undefined
   const bar = statusBarOf(tree as BarNode)
-  if (bar == null || bar.width <= 0 || bar.height <= 0)
+  if (bar == null)
     throw new HarnessError(
       `excludeAndroidStatusBar: no status bar in the tree of ${deviceClass}`
     )

@@ -545,6 +545,21 @@ describe('the status bar of an Android phone', function () {
     )
   })
 
+  it('is looked for inside a container that has no size of its own', function () {
+    const inner = { id: 'com.android.systemui:id/status_bar', bounds: bar }
+    const id = 'com.android.systemui:id/status_bar_container'
+    for (const bounds of [
+      undefined,
+      { ...bar, height: 0 },
+      { ...bar, width: 0 }
+    ])
+      expect(
+        androidStatusBarBox(phone, {
+          children: [{ id, bounds, children: [inner] }]
+        })
+      ).deep.equals(bar)
+  })
+
   it('is a harness error naming the class where the tree has none, or one of no size', function () {
     const id = 'com.android.systemui:id/status_bar'
     for (const without of [
