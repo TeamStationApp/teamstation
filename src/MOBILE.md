@@ -389,7 +389,11 @@ is a type change and nothing else.
 player, and it **owns the playhead** rather than reporting it: the quarter-speed
 crawl integrates against `currentTime` frame by frame and the angle switch reads
 it at the instant of the swap, while the player offers a promise and a callback
-four times a second.
+four times a second. AVPlayer says when it has a picture to show and when that
+goes; the app's patch of react-native-video passes on which of the two it was.
+`ios/patches/` holds one patch for this and one for the grid, and `pod install`
+puts on whichever is missing: change neither once it has landed, or a checkout
+that has the old one no longer installs, but add another.
 
 Two things about that are worth knowing before changing it:
 
