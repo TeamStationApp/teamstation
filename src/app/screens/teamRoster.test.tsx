@@ -158,15 +158,19 @@ function headings(): number[] {
 }
 
 /**
- * The roster row titled `name`: the row around the name's own text, which is
- * a button only when it opens something.
+ * The roster row titled `name`: the nearest box around the name's own text
+ * that holds the person's picture too, a button only when it opens something.
  */
 function rowNode(name: string): HTMLElement {
   const title = [...document.querySelectorAll<HTMLElement>('div, span')].find(
     node => node.children.length === 0 && node.textContent === name
   )
   expect(title, name).not.equals(undefined)
-  return title!.parentElement!.parentElement!
+  let found = title!.parentElement
+  while (found != null && found.querySelector('[data-testid="emblem"]') == null)
+    found = found.parentElement
+  expect(found, `the row of ${name}`).not.equals(null)
+  return found!
 }
 
 /** The text of the roster row titled `name`. */
