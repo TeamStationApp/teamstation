@@ -17646,6 +17646,7 @@
         "src/app/drafts/DraftPublication.tsx",
         "src/app/drafts/DraftSort.tsx",
         "src/app/drafts/DraftTeamOrder.tsx",
+        "src/app/components/EasingRow.tsx",
         "src/app/components/Expanding.tsx",
         "src/app/components/MotionListCard.tsx"
       ],
@@ -17689,6 +17690,7 @@
         "src/app/drafts/DraftPublication.tsx",
         "src/app/drafts/DraftSort.tsx",
         "src/app/drafts/DraftTeamOrder.tsx",
+        "src/app/components/EasingRow.tsx",
         "src/app/components/Expanding.tsx",
         "src/app/components/MotionListCard.tsx"
       ],
@@ -17732,6 +17734,7 @@
         "src/app/drafts/DraftPublication.tsx",
         "src/app/drafts/DraftSort.tsx",
         "src/app/drafts/DraftTeamOrder.tsx",
+        "src/app/components/EasingRow.tsx",
         "src/app/components/Expanding.tsx",
         "src/app/components/MotionListCard.tsx"
       ],
@@ -17775,6 +17778,7 @@
         "src/app/drafts/DraftPublication.tsx",
         "src/app/drafts/DraftSort.tsx",
         "src/app/drafts/DraftTeamOrder.tsx",
+        "src/app/components/EasingRow.tsx",
         "src/app/components/Expanding.tsx",
         "src/app/components/MotionListCard.tsx"
       ],
@@ -17818,6 +17822,7 @@
         "src/app/drafts/DraftPublication.tsx",
         "src/app/drafts/DraftSort.tsx",
         "src/app/drafts/DraftTeamOrder.tsx",
+        "src/app/components/EasingRow.tsx",
         "src/app/components/Expanding.tsx",
         "src/app/components/MotionListCard.tsx"
       ],
@@ -17861,6 +17866,95 @@
         "src/app/drafts/DraftPublication.tsx",
         "src/app/drafts/DraftSort.tsx",
         "src/app/drafts/DraftTeamOrder.tsx",
+        "src/app/components/EasingRow.tsx",
+        "src/app/components/Expanding.tsx",
+        "src/app/components/MotionListCard.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "league/draft/live-motion",
+      "file": "e2e/tests/league/draft/live-motion.e2e.ts"
+    },
+    {
+      "id": "league/draft/live-motion#only-undo",
+      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
+      "kind": "e2e",
+      "covers": [
+        "src/app/drafts/LeagueDraftScreen.tsx",
+        "src/app/drafts/DraftImports.tsx",
+        "src/app/drafts/DraftMetrics.tsx",
+        "src/app/drafts/DraftPool.tsx",
+        "src/app/drafts/DraftPublication.tsx",
+        "src/app/drafts/DraftSort.tsx",
+        "src/app/drafts/DraftTeamOrder.tsx",
+        "src/app/components/EasingRow.tsx",
+        "src/app/components/Expanding.tsx",
+        "src/app/components/MotionListCard.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "league/draft/live-motion",
+      "file": "e2e/tests/league/draft/live-motion.e2e.ts"
+    },
+    {
+      "id": "league/draft/live-motion#pool-grows",
+      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
+      "kind": "e2e",
+      "covers": [
+        "src/app/drafts/LeagueDraftScreen.tsx",
+        "src/app/drafts/DraftImports.tsx",
+        "src/app/drafts/DraftMetrics.tsx",
+        "src/app/drafts/DraftPool.tsx",
+        "src/app/drafts/DraftPublication.tsx",
+        "src/app/drafts/DraftSort.tsx",
+        "src/app/drafts/DraftTeamOrder.tsx",
+        "src/app/components/EasingRow.tsx",
         "src/app/components/Expanding.tsx",
         "src/app/components/MotionListCard.tsx"
       ],
@@ -17904,6 +17998,7 @@
         "src/app/drafts/DraftPublication.tsx",
         "src/app/drafts/DraftSort.tsx",
         "src/app/drafts/DraftTeamOrder.tsx",
+        "src/app/components/EasingRow.tsx",
         "src/app/components/Expanding.tsx",
         "src/app/components/MotionListCard.tsx"
       ],
@@ -17947,6 +18042,7 @@
         "src/app/drafts/DraftPublication.tsx",
         "src/app/drafts/DraftSort.tsx",
         "src/app/drafts/DraftTeamOrder.tsx",
+        "src/app/components/EasingRow.tsx",
         "src/app/components/Expanding.tsx",
         "src/app/components/MotionListCard.tsx"
       ],
@@ -17990,6 +18086,7 @@
         "src/app/drafts/DraftPublication.tsx",
         "src/app/drafts/DraftSort.tsx",
         "src/app/drafts/DraftTeamOrder.tsx",
+        "src/app/components/EasingRow.tsx",
         "src/app/components/Expanding.tsx",
         "src/app/components/MotionListCard.tsx"
       ],
@@ -18033,6 +18130,7 @@
         "src/app/drafts/DraftPublication.tsx",
         "src/app/drafts/DraftSort.tsx",
         "src/app/drafts/DraftTeamOrder.tsx",
+        "src/app/components/EasingRow.tsx",
         "src/app/components/Expanding.tsx",
         "src/app/components/MotionListCard.tsx"
       ],
@@ -18076,6 +18174,7 @@
         "src/app/drafts/DraftPublication.tsx",
         "src/app/drafts/DraftSort.tsx",
         "src/app/drafts/DraftTeamOrder.tsx",
+        "src/app/components/EasingRow.tsx",
         "src/app/components/Expanding.tsx",
         "src/app/components/MotionListCard.tsx"
       ],
@@ -18119,6 +18218,7 @@
         "src/app/drafts/DraftPublication.tsx",
         "src/app/drafts/DraftSort.tsx",
         "src/app/drafts/DraftTeamOrder.tsx",
+        "src/app/components/EasingRow.tsx",
         "src/app/components/Expanding.tsx",
         "src/app/components/MotionListCard.tsx"
       ],
@@ -18162,6 +18262,7 @@
         "src/app/drafts/DraftPublication.tsx",
         "src/app/drafts/DraftSort.tsx",
         "src/app/drafts/DraftTeamOrder.tsx",
+        "src/app/components/EasingRow.tsx",
         "src/app/components/Expanding.tsx",
         "src/app/components/MotionListCard.tsx"
       ],
@@ -18205,6 +18306,7 @@
         "src/app/drafts/DraftPublication.tsx",
         "src/app/drafts/DraftSort.tsx",
         "src/app/drafts/DraftTeamOrder.tsx",
+        "src/app/components/EasingRow.tsx",
         "src/app/components/Expanding.tsx",
         "src/app/components/MotionListCard.tsx"
       ],
@@ -18248,6 +18350,7 @@
         "src/app/drafts/DraftPublication.tsx",
         "src/app/drafts/DraftSort.tsx",
         "src/app/drafts/DraftTeamOrder.tsx",
+        "src/app/components/EasingRow.tsx",
         "src/app/components/Expanding.tsx",
         "src/app/components/MotionListCard.tsx"
       ],
@@ -18291,6 +18394,7 @@
         "src/app/drafts/DraftPublication.tsx",
         "src/app/drafts/DraftSort.tsx",
         "src/app/drafts/DraftTeamOrder.tsx",
+        "src/app/components/EasingRow.tsx",
         "src/app/components/Expanding.tsx",
         "src/app/components/MotionListCard.tsx"
       ],
@@ -19000,6 +19104,61 @@
       "manual": false,
       "spec": "league/draft/team-setup",
       "file": "e2e/tests/league/draft/team-setup.e2e.ts"
+    },
+    {
+      "id": "league/draft/undo-phone-motion#undo",
+      "title": "A pick undone on a phone brings the player back to the pool as its row leaves the history, recorded ten times",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/EasingRow.tsx",
+        "src/app/components/MotionListCard.tsx",
+        "src/app/drafts/DraftPool.tsx",
+        "src/app/drafts/LeagueDraftScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 14,
+      "guards": [],
+      "faults": [
+        "app-crash"
+      ],
+      "manual": false,
+      "spec": "league/draft/undo-phone-motion",
+      "file": "e2e/tests/league/draft/undo-phone-motion.e2e.ts"
     },
     {
       "id": "league/draft/wide-table#fills-the-window",
