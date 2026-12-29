@@ -17,6 +17,7 @@ import { scheduleOnRN } from 'react-native-worklets'
 
 import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { tsBallpark } from '../theme/tsBallpark'
 import { GlassView } from './GlassView'
 import { noticeKeyboardGap } from './keyboardGap'
 import { type NoticeKeyboard, useNoticeKeyboard } from './noticeKeyboard'
@@ -145,7 +146,8 @@ export function SuccessToast({
   notice,
   bannerHeight = 0,
   navigationHeight,
-  clear
+  clear,
+  onEnded
 }: {
   notice?: SuccessNotice
   navigationHeight?: number
@@ -156,6 +158,8 @@ export function SuccessToast({
    * the scene's foot (Search's dock), which the toast stands above.
    */
   clear?: number
+  /** Told of a notice whose five seconds are up, as it starts to leave. */
+  onEnded?: (notice: SuccessNotice) => void
 }): React.ReactElement | null {
   const theme = useTheme()
   const insets = useInsets()
@@ -164,10 +168,13 @@ export function SuccessToast({
   const keyboard = useNoticeKeyboard(insets.bottom)
   // The notice whose five seconds are up.
   const [ended, setEnded] = useState<number>()
+  const onTimeUp = useRef(onEnded)
+  onTimeUp.current = onEnded
   useEffect(() => {
     if (notice == null) return
     const timer = setTimeout(() => {
       setEnded(notice.id)
+      onTimeUp.current?.(notice)
     }, 5000)
     return () => {
       clearTimeout(timer)
@@ -347,8 +354,13 @@ const getStyles = cacheStyles((theme: Theme) => ({
     paddingVertical: theme.rem(0.8)
   },
   // A failure: the danger colour at the blue tint's opacity, rimmed in pale red.
+  // On a dark sheet that colour is pale, for words: the app's own red, as over
+  // any other screen, holds white ones.
   errorTint: {
-    backgroundColor: translucent(theme.dangerColor, 0.82),
+    backgroundColor: translucent(
+      theme.scoringSheet === true ? tsBallpark.dangerColor : theme.dangerColor,
+      0.82
+    ),
     borderColor: 'rgba(255, 218, 214, 0.65)'
   },
   text: {

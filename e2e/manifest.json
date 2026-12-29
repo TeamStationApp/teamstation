@@ -66680,6 +66680,44 @@
       "file": "e2e/tests/scoring/coach-game/made-player.e2e.ts"
     },
     {
+      "id": "scoring/coach-game/notices#over-the-name",
+      "title": "Coach Game says what is held, swapped, changed elsewhere or offline over the team's name, and what failed in the toast, and nothing on the page moves",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/app/scoring/ScoringNoticeBar.tsx",
+        "src/app/scoring/HeldGameNotice.tsx",
+        "src/app/components/SuccessToast.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-plan"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/coach-game/notices",
+      "file": "e2e/tests/scoring/coach-game/notices.e2e.ts"
+    },
+    {
       "id": "scoring/coach-game/roster-player-settings#jersey-saved-and-reopened",
       "title": "A coach edits a player's settings from Coach Game's Roster tab, and the change persists",
       "kind": "e2e",
