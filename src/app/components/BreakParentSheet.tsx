@@ -1,5 +1,6 @@
 import React from 'react'
 import { Pressable, Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type { ParentPreview } from '../../common/groupLinks'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -7,7 +8,9 @@ import { Button } from './Button'
 import { EasedHolds } from './EasedHolds'
 import { InPlaceFade } from './InPlaceFade'
 import { Modal } from './Modal'
+import { useMovedTransition } from './presenceMotion'
 import { Reveal } from './Reveal'
+import { SheetPanel } from './SheetPanel'
 import { useMotionPreference } from './useMotionPreference'
 
 export interface BreakParentSheetProps {
@@ -49,6 +52,9 @@ export function BreakParentSheet(
   const theme = useTheme()
   const styles = getStyles(theme)
   const reduced = useMotionPreference(true)
+  const refused = error !== ''
+  // With Reduce Motion on, a refusal under them fades them to their new place.
+  const words = useMovedTransition(String(refused))
   const changes = preview.explanation.slice(0, preview.effects.length)
   const notes = preview.explanation.slice(preview.effects.length)
   return (
@@ -74,23 +80,23 @@ export function BreakParentSheet(
             accessibilityLabel="Review relationship changes"
             style={styles.sheet}
           >
-            <View style={styles.grip} />
-            {changes.map((line, index) => (
-              <Text key={`change:${index}`} style={styles.change}>
-                {line}
-              </Text>
-            ))}
-            <Text style={styles.title}>{title}</Text>
-            {warning != null && <Text style={styles.note}>{warning}</Text>}
-            {notes.map((line, index) => (
-              <Text key={`note:${index}`} style={styles.note}>
-                {line}
-              </Text>
-            ))}
-            <Reveal
-              shown={error !== ''}
-              gapBefore={theme.rem(theme.spaceSmRem)}
-            >
+            <SheetPanel refused={refused} style={styles.panel} />
+            <Animated.View layout={words} style={styles.words}>
+              <View style={styles.grip} />
+              {changes.map((line, index) => (
+                <Text key={`change:${index}`} style={styles.change}>
+                  {line}
+                </Text>
+              ))}
+              <Text style={styles.title}>{title}</Text>
+              {warning != null && <Text style={styles.note}>{warning}</Text>}
+              {notes.map((line, index) => (
+                <Text key={`note:${index}`} style={styles.note}>
+                  {line}
+                </Text>
+              ))}
+            </Animated.View>
+            <Reveal shown={refused} gapBefore={theme.rem(theme.spaceSmRem)}>
               <Text accessibilityRole="alert" style={styles.error}>
                 {error}
               </Text>
@@ -128,6 +134,9 @@ export function BreakParentSheet(
   )
 }
 
+/** The width of the line round the sheet, in px. */
+const PANEL_EDGE = 1
+
 const getStyles = cacheStyles((theme: Theme) => ({
   cancel: { alignSelf: 'center' },
   scrim: { flex: 1, justifyContent: 'flex-end' },
@@ -143,15 +152,19 @@ const getStyles = cacheStyles((theme: Theme) => ({
     width: '100%',
     maxWidth: theme.rem(36),
     alignSelf: 'center',
+    // The panel behind draws its edge inside these.
+    padding: theme.rem(theme.spaceLgRem) + PANEL_EDGE,
+    paddingBottom: theme.rem(2) + PANEL_EDGE,
+    gap: theme.rem(theme.spaceSmRem)
+  },
+  panel: {
     backgroundColor: theme.cardBackgroundColor,
     borderTopLeftRadius: theme.rem(theme.radiusLargeRem),
     borderTopRightRadius: theme.rem(theme.radiusLargeRem),
-    borderWidth: 1,
-    borderColor: theme.defaultBorderColor,
-    padding: theme.rem(theme.spaceLgRem),
-    paddingBottom: theme.rem(2),
-    gap: theme.rem(theme.spaceSmRem)
+    borderWidth: PANEL_EDGE,
+    borderColor: theme.defaultBorderColor
   },
+  words: { gap: theme.rem(theme.spaceSmRem) },
   grip: {
     alignSelf: 'center',
     width: theme.rem(2.5),

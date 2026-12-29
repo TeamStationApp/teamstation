@@ -8,7 +8,7 @@ import Animated, {
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
 import { CancelAction } from './CancelAction'
-import { EasedHolds, useEasedOpacity } from './EasedHolds'
+import { EasedHolds } from './EasedHolds'
 import { Expanding } from './Expanding'
 import { InPlaceFade } from './InPlaceFade'
 import { Modal } from './Modal'
@@ -16,6 +16,7 @@ import { useModalPresence } from './modalPresence'
 import { useMovedTransition } from './presenceMotion'
 import { Reveal } from './Reveal'
 import { RisingSheet, useSheetPresence } from './RisingSheet'
+import { SheetPanel } from './SheetPanel'
 import { useStateMotion } from './stateMotion'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -225,47 +226,6 @@ function useLastSaid(
   return last.current
 }
 
-/**
- * The panel behind a sheet's words. With Reduce Motion on they come at once
- * at their full height, so there it stands as tall as it was, and what it
- * grows by fades in with them, and out again.
- */
-function SheetPanel({ refused }: { refused: boolean }): React.ReactElement {
-  const styles = getStyles(useTheme())
-  const reduced = useMotionPreference(true)
-  // The sheet's height as last laid out, with a refusal and without.
-  const heights = useRef<{ plain?: number; refused?: number }>({})
-  const raised = useEasedOpacity(refused ? 1 : 0)
-  const { plain } = heights.current
-  return (
-    <View
-      style={styles.fill}
-      onLayout={({ nativeEvent }) => {
-        heights.current[refused ? 'refused' : 'plain'] =
-          nativeEvent.layout.height
-      }}
-    >
-      <View
-        testID="confirm-panel"
-        style={[
-          styles.panel,
-          reduced && refused && plain != null ? { height: plain } : styles.whole
-        ]}
-      />
-      {reduced && (
-        <Animated.View
-          testID="confirm-panel-raised"
-          style={[
-            styles.panel,
-            refused ? styles.whole : { height: heights.current.refused },
-            raised
-          ]}
-        />
-      )}
-    </View>
-  )
-}
-
 /** The sheet that asks, which the `Modal` slides up and back down. */
 function ConfirmSheet(
   props: ConfirmSheetProps & { onGone: () => void }
@@ -305,7 +265,7 @@ function ConfirmSheet(
           style={styles.sheet}
           accessibilityLabel={action.sheetLabel ?? 'Confirm change'}
         >
-          <SheetPanel refused={refused} />
+          <SheetPanel refused={refused} style={styles.panel} />
           <Animated.View layout={words} style={styles.words}>
             <Text style={styles.title}>{action.title}</Text>
             <Text style={styles.detail}>{action.detail}</Text>
@@ -444,15 +404,10 @@ const getStyles = cacheStyles((theme: Theme) => ({
     borderTopRightRadius: theme.rem(1)
   },
   panel: {
-    position: 'absolute',
-    right: 0,
-    bottom: 0,
-    left: 0,
     backgroundColor: theme.cardBackgroundColor,
     borderTopLeftRadius: theme.rem(1),
     borderTopRightRadius: theme.rem(1)
   },
-  whole: { top: 0 },
   words: { gap: theme.rem(SHEET_GAP_REM) },
   title: {
     color: theme.primaryTextColor,
