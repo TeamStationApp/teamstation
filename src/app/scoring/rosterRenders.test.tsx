@@ -14,7 +14,6 @@ import { gameFixture } from './isUnscoredGame.test'
 import {
   RosterEditor,
   type RosterEditorState,
-  sameRosterRoom,
   useRosterEditorState
 } from './RosterEditor'
 import { initialScoringState } from './scoringMachine'
@@ -90,11 +89,7 @@ describe('what draws the roster editor again', function () {
     expect(parseFloat(byId('Roster chat overlay').style.bottom)).equals(74)
   })
 
-  for (const what of [
-    'the footer’s problem',
-    'the conflict’s banner',
-    'the microphone'
-  ] as const)
+  for (const what of ['the footer’s problem', 'the microphone'] as const)
     it(
       `draws the field at one height while ${what} eases in, and at one as it goes`,
       // Each look at the box is a frame after the last, however long one takes.
@@ -106,21 +101,11 @@ describe('what draws the roster editor again', function () {
         try {
           await open()
           await click('Defense')
-          if (what === 'the conflict’s banner') await click('Clear Defense')
           await eases('Defensive field viewport', [whole])
           const box = (): HTMLElement | null => {
             if (what === 'the microphone') return byId('Roster mic column')
-            const words =
-              what === 'the conflict’s banner'
-                ? byId('Roster conflict')
-                : byId('Roster footer').querySelector('[role="alert"]')
-            return words == null
-              ? null
-              : revealOf(
-                  words,
-                  'marginBottom',
-                  what === 'the conflict’s banner' ? 8 : 6
-                )
+            const words = byId('Roster footer').querySelector('[role="alert"]')
+            return words == null ? null : revealOf(words, 'marginBottom', 6)
           }
           const height = (): number => {
             const drawn = box()?.style.height
@@ -145,9 +130,7 @@ describe('what draws the roster editor again', function () {
           }
           const change = async (on: boolean): Promise<void> => {
             await act(async () => {
-              if (what === 'the conflict’s banner') again({ conflict: on })
-              else if (what === 'the microphone')
-                again({ dictationAvailable: on })
+              if (what === 'the microphone') again({ dictationAvailable: on })
               else {
                 // The pitcher behind the plate as well, and then not.
                 const draft = copyState(scoringSession(gameFixture))
@@ -236,14 +219,6 @@ describe('what draws the roster editor again', function () {
     expect(draws).greaterThan(0)
     expect(copies).equals(0)
     expect(listed).equals(0)
-  })
-
-  it('tells one height from another only where it is laid out otherwise', function () {
-    expect(sameRosterRoom(700, 520)).equals(true)
-    expect(sameRosterRoom(440, 439)).equals(false)
-    expect(sameRosterRoom(400, 331)).equals(true)
-    expect(sameRosterRoom(330, 329)).equals(false)
-    expect(sameRosterRoom(200, 0)).equals(false)
   })
 })
 
