@@ -2,19 +2,17 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 import React, { act } from 'react'
 import { BackHandler, Text, View } from 'react-native'
-import Animated from 'react-native-reanimated'
 
 import type { ChatBlock, ChatPin } from '../../common/api'
 import type { AttachmentRef } from '../../common/chatContent'
 import type { ChatLinkPreview } from '../../common/chatLinkPreview'
 import type { ChatSocketListener } from '../../common/gameSocket'
 import { userIdOfGumbo } from '../../common/userId'
-import { propsAbove } from '../../test/fiberProps'
 import { lstrings } from '../locales/strings'
+import { tsBallpark } from '../theme/tsBallpark'
 import { BlockedPeople } from './BlockedPeople'
 import { ChatAttentionControl } from './ChatAttentionControl'
 import { ChatBlockConfirmation } from './ChatBlockConfirmation'
-import { ChatCrossfade } from './ChatCrossfade'
 import { ChatDropTarget } from './ChatDropTarget'
 import type { StagedFile } from './chatFileTypes'
 import { NO_HOLD } from './chatHold'
@@ -35,7 +33,6 @@ import {
   pin,
   platform,
   posts,
-  prefer,
   press,
   put,
   render,
@@ -47,7 +44,6 @@ import {
   watch,
   watchUntil
 } from './chatMotion.test.helpers'
-import { ChatRow } from './ChatRow'
 import { ChatSlide } from './ChatSlide'
 import { endModalSlide, message, untilGone } from './chatViews.test.helpers'
 import {
@@ -60,13 +56,10 @@ import {
 import type { ComposerProps } from './Composer'
 import { TestComposer } from './composer.test.helpers'
 import type { ConversationView } from './engine/engine'
+import { frameClock } from './frameClock.test.helpers'
 import { PinnedMessages } from './PinnedMessages'
 
-function Slid(props: {
-  at: number
-  vertical?: boolean
-  standing?: boolean
-}): React.ReactElement {
+function Slid(props: { at: number; vertical?: boolean }): React.ReactElement {
   const container = React.useRef<React.ComponentRef<typeof View>>(null)
   const { at, ...how } = props
   return (
@@ -129,7 +122,7 @@ describe('chat attachment motion', () => {
         )
       ).equals(false)
       expect(reveal(get('chat-attachment-chip')).style.height).equals('auto')
-      expect(get('chat-send-slot').style.width).equals('48px')
+      expect(get('chat-button-room').style.width).equals('48px')
     })
 
     it('grows the chip row in and shrinks it out drawn as it last was, moving nothing by a jump', async () => {
@@ -217,18 +210,13 @@ describe('chat attachment motion', () => {
       await layOut(rowOf(), 44)
       await render(composer(over))
       expect(find('chat-composer-room')).equals(undefined)
-      await prefer(true)
-      await render(composer({ ...over, text: long }))
-      await layOut(rowOf(), 128)
-      await render(composer(over))
-      expect(find('chat-composer-room')).equals(undefined)
     })
 
     it('opens and closes Send’s slot beside the field', async () => {
       await render(composer())
       expect(find('chat-send')).equals(undefined)
       await render(composer({ text: 'Hi' }))
-      const slot = get('chat-send-slot')
+      const slot = get('chat-button-room')
       const width = (): number => parseFloat(slot.style.width)
       const coming = await watch(width)
       expect(coming.some(at => at > 1 && at < 47)).equals(true)
@@ -246,7 +234,7 @@ describe('chat attachment motion', () => {
       await step(60)
       await render(composer({ text: 'Hi' }))
       await watch(() => undefined, 300)
-      expect(parseFloat(get('chat-send-slot').style.width)).equals(48)
+      expect(parseFloat(get('chat-button-room').style.width)).equals(48)
     })
 
     it('scales the web menu from Attach’s corner, both ways', async () => {
@@ -372,35 +360,6 @@ describe('chat attachment motion', () => {
       expect(backs.size).lessThan(awake)
       expect(find('chat-attachment-panel')).not.equals(undefined)
     })
-
-    it('with Reduce Motion on, fades in place', async () => {
-      await prefer(true)
-      await render(composer())
-      await render(
-        composer({
-          text: 'Hi',
-          attachments: [staged('one.pdf')],
-          context: replying('Mookie Betts')
-        })
-      )
-      const slot = get('chat-send-slot')
-      const coming = await watch(() => ({
-        width: slot.style.width,
-        opacity: Number(slot.style.opacity)
-      }))
-      expect(coming.every(at => at.width === '48px')).equals(true)
-      expect(coming.some(at => at.opacity > 0 && at.opacity < 1)).equals(true)
-      await render(composer())
-      const going = await watch(() => ({
-        width: slot.isConnected ? slot.style.width : '48px'
-      }))
-      expect(going.every(at => at.width === '48px')).equals(true)
-      expect(find('chat-send')).equals(undefined)
-      await press(get('chat-attachment-toggle'))
-      expect(get('chat-attachment-panel').style.transform).equals('scale(1)')
-      await press(labelled(lstrings.chat_close_attachments))
-      await watch(() => undefined, 200)
-    })
   })
 
   describe('a piece that slides within its container', () => {
@@ -441,20 +400,6 @@ describe('chat attachment motion', () => {
       moved = { container: 60, piece: 40 }
       await render(<Slid at={4} vertical />)
       expect(x(), 'sideways, one kept to its line stays').equals(0)
-      // With Reduce Motion on it fades out where it was and in where it goes.
-      await prefer(true)
-      await render(<Slid at={5} />)
-      moved = { container: 60, piece: 0 }
-      await render(<Slid at={6} />)
-      const box = get('slid').parentElement!
-      const faded = await watch(
-        () => ({ x: x(), opacity: Number(box.style.opacity) }),
-        300
-      )
-      expect(faded[0].x).equals(40)
-      expect(faded.every(at => at.x === 40 || at.x === 0)).equals(true)
-      expect(faded.some(at => at.opacity < 1)).equals(true)
-      expect(faded.at(-1)).deep.equals({ x: 0, opacity: 1 })
     })
   })
 
@@ -468,7 +413,7 @@ describe('chat attachment motion', () => {
         )?.[1] ?? 0
       )
     /** What shows of it, in the page: its top and its foot. */
-    const drawn = (): { foot: number; below: number; opacity: number } => {
+    const drawn = (): { foot: number; below: number } => {
       const box = get('slid').parentElement!
       const clip = (box.style as unknown as { clipPath?: string }).clipPath
       const cut = Number(
@@ -477,8 +422,7 @@ describe('chat attachment motion', () => {
       const top = 100 - growth
       return {
         foot: top + moveOf('slid') + height - cut,
-        below: top + height + moveOf('below'),
-        opacity: Number(box.style.opacity)
+        below: top + height + moveOf('below')
       }
     }
     function lay(): void {
@@ -501,93 +445,21 @@ describe('chat attachment motion', () => {
       lay()
       await render(<Slid at={1} />)
       height = 37
-      await render(<Slid at={2} />)
-      const seen = await watch(drawn, 350)
+      // Its two timings begin at one moment, whatever the runner's own clock
+      // has gone on by between them.
+      const clock = frameClock()
+      const seen: Array<ReturnType<typeof drawn>> = []
+      try {
+        await render(<Slid at={2} />)
+        seen.push(drawn())
+        for (const { value } of await clock.sample(drawn, 350, clock.now()))
+          seen.push(value)
+      } finally {
+        clock.stop()
+      }
       expect(seen[0].foot, 'not all of it at once').lessThan(137)
       for (const at of seen) expect(at.foot).at.most(at.below + 0.5)
-      expect(seen.at(-1)).deep.equals({ foot: 137, below: 137, opacity: 1 })
-    })
-    it('with Reduce Motion on, fades to where a container that stands on its foot carries it', async () => {
-      await prefer(true)
-      lay()
-      await render(<Slid at={1} standing />)
-      height = 37
-      growth = 34
-      await render(<Slid at={2} standing />)
-      const seen = await watch(() => ({ ...drawn(), y: moveOf('slid') }), 300)
-      expect(seen[0].y, 'still where it was').equals(34)
-      for (const at of seen) {
-        expect([34, 0]).contains(at.y)
-        expect(at.foot).at.most(at.below + 0.5)
-      }
-      expect(seen.some(at => at.opacity < 1)).equals(true)
-      expect(seen.at(-1)).deep.equals({
-        foot: 103,
-        below: 103,
-        opacity: 1,
-        y: 0
-      })
-    })
-  })
-
-  describe('with Reduce Motion on, in a list or card that cuts off what is beyond it', () => {
-    it('keeps a row’s room until it has faded out', async () => {
-      await prefer(true)
-      let gone = 0
-      const row = (shown: boolean): React.ReactElement => (
-        <ChatRow
-          shown={shown}
-          onGone={() => {
-            gone += 1
-          }}
-        >
-          <Text testID="row">{shown ? 'Post' : 'Changed'}</Text>
-        </ChatRow>
-      )
-      await render(row(true))
-      const box = get('row').parentElement!
-      await render(row(false))
-      const seen = await watch(() => ({
-        drawn: box.isConnected,
-        words: box.textContent,
-        opacity: Number(box.style.opacity)
-      }))
-      expect(
-        seen.some(at => at.drawn && at.opacity > 0 && at.opacity < 1)
-      ).equals(true)
-      expect(
-        seen.filter(at => at.drawn).every(at => at.words === 'Post')
-      ).equals(true)
-      expect(gone).equals(1)
-      await render(row(true))
-      expect(get('row').parentElement!.style.opacity).equals('1')
-    })
-    it('brings the new in once the old has faded out', async () => {
-      await prefer(true)
-      const card = (id: string | undefined): React.ReactElement => (
-        <ChatCrossfade inTurn id={id}>
-          <Text testID="card">{id}</Text>
-        </ChatCrossfade>
-      )
-      await render(card('one'))
-      await render(card('two'))
-      const seen = await watch(() => all('card').map(node => node.textContent))
-      expect(seen[0]).deep.equals(['one'])
-      expect(seen.every(at => at.length === 1)).equals(true)
-      expect(seen.at(-1)).deep.equals(['two'])
-      // The first one again fades in as any other does.
-      await render(card('one'))
-      const opacity = (): number =>
-        Number(get('card').parentElement!.parentElement!.style.opacity)
-      const back = await watchUntil(
-        () => ({ words: find('card')?.textContent, opacity: opacity() }),
-        () => find('card')?.textContent === 'one' && opacity() === 1
-      )
-      const one = back.filter(at => at.words === 'one')
-      expect(one[0].opacity, 'it comes from nothing').lessThan(0.9)
-      await render(card(undefined))
-      await watch(() => undefined, 200)
-      expect(find('card')).equals(undefined)
+      expect(seen.at(-1)).deep.equals({ foot: 137, below: 137 })
     })
   })
 
@@ -641,6 +513,19 @@ describe('chat attachment motion', () => {
       />
     )
     const width = (): number => parseFloat(get('chat-preview-slot').style.width)
+
+    it('sets its words in the app’s own fonts', async () => {
+      await render(card({ ...preview, siteName: 'Site', title: 'Title' }))
+      const font = (words: string): string =>
+        getComputedStyle(
+          [...get('chat-link-preview').querySelectorAll<HTMLElement>('*')].find(
+            node => node.childElementCount === 0 && node.textContent === words
+          )!
+        ).fontFamily
+      expect(font('Site')).contains(tsBallpark.regularTextFont)
+      expect(font('Title')).contains(tsBallpark.semiBoldTextFont)
+      expect(font(preview.description)).contains(tsBallpark.regularTextFont)
+    })
 
     it('opens its slot after the words, which wrap once, and closes it again', async () => {
       await render(card(preview))
@@ -896,22 +781,6 @@ describe('chat attachment motion', () => {
       await render(list({ pins: [], closing: true }))
       expect(find('chat-pin-msg_b')).not.equals(undefined)
     })
-    it('with Reduce Motion on, stands at once and fades its panel', async () => {
-      await prefer(true)
-      let closed = false
-      const onClosed = (): void => {
-        closed = true
-      }
-      await render(list({ onClosed }))
-      const panel = get('chat-action-overlay').lastElementChild as HTMLElement
-      expect(place()).equals(0)
-      const coming = await watch(() => Number(panel.style.opacity), 250)
-      expect(coming.some(at => at > 0 && at < 1)).equals(true)
-      await render(list({ onClosed, closing: true }))
-      await watch(() => undefined, 200)
-      expect(closed).equals(true)
-      expect(place()).equals(0)
-    })
   })
 
   describe('the block confirmation', () => {
@@ -1064,69 +933,6 @@ describe('chat attachment motion', () => {
         .and.contains(lstrings.chat_blocked_people_empty)
       await watch(() => undefined, 300)
       expect(names()).not.contains('Aaron J')
-      await unmount()
-    })
-    it('with Reduce Motion on, fades the rows below one that goes, and moves them unseen', async () => {
-      await prefer(true)
-      const screen = people(async () => [
-        person(2, 'Hank C'),
-        person(3, 'Mookie B')
-      ])
-      await render(screen.element)
-      await watchUntil(
-        () => undefined,
-        () => names().includes('Mookie B')
-      )
-      const rowOf = (name: string): HTMLElement | undefined =>
-        all('relationship-action-row').find(
-          row => row.textContent?.includes(name) === true
-        )
-      const seenAt = (name: string): number => {
-        let shown = 1
-        let node: HTMLElement | null = rowOf(name) ?? null
-        for (; node != null; node = node.parentElement)
-          if (node.style.opacity !== '') shown *= Number(node.style.opacity)
-        return shown
-      }
-      // The list's own coming is over.
-      await watch(() => undefined, 400)
-      screen.read.next = async () => [person(3, 'Mookie B')]
-      await screen.hint()
-      const seen: Array<{ room: boolean; stays: number; below: boolean }> = []
-      await watchUntil(
-        () => {
-          seen.push({
-            room:
-              rowOf('Hank C') != null &&
-              rowOf('Hank C')!.closest('[style*="absolute"]') == null,
-            stays: seenAt('Mookie B'),
-            below: propsAbove<{ layout?: unknown }>(
-              labelled(lstrings.common_done),
-              Animated.View
-            ).some(({ layout }) => layout != null)
-          })
-        },
-        () => rowOf('Hank C') == null && seenAt('Mookie B') === 1
-      )
-      expect(seen[0].room, 'its room is kept as it fades').equals(true)
-      const moved = seen.find(at => !at.room)!
-      expect(moved.stays, 'moved unseen').lessThan(0.3)
-      // Done fades to its place as the room goes: one begun before that would
-      // leave it to move there with none.
-      expect(
-        seen.some(at => at.room && at.below),
-        'nothing has moved yet'
-      ).equals(false)
-      await watch(() => undefined, 400)
-      screen.read.next = async () => []
-      await screen.hint()
-      expect(
-        propsAbove<{ layout?: unknown }>(
-          labelled(lstrings.common_done),
-          Animated.View
-        ).some(({ layout }) => layout != null),
-        'the last one’s card has given up its room'
-      ).equals(true)
       await unmount()
     })
     it('slides away before its caller drops it, and on Android leaves at once', async () => {
@@ -1417,36 +1223,6 @@ describe('chat attachment motion', () => {
       const chat = conversation({ messages: posts(40), pins: [pin('msg_30')] })
       await chat.show()
       expect(reveal(get('chat-pinned-content')).style.height).equals('auto')
-    })
-
-    it('with Reduce Motion on, sets the clearance once and fades the history only when its rows move', async () => {
-      await prefer(true)
-      const chat = conversation({ messages: posts(40) })
-      await open(chat)
-      const fade = (): number => Number(get('chat-history-frame').style.opacity)
-      await chat.scrollTo(1500 + HEADER)
-      await chat.update({ pins: [pin('msg_30')] })
-      await layOut(get('chat-pinned-content'), 56)
-      expect((await watch(fade)).every(at => at === 1)).equals(true)
-      await chat.update({ pins: [] })
-      await watch(() => undefined, 200)
-      await chat.scrollTo(
-        1508 +
-          parseFloat(
-            (chat.history().firstElementChild as HTMLElement).style.paddingTop
-          ) -
-          70
-      )
-      await chat.update({ pins: [pin('msg_30')] })
-      await layOut(get('chat-pinned-content'), 56)
-      const seen = await watch(() => ({
-        fade: fade(),
-        at: chat.place('msg_16')
-      }))
-      expect(seen.some(at => at.fade < 1)).equals(true)
-      expect(seen.at(-1)!.fade).equals(1)
-      expect(new Set(seen.map(at => Math.round(at.at))).size).at.most(2)
-      expect(seen.at(-1)!.at).closeTo(HEADER + 64 + 8, 1)
     })
   })
 

@@ -240,6 +240,27 @@ export function actionsFor(
   return actions
 }
 
+const sentAtFormat = (timeZone?: string): Intl.DateTimeFormat =>
+  new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZone
+  })
+let sentAt: Intl.DateTimeFormat | undefined
+
+/** The day and time a message was sent, in the reader's own time zone. */
+export function sentLabel(iso: string, timeZone?: string): string {
+  const at = new Date(iso)
+  if (Number.isNaN(at.getTime())) return ''
+  const format =
+    timeZone == null ? (sentAt ??= sentAtFormat()) : sentAtFormat(timeZone)
+  // The space before AM or PM is a narrow one that not every font has.
+  return format.format(at).replace(/\u202f/g, ' ')
+}
+
 /** The names in a typing line, as words. */
 export function typingNames(
   typing: Array<{ name: string | undefined }>,
