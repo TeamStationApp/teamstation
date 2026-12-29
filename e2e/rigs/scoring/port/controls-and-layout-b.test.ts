@@ -154,6 +154,7 @@ describe('controls-and-layout-b rig', function () {
     const s = await openScoringScreen(ctx, {
       size: { width: 390, height: 844 },
       touch: true,
+      phoneLayout: true,
       bats: 'left',
       awayTeamName: 'Long Name',
       observeNetwork: true
@@ -166,7 +167,11 @@ describe('controls-and-layout-b rig', function () {
     expect(opened).deep.equals([
       [
         { width: 390, height: 844 },
-        { observeNetwork: true, touch: { width: 390, height: 844 } }
+        {
+          observeNetwork: true,
+          touch: { width: 390, height: 844 },
+          phoneLayout: true
+        }
       ]
     ])
     expect(signedIn).deep.equals([['scorer', true]])

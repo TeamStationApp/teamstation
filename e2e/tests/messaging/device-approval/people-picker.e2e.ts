@@ -23,6 +23,13 @@ const visible = async (m: ChatDevice, text: string): Promise<void> => {
 }
 
 /**
+ * How long the browser's answers may wait while the search is seen loading:
+ * past any checkpoint on a busy shared browser. Chrome lets a waiting answer
+ * go as soon as the delay is taken away.
+ */
+const ANSWER_WAITS_MS = 120000
+
+/**
  * From the approved chat to New message, then Lou picked by a search for
  * "Lou". In the browser, the field is cleared and keeps its focus, and the
  * search went out once, at least 500 ms after the last key.
@@ -56,6 +63,13 @@ async function pickLou(
     )
   }
   if (platform === 'web') {
+    // The answer waits, so the search still shows it is loading when the
+    // checkpoint looks.
+    await m.setNetworkConditions({
+      latency: ANSWER_WAITS_MS,
+      downloadSpeed: -1,
+      uploadSpeed: -1
+    })
     await m.inputText({ text: 'Lou' })
   } else {
     // A phone's driver can drop a key while the search redraws the field:
@@ -63,8 +77,20 @@ async function pickLou(
     await typeInto(m, 'Name', 'Lou')
   }
   if (platform === 'web') {
-    await visible(m, 'Loading…')
-    await ctx.checkpoint('people-search', { expect: [{ text: 'Loading…' }] }, m)
+    try {
+      await visible(m, 'Loading…')
+      await ctx.checkpoint(
+        'people-search',
+        { expect: [{ text: 'Loading…' }] },
+        m
+      )
+    } finally {
+      await m.setNetworkConditions({
+        latency: 0,
+        downloadSpeed: -1,
+        uploadSpeed: -1
+      })
+    }
   }
   await visible(m, `Pick ${w.lou}`)
   await tap(m, `Pick ${w.lou}`)

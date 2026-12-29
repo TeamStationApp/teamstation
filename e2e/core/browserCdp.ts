@@ -28,6 +28,14 @@ export interface Emulation {
   timeZone?: string
   reducedMotion?: boolean
   touch?: { width: number; height: number }
+  /**
+   * Lays the page out as a phone's, at every size it takes: scrollbars lie
+   * over the page and take no width. For a row whose layout a desktop's
+   * scrollbar would change; the page's pixels can differ, so a row with
+   * reference pictures does not ask for it lightly. The CDP path's `touch`
+   * does this by itself.
+   */
+  phoneLayout?: boolean
   /** A script that stands in for hardware the browser lacks, before any page script. */
   beforeLoad?: string
   /** Opens a browser that plays H.264, which maestro-d's own Chromium cannot. */
@@ -203,28 +211,34 @@ export function browserWindowSize(
  * Sets a freshly opened page to the size its scenario asked for, inside the
  * larger window `browserWindowSize` opened for `Emulation.widest`
  * (a `mason` before 2.15.0 checks a `point` tap against the window it
- * opened). Nothing to do without `widest`; a touch session already has its
- * size from `applyEmulation`.
+ * opened), or lays it out as a phone's for `Emulation.phoneLayout`. Nothing
+ * to do without either; a touch session already has its size from
+ * `applyEmulation`.
  */
 export async function openAtRequestedSize(
   page: ResizablePage,
   size: { width: number; height: number },
   emulation: Emulation = {}
 ): Promise<void> {
-  if (emulation.widest == null || emulation.touch != null) return
-  await resizeViewport(page, { ...size, mobile: false })
+  const mobile = emulation.phoneLayout === true
+  if (emulation.touch != null || (emulation.widest == null && !mobile)) return
+  await resizeViewport(page, { ...size, mobile })
 }
 
 /**
  * A `WebSession.resize` built on `resizeViewport`. A touch session
- * (`Emulation.touch`) stays mobile.
+ * (`Emulation.touch`) and a phone's layout (`Emulation.phoneLayout`) stay
+ * mobile.
  */
 export function deviceMetricsResizer(
   page: ResizablePage,
   emulation: Emulation = {}
 ): (size: { width: number; height: number }) => Promise<void> {
   return async size => {
-    await resizeViewport(page, { ...size, mobile: emulation.touch != null })
+    await resizeViewport(page, {
+      ...size,
+      mobile: emulation.touch != null || emulation.phoneLayout === true
+    })
   }
 }
 

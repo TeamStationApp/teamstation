@@ -113,7 +113,10 @@ export default defineHarness({
     'cards-move-between-columns': async ctx => {
       const s = await openScoringScreen(ctx, {
         size: { width: 390, height: 844 },
-        touch: true
+        touch: true,
+        // The drop makes the lineup taller than its list: a desktop's
+        // scrollbar would then narrow the cards and wrap their names.
+        phoneLayout: true
       })
       const { ids } = s.world
       await benchThree(s)

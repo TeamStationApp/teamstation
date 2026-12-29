@@ -67,6 +67,13 @@ async function thrown(act: Promise<unknown>): Promise<unknown> {
 }
 
 describe('resizePage', function () {
+  it('asks for a phone’s layout only when the size does', async function () {
+    const { m, sent } = browser()
+    await resizePage(m, { ...PHONE, mobile: true })
+    await resizePage(m, { ...PHONE, mobile: false })
+    expect(sent).deep.equals([{ ...PHONE, mobile: true }, PHONE])
+  })
+
   it('gives the page the size asked for in one step, by the client’s method or by its name', async function () {
     for (const named of [false, true]) {
       const { m, sent } = browser({ named })
