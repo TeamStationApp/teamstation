@@ -11,6 +11,7 @@ import {
   settle,
   unmount
 } from '../../test/gameFormDom'
+import { steadily } from '../../test/steadyClock'
 import { RisingSheet } from './RisingSheet'
 import { Sheet } from './Sheet'
 import { EXIT_MS } from './stateMotion'
@@ -135,33 +136,43 @@ describe('a rising sheet', function () {
     expect(Number(sheet().style.opacity)).eq(0)
   })
 
-  it('waits on Android for its window’s full size, or a short while', async function () {
-    restore = preferMotion(false)
-    Platform.OS = 'android'
-    Dimensions.get = () => ({ width: 400, height: 800, scale: 1, fontScale: 1 })
-    await mount(<Sheeted />)
-    await press('Open')
-    // Reduce Motion's answer has come, and well within the longest wait.
-    await settle(50)
-    expect(Number(sheet().style.opacity)).eq(0)
-    expect(down()).eq(100)
-    // Laid out once, short of the window: it waits on.
-    await layOutAll(700)
-    await settle(20)
-    expect(Number(sheet().style.opacity)).eq(0)
-    await layOutAll(800)
-    await settle(50)
-    expect(Number(sheet().style.opacity)).eq(1)
-    await settle(400)
-    expect(down()).eq(0)
-    await unmount()
+  it(
+    'waits on Android for its window’s full size, or a short while',
+    steadily(async function () {
+      restore = preferMotion(false)
+      Platform.OS = 'android'
+      Dimensions.get = () => ({
+        width: 400,
+        height: 800,
+        scale: 1,
+        fontScale: 1
+      })
+      await mount(<Sheeted />)
+      await press('Open')
+      // Reduce Motion's answer has come, and well within the longest wait.
+      await settle(50)
+      expect(Number(sheet().style.opacity)).eq(0)
+      expect(down()).eq(100)
+      // Laid out once, short of the window: it waits on.
+      await layOutAll(700)
+      await settle(20)
+      expect(Number(sheet().style.opacity)).eq(0)
+      await layOutAll(800)
+      await settle(50)
+      expect(Number(sheet().style.opacity)).eq(1)
+      // Sliding up, not there at once.
+      expect(down()).within(0.01, 99.99)
+      await settle(400)
+      expect(down()).eq(0)
+      await unmount()
 
-    // A window whose size never changes.
-    await mount(<Sheeted />)
-    await press('Open')
-    await settle(300)
-    await settle(400)
-    expect(Number(sheet().style.opacity)).eq(1)
-    expect(down()).eq(0)
-  })
+      // A window whose size never changes.
+      await mount(<Sheeted />)
+      await press('Open')
+      await settle(300)
+      await settle(400)
+      expect(Number(sheet().style.opacity)).eq(1)
+      expect(down()).eq(0)
+    })
+  )
 })

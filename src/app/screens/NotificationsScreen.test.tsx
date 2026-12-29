@@ -2510,38 +2510,48 @@ describe('motion on the Notifications list', function () {
     expect(['0px', 'auto', '']).includes(least())
   })
 
-  it('eases the pressed pill and the one left to their new colours, both pressable, exposed and in place', async function () {
-    const inbox = new Inbox()
-    await mount(screen(inbox))
-    const pills = ['Pending', 'Sent', 'History'].map(button)
-    const [pending, sent, history] = pills
-    const fill = (node: Element): string =>
-      getComputedStyle(node).backgroundColor
-    const [selected, other] = [fill(pending), fill(history)]
-    expect(selected).not.equals(other)
-    history.focus()
-    const seen = new Set<string>()
-    // Whatever is wrong with a pill in any frame drawn.
-    const wrong = new Set<string>()
-    const watch = new window.MutationObserver(() => {
-      seen.add(fill(history))
-      if (pills.some(leaving)) wrong.add('hidden from a screen reader')
-      if (pills.some(node => getComputedStyle(node).pointerEvents === 'none'))
-        wrong.add('deaf to a press')
-      if (fill(sent) !== other) wrong.add('Sent changes colour')
+  it(
+    'eases the pressed pill and the one left to their new colours, both pressable, exposed and in place',
+    steadily(async function () {
+      const inbox = new Inbox()
+      await mount(screen(inbox))
+      const pills = ['Pending', 'Sent', 'History'].map(button)
+      const [pending, sent, history] = pills
+      const fill = (node: Element): string =>
+        getComputedStyle(node).backgroundColor
+      const [selected, other] = [fill(pending), fill(history)]
+      expect(selected).not.equals(other)
+      history.focus()
+      const seen = new Set<string>()
+      const seenLeft = new Set<string>()
+      // Whatever is wrong with a pill in any frame drawn.
+      const wrong = new Set<string>()
+      const watch = new window.MutationObserver(() => {
+        seen.add(fill(history))
+        seenLeft.add(fill(pending))
+        if (pills.some(leaving)) wrong.add('hidden from a screen reader')
+        if (pills.some(node => getComputedStyle(node).pointerEvents === 'none'))
+          wrong.add('deaf to a press')
+        if (fill(sent) !== other) wrong.add('Sent changes colour')
+      })
+      watch.observe(document.body, { attributes: true, subtree: true })
+      await tap('History')
+      await pageStill()
+      watch.disconnect()
+      expect([...wrong]).deep.equals([])
+      for (const [colors, pill] of [
+        [seen, 'the one pressed'],
+        [seenLeft, 'the one left']
+      ] as const) {
+        colors.delete(selected)
+        colors.delete(other)
+        expect(colors.size, `colours on the way, ${pill}`).above(0)
+      }
+      expect(pills.map(fill)).deep.equals([other, other, selected])
+      expect(['Pending', 'Sent', 'History'].map(button)).deep.equals(pills)
+      expect(document.activeElement).equals(history)
     })
-    watch.observe(document.body, { attributes: true, subtree: true })
-    await tap('History')
-    await pageStill()
-    watch.disconnect()
-    expect([...wrong]).deep.equals([])
-    seen.delete(selected)
-    seen.delete(other)
-    expect(seen.size, 'colours on the way').above(0)
-    expect(pills.map(fill)).deep.equals([other, other, selected])
-    expect(['Pending', 'Sent', 'History'].map(button)).deep.equals(pills)
-    expect(document.activeElement).equals(history)
-  })
+  )
 
   it('takes a press on a pill that is still easing', async function () {
     const inbox = new Inbox()

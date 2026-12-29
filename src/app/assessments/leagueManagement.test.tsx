@@ -30,6 +30,7 @@ import {
 } from '../../test/assessmentUiHarness'
 import { FakeSearchServer } from '../../test/fakeSearchSocket'
 import { fill } from '../../test/gameFormDom'
+import { steadily } from '../../test/steadyClock'
 import { fakeWindowSize } from '../../test/windowSize'
 import type { ListGap } from '../components/listGap'
 import { rowsNear, rowTops } from '../components/rowWindow'
@@ -1549,96 +1550,104 @@ describe('adding league players and assessors', () => {
     expect(f.writes('people')).length(1)
   })
 
-  it('adds a pressed result, clears the field and keeps focus there, and keeps the person’s row after the field is cleared (P2, X2)', async () => {
-    const f = setup()
-    f.example.assessment.players[0].userId = TED
-    const server = new FakeSearchServer()
-    await f.mount('playersAdd', 'sat', server)
-    await searchFor('Search players', 'Hank')
-    const avatar = 'https://cdn.example.test/hank.png'
-    await reply(server, [
-      {
-        ...person(HANK, 'Hank Aaron', 'Braves · Guardian of Lee'),
-        avatarUrl: avatar
-      }
-    ])
-    expect(hasRemove('Hank Aaron')).eq(false)
-    expect(poolSwitch('Add Hank Aaron')!.checked).eq(false)
-    expect(switches()).eq(1)
-    expect(redXs()).eq(0)
-    await click('Hank Aaron, Braves · Guardian of Lee')
-    expect(field().value).eq('')
-    expect(document.activeElement).eq(field())
-    // With the field empty, the new person is listed, as found.
-    expect(rowNames()).deep.eq(['Ted Williams', 'Frank Thomas', 'Hank Aaron'])
-    expect(rowText('Hank Aaron')).contains('Braves · Guardian of Lee')
-    expect(rowHtml('Hank Aaron')).contains(avatar)
-    expect(hasRemove('Hank Aaron')).eq(true)
-    expect(saveEnabled()).eq(true)
-    // Turned off, the switch stages the removal at once, and the row fades
-    // out where it is before it leaves the empty field's list and the rows
-    // below move up.
-    await flip('Remove Hank Aaron')
-    expect(saveEnabled()).eq(false)
-    expect(rowNames()).deep.eq(['Ted Williams', 'Frank Thomas', 'Hank Aaron'])
-    // The row's fade is the view that holds its card, switch and all.
-    const shown = (): number =>
-      Number(getComputedStyle(rowOf('Hank Aaron').parentElement!).opacity)
-    await pause(40)
-    expect(shown()).lessThan(1).greaterThan(0)
-    // Locked while it goes.
-    expect(poolSwitch('Remove Hank Aaron')!.disabled).eq(true)
-    await pause()
-    expect(rowNames()).deep.eq(['Ted Williams', 'Frank Thomas'])
-    // Pressing an added row's body keeps it, writes nothing and readies
-    // the field: from a search, and with the field empty.
-    field().blur()
-    await searchFor('Search players', 'Ted')
-    await reply(server, [person(TED, 'Ted Williams', 'Red Sox')])
-    await click('Ted Williams, Red Sox')
-    expect(field().value).eq('')
-    expect(document.activeElement).eq(field())
-    expect(hasRemove('Ted Williams')).eq(true)
-    field().blur()
-    await click(rowLabel('Frank Thomas'))
-    expect(document.activeElement).eq(field())
-    expect(hasRemove('Frank Thomas')).eq(true)
-    expect(saveEnabled()).eq(false)
-    expect(f.writes()).deep.eq([])
-  })
+  it(
+    'adds a pressed result, clears the field and keeps focus there, and keeps the person’s row after the field is cleared (P2, X2)',
+    steadily(async () => {
+      const f = setup()
+      f.example.assessment.players[0].userId = TED
+      const server = new FakeSearchServer()
+      await f.mount('playersAdd', 'sat', server)
+      await searchFor('Search players', 'Hank')
+      const avatar = 'https://cdn.example.test/hank.png'
+      await reply(server, [
+        {
+          ...person(HANK, 'Hank Aaron', 'Braves · Guardian of Lee'),
+          avatarUrl: avatar
+        }
+      ])
+      expect(hasRemove('Hank Aaron')).eq(false)
+      expect(poolSwitch('Add Hank Aaron')!.checked).eq(false)
+      expect(switches()).eq(1)
+      expect(redXs()).eq(0)
+      await click('Hank Aaron, Braves · Guardian of Lee')
+      expect(field().value).eq('')
+      expect(document.activeElement).eq(field())
+      // With the field empty, the new person is listed, as found.
+      expect(rowNames()).deep.eq(['Ted Williams', 'Frank Thomas', 'Hank Aaron'])
+      expect(rowText('Hank Aaron')).contains('Braves · Guardian of Lee')
+      expect(rowHtml('Hank Aaron')).contains(avatar)
+      expect(hasRemove('Hank Aaron')).eq(true)
+      expect(saveEnabled()).eq(true)
+      // Turned off, the switch stages the removal at once, and the row fades
+      // out where it is before it leaves the empty field's list and the rows
+      // below move up.
+      await flip('Remove Hank Aaron')
+      expect(saveEnabled()).eq(false)
+      expect(rowNames()).deep.eq(['Ted Williams', 'Frank Thomas', 'Hank Aaron'])
+      // The row's fade is the view that holds its card, switch and all.
+      const shown = (): number =>
+        Number(getComputedStyle(rowOf('Hank Aaron').parentElement!).opacity)
+      await pause(40)
+      expect(shown()).lessThan(1).greaterThan(0)
+      // Locked while it goes.
+      expect(poolSwitch('Remove Hank Aaron')!.disabled).eq(true)
+      await pause()
+      expect(rowNames()).deep.eq(['Ted Williams', 'Frank Thomas'])
+      // Pressing an added row's body keeps it, writes nothing and readies
+      // the field: from a search, and with the field empty.
+      field().blur()
+      await searchFor('Search players', 'Ted')
+      await reply(server, [person(TED, 'Ted Williams', 'Red Sox')])
+      await click('Ted Williams, Red Sox')
+      expect(field().value).eq('')
+      expect(document.activeElement).eq(field())
+      expect(hasRemove('Ted Williams')).eq(true)
+      field().blur()
+      await click(rowLabel('Frank Thomas'))
+      expect(document.activeElement).eq(field())
+      expect(hasRemove('Frank Thomas')).eq(true)
+      expect(saveEnabled()).eq(false)
+      expect(f.writes()).deep.eq([])
+    })
+  )
 
-  it('keeps Save grey and disabled until the staged set differs from the saved one (P3)', async () => {
-    const f = setup()
-    f.example.assessment.players[1].userId = FRANK
-    const server = new FakeSearchServer()
-    await f.mount('playersAdd', 'sat', server)
-    const theme = getTheme()
-    expect(saveEnabled()).eq(false)
-    expect(saveFill()).eq(rgb(theme.idleActionColor))
-    expect(saveShown()).eq(0)
-    await searchFor('Search players', 'Hank')
-    await reply(server, [person(HANK, 'Hank Aaron')])
-    await click('Hank Aaron')
-    // Enabled at the press; its fill eases from grey to the score colour.
-    expect(saveEnabled()).eq(true)
-    await pause(40)
-    expect(saveShown()).greaterThan(0).lessThan(1)
-    await pause()
-    expect(saveShown()).eq(1)
-    expect(saveFill()).eq(rgb(theme.scoreActionColor))
-    await flip('Remove Hank Aaron')
-    expect(saveEnabled()).eq(false)
-    await pause()
-    expect(saveShown()).eq(0)
-    expect(saveFill()).eq(rgb(theme.idleActionColor))
-    // A removal is a change too; added back, it is none.
-    await flip('Remove Frank Thomas')
-    expect(saveEnabled()).eq(true)
-    await searchFor('Search players', 'Frank')
-    await reply(server, [person(FRANK, 'Frank Thomas')])
-    await click('Frank Thomas')
-    expect(saveEnabled()).eq(false)
-  })
+  it(
+    'keeps Save grey and disabled until the staged set differs from the saved one (P3)',
+    steadily(async () => {
+      const f = setup()
+      f.example.assessment.players[1].userId = FRANK
+      const server = new FakeSearchServer()
+      await f.mount('playersAdd', 'sat', server)
+      const theme = getTheme()
+      expect(saveEnabled()).eq(false)
+      expect(saveFill()).eq(rgb(theme.idleActionColor))
+      expect(saveShown()).eq(0)
+      await searchFor('Search players', 'Hank')
+      await reply(server, [person(HANK, 'Hank Aaron')])
+      await click('Hank Aaron')
+      // Enabled at the press; its fill eases from grey to the score colour.
+      expect(saveEnabled()).eq(true)
+      await pause(40)
+      expect(saveShown()).greaterThan(0).lessThan(1)
+      await pause()
+      expect(saveShown()).eq(1)
+      expect(saveFill()).eq(rgb(theme.scoreActionColor))
+      await flip('Remove Hank Aaron')
+      expect(saveEnabled()).eq(false)
+      await pause(40)
+      expect(saveShown()).greaterThan(0).lessThan(1)
+      await pause()
+      expect(saveShown()).eq(0)
+      expect(saveFill()).eq(rgb(theme.idleActionColor))
+      // A removal is a change too; added back, it is none.
+      await flip('Remove Frank Thomas')
+      expect(saveEnabled()).eq(true)
+      await searchFor('Search players', 'Frank')
+      await reply(server, [person(FRANK, 'Frank Thomas')])
+      await click('Frank Thomas')
+      expect(saveEnabled()).eq(false)
+    })
+  )
 
   it('stages adds and removals across searches and applies them only on Save, one version after another (P4)', async () => {
     const f = setup()
@@ -2068,53 +2077,56 @@ describe('adding league players and assessors', () => {
     expect(backs).eq(1)
   })
 
-  it('keeps the last answer’s rows mounted while the next is asked, and one list as the field empties and fills', async () => {
-    const f = setup()
-    f.example.assessment.players[0].userId = TED
-    const server = new FakeSearchServer()
-    await f.mount('playersAdd', 'sat', server)
-    const listNode = (): Element | null =>
-      document.querySelector('[data-testid="pool-search-list"]')
-    const list = listNode()
-    const listShown = (): number =>
-      Number(getComputedStyle(listNode()!.parentElement!).opacity)
-    await searchFor('Search players', 'T')
-    await reply(server, [
-      person(TED, 'Ted Williams', 'Red Sox'),
-      person(TONY, 'Tony Gwynn', 'Padres')
-    ])
-    // Filling the field swapped the rows in the same list.
-    expect(listNode()).eq(list)
-    const tony = rowOf('Tony Gwynn')
-    await changeField('Search players', 'To')
-    // Through the pause and until its answer lands, the last answer's rows
-    // stay drawn.
-    expect(rowNames()).deep.eq(['Ted Williams', 'Tony Gwynn'])
-    expect(text()).not.contains('Nothing matches.')
-    await pause(CANDIDATE_DEBOUNCE_MS + 40)
-    expect(server.last?.text).eq('To')
-    expect(rowNames()).deep.eq(['Ted Williams', 'Tony Gwynn'])
-    expect(text()).not.contains('Nothing matches.')
-    await reply(server, [person(TONY, 'Tony Gwynn', 'Padres')])
-    expect(rowNames()).deep.eq(['Tony Gwynn'])
-    // Redrawn in place, not mounted again.
-    expect(rowOf('Tony Gwynn')).eq(tony)
-    // An add empties the field: the same list draws those added, and the
-    // person just added keeps their cell. The list fades in afresh.
-    await click('Tony Gwynn, Padres')
-    expect(listNode()).eq(list)
-    expect(rowNames()).deep.eq(['Ted Williams', 'Frank Thomas', 'Tony Gwynn'])
-    expect(rowOf('Tony Gwynn')).eq(tony)
-    await pause(40)
-    expect(listShown()).greaterThan(0).lessThan(1)
-    await pause()
-    expect(listShown()).eq(1)
-    // A new search draws no earlier search's rows while it is asked.
-    await searchFor('Search players', 'W')
-    expect(rowNames()).deep.eq([])
-    await reply(server, [person(WILLIE, 'Willie Mays', 'Giants')])
-    expect(rowNames()).deep.eq(['Willie Mays'])
-  })
+  it(
+    'keeps the last answer’s rows mounted while the next is asked, and one list as the field empties and fills',
+    steadily(async () => {
+      const f = setup()
+      f.example.assessment.players[0].userId = TED
+      const server = new FakeSearchServer()
+      await f.mount('playersAdd', 'sat', server)
+      const listNode = (): Element | null =>
+        document.querySelector('[data-testid="pool-search-list"]')
+      const list = listNode()
+      const listShown = (): number =>
+        Number(getComputedStyle(listNode()!.parentElement!).opacity)
+      await searchFor('Search players', 'T')
+      await reply(server, [
+        person(TED, 'Ted Williams', 'Red Sox'),
+        person(TONY, 'Tony Gwynn', 'Padres')
+      ])
+      // Filling the field swapped the rows in the same list.
+      expect(listNode()).eq(list)
+      const tony = rowOf('Tony Gwynn')
+      await changeField('Search players', 'To')
+      // Through the pause and until its answer lands, the last answer's rows
+      // stay drawn.
+      expect(rowNames()).deep.eq(['Ted Williams', 'Tony Gwynn'])
+      expect(text()).not.contains('Nothing matches.')
+      await pause(CANDIDATE_DEBOUNCE_MS + 40)
+      expect(server.last?.text).eq('To')
+      expect(rowNames()).deep.eq(['Ted Williams', 'Tony Gwynn'])
+      expect(text()).not.contains('Nothing matches.')
+      await reply(server, [person(TONY, 'Tony Gwynn', 'Padres')])
+      expect(rowNames()).deep.eq(['Tony Gwynn'])
+      // Redrawn in place, not mounted again.
+      expect(rowOf('Tony Gwynn')).eq(tony)
+      // An add empties the field: the same list draws those added, and the
+      // person just added keeps their cell. The list fades in afresh.
+      await click('Tony Gwynn, Padres')
+      expect(listNode()).eq(list)
+      expect(rowNames()).deep.eq(['Ted Williams', 'Frank Thomas', 'Tony Gwynn'])
+      expect(rowOf('Tony Gwynn')).eq(tony)
+      await pause(40)
+      expect(listShown()).greaterThan(0).lessThan(1)
+      await pause()
+      expect(listShown()).eq(1)
+      // A new search draws no earlier search's rows while it is asked.
+      await searchFor('Search players', 'W')
+      expect(rowNames()).deep.eq([])
+      await reply(server, [person(WILLIE, 'Willie Mays', 'Giants')])
+      expect(rowNames()).deep.eq(['Willie Mays'])
+    })
+  )
 
   it('asks the Search engine once typing pauses for half a second, with the last text typed', async () => {
     const f = setup()

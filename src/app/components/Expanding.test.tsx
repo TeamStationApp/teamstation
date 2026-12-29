@@ -4,6 +4,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Text } from 'react-native'
 
+import { onSteadyClock } from '../../test/steadyClock'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
   Expanding,
@@ -66,7 +67,16 @@ function propsWith(node: Element, name: string): Record<string, unknown> {
   return fiber.memoizedProps
 }
 
+/** Expects the view with `id` to be seen part-way, two frames on. */
+async function seenPartWay(id: string): Promise<void> {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 32))
+  })
+  expect(Number(drawn(id)!.style.opacity)).within(0.01, 0.99)
+}
+
 describe('a view that grows open and collapses shut', function () {
+  onSteadyClock()
   it('draws what the screen first shows at once, and keeps it drawn while it collapses', async function () {
     const view = (open: boolean, label: string): React.ReactElement => (
       <Expanding testID="grows" open={open} gap={10}>
@@ -89,12 +99,15 @@ describe('a view that grows open and collapses shut', function () {
     await draw(view(false, 'Second'))
     expect(drawn('grows')?.textContent).eq('First')
     expect(clip('grows')).eq('hidden')
+    await seenPartWay('grows')
+    expect(parseFloat(drawn('grows')!.style.height)).within(0.01, 39.99)
     await settle()
     expect(drawn('grows')).eq(null)
     // Opened again, it grows in, clipped until it is open.
     await draw(view(true, 'Third'))
     expect(drawn('grows')?.textContent).eq('Third')
     expect(clip('grows')).eq('hidden')
+    await seenPartWay('grows')
     await settle()
     expect(clip('grows')).not.eq('hidden')
   })
@@ -106,6 +119,7 @@ describe('a view that grows open and collapses shut', function () {
       </Expanding>
     )
     expect(clip('added')).eq('hidden')
+    await seenPartWay('added')
     await settle()
     expect(clip('added')).not.eq('hidden')
   })
@@ -121,6 +135,7 @@ describe('a view that grows open and collapses shut', function () {
 })
 
 describe('a view with its own clock, or that eases its own height', function () {
+  onSteadyClock()
   /** Waits `ms` inside `act`. */
   async function wait(ms: number): Promise<void> {
     await act(async () => {
@@ -151,14 +166,15 @@ describe('a view with its own clock, or that eases its own height', function () 
     // Past the usual cross-fade it is still collapsing.
     await settle()
     expect(drawn('timed')).not.eq(null)
-    // A slow frame counts for no more than its share of the ease, so on a
-    // busy machine it runs past `ms`: it is over when the view goes.
-    while (drawn('timed') != null) await wait(REDUCED_MS)
+    // Every frame here comes on time, so it is over once `ms` is.
+    await wait(REDUCED_MS * 3)
+    expect(drawn('timed')).eq(null)
     // Opening takes as long: clipped past the usual time, then settled.
     await draw(view(true))
     await settle()
     expect(clip('timed')).eq('hidden')
-    while (clip('timed') === 'hidden') await wait(REDUCED_MS)
+    await wait(REDUCED_MS * 3)
+    expect(clip('timed')).not.eq('hidden')
   })
 
   it("with `resize`, eases an open view to its content's new height", async function () {
@@ -188,6 +204,8 @@ describe('a view with its own clock, or that eases its own height', function () 
     // Shorter again: eased back down the same way.
     layOut('sized', 20)
     expect(clip('sized')).eq('hidden')
+    await wait(40)
+    expect(parseFloat(height('sized'))).within(20.01, 79.99)
     await settle()
     expect(height('sized')).eq('20px')
   })
@@ -296,6 +314,8 @@ describe('a view with its own clock, or that eases its own height', function () 
     await settle()
     expect(height('emptied')).eq('90px')
     layOut('emptied', 0)
+    await wait(30)
+    expect(parseFloat(height('emptied'))).within(0.01, 89.99)
     await settle()
     expect(height('emptied')).eq('0px')
     layOut('emptied', 90)

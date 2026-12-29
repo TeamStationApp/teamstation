@@ -15,6 +15,7 @@ import {
   mountAssessment,
   nativeProp
 } from '../../test/assessmentUiHarness'
+import { steadily } from '../../test/steadyClock'
 import { Expanding, MOST_EASED } from '../components/Expanding'
 import { ListCard } from '../components/ListCard'
 import { SettingToggleRow } from '../components/settings/SettingToggleRow'
@@ -1353,70 +1354,85 @@ describe('the Draft3 assessment screens', () => {
     }
   })
 
-  it('turns the number into a spinner while a rating saves, then a green check, then fades the number back', async () => {
-    let finish: (version: { version: number }) => void = () => {}
-    await entry(
-      async () =>
-        await new Promise<{ version: number }>(resolve => {
-          finish = resolve
-        })
-    )
-    const status = (): HTMLElement =>
-      [
-        ...document.querySelectorAll<HTMLElement>(
-          '[data-testid="assessment-save-status"]'
-        )
-      ].find(
-        node =>
-          node.parentElement?.textContent?.includes('Ted Williams') === true
-      )!
-    const number = (): HTMLElement =>
-      [...status().querySelectorAll<HTMLElement>('[dir="auto"]')].find(
-        node => node.textContent === '10'
-      )!
-    const shown = (): number => {
-      const opacity = number().style.opacity
-      return Number(opacity === '' ? '1' : opacity)
-    }
-    expect(shown()).eq(1)
-    expect(status().querySelector('[aria-label="Saving"]')).eq(null)
-    await act(async () => {
-      document
-        .querySelector('[aria-label="Throwing for Ted Williams"]')!
-        .dispatchEvent(
-          new window.KeyboardEvent('keydown', {
-            key: 'ArrowRight',
-            bubbles: true
+  it(
+    'turns the number into a spinner while a rating saves, then a green check, then fades the number back',
+    steadily(async () => {
+      let finish: (version: { version: number }) => void = () => {}
+      await entry(
+        async () =>
+          await new Promise<{ version: number }>(resolve => {
+            finish = resolve
           })
-        )
+      )
+      const status = (): HTMLElement =>
+        [
+          ...document.querySelectorAll<HTMLElement>(
+            '[data-testid="assessment-save-status"]'
+          )
+        ].find(
+          node =>
+            node.parentElement?.textContent?.includes('Ted Williams') === true
+        )!
+      const number = (): HTMLElement =>
+        [...status().querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+          node => node.textContent === '10'
+        )!
+      const shown = (): number => {
+        const opacity = number().style.opacity
+        return Number(opacity === '' ? '1' : opacity)
+      }
+      /** How solid the number is, a look every 16 ms for `ms`. */
+      const looks = async (ms: number): Promise<number[]> => {
+        const seen: number[] = []
+        for (let passed = 0; passed < ms; passed += 16) {
+          await wait(16)
+          seen.push(shown())
+        }
+        return seen
+      }
+      const partWay = (opacity: number): boolean =>
+        opacity > 0.01 && opacity < 0.99
+      expect(shown()).eq(1)
+      expect(status().querySelector('[aria-label="Saving"]')).eq(null)
+      await act(async () => {
+        document
+          .querySelector('[aria-label="Throwing for Ted Williams"]')!
+          .dispatchEvent(
+            new window.KeyboardEvent('keydown', {
+              key: 'ArrowRight',
+              bubbles: true
+            })
+          )
+      })
+      const going = await looks(200)
+      // Saving: a spinner in the number's place, which fades out under it.
+      expect(status().querySelector('[aria-label="Saving"]')).not.eq(null)
+      going.push(...(await looks(400)))
+      expect(going.some(partWay), going.join()).eq(true)
+      expect(shown()).eq(0)
+      await act(async () => {
+        finish({ version: 2 })
+      })
+      await wait(50)
+      // Saved: the spinner fades out as the green check fades in over it.
+      expect(status().querySelector('[aria-label="Saving"]')).not.eq(null)
+      const check = status().querySelector<HTMLElement>('[aria-label="Saved"]')
+      expect(check).not.eq(null)
+      expect(check!.childElementCount).greaterThan(0)
+      expect(shown()).eq(0)
+      await wait(300)
+      expect(status().querySelector('[aria-label="Saving"]')).eq(null)
+      expect(status().querySelector('[aria-label="Saved"]')).not.eq(null)
+      // Two seconds on the check fades, and the number fades back in.
+      const back = await looks(2000 + 300 + 400)
+      expect(status().querySelector('[aria-label="Saved"]')).eq(null)
+      // The number has faded back in, on its own 300 ms.
+      expect(back.some(partWay), back.join()).eq(true)
+      expect(shown()).eq(1)
+      // The column kept its width throughout.
+      expect(status().style.width).eq(fourDigitsWidth(getTheme().rem(1)) + 'px')
     })
-    await wait(200)
-    // Saving: a spinner in the number's place, which fades out under it.
-    expect(status().querySelector('[aria-label="Saving"]')).not.eq(null)
-    await wait(400)
-    expect(shown()).eq(0)
-    await act(async () => {
-      finish({ version: 2 })
-    })
-    await wait(50)
-    // Saved: the spinner fades out as the green check fades in over it.
-    expect(status().querySelector('[aria-label="Saving"]')).not.eq(null)
-    const check = status().querySelector<HTMLElement>('[aria-label="Saved"]')
-    expect(check).not.eq(null)
-    expect(check!.childElementCount).greaterThan(0)
-    expect(shown()).eq(0)
-    await wait(300)
-    expect(status().querySelector('[aria-label="Saving"]')).eq(null)
-    expect(status().querySelector('[aria-label="Saved"]')).not.eq(null)
-    // Two seconds on the check fades, and the number fades back in.
-    await wait(2000 + 300 + 400)
-    expect(status().querySelector('[aria-label="Saved"]')).eq(null)
-    // The number then fades back in, on its own 300 ms.
-    for (let tries = 0; shown() < 1 && tries < 40; tries++) await wait(50)
-    expect(shown()).eq(1)
-    // The column kept its width throughout.
-    expect(status().style.width).eq(fourDigitsWidth(getTheme().rem(1)) + 'px')
-  })
+  )
 
   it('shows Combined and My ratings as one SegmentedPill', async () => {
     await results()

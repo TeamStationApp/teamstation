@@ -4,6 +4,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Text } from 'react-native'
 
+import { steadily } from '../../test/steadyClock'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { FadeTogether, StateCrossFade } from './StateCrossFade'
 import { REDUCED_MS } from './stateMotion'
@@ -46,6 +47,25 @@ const layers = (): string[] =>
 const layer = (id: string): HTMLElement =>
   document.querySelector(`[data-testid="layer-${id}"]`)!
 
+/** How solid a layer is drawn. */
+const solid = (id: string): number => {
+  const { opacity } = layer(id).style
+  return opacity === '' ? 1 : Number(opacity)
+}
+
+/** How solid a layer is, a look every 16 ms for `ms`. */
+async function looks(id: string, ms: number): Promise<number[]> {
+  const seen: number[] = []
+  for (let passed = 0; passed < ms; passed += 16) {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 16))
+    })
+    seen.push(solid(id))
+  }
+  return seen
+}
+const partWay = (opacity: number): boolean => opacity > 0.02 && opacity < 0.95
+
 const view = (id: string, label: string, fill = false): React.ReactElement => (
   <StateCrossFade id={id} fill={fill} layerTestID={key => 'layer-' + key}>
     <Text>{label}</Text>
@@ -63,59 +83,63 @@ describe('a view that cross-fades in place when what it shows changes', function
     expect(first.textContent).eq('One again')
   })
 
-  it('lays the old content over the new from the top, unseen by touch and by assistive tech, and lets it go after the fade', async function () {
-    await draw(view('a', 'One'))
-    const old = layer('a')
-    await draw(view('b', 'Two'))
-    // The old layer is the same view, kept where it was, now over the new.
-    expect(layers()).deep.eq(['layer-a', 'layer-b'])
-    expect(layer('a')).eq(old)
-    expect(old.textContent).eq('One')
-    const style = getComputedStyle(old)
-    expect(style.position).eq('absolute')
-    expect(style.top).eq('0px')
-    expect(style.pointerEvents).eq('none')
-    expect(old.getAttribute('aria-hidden')).eq('true')
-    expect(getComputedStyle(layer('b')).position).not.eq('absolute')
-    expect(layer('b').textContent).eq('Two')
-    await settle()
-    expect(layers()).deep.eq(['layer-b'])
-  })
+  it(
+    'lays the old content over the new from the top, unseen by touch and by assistive tech, and lets it go after the fade',
+    steadily(async function () {
+      await draw(view('a', 'One'))
+      const old = layer('a')
+      await draw(view('b', 'Two'))
+      // The old layer is the same view, kept where it was, now over the new.
+      expect(layers()).deep.eq(['layer-a', 'layer-b'])
+      expect(layer('a')).eq(old)
+      expect(old.textContent).eq('One')
+      const style = getComputedStyle(old)
+      expect(style.position).eq('absolute')
+      expect(style.top).eq('0px')
+      expect(style.pointerEvents).eq('none')
+      expect(old.getAttribute('aria-hidden')).eq('true')
+      expect(getComputedStyle(layer('b')).position).not.eq('absolute')
+      expect(layer('b').textContent).eq('Two')
+      expect((await looks('a', 48)).some(partWay)).eq(true)
+      await settle()
+      expect(layers()).deep.eq(['layer-b'])
+    })
+  )
 
-  it('takes back a layer that is still leaving when its id returns, in its place', async function () {
-    await draw(view('a', 'One'))
-    const old = layer('a')
-    await draw(view('b', 'Two'))
-    await draw(view('a', 'One back'))
-    // b, which never showed, may go at once; a is the same view again.
-    expect(layers()[0]).eq('layer-a')
-    expect(layer('a')).eq(old)
-    expect(getComputedStyle(old).position).not.eq('absolute')
-    expect(old.textContent).eq('One back')
-    await settle()
-    expect(layers()).deep.eq(['layer-a'])
-  })
+  it(
+    'takes back a layer that is still leaving when its id returns, in its place',
+    steadily(async function () {
+      await draw(view('a', 'One'))
+      const old = layer('a')
+      await draw(view('b', 'Two'))
+      await draw(view('a', 'One back'))
+      // b, which never showed, may go at once; a is the same view again.
+      expect(layers()[0]).eq('layer-a')
+      expect(layer('a')).eq(old)
+      expect(getComputedStyle(old).position).not.eq('absolute')
+      expect(old.textContent).eq('One back')
+      await settle()
+      expect(layers()).deep.eq(['layer-a'])
+    })
+  )
 
-  it('fades a new layer in once its layout holds still, the first id too when it comes back after it went', async function () {
-    const shown = (id: string): number => {
-      const opacity = layer(id).style.opacity
-      return opacity === '' ? 1 : Number(opacity)
-    }
-    await draw(view('a', 'One'))
-    // What the screen first draws shows at once.
-    expect(shown('a')).eq(1)
-    await draw(view('b', 'Two'))
-    // Not yet: it waits for its layout to hold still.
-    expect(shown('b')).eq(0)
-    await settle()
-    await settle()
-    expect(shown('b')).eq(1)
-    await draw(view('a', 'One again'))
-    expect(shown('a')).eq(0)
-    await settle()
-    await settle()
-    expect(shown('a')).eq(1)
-  })
+  it(
+    'fades a new layer in once its layout holds still, the first id too when it comes back after it went',
+    steadily(async function () {
+      await draw(view('a', 'One'))
+      // What the screen first draws shows at once.
+      expect(solid('a')).eq(1)
+      await draw(view('b', 'Two'))
+      // Not yet: it waits for its layout to hold still.
+      expect(solid('b')).eq(0)
+      expect((await looks('b', 400)).some(partWay)).eq(true)
+      expect(solid('b')).eq(1)
+      await draw(view('a', 'One again'))
+      expect(solid('a')).eq(0)
+      expect((await looks('a', 400)).some(partWay)).eq(true)
+      expect(solid('a')).eq(1)
+    })
+  )
 
   it('shows every fade part-way on a page whose frames are as slow as the fade is long', async function () {
     const shown = (id: string): number | undefined => {
@@ -150,40 +174,44 @@ describe('a view that cross-fades in place when what it shows changes', function
     expect(seen.b.some(partWay), 'the new faded: ' + seen.b.join()).eq(true)
   })
 
-  it('with `sequential`, fades the old content out in the flow first, and only then draws the new', async function () {
-    const step = (id: string, label: string): React.ReactElement => (
-      <StateCrossFade id={id} sequential layerTestID={key => 'layer-' + key}>
-        <Text>{label}</Text>
-      </StateCrossFade>
-    )
-    await draw(step('a', 'One'))
-    await draw(step('b', 'Two'))
-    // Still the old content, as it was, in the flow, while it fades out.
-    expect(layers()).deep.eq(['layer-a'])
-    expect(layer('a').textContent).eq('One')
-    expect(getComputedStyle(layer('a')).position).not.eq('absolute')
-    expect(layer('a').getAttribute('aria-hidden')).eq('true')
-    await settle()
-    expect(layers()).deep.eq(['layer-b'])
-    expect(layer('b').textContent).eq('Two')
-    // Once it has faded in, and then is asked back before it has gone: the
-    // same layer fades back in.
-    await settle()
-    await draw(step('c', 'Three'))
-    const three = layer('b')
-    await draw(step('b', 'Two again'))
-    expect(layers()).deep.eq(['layer-b'])
-    expect(layer('b')).eq(three)
-    expect(layer('b').getAttribute('aria-hidden')).not.eq('true')
-    // Under load the old layer may have faded out before it was asked
-    // back; either way it ends showing the new words.
-    for (let tries = 0; tries < 20; tries++) {
+  it(
+    'with `sequential`, fades the old content out in the flow first, and only then draws the new',
+    steadily(async function () {
+      const step = (id: string, label: string): React.ReactElement => (
+        <StateCrossFade id={id} sequential layerTestID={key => 'layer-' + key}>
+          <Text>{label}</Text>
+        </StateCrossFade>
+      )
+      await draw(step('a', 'One'))
+      await draw(step('b', 'Two'))
+      // Still the old content, as it was, in the flow, while it fades out.
+      expect(layers()).deep.eq(['layer-a'])
+      expect(layer('a').textContent).eq('One')
+      expect(getComputedStyle(layer('a')).position).not.eq('absolute')
+      expect(layer('a').getAttribute('aria-hidden')).eq('true')
+      expect((await looks('a', 48)).some(partWay)).eq(true)
       await settle()
-      if (layer('b').textContent === 'Two again') break
-    }
-    expect(layers()).deep.eq(['layer-b'])
-    expect(layer('b').textContent).eq('Two again')
-  })
+      expect(layers()).deep.eq(['layer-b'])
+      expect(layer('b').textContent).eq('Two')
+      // Once it has faded in, and then is asked back before it has gone: the
+      // same layer fades back in.
+      expect((await looks('b', 400)).some(partWay)).eq(true)
+      expect(solid('b')).eq(1)
+      await draw(step('c', 'Three'))
+      const three = layer('b')
+      await draw(step('b', 'Two again'))
+      expect(layers()).deep.eq(['layer-b'])
+      expect(layer('b')).eq(three)
+      expect(layer('b').getAttribute('aria-hidden')).not.eq('true')
+      // It had not gone, so it shows the new words at once.
+      expect(layer('b').textContent).eq('Two again')
+      await settle()
+      await settle()
+      expect(layers()).deep.eq(['layer-b'])
+      expect(layer('b').textContent).eq('Two again')
+      expect(solid('b')).eq(1)
+    })
+  )
 
   it('with `sequential`, swaps its content in the layer that stays, so what the two share keeps its view and its focus', async function () {
     const list = (id: string, names: string[]): React.ReactElement => (
