@@ -65,6 +65,7 @@
 - changed: A text field's border eases as the field takes focus or shows an error, its error line grows in and closes, and on the web the time fields of a day turned off in a week of hours dim smoothly
 - fixed: In the Android app, a field that can be edited again after being read-only gets its solid border back, instead of staying dashed
 - fixed: On the phone apps, a video that was playing when you left the app plays on from where it stopped when you come back, instead of staying paused until you tap it; one you paused stays paused
+- fixed: On an iPhone, a live game that comes back as a black picture after you have been away from the app loads itself again and plays on from where you left it, instead of staying black
 - fixed: On the phone apps, a live game loaded again after a lost connection plays on by itself, instead of sometimes standing paused until you tap it
 - fixed: In the phone apps, with Reduce Motion turned on while a screen is open, a message or panel that comes again on it stays, instead of fading in and then vanishing
 - fixed: In the iPhone app, a schedule block's edge held and dragged in a week of hours stays under the finger, instead of ending up to an hour short of it

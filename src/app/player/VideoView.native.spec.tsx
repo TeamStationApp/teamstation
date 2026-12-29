@@ -347,14 +347,22 @@ describe("the phone's picture and the app's absence (U13)", function () {
     expect(handle!.external).equals(false)
   })
 
-  it('tells the handle of a lost audio route', async function () {
+  it('tells the handle of a lost audio route, and whether AVPlayer has a picture', async function () {
     await show({ onHandle })
     await act(async () => {
       await handle!.play()
     })
+    const pictures: string[] = []
+    handle!.addEventListener('canplay', () => pictures.push('canplay'))
     const player = drawnVideos.at(-1)!.props as {
       onAudioBecomingNoisy: () => void
+      onReadyForDisplay: (data?: { isReadyForDisplay: boolean }) => void
     }
+    player.onReadyForDisplay({ isReadyForDisplay: false })
+    expect(pictures).deep.equals([])
+    player.onReadyForDisplay({ isReadyForDisplay: true })
+    expect(pictures).deep.equals(['canplay'])
+
     await becomes('inactive')
     await act(async () => {
       player.onAudioBecomingNoisy()

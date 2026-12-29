@@ -9,7 +9,8 @@ import {
   RETURN_REPORT_MS,
   ROUTE_REPORT_MS,
   RUN_ON_MS,
-  SEEKABLE_QUIET_MS
+  SEEKABLE_QUIET_MS,
+  UNSEEN_MS
 } from './nativeVideoHandle'
 
 /** The calls a handle makes on the player, in order. */
@@ -1235,6 +1236,7 @@ describe('NativeVideoHandle when the app leaves and comes back', function () {
     let now = 100_000
     const handle = new NativeVideoHandle(
       () => undefined,
+      () => now,
       () => now
     )
     const { ref, calls } = fakePlayer()
@@ -2093,30 +2095,421 @@ describe('NativeVideoHandle when the app leaves and comes back', function () {
     expect(handle.leftOffSec).equals(50)
   })
 
-  it('U46 marks a picture held for its load as one meant to be playing, and leaves the load to play it', async function () {
-    for (const pictured of [false, true]) {
-      const { handle, heard, turn } = await playing()
+  describe('and the player plays on with no picture', function () {
+    /** Back after 90 s from the background, and told of any missing picture. */
+    async function returned(): Promise<Away & { unseen: number[] }> {
+      const away = await playing()
+      const unseen: number[] = []
+      away.handle.onUnseen = () => {
+        unseen.push(away.handle.currentTime)
+      }
+      away.leave()
+      // What AVPlayer says of its picture as it leaves is not the return's.
+      away.handle.handleReadyForDisplay()
+      away.turn(90_000)
+      away.handle.appReturned()
+      return { ...away, unseen }
+    }
+
+    it('U25 says so once, after a second of playing, with the place it came back at', async function () {
+      const { says, run, unseen } = await returned()
+      // Not yet playing: the wait has not begun.
+      run(5000)
+      expect(unseen).deep.equals([])
+      says(true)
+      run(UNSEEN_MS)
+      expect(unseen).deep.equals([])
+      run(250)
+      expect(unseen).deep.equals([15])
+      run(60_000)
+      expect(unseen).deep.equals([15])
+    })
+
+    it('U25 gives that place though the player has jumped on, and though the mark was let go', async function () {
+      const jumped = await returned()
+      jumped.says(true)
+      jumped.at(40)
+      jumped.run(UNSEEN_MS)
+      expect(jumped.unseen).deep.equals([15])
+
+      const { handle, says, run, unseen } = await returned()
+      says(true)
+      for (let ran = 0; ran < RUN_ON_MS; ran += 750) {
+        run(750)
+        handle.handleBuffer({ isBuffering: true })
+        run(250)
+        handle.handleBuffer({ isBuffering: false })
+      }
+      expect(handle.leftOffSec).equals(null)
+      expect(unseen).deep.equals([])
+      run(UNSEEN_MS + 250)
+      expect(unseen).deep.equals([15])
+    })
+
+    it('U26 says nothing once the player has a picture, fails or loads again', async function () {
+      const ends: Array<(handle: NativeVideoHandle) => void> = [
+        handle => {
+          handle.handleReadyForDisplay()
+        },
+        handle => {
+          handle.handleError(failure)
+        },
+        handle => {
+          handle.reload()
+        },
+        handle => {
+          handle.reset()
+        },
+        handle => {
+          handle.external = true
+        }
+      ]
+      for (const end of ends) {
+        const { handle, says, run, unseen } = await returned()
+        says(true)
+        run(500)
+        end(handle)
+        await handle.play()
+        says(true)
+        run(5000)
+        expect(unseen).deep.equals([])
+      }
+    })
+
+    it('U26 waits out a player that stands still or has run short', async function () {
+      const { handle, turn, says, at, run, unseen } = await returned()
+      says(true)
+      for (let looks = 0; looks < 20; looks++) {
+        turn(250)
+        at(15)
+      }
+      handle.handleBuffer({ isBuffering: true })
+      run(5000)
+      expect(unseen).deep.equals([])
+    })
+
+    it('U27 leaves a picture the viewer pauses paused, and waits for one again when it is played on', async function () {
+      for (const seen of [false, true]) {
+        const { handle, turn, says, run, unseen } = await returned()
+        says(true)
+        run(500)
+        handle.pause()
+        says(false)
+        turn(60_000)
+        run(5000)
+        expect(unseen).deep.equals([])
+        expect(handle.paused).equals(true)
+        // What was paused may have a picture after all.
+        if (seen) handle.handleReadyForDisplay({ isReadyForDisplay: true })
+        await handle.play()
+        says(true)
+        run(UNSEEN_MS)
+        expect(unseen).deep.equals([])
+        run(5000)
+        expect(unseen).deep.equals(seen ? [] : [15])
+      }
+    })
+
+    it('U27 waits for one again after Control Center, and after a pause that lasts through a short absence', async function () {
+      const covered = await returned()
+      covered.says(true)
+      covered.run(500)
+      covered.handle.appLeft(false)
+      covered.run(5000)
+      expect(covered.unseen).deep.equals([])
+      covered.handle.appReturned()
+      covered.run(UNSEEN_MS)
+      expect(covered.unseen).deep.equals([])
+      covered.run(250)
+      expect(covered.unseen).deep.equals([15])
+
+      const { handle, turn, says, run, unseen } = await returned()
+      says(true)
+      run(500)
+      handle.pause()
+      says(false)
+      handle.appLeft(true)
+      turn(2000)
+      handle.appReturned()
+      turn(5000)
+      expect(unseen).deep.equals([])
+      await handle.play()
+      says(true)
+      run(UNSEEN_MS + 250)
+      expect(unseen).deep.equals([15])
+    })
+
+    it('U42 takes only a true for a picture, and a word with no value as before', async function () {
+      for (const [data, waits] of [
+        [{ isReadyForDisplay: false }, true],
+        [{ isReadyForDisplay: true }, false],
+        [{}, false],
+        [undefined, false]
+      ] as const) {
+        const { handle, says, run, unseen } = await returned()
+        const said: string[] = []
+        for (const name of ['canplay', 'loadeddata'] as const)
+          handle.addEventListener(name, () => said.push(name))
+        handle.handleReadyForDisplay(data)
+        expect(said).deep.equals(waits ? [] : ['canplay', 'loadeddata'])
+        says(true)
+        run(UNSEEN_MS + 250)
+        expect(unseen).deep.equals(waits ? [15] : [])
+      }
+    })
+
+    it('U43 waits for none when AVPlayer says it has one just before the app is back', async function () {
+      for (const [beforeMs, lost, waits] of [
+        [400, false, false],
+        [RETURN_REPORT_MS, false, false],
+        [RETURN_REPORT_MS + 1, false, false],
+        [60_000, false, false],
+        [400, true, true]
+      ] as const) {
+        const { handle, leave, turn, says, run } = await playing()
+        let told = 0
+        handle.onUnseen = () => {
+          told += 1
+        }
+        leave()
+        handle.handleReadyForDisplay({ isReadyForDisplay: false })
+        turn(3000)
+        handle.handleReadyForDisplay({ isReadyForDisplay: true })
+        turn(beforeMs)
+        if (lost) handle.handleReadyForDisplay({ isReadyForDisplay: false })
+        handle.appReturned()
+        // The leaving's stop, said once more.
+        says(false)
+        says(true)
+        run(UNSEEN_MS + 250)
+        expect(told, `${beforeMs} ms, lost ${lost}`).equals(waits ? 1 : 0)
+      }
+    })
+
+    it('U43 takes no old word for the return’s when the picture was not said to go', async function () {
+      for (const [beforeMs, waits] of [
+        [RETURN_REPORT_MS, false],
+        [RETURN_REPORT_MS + 1, true]
+      ] as const) {
+        const { handle, leave, turn, says, run } = await playing()
+        let told = 0
+        handle.onUnseen = () => {
+          told += 1
+        }
+        // Back once, and covered: that word is not about what comes next.
+        handle.appLeft(false)
+        handle.handleReadyForDisplay({ isReadyForDisplay: false })
+        handle.handleReadyForDisplay({ isReadyForDisplay: true })
+        leave()
+        turn(3000)
+        handle.handleReadyForDisplay({ isReadyForDisplay: true })
+        turn(beforeMs)
+        handle.appReturned()
+        says(true)
+        run(UNSEEN_MS + 250)
+        expect(told, `${beforeMs} ms`).equals(waits ? 1 : 0)
+      }
+    })
+
+    /** Home and straight back: the player has said nothing of it. */
+    async function straightBack(): Promise<Away & { unseen: number[] }> {
+      const away = await playing()
+      const unseen: number[] = []
+      away.handle.onUnseen = () => {
+        unseen.push(away.handle.currentTime)
+      }
+      away.handle.appLeft(false)
+      away.handle.appLeft(true)
+      away.run(500)
+      away.handle.appReturned()
+      return { ...away, unseen }
+    }
+
+    it('U40 waits for no picture of a player that was never stopped', async function () {
+      const { handle, heard, says, run, turn, unseen } = await straightBack()
+      run(RETURN_REPORT_MS + 250)
+      // A stop later on is a pause, and its play another matter.
+      says(false)
+      turn(500)
+      await handle.play()
+      says(true)
+      run(10_000)
+      expect(unseen).deep.equals([])
+      expect(heard).deep.equals(['pause', 'play', 'playing'])
+    })
+
+    it('U40 waits for one when the leaving’s stop is said just after the return, or just before the leaving', async function () {
+      const late = await straightBack()
+      late.turn(RETURN_REPORT_MS)
+      late.says(false)
+      late.says(true)
+      late.run(UNSEEN_MS)
+      expect(late.unseen).deep.equals([])
+      late.run(250)
+      expect(late.unseen).deep.equals([15.5])
+
+      const early = await playing()
+      const unseen: number[] = []
+      early.handle.onUnseen = () => {
+        unseen.push(early.handle.currentTime)
+      }
+      early.says(false)
+      early.handle.appLeft(true)
+      early.turn(90_000)
+      early.handle.appReturned()
+      early.says(true)
+      early.run(UNSEEN_MS + 250)
+      expect(unseen).deep.equals([15])
+    })
+
+    it('U40 waits for one stopped in mid-seek, and for one still due when the app leaves again', async function () {
+      const { handle, says, run, turn, unseen } = await straightBack()
+      handle.appLeft(true)
+      handle.handlePlaybackState({ isPlaying: false, isSeeking: true })
+      turn(5000)
+      handle.appReturned()
+      // Away again before it has played: it has no second stop to report.
+      turn(200)
+      handle.appLeft(true)
+      turn(5000)
+      handle.appReturned()
+      says(true)
+      run(UNSEEN_MS + 250)
+      expect(unseen).deep.equals([15.5])
+    })
+
+    it('U40 takes no pause of the viewer’s just after the return for the leaving’s stop', async function () {
+      const { handle, says, run, turn, unseen } = await straightBack()
+      turn(300)
+      handle.pause()
+      says(false)
+      turn(300)
+      await handle.play()
+      says(true)
+      run(5000)
+      expect(unseen).deep.equals([])
+    })
+
+    it('U28 takes a seek made meanwhile for the place, and waits afresh', async function () {
+      const { handle, says, run, at, unseen } = await returned()
+      says(true)
+      run(750)
+      handle.currentTime = 5
+      handle.handleSeek(seeked(5))
+      at(5)
+      run(750)
+      expect(unseen).deep.equals([])
+      run(500)
+      expect(unseen).deep.equals([5])
+    })
+
+    it('U29 waits afresh when the app leaves for the background again', async function () {
+      const { handle, says, run, turn, unseen } = await returned()
+      says(true)
+      run(750)
+      handle.appLeft(true)
+      says(false)
+      turn(5000)
+      expect(unseen).deep.equals([])
+      handle.appReturned()
+      says(true)
+      run(UNSEEN_MS)
+      expect(unseen).deep.equals([])
+      run(250)
+      expect(unseen).has.length(1)
+    })
+
+    it('U35 says a pause made while its load has yet to bring a picture, once', async function () {
+      const { handle, heard, says, run } = await returned()
+      handle.onUnseen = () => {
+        handle.reload(true)
+      }
+      says(true)
+      heard.length = 0
+      run(UNSEEN_MS + 250)
+      expect(handle.leftOffSec).equals(15)
+      // The replaced player's last word, which is no pause.
+      says(false)
+      expect(heard).deep.equals([])
+      handle.pause()
+      handle.pause()
+      expect(heard).deep.equals(['pause'])
+      expect(handle.paused).equals(true)
+    })
+
+    it('U46 marks a picture held for its load as one meant to be playing, and leaves the load to play it', async function () {
+      for (const pictured of [false, true]) {
+        const { handle, heard, turn } = await playing()
+        handle.reload(true)
+        handle.appLeft(true)
+        expect(handle.interrupted).equals(true)
+        expect(handle.leftOffSec).equals(15)
+        if (pictured) {
+          handle.handleReadyForDisplay()
+          await handle.play()
+          expect(heard, 'held by the absence now').deep.equals(['pause'])
+        }
+        turn(90_000)
+        handle.appReturned()
+        expect(handle.paused).equals(!pictured)
+        await handle.play()
+        expect(handle.paused).equals(false)
+      }
+      // A load that failed meanwhile is asked for again.
+      const { handle, heard } = await playing()
       handle.reload(true)
       handle.appLeft(true)
-      expect(handle.interrupted).equals(true)
-      expect(handle.leftOffSec).equals(15)
-      if (pictured) {
-        handle.handleReadyForDisplay()
-        await handle.play()
-        expect(heard, 'held by the absence now').deep.equals(['pause'])
-      }
-      turn(90_000)
+      handle.handleError(failure)
       handle.appReturned()
-      expect(handle.paused).equals(!pictured)
-      await handle.play()
-      expect(handle.paused).equals(false)
-    }
-    // A load that failed meanwhile is asked for again.
-    const { handle, heard } = await playing()
-    handle.reload(true)
-    handle.appLeft(true)
-    handle.handleError(failure)
-    handle.appReturned()
-    expect(heard).deep.equals(['play'])
+      expect(heard).deep.equals(['play'])
+    })
+
+    it('U30 expects no picture of Android, a grid’s tile, another screen, a picture paused before or during the absence, or an app that was only inactive', async function () {
+      const setups: Array<(handle: NativeVideoHandle) => void> = [
+        handle => {
+          handle.engine = 'exoplayer'
+        },
+        handle => {
+          handle.playsOnReturn = false
+        },
+        handle => {
+          handle.external = true
+        },
+        handle => {
+          handle.pause()
+        },
+        handle => {
+          handle.appLeft(true)
+          handle.pause()
+        }
+      ]
+      for (const setup of setups) {
+        const { handle, says, run } = await playing()
+        let told = false
+        handle.onUnseen = () => {
+          told = true
+        }
+        setup(handle)
+        handle.appLeft(true)
+        says(false)
+        handle.appReturned()
+        await handle.play()
+        says(true)
+        run(5000)
+        expect(told).equals(false)
+      }
+      const { handle, says, run } = await playing()
+      let told = false
+      handle.onUnseen = () => {
+        told = true
+      }
+      handle.appLeft(false)
+      says(false)
+      run(5000)
+      handle.appReturned()
+      says(true)
+      run(5000)
+      expect(told).equals(false)
+    })
   })
 })

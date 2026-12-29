@@ -112,6 +112,11 @@ export function attachHls(
    * not, and a failed AVPlayer raises no second error to set it again.
    */
   let failedAt: number | null = null
+  /**
+   * `failedAt` stands for a picture that never came, not for an error: the
+   * reload's own picture ends it, wherever the viewer goes next.
+   */
+  let onlyUnseen = false
   /** A reload has yet to open: what is reported is the replaced player's. */
   let opening = false
   /**
@@ -198,6 +203,26 @@ export function attachHls(
         hasFailed
       )
     : undefined
+  // Back from the background it plays on with no picture and no error, which
+  // neither the ladder nor the live watch would ever act on. Loaded again as
+  // the live watch does. It counts as failed until it has a picture, so the
+  // watch loads again a load that says nothing; one that fails is the
+  // ladder's, which can be a second load when no picture follows the error
+  // within its wait.
+  if (singleLive) {
+    handle.onUnseen = () => {
+      if (!intent.wantsToPlay()) return
+      failedAt = handle.currentTime
+      onlyUnseen = true
+      restart('stall_reload')
+    }
+  }
+  // Said only of a picture, unlike `canplay`.
+  const pictured = (): void => {
+    if (onlyUnseen) failedAt = null
+    onlyUnseen = false
+  }
+  handle.addEventListener('loadeddata', pictured)
   const onPlay = (): void => {
     wantsToPlay = true
     if (failed) restart('reload')
@@ -246,6 +271,7 @@ export function attachHls(
     }
     failed = true
     failedAt ??= handle.currentTime
+    onlyUnseen = false
     const now = Date.now()
     if (firstFailureAt === 0) firstFailureAt = now
     if (now - firstFailureAt > patience) {
@@ -296,6 +322,8 @@ export function attachHls(
     handle.removeEventListener('play', onPlay)
     handle.removeEventListener('pause', onPause)
     handle.removeEventListener('canplay', recovered)
+    handle.removeEventListener('loadeddata', pictured)
     handle.onError = null
+    handle.onUnseen = null
   }
 }
