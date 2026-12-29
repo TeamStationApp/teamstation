@@ -1241,6 +1241,54 @@ describe('account merges preserve distinct physical scoring roles', function () 
         { id: 'tem_far_away', name: 'Far Owls' }
       ])
       .execute()
+    /**
+     * The other session that keeps a vacuum of this database from marking
+     * pages: the one with the oldest transaction or snapshot. One that only
+     * vacuums keeps none from it.
+     */
+    const oldestSession = async (db: AccountHarness['db']): Promise<string> => {
+      const { rows } = await sql<{ holder: string }>`
+        select concat_ws(', ', 'pid ' || pid, backend_type,
+          nullif(application_name, ''), state,
+          'xid ' || backend_xid, 'xmin ' || backend_xmin,
+          greatest(age(backend_xid), age(backend_xmin)) || ' behind',
+          'in its transaction for ' || (clock_timestamp() - xact_start),
+          left(query, 200)) as holder
+        from pg_stat_activity
+        where coalesce(backend_xid, backend_xmin) is not null
+          and pid <> pg_backend_pid()
+          and pid not in (select pid from pg_stat_progress_vacuum)
+          and (datname = current_database() or datname is null)
+        order by greatest(age(backend_xid), age(backend_xmin)) desc limit 1`.execute(
+        db
+      )
+      return rows[0]?.holder ?? 'none'
+    }
+    /**
+     * Vacuums a table until every page of it is marked all-visible. A vacuum
+     * doesn't wait: it leaves a page unmarked while another session's snapshot
+     * may not see all its rows yet, and such a page adds its rows to the count
+     * below.
+     */
+    const vacuumed = async (
+      db: AccountHarness['db'],
+      table: string
+    ): Promise<void> => {
+      const giveUp = Date.now() + 10000
+      for (;;) {
+        await sql`vacuum (analyze) ${sql.table(table)}`.execute(db)
+        const { rows } = await sql<{ unmarked: number }>`
+          select relpages - relallvisible as unmarked
+          from pg_class where oid = ${table}::regclass`.execute(db)
+        const { unmarked } = rows[0]
+        if (unmarked === 0) return
+        if (Date.now() > giveUp)
+          throw new Error(
+            `Vacuum left ${unmarked} pages of ${table} unmarked. The oldest session in its way: ${await oldestSession(db)}`
+          )
+        await new Promise(resolve => setTimeout(resolve, 50))
+      }
+    }
     /** Finished games of two other teams, each with a play of theirs. */
     const addGames = async (from: number, to: number): Promise<void> => {
       await fixture.db.connection().execute(async db => {
@@ -1263,7 +1311,7 @@ describe('account merges preserve distinct physical scoring roles', function () 
             'event_players',
             'memberships'
           ])
-            await sql`vacuum (analyze) ${sql.table(table)}`.execute(db)
+            await vacuumed(db, table)
         } finally {
           await sql`reset synchronous_commit`.execute(db)
         }
