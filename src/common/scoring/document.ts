@@ -1782,7 +1782,9 @@ export const HIGHLIGHT_CREDITED = {
     'sac_fly_double_play',
     'sac_bunt',
     'sac_bunt_double_play',
-    'sac_slap'
+    'sac_slap',
+    // The engine's out, not a fielder's: the batter hit it.
+    'ts_hr_over_limit'
   ]),
   pitcher: new Set([
     'strikeout',
@@ -1807,8 +1809,7 @@ export const HIGHLIGHT_CREDITED = {
     'pickoff_3b',
     'pickoff_caught_stealing_2b',
     'pickoff_caught_stealing_3b',
-    'pickoff_caught_stealing_home',
-    'ts_hr_over_limit'
+    'pickoff_caught_stealing_home'
   ]),
   nobody: new Set([
     'fielders_choice',

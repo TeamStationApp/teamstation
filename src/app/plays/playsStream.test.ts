@@ -307,6 +307,40 @@ describe('the plays stream', function () {
     )
   })
 
+  it('says a home run over the limit as the batter’s out, crediting no fielder', function () {
+    const plays = copy(final.plays) as Array<Record<string, any>>
+    plays[19].result.eventType = 'ts_hr_over_limit'
+    plays[19].result.event = 'Home Run Over Limit'
+    // The engine gives the catcher the putout, as an automatic out.
+    plays[19].runners[0].credits = [
+      {
+        player: { id: 1, fullName: 'Will Smith' },
+        credit: 'f_putout',
+        position: {
+          code: '2',
+          name: 'Catcher',
+          type: 'Catcher',
+          abbreviation: 'C'
+        }
+      }
+    ]
+    const line = lineAt(stream(plays as GumboPlay[]), 19)
+    expect(line.sentence).equals(
+      'Aaron Judge homers over the limit and is out.'
+    )
+    expect(line.lead).equals(line.sentence)
+    expect(line.detail).equals(null)
+  })
+
+  it('says a sacrifice slap as the batter’s', function () {
+    const plays = copy(final.plays) as Array<Record<string, any>>
+    plays[19].result.eventType = 'sac_slap'
+    plays[19].result.event = 'Sacrifice Slap'
+    const line = lineAt(stream(plays as GumboPlay[]), 19)
+    expect(line.sentence).equals('Aaron Judge hits a sacrifice slap.')
+    expect(line.detail).equals('Rowan Pell (2B)')
+  })
+
   it('says an out of a batter the play does not name from the batter’s side', function () {
     const plays = copy(final.plays) as Array<Record<string, any>>
     const strikeout = plays.find(play => play.result.eventType === 'strikeout')!
