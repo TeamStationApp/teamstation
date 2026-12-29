@@ -4,6 +4,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { HttpError } from '../../common/errors'
+import { onSteadyClock } from '../../test/steadyClock'
 import { fakeWindowSize } from '../../test/windowSize'
 import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -180,6 +181,9 @@ async function confirmDelete(words: string): Promise<void> {
 }
 
 describe('optimistic own delete on the conversation screen', function () {
+  // D10 reads the spotlight's exit part-way.
+  onSteadyClock()
+
   it('D9: shows an own message deleted before the server answers, and brings back one that failed', async function () {
     const f = await screen()
     await confirmDelete('my second words')

@@ -21,6 +21,7 @@ import { confirmedChatAgeHooks } from '../../test/chatAgeTesting'
 import { CHAT_USER, FakeKeys, MemoryStore } from '../../test/chatKeysFake'
 import { FakeSearchServer } from '../../test/fakeSearchSocket'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
+import { steadily } from '../../test/steadyClock'
 import { windowSize } from '../../test/tessTestKit'
 import { App } from '../App'
 import { lstrings } from '../locales/strings'
@@ -726,49 +727,52 @@ describe('shared chat device approvals', function () {
     expect(calls).equals(2)
   })
 
-  it('keeps a slow inbox read alive across unchanged polls and refreshes it after a decision', async function () {
-    const { fake, controller, client, pending } = await fixture()
-    const notifications = client.notifications.bind(client)
-    let calls = 0
-    let release!: () => void
-    let released = false
-    const blocked = new Promise<void>(resolve => {
-      release = resolve
+  it(
+    'keeps a slow inbox read alive across unchanged polls and refreshes it after a decision',
+    steadily(async function () {
+      const { fake, controller, client, pending } = await fixture()
+      const notifications = client.notifications.bind(client)
+      let calls = 0
+      let release!: () => void
+      let released = false
+      const blocked = new Promise<void>(resolve => {
+        release = resolve
+      })
+      client.notifications = async options => {
+        calls++
+        if (!released) await blocked
+        return await notifications(options)
+      }
+      await render(
+        <DeviceApprovalContext.Provider value={controller}>
+          <NotificationsScreen client={client} onOpen={() => {}} />
+        </DeviceApprovalContext.Provider>
+      )
+      await until('inbox request', () => calls > 0)
+      const initialCalls = calls
+      const revision = controller.snapshot().revision
+      await act(async () => {
+        await delay(5100)
+        await controller.refresh()
+        released = true
+        release()
+      })
+      // Its card fades in. `until` would ring the bell meanwhile, a read of its own.
+      await settle(300)
+      expect(button('Approve Test phone'), 'slow inbox result').not.equals(
+        undefined
+      )
+      expect(calls).equals(initialCalls)
+      expect(controller.snapshot().revision).equals(revision)
+      await press('Decline Test phone')
+      await until('decision refresh', () => calls > initialCalls)
+      expect(fake.links.find(link => link.id === pending.id)?.declined).equals(
+        true
+      )
+      await press('History')
+      await until('declined history', () => text().includes('Declined'))
     })
-    client.notifications = async options => {
-      calls++
-      if (!released) await blocked
-      return await notifications(options)
-    }
-    await render(
-      <DeviceApprovalContext.Provider value={controller}>
-        <NotificationsScreen client={client} onOpen={() => {}} />
-      </DeviceApprovalContext.Provider>
-    )
-    await until('inbox request', () => calls > 0)
-    const initialCalls = calls
-    const revision = controller.snapshot().revision
-    await act(async () => {
-      await delay(5100)
-      await controller.refresh()
-      released = true
-      release()
-    })
-    // Its card fades in. `until` would ring the bell meanwhile, a read of its own.
-    await settle(300)
-    expect(button('Approve Test phone'), 'slow inbox result').not.equals(
-      undefined
-    )
-    expect(calls).equals(initialCalls)
-    expect(controller.snapshot().revision).equals(revision)
-    await press('Decline Test phone')
-    await until('decision refresh', () => calls > initialCalls)
-    expect(fake.links.find(link => link.id === pending.id)?.declined).equals(
-      true
-    )
-    await press('History')
-    await until('declined history', () => text().includes('Declined'))
-  })
+  )
 
   it('refreshes notification consumers when an own-device request disappears', async function () {
     const { fake, controller } = await fixture()
