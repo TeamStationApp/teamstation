@@ -284,6 +284,36 @@ const rosterLists = (): Element[] => [
 ]
 
 /**
+ * A player's row in the roster of `side`, once it takes a press. Both teams
+ * have a Mookie Betts, and for a moment after a change of team the other
+ * team's list is still on the page, fading out: until then there is none.
+ */
+const rowOn = (
+  side: 'Away' | 'Home',
+  name: string
+): HTMLElement | undefined => {
+  const [list, ...leaving] = rosterLists()
+  const chosen = document
+    .querySelector(`[aria-label="${side} Team"]`)
+    ?.getAttribute('aria-selected')
+  if (list == null || leaving.length > 0 || chosen !== 'true') return undefined
+  return [
+    ...list.querySelectorAll<HTMLElement>('[role="button"][aria-label]')
+  ].find(
+    node =>
+      node.getAttribute('aria-label')!.startsWith(`${name},`) &&
+      node.getAttribute('aria-disabled') !== 'true'
+  )
+}
+const pressOn = async (side: 'Away' | 'Home', name: string): Promise<void> => {
+  await waitFor(() => rowOn(side, name) != null)
+  await act(async () => {
+    rowOn(side, name)!.click()
+  })
+  await settle()
+}
+
+/**
  * Opens the rosters on `side` until `shown` holds, closing and opening them
  * again as a person would when a busy server refused a read: each opening
  * reads the roles and both rosters. When it never holds, it says what the
@@ -468,7 +498,7 @@ describe('actual App scoring player Settings return', function () {
               ?.getAttribute('aria-selected')
           ).equals('true')
           await press('Home Team')
-          await press('Mookie Betts,')
+          await pressOn('Home', 'Mookie Betts')
           await waitFor(
             () => document.body.textContent?.includes('JERSEY NUMBER') === true
           )
@@ -730,15 +760,10 @@ describe('actual App scoring player Settings return', function () {
         await waitFor(
           () =>
             document.querySelector('[aria-label="Loading team roster"]') ==
-              null &&
-            [...document.querySelectorAll('[role="button"][aria-label]')].some(
-              node =>
-                node.getAttribute('aria-label')?.startsWith('Mookie Betts,') ===
-                  true && node.getAttribute('aria-disabled') !== 'true'
-            )
+              null && rowOn('Home', 'Mookie Betts') != null
         )
         fixture.pauseRoleReads(true)
-        await press('Mookie Betts,')
+        await pressOn('Home', 'Mookie Betts')
         expect(currentRoute()).includes({
           name: 'player',
           userId: userIdOfGumbo(200),
