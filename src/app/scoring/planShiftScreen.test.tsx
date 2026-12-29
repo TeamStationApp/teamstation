@@ -11,13 +11,19 @@ import type { GameLineupsResponse, TeamStationClient } from '../../common/api'
 import type { PlanCell } from '../../common/gamePlan'
 import type { GameSocketEvent } from '../../common/gameSocket'
 import { ScoringSession as GameSession } from '../../common/scoring/session'
+import { userIdOfGumbo } from '../../common/userId'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
 import { fieldServer, memoryStorage } from '../../test/offlineFieldServer'
 import { prepareOffline } from '../../test/offlineSetTesting'
 import { PLAN_START, PLAN_SWAPPED } from '../../test/scoringPlans'
 import { scoringRoster, scoringSession } from '../../test/scoringSession'
+import { steadily } from '../../test/steadyClock'
 import { testCachingClient } from '../../test/testCachingClient'
-import { cacheFileName, openCacheStore } from '../sync/cacheStore'
+import {
+  cacheFileName,
+  openCacheStore,
+  type PlayersMade
+} from '../sync/cacheStore'
 import { CachingClient } from '../sync/cachingClient'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { startingSetup, teamsOf } from './developmentSession'
@@ -168,7 +174,10 @@ type Answer = (teamId: string, inning: number) => Promise<Response> | Response
  * `innings` does: a fetch of its own, so a failure is the client's as it is
  * live. Every path it asks for is kept.
  */
-async function scoring(innings: Answer): Promise<{
+async function scoring(
+  innings: Answer,
+  made?: PlayersMade
+): Promise<{
   changes: FakeChanges
   asked: string[]
   roster: () => Promise<number>
@@ -193,6 +202,7 @@ async function scoring(innings: Answer): Promise<{
         : await innings(inning[1], Number(inning[2]))
     }
   })
+  if (made != null) client.playersMade = () => made
   client.game = async () => gameFixture
   client.roster = async teamId =>
     scoringRoster(teamId === gameFixture.awayTeamId ? 1 : 10)
@@ -249,6 +259,37 @@ describe('plan innings on the scoring screen', function () {
     expect(planNotice()).equals(null)
     expect(syncNotice()).equals(undefined)
   })
+
+  it(
+    'finds a player this phone made by the server’s id the plan has, though his jersey changed since',
+    steadily(async () => {
+      // The game has him as 12, the phone's id: he was made in it.
+      const made: PlayersMade = new Map([
+        [
+          12,
+          {
+            serverId: 902,
+            userId: userIdOfGumbo(902),
+            cardId: userIdOfGumbo(12)
+          }
+        ]
+      ])
+      const { home } = await scoring((teamId, inning) => {
+        const rows = column(10, PLAN_SWAPPED) as Array<{
+          player: { gumboId: number; jersey: string }
+        }>
+        Object.assign(rows[2].player, { gumboId: 902, jersey: '77' })
+        return json(200, {
+          teamId,
+          inning,
+          column: teamId === 'home' ? rows : []
+        })
+      }, made)
+      await endHalf()
+      await endHalf()
+      expect(await home()).deep.equals(fielded(PLAN_SWAPPED))
+    })
+  )
 
   const failures: Array<[string, () => Response]> = [
     [
