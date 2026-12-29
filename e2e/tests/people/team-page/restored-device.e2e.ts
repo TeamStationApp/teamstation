@@ -27,7 +27,6 @@ import {
   viewportOf
 } from '../../../rigs/people/restoredDeviceLogic'
 import { signOutFromAccount } from '../../../rigs/people/signOutPhone'
-import { exactly } from '../../../rigs/search/searchRig'
 
 /**
  * The restored team page in the phone app: Home's team row opening the
@@ -84,8 +83,6 @@ interface Phone {
   /** Types `value` into the field `label`, clearing what it held. */
   input: (label: string, value: string) => Promise<void>
   show: (text: string) => Promise<void>
-  /** Scrolls down to `text`, which a short screen has below the fold. */
-  scrollDownTo: (text: string) => Promise<void>
   /** Back one screen: Android's Back, or the header's Back on iOS, which has none. */
   back: () => Promise<void>
 }
@@ -104,9 +101,6 @@ async function signedIn(ctx: HarnessContext): Promise<Phone> {
   const appId = ctx.app(appKind(ctx))
   const show = async (text: string): Promise<void> => {
     await m.assertVisible({ text, timeout: 15000 })
-  }
-  const scrollDownTo = async (text: string): Promise<void> => {
-    await m.scrollUntilVisible({ element: { text }, timeout: 15000 })
   }
   const visit = async (path: string): Promise<void> => {
     await openInApp(m, appId, appLink(path))
@@ -134,11 +128,9 @@ async function signedIn(ctx: HarnessContext): Promise<Phone> {
    * off-screen rows with their bounds, so `tapStep` swipes towards them;
    * Android's tree holds only what is on screen, so a control above the
    * fold (a game's teams, once the form was scrolled to Save) is found by
-   * scrolling back up. The text is matched whole, as `tapStep` names a
-   * control: "Demo Managed Field" holds the word Manage too.
+   * scrolling back up.
    */
-  const scrollTo = async (name: string): Promise<void> => {
-    const text = `^${exactly(name)}(, .*)?$`
+  const scrollTo = async (text: string): Promise<void> => {
     const below: boolean = await m
       .scrollUntilVisible({
         element: { text },
@@ -287,7 +279,6 @@ async function signedIn(ctx: HarnessContext): Promise<Phone> {
     teamTab,
     input,
     show,
-    scrollDownTo,
     back
   }
 }
@@ -402,8 +393,28 @@ async function homeShell(ctx: HarnessContext): Promise<void> {
 async function gearManagement(ctx: HarnessContext): Promise<void> {
   const p = await signedIn(ctx)
   const { m, ids, hawks } = p
+  // The schedule can open at its next game, the hero scrolled away. Android
+  // finds a text within a longer one, and "Demo Managed Field" is on screen
+  // then: the gear is matched whole.
+  const manage = async (): Promise<void> => {
+    await m.scrollUntilVisible({
+      element: { text: '^Manage$' },
+      direction: 'UP',
+      centerElement: true,
+      timeout: 15000
+    })
+    await p.tap('Manage')
+  }
+  // Below the fold on a short screen once the hero is back in view.
+  const pendingGame = async (): Promise<void> => {
+    await m.scrollUntilVisible({
+      element: { text: 'Pending approval' },
+      timeout: 15000
+    })
+  }
   await p.visit(`teams/${ids.teamA}?tab=schedule`)
-  await p.tap('Manage')
+  await p.show(hawks)
+  await manage()
   // The management section can start below the fold on a short screen, and
   // an Android tree holds only what is on it: down to it; input finds the
   // name field above it.
@@ -435,15 +446,15 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
   await keyboardAway(m)
   await p.back()
   await p.show(hawks)
-  await p.scrollDownTo('Pending approval')
-  await p.tap('Manage')
+  await pendingGame()
+  await manage()
   await p.input('Name', 'Demo Renamed Hawks')
   await keyboardAway(m)
   await p.tap('Save name')
   await p.show('Name saved')
   await p.back()
   await p.show('Demo Renamed Hawks')
-  await p.scrollDownTo('Pending approval')
+  await pendingGame()
   await ctx.checkpoint(
     'renamed',
     {
@@ -457,7 +468,7 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
     },
     m
   )
-  await p.tap('Manage')
+  await manage()
   await p.input('Name', hawks)
   await keyboardAway(m)
   await p.tap('Save name')
