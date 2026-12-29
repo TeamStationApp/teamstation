@@ -24,7 +24,8 @@ import {
   percentOf,
   rowHeight,
   tapStep,
-  viewportOf
+  viewportOf,
+  wordsOf
 } from '../../../rigs/people/restoredDeviceLogic'
 import { signOutFromAccount } from '../../../rigs/people/signOutPhone'
 
@@ -425,11 +426,23 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
   // The whole card, for its picture: a phone's tree has no node for the
   // dividers between its rows.
   await m.scrollUntilVisible({
-    element: { text: 'Create Invite Link' },
+    element: { text: 'Create Player' },
     centerElement: true,
     timeout: 15000
   })
   await m.waitForAnimationToEnd()
+  // Android stops as soon as its last row is on screen, under the tab bar.
+  const card = (await m.hierarchy()) as Node
+  const last = boundsOf(card, 'Create Player')
+  const screen = viewportOf(card)
+  if (
+    last != null &&
+    screen != null &&
+    last.y + last.height > screen.height * 0.85
+  ) {
+    await m.swipe({ start: '50%,65%', end: '50%,45%', duration: 800 })
+    await m.waitForAnimationToEnd()
+  }
   await ctx.checkpoint(
     'team-management',
     {
@@ -507,8 +520,9 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
   await rename('Ty', 'Cobb')
   await p.visit(`groups/division/${ids.divisionA}?tab=people`)
   await p.show('ADMINS')
+  // The whole label: the header's account button bears the name too.
   await m.scrollUntilVisible({
-    element: { text: '.*Ty Cobb.*' },
+    element: { text: '^Ty Cobb$' },
     centerElement: true,
     timeout: 15000
   })
@@ -532,7 +546,7 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint(
     'division-people',
     {
-      expect: [{ text: '.*Ty Cobb.*' }],
+      expect: [{ text: '^Ty Cobb$' }],
       readBack: async () => {
         const tree = (await m.hierarchy()) as Node
         besideHeight = measure(tree, 'Ty Cobb')
@@ -554,7 +568,7 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
   await p.visit(`groups/division/${ids.playoffs}?tab=people`)
   await p.show('ADMINS')
   await m.scrollUntilVisible({
-    element: { text: `.*${LONG_NAME}.*` },
+    element: { text: `^${LONG_NAME}$` },
     centerElement: true,
     timeout: 15000
   })
@@ -563,7 +577,7 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint(
     'badge-under-name',
     {
-      expect: [{ text: `.*${LONG_NAME}.*` }],
+      expect: [{ text: `^${LONG_NAME}$` }],
       readBack: async () => {
         const tree = (await m.hierarchy()) as Node
         expect(
@@ -573,7 +587,7 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
         const drawn = buttonAround(tree, 'League admin')
         if (drawn == null && ctx.surface === 'ios-app') return
         expect(drawn, 'the League admin badge in its row').not.equals(undefined)
-        const name = buttonAround(tree, LONG_NAME)?.text
+        const name = wordsOf(tree, LONG_NAME)
         expect(name, 'the name in its row').not.equals(undefined)
         expect(drawn!.text.y, 'the badge, below the name').gte(
           name!.y + name!.height

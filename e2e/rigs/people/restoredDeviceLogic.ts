@@ -287,6 +287,14 @@ export function boundsOf(tree: Node, text: string): Bounds | undefined {
 }
 
 /**
+ * The bounds of the words `text` themselves. On Android a row is a button that
+ * bears its name too, before the words inside it.
+ */
+export function wordsOf(tree: Node, text: string): Bounds | undefined {
+  return flatten(tree).find(n => !isButton(n) && labelled(n, text))?.bounds
+}
+
+/**
  * The height of the row named `text`: the tallest button of that name. A
  * badge under a name makes its row taller, which shows on iOS too, where the
  * tree has no node for the badge.
