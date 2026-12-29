@@ -4,10 +4,14 @@ import { join } from 'node:path'
 
 import { expect } from 'chai'
 
+import { userIdOfGumbo } from '../../common/userId'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
 import {
   cacheFileName,
   type CacheTransaction,
+  madeByUserId,
+  madeIdOf,
+  NO_PLAYERS_MADE,
   openCacheStore,
   QUERY_DOCUMENTS_KEPT,
   type SchedulePageMeta
@@ -760,5 +764,154 @@ describe('the phone document cache', function () {
       nodeSqliteExecutor(join(dir, 'older.sqlite'))
     )
     await again.close()
+  })
+
+  describe('playersMade (U3)', function () {
+    /** One the phone made, and an existing person it added, by phone ids. */
+    const MADE = 5001
+    const ADDED = 5002
+    const bodyOf = (userId: string, gumboId: number): string =>
+      JSON.stringify({ userId, gumboId })
+    const add =
+      (localId: number, userId = userIdOfGumbo(localId)) =>
+      async (tx: CacheTransaction): Promise<void> => {
+        await tx.addLocalPlayer({
+          localId,
+          serverId: null,
+          teamId: 't1',
+          body: bodyOf(userId, localId)
+        })
+      }
+
+    it('names nobody until somebody is made, then him with no id of the server’s, then with both once he lands, under one card id', async function () {
+      const store = await openCacheStore(
+        nodeSqliteExecutor(join(dir, 'made.sqlite'))
+      )
+      expect(store.playersMade()).equals(NO_PLAYERS_MADE)
+      const person = userIdOfGumbo(777)
+      await store.atomically(add(MADE))
+      await store.atomically(add(ADDED, person))
+      expect([...store.playersMade()]).deep.equals([
+        [MADE, { serverId: null, userId: null, cardId: userIdOfGumbo(MADE) }],
+        [ADDED, { serverId: null, userId: null, cardId: person }]
+      ])
+      await store.atomically(async tx => {
+        await tx.landPlayer(MADE, 901, bodyOf(userIdOfGumbo(901), 901))
+        await tx.landPlayer(ADDED, 777, bodyOf(person, 777))
+      })
+      const landed = store.playersMade()
+      expect([...landed]).deep.equals([
+        [
+          MADE,
+          {
+            serverId: 901,
+            userId: userIdOfGumbo(901),
+            cardId: userIdOfGumbo(MADE)
+          }
+        ],
+        [ADDED, { serverId: 777, userId: person, cardId: person }]
+      ])
+      // Found by either gumbo id, and by the user id the phone gave.
+      expect([MADE, 901, 5].map(id => madeIdOf(landed, id))).deep.equals([
+        MADE,
+        MADE,
+        undefined
+      ])
+      expect(madeIdOf(NO_PLAYERS_MADE, MADE)).equals(undefined)
+      expect(madeByUserId(landed, userIdOfGumbo(MADE))?.serverId).equals(901)
+      for (const other of [userIdOfGumbo(901), person, 'usr_one'])
+        expect(madeByUserId(landed, other)).equals(undefined)
+      await store.close()
+    })
+
+    it('has them as the store opens again, one who landed before by the id the phone gave him, and loses one given up', async function () {
+      const path = join(dir, 'again.sqlite')
+      const first = await openCacheStore(nodeSqliteExecutor(path))
+      await first.atomically(async tx => {
+        await add(MADE)(tx)
+        await add(ADDED, userIdOfGumbo(777))(tx)
+        await tx.landPlayer(ADDED, 777, bodyOf(userIdOfGumbo(777), 777))
+      })
+      await first.close()
+      const store = await openCacheStore(nodeSqliteExecutor(path))
+      expect([...store.playersMade()]).deep.equals([
+        [MADE, { serverId: null, userId: null, cardId: userIdOfGumbo(MADE) }],
+        [
+          ADDED,
+          {
+            serverId: 777,
+            userId: userIdOfGumbo(777),
+            cardId: userIdOfGumbo(ADDED)
+          }
+        ]
+      ])
+      await store.atomically(async tx => {
+        await tx.forgetLocalPlayer(MADE)
+      })
+      expect([...store.playersMade().keys()]).deep.equals([ADDED])
+      await store.close()
+    })
+
+    it('reads an entry with no user id, or no entry, as one known by the id the phone gave him', async function () {
+      const store = await openCacheStore(
+        nodeSqliteExecutor(join(dir, 'bare.sqlite'))
+      )
+      await store.atomically(async tx => {
+        for (const [localId, body] of [
+          [MADE, '{}'],
+          [ADDED, 'not JSON']
+        ] as const)
+          await tx.addLocalPlayer({
+            localId,
+            serverId: null,
+            teamId: 't1',
+            body
+          })
+      })
+      expect(
+        [...store.playersMade().values()].map(player => player.cardId)
+      ).deep.equals([userIdOfGumbo(MADE), userIdOfGumbo(ADDED)])
+      await store.close()
+    })
+
+    it('is the new map as a transaction answers, the old one when it fails, and the same one after any other', async function () {
+      const store = await openCacheStore(
+        nodeSqliteExecutor(join(dir, 'commit.sqlite'))
+      )
+      let during: unknown
+      const answered = store
+        .atomically(async tx => {
+          await add(MADE)(tx)
+          during = store.playersMade()
+        })
+        .then(() => store.playersMade())
+      const held = await answered
+      expect(during, 'nothing before it commits').equals(NO_PLAYERS_MADE)
+      expect([...held.keys()]).deep.equals([MADE])
+      let failure: unknown
+      try {
+        await store.atomically(async tx => {
+          await tx.landPlayer(MADE, 901, bodyOf(userIdOfGumbo(901), 901))
+          throw new Error('disk full')
+        })
+      } catch (error) {
+        failure = error
+      }
+      expect(failure).property('message', 'disk full')
+      expect(store.playersMade()).equals(held)
+      await store.atomically(async tx => {
+        await tx.write('lineups.g1', {
+          body: '{}',
+          revision: '1',
+          serverDigest: 'd1',
+          pending: true
+        })
+      })
+      await store.atomically(async tx => {
+        await tx.forgetLocalPlayer(ADDED)
+      })
+      expect(store.playersMade()).equals(held)
+      await store.close()
+    })
   })
 })

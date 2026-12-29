@@ -53,6 +53,12 @@ import { usePagedList } from '../hooks/usePagedList'
 import { edgeMarginRem } from '../layout/margins'
 import { lstrings, sprintf } from '../locales/strings'
 import { readWithRetry } from '../retryRead'
+import {
+  isUnmade,
+  rosterRowOf,
+  serverUserId,
+  usePlayersMade
+} from '../sync/useOffline'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import webMusic, { type WalkUpMusic } from '../walkup/walkUpMusic'
 import { WalkUpTab } from '../walkup/WalkUpTab'
@@ -235,6 +241,7 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
   const styles = getStyles(theme)
   const gap = theme.rem(cardGapRem(theme))
 
+  const made = usePlayersMade(client)
   const savedPlayer = useRef<
     { userId: string; entry: RosterEntry; profileName: string } | undefined
   >(undefined)
@@ -267,8 +274,10 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
         .roster(forTeam, { includeFullNames: true })
         .then(rows => {
           if (!live || privateNameGeneration.current !== generation) return
-          const entry = rows.find(
-            row => String(row.userId) === userId && row.isPlayer
+          const entry = rosterRowOf(
+            client,
+            rows.filter(row => row.isPlayer),
+            userId
           )
           if (entry == null) setPrivateNameDenied(true)
           setPrivateName(
@@ -407,9 +416,10 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
       ? 'videos'
       : tab
 
-  // The page's own read of the player failed: one object for each failure.
+  // The page's own read of the player failed: one object for each failure,
+  // with whether the player still waited to be made on the server then.
   const [error, setError] = useState<
-    { message: string; refused: boolean } | undefined
+    { message: string; refused: boolean; unmade: boolean } | undefined
   >(undefined)
   // A profile the viewer may not see, or that is gone: the server answers
   // 404 for both, so that it never says which.
@@ -596,7 +606,8 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
                   caught instanceof Error
                     ? caught.message
                     : lstrings.player_cannot_load,
-                refused: isRefusal(caught)
+                refused: isRefusal(caught),
+                unmade: isUnmade(client, userId)
               })
           }
         },
@@ -666,12 +677,17 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
   const onFailing = useCallback((failing: boolean) => {
     settingsFailing.current = failing
   }, [])
-  const tellFailure = useRef<(message: string) => void>(undefined)
-  tellFailure.current = message => {
+  // Nor on Settings for a player still waiting to be made: that read was
+  // bound to fail, and Settings draws them from the phone's own roster, or
+  // says itself that it cannot. With no signal, the offline line says so.
+  const tellFailure =
+    useRef<(failure: NonNullable<typeof error>) => void>(undefined)
+  tellFailure.current = ({ message, refused, unmade }) => {
+    if (refused || (unmade && shownTab === 'settings')) return
     if (sceneShown && !settingsFailing.current) onNotice?.(message, 'error')
   }
   useEffect(() => {
-    if (error != null && !error.refused) tellFailure.current?.(error.message)
+    if (error != null) tellFailure.current?.(error)
   }, [error])
   const aboveInvite = `${canManage} ${access} ${arranged}`
   const movedInvite = useMovedTransition(aboveInvite)
@@ -861,7 +877,8 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
               <WalkUpTab
                 client={client}
                 teamId={forTeam}
-                userId={userId}
+                // His own once a player this phone made has landed.
+                userId={serverUserId(made, userId)}
                 music={music}
                 resolve={walkUp?.resolve}
                 onPick={

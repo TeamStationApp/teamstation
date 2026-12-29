@@ -46,6 +46,8 @@ import { edgeMarginRem } from '../layout/margins'
 import { lstrings } from '../locales/strings'
 import { parseRoute, routePath } from '../navigation/routes'
 import { currentRoute, showRoute } from '../navigation/useAddressBar'
+import { NO_PLAYERS_MADE, type PlayersMade } from '../sync/cacheStore'
+import { CachingClient } from '../sync/cachingClient'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import type { WalkUpMusic } from '../walkup/walkUpMusicTypes'
@@ -501,6 +503,178 @@ describe('a player’s profile the viewer may not see', function () {
       await press('Back')
       expect(back).equals(1)
     })
+
+  describe('of a player this phone made (U7)', function () {
+    const TEMP = userIdOfGumbo(5001)
+    const landed: PlayersMade = new Map([
+      [5001, { serverId: 7, userId: userIdOfGumbo(7), cardId: TEMP }]
+    ])
+    const waiting: PlayersMade = new Map([
+      [5001, { serverId: null, userId: null, cardId: TEMP }]
+    ])
+    /** The phone's client over `playerClient`, its map in the test's hand. */
+    function phoneWith(now: { made: PlayersMade }): {
+      client: TeamStationClient
+      tell: () => Promise<void>
+    } {
+      const listeners = new Set<() => void>()
+      const client = Object.assign(
+        new CachingClient({
+          baseUrl: 'http://x/api/v1',
+          openCache: async () => {
+            throw new Error('no file')
+          }
+        }),
+        playerClient(),
+        {
+          playersMade: () => now.made,
+          subscribeOutbox: (listener: () => void) => {
+            listeners.add(listener)
+            return () => {
+              listeners.delete(listener)
+            }
+          }
+        }
+      ) as TeamStationClient
+      return {
+        client,
+        tell: async () => {
+          await act(async () => {
+            for (const listener of listeners) listener()
+            await delay(20)
+          })
+        }
+      }
+    }
+    const page = (
+      client: TeamStationClient,
+      initialTab: PlayerTab
+    ): React.ReactElement => (
+      <PlayerScreen
+        client={client}
+        userId={TEMP}
+        initialTab={initialTab}
+        forTeam="t1"
+        roles={roles({ t1: ['admin'] })}
+      />
+    )
+    const nobody = (): Element | null =>
+      document.querySelector('[data-testid="Player unavailable"]')
+
+    it('never says there is no such player while he waits, and opens Walk-up on him by the server’s id once he has landed', async function () {
+      const now = { made: waiting }
+      const { client, tell } = phoneWith(now)
+      const read = client.player.bind(client)
+      client.player = async (...asked) => {
+        if (now.made === waiting) throw unavailable('Cannot load this player.')
+        return await read(...asked)
+      }
+      await render(page(client, 'walkup'))
+      expect(nobody()).equals(null)
+      now.made = landed
+      await tell()
+      expect(nobody()).equals(null)
+      expect(selectedTab()).equals('Walk-up')
+      expect(text()).includes('No walk-up song yet')
+    })
+
+    for (const [when, made, tab, told] of [
+      ['while the create waits, over the form', waiting, 'settings', false],
+      ['once the create has landed', landed, 'settings', true],
+      ['of anybody else', NO_PLAYERS_MADE, 'settings', true],
+      ['while the create waits, with no form', waiting, 'videos', true]
+    ] as const)
+      it(`${told ? 'tells' : 'does not tell'} a failed read in the toast ${when}`, async function () {
+        const said: unknown[] = []
+        const { client } = phoneWith({ made })
+        client.player = async () => {
+          throw unavailable('Cannot load this player.')
+        }
+        // The phone's roster lists the player by the id the page has.
+        client.roster = async () => [{ ...jordan, userId: TEMP }]
+        await render(
+          <PlayerScreen
+            client={client}
+            userId={TEMP}
+            initialTab={tab}
+            forTeam="t1"
+            roles={roles({ t1: ['admin'] })}
+            onNotice={(...notice) => {
+              said.push(notice)
+            }}
+          />
+        )
+        expect(nobody()).equals(null)
+        if (tab === 'settings') expect(selectedTab()).equals('Settings')
+        expect(said).deep.equals(
+          told ? [['Cannot load this player.', 'error']] : []
+        )
+      })
+
+    it('leaves it to Settings to say that a waiting player cannot be drawn', async function () {
+      const clock = manualClock()
+      try {
+        const said: unknown[] = []
+        const { client } = phoneWith({ made: waiting })
+        client.player = async () => {
+          throw unavailable('Cannot load this player.')
+        }
+        client.roster = async () => []
+        await render(
+          <PlayerScreen
+            client={client}
+            userId={TEMP}
+            initialTab="settings"
+            forTeam="t1"
+            roles={roles({ t1: ['admin'] })}
+            onNotice={(...notice) => {
+              said.push(notice)
+            }}
+          />
+        )
+        for (const ms of [1400, 2600, 5000]) {
+          await clock.advance(ms)
+          await settle()
+        }
+        expect(text()).includes('Cannot load this player’s settings.Try again')
+        expect(said).deep.equals([])
+      } finally {
+        clock.restore()
+      }
+    })
+
+    it('names him in full on Settings from the server’s row once he has landed', async function () {
+      const { client } = phoneWith({ made: landed })
+      client.roster = async () => [
+        {
+          ...jordan,
+          nameDetails: {
+            firstName: 'Jordan',
+            lastName: 'Walker',
+            displayName: 'Jordan Walker'
+          }
+        }
+      ]
+      await render(page(client, 'settings'))
+      expect(text()).includes('Jordan Walker')
+    })
+
+    it('still says so of somebody the server has not, made here or not', async function () {
+      for (const made of [landed, NO_PLAYERS_MADE]) {
+        const { client } = phoneWith({ made })
+        client.player = async () => {
+          throw new HttpError('notFound', 'Not found')
+        }
+        await render(page(client, 'videos'))
+        expect(nobody()).not.equals(null)
+        await act(async () => {
+          root?.unmount()
+        })
+        root = undefined
+        document.body.replaceChildren()
+      }
+    })
+  })
 
   it('lets go of a failed read when a later one answers', async function () {
     const client = playerClient()

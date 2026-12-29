@@ -38,6 +38,8 @@ import {
   createModalPresence,
   ModalPresenceProvider
 } from '../components/modalPresence'
+import { NO_PLAYERS_MADE, type PlayersMade } from '../sync/cacheStore'
+import { CachingClient } from '../sync/cachingClient'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { changesOf, PlayerSettingsTab } from './PlayerSettingsTab'
 
@@ -1230,6 +1232,98 @@ describe('a player’s settings form, when its read fails', function () {
     await clock.advance(1400)
     await settle()
     expect(asked('roster')).equals(2)
+  })
+
+  describe('of a player this phone made, opened by the id it gave him (U7)', function () {
+    const TEMP = userIdOfGumbo(5001)
+    const landed: PlayersMade = new Map([
+      [5001, { serverId: 7, userId: userIdOfGumbo(7), cardId: TEMP }]
+    ])
+    const waiting: PlayersMade = new Map([
+      [5001, { serverId: null, userId: null, cardId: TEMP }]
+    ])
+    /** The phone's client, whose roster and saves the test answers. */
+    const phoneWith = (now: {
+      made: PlayersMade
+      roster: RosterEntry[]
+    }): TeamStationClient => {
+      const phone = new CachingClient({
+        baseUrl: 'http://x/api/v1',
+        openCache: async () => {
+          throw new Error('no file')
+        }
+      })
+      return Object.assign(phone, settingsClient([], []), {
+        playersMade: () => now.made,
+        roster: async () => now.roster
+      })
+    }
+    const settings = (client: TeamStationClient): React.ReactElement => (
+      <PlayerSettingsTab client={client} teamId="t1" userId={TEMP} />
+    )
+    const jersey = (): string =>
+      (labelled('Jersey number') as HTMLInputElement).value
+    const close = async (): Promise<void> => {
+      await act(async () => {
+        root?.unmount()
+      })
+      root = undefined
+      document.body.replaceChildren()
+    }
+
+    it('draws his form from the phone’s own roster while he waits, and by the server’s id once he has landed', async function () {
+      const held = { ...jordan, userId: TEMP, gumboId: 5001 }
+      for (const now of [
+        { made: waiting, roster: [held] },
+        { made: landed, roster: [jordan] }
+      ]) {
+        await render(settings(phoneWith(now)))
+        expect(jersey()).equals('4')
+        await close()
+      }
+    })
+
+    it('never says he is not on the roster while he waits: it asks again, draws him when he lands meanwhile, and keeps what is typed after', async function () {
+      clock = manualClock()
+      const now = { made: waiting, roster: [] as RosterEntry[] }
+      await render(settings(phoneWith(now)))
+      expect(text()).equals(LOADING)
+      now.made = landed
+      now.roster = [jordan]
+      await clock.advance(1400)
+      await settle()
+      expect(jersey()).equals('4')
+      await act(async () => {
+        const input = labelled('Jersey number') as HTMLInputElement
+        Object.getOwnPropertyDescriptor(
+          window.HTMLInputElement.prototype,
+          'value'
+        )!.set!.call(input, '42')
+        input.dispatchEvent(new window.Event('input', { bubbles: true }))
+      })
+      await clock.advance(5000)
+      await settle()
+      expect(jersey()).equals('42')
+    })
+
+    it('says his settings cannot load, with Try again, when he has not landed within its tries', async function () {
+      clock = manualClock()
+      await render(settings(phoneWith({ made: waiting, roster: [] })))
+      for (const ms of [1400, 2600, 5000]) {
+        await clock.advance(ms)
+        await settle()
+      }
+      expect(text()).equals(`${CANNOT_LOAD}Try again`)
+    })
+
+    it('still says somebody is not on the roster once he has landed and left it, or was never made here', async function () {
+      for (const made of [landed, NO_PLAYERS_MADE]) {
+        await render(settings(phoneWith({ made, roster: [] })))
+        await wait(300)
+        expect(text()).equals('This player is not on this team’s roster.')
+        await close()
+      }
+    })
   })
 
   describe('on a clock of the test’s own', function () {
