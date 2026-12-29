@@ -220,7 +220,7 @@ async function angleSwitch(ctx: HarnessContext): Promise<void> {
     const lastAt = Date.now()
     await web.m.pressKey({ key: 'tab' })
     const close = '[aria-label="Close"][tabindex="0"]'
-    await page.waitForFunction(`document.querySelector('${close}')`)
+    await page.waitForFunction(`document.querySelector('${close}') != null`)
     await tapIn(web, await rectOf(page, close))
     const closedAt = Date.now()
     await page.waitForFunction(`(() => ${GRID_VIDEOS}.length === 0)()`, {
@@ -269,6 +269,12 @@ async function liveTiles(ctx: HarnessContext): Promise<void> {
       }
     )
     await pause(1000)
+    // Each reading counts the seeks of its last five seconds, so the first
+    // waits until the page has counted for that long.
+    await page.waitForFunction(
+      `performance.now() - window.__seeksFrom >= 5000`,
+      { timeout: 30_000 }
+    )
 
     const opening = (await read(web)).slice(0, 2)
     const behind = opening.map(one =>

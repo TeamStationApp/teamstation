@@ -13,6 +13,7 @@ import { mediaAt, wallAt } from '../../../../src/common/wallTimeline'
 import { masonCommand } from '../../../core/masonGap'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { uncaughtErrors } from '../../../rigs/scoring/scoringPage'
 import { tapPoint } from '../../../rigs/tapPoint'
 import {
   GRID_VIDEOS,
@@ -138,8 +139,12 @@ async function videosPage(ctx: HarnessContext): Promise<void> {
       const shown = await web.page.evaluate(
         `location.href + ' :: ' + document.body.innerText.slice(0, 400)`
       )
+      // A console log Mason cannot give is said, and hides none of the rest.
+      const thrown = await uncaughtErrors(web.m).catch((gap: unknown) => [
+        String(gap)
+      ])
       throw new Error(
-        `${String(error)}; videos ${String(videos)}; page ${String(shown)}; ${web.errors.join(' | ')}`
+        `${String(error)}; videos ${String(videos)}; page ${String(shown)}; ${thrown.join(' | ')}`
       )
     })
   expect(
@@ -414,6 +419,14 @@ async function oneAnglePlayer(ctx: HarnessContext): Promise<void> {
     (await page.evaluate(
       `(() => ${GRID_VIDEOS}.map(v => ({ t: v.currentTime, paused: v.paused, ready: v.readyState >= 2 })))()`
     )) as Array<{ t: number; paused: boolean; ready: boolean }>
+  const inWindow = async (): Promise<{
+    fullScreen: boolean
+    width: number
+    height: number
+  }> =>
+    (await page.evaluate(
+      `(() => ({ fullScreen: document.fullscreenElement != null, width: window.innerWidth, height: window.innerHeight }))()`
+    )) as { fullScreen: boolean; width: number; height: number }
   const inlineReady = async (): Promise<void> => {
     try {
       await page.waitForFunction(
@@ -457,7 +470,7 @@ async function oneAnglePlayer(ctx: HarnessContext): Promise<void> {
     await web.m.pressKey({ key: 'tab' })
     const close = `[aria-label="${lstrings.angles_close}"][tabindex="0"]`
     try {
-      await page.waitForFunction(`document.querySelector('${close}')`, {
+      await page.waitForFunction(`document.querySelector('${close}') != null`, {
         timeout: 30_000
       })
     } catch (error) {
@@ -507,6 +520,8 @@ async function oneAnglePlayer(ctx: HarnessContext): Promise<void> {
     if (game === S) expect(inline.board, 'the board inline').equals(1)
     await setPlaying(web, false, false)
     const before = await inlineTime()
+    const { width, height } = await inWindow()
+    const windowed = { width, height }
     const opened = await openPlayer()
     expect(opened.t, `${game.id} opens at the inline time`).closeTo(
       before.t,
@@ -515,6 +530,12 @@ async function oneAnglePlayer(ctx: HarnessContext): Promise<void> {
     await pause(3000)
     const [playingTile] = await tiles()
     expect(playingTile.paused, `${game.id} playing`).equals(false)
+    // The tap that opened it asked for full screen, which `playerScript`
+    // keeps in the window: the layouts here are the window's own.
+    expect(await inWindow(), `${game.id} stays in the window`).deep.equals({
+      fullScreen: false,
+      ...windowed
+    })
     if (game === U) {
       const bar = (await page.evaluate(
         `(() => document.querySelectorAll('[role="slider"], [aria-valuenow]').length)()`
@@ -621,6 +642,51 @@ async function slowShown(web: PlayerWeb): Promise<boolean> {
   )) as boolean
 }
 
+/**
+ * Right, tapped: ten seconds on. The tiles play on between the two reads,
+ * which the way to the browser spreads apart, so what the page's own clock
+ * says they can have played is allowed on top.
+ */
+async function rightTapped(web: PlayerWeb): Promise<TileTime[]> {
+  const from = await settle(web)
+  await web.m.pressKey({ key: 'right' })
+  const tapped = await settle(web)
+  const played = (tapped[0].at - from[0].at) / 1000
+  expect(tapped[0].t - from[0].t, 'Right tapped').within(9.5, 10.5 + played)
+  return tapped
+}
+
+interface HoldTimes {
+  down: number | null
+  shown: number | null
+  up: number | null
+  cancelled: boolean
+}
+
+/**
+ * Has the page note when a press comes down, when the slow-motion badge shows
+ * and when the press lifts, on its own clock: a command's way to the browser
+ * takes longer on some hosts than the hold's own half second leaves.
+ */
+async function watchHold(web: PlayerWeb): Promise<() => Promise<HoldTimes>> {
+  await web.page.evaluate(
+    `(() => {
+      const seen = { down: null, shown: null, up: null, cancelled: false }
+      window.__hold = seen
+      addEventListener('pointerdown', () => { seen.down ??= performance.now() }, true)
+      addEventListener('pointerup', () => { seen.up ??= performance.now() }, true)
+      addEventListener('pointercancel', () => { seen.cancelled = true }, true)
+      const timer = setInterval(() => {
+        if (seen.up != null || seen.shown != null) return clearInterval(timer)
+        if (document.body.innerText.includes(${scriptLiteral(lstrings.player_slow_mo)}))
+          seen.shown = performance.now()
+      }, 50)
+    })()`
+  )
+  return async () =>
+    (await web.page.evaluate(`({ ...window.__hold })`)) as HoldTimes
+}
+
 /** Every tile's time and play state once none is seeking or holding. */
 async function settle(web: PlayerWeb): Promise<TileTime[]> {
   const { page } = web
@@ -642,7 +708,7 @@ async function settle(web: PlayerWeb): Promise<TileTime[]> {
  * A drag along the bottom row scrubs, a drag above it does nothing, a hold
  * crawls, a hold on a tile picks it up, and (with a mouse) Right tapped
  * skips ten seconds. The touch run's pointer reads as a finger's
- * (`playerBeforeLoad`'s `touchPointer`): maestro-d's web driver sends a
+ * (`playerScript`'s `touchPointer`): maestro-d's web driver sends a
  * mouse's.
  */
 function gestures(touch: boolean) {
@@ -761,17 +827,25 @@ function gestures(touch: boolean) {
 
     // Held still on the middle right: a crawl, shown until it is let go.
     const right = point(width * 0.9, blockTop + (blockBottom - blockTop) * 0.45)
-    const holding = m.dragAndDrop({
+    expect(await slowShown(web), `${what}: no slow motion yet`).equals(false)
+    const holdTimes = await watchHold(web)
+    await m.dragAndDrop({
       from: { point: right },
       to: { point: right },
       holdDuration: 1500,
       duration: 1
     })
-    await pause(600)
-    const crawling = await slowShown(web)
-    await holding
     await pause(200)
-    expect(crawling, `${what}: slow motion shows`).equals(true)
+    const held = await holdTimes()
+    pw.say(`${what}: the hold, in the page's milliseconds`, held)
+    expect(
+      held.down != null &&
+        held.shown != null &&
+        held.up != null &&
+        held.down < held.shown &&
+        held.shown < held.up,
+      `${what}: slow motion shows while held: ${JSON.stringify(held)}`
+    ).equals(true)
     expect(await slowShown(web), `${what}: and goes`).equals(false)
 
     // Held still on a tile's left, it is picked up; dropped on the other,
@@ -803,11 +877,7 @@ function gestures(touch: boolean) {
     )
 
     if (!touch) {
-      // Right, tapped: ten seconds on.
-      const tapFrom = await settle(web)
-      await m.pressKey({ key: 'right' })
-      const tapped = await settle(web)
-      expect(tapped[0].t - tapFrom[0].t, 'Right tapped').closeTo(10, 0.5)
+      await rightTapped(web)
     }
     await shot(web, `web-gestures-${what}-after.png`)
   }
@@ -826,10 +896,7 @@ async function rightHeld(ctx: HarnessContext): Promise<void> {
   const { m } = web
   await open(web, gridPath(S, 2, 60))
   await gridReady(web, 2, { board: true, box: true })
-  const tapFrom = await settle(web)
-  await m.pressKey({ key: 'right' })
-  const tapped = await settle(web)
-  expect(tapped[0].t - tapFrom[0].t, 'Right tapped').closeTo(10, 0.5)
+  const tapped = await rightTapped(web)
 
   await masonCommand(
     'key-hold',

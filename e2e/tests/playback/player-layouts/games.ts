@@ -710,17 +710,18 @@ async function connected(
 export const GRID_VIDEOS = `[...document.querySelectorAll('video')].filter(one => one.closest('#root') == null)`
 
 /**
- * Installed before the page's own scripts: every `<video>` counts its own
- * `seeking` events from the first document on, and (unless `fullScreen`) a
- * headless window's full screen stays the window, as the grid is laid out in
- * the window it was given: full screen itself is the phones' to test. With
- * `touchPointer`, the pointer's moves, presses and releases read as a
- * finger's, which is what maestro-d's web driver cannot send.
+ * What the player's scenarios put in the page, once in each document: every
+ * `<video>` counts its own `seeking` events from then on (`__seeksFrom` is
+ * when that began), and (unless `fullScreen`) a headless window's full screen
+ * stays the window, as the grid is laid out in the window it was given: full
+ * screen itself is the phones' to test. With `touchPointer`, the pointer's
+ * moves, presses and releases read as a finger's, which is what maestro-d's
+ * web driver cannot send.
  */
-export function playerBeforeLoad(
-  options: { fullScreen?: boolean; touchPointer?: boolean; more?: string } = {}
+export function playerScript(
+  options: { fullScreen?: boolean; touchPointer?: boolean } = {}
 ): string {
-  return [
+  const parts = [
     `(() => {
     const seeks = new WeakMap()
     document.addEventListener('seeking', event => {
@@ -729,6 +730,7 @@ export function playerBeforeLoad(
       seeks.set(event.target, list)
     }, true)
     window.__seeks = seeks
+    window.__seeksFrom = performance.now()
   })()`,
     options.fullScreen === true
       ? ''
@@ -743,11 +745,9 @@ export function playerBeforeLoad(
           if (window.__touchControls !== false) Object.defineProperty(event, 'pointerType', { value: 'touch' })
         }, true)
     })()`
-      : '',
-    options.more ?? ''
-  ]
-    .filter(one => one !== '')
-    .join(';\n')
+      : ''
+  ].filter(one => one !== '')
+  return `if (window.__seeks == null) {\n${parts.join(';\n')}\n}`
 }
 
 export interface PlayerWeb extends EventWeb {
@@ -755,9 +755,24 @@ export interface PlayerWeb extends EventWeb {
   height: number
 }
 
+/** `web.go`, which then puts `script` in the document it opened. */
+export function goWithScript(
+  web: Pick<EventWeb, 'go' | 'm'>,
+  script: string
+): EventWeb['go'] {
+  const go = web.go
+  return async route => {
+    await go(route)
+    await web.m.evalBrowserScript({ script })
+  }
+}
+
 /**
- * This run's browser, `width`×`height`, in Chrome for Testing (it plays the
- * stack's HEVC), signed in as the world's administrator.
+ * This run's browser, `width`×`height`, one that plays the stack's HEVC,
+ * signed in as the world's administrator. `playerScript` goes in once each
+ * page has loaded, so a seek made while the page opens is not counted. A
+ * scenario's own `beforeLoad` has to run before the page's scripts, and takes
+ * `playerScript` with it: a leased Mason browser is Blocked there.
  */
 export async function playerWeb(
   pw: PlayerWorld,
@@ -771,35 +786,61 @@ export async function playerWeb(
     observeNetwork?: boolean
   } = {}
 ): Promise<PlayerWeb> {
+  const script = playerScript({
+    ...(options.fullScreen == null ? {} : { fullScreen: options.fullScreen }),
+    ...(options.touchPointer == null
+      ? {}
+      : { touchPointer: options.touchPointer })
+  })
+  const early = options.beforeLoad
   const web = await openEventWeb(
     pw.ctx,
     pw.admin,
     { width, height },
     {
       h264: true,
-      beforeLoad: playerBeforeLoad({
-        ...(options.fullScreen == null
-          ? {}
-          : { fullScreen: options.fullScreen }),
-        ...(options.touchPointer == null
-          ? {}
-          : { touchPointer: options.touchPointer }),
-        ...(options.beforeLoad == null ? {} : { more: options.beforeLoad })
-      }),
+      ...(early == null ? {} : { beforeLoad: `${script};\n${early}` }),
       ...(options.touch === true ? { touch: { width, height } } : {}),
       ...(options.observeNetwork === true ? { observeNetwork: true } : {})
     }
   )
-  return Object.assign(web, { width, height })
+  return Object.assign(web, {
+    width,
+    height,
+    ...(early == null ? { go: goWithScript(web, script) } : {})
+  })
 }
 
-/** Opens a path of the app and waits for its page to settle. */
+/** What the server answered the page's own question of who is signed in. */
+const SESSION_ANSWERS = `performance.getEntriesByType('resource').filter(one => new URL(one.name).pathname === '/api/v1/auth/me').map(one => one.responseStatus)`
+
+/**
+ * The page came up signed in. It asks once as it opens, and any answer but
+ * yes leaves it a guest's, which has no player: said here, with the answer,
+ * rather than by a wait for videos that never come.
+ */
+export async function signedIn(web: Pick<EventWeb, 'page'>): Promise<void> {
+  await web.page.waitForFunction(`${SESSION_ANSWERS}.length > 0`, {
+    timeout: 30_000
+  })
+  const answers = (await web.page.evaluate(SESSION_ANSWERS)) as number[]
+  if (answers.includes(200)) return
+  const now = await web.page.evaluate(
+    `fetch('/api/v1/auth/me').then(answer => answer.status, String)`
+  )
+  throw new Error(
+    `the page opened signed out: /auth/me answered ${answers.join(', ')}, and ${String(now)} when asked again`
+  )
+}
+
+/** Opens a path of the app, signed in, and waits for its page to settle. */
 export async function open(web: EventWeb, path: string): Promise<void> {
   await web.go(path)
   await web.page.waitForFunction(
     `(() => { const root = document.querySelector('#root'); return root != null && root.childElementCount > 0 })()`,
     { timeout: 30_000 }
   )
+  await signedIn(web)
 }
 
 /** The screen, once fonts are in, kept in the run directory as `file`. */
