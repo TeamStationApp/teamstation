@@ -111,7 +111,6 @@ import {
 import { planLineup, rosterDirty, rosterSavable } from './rosterDirty'
 import { RosterFooterBar } from './RosterFooterBar'
 import { LeavingCards, RosterLists, type RosterMoves } from './RosterLists'
-import { RosterConflictBanner } from './rosterLive'
 import { RosterSelector } from './RosterSelector'
 import { CONTROL_COLORS } from './scoringControlStyle'
 import { copyState } from './scoringMachine'
@@ -263,12 +262,6 @@ const NO_ROSTER: readonly RosterEntry[] = []
 /** The heights under which the Defense tab, and any other, is crowded. */
 const CROWDED_DEFENSE = 440
 const CROWDED = 330
-/**
- * Whether the editor is laid out the same in two heights, so that a box which
- * eases between them need not tell it each one on the way.
- */
-export const sameRosterRoom = (one: number, other: number): boolean =>
-  [1, CROWDED, CROWDED_DEFENSE].every(least => one < least === other < least)
 export function RosterEditor({
   handle,
   state,
@@ -287,8 +280,6 @@ export function RosterEditor({
   guests = [],
   defaultWaiting = false,
   redraws = 0,
-  aboveToLose,
-  conflict = false,
   onDraftChange,
   onDirtyChange,
   onStateChange,
@@ -381,8 +372,6 @@ export function RosterEditor({
    * holds, its sheets closing and its lists easing to their new places.
    */
   redraws?: number
-  /** As `Reveal`'s, of what the screen draws over the editor. */
-  aboveToLose?: ToLose
   defaultSide?: Side
   /**
    * The one side this scorekeeper keeps score for. His roster row shares that
@@ -402,11 +391,6 @@ export function RosterEditor({
    * saving applies: Save Rosters is lit with no change.
    */
   defaultWaiting?: boolean
-  /**
-   * Another device changed the lineups under this draft's unsaved changes:
-   * the warning shows at the top while the draft stays dirty.
-   */
-  conflict?: boolean
   onDraftChange?: (draft: RosterEditorDraft) => void
   /** The game's guests: a pool player among them keeps their own name. */
   guests?: readonly RosterEntry[]
@@ -1244,32 +1228,24 @@ export function RosterEditor({
   })
   const onDefense = useRef(defense)
   onDefense.current = defense
-  const bannerToLose = useRef<ToLose>(null)
   const problemToLose = useRef<ToLose>(null)
   const noteToLose = useRef<ToLose>(null)
   const inlineToLose = useRef<ToLose>(null)
   const barToLose = useRef<ToLose>(null)
   // How much taller what is under the header will be once the header, the
-  // gaps, the conflict's banner and the footer stand at this tab's sizes, the
-  // footer's messages and the notices over the editor come or gone: the field
-  // is drawn for that height from its first frame, not for each on the way.
+  // gaps and the footer stand at this tab's sizes, the footer's messages come
+  // or gone: the field is drawn for that height from its first frame, not for
+  // each on the way.
   const roomToCome = (): number | undefined => {
     // The field of the tab just left keeps its look as it fades.
     if (!onDefense.current) return undefined
     const heightOf = (view: unknown): number =>
       (view as HTMLElement | null)?.getBoundingClientRect?.().height ?? 0
-    return [
-      bannerToLose,
-      problemToLose,
-      noteToLose,
-      inlineToLose,
-      barToLose
-    ].reduce(
+    return [problemToLose, noteToLose, inlineToLose, barToLose].reduce(
       (sum, toLose) => sum + (toLose.current?.() ?? 0),
       heightOf(headerBox.current) -
         Math.min(heightOf(headerTop.current), topHeight) +
-        2 * (easedGap.value - gap) +
-        (aboveToLose?.() ?? 0)
+        2 * (easedGap.value - gap)
     )
   }
   const hint =
@@ -1283,9 +1259,6 @@ export function RosterEditor({
       pointerEvents={spoken.busy ? 'none' : undefined}
       style={[{ flex: 1, minHeight: 0 }, spaced]}
     >
-      <Reveal shown={conflict && dirty} gapAfter={gap} toLose={bannerToLose}>
-        <RosterConflictBanner />
-      </Reveal>
       {/* A crowded tab's header is shorter than another's, which this
           eases: on the phones only where a tab can be crowded. */}
       <View
