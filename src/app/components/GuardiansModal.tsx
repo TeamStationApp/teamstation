@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import Animated from 'react-native-reanimated'
 
@@ -10,6 +10,14 @@ import type {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { lstrings, sprintf } from '../locales/strings'
+import { madeByUserId, madeIdsOf, type PlayersMade } from '../sync/cacheStore'
+import { useGuardians } from '../sync/useGuardians'
+import {
+  playersMadeBy,
+  serverUserId,
+  useOutboxSummary,
+  usePlayersMade
+} from '../sync/useOffline'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
 import { DialogCard } from './DialogCard'
@@ -25,8 +33,25 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
 
 /** No rows, as one list: `useLeaving` tells a list by its identity. */
 const NO_GUARDIANS: Guardian[] = []
-const NO_PEOPLE: RosterEntry[] = []
-const idOf = (row: Guardian | RosterEntry): string => row.userId
+const NO_PEOPLE: Found[] = []
+const idOf = (row: Guardian): string => row.userId
+const keyOf = (found: Found): string => found.key
+
+/** Somebody the search offers. */
+interface Found {
+  /** Theirs under any of their ids, so their row outlasts their landing. */
+  key: string
+  entry: RosterEntry
+}
+
+function foundOf(made: PlayersMade, entry: RosterEntry): Found {
+  const localId =
+    entry.gumboId == null ? undefined : madeIdsOf(made, entry.gumboId)[0]
+  return {
+    key: localId == null ? entry.userId : made.get(localId)!.cardId,
+    entry
+  }
+}
 
 export interface GuardiansModalProps {
   client: TeamStationClient
@@ -35,8 +60,6 @@ export interface GuardiansModalProps {
   playerId: string
   playerName: string
   onClose: () => void
-  /** Told the list as it stands after each change. */
-  onChanged?: (guardians: Guardian[]) => void
 }
 
 const KINDS: Array<{ id: RelativeKind; label: string }> = [
@@ -54,7 +77,7 @@ const KINDS: Array<{ id: RelativeKind; label: string }> = [
  * above it: a guardian, or an adult family member.
  */
 export function GuardiansModal(props: GuardiansModalProps): React.ReactElement {
-  const { client, teamId, playerId, playerName, onClose, onChanged } = props
+  const { client, teamId, playerId, playerName, onClose } = props
   const theme = useTheme()
   const styles = getStyles(theme)
   // Held (`HeldSheet`), it shrinks as its modal fades out.
@@ -65,7 +88,14 @@ export function GuardiansModal(props: GuardiansModalProps): React.ReactElement {
   /** The gap of the sheet's own column, which what comes and goes carries. */
   const gap = theme.rem(theme.spaceSmRem)
 
-  const [guardians, setGuardians] = useState<Guardian[] | undefined>(undefined)
+  const {
+    list: guardians,
+    failed,
+    waiting,
+    change
+  } = useGuardians(client, teamId, playerId)
+  const newest = useRef(guardians)
+  newest.current = guardians
   const [team, setTeam] = useState<RosterEntry[]>([])
   const [text, setText] = useState('')
   const [kind, setKind] = useState<RelativeKind>('guardian')
@@ -73,24 +103,29 @@ export function GuardiansModal(props: GuardiansModalProps): React.ReactElement {
   const [note, setNote] = useState<string | undefined>(undefined)
   const [error, setError] = useState<string | undefined>(undefined)
 
-  const shown = useCallback(
-    (list: Guardian[]): void => {
-      setGuardians(list)
-      onChanged?.(list)
-    },
-    [onChanged]
-  )
-
+  // The server's, once a player this phone made has landed.
+  const made = usePlayersMade(client)
+  const serverId = serverUserId(made, playerId)
+  // Nobody can be linked yet to a player this phone still has to send. One the
+  // phone gave up is not on their way, nor is one while anything of the team's
+  // is held as refused: them, or somebody sent before them.
+  const outbox = useOutboxSummary(client)
+  const player = madeByUserId(made, playerId)
+  const refused =
+    waiting &&
+    (player == null || (player.userId == null && outbox?.teams[teamId] != null))
+  const known =
+    guardians ??
+    (waiting && !refused && outbox != null ? NO_GUARDIANS : undefined)
+  const problem =
+    error ??
+    ((failed && !waiting) || refused
+      ? lstrings.guardians_cannot_load
+      : undefined)
+  // Read again as each player this phone made lands: a read between two of
+  // them has only the first.
   useEffect(() => {
     let live = true
-    client
-      .guardians(teamId, playerId)
-      .then(list => {
-        if (live) setGuardians(list)
-      })
-      .catch(() => {
-        if (live) setError(lstrings.guardians_cannot_load)
-      })
     client
       .roster(teamId)
       .then(roster => {
@@ -100,7 +135,7 @@ export function GuardiansModal(props: GuardiansModalProps): React.ReactElement {
     return () => {
       live = false
     }
-  }, [client, playerId, teamId])
+  }, [client, made, teamId])
 
   const run = (work: () => Promise<void>): void => {
     // Leaving, it is still drawn, and changes nobody.
@@ -119,30 +154,49 @@ export function GuardiansModal(props: GuardiansModalProps): React.ReactElement {
 
   const wanted = text.trim()
   const byEmail = wanted.includes('@')
+  const people = useMemo(
+    () => team.map(entry => foundOf(made, entry)),
+    [team, made]
+  )
   const matches = useMemo(() => {
     if (byEmail || wanted.length < 2) return NO_PEOPLE
     const linked = new Set((guardians ?? []).map(guardian => guardian.userId))
-    return team
-      .filter(
-        entry =>
-          String(entry.userId) !== String(playerId) &&
-          !linked.has(entry.userId) &&
-          entry.shortName.toLowerCase().includes(wanted.toLowerCase())
-      )
+    const typed = wanted.toLowerCase()
+    return people
+      .filter(({ entry }) => {
+        if (!entry.shortName.toLowerCase().includes(typed)) return false
+        // The team as read before somebody landed has the phone's id for them.
+        const id = serverUserId(made, String(entry.userId))
+        return id !== serverId && !linked.has(id)
+      })
       .slice(0, 6)
-  }, [byEmail, wanted, guardians, team, playerId])
-  const linkedRows = useLeaving(guardians ?? NO_GUARDIANS, idOf)
-  const foundRows = useLeaving(matches, idOf)
+  }, [byEmail, wanted, guardians, people, made, serverId])
+  // Once somebody is offered, the same people stay, in their places, until the
+  // text changes: the sheet stands centred, so one row more or less would move
+  // them all under a finger. A team read since only says who they are now.
+  const [offer, setOffer] = useState({ text, matches, people: matches })
+  let offered = offer.people
+  if (offer.text !== text || offer.matches !== matches) {
+    offered = matches
+    if (offer.text === text && offer.people.length > 0) {
+      const now = new Map(people.map(found => [found.key, found]))
+      offered = offer.people.map(found => now.get(found.key) ?? found)
+    }
+    setOffer({ text, matches, people: offered })
+  }
+  const linkedRows = useLeaving(known ?? NO_GUARDIANS, idOf)
+  const foundRows = useLeaving(offered, keyOf)
 
   const addEmail = (): void => {
     run(async () => {
+      const answered = change()
       const answer = await client.addGuardian(
         teamId,
         playerId,
         { email: wanted },
         kind
       )
-      shown(answer.guardians)
+      answered(answer.guardians)
       setNote(
         answer.invited != null
           ? sprintf(lstrings.guardians_invited, answer.invited.email)
@@ -154,13 +208,15 @@ export function GuardiansModal(props: GuardiansModalProps): React.ReactElement {
 
   const addPerson = (entry: RosterEntry): void => {
     run(async () => {
+      const answered = change()
       const answer = await client.addGuardian(
         teamId,
         playerId,
-        { userId: entry.userId },
+        // Another player this phone made, listed before they landed.
+        { userId: serverUserId(playersMadeBy(client), entry.userId) },
         kind
       )
-      shown(answer.guardians)
+      answered(answer.guardians)
       setNote(sprintf(lstrings.guardians_added, entry.shortName))
       setText('')
     })
@@ -168,8 +224,17 @@ export function GuardiansModal(props: GuardiansModalProps): React.ReactElement {
 
   const remove = (guardian: Guardian): void => {
     run(async () => {
-      await client.removeGuardian(teamId, playerId, guardian.userId)
-      shown(await client.guardians(teamId, playerId))
+      const { userId } = guardian
+      await client.removeGuardian(teamId, playerId, userId)
+      const answered = change(true)
+      answered(
+        // They are off, whether or not the others can be read again.
+        await client
+          .guardians(teamId, playerId)
+          .catch(() =>
+            (newest.current ?? []).filter(one => one.userId !== userId)
+          )
+      )
     })
   }
 
@@ -195,7 +260,7 @@ export function GuardiansModal(props: GuardiansModalProps): React.ReactElement {
             <Text style={styles.detail}>{lstrings.guardians_detail}</Text>
 
             <View accessibilityLabel={lstrings.guardians_title}>
-              <Reveal shown={guardians?.length === 0}>
+              <Reveal shown={known?.length === 0}>
                 <Text style={styles.detail}>{lstrings.guardians_none}</Text>
               </Reveal>
               {linkedRows.entries.map(
@@ -271,7 +336,7 @@ export function GuardiansModal(props: GuardiansModalProps): React.ReactElement {
                 if (byEmail && !busy) addEmail()
               }}
             />
-            {foundRows.entries.map(({ key, item: entry, shown, fresh }) => (
+            {foundRows.entries.map(({ key, item: { entry }, shown, fresh }) => (
               <Reveal
                 key={key}
                 shown={shown}
@@ -319,9 +384,9 @@ export function GuardiansModal(props: GuardiansModalProps): React.ReactElement {
                 <Text style={styles.detail}>{note}</Text>
               </Swapped>
             </Reveal>
-            <Reveal shown={error != null} gapBefore={gap}>
-              <Swapped swapKey={error ?? ''}>
-                <Text style={styles.error}>{error}</Text>
+            <Reveal shown={problem != null} gapBefore={gap}>
+              <Swapped swapKey={problem ?? ''}>
+                <Text style={styles.error}>{problem}</Text>
               </Swapped>
             </Reveal>
             <Button

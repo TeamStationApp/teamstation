@@ -7,6 +7,8 @@ import {
 } from '../../common/gamePlan'
 import type { StagedRunner } from '../../common/scoring/rosterCommands'
 import { setupOf, type Side } from '../../common/scoring/state'
+import { NO_PLAYERS_MADE, type PlayersMade } from '../sync/cacheStore'
+import { serverGumboId } from '../sync/useOffline'
 import type { ScoringSessionState } from './scoringTypes'
 
 /**
@@ -45,10 +47,14 @@ export function rosterSavable(
   return problem == null && (dirty || defaultWaiting || planChanged)
 }
 
-/** A side's batting order as the game plan names its rows. */
+/**
+ * A side's batting order as the game plan names its rows: a player this phone
+ * made by the server's id once he has landed, whichever the draft has him by.
+ */
 export function planLineup(
   draft: ScoringSessionState,
-  side: Side
+  side: Side,
+  made: PlayersMade = NO_PLAYERS_MADE
 ): LineupPlayer[] {
   return draft.liveData.boxscore.teams[side].battingOrder.flatMap(id => {
     const player = draft.gameData.players[id]
@@ -56,7 +62,7 @@ export function planLineup(
       ? []
       : [
           {
-            gumboId: player.local ? null : player.id,
+            gumboId: player.local ? null : serverGumboId(made, player.id),
             fullName: player.fullName,
             jersey: player.jersey
           }

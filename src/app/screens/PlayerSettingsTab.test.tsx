@@ -7,6 +7,7 @@ import { createRoot, type Root } from 'react-dom/client'
 
 import {
   asRosterEntry,
+  type Guardian,
   type RosterEntry,
   type TeamStationClient
 } from '../../common/api'
@@ -38,6 +39,8 @@ import {
   createModalPresence,
   ModalPresenceProvider
 } from '../components/modalPresence'
+import { NO_PLAYERS_MADE, type PlayersMade } from '../sync/cacheStore'
+import { CachingClient } from '../sync/cachingClient'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { changesOf, PlayerSettingsTab } from './PlayerSettingsTab'
 
@@ -1004,6 +1007,384 @@ describe('a player’s settings form', function () {
  * by itself, what cannot load says so and offers Try again, and every card and
  * line comes and goes with frames, but for what is private, which goes at once.
  */
+describe('a player’s guardians, in Player Settings and in the sheet over it', function () {
+  afterEach(async function () {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    document.body.replaceChildren()
+  })
+
+  const CANNOT = 'Cannot load the guardians.'
+  const SCREENS = ['Player Settings', 'the sheet'] as const
+  const LATE = ['answers', 'fails'] as const
+  const relative = (gumboId: number, name: string): Guardian => ({
+    userId: userIdOfGumbo(gumboId),
+    name,
+    email: null,
+    kind: 'guardian'
+  })
+  const gale = relative(11, 'Gale G')
+  const team = [relative(20, 'Blair B'), relative(21, 'Blake C')]
+
+  /**
+   * Both screens open, `slow`'s first read still out: for a player who
+   * landed, its first since then. The server does each change as it is sent.
+   */
+  async function bothOpen(
+    slow: (typeof SCREENS)[number] | undefined,
+    justLanded: boolean
+  ): Promise<{
+    /** Who is listed in each, and whether each says it cannot load. */
+    shows: () => Array<{ names: string[]; cannot: boolean }>
+    late: (how: (typeof LATE)[number]) => Promise<void>
+    add: (name: string) => Promise<void>
+    remove: (name: string) => Promise<void>
+    reopen: () => Promise<void>
+    /**
+     * Holds the next Add, or where the server is `late` to do it, that too:
+     * call the result to let it come.
+     */
+    holdAdd: (late?: boolean) => () => Promise<void>
+    /** Holds the next Remove, the same way. */
+    holdRemove: () => () => Promise<void>
+    /** Holds every read from now on, the same way. */
+    holdReread: () => () => Promise<void>
+    failReads: () => void
+  }> {
+    const playerId = userIdOfGumbo(justLanded ? 5001 : 7)
+    const entry = { userId: null, serverId: null, cardId: playerId }
+    let made: PlayersMade = justLanded
+      ? new Map([[5001, entry]])
+      : NO_PLAYERS_MADE
+    const listeners = new Set<() => void>()
+    let list = [gale]
+    let reads = 0
+    let failing = false
+    let finish: (how: (typeof LATE)[number]) => void = () => undefined
+    let held: Promise<void> | undefined
+    let serverLate = false
+    let removal: Promise<void> | undefined
+    let reread: Promise<void> | undefined
+    const phone = new CachingClient({
+      baseUrl: 'http://x/api/v1',
+      openCache: async () => {
+        throw new Error('no file')
+      }
+    })
+    const client = Object.assign(phone, settingsClient([], []), {
+      playersMade: () => made,
+      subscribeOutbox: (listener: () => void) => {
+        listeners.add(listener)
+        return () => {
+          listeners.delete(listener)
+        }
+      },
+      roster: async () => [
+        { ...jordan, userId: playerId },
+        ...team.map(({ userId, name }) => ({
+          ...jordan,
+          userId,
+          gumboId: undefined,
+          shortName: name,
+          isPlayer: false
+        }))
+      ],
+      guardians: async () => {
+        if (made.get(5001)?.userId === null || failing)
+          throw unavailable('Not now')
+        const now = list
+        await reread
+        if (++reads !== (slow == null ? 0 : SCREENS.indexOf(slow) + 1))
+          return now
+        return await new Promise<Guardian[]>((resolve, reject) => {
+          finish = how => {
+            if (how === 'answers') resolve(now)
+            else reject(unavailable('Too slow'))
+          }
+        })
+      },
+      addGuardian: async (
+        _teamId: string,
+        _playerId: string,
+        who: { userId: string }
+      ) => {
+        const wait = held
+        held = undefined
+        if (serverLate) {
+          serverLate = false
+          await wait
+        }
+        list = [...list, team.find(one => one.userId === who.userId)!]
+        const answer = { guardians: list }
+        await wait
+        return answer
+      },
+      removeGuardian: async (_teamId: string, _id: string, userId: string) => {
+        const wait = removal
+        removal = undefined
+        await wait
+        list = list.filter(one => one.userId !== userId)
+      }
+    }) as unknown as TeamStationClient
+    const pass = async (): Promise<void> => {
+      await act(async () => {
+        await delay(400)
+      })
+    }
+    const hold = (): [Promise<void>, () => Promise<void>] => {
+      let release: () => void = () => undefined
+      const wait = new Promise<void>(resolve => {
+        release = resolve
+      })
+      return [
+        wait,
+        async () => {
+          await act(async () => {
+            release()
+          })
+          await pass()
+        }
+      ]
+    }
+    const host = await render(
+      <PlayerSettingsTab client={client} teamId="t1" userId={playerId} />
+    )
+    await press('Change guardians and family')
+    if (justLanded) {
+      made = new Map([
+        [5001, { ...entry, serverId: 7, userId: userIdOfGumbo(7) }]
+      ])
+      await act(async () => {
+        for (const listener of [...listeners]) listener()
+      })
+    }
+    await pass()
+    expect(reads, 'each has asked').equals(2)
+    const everybody = [gale, ...team].map(({ name }) => name)
+    return {
+      shows: () => {
+        const sheet = [...document.body.children].filter(one => one !== host)
+        const words = sheet.map(one => one.textContent).join(' ')
+        const tab = host.textContent ?? ''
+        return [
+          {
+            names: everybody.filter(name => tab.includes(name)),
+            cannot: tab.includes(CANNOT)
+          },
+          {
+            names: everybody.filter(
+              name =>
+                document.querySelector(`[aria-label="Remove ${name}"]`) != null
+            ),
+            cannot: words.includes(CANNOT)
+          }
+        ]
+      },
+      late: async how => {
+        await act(async () => {
+          finish(how)
+        })
+        await pass()
+      },
+      add: async name => {
+        await type('E-mail address or name', name)
+        await press(`Add ${name}`)
+        await pass()
+      },
+      remove: async name => {
+        await press(`Remove ${name}`)
+        await pass()
+      },
+      reopen: async () => {
+        await press('Done')
+        await act(async () => {
+          endModalAnimations()
+        })
+        expect(
+          document.querySelector('[aria-label="Done"]'),
+          'the sheet has gone'
+        ).equals(null)
+        await press('Change guardians and family')
+        await pass()
+      },
+      holdAdd: (late = false) => {
+        serverLate = late
+        const [wait, release] = hold()
+        held = wait
+        return release
+      },
+      holdRemove: () => {
+        const [wait, release] = hold()
+        removal = wait
+        return release
+      },
+      holdReread: () => {
+        const [wait, release] = hold()
+        reread = wait
+        return async () => {
+          reread = undefined
+          await release()
+        }
+      },
+      failReads: () => {
+        failing = true
+      }
+    }
+  }
+  const both = (
+    ...names: string[]
+  ): Array<{ names: string[]; cannot: boolean }> => [
+    { names, cannot: false },
+    { names, cannot: false }
+  ]
+
+  for (const screen of SCREENS)
+    for (const justLanded of [false, true])
+      for (const how of LATE) {
+        const whose = `the first read of ${screen} ${how} late, of ${
+          justLanded ? 'a player who just landed' : 'any player'
+        }`
+        it(
+          `keeps the list after an Add when ${whose}`,
+          steadily(async () => {
+            const page = await bothOpen(screen, justLanded)
+            await page.add('Blake C')
+            expect(page.shows()).deep.equals(both('Gale G', 'Blake C'))
+            await page.late(how)
+            expect(page.shows()).deep.equals(both('Gale G', 'Blake C'))
+          })
+        )
+
+        it(
+          `keeps the list after a Remove when ${whose}`,
+          steadily(async () => {
+            const page = await bothOpen(screen, justLanded)
+            await page.add('Blake C')
+            await page.remove('Gale G')
+            expect(page.shows()).deep.equals(both('Blake C'))
+            await page.late(how)
+            expect(page.shows()).deep.equals(both('Blake C'))
+          })
+        )
+
+        it(
+          `shows, with no change made, that ${whose}`,
+          steadily(async () => {
+            const page = await bothOpen(screen, justLanded)
+            await page.late(how)
+            const shown = both('Gale G')
+            if (how === 'fails')
+              shown[SCREENS.indexOf(screen)] = { names: [], cannot: true }
+            expect(page.shows()).deep.equals(shown)
+          })
+        )
+      }
+
+  it(
+    'keeps the newer list when two changes are answered in the other order, the sheet opened again between them',
+    steadily(async () => {
+      const page = await bothOpen(undefined, false)
+      const release = page.holdAdd()
+      await page.add('Blair B')
+      await page.reopen()
+      await page.add('Blake C')
+      const all = both('Gale G', 'Blair B', 'Blake C')
+      expect(page.shows()).deep.equals(all)
+      // Nor does a read after them put it right.
+      page.failReads()
+      await release()
+      expect(page.shows()).deep.equals(all)
+    })
+  )
+
+  it(
+    'shows everybody when the server does two changes in the other order',
+    steadily(async () => {
+      const page = await bothOpen(undefined, false)
+      const release = page.holdAdd(true)
+      await page.add('Blair B')
+      await page.reopen()
+      await page.add('Blake C')
+      expect(page.shows()).deep.equals(both('Gale G', 'Blake C'))
+      await release()
+      expect(page.shows()).deep.equals(both('Gale G', 'Blair B', 'Blake C'))
+    })
+  )
+
+  for (const how of LATE)
+    it(
+      `never lists somebody removed when the first read of Player Settings ${how} before the others are read again`,
+      steadily(async () => {
+        const page = await bothOpen('Player Settings', false)
+        const release = page.holdReread()
+        await page.remove('Gale G')
+        await page.late(how)
+        expect(page.shows()[0]).deep.equals({ names: [], cannot: false })
+        await release()
+        expect(page.shows()).deep.equals(both())
+      })
+    )
+
+  it(
+    'never lists somebody removed when an Add sent before answers before the others are read again',
+    steadily(async () => {
+      const page = await bothOpen('Player Settings', false)
+      const answerAdd = page.holdAdd()
+      await page.add('Blair B')
+      await page.reopen()
+      const release = page.holdReread()
+      await page.remove('Gale G')
+      await answerAdd()
+      expect(page.shows()[0]).deep.equals({ names: [], cannot: false })
+      await release()
+      expect(page.shows()).deep.equals(both('Blair B'))
+    })
+  )
+
+  it(
+    'keeps somebody linked while a Remove was out when the others cannot be read again',
+    steadily(async () => {
+      const page = await bothOpen(undefined, false)
+      const answerAdd = page.holdAdd(true)
+      await page.add('Blair B')
+      await page.reopen()
+      const release = page.holdRemove()
+      await page.remove('Gale G')
+      await answerAdd()
+      page.failReads()
+      await release()
+      expect(page.shows()).deep.equals(both('Blair B'))
+    })
+  )
+
+  it(
+    'shows a change in the sheet opened again before it was answered',
+    steadily(async () => {
+      const page = await bothOpen(undefined, false)
+      const release = page.holdAdd()
+      await page.add('Blair B')
+      page.failReads()
+      await page.reopen()
+      expect(page.shows()[1]).deep.equals({ names: [], cannot: true })
+      await release()
+      expect(page.shows()).deep.equals(both('Gale G', 'Blair B'))
+    })
+  )
+
+  it(
+    'takes somebody removed off both when the others cannot be read again',
+    steadily(async () => {
+      const page = await bothOpen(undefined, false)
+      await page.add('Blake C')
+      page.failReads()
+      await page.remove('Gale G')
+      expect(page.shows()).deep.equals(both('Blake C'))
+    })
+  )
+})
+
 describe('a player’s settings form, when its read fails', function () {
   const CANNOT_LOAD = 'Cannot load this player’s settings.'
   const LOADING = 'Loading…'
@@ -1224,6 +1605,195 @@ describe('a player’s settings form, when its read fails', function () {
     await clock.advance(1400)
     await settle()
     expect(asked('roster')).equals(2)
+  })
+
+  describe('of a player this phone made, opened by the id it gave him (U7)', function () {
+    const TEMP = userIdOfGumbo(5001)
+    const landed: PlayersMade = new Map([
+      [5001, { serverId: 7, userId: userIdOfGumbo(7), cardId: TEMP }]
+    ])
+    const waiting: PlayersMade = new Map([
+      [5001, { serverId: null, userId: null, cardId: TEMP }]
+    ])
+    /** The phone's client, whose roster and saves the test answers. */
+    const phoneWith = (now: {
+      made: PlayersMade
+      roster: RosterEntry[]
+    }): TeamStationClient => {
+      const phone = new CachingClient({
+        baseUrl: 'http://x/api/v1',
+        openCache: async () => {
+          throw new Error('no file')
+        }
+      })
+      return Object.assign(phone, settingsClient([], []), {
+        playersMade: () => now.made,
+        roster: async () => now.roster
+      })
+    }
+    const settings = (client: TeamStationClient): React.ReactElement => (
+      <PlayerSettingsTab client={client} teamId="t1" userId={TEMP} />
+    )
+    const jersey = (): string =>
+      (labelled('Jersey number') as HTMLInputElement).value
+    const close = async (): Promise<void> => {
+      await act(async () => {
+        root?.unmount()
+      })
+      root = undefined
+      document.body.replaceChildren()
+    }
+
+    it(
+      'draws his form from the phone’s own roster while he waits, and by the server’s id once he has landed',
+      steadily(async () => {
+        const held = { ...jordan, userId: TEMP, gumboId: 5001 }
+        for (const now of [
+          { made: waiting, roster: [held] },
+          { made: landed, roster: [jordan] }
+        ]) {
+          await render(settings(phoneWith(now)))
+          expect(jersey()).equals('4')
+          await close()
+        }
+      })
+    )
+
+    it('never says he is not on the roster while he waits: it asks again, draws him when he lands meanwhile, and keeps what is typed after', async function () {
+      clock = manualClock()
+      const now = { made: waiting, roster: [] as RosterEntry[] }
+      await render(settings(phoneWith(now)))
+      expect(text()).equals(LOADING)
+      now.made = landed
+      now.roster = [jordan]
+      await clock.advance(1400)
+      await settle()
+      expect(jersey()).equals('4')
+      await act(async () => {
+        const input = labelled('Jersey number') as HTMLInputElement
+        Object.getOwnPropertyDescriptor(
+          window.HTMLInputElement.prototype,
+          'value'
+        )!.set!.call(input, '42')
+        input.dispatchEvent(new window.Event('input', { bubbles: true }))
+      })
+      await clock.advance(5000)
+      await settle()
+      expect(jersey()).equals('42')
+    })
+
+    it('asks again for a roster sent before he landed and answered without him after, and never says he is not on it', async function () {
+      clock = manualClock()
+      const now = { made: waiting, roster: [] as RosterEntry[] }
+      const client = phoneWith(now)
+      let answer: (rows: RosterEntry[]) => void = () => undefined
+      let reads = 0
+      client.roster = async () => {
+        if (++reads > 1) return [jordan]
+        return await new Promise<RosterEntry[]>(resolve => {
+          answer = resolve
+        })
+      }
+      await render(settings(client))
+      now.made = landed
+      await act(async () => {
+        answer([])
+      })
+      await settle()
+      expect(text()).equals(LOADING)
+      await clock.advance(1400)
+      await settle()
+      expect(jersey()).equals('4')
+    })
+
+    it(
+      'reads the birth month and the guardians it could not, once he has landed, and keeps what is typed above them',
+      steadily(async () => {
+        const now = { made: waiting, roster: [{ ...jordan, userId: TEMP }] }
+        const listeners = new Set<() => void>()
+        const asked: string[] = []
+        const theirs = async <T,>(id: string, answer: T): Promise<T> => {
+          asked.push(id)
+          if (id === TEMP) throw unavailable('Cannot load this player.')
+          return answer
+        }
+        const client = Object.assign(phoneWith(now), {
+          subscribeOutbox: (listener: () => void) => {
+            listeners.add(listener)
+            return () => {
+              listeners.delete(listener)
+            }
+          },
+          guardians: async (_teamId: string, id: string) =>
+            await theirs(id, [
+              {
+                userId: userIdOfGumbo(11),
+                name: 'Pat Guardian',
+                email: null,
+                kind: 'guardian'
+              }
+            ]),
+          player: async (id: string) =>
+            await theirs(id, {
+              userId: id,
+              name: 'Jordan P',
+              birthMonth: '2014-03',
+              ageBand: 'under13',
+              mayClearAge: false
+            })
+        }) as unknown as TeamStationClient
+        const tell = async (): Promise<void> => {
+          await act(async () => {
+            for (const listener of [...listeners]) listener()
+            await delay(20)
+          })
+          await wait(400)
+        }
+        await render(settings(client))
+        await wait(400)
+        expect(text()).includes('Cannot load the guardians.')
+        const may = (): Element | null =>
+          document.querySelector('[aria-label="Month May"]')
+        expect(may()).equals(null)
+        await type('Jersey number', '42')
+        now.made = landed
+        now.roster = [jordan]
+        asked.length = 0
+        await tell()
+        expect(asked).deep.equals([userIdOfGumbo(7), userIdOfGumbo(7)])
+        expect(text()).not.includes('Cannot load the guardians.')
+        expect(text()).includes('Pat Guardian')
+        expect(may()).not.equals(null)
+        expect(jersey()).equals('42')
+        expect(saveDisabled()).equals(false)
+        await press('Month May')
+        await tell()
+        expect(checked('Month May'), 'as chosen').equals(true)
+        expect(asked, 'asked again for nothing').has.length(2)
+      })
+    )
+
+    it('says his settings cannot load, with Try again, when he has not landed within its tries', async function () {
+      clock = manualClock()
+      await render(settings(phoneWith({ made: waiting, roster: [] })))
+      for (const ms of [1400, 2600, 5000]) {
+        await clock.advance(ms)
+        await settle()
+      }
+      expect(text()).equals(`${CANNOT_LOAD}Try again`)
+    })
+
+    it(
+      'still says somebody is not on the roster once he has landed and left it, or was never made here',
+      steadily(async () => {
+        for (const made of [landed, NO_PLAYERS_MADE]) {
+          await render(settings(phoneWith({ made, roster: [] })))
+          await wait(300)
+          expect(text()).equals('This player is not on this team’s roster.')
+          await close()
+        }
+      })
+    )
   })
 
   describe('on a clock of the test’s own', function () {

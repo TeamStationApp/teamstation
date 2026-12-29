@@ -27,8 +27,9 @@ import { Reveal, useLeaving } from '../components/Reveal'
 import { useEasedPill } from '../components/useEased'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, sprintf } from '../locales/strings'
-import { readWithRetry } from '../retryRead'
 import { HeldSheet } from '../scoring/useHeldSheet'
+import { useGuardians } from '../sync/useGuardians'
+import { readPlayerWithRetry, readRosterRow } from '../sync/useOffline'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { PlayerCannotLoad } from './PlayerCannotLoad'
 
@@ -127,8 +128,8 @@ const panelKey = (panel: Panel): string => String(panel.key)
  *
  * The form starts from the player's roster entry on the team, or from the
  * player. A busy server or a lost signal is asked again by itself
- * (`readWithRetry`); when that does not help, the tab says so and offers Try
- * again. Each read that lands draws a form of its own, so nothing typed or
+ * (`readPlayerWithRetry`); when that does not help, the tab says so and offers
+ * Try again. Each read that lands draws a form of its own, so nothing typed or
  * read for one player, or under one right to read it, is left in the next:
  * once anything else is asked for, or whether the viewer may read it is
  * (`access`), the form is gone in that same render.
@@ -166,9 +167,9 @@ export function PlayerSettingsTab(
       setAnswer({ asked, status, entry })
       arranged.current?.()
     }
-    const read = async (): Promise<Saved | undefined> => {
+    const read = async (id: string): Promise<Saved | undefined> => {
       if (teamId == null) {
-        const { bats, throws, name } = await client.player(userId)
+        const { bats, throws, name } = await client.player(id)
         return {
           shortName: name,
           jersey: null,
@@ -178,12 +179,11 @@ export function PlayerSettingsTab(
           nameDetails: undefined
         }
       }
-      const roster = await client.roster(teamId, {
+      return await readRosterRow(client, teamId, userId, {
         includeFullNames: fullNames
       })
-      return roster.find(row => String(row.userId) === userId && row.isPlayer)
     }
-    return readWithRetry(read, {
+    return readPlayerWithRetry(client, userId, read, {
       loaded: entry => {
         land(entry == null ? 'missing' : 'loaded', entry)
       },
@@ -549,22 +549,26 @@ function BirthMonthSection(props: {
     if (birth != null) setYear(birth.year)
   }
 
-  useEffect(() => {
-    let live = true
-    client
-      .player(userId)
-      .then(player => {
-        if (!live || player.birthMonth === undefined) return
-        setMayClear(player.mayClearAge)
-        setBand(player.ageBand ?? 'unknown')
-        show(parseBirthMonth(player.birthMonth) ?? null)
-        onArranged()
-      })
-      .catch(() => undefined)
-    return () => {
-      live = false
-    }
-  }, [client, userId, onArranged])
+  useEffect(
+    () =>
+      readPlayerWithRetry(
+        client,
+        userId,
+        async id => await client.player(id),
+        {
+          loaded: player => {
+            if (player.birthMonth === undefined) return
+            setMayClear(player.mayClearAge)
+            setBand(player.ageBand ?? 'unknown')
+            show(parseBirthMonth(player.birthMonth) ?? null)
+            onArranged()
+          },
+          failed: () => undefined
+        },
+        { once: true }
+      ),
+    [client, userId, onArranged]
+  )
   const moved = useMovedTransition(`${error ?? ''} ${note ?? ''}`)
   // A guardian changes an age the person gave, among the bands a guardian may
   // move it to (13 to 17 and under 13); a site administrator changes any.
@@ -814,31 +818,14 @@ function GuardiansSection(props: {
   const styles = getStyles(theme)
   const gap = theme.rem(theme.spaceMdRem)
   const reduced = useMotionPreference(true)
-  const [guardians, setGuardians] = useState<Guardian[] | undefined>(undefined)
-  const [failed, setFailed] = useState(false)
   const [open, setOpen] = useState(false)
-
-  useEffect(() => {
-    let live = true
-    client
-      .guardians(teamId, userId)
-      .then(list => {
-        if (!live) return
-        setGuardians(list)
-        onArranged()
-      })
-      .catch(() => {
-        if (!live) return
-        setFailed(true)
-        onArranged()
-      })
-    return () => {
-      live = false
-    }
-  }, [client, teamId, userId, onArranged])
+  const {
+    list: guardians,
+    failed,
+    changes
+  } = useGuardians(client, teamId, userId, onArranged)
   const listed = !failed && guardians != null ? guardians : NO_GUARDIANS
   // Every change of the list, whose rows change the height above Manage.
-  const [changes, setChanges] = useState(0)
   const moved = useMovedTransition(
     `${failed} ${guardians == null} ${listed.length} ${changes}`
   )
@@ -910,11 +897,6 @@ function GuardiansSection(props: {
             teamId={teamId}
             playerId={userId}
             playerName={playerName}
-            onChanged={list => {
-              setGuardians(list)
-              setChanges(count => count + 1)
-              onArranged()
-            }}
             onClose={() => {
               setOpen(false)
             }}
