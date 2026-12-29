@@ -10,11 +10,17 @@ import {
   type RosterCandidate,
   TeamStationClient
 } from '../../common/api'
+import { isRefusal, isTransient } from '../../common/errors'
 import { userIdOfGumbo } from '../../common/userId'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
 import { pageOf } from '../../test/pageOf'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
-import { cacheFileName, type DocumentStore, openCacheStore } from './cacheStore'
+import {
+  cacheFileName,
+  type DocumentStore,
+  NO_PLAYERS_MADE,
+  openCacheStore
+} from './cacheStore'
 import {
   CachingClient,
   expiredSignature,
@@ -1213,6 +1219,7 @@ describe('CachingClient', function () {
     expect(deleted).deep.equals(['usr_9', 'usr_1'])
 
     const failing: DocumentStore = {
+      playersMade: () => NO_PLAYERS_MADE,
       read: async () => {
         throw new Error('locked')
       },
@@ -1418,6 +1425,160 @@ describe('CachingClient', function () {
       expect(failure).property('code', 'offline')
     }
   })
+
+  describe('a path naming a player by the id this phone gave him (U4)', function () {
+    const TEMP = 5001
+    const SERVER = 901
+    const temporary = userIdOfGumbo(TEMP)
+    const landed = userIdOfGumbo(SERVER)
+
+    /** A server that knows him by its own id alone, and every call it had. */
+    async function withHim(land: boolean): Promise<{
+      client: CachingClient
+      calls: string[]
+      bodies: unknown[]
+    }> {
+      const calls: string[] = []
+      const bodies: unknown[] = []
+      const settings = {
+        jersey: '50',
+        positions: [],
+        bats: 'right',
+        throws: 'right'
+      }
+      const client = clientOf(async (url: unknown, init?: RequestInit) => {
+        const path = String(url).replace('http://x/api/v1', '')
+        const call = `${init?.method ?? 'GET'} ${path}`
+        calls.push(call)
+        if (typeof init?.body === 'string') bodies.push(JSON.parse(init.body))
+        const known = path.includes(landed)
+        const refused = path.includes(userIdOfGumbo(7))
+        return new Response(
+          JSON.stringify(
+            known
+              ? path.endsWith('/walkup')
+                ? {}
+                : settings
+              : refused
+                ? { code: 'forbidden', message: 'Not yours' }
+                : { code: 'notFound', message: 'Not found' }
+          ),
+          { status: known ? 200 : refused ? 403 : 404 }
+        )
+      })
+      expect(client.playersMade(), 'nobody signed in').equals(NO_PLAYERS_MADE)
+      client.openFor('usr_1')
+      expect(client.playersMade(), 'not open yet').equals(NO_PLAYERS_MADE)
+      await client.cached('home.teams', raw => raw)
+      const db = stores.get('usr_1')!.db
+      db.prepare(
+        'INSERT INTO local_players (local_id, server_id, team_id, body) VALUES (?, ?, ?, ?)'
+      ).run(
+        TEMP,
+        land ? SERVER : null,
+        't1',
+        JSON.stringify({ userId: land ? landed : temporary })
+      )
+      // The file opened again, which finds him there.
+      client.openFor('usr_2')
+      await client.cached('home.teams', raw => raw)
+      expect(client.playersMade(), 'somebody else').equals(NO_PLAYERS_MADE)
+      const heard: number[] = []
+      const stop = client.subscribeOutbox(() => {
+        heard.push(client.playersMade().size)
+      })
+      client.openFor('usr_1')
+      await client.cached('home.teams', raw => raw)
+      expect([...client.playersMade().keys()]).deep.equals([TEMP])
+      await client.outboxSummary()
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(heard, 'told once the file has opened').includes(1)
+      stop()
+      calls.length = 0
+      return { client, calls, bodies }
+    }
+
+    /** The client's protected request, its answer unread. */
+    const ask = async (
+      client: CachingClient,
+      method: string,
+      path: string,
+      body?: unknown
+    ): Promise<unknown> =>
+      await (
+        client as unknown as {
+          request: (
+            m: string,
+            p: string,
+            c: (raw: unknown) => unknown,
+            b?: unknown
+          ) => Promise<unknown>
+        }
+      ).request(method, path, raw => raw, body)
+
+    const failureOf = async (asked: Promise<unknown>): Promise<unknown> => {
+      try {
+        await asked
+      } catch (error) {
+        return error
+      }
+      throw new Error('it was answered')
+    }
+
+    it('is asked again by the server’s id once he has landed: a read, a save and a song’s removal', async function () {
+      const { client, calls, bodies } = await withHim(true)
+      for (const [method, end] of [
+        ['GET', '?forTeam=t1'],
+        ['PUT', '/settings'],
+        ['DELETE', '/walkup']
+      ]) {
+        const from = calls.length
+        await ask(
+          client,
+          method,
+          `/players/${temporary}${end}`,
+          method === 'PUT' ? { jersey: '7' } : undefined
+        )
+        expect(calls.slice(from)).deep.equals([
+          `${method} /players/${temporary}${end}`,
+          `${method} /players/${landed}${end}`
+        ])
+      }
+      expect(bodies).deep.equals([{ jersey: '7' }, { jersey: '7' }])
+    })
+
+    it('fails until he has landed as something to try again, in the read’s words and the save’s', async function () {
+      const { client, calls } = await withHim(false)
+      for (const [method, message] of [
+        ['GET', 'Cannot load this player.'],
+        ['PUT', 'Cannot save these settings.']
+      ]) {
+        const failure = await failureOf(
+          ask(client, method, `/players/${temporary}/settings`)
+        )
+        expect(failure).deep.include({ code: 'unavailable', message })
+        expect(isRefusal(failure)).equals(false)
+        expect(isTransient(failure)).equals(true)
+      }
+      expect(calls).has.length(2)
+    })
+
+    for (const land of [true, false])
+      it(`leaves a refusal about anybody else as it is, asked once, ${land ? 'he landed' : 'he waiting'}`, async function () {
+        const { client, calls } = await withHim(land)
+        for (const [id, code] of [
+          [userIdOfGumbo(8), 'notFound'],
+          [userIdOfGumbo(7), 'forbidden']
+        ]) {
+          const from = calls.length
+          expect(
+            await failureOf(ask(client, 'GET', `/players/${id}/settings`))
+          ).property('code', code)
+          expect(calls.slice(from)).deep.equals([`GET /players/${id}/settings`])
+        }
+      })
+  })
+
   describe('the schedule set', function () {
     const game = (
       id: string,

@@ -53,6 +53,7 @@ import { usePagedList } from '../hooks/usePagedList'
 import { edgeMarginRem } from '../layout/margins'
 import { lstrings, sprintf } from '../locales/strings'
 import { readWithRetry } from '../retryRead'
+import { rosterRowOf, serverUserId, usePlayersMade } from '../sync/useOffline'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import webMusic, { type WalkUpMusic } from '../walkup/walkUpMusic'
 import { WalkUpTab } from '../walkup/WalkUpTab'
@@ -235,6 +236,7 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
   const styles = getStyles(theme)
   const gap = theme.rem(cardGapRem(theme))
 
+  const made = usePlayersMade(client)
   const savedPlayer = useRef<
     { userId: string; entry: RosterEntry; profileName: string } | undefined
   >(undefined)
@@ -267,8 +269,10 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
         .roster(forTeam, { includeFullNames: true })
         .then(rows => {
           if (!live || privateNameGeneration.current !== generation) return
-          const entry = rows.find(
-            row => String(row.userId) === userId && row.isPlayer
+          const entry = rosterRowOf(
+            client,
+            rows.filter(row => row.isPlayer),
+            userId
           )
           if (entry == null) setPrivateNameDenied(true)
           setPrivateName(
@@ -861,7 +865,8 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
               <WalkUpTab
                 client={client}
                 teamId={forTeam}
-                userId={userId}
+                // His own once a player this phone made has landed.
+                userId={serverUserId(made, userId)}
                 music={music}
                 resolve={walkUp?.resolve}
                 onPick={
