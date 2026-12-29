@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { Text, View } from 'react-native'
 
 import {
@@ -50,6 +50,59 @@ const labelOf = (stop: number): string => {
 }
 
 /**
+ * The wheel and its two buttons, one for each opening: a wheel still settling
+ * as its dialog fades out moves its own stop, never that of the next.
+ */
+function PrivacyDialog(props: {
+  stored: PlayerNamePrivacy | null
+  onUse: (value: PlayerNamePrivacy | null) => void
+  onClose: () => void
+}): React.ReactElement {
+  const { stored, onUse, onClose } = props
+  const styles = getStyles(useTheme())
+  const [stop, setStop] = useState(() =>
+    PLAYER_NAME_PRIVACY_STOPS.indexOf(stored)
+  )
+  // Answered once: it can still be pressed as it fades out.
+  const answered = useRef(false)
+  const answer = (act: () => void): void => {
+    if (answered.current) return
+    answered.current = true
+    act()
+  }
+  const close = (): void => {
+    answer(onClose)
+  }
+  return (
+    <PickerDialog onClose={close}>
+      <View style={styles.picker}>
+        <Text accessibilityRole="header" style={styles.title}>
+          {TITLE}
+        </Text>
+        <Wheel
+          label="Show players as"
+          options={PLAYER_NAME_PRIVACY_STOPS.map((_, index) => index)}
+          value={stop}
+          onChange={setStop}
+          format={labelOf}
+          testID="player-name-privacy"
+          width={WHEEL_WIDTH}
+        />
+        <Button
+          label="Use"
+          onPress={() => {
+            answer(() => {
+              onUse(PLAYER_NAME_PRIVACY_STOPS[stop] ?? null)
+            })
+          }}
+        />
+        <CancelAction onPress={close} />
+      </View>
+    </PickerDialog>
+  )
+}
+
+/**
  * How the public reads a level's player names. The stored value, or Default
  * and what that currently comes to, with a wheel to change it: only on the
  * form an administrator sees.
@@ -62,15 +115,8 @@ export function PlayerNamePrivacyRow(props: {
   const { detail, disabled = false, onChoose } = props
   const theme = useTheme()
   const styles = getStyles(theme)
-  // Apart from the stop: a wheel still settling as the dialog fades out says
-  // where it came to rest, and that must not open it again.
   const [open, setOpen] = useState(false)
-  const [stop, setStop] = useState(0)
   const text = privacyRowText(detail)
-  const opening = (): void => {
-    setStop(PLAYER_NAME_PRIVACY_STOPS.indexOf(detail.playerNamePrivacy))
-    setOpen(true)
-  }
   return (
     <>
       <ListRow
@@ -89,42 +135,22 @@ export function PlayerNamePrivacyRow(props: {
           .join(', ')}
         // Disabled, it keeps its chevron: a row that loses it moves its words.
         disabled={disabled}
-        onPress={opening}
+        onPress={() => {
+          setOpen(true)
+        }}
       />
       <HeldSheet>
         {open && (
-          <PickerDialog
+          <PrivacyDialog
+            stored={detail.playerNamePrivacy}
+            onUse={value => {
+              setOpen(false)
+              onChoose(value)
+            }}
             onClose={() => {
               setOpen(false)
             }}
-          >
-            <View style={styles.picker}>
-              <Text accessibilityRole="header" style={styles.title}>
-                {TITLE}
-              </Text>
-              <Wheel
-                label="Show players as"
-                options={PLAYER_NAME_PRIVACY_STOPS.map((_, index) => index)}
-                value={stop}
-                onChange={setStop}
-                format={labelOf}
-                testID="player-name-privacy"
-                width={WHEEL_WIDTH}
-              />
-              <Button
-                label="Use"
-                onPress={() => {
-                  setOpen(false)
-                  onChoose(PLAYER_NAME_PRIVACY_STOPS[stop] ?? null)
-                }}
-              />
-              <CancelAction
-                onPress={() => {
-                  setOpen(false)
-                }}
-              />
-            </View>
-          </PickerDialog>
+          />
         )}
       </HeldSheet>
     </>

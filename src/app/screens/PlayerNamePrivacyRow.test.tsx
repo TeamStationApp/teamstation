@@ -8,6 +8,7 @@ import type { PlayerNamePrivacy } from '../../common/playerNamePrivacy'
 import { asGroupDetail, type GroupDetail } from '../../common/publicGroups'
 import { propsOf } from '../../test/fiberProps'
 import {
+  animationsEnd,
   mount,
   press,
   redraw,
@@ -257,6 +258,52 @@ describe('the Player Name Privacy row', function () {
       await settle(200)
       expect(shown()).deep.equals([])
     })
+
+  /** The row under a shell whose modals go once they are told they have. */
+  const leavesSlowly = async (): Promise<Array<PlayerNamePrivacy | null>> => {
+    const chosen: Array<PlayerNamePrivacy | null> = []
+    await mount(
+      <ModalPresenceProvider presence={createModalPresence(60_000)}>
+        <PlayerNamePrivacyRow
+          detail={detailOf()}
+          onChoose={value => {
+            chosen.push(value)
+          }}
+        />
+      </ModalPresenceProvider>
+    )
+    return chosen
+  }
+  const ROW = 'Player Name Privacy, Default, First name, last initial'
+
+  it('opens again on the stored value, though the last wheel settles after that', async function () {
+    const chosen = await leavesSlowly()
+    await press(ROW)
+    const wheel = (): { value: number; onChange: (value: number) => void } =>
+      propsOf<{ value: number; onChange: (value: number) => void }>(Wheel)[0]
+    const last = wheel()
+    await press('Cancel')
+    await press(ROW)
+    await act(async () => {
+      last.onChange(3)
+    })
+    // A late Cancel of the last dialog does not close the one asked for.
+    await press('Cancel')
+    await animationsEnd()
+    expect(wheel().value).equals(0)
+    await press('Use')
+    expect(chosen).deep.equals([null])
+  })
+
+  it('saves once, though Use is pressed again as the dialog fades out', async function () {
+    const chosen = await leavesSlowly()
+    await press(ROW)
+    await stop(2)
+    await press('Use')
+    await stop(3)
+    await press('Use')
+    expect(chosen).deep.equals(['initialLast'])
+  })
 
   it('closes on Back or Escape and saves nothing', async function () {
     const chosen: unknown[] = []
