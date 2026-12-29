@@ -1,13 +1,19 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
+import { Modal as NativeModal } from 'react-native'
 
 import { TeamStationClient } from '../../common/api'
 import type { PlayerNamePrivacy } from '../../common/playerNamePrivacy'
 import { asGroupDetail, type GroupDetail } from '../../common/publicGroups'
+import { propsOf } from '../../test/fiberProps'
 import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
+import {
+  createModalPresence,
+  ModalPresenceProvider
+} from '../components/modalPresence'
 import { GroupSettingsScreen } from './GroupSettingsScreen'
-import { privacyRowText } from './PlayerNamePrivacyRow'
+import { PlayerNamePrivacyRow, privacyRowText } from './PlayerNamePrivacyRow'
 
 const detailOf = (
   fields: Partial<
@@ -170,6 +176,25 @@ describe('the Player Name Privacy row', function () {
     await press('Cancel')
     await settle()
     expect(calls).deep.equals([])
+    expect(text()).not.include('Show players as')
+  })
+
+  it('fades its dialog out before it goes', async function () {
+    await mount(
+      <ModalPresenceProvider presence={createModalPresence(20)}>
+        <PlayerNamePrivacyRow detail={detailOf()} onChoose={() => {}} />
+      </ModalPresenceProvider>
+    )
+    const shown = (): unknown[] =>
+      propsOf<{ visible?: boolean }>(NativeModal).map(({ visible }) => visible)
+    await press('Player Name Privacy, Default, First name, last initial')
+    expect(shown()).deep.equals([true])
+    await press('Cancel')
+    // Still drawn, on its way out.
+    expect(shown()).deep.equals([false])
+    expect(text()).include('Show players as')
+    await settle(200)
+    expect(shown()).deep.equals([])
     expect(text()).not.include('Show players as')
   })
 

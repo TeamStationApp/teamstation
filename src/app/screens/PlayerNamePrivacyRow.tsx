@@ -14,6 +14,7 @@ import { CancelAction } from '../components/CancelAction'
 import { ListRow } from '../components/ListRow'
 import { PickerDialog } from '../components/PickerDialog'
 import { Wheel } from '../components/Wheel'
+import { HeldSheet } from '../scoring/useHeldSheet'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
 const TITLE = 'Player Name Privacy'
@@ -82,40 +83,42 @@ export function PlayerNamePrivacyRow(props: {
         disabled={disabled}
         onPress={opening}
       />
-      {stop != null && (
-        <PickerDialog
-          onClose={() => {
-            setStop(undefined)
-          }}
-        >
-          <View style={styles.picker}>
-            <Text accessibilityRole="header" style={styles.title}>
-              {TITLE}
-            </Text>
-            <Wheel
-              label="Show players as"
-              options={PLAYER_NAME_PRIVACY_STOPS.map((_, index) => index)}
-              value={stop}
-              onChange={setStop}
-              format={labelOf}
-              testID="player-name-privacy"
-              width={WHEEL_WIDTH}
-            />
-            <Button
-              label="Use"
-              onPress={() => {
-                setStop(undefined)
-                onChoose(PLAYER_NAME_PRIVACY_STOPS[stop] ?? null)
-              }}
-            />
-            <CancelAction
-              onPress={() => {
-                setStop(undefined)
-              }}
-            />
-          </View>
-        </PickerDialog>
-      )}
+      <HeldSheet>
+        {stop != null && (
+          <PickerDialog
+            onClose={() => {
+              setStop(undefined)
+            }}
+          >
+            <View style={styles.picker}>
+              <Text accessibilityRole="header" style={styles.title}>
+                {TITLE}
+              </Text>
+              <Wheel
+                label="Show players as"
+                options={PLAYER_NAME_PRIVACY_STOPS.map((_, index) => index)}
+                value={stop}
+                onChange={setStop}
+                format={labelOf}
+                testID="player-name-privacy"
+                width={WHEEL_WIDTH}
+              />
+              <Button
+                label="Use"
+                onPress={() => {
+                  setStop(undefined)
+                  onChoose(PLAYER_NAME_PRIVACY_STOPS[stop] ?? null)
+                }}
+              />
+              <CancelAction
+                onPress={() => {
+                  setStop(undefined)
+                }}
+              />
+            </View>
+          </PickerDialog>
+        )}
+      </HeldSheet>
     </>
   )
 }

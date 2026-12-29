@@ -11,6 +11,7 @@ import { nearestFiveMinutes, viewerTimezone } from '../../common/eventTime'
 import timezones from '../../common/eventTimezones.json'
 import type { CitySuggestion } from '../../common/locality'
 import { useInsets } from '../platform/safeArea'
+import { HeldSheet } from '../scoring/useHeldSheet'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
 import { ButtonIcon } from './ButtonIcon'
@@ -145,47 +146,49 @@ export function EventScheduleFields({
           />
         </Modal>
       )}
-      {picker != null && picker !== 'timezone' && (
-        <PickerDialog
-          onClose={() => {
-            setPicker(undefined)
-          }}
-        >
-          {picker === 'date' || picker === 'endDate' ? (
-            <CalendarPicker
-              value={value[picker]}
-              onChoose={date => {
-                update({ [picker]: date })
-                setPicker(undefined)
-              }}
-              onCancel={() => {
-                setPicker(undefined)
-              }}
-            />
-          ) : (
-            <TimePicker
-              value={value[picker]}
-              onChoose={(time, dayOffset) => {
-                if (dayOffset === 0) update({ [picker]: time })
-                else {
-                  const key = picker === 'time' ? 'date' : 'endDate'
-                  const date = new Date(`${value[key]}T12:00:00Z`)
-                  date.setUTCDate(date.getUTCDate() + dayOffset)
-                  update({
-                    [picker]: time,
-                    [key]: date.toISOString().slice(0, 10),
-                    ...(picker === 'endTime' ? { hasEndDate: true } : {})
-                  })
-                }
-                setPicker(undefined)
-              }}
-              onCancel={() => {
-                setPicker(undefined)
-              }}
-            />
-          )}
-        </PickerDialog>
-      )}
+      <HeldSheet>
+        {picker != null && picker !== 'timezone' && (
+          <PickerDialog
+            onClose={() => {
+              setPicker(undefined)
+            }}
+          >
+            {picker === 'date' || picker === 'endDate' ? (
+              <CalendarPicker
+                value={value[picker]}
+                onChoose={date => {
+                  update({ [picker]: date })
+                  setPicker(undefined)
+                }}
+                onCancel={() => {
+                  setPicker(undefined)
+                }}
+              />
+            ) : (
+              <TimePicker
+                value={value[picker]}
+                onChoose={(time, dayOffset) => {
+                  if (dayOffset === 0) update({ [picker]: time })
+                  else {
+                    const key = picker === 'time' ? 'date' : 'endDate'
+                    const date = new Date(`${value[key]}T12:00:00Z`)
+                    date.setUTCDate(date.getUTCDate() + dayOffset)
+                    update({
+                      [picker]: time,
+                      [key]: date.toISOString().slice(0, 10),
+                      ...(picker === 'endTime' ? { hasEndDate: true } : {})
+                    })
+                  }
+                  setPicker(undefined)
+                }}
+                onCancel={() => {
+                  setPicker(undefined)
+                }}
+              />
+            )}
+          </PickerDialog>
+        )}
+      </HeldSheet>
     </View>
   )
 }

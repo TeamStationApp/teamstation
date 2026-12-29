@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Platform } from 'react-native'
+import { Modal as NativeModal, Platform } from 'react-native'
 
 import {
   type EventScheduleDraft,
@@ -14,12 +14,14 @@ import {
   pressSchedule,
   typeSchedule
 } from '../../test/eventScheduleDom'
+import { propsOf } from '../../test/fiberProps'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
   EventScheduleFields,
   offsetFromWallClock,
   zoneDetail
 } from './EventScheduleFields'
+import { createModalPresence, ModalPresenceProvider } from './modalPresence'
 
 let root: Root | undefined
 let draft: EventScheduleDraft
@@ -194,6 +196,33 @@ describe('shared calendar, five-minute wheels and timezone autocomplete', () => 
     await pressSchedule('Period AM')
     await pressSchedule('Cancel time picker')
     expect(draft).includes({ date: '2027-04-10', time: '23:30' })
+  })
+  it('fades its date and time dialogs out before they go', async () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <ModalPresenceProvider presence={createModalPresence(20)}>
+            <Harness />
+          </ModalPresenceProvider>
+        </ThemeProvider>
+      )
+    })
+    const shown = (): unknown[] =>
+      propsOf<{ visible?: boolean }>(NativeModal).map(({ visible }) => visible)
+    for (const picker of ['date', 'time']) {
+      await pressSchedule(`[data-testid="event-schedule-${picker}"]`)
+      expect(shown()).deep.equals([true])
+      await pressSchedule(`Cancel ${picker} picker`)
+      // Still drawn, on its way out.
+      expect(shown()).deep.equals([false])
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 200))
+      })
+      expect(shown()).deep.equals([])
+    }
   })
   it('searches timezones and commits only a complete selection', async () => {
     await render()
