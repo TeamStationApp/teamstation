@@ -13,11 +13,13 @@ import { describe, it } from 'mocha'
  * then add it.
  */
 const ORDER_READERS = [
+  'src/app/practice/practiceSource.ts',
   'src/app/scoring/LineupShareSheet.tsx',
   'src/app/scoring/OverridesEditor.tsx',
   'src/app/scoring/RosterEditor.tsx',
   'src/app/scoring/RosterLists.tsx',
   'src/app/scoring/ScoringScreen.tsx',
+  'src/app/scoring/currentSetup.ts',
   'src/app/scoring/lineupQrExport.ts',
   'src/app/scoring/lineupQrImport.ts',
   'src/app/scoring/overrideModel.ts',
@@ -32,7 +34,6 @@ const ORDER_READERS = [
   'src/common/scoring/actions.ts',
   'src/common/scoring/apply.ts',
   'src/common/scoring/document.ts',
-  'src/common/scoring/gameLength.ts',
   'src/common/scoring/gumbo.ts',
   'src/common/scoring/importedRecord.ts',
   'src/common/scoring/legacyRecord.ts',
