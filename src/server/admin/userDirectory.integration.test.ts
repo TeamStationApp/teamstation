@@ -9,9 +9,12 @@ import type {
   PersonAdministration
 } from '../../common/userManagement'
 import { accountTestPicture } from '../../test/accountHarness'
-import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
+import {
+  addApiKey,
+  type GroupFixture,
+  groupFixture
+} from '../../test/groupFixtures'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
-import { USER_API_KEY_PREFIX } from '../auth/sessions'
 import { hashToken, makeToken } from '../auth/tokens'
 
 const NODE = 105
@@ -31,24 +34,6 @@ const BULK = [
   'Yogi Berra',
   'Ernie Banks'
 ]
-
-/** An API key of the node administrator's, which reads no person's activity. */
-async function adminKey(f: GroupFixture): Promise<string> {
-  const key = USER_API_KEY_PREFIX + makeToken()
-  await f.h.db
-    .insertInto('user_api_keys')
-    .values({
-      id: makeId('userApiKey'),
-      user_id: userIdOfGumbo(105),
-      name: 'export',
-      token_hash: hashToken(key),
-      secret_sealed: 'sealed',
-      permissions: ['team:read'],
-      created_at: new Date()
-    })
-    .execute()
-  return key
-}
 
 describe('node administration: the people directory', function () {
   this.timeout(60000)
@@ -261,7 +246,8 @@ describe('node administration: the people directory', function () {
   it('refuses anybody but a node administrator, and a query it does not take', async () => {
     expect((await search('q=ra', 101)).status).equals(403)
     expect((await search('q=ra', null)).status).equals(401)
-    const key = await adminKey(f)
+    // An administrator's key without the people permission is refused too.
+    const { secret: key } = await addApiKey(f, NODE, ['team:write'])
     expect((await search('q=ra', key)).status).equals(403)
     expect(
       (
@@ -325,6 +311,60 @@ describe('node administration: the people directory', function () {
           )
         ).status
       ).equals(status)
+  })
+
+  it('lets an API key of a node administrator’s find and open people, and record what it changes as its own', async () => {
+    const { id, secret } = await addApiKey(f, NODE, ['people:write'])
+    const found = await search('q=raines.sec', secret)
+    expect(found.status).equals(200)
+    expect(found.body).deep.equals((await search('q=raines.sec')).body)
+    const opened = async (user: number | string): Promise<unknown> => {
+      const response = await f.h.request(
+        'GET',
+        `/users/${raines}/administration`,
+        undefined,
+        user
+      )
+      expect(response.status).equals(200)
+      return await response.json()
+    }
+    expect(await opened(secret)).deep.equals(await opened(NODE))
+    const renamed = await f.h.request(
+      'PUT',
+      `/users/${raines}/account/name`,
+      { displayName: 'Rock Raines' },
+      secret
+    )
+    expect(renamed.status).equals(200)
+    let audit:
+      | { actor_user_id: string | null; user_api_key_id: string | null }
+      | undefined
+    for (let i = 0; i < 100 && audit == null; i++) {
+      audit = await f.h.db
+        .selectFrom('audit_log')
+        .select(['actor_user_id', 'user_api_key_id'])
+        .where('entity_id', '=', raines)
+        .where('method', '=', 'PUT')
+        .executeTakeFirst()
+      if (audit == null) await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    expect(audit).deep.equals({
+      actor_user_id: userIdOfGumbo(NODE),
+      user_api_key_id: id
+    })
+    // Somebody else's key gets what they would.
+    const other = await addApiKey(f, 101, ['people:write'])
+    expect((await search('q=ra', other.secret)).status).equals(403)
+    expect(
+      (
+        await f.h.request(
+          'PUT',
+          `/users/${raines}/account/name`,
+          { displayName: 'Nobody' },
+          other.secret
+        )
+      ).status
+    ).equals(403)
   })
 
   it('lets a node administrator change a person’s name and photo, and nothing of their password', async () => {
@@ -424,7 +464,7 @@ describe('node administration: the people directory', function () {
     expect(chosen.picture_catalog_id).equals('baseball')
   })
 
-  it('refuses another account to anybody but a node administrator signed in themselves', async () => {
+  it('refuses another account to anybody but a node administrator, and to a machine token of theirs', async () => {
     const machine = makeToken()
     await f.h.db
       .insertInto('api_tokens')

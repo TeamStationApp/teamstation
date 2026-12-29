@@ -297,7 +297,7 @@ owner cannot. Its permissions are `<area>:read` for `GET` and `HEAD`, and
 | `schedule`                   | Games, events, requests, schedule and practice previews, league times on a field     |
 | `league`, `division`, `team` | Their details, and what belongs to each                                              |
 | `umpire`                     | Umpire management                                                                    |
-| `people`                     | People, roles and invites; guardians to read only                                    |
+| `people`                     | People, roles, invites and relationship requests; finding people, and their accounts |
 | `venue`                      | Venues, fields, claims and place search                                              |
 | `live`                       | A game's stream keys and cameras                                                     |
 | `video`                      | Recorded video and highlights, sending a recording in and downloading one            |
@@ -307,15 +307,19 @@ owner cannot. Its permissions are `<area>:read` for `GET` and `HEAD`, and
 
 No key may call what `KEPT_REFUSED` lists there, whatever it holds: signing in
 and out, join codes, passwords, deleting the account, the keys themselves, age
-and SafeSport settings, linking or unlinking a guardian, relationship requests,
-chat, push registrations, Tess, and administering the node or its people. Chat
+and SafeSport settings, setting or removing a guardian without a request, chat,
+push registrations, Tess, and the node's settings, sign-ins and sessions. Chat
 is encrypted for the person's own devices, so a key has nothing to read there.
 
 Hold a key with `merge:write` like a password. It cannot sign in, but whoever
 has it can merge an account of their own into its owner's, and that account's
 email address then signs in to the owner's (below). The same goes for
 `account:write`: whoever holds such a key can add an email address of their own
-to its owner's account, and sign in with that.
+to its owner's account, and sign in with that. And to `people:write`: its owner's
+relationship requests can make somebody a player's guardian, give a team or
+division a parent or take one away, and have a team play in a division or stop. A node administrator's can change other people's names and
+photos, suspend them, and say who administers the node; with `people:read` it
+reads everybody's email addresses.
 
 Every route is in exactly one place: an area, `ANY_READ`, `KEYLESS` or
 `KEPT_REFUSED`. `apiKeyFamilies.test.ts` fails on a new route that is in none.

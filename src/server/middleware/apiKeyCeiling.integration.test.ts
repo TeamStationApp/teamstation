@@ -13,7 +13,11 @@ import {
 import { makeId } from '../../common/ids'
 import { asSeasonPlayer } from '../../common/seasons'
 import { userIdOfGumbo } from '../../common/userId'
-import { type AccountHarness, accountHarness } from '../../test/accountHarness'
+import {
+  type AccountHarness,
+  accountHarness,
+  accountTestPicture
+} from '../../test/accountHarness'
 import {
   type GuardianFixture,
   guardianFixture
@@ -26,6 +30,7 @@ import { liveRoutes } from '../routes/live'
 import { seasonRoutes } from '../routes/seasons'
 import { sponsorRoutes } from '../routes/sponsors'
 import { timeRoutes } from '../routes/time'
+import { TESS_HEADER } from './withAuth'
 
 /**
  * The ceiling on a user API key, on the routes the server really mounts:
@@ -322,6 +327,121 @@ describe('the API key ceiling', function () {
     await f.h.db.deleteFrom('seasons').where('id', '=', 'szn_ceiling').execute()
   })
 
+  it('reads and changes other people’s accounts with a node administrator’s people key, and nobody else’s', async function () {
+    const raines = userIdOfGumbo(106)
+    const user = `/users/${raines}`
+    // Whether Tess is let in, as she is without any key.
+    const routes: Array<[string, string, unknown, boolean]> = [
+      ['GET', '/users?view=directory&q=raines', undefined, false],
+      ['GET', '/users?view=administration&query=raines', undefined, true],
+      ['GET', `${user}/account`, undefined, false],
+      ['GET', `${user}/administration`, undefined, false],
+      ['PUT', `${user}/account/name`, { displayName: 'Rock Raines' }, false],
+      ['PUT', `${user}/account/photo`, { image: accountTestPicture }, false],
+      ['DELETE', `${user}/account/photo`, undefined, false],
+      [
+        'PUT',
+        `${user}/account/catalog-picture`,
+        { catalogId: 'baseball' },
+        false
+      ],
+      ['PATCH', `${user}/administration`, { isNodeAdmin: true }, true],
+      ['PATCH', `${user}/administration`, { isNodeAdmin: false }, true]
+    ]
+    const others = await keyFor(
+      105,
+      API_KEY_AREAS.filter(area => area !== 'people').map(
+        area => `${area}:write` as const
+      )
+    )
+    const reader = await keyFor(105, ['people:read'])
+    const writer = await keyFor(105, ['people:write'])
+    const leagueAdmin = await keyFor(101, ['people:write'])
+    const machine = makeToken()
+    await f.h.db
+      .insertInto('api_tokens')
+      .values({
+        id: makeId('apiToken'),
+        user_id: userIdOfGumbo(105),
+        label: 'Distributor',
+        token_hash: hashToken(machine)
+      })
+      .execute()
+    for (const [method, path, body, tess] of routes) {
+      const label = `${method} ${path}`
+      // Refused before the route without the permission.
+      await refusal(method, path, others, body)
+      if (method !== 'GET') await refusal(method, path, reader, body)
+      // A league's administrator is told what they are, by their key too.
+      const signedIn = await f.h.request(method, path, body, 101)
+      const withKey = await f.h.request(method, path, body, leagueAdmin)
+      expect(signedIn.status, label).equals(403)
+      expect(withKey.status, label).equals(403)
+      expect(await withKey.text(), label).equals(await signedIn.text())
+      // A machine token is refused, and Tess is where she was.
+      expect(await status(method, path, machine, body), label).equals(403)
+      const asTess = await fetch(`${f.h.origin}/api/v1${path}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${f.h.tokens.get(105) ?? ''}`,
+          'content-type': 'application/json',
+          [TESS_HEADER]: '1'
+        },
+        body: body === undefined ? undefined : JSON.stringify(body)
+      })
+      expect(asTess.status, `${label} by Tess`).equals(tess ? 200 : 403)
+      // The node administrator's own key does it, and reads what they read.
+      const answer = await f.h.request(
+        method,
+        path,
+        body,
+        method === 'GET' ? reader : writer
+      )
+      expect(answer.status, label).equals(200)
+      if (method === 'GET')
+        expect(await answer.json(), label).deep.equals(
+          await (await f.h.request(method, path, body, 105)).json()
+        )
+    }
+    const account = (await (
+      await f.h.request('GET', `${user}/account`, undefined, reader)
+    ).json()) as Record<string, unknown> & { user: { displayName: string } }
+    expect(account.user.displayName).equals('Rock Raines')
+    expect(account.passwordParameters).equals(null)
+    expect(account).not.have.property('newPasswordSalt')
+    const kept = await f.h.db
+      .selectFrom('users')
+      .select(['is_admin', 'picture_catalog_id'])
+      .where('id', '=', raines)
+      .executeTakeFirstOrThrow()
+    expect(kept).deep.equals({
+      is_admin: false,
+      picture_catalog_id: 'baseball'
+    })
+  })
+
+  it('finds the people its owner may, with people read', async function () {
+    const search = `/users?forGroupKind=team&forGroupId=${f.teamA}&q=mike`
+    const guarded = '/users?guardedBy=me'
+    for (const [person, path] of [
+      [101, search],
+      [104, search],
+      [106, guarded]
+    ] as const) {
+      const key = await keyFor(person, ['people:read'])
+      const signedIn = await f.h.request('GET', path, undefined, person)
+      const withKey = await f.h.request('GET', path, undefined, key)
+      expect(withKey.status, `${person} ${path}`).equals(signedIn.status)
+      expect(await withKey.json(), `${person} ${path}`).deep.equals(
+        await signedIn.json()
+      )
+      expect(signedIn.status, `${person} ${path}`).equals(
+        person === 104 ? 403 : 200
+      )
+      await refusal('GET', path, await keyFor(person, ['team:write']))
+    }
+  })
+
   it('claims a venue and renames its field with venue write', async function () {
     await f.h.db
       .insertInto('venues')
@@ -524,11 +644,11 @@ describe('the API key ceiling', function () {
       ['PUT', `/people/${userIdOfGumbo(201)}/age`],
       ['PUT', `/manage/league/${f.leagueA}/safesport`],
       ['POST', `/teams/${f.teamA}/players/${userIdOfGumbo(201)}/guardians`],
-      ['POST', '/relationship-requests'],
       ['GET', '/chat/conversations'],
       ['POST', '/chat/conversations/cnv_1/messages'],
       ['GET', '/admin/chat/reports'],
-      ['GET', '/users'],
+      ['GET', '/node/logins'],
+      ['GET', '/node/sessions'],
       ['GET', '/node/settings'],
       ['POST', '/analytics/events'],
       ['GET', '/push/web-key'],

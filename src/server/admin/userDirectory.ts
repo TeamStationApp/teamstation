@@ -17,12 +17,12 @@ import { imageUrl } from '../media/imageUrls'
 import type { SpaceSettings } from '../media/spacesHls'
 import { personAffiliations } from '../users/personAffiliations'
 import { readerOf } from '../users/readerNames'
-import { requireSignedInNodeAdmin } from './nodeAdministration'
+import { requireOwnNodeAdmin } from './nodeAdministration'
 import { onePeople } from './people'
 import { lastActiveOf } from './userActivity'
 
-/** Who may look people up: a node administrator signed in themselves. */
-const LOOKUP_ONLY = 'Only a node administrator, signed in, can look people up'
+/** Who may look people up: a node administrator, or an API key of theirs. */
+const LOOKUP_ONLY = 'Only a node administrator can look people up'
 
 /** The most people one directory search answers. */
 export const DIRECTORY_LIMIT = 10
@@ -66,7 +66,7 @@ export async function directorySearch(
   query: DirectoryQuery,
   space?: SpaceSettings
 ): Promise<DirectoryPerson[]> {
-  const fresh = await requireSignedInNodeAdmin(db, actor, LOOKUP_ONLY)
+  const fresh = await requireOwnNodeAdmin(db, actor, LOOKUP_ONLY)
   if (query.q === '') return []
   const within = '%' + likeLiteral(query.q) + '%'
   const prefix = likeLiteral(query.q) + '%'
@@ -218,7 +218,7 @@ export async function personAdministration(
   userId: string,
   space?: SpaceSettings
 ): Promise<PersonAdministration> {
-  await requireSignedInNodeAdmin(db, actor, LOOKUP_ONLY)
+  await requireOwnNodeAdmin(db, actor, LOOKUP_ONLY)
   const user = await db
     .selectFrom('users')
     .select(['id', 'display_name', 'avatar_path', 'merged_into'])

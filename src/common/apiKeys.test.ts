@@ -110,7 +110,7 @@ describe('API key permissions', function () {
       [
         'people',
         'People and roles',
-        'Add or remove people, roles, and invites'
+        'People, roles, invites, and requests, which also set guardians and move teams and divisions; for site administrators, everyone’s accounts'
       ],
       ['venue', 'Venues and fields', 'Venues, field claims, and places'],
       ['live', 'Live streaming', 'Stream keys and cameras for a game'],

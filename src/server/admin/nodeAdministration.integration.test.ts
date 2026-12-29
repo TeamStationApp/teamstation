@@ -5,6 +5,7 @@ import { makeId } from '../../common/ids'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   actor,
+  addApiKey,
   type GroupFixture,
   groupFixture
 } from '../../test/groupFixtures'
@@ -12,6 +13,7 @@ import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { roleScopes, visibleScopes } from '../access'
 import { hashToken } from '../auth/tokens'
 import { changeNodeAccount, nodeAccounts } from './nodeAdministration'
+import { recentLogins, recentSessions } from './userActivity'
 
 describe('protected node account administration', function () {
   this.timeout(60000)
@@ -287,6 +289,77 @@ describe('protected node account administration', function () {
     expect(
       (await visibleScopes(f.h.db, userIdOfGumbo(106), true)).isAdmin
     ).equals(false)
+  })
+  it('changes a node role for an administrator’s API key, records the key, and refuses anybody else’s', async () => {
+    const raines = userIdOfGumbo(106)
+    const path = `/users/${raines}/administration`
+    const { id, secret } = await addApiKey(f, 105, ['people:write'])
+    const other = await addApiKey(f, 101, ['people:write'])
+    const refused = await f.h.request(
+      'PATCH',
+      path,
+      { isNodeAdmin: true },
+      other.secret
+    )
+    expect(refused.status).equals(403)
+    expect(
+      (await f.h.request('PATCH', path, { isNodeAdmin: true }, secret)).status
+    ).equals(200)
+    expect((await roleScopes(f.h.db, raines, false)).isAdmin).equals(true)
+    const audit = await f.h.db
+      .selectFrom('audit_log')
+      .select(['actor_user_id', 'user_api_key_id', 'after'])
+      .where('entity_type', '=', 'user')
+      .where('entity_id', '=', raines)
+      .where('method', '=', 'PATCH')
+      .execute()
+    expect(audit).deep.equals([
+      {
+        actor_user_id: userIdOfGumbo(105),
+        user_api_key_id: id,
+        after: { isNodeAdmin: true, suspended: false }
+      }
+    ])
+    // The last administrator is kept from a key as from anybody.
+    expect(
+      (await f.h.request('PATCH', path, { isNodeAdmin: false }, secret)).status
+    ).equals(200)
+    expect(
+      (
+        await f.h.request(
+          'PATCH',
+          `/users/${userIdOfGumbo(105)}/administration`,
+          { isNodeAdmin: false },
+          secret
+        )
+      ).status
+    ).equals(409)
+  })
+  it('keeps logins and sessions from an administrator’s API key, at the ceiling and in the read itself', async () => {
+    const { id, secret } = await addApiKey(f, 105, ['people:write'])
+    const keyed = {
+      ...actor(105),
+      apiKey: { id, permissions: new Set(['people:read'] as const) }
+    }
+    const query = { limit: 10, cursor: null }
+    for (const [path, read] of [
+      ['/node/logins', recentLogins],
+      ['/node/sessions', recentSessions]
+    ] as const) {
+      expect((await f.h.request('GET', path, undefined, 105)).status).equals(
+        200
+      )
+      expect((await f.h.request('GET', path, undefined, secret)).status).equals(
+        403
+      )
+      const error = await read(f.h.db, keyed, query).then(
+        () => undefined,
+        (thrown: unknown) => thrown as Error
+      )
+      expect(error?.message, path).equals(
+        'Only a node administrator, signed in, can see logins and sessions'
+      )
+    }
   })
   it('suspends and reactivates an ordinary account while preserving identity and revoking every session and machine token', async () => {
     const token = 'fixture-node-machine-token'

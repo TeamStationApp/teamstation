@@ -1,9 +1,11 @@
 import { expect } from 'chai'
 
+import { type ApiKeyPermission, normalizePermissions } from '../common/apiKeys'
 import { makeId } from '../common/ids'
 import { userIdOfGumbo } from '../common/userId'
 import type { Actor } from '../server/auth/sessions'
-import { createSession } from '../server/auth/sessions'
+import { createSession, USER_API_KEY_PREFIX } from '../server/auth/sessions'
+import { hashToken, makeToken } from '../server/auth/tokens'
 import type { Clock } from '../server/groups/requests'
 import type { GooglePlaces } from '../server/location/googlePlaces'
 import type { eventInfoRoutes } from '../server/routes/eventInfo'
@@ -37,6 +39,29 @@ export interface GroupFixture {
   teamB: string
   standaloneDivision: string
   standaloneTeam: string
+}
+
+/** An API key of somebody's, holding these permissions: its id and secret. */
+export async function addApiKey(
+  f: Pick<GroupFixture, 'h'>,
+  person: number,
+  permissions: ApiKeyPermission[]
+): Promise<{ id: string; secret: string }> {
+  const id = makeId('userApiKey')
+  const secret = USER_API_KEY_PREFIX + makeToken()
+  await f.h.db
+    .insertInto('user_api_keys')
+    .values({
+      id,
+      user_id: userIdOfGumbo(person),
+      name: `Key of ${person}`,
+      token_hash: hashToken(secret),
+      secret_sealed: 'sealed',
+      permissions: normalizePermissions(permissions),
+      created_at: new Date()
+    })
+    .execute()
+  return { id, secret }
 }
 
 /** The season `seasonOfLeagueA` makes. */

@@ -7,7 +7,7 @@ import type {
   NodeAccount,
   NodeAccountChange
 } from '../../common/nodeAdministration'
-import { type Actor, isHumanSession, signOutEverywhere } from '../auth/sessions'
+import { type Actor, isMachine, signOutEverywhere } from '../auth/sessions'
 import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
@@ -28,17 +28,29 @@ export async function requireNodeAdmin(
   return fresh
 }
 /**
- * A node administrator signed in themselves: never a machine, Tess or an API
- * key acting for one. What User Management reads and changes is for their
- * own eyes and hands.
+ * A node administrator themselves, signed in or by an API key of theirs:
+ * never a machine token or Tess acting for one. What User Management reads
+ * and changes of other people's accounts is for them.
+ */
+export async function requireOwnNodeAdmin(
+  db: Kysely<Database>,
+  actor: Actor,
+  message: string
+): Promise<Actor> {
+  if (isMachine(actor)) throw forbidden(message)
+  return await requireNodeAdmin(db, actor, message)
+}
+/**
+ * A node administrator signed in themselves: as `requireOwnNodeAdmin`, and no
+ * API key either. Who signed in, where and when is for their own eyes.
  */
 export async function requireSignedInNodeAdmin(
   db: Kysely<Database>,
   actor: Actor,
   message: string
 ): Promise<Actor> {
-  if (!isHumanSession(actor)) throw forbidden(message)
-  return await requireNodeAdmin(db, actor, message)
+  if (actor.apiKey != null) throw forbidden(message)
+  return await requireOwnNodeAdmin(db, actor, message)
 }
 
 /** Node administrators who can still sign in and act. */
@@ -207,6 +219,7 @@ export async function changeNodeAccount(
         id: makeId('audit'),
         actor_user_id: fresh.userId,
         api_token_id: null,
+        user_api_key_id: fresh.apiKey?.id ?? null,
         method: 'PATCH',
         path: '/users/:userId/administration',
         entity_type: 'user',

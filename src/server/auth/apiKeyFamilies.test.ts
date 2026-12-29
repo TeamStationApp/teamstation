@@ -180,12 +180,11 @@ describe('what an API key may call', function () {
       ['PUT', '/manage/league/lea_1/safesport'],
       ['POST', '/teams/tem_1/players/usr_1/guardians'],
       ['DELETE', '/teams/tem_1/players/usr_1/guardians/usr_2'],
-      ['POST', '/relationship-requests'],
       ['GET', '/chat/conversations'],
       ['POST', '/chat/conversations/cnv_1/messages'],
       ['GET', '/admin/chat/reports'],
-      ['GET', '/users'],
-      ['GET', '/users/usr_1/account'],
+      ['GET', '/node/logins'],
+      ['GET', '/node/sessions'],
       ['PUT', '/node/settings'],
       ['PUT', '/node/sponsor-sample'],
       ['PUT', '/me/push-registrations/psh_1'],
@@ -324,6 +323,52 @@ describe('what an API key may call', function () {
     expect(keyNeeds('GET', '/leagues/lea_1/player-registrations')).equals(null)
     // The person's own age, and a child's, stay theirs to say.
     expect(keyNeeds('PUT', '/people/usr_1/age')).equals(null)
+  })
+
+  it('answers requests and opens accounts under people write, and finds people under read', function () {
+    const opened = [
+      'GET /users',
+      'GET /users/{userId}/account',
+      'GET /users/{userId}/administration',
+      'PUT /users/{userId}/account/name',
+      'PUT /users/{userId}/account/photo',
+      'DELETE /users/{userId}/account/photo',
+      'PUT /users/{userId}/account/catalog-picture',
+      'PATCH /users/{userId}/administration',
+      'POST /relationship-requests',
+      'POST /relationship-requests/{id}/accept',
+      'POST /relationship-requests/{id}/decline',
+      'POST /relationship-requests/{id}/withdraw',
+      'POST /relationship-requests/{id}/resend'
+    ]
+    // Every route mounted there, and no other.
+    expect(
+      routes
+        .filter(route => / \/(users|relationship-requests)(\/|$)/.test(route))
+        .map(shape)
+        .sort()
+    ).deep.equals(opened.map(shape).sort())
+    for (const route of opened) {
+      const [method, path] = route.split(' ')
+      const needs = method === 'GET' ? 'people:read' : 'people:write'
+      for (const written of [
+        concrete(path),
+        `${concrete(path).toUpperCase()}/`
+      ]) {
+        expect(keyNeeds(method, written), route).equals(needs)
+        expect(keptRefused(method, written), route).equals(false)
+      }
+    }
+    expect(keyNeeds('HEAD', '/users')).equals('people:read')
+    // Nothing else below them opens with them.
+    for (const [method, path] of [
+      ['POST', '/users'],
+      ['DELETE', '/users/usr_1/account'],
+      ['GET', '/users/usr_1/account/password'],
+      ['GET', '/relationship-requests'],
+      ['GET', '/relationship-requests/req_1']
+    ])
+      expect(keyNeeds(method, path), `${method} ${path}`).equals(null)
   })
 
   it('keeps a league’s seasons in the league family: reads under read, writes under write', function () {
