@@ -64,6 +64,7 @@
 - changed: A field's text colour eases as the field turns read-only and back, on every platform
 - changed: A text field's border eases as the field takes focus or shows an error, its error line grows in and closes, and on the web the time fields of a day turned off in a week of hours dim smoothly
 - fixed: In the Android app, a field that can be edited again after being read-only gets its solid border back, instead of staying dashed
+- fixed: On the phone apps, a video that was playing when you left the app plays on from where it stopped when you come back, instead of staying paused until you tap it; one you paused stays paused
 - fixed: In the phone apps, with Reduce Motion turned on while a screen is open, a message or panel that comes again on it stays, instead of fading in and then vanishing
 - fixed: In the iPhone app, a schedule block's edge held and dragged in a week of hours stays under the finger, instead of ending up to an hour short of it
 - changed: In a chat, deleting your own message removes it at once instead of after the server answers; if the delete fails, the message comes back and the chat says it did not go through

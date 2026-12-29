@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Platform, StyleSheet } from 'react-native'
+import { AppState, Platform, StyleSheet } from 'react-native'
 import Video, {
   BufferingStrategyType,
   type VideoRef,
@@ -90,6 +90,8 @@ export function VideoViewNative(props: VideoViewProps): React.ReactElement {
   // And forgets it ran dry once the grid pauses it, so the grid waits out the
   // rest of its restart buffer itself (`refillSec`). AVPlayer takes neither.
   handle.refillSec = Platform.OS === 'android' ? refillSec(buffer) : 0
+  // The full-screen grid starts its own tiles, together, through its gate.
+  handle.playsOnReturn = props.gridTransport !== true
   const playerRef = useRef<VideoRef | null>(null)
 
   const takePlayer = useCallback(
@@ -99,6 +101,21 @@ export function VideoViewNative(props: VideoViewProps): React.ReactElement {
     },
     [handle]
   )
+
+  // Whether the app is in front, which decides what a stop means and what a
+  // return plays. Ahead of the handing up below, so that a view mounted while
+  // the app is away knows it before anybody plays it.
+  useEffect(() => {
+    const follow = (state: string | null | undefined): void => {
+      if (state === 'active') handle.appReturned()
+      else handle.appLeft(state === 'background')
+    }
+    if (AppState.currentState !== 'active') follow(AppState.currentState)
+    const watching = AppState.addEventListener('change', follow)
+    return () => {
+      watching.remove()
+    }
+  }, [handle])
 
   // Handed up once, and taken back when this goes. `onHandle` is the same
   // callback the web file calls with the `<video>` element, so the screens
@@ -208,8 +225,12 @@ export function VideoViewNative(props: VideoViewProps): React.ReactElement {
       // not to. It means to resume on the way back, but the pause has already
       // told it the player stopped, so it never does: a viewer who toggled
       // Wi-Fi to cellular in Control Center came back to a live game standing
-      // still until they pressed play. Leaving the app still pauses it.
+      // still until they pressed play. Leaving the app still stops the
+      // player, and the handle plays it on the return (`appReturned`).
       playWhenInactive
+      onExternalPlaybackChange={event => {
+        handle.external = event.isExternalPlaybackActive
+      }}
       viewType={Platform.OS === 'android' ? ViewType.TEXTURE : undefined}
       onLoadStart={handle.handleLoadStart}
       onLoad={handle.handleLoad}

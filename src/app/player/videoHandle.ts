@@ -78,6 +78,17 @@ export interface VideoHandle {
   readonly paused: boolean
   /** Native playback confirmation; a play request alone is not viewing. */
   readonly actuallyPlaying?: boolean
+  /**
+   * On a phone, the app's absence took this picture while it was meant to be
+   * playing, and it has neither played on since nor been paused. A browser's
+   * element has neither this nor `leftOffSec`.
+   */
+  readonly interrupted?: boolean
+  /**
+   * Where that absence took it, in seconds, which `currentTime` can have
+   * lost; null with no absence, or when it was left before it had loaded.
+   */
+  readonly leftOffSec?: number | null
   muted: boolean
   /**
    * How loud, from 0 to 1, under `muted`. A sponsor's reel fades the game

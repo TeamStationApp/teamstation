@@ -27,6 +27,7 @@ import { LivePill } from '../components/LivePill'
 import { lstrings } from '../locales/strings'
 import { GameScreen } from '../screens/GameScreen'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { NativeVideoHandle } from './nativeVideoHandle'
 import { PlayerSurface } from './PlayerSurface'
 import { boardPlaceSpace, logoRect, reelRect } from './sponsors/overlayRects'
 import type { VideoHandle } from './videoHandle'
@@ -1445,6 +1446,85 @@ describe('U19 the sponsor reel on the card', function () {
     ).equals(true)
     expect(drawnReel()).equals(null)
     expect(video.volume).equals(1)
+  })
+
+  it('U20 pauses with a game the app’s absence stopped, and plays on with it at the game’s moment', async function () {
+    const server = overlayServer()
+    server.timelines.set('v1', wallTimelineOf([[0, OVERLAY_T0]]))
+    server.steps.set('g1', [boardStep(OVERLAY_T0 + 500, 1)])
+    const client = new TeamStationClient({
+      baseUrl: '/api/v1',
+      fetch: server.fetch
+    })
+    const handle = new NativeVideoHandle(() => undefined)
+    handle.source = 'https://media.example.test/v1/index.m3u8'
+    await render(
+      <PlayerSurface
+        videoRef={{ current: handle }}
+        player={handle}
+        width={640}
+        height={360}
+        sponsors={sponsored}
+        muted={false}
+        scoreboard={{
+          client,
+          gameId: 'g1',
+          videoId: 'v1',
+          live: false,
+          durationSec: 600,
+          picture: { x: 0, y: 45, w: 640, h: 270 }
+        }}
+      >
+        <div data-testid="picture" />
+      </PlayerSurface>
+    )
+    await act(async () => {
+      handle.handleLoad({
+        currentTime: 4,
+        duration: 600,
+        naturalSize: { width: 1920, height: 1080, orientation: 'landscape' }
+      } as unknown as Parameters<typeof handle.handleLoad>[0])
+      handle.handleReadyForDisplay()
+      await handle.play()
+      handle.handlePlaybackState({ isPlaying: true, isSeeking: false })
+      handle.handleProgress({
+        currentTime: 4,
+        playableDuration: 30,
+        seekableDuration: 600
+      })
+    })
+    await settle(80)
+    await layOutBoards(607, 247)
+    await settle(80)
+    const played = drawnReel()!.querySelector('video')!
+    let paused = false
+    Object.defineProperties(played, {
+      readyState: { configurable: true, get: () => 4 },
+      paused: { configurable: true, get: () => paused }
+    })
+    played.play = async () => {
+      paused = false
+    }
+    played.pause = () => {
+      paused = true
+    }
+    await act(async () => {
+      handle.appLeft(true)
+      handle.handlePlaybackState({ isPlaying: false, isSeeking: false })
+    })
+    await settle(80)
+    expect(paused, 'stopped with the game').equals(true)
+    const stoppedAt = handle.currentTime
+    // As if it had been carried on by the time away.
+    played.currentTime = 9
+    await act(async () => {
+      handle.appReturned()
+    })
+    await settle(80)
+    expect(paused, 'playing with it again').equals(false)
+    expect(handle.currentTime).within(stoppedAt, stoppedAt + 1)
+    // The reel starts a second into the game.
+    expect(played.currentTime).closeTo(handle.currentTime - 1, 0.35)
   })
 
   it('draws no reel without the node’s board placement, behind the full-screen player, or with no sponsorship', async function () {
