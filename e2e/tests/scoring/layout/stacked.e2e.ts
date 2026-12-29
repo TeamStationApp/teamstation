@@ -17,6 +17,10 @@ import {
   setTrajectory
 } from '../../../rigs/fieldPointer'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import {
+  fieldDriver,
+  openScoringBrowser
+} from '../../../rigs/scoring/scoringPage'
 import { catcherFixture, remotePitch } from '../../../rigs/scoringLayout'
 import { tapResized } from '../../../rigs/tapPoint'
 import { toneWav } from '../../../rigs/tessWeb'
@@ -26,7 +30,7 @@ const cover = '[data-testid="rotate-to-portrait"]'
 const OPENED = { width: 320, height: 568 }
 
 /**
- * Before the page's own scripts: the scene probe the board is measured
+ * Before web-sizes' own page scripts: the scene probe the board is measured
  * through, and a microphone that stands in for the Mac's, so Dictation opens.
  */
 const BEFORE_LOAD = `${FIELD_SCENE_PROBE}
@@ -349,21 +353,29 @@ export default defineHarness({
         const kind =
           width === 320 ? 'long' : width === 375 ? 'empty' : 'unnumbered'
         await catcherFixture(ctx, world, kind)
-        const session = await ctx.browser(
-          { width, height: width === 320 ? 568 : width === 375 ? 667 : 852 },
-          { beforeLoad: BEFORE_LOAD }
-        )
-        const { m, page } = session
+        const { session, page } = await openScoringBrowser(ctx, {
+          width,
+          height: width === 320 ? 568 : width === 375 ? 667 : 852
+        })
+        const { m } = session
         try {
           await m.openLink({ link: ctx.stack.origin })
           await ctx.signIn('scorekeeper', m)
           await m.openLink({
             link: `${ctx.stack.origin}/games/${world.ids.game}/score`
           })
-          await m.tapOn({ css: '[aria-label="Dictation"]', timeout: 60000 })
+          const dictation = '[aria-label="Dictation"]'
+          await page.waitForSelector(dictation, {
+            visible: true,
+            timeout: 60000
+          })
+          // The app asks for the microphone when Dictation opens: in the last
+          // page loaded, and before that, the stand-in is there in time.
+          await session.web.evaluate(fakeMicrophone, toneWav())
+          await m.tapOn({ css: dictation })
           await m.tapOn({ css: '[aria-label="Swing in Play"]' })
           await m.tapOn({ text: 'Single' })
-          const driver = maestroDriver(m)
+          const driver = fieldDriver(m)
           await placeOffered(driver)
           await setTrajectory(driver)
           const done = '[data-testid="scoring-done-pill"]'
