@@ -128,6 +128,12 @@ export async function dragAbove(
   team: string,
   above: string
 ): Promise<void> {
+  // The list may start below the window's foot: a drag cannot leave it.
+  await web.web.evaluate((css: string) => {
+    const row = document.querySelector(css)
+    if (row !== null) row.scrollIntoView({ block: 'center' })
+  }, rowOf(above))
+  await new Promise(resolve => setTimeout(resolve, 500))
   const from = await point(web, rowOf(team) + ' [data-roster-grip]', 'middle')
   const to = await point(web, rowOf(above), 'upper')
   const [x, y] = from.split(', ').map(Number)

@@ -86,6 +86,19 @@ describe('typed draft requests', () => {
       '/leagues/A%2FB/drafts?state=live&state=paused',
       undefined
     ])
+    response = {
+      divisions: [
+        {
+          id: 'majors',
+          name: 'Majors',
+          logoUrl: null,
+          leaguePictureUrl: 'https://cdn.example.test/league.png',
+          teams: [{ id: 'comets', name: 'Comets' }]
+        }
+      ]
+    }
+    expect(await api.divisions(league, id)).deep.eq(response)
+    expect(calls.at(-1)).deep.eq(['GET', root + '/divisions', undefined])
     response = { id: 'new' }
     expect((await api.create(league, 'new', 'Sunday draft', 'season')).id).eq(
       'new'

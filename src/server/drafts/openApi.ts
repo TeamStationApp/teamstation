@@ -196,6 +196,35 @@ export function draftPaths(errorResponse: unknown): Record<string, unknown> {
       }
     }
   }
+  const divisions = one + '/divisions'
+  route(
+    divisions,
+    'get',
+    'List the divisions of the draft’s season, each with its teams the draft may take, for the league’s administrators'
+  )
+  ;(
+    paths[divisions].get as { responses: Record<number, unknown> }
+  ).responses[200] = {
+    description:
+      'The season’s divisions in its order, their teams by name. A division with none is listed too.',
+    content: {
+      'application/json': {
+        schema: {
+          type: 'object',
+          required: ['divisions'],
+          properties: {
+            divisions: listOf({
+              id: text,
+              name: text,
+              logoUrl: nullableText,
+              leaguePictureUrl: nullableText,
+              teams: listOf({ id: text, name: text })
+            })
+          }
+        }
+      }
+    }
+  }
   route(
     one,
     'patch',

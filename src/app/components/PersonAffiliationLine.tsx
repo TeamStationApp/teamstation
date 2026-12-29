@@ -12,20 +12,29 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 export function PersonAffiliationLine({
   affiliations,
   color,
+  muted,
   testID
 }: {
   affiliations: string | undefined
   /** In place of the theme's secondary colour, on a surface of its own. */
   color?: string
+  /** Given, it fades with a `fadeMuted` row's words as they are muted. */
+  muted?: boolean
   testID?: string
 }): React.ReactElement | null {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
   if (affiliations == null || affiliations === '') return null
   return (
     <UndoTicker
       text={affiliations}
       style={color == null ? styles.line : [styles.line, { color }]}
       enabled
+      fade={
+        muted == null
+          ? undefined
+          : { muted, color: color ?? theme.secondaryTextColor }
+      }
       testID={testID}
     />
   )

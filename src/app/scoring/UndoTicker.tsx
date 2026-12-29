@@ -17,6 +17,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 
+import { MutedText } from '../components/MutedText'
 import { useSceneShown } from '../components/sceneShown'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { undoTickerTiming } from './undoTickerTiming'
@@ -38,6 +39,8 @@ interface TickerProps {
   text: string
   style: StyleProp<TextStyle>
   enabled: boolean
+  /** Its words' colour, which fades to muted and back as `muted` changes. */
+  fade?: { muted: boolean; color: string }
   testID?: string
 }
 
@@ -76,6 +79,7 @@ export function WordTicker({
   text,
   style,
   enabled,
+  fade,
   testID,
   reduced
 }: TickerProps & { reduced: boolean }): React.ReactElement {
@@ -190,19 +194,25 @@ export function WordTicker({
           testID={testID == null ? undefined : `${testID}-motion`}
           style={moving ? motion : undefined}
         >
-          <Text
-            testID={testID}
-            selectable={false}
-            numberOfLines={1}
-            ellipsizeMode="clip"
-            style={style}
-          >
-            {text}
-          </Text>
+          {fade == null ? (
+            <Text {...LINE} testID={testID} style={style}>
+              {text}
+            </Text>
+          ) : (
+            <MutedText {...LINE} {...fade} fades testID={testID} style={style}>
+              {text}
+            </MutedText>
+          )}
         </Animated.View>
       </ScrollView>
     </View>
   )
 }
+
+const LINE = {
+  selectable: false,
+  numberOfLines: 1,
+  ellipsizeMode: 'clip'
+} as const
 
 const VIEWPORT = { overflow: 'hidden', minWidth: 0 } as const

@@ -83,7 +83,7 @@ const COPIED_SCHEDULE_COLUMNS = [
 ] as const
 
 /** Each season's divisions, in the league's division order. */
-async function seasonDivisions(
+export async function seasonDivisions(
   db: Kysely<Database>,
   space: SpaceSettings,
   seasonIds: string[]

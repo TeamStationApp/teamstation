@@ -63,5 +63,8 @@ describe('API rate limit documentation', () => {
         .map(method => method.toUpperCase() + ' ' + path)
     )
     expect([...seen].sort()).deep.equals(operations.sort())
+    expect(inventory).contains(
+      `The published document contains ${operations.length} method/path operations on ${Object.keys(documented).length} paths.`
+    )
   })
 })

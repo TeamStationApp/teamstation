@@ -294,11 +294,15 @@ describe('what an API key may call', function () {
     expect(keyNeeds('PUT', '/leagues/lea_1/places/pla_1/use')).equals(
       'schedule:write'
     )
-    // The assessment's people and a draft's choices are league reads.
+    // The assessment's people, and a draft's choices and divisions, are league
+    // reads.
     expect(keyNeeds('GET', '/leagues/lea_1/assessments/asm_1/people')).equals(
       'league:read'
     )
     expect(keyNeeds('GET', '/leagues/lea_1/drafts/drf_1/choices')).equals(
+      'league:read'
+    )
+    expect(keyNeeds('GET', '/leagues/lea_1/drafts/drf_1/divisions')).equals(
       'league:read'
     )
     expect(keyNeeds('POST', '/leagues/lea_1/assessments/asm_1/people')).equals(
