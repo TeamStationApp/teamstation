@@ -53,6 +53,7 @@
 - fixed: Tests: the tests of going back from a chat to the Search page it was opened from have the time they need, instead of failing on a busy test machine
 - fixed: Tests: the test of a venue dialog's scroll to why it was refused reads its times off the clock, instead of failing on a busy test machine
 - fixed: Tests: the scoring help's fade and the reason a swap could not be queued are checked on a steady clock, instead of failing on a busy test machine
+- fixed: Tests: the scoring tests of the bases a caught out may tag and of a peer's changes during an out at home no longer depend on how fast the machine is
 - fixed: Tests: the messages and fades of the week of schedule blocks are checked on a steady clock, instead of failing on a busy test machine
 - fixed: Tests: the chat spotlight's short fade under Reduce Motion is checked on a steady clock, instead of failing on a busy test machine
 - fixed: Tests: the two scoring roster tests that were skipped run again, and the roster tests press only what is on show and ready and wait for what they check, instead of failing on a busy test machine
