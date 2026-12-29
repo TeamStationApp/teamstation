@@ -43,9 +43,10 @@ const DECODED = new Set(['h264', 'aac', 'hevc'])
 /**
  * The mesh features a browser need asks for, sorted: `gpu` for a GPU,
  * `videoDecode` for video or any codec it plays, `hevc` for HEVC, and
- * `networkLog` for the page's requests and answers, which no browser lists
- * until Mason logs them (mason#77). A need with none is served by any
- * browser (generic).
+ * `networkLog` for a browser that lists the page's network log as a feature.
+ * None does: every one on Mason 2.14.1 or later keeps that log without
+ * listing it (mason#77), so a row that only reads it asks for no feature. A
+ * need with none is served by any browser (generic).
  */
 export function featuresFor(need) {
   const needs = need?.needs ?? []

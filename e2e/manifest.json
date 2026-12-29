@@ -42507,15 +42507,208 @@
       "file": "e2e/tests/platform/browser/emulation.integration.ts"
     },
     {
-      "id": "platform/browser/observation#network",
-      "title": "Browser observations read the page without capturing network responses",
+      "id": "platform/browser/network-log#blocked-and-failed",
+      "title": "A Mason browser’s requests, responses, bodies and WebSocket frames are read from its network log",
       "kind": "integration",
       "covers": [
-        "e2e/core/browserCdp.ts"
+        "e2e/core/networkLog.ts",
+        "e2e/core/meshSession.ts"
       ],
       "stack": "isolated",
       "fixtures": [],
-      "exclusive": false,
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 1,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/browser/network-log",
+      "file": "e2e/tests/platform/browser/network-log.integration.ts"
+    },
+    {
+      "id": "platform/browser/network-log#popup-tab",
+      "title": "A Mason browser’s requests, responses, bodies and WebSocket frames are read from its network log",
+      "kind": "integration",
+      "covers": [
+        "e2e/core/networkLog.ts",
+        "e2e/core/meshSession.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 1,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/browser/network-log",
+      "file": "e2e/tests/platform/browser/network-log.integration.ts"
+    },
+    {
+      "id": "platform/browser/network-log#requests-and-bodies",
+      "title": "A Mason browser’s requests, responses, bodies and WebSocket frames are read from its network log",
+      "kind": "integration",
+      "covers": [
+        "e2e/core/networkLog.ts",
+        "e2e/core/meshSession.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 1,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/browser/network-log",
+      "file": "e2e/tests/platform/browser/network-log.integration.ts"
+    },
+    {
+      "id": "platform/browser/network-log#socket-frames",
+      "title": "A Mason browser’s requests, responses, bodies and WebSocket frames are read from its network log",
+      "kind": "integration",
+      "covers": [
+        "e2e/core/networkLog.ts",
+        "e2e/core/meshSession.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 1,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/browser/network-log",
+      "file": "e2e/tests/platform/browser/network-log.integration.ts"
+    },
+    {
+      "id": "platform/browser/network-log#stray-write",
+      "title": "A Mason browser’s requests, responses, bodies and WebSocket frames are read from its network log",
+      "kind": "integration",
+      "covers": [
+        "e2e/core/networkLog.ts",
+        "e2e/core/meshSession.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 1,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/browser/network-log",
+      "file": "e2e/tests/platform/browser/network-log.integration.ts"
+    },
+    {
+      "id": "platform/browser/observation#coverage",
+      "title": "A Mason browser is observed: its requests without their bodies, its page and its script coverage",
+      "kind": "integration",
+      "covers": [
+        "e2e/core/browserCdp.ts",
+        "e2e/core/networkLog.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 1,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/browser/observation",
+      "file": "e2e/tests/platform/browser/observation.integration.ts"
+    },
+    {
+      "id": "platform/browser/observation#network",
+      "title": "A Mason browser is observed: its requests without their bodies, its page and its script coverage",
+      "kind": "integration",
+      "covers": [
+        "e2e/core/browserCdp.ts",
+        "e2e/core/networkLog.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],

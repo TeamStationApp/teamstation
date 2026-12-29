@@ -53,8 +53,9 @@ export type Capability = DeviceClass | Feature
 export const BROWSER_FEATURES = [
   'video',
   'gpu',
-  // Mason logs the page's requests and answers (`observeNetwork`); no mesh
-  // browser does yet (mason#77), so a row that needs it is Blocked unleased.
+  // A mesh browser that lists the network log as a feature. None does: every
+  // one on Mason 2.14.1 keeps the log (`observeNetwork`, mason#77), so a row
+  // that only reads it does not ask for this.
   'network-log'
 ] as const
 export type BrowserFeature = (typeof BROWSER_FEATURES)[number]

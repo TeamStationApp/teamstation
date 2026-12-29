@@ -2386,14 +2386,6 @@ describe('the harness entry', function () {
           []
         ],
         [
-          'observeNetwork',
-          async ctx => {
-            await ctx.browser(SIZE, { observeNetwork: true })
-          },
-          /^mason-gap:browser-network-log: mason#77/,
-          []
-        ],
-        [
           'denied',
           async ctx => {
             const web = await ctx.browser(SIZE)
@@ -2421,6 +2413,118 @@ describe('the harness entry', function () {
           calls.map(call => call.split(' ')[0]),
           name
         ).deep.equals(steps)
+      }
+    })
+
+    it('U3 network log: probes the log of a browser asked to observe it, and asks for bodies only when the row does', async function () {
+      const cases: Array<
+        [unknown, Record<string, unknown>, string[], string | undefined]
+      > = [
+        [undefined, { windowSize: '1280x800' }, [], undefined],
+        [false, { windowSize: '1280x800' }, [], undefined],
+        [true, { windowSize: '1280x800' }, ['log'], undefined],
+        [
+          'bodies',
+          { windowSize: '1280x800', networkLog: { bodies: true } },
+          ['log'],
+          'read'
+        ]
+      ]
+      for (const [observeNetwork, extra, probes, body] of cases) {
+        const name = String(observeNetwork)
+        const calls: string[] = []
+        const attached: Array<Record<string, unknown>> = []
+        const steps: unknown[] = []
+        let read: string | undefined
+        const result = await runScenario(
+          webSpec(async ctx => {
+            const { network } = await ctx.browser(SIZE, { observeNetwork })
+            read = await network
+              .exchanges({ url: '/api' }, { need: 'body' })
+              .then(
+                () => 'read',
+                () => undefined
+              )
+          }),
+          'go',
+          meshHandoff(),
+          {
+            maestro: meshClient(calls, attached, {
+              getNetworkLog: async (step: { entries?: boolean }) => {
+                steps.push(step)
+                if (step.entries === false) calls.push('log')
+                return { data: { entries: [], nextSeq: 7, dropped: 0 } }
+              }
+            }),
+            browser: meshPool(calls, ['browser-generic-1@node-m'])
+          },
+          deps
+        )
+        expect(result.status, name).equals('passed', result.reason)
+        expect(attached[0].extra, name).deep.equals(extra)
+        expect(
+          calls.filter(call => call === 'log'),
+          name
+        ).deep.equals(probes)
+        expect(read, name).equals(body)
+      }
+    })
+
+    it('U3 network log: blocks a client or a node without the step, fails on any other error, and releases the lease', async function () {
+      const cases: Array<[string, unknown, string, RegExp]> = [
+        [
+          'an older node',
+          async () =>
+            await Promise.reject(
+              Object.assign(new Error('unknown command: getNetworkLog'), {
+                code: 'UNSUPPORTED'
+              })
+            ),
+          'blocked',
+          /^mason-gap:browser-network-log: /
+        ],
+        [
+          'an older client',
+          undefined,
+          'blocked',
+          /^mason-gap:browser-network-log: TypeError/
+        ],
+        [
+          'a broken socket',
+          async () => await Promise.reject(new Error('socket hang up')),
+          'failed',
+          /socket hang up/
+        ],
+        [
+          'an answer that is no log',
+          async () => ({ data: {} }),
+          'harness-error',
+          /getNetworkLog answered no log/
+        ]
+      ]
+      for (const [name, getNetworkLog, status, reason] of cases) {
+        const calls: string[] = []
+        let after = false
+        const result = await runScenario(
+          webSpec(async ctx => {
+            await ctx.browser(SIZE, { observeNetwork: true })
+            after = true
+          }),
+          'go',
+          meshHandoff(),
+          {
+            maestro: meshClient(calls, [], { getNetworkLog }),
+            browser: meshPool(calls, ['browser-generic-1@node-m'])
+          },
+          deps
+        )
+        expect(result.status, name).equals(status)
+        expect(result.reason, name).match(reason)
+        expect(after, name).equals(false)
+        expect(calls.slice(-2), name).deep.equals([
+          'detach browser-generic-1@node-m',
+          'release browser-generic-1@node-m'
+        ])
       }
     })
 
@@ -2599,7 +2703,7 @@ describe('the harness entry', function () {
       }
     })
 
-    it('U3 time zone: still refuses a clock, a script before load or a network log asked beside a zone, before any lease', async function () {
+    it('U3 time zone: still refuses a clock or a script before load asked beside a zone, before any lease', async function () {
       const cases: Array<[Record<string, unknown>, RegExp]> = [
         [
           { clock: '2026-06-01T17:00:00Z', timeZone: 'America/Los_Angeles' },
@@ -2608,10 +2712,6 @@ describe('the harness entry', function () {
         [
           { beforeLoad: 'window.x = 1', timeZone: 'America/Los_Angeles' },
           /^mason-gap:browser-init-script: mason#80: no script runs before a page \(ctx\.browser beforeLoad\)$/
-        ],
-        [
-          { observeNetwork: true, timeZone: 'America/Los_Angeles' },
-          /^mason-gap:browser-network-log: mason#77/
         ]
       ]
       for (const [emulation, reason] of cases) {
@@ -3085,7 +3185,7 @@ describe('the harness entry', function () {
       }
     })
 
-    it('T6 touch: still refuses a clock, the widest window or a network log beside touch, and a touch at another size, before any lease', async function () {
+    it('T6 touch: still refuses a clock or the widest window beside touch, and a touch at another size, before any lease', async function () {
       const cases: Array<[Record<string, unknown>, RegExp]> = [
         [
           { clock: '2026-06-01T17:00:00Z', touch: SIZE },
@@ -3094,10 +3194,6 @@ describe('the harness entry', function () {
         [
           { widest: { width: 1600, height: 900 }, touch: SIZE },
           /^mason-gap:browser-resize: mason#68: a resize does not reach the page \(ctx\.browser widest\)$/
-        ],
-        [
-          { observeNetwork: true, touch: SIZE },
-          /^mason-gap:browser-network-log: mason#77/
         ],
         [
           { touch: { width: 390, height: 844 } },

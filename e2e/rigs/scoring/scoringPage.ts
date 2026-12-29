@@ -1,5 +1,6 @@
 import type { Emulation } from '../../core/browserCdp'
 import { type ConsoleEntry, parseConsoleLogs } from '../../core/invariants'
+import { NETWORK_LOG_GAP, pageFor as puppeteerPage } from '../../core/masonGap'
 import type { MasonPage } from '../../core/masonPage'
 import { emulationGap } from '../../core/meshSession'
 import { BlockedError } from '../../core/result'
@@ -25,9 +26,9 @@ import { scriptLiteral } from '../pageScript'
 export interface WatchOptions {
   /**
    * Keeps the page's request log (`unexpected`, `stray`, `saves`, `writes`).
-   * Only a row that asserts on it asks: a mesh browser has none (mason#77).
+   * Only a row that asserts on it asks.
    */
-  observeNetwork?: boolean
+  observeNetwork?: Emulation['observeNetwork']
   /**
    * Accounts for every write of the game's pages from inside them, and for
    * the stored game while they load (`gameWrites.ts`), on any Mason browser:
@@ -137,10 +138,10 @@ const KEEP = `const keep = node => {
 
 /** The members of a puppeteer page that Mason has no way to answer, and why. */
 const GAPS: Record<string, string | undefined> = {
-  on: emulationGap({ observeNetwork: true }),
-  off: emulationGap({ observeNetwork: true }),
-  waitForRequest: emulationGap({ observeNetwork: true }),
-  waitForResponse: emulationGap({ observeNetwork: true }),
+  on: NETWORK_LOG_GAP,
+  off: NETWORK_LOG_GAP,
+  waitForRequest: NETWORK_LOG_GAP,
+  waitForResponse: NETWORK_LOG_GAP,
   evaluateOnNewDocument: emulationGap({ beforeLoad: 'a script' })
 }
 
@@ -295,7 +296,15 @@ export function readerPage(web: MasonPage): Page {
 
 /** What reads an open session: its Mason page, unless `asked` needs puppeteer's. */
 export function pageFor(session: WebSession, asked: Emulation = {}): Page {
-  return emulationGap(asked) == null ? readerPage(session.web) : session.page
+  if (emulationGap(asked) != null) return session.page
+  return watchesNetwork(asked)
+    ? puppeteerPage(session, NETWORK_LOG_GAP)
+    : readerPage(session.web)
+}
+
+/** Whether the rig listens to the page's requests, which it does on puppeteer's page. */
+function watchesNetwork(asked: Emulation): boolean {
+  return asked.observeNetwork != null && asked.observeNetwork !== false
 }
 
 /** The field, driven through Mason, its scene found by whatever reads it. */
@@ -335,7 +344,8 @@ export async function openScoringBrowser(
     )
   )
   const page = pageFor(session, asked)
-  if (emulationGap(asked) != null) await installSceneProbe(page)
+  if (emulationGap(asked) != null || watchesNetwork(asked))
+    await installSceneProbe(page)
   return { session, page }
 }
 
@@ -370,6 +380,6 @@ export async function uncaughtErrors(m: any): Promise<string[]> {
 /** Why a row that never asked for the request log cannot read `what`. */
 export function unwatched(what: string, other = ''): BlockedError {
   return new BlockedError(
-    `${emulationGap({ observeNetwork: true })}; the row reads ${what} and did not ask for ${other}observeNetwork`
+    `${NETWORK_LOG_GAP}; the row reads ${what} and did not ask for ${other}observeNetwork`
   )
 }

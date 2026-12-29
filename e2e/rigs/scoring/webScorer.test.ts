@@ -324,6 +324,7 @@ describe('webScorer', function () {
         page,
         // Never read: with the request log, the scorer reads the puppeteer page.
         web: {} as unknown as WebSession['web'],
+        network: {} as unknown as WebSession['network'],
         deviceClass: 'web',
         resize: async () => {},
         close: async () => {}

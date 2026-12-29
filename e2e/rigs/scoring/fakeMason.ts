@@ -1,6 +1,7 @@
 import { JSDOM } from 'jsdom'
 
 import { masonPage } from '../../core/masonPage'
+import { networkLog } from '../../core/networkLog'
 import type { WebSession } from '../../core/spec'
 
 /**
@@ -44,6 +45,7 @@ export function fakeMason(html = ''): FakeMason {
   const session = {
     m,
     web: masonPage(m),
+    network: networkLog(m, { bodies: true }),
     get page(): WebSession['page'] {
       throw new Error('the rig read the puppeteer page')
     },

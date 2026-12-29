@@ -5,6 +5,7 @@ import type { FixtureAccount, FixtureManifest } from './fixtures'
 import type { ServerError } from './invariants'
 import type { JevControl, JevView } from './jevStub'
 import type { MasonPage } from './masonPage'
+import type { NetworkLog } from './networkLog'
 
 export type { MasonPage } from './masonPage'
 
@@ -283,6 +284,11 @@ export interface WebSession {
    * browser: a mesh browser has no `page`. Never for acting on the UI.
    */
   web: MasonPage
+  /**
+   * What the browser sent and received, read from Mason's network log. A
+   * spec that asserts on it opens its browser with `observeNetwork`.
+   */
+  network: NetworkLog
   deviceClass: string
   /** Emulates another window size, keeping the page and what it holds. */
   resize: (size: { width: number; height: number }) => Promise<void>

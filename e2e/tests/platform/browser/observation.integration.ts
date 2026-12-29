@@ -2,24 +2,110 @@ import { randomUUID } from 'node:crypto'
 
 import { expect } from 'chai'
 
-import { COVERAGE_GAP, NETWORK_LOG_GAP, pageFor } from '../../../core/masonGap'
+import type { Emulation } from '../../../core/browserCdp'
+import { COVERAGE_GAP, pageFor } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
-import { defineHarness } from '../../../core/spec'
+import {
+  defineHarness,
+  type HarnessContext,
+  type WebSession
+} from '../../../core/spec'
+
+/** A page whose button downloads 64 KB, opened in a browser of the row's own. */
+interface Download {
+  session: WebSession
+  origin: string
+  folder: string
+  payload: string
+  /** Taps the button and waits for the page to say what it received. */
+  tap: () => Promise<void>
+  /** How many times the stand-in served the payload. */
+  served: () => Promise<number>
+}
+
+/** Serves the page from the stack's `pages` stand-in, under a folder of this run's own, and opens it. */
+async function openDownload(
+  ctx: HarnessContext,
+  emulation: Emulation = {}
+): Promise<Download> {
+  const control = ctx.stack.control
+  const pagesOrigin = ctx.stack.pagesOrigin
+  if (control == null || pagesOrigin == null) {
+    throw new BlockedError('this stack has no pages stand-in')
+  }
+  const folder = `/observation-${randomUUID()}`
+  const origin = pagesOrigin.replace(/\/+$/, '')
+  const page = `${origin}${folder}/`
+  const payload = `${origin}${folder}/payload`
+  const since = Date.now()
+  await control.pages.script({
+    [`${folder}/payload`]: {
+      type: 'application/octet-stream',
+      body: 'x'.repeat(65536),
+      headers: { 'Cache-Control': 'no-store' }
+    },
+    [`${folder}/fixture.js`]: {
+      type: 'text/javascript',
+      body: `
+        document.querySelector('#download').onclick = async () => {
+          const response = await fetch('${folder}/payload');
+          const bytes = await response.arrayBuffer();
+          document.querySelector('#result').textContent =
+            'Received ' + bytes.byteLength + ' bytes';
+        };
+      `,
+      headers: { 'Cache-Control': 'no-store' }
+    },
+    [`${folder}/`]: {
+      type: 'text/html',
+      body: `<!doctype html><html><body>
+        <h1>Browser observer</h1>
+        <button id="download">Download sample</button>
+        <output id="result">Ready</output>
+        <script src="${folder}/fixture.js"></script>
+      </body></html>`,
+      headers: { 'Cache-Control': 'no-store' }
+    }
+  })
+  const served = async (): Promise<number> => {
+    const log = (await control.pages.requests(since)) as {
+      requests: Array<{ method: string; path: string }>
+    }
+    return log.requests.filter(
+      row => row.method === 'GET' && row.path === `${folder}/payload`
+    ).length
+  }
+  const session = await ctx.browser({ width: 900, height: 600 }, emulation)
+  await session.m.openLink({ link: page })
+  return {
+    session,
+    origin,
+    folder,
+    payload,
+    tap: async () => {
+      await session.m.tapOn({ id: 'download' })
+      await session.m.assertVisible({ text: 'Received 65536 bytes' })
+    },
+    served
+  }
+}
 
 /**
  * Drives and reads a Mason browser on pages the stack's `pages` stand-in
- * serves; the stack needs no service beyond it. The request listener and the
- * JavaScript coverage are reads Mason cannot serve yet, so each names its gap.
+ * serves; the stack needs no service beyond it. The JavaScript coverage is a
+ * read Mason cannot serve yet, so its scenario names that gap.
  */
 export default defineHarness({
   id: 'platform/browser/observation',
   title:
-    'Browser observations read the page without capturing network responses',
+    'A Mason browser is observed: its requests without their bodies, its page and its script coverage',
   kind: 'integration',
-  covers: ['e2e/core/browserCdp.ts'],
+  covers: ['e2e/core/browserCdp.ts', 'e2e/core/networkLog.ts'],
   stack: 'isolated',
   fixtures: [],
-  exclusive: false,
+  // A script replaces every page of the stack's stand-in: a scenario beside
+  // this one would take its page away.
+  exclusive: true,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
   },
@@ -34,84 +120,49 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     network: async ctx => {
-      const control = ctx.stack.control
-      const pagesOrigin = ctx.stack.pagesOrigin
-      if (control == null || pagesOrigin == null) {
-        throw new BlockedError('this stack has no pages stand-in')
-      }
-      // The page, its script and its payload come from the stack's pages
-      // stand-in, under a folder of this run's own, reached over HTTPS.
-      const folder = `/observation-${randomUUID()}`
-      const origin = pagesOrigin.replace(/\/+$/, '')
-      const page = `${origin}${folder}/`
-      const payload = `${origin}${folder}/payload`
-      const since = Date.now()
-      await control.pages.script({
-        [`${folder}/payload`]: {
-          type: 'application/octet-stream',
-          body: 'x'.repeat(65536),
-          headers: { 'Cache-Control': 'no-store' }
-        },
-        [`${folder}/fixture.js`]: {
-          type: 'text/javascript',
-          body: `
-            document.querySelector('#download').onclick = async () => {
-              const response = await fetch('${folder}/payload');
-              const bytes = await response.arrayBuffer();
-              document.querySelector('#result').textContent =
-                'Received ' + bytes.byteLength + ' bytes';
-            };
-          `,
-          headers: { 'Cache-Control': 'no-store' }
-        },
-        [`${folder}/`]: {
-          type: 'text/html',
-          body: `<!doctype html><html><body>
-            <h1>Browser observer</h1>
-            <button id="download">Download sample</button>
-            <output id="result">Ready</output>
-            <script src="${folder}/fixture.js"></script>
-          </body></html>`,
-          headers: { 'Cache-Control': 'no-store' }
-        }
+      const { session, payload, tap, served } = await openDownload(ctx, {
+        observeNetwork: true
       })
-      const served = async (): Promise<number> => {
-        const log = (await control.pages.requests(since)) as {
-          requests: Array<{ method: string; path: string }>
-        }
-        return log.requests.filter(
-          row => row.method === 'GET' && row.path === `${folder}/payload`
-        ).length
-      }
-      const session = await ctx.browser({ width: 900, height: 600 })
-      const { m } = session
-      await m.openLink({ link: page })
-      let observed = 0
-      pageFor(session, NETWORK_LOG_GAP).on('request', request => {
-        if (request.url() === payload) observed++
-      })
-      await m.tapOn({ id: 'download' })
-      await m.assertVisible({ text: 'Received 65536 bytes' })
-      const text = await session.web.evaluate(() => {
-        const result = document.querySelector('#result')
-        return result == null ? null : result.textContent
-      })
-      expect(text).equals('Received 65536 bytes')
+      const { m, network, web } = session
+      const since = await network.mark()
+      await tap()
+      expect(
+        await web.evaluate(() => {
+          const result = document.querySelector('#result')
+          return result == null ? null : result.textContent
+        })
+      ).equals('Received 65536 bytes')
       expect(
         await served(),
         'the browser really downloaded the response'
       ).equals(1)
+      const { response, seq } = await network.waitForResponse(
+        { url: payload, method: 'GET' },
+        { since, need: 'finished' }
+      )
+      expect(response.status, 'the logged answer').equals(200)
+      expect(response.body, 'a body nobody asked for').equals(undefined)
       expect(
-        observed,
-        'the read-only observer captures no network events'
-      ).equals(0)
+        (await network.exchanges({ url: payload }, { since })).map(
+          exchange => exchange.seq
+        ),
+        'the download, logged once'
+      ).deep.equals([seq])
       expect(
-        await session.web.evaluate(
+        await web.evaluate(
           () =>
             (performance as unknown as { memory: { usedJSHeapSize: number } })
               .memory.usedJSHeapSize
         )
       ).greaterThan(0)
+      expect((await m.screenshot()).byteLength).greaterThan(0)
+      await ctx.checkpoint('observer-download', {
+        expect: [{ text: 'Received 65536 bytes' }]
+      })
+    },
+    coverage: async ctx => {
+      const { session, origin, folder, tap } = await openDownload(ctx)
+      await tap()
       // The runner may own a precise coverage collector. Read a snapshot
       // through our own session without starting or stopping that collector.
       const profiler = await pageFor(session, COVERAGE_GAP).createCDPSession()
@@ -133,10 +184,6 @@ export default defineHarness({
       } finally {
         await profiler.detach()
       }
-      expect((await m.screenshot()).byteLength).greaterThan(0)
-      await ctx.checkpoint('observer-download', {
-        expect: [{ text: 'Received 65536 bytes' }]
-      })
     }
   }
 })

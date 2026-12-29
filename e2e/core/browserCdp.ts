@@ -32,8 +32,13 @@ export interface Emulation {
   beforeLoad?: string
   /** Opens a browser that plays H.264, which maestro-d's own Chromium cannot. */
   h264?: boolean
-  /** Subscribe to requests and responses for scenarios that verify or hold real traffic. */
-  observeNetwork?: boolean
+  /**
+   * The scenario asserts on what the browser sent or received, through
+   * `WebSession.network`: a Mason browser without the log is then Blocked.
+   * `'bodies'` keeps response bodies too, for a scenario that parses one:
+   * they cost the shared browser memory.
+   */
+  observeNetwork?: boolean | 'bodies'
   /**
    * The widest size this session will be resized to, when that is larger than
    * the size it opens at: the window opens this large and the page is shrunk to
