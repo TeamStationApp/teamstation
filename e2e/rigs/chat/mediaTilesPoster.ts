@@ -221,12 +221,14 @@ export async function videoPoster(
     if (chat.web != null)
       assert(
         await chat.web.page.$eval(
-          `[data-testid="chat-message-${without.id}"] video`,
+          '[data-testid="chat-media-viewer"] video',
           node => node.readyState >= 2 && node.error == null
         ),
         'It opens on a tap'
       )
     await shot('poster-none-opened')
+    await chat.tapId('chat-viewer-back')
+    await chat.gone({ id: 'chat-viewer-back' })
 
     // A long history asks for each once, however often it is scrolled over.
     const { last: start } = await asked(0)
