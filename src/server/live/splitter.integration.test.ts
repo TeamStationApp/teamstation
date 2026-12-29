@@ -1310,6 +1310,8 @@ describe('a live playlist through a reconnect', function () {
   let writerStartedAt: number
   const processes = require('child_process') as { spawn: typeof spawn }
   let originalSpawn: typeof spawn
+  /** Every process a test started, which its folder has to outlive. */
+  let started: ChildProcess[] = []
 
   function spec(destinations: string[] = []): {
     liveStreamId: string
@@ -1482,10 +1484,13 @@ describe('a live playlist through a reconnect', function () {
     argsFile = join(dir, 'writer-args.txt')
     ffmpegPath = join(dir, 'ffmpeg.sh')
     writerStartedAt = 0
+    started = []
     originalSpawn = processes.spawn
     processes.spawn = ((...args: Parameters<typeof spawn>) => {
       if (args[0] === ffmpegPath) writerStartedAt = Date.now()
-      return originalSpawn(...args)
+      const child = originalSpawn(...args)
+      started.push(child)
+      return child
     }) as typeof spawn
     writeFileSync(
       ffmpegPath,
@@ -1498,29 +1503,20 @@ describe('a live playlist through a reconnect', function () {
     configure(ffmpegPath)
   })
 
-  afterEach(function () {
+  afterEach(async function () {
     processes.spawn = originalSpawn
     resetForTest()
-    const pidFile = join(dir, 'writer-pids.txt')
-    try {
-      for (const pid of readFileSync(pidFile, 'utf8').trim().split('\n')) {
-        const n = Number(pid)
-        if (!(n > 0)) continue
-        try {
-          process.kill(-n, 'SIGKILL')
-        } catch {
-          try {
-            process.kill(n, 'SIGKILL')
-          } catch {
-            // Already gone.
-          }
-        }
-      }
-    } catch {
-      // No writer recorded a pid.
+    // The reset asks a writer to stop and does not wait. One that is still
+    // starting can make a file in the folder while it is being removed.
+    // Its `exit` event says nothing here: some tests swallow it.
+    const running = (child: ChildProcess): boolean =>
+      child.pid != null && child.exitCode == null && child.signalCode == null
+    for (const child of started) {
+      if (running(child)) child.kill('SIGKILL')
     }
-    rmSync(pidFile, { force: true })
-    rmSync(argsFile, { force: true })
+    while (started.some(running)) {
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
     rmSync(dir, { recursive: true, force: true })
   })
 
