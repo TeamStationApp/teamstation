@@ -7,6 +7,7 @@ import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { chatHold } from './chatHold'
 import { ChatVideo } from './ChatVideo'
+import type { ChatPlayer } from './chatVideoProps'
 import { HeldContent } from './HeldContent'
 
 describe('an opened chat video under a pushed screen', function () {
@@ -60,12 +61,14 @@ describe('an opened chat video under a pushed screen', function () {
 
   it('pauses while covered, and plays again on coming back', async function () {
     const calls = await drawn(true)
+    calls.length = 0
     await coverAndReveal()
     expect(calls).deep.equals(['pause', 'play'])
   })
 
   it('leaves a video the person had paused paused', async function () {
     const calls = await drawn(false)
+    calls.length = 0
     await coverAndReveal()
     expect(calls).deep.equals(['pause'])
   })
@@ -212,10 +215,11 @@ describe('an opened chat video that is hidden or closed', function () {
         expect(page.calls).deep.equals(['pause', 'load nothing'])
         if (where !== 'the page') expect(left).deep.equals(['pause'])
         expect(page.node()).equals(null)
-        // On show again, it goes on from where it was.
+        // On show again, it goes on from where it was, in the element that the
+        // tap has unlocked.
         page.calls.length = 0
         await page.show(true)
-        expect(page.node()).not.equals(node)
+        expect(page.node()).equals(node)
         expect(page.calls).deep.equals(['play 12'])
       })
 
@@ -244,7 +248,6 @@ describe('an opened chat video that is hidden or closed', function () {
     page.calls.length = 0
     await page.show(true)
     expect(page.node()).not.equals(null)
-    expect(page.node()!.autoplay).equals(false)
     expect(page.calls).deep.equals([])
   })
 
@@ -253,9 +256,71 @@ describe('an opened chat video that is hidden or closed', function () {
     await page.show(false)
     expect(page.node()).equals(null)
     await page.show(true)
-    expect(page.node()!.autoplay).equals(true)
-    await page.show(false)
+    expect(page.calls).deep.equals(['play 0'])
+  })
+
+  it('plays in the element the tap made, tells of its first frame, and of a browser that will not play it', async function () {
+    const page = player()
     await page.show(true)
-    expect(page.node()!.autoplay).equals(true)
+    const told: string[] = []
+    const made = document.createElement('video')
+    const show = async (uri: string): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <ChatVideo
+              key={uri}
+              uri={uri}
+              label="Clip"
+              width={320}
+              height={180}
+              element={made}
+              onShows={() => told.push('shows')}
+              onError={() => told.push('error')}
+            />
+          </ThemeProvider>
+        )
+      })
+    }
+    await show('blob:one')
+    expect(page.node()).equals(made)
+    expect(made.getAttribute('src')).equals('blob:one')
+    expect(made.controls).equals(true)
+    made.dispatchEvent(new window.Event('loadeddata'))
+    expect(told).deep.equals(['shows'])
+    made.dispatchEvent(new window.Event('error'))
+    expect(told).deep.equals(['shows', 'error'])
+    for (const [name, heard] of [
+      ['NotAllowedError', ['error']],
+      // Stopped before it began, which is no failure.
+      ['AbortError', []]
+    ] as const) {
+      told.length = 0
+      put(window.HTMLMediaElement.prototype, 'play', {
+        value: async () => {
+          throw Object.assign(new Error('refused'), { name })
+        }
+      })
+      await show('blob:' + name)
+      expect(told, name).deep.equals(heard)
+    }
+  })
+
+  it('stays where it is once its page is left', async function () {
+    const page = player()
+    const own = React.createRef<ChatPlayer>()
+    await page.show(true)
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <ChatVideo uri="b" label="C" width={1} height={1} player={own} />
+        </ThemeProvider>
+      )
+    })
+    page.calls.length = 0
+    own.current!.pause()
+    own.current!.pauseForSheet()
+    own.current!.sheetClosed(true)
+    expect(page.calls).deep.equals(['pause'])
   })
 })

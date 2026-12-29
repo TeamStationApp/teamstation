@@ -1538,6 +1538,12 @@ describe('a conversation', function () {
     expect(document.querySelector('video')?.getAttribute('src')).equals(
       'blob:clip.mp4'
     )
+    await press('Back to chat')
+    await until(
+      'the viewer to go',
+      () => document.querySelector('[data-testid="chat-media-viewer"]') == null
+    )
+    expect(document.querySelector('video')).equals(null)
     await press('Save roster.pdf')
     await until('the save', () => log.includes('save roster.pdf'))
     await press('Save broken.pdf')
@@ -1550,7 +1556,8 @@ describe('a conversation', function () {
       root?.unmount()
     })
     root = undefined
-    expect(log).includes('release blob:photo.jpg')
+    // It stays for the next one to open it, until sign-out.
+    expect(log).not.includes('release blob:photo.jpg')
   })
 })
 
@@ -2493,8 +2500,9 @@ describe('attachments in a browser', function () {
           'roster.pdf',
           () => false
         )
+        // Asked before it has an address at all.
         expect(clicked).equals('')
-        expect(revoked).deep.equals(['blob:x', 'blob:x'])
+        expect(revoked).deep.equals(['blob:x'])
         await saveFile(new Uint8Array([1]), 'application/pdf', 'roster.pdf')
       } finally {
         // The element's own click, on HTMLElement's prototype, again.

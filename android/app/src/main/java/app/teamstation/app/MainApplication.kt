@@ -4,6 +4,7 @@ import android.app.Application
 import app.teamstation.observability.NativeSentryPrivacy
 import app.teamstation.app.browser.ExternalBrowserPackage
 import app.teamstation.app.chat.ChatComposerKeysPackage
+import app.teamstation.app.chat.ChatPhotosPackage
 import app.teamstation.app.chat.ChatVideoPosterPackage
 import app.teamstation.app.cues.CueSoundsPackage
 import app.teamstation.app.feedback.HapticsPackage
@@ -44,6 +45,7 @@ class MainApplication : Application(), ReactApplication {
       add(ChatComposerKeysPackage())
       // A frame of a picked video, for its poster in a chat.
       add(ChatVideoPosterPackage())
+      add(ChatPhotosPackage())
       // The app's own TurboModules, which autolinking does not see.
       add(WalkUpMusicPackage())
       add(DictationMicrophonePackage())

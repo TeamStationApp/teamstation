@@ -374,6 +374,9 @@ async function motionSteps(
       await clear()
     }
   })
+  // The viewer's photo stands on its tile's from its first frame, which the
+  // audit takes for a pop: here it is only recorded, and `isOneThing`
+  // (mediaTilesViewer.ts) judges it.
   await audit.step('07-failed-open', async () => {
     const clear = await rule({
       class: 'attachment',
@@ -384,23 +387,34 @@ async function motionSteps(
     try {
       await chat.open(s.main)
       await chat.reveal(s.clipId)
-      await audit.change('video-box-to-failure', 2, async () => {
+      await audit.change('video-box-to-failure', 4, async () => {
         await chat.tap('Open practice-clip.mp4')
         await delay(3000)
       })
+      await chat.tapId('chat-viewer-back')
+      await chat.gone({ id: 'chat-viewer-back' })
     } finally {
       await clear()
     }
   })
-  await audit.step('06-open-a-video', async () => {
-    await chat.open(s.main)
-    await chat.reveal(s.clipId)
-    await audit.change('video-box-to-player', 2, async () => {
-      await chat.tap('Open practice-clip.mp4')
-      await chat.gone({ text: '^Open practice-clip\\.mp4$' }, 30000)
-      await delay(1000)
+  // Chrome on a Mac may draw at half its rate from its first video on, in any
+  // page and until it quits: a browser's audit plays its video last.
+  const openAVideo = async (): Promise<void> => {
+    await audit.step('06-open-a-video', async () => {
+      await chat.open(s.main)
+      await chat.reveal(s.clipId)
+      await audit.change('video-box-to-player', 4, async () => {
+        await chat.tap('Open practice-clip.mp4')
+        await chat.shown({ id: 'chat-viewer-back' }, 30000)
+        await delay(1000)
+      })
+      await audit.change('player-to-video-box', 4, async () => {
+        await chat.tapId('chat-viewer-back')
+        await chat.gone({ id: 'chat-viewer-back' })
+      })
     })
-  })
+  }
+  if (phone) await openAVideo()
   await audit.step('08-reply-and-edit', async () => {
     const own = await postAs(world, 'A', s.main, 'Bring the green bases')
     await chat.open(s.main)
@@ -1689,6 +1703,7 @@ async function motionSteps(
     await chat.shown({ text: '^Copy( text)?$' })
     await blockAndBack('menu-open')
   })
+  if (!phone) await openAVideo()
 
   /** A place `below` points under the header, where the band will come. */
   async function belowHeader(below: number): Promise<number> {

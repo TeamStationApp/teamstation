@@ -25,6 +25,7 @@ import { Card } from '../components/Card'
 import { GlassView } from '../components/GlassView'
 import { useHeaderHandoff } from '../components/headerSlot'
 import { Reveal } from '../components/Reveal'
+import type { SuccessNotice } from '../components/SuccessToast'
 import { useBreakpoint } from '../components/useBreakpoint'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { edgeMarginRem } from '../layout/margins'
@@ -37,7 +38,7 @@ import {
   watchForeground
 } from '../push/activeConversation'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
-import type { ChatFileOps } from './AttachmentView'
+import type { ChatFileOps, TileNode } from './AttachmentView'
 import { bubbleSides } from './BubbleFrame'
 import { ChatAttentionControl } from './ChatAttentionControl'
 import {
@@ -82,8 +83,10 @@ import {
   useChatHistoryKeyboard
 } from './ChatHistoryList'
 import { chatHold, holdShows } from './chatHold'
+import type { ChatBounds } from './chatInteractionModel'
 import { anchorAfterChromeChange, topRow } from './chatLayoutModel'
 import { ChatLinkPreviewCard } from './ChatLinkPreviewCard'
+import { ChatMediaViewer } from './ChatMediaViewer'
 import {
   type ComposerChange,
   type ComposerSelection,
@@ -96,6 +99,7 @@ import {
 } from './chatMentionsModel'
 import { endsIncomingRun } from './chatMessageRuns'
 import type { MessageSource } from './chatMessageSource'
+import { captureMessageBounds } from './chatMessageSource'
 import {
   actionsFor,
   approvalsIn,
@@ -105,9 +109,12 @@ import {
 import { useDrawn } from './chatMotion'
 import { ChatScale } from './ChatScale'
 import { getChatStyles } from './chatStyles'
+import { primeChatVideo } from './chatVideoPrime'
 import { ChatViewport, useChatViewport } from './ChatViewport'
 import {
   bindUserScroll,
+  drawView,
+  focusWithin,
   isFinePointer,
   isRestoringPopupFocus,
   readDocumentActive,
@@ -143,6 +150,7 @@ import {
 import { MentionPicker } from './MentionPicker'
 import { besideBubble, MessageBubble } from './MessageBubble'
 import { MessageMenu } from './MessageMenu'
+import { isPhoto } from './openedMedia'
 import { PinnedMessages } from './PinnedMessages'
 import { PinnedMessageSummary } from './PinnedMessageSummary'
 import type { ChatScreenEngine } from './screenEngine'
@@ -279,6 +287,16 @@ const NO_NOTICES: Notice[] = []
 /** Rows that change out of sight, or all of them, which are faded out. */
 type Resting = ReadonlySet<string> | 'all'
 const NONE_REST: Resting = new Set<string>()
+
+/** The photo or video shown over the whole app. */
+interface Viewing {
+  conversationId: string
+  /** Its message, and which of that one's it was opened on. */
+  id: string
+  attachmentId: string
+  closing?: 'return'
+  element?: HTMLVideoElement
+}
 
 /** How long the chat may be read again before a line says so. */
 const HOLD_WORDS_MS = 1000
@@ -711,6 +729,25 @@ export function ConversationScreen(
   const arriving = useRef(new Map<string, number>())
   // Until when growth at the end is a message's coming, which a follower rides.
   const ridesUntil = useRef(0)
+  // Until when such growth is a change further up, which takes its place at
+  // once: ridden to, the rows below it would go down first and come back.
+  const placesUntil = useRef(0)
+  // On a phone, the newest row at the height it had, as an edit leaves it
+  // shorter: until the rows have ridden down by what it lost (`less`).
+  const [rowHold, setRowHold] = useState<{ id: string; height: number }>()
+  const less = useRef(0)
+  const releaseRow = useCallback((): void => {
+    less.current = 0
+    setRowHold(undefined)
+  }, [])
+  useEffect(() => {
+    if (rowHold == null) return
+    // Should its new height never be told of.
+    const timer = setTimeout(releaseRow, ARRIVAL_MS)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [rowHold, releaseRow])
   /** When the history first had something to show. */
   const openedAt = useRef<number | undefined>(undefined)
   // The view the history's crossfade is about to put on show.
@@ -798,6 +835,48 @@ export function ConversationScreen(
     )
     return found.length === 0 ? NONE_REST : new Set(found.map(({ id }) => id))
   }
+  /**
+   * Words changed under a phone's follower, whose rows are placed from
+   * JavaScript: they are there whole at once, and those of the newest row bring
+   * the rows along by the one ride of the offset.
+   */
+  const rideEdit = (next: ConversationView): void => {
+    const current = latestView.current
+    if (Platform.OS === 'web' || current == null || !followsNewest()) return
+    const newest = current.messages.at(-1)
+    const was = new Map(
+      current.messages.map(message => [message.id, message.body])
+    )
+    const changed = next.messages.filter(
+      message => (was.get(message.id) ?? message.body) !== message.body
+    )
+    if (newest == null || changed.length === 0) return
+    const until = Date.now() + ARRIVAL_MS
+    if (
+      reducedNow.current ||
+      changed.some(message => message.id !== newest.id) ||
+      next.messages.at(-1)?.id !== newest.id
+    ) {
+      placesUntil.current = until
+      return
+    }
+    ridesUntil.current = until
+    const { height = 0 } =
+      messageRefs.current.get(newest.id)?.getBoundingClientRect() ?? {}
+    if (height <= 0) return
+    less.current = 0
+    setRowHold({ id: newest.id, height })
+  }
+  /** The newest row's own height, once its new words are laid out. */
+  const heldRowLaid = (height: number): void => {
+    if (rowHold == null || less.current > 0) return
+    less.current = Math.max(0, rowHold.height - height)
+    if (less.current < 1 || !readsAtEnd()) releaseRow()
+    else {
+      holdGrowth()
+      followGrowth.current(true)
+    }
+  }
   const showView = (next: ConversationView | undefined): void => {
     if (next == null) {
       nextView.current = undefined
@@ -826,6 +905,7 @@ export function ConversationScreen(
       if (change.how !== 'arrive') return
       const until = Date.now() + ARRIVAL_MS
       ridesUntil.current = until
+      placesUntil.current = 0
       letGo.current?.()
       // One's own comes a moment before its draft clears.
       if (
@@ -857,6 +937,7 @@ export function ConversationScreen(
         return
       }
     } else arrive()
+    rideEdit(next)
     // A view that comes right after one taken unseen is a part of that.
     setResting(now => (now === 'all' ? now : outOfSight(next)))
     setView(next)
@@ -1029,8 +1110,19 @@ export function ConversationScreen(
       setMenu(undefined)
       setMenuSource(undefined)
       setPinsOpen(false)
+      setViewing(undefined)
     }
   }, [props.active])
+  // The photo or video shown over the whole app, until its exit has played.
+  const [viewing, setViewing] = useState<Viewing>()
+  const viewingNow = useRef(viewing)
+  viewingNow.current = viewing
+  const viewed = useRef<{ message: MessageView; from: number | undefined }>(
+    undefined
+  )
+  const [viewerNotice, setViewerNotice] = useState<SuccessNotice>()
+  // The squares of the photos and videos that are drawn.
+  const tiles = useRef(new Map<string, TileNode>())
   const [pinsOpen, setPinsOpen] = useState(false)
   const pinList = useDrawn(pinsOpen && hasPins)
   const [jumpRetry, setJumpRetry] = useState<{
@@ -1151,6 +1243,18 @@ export function ConversationScreen(
     }
   }, [heldEnd])
   const contentBottom = Math.max(viewport.contentBottom, heldEnd ?? 0)
+  // The one whose photo is in the viewer.
+  const emptied = useRef<TileNode>(undefined)
+  const emptyTile = (attachmentId: string | undefined): void => {
+    drawView(emptied.current, true)
+    emptied.current =
+      attachmentId == null
+        ? undefined
+        : tiles.current.get(`${viewingNow.current?.id}:${attachmentId}`)
+    drawView(emptied.current, false)
+  }
+  const composerTop = useRef(contentBottom)
+  composerTop.current = viewport.contentBottom
   // Both ends met: the band has closed as far as was foreseen, or as far as it
   // will, and the rows stand.
   const roomGoes = useRef<() => void>(() => {})
@@ -1408,6 +1512,7 @@ export function ConversationScreen(
     historyMotion.stop()
     if (room.current != null) room.current.there = true
     roomGoes.current()
+    if (less.current > 0) releaseRow()
   }
   // Android cuts a scroll that its content has not grown for yet, and says
   // nothing of it: the offset a clearance moved to is asked for again until
@@ -1511,7 +1616,10 @@ export function ConversationScreen(
     const held = room.current
     const to = Math.max(
       0,
-      content - height - (held == null ? 0 : contentBottom - held.to)
+      content -
+        height -
+        less.current -
+        (held == null ? 0 : contentBottom - held.to)
     )
     const heard = scroller.current?.state()?.scroll
     const from =
@@ -1528,6 +1636,7 @@ export function ConversationScreen(
       taken.current = { heard: scroller.current?.state()?.scroll, at: to }
       if (room.current != null) room.current.there = true
       roomGoes.current()
+      if (less.current > 0) releaseRow()
     }
     const rides =
       late ||
@@ -1544,11 +1653,12 @@ export function ConversationScreen(
       isHeld() ||
       Date.now() - heldRows.endedAt.current < HOLD_LAID_MS ||
       Math.abs(to - from) > height ||
+      Date.now() < placesUntil.current ||
       (readerEase.current == null && Math.abs(to - from) <= 1) ||
       (!rides && to - from <= FOLLOW_STEP) ||
-      (held == null && to <= from)
+      (held == null && less.current === 0 && to <= from)
     ) {
-      if (held == null) followEnd()
+      if (held == null && less.current === 0) followEnd()
       else scroller.current?.scrollTo({ y: to, animated: false })
       land()
       return
@@ -1797,6 +1907,14 @@ export function ConversationScreen(
     },
     []
   )
+  // Something over the history hides it: what comes meanwhile is not read, and
+  // no key reaches the composer.
+  const covered =
+    menu != null ||
+    mentionChoosing != null ||
+    reacting != null ||
+    pinsOpen ||
+    viewing != null
   const explicitRead = useCallback(() => {
     const current = latestView.current
     if (
@@ -1805,10 +1923,7 @@ export function ConversationScreen(
       props.active === false ||
       isHeld() ||
       !readableNow() ||
-      menu != null ||
-      mentionChoosing != null ||
-      reacting != null ||
-      pinsOpen ||
+      covered ||
       isRestoringPopupFocus()
     )
       return
@@ -1818,15 +1933,32 @@ export function ConversationScreen(
       .markRead(conversationId, readRevision.current)
       .then(clearOnRead(conversationId))
       .catch(() => undefined)
-  }, [
-    engine,
-    conversationId,
-    props.active,
-    menu,
-    reacting,
-    pinsOpen,
-    mentionChoosing
-  ])
+  }, [engine, conversationId, props.active, covered])
+  /** Where a tile is, unless less than half of it can be seen. */
+  const measureTile = useCallback(
+    (
+      attachmentId: string,
+      accept: (bounds: ChatBounds | undefined) => void
+    ): (() => void) => {
+      const id = viewingNow.current?.id
+      return captureMessageBounds(
+        tiles.current.get(`${id}:${attachmentId}`) ?? null,
+        () => mounted.current,
+        bounds => {
+          const pane = viewport.frame.current?.getBoundingClientRect()
+          const middle = bounds == null ? 0 : bounds.y + bounds.height / 2
+          accept(
+            pane != null &&
+              (middle < pane.top + readableTop.current ||
+                middle > pane.bottom - composerTop.current)
+              ? undefined
+              : bounds
+          )
+        }
+      )
+    },
+    []
+  )
   const hasView = view != null
   const userScrolled = useCallback(() => {
     if (!mounted.current || !paneActive.current) return
@@ -2882,7 +3014,7 @@ export function ConversationScreen(
       scrolled.current.offset + scrolled.current.height >=
       scrolled.current.content - 48
     // One at the end stays there, whatever the band covers further up.
-    const covered =
+    const under =
       lifted.anchor == null || atEnd
         ? undefined
         : newlyCovered.current(
@@ -2890,10 +3022,10 @@ export function ConversationScreen(
             readableTop.current,
             undrawn.current()
           )
-    if (covered != null) {
+    if (under != null) {
       // Chrome that arrived during the lift only uncovers the row after exit.
       atBottom.current = false
-      easeReaderNow.current(covered.anchor, covered.by)
+      easeReaderNow.current(under.anchor, under.by)
       return
     }
     askAgain.current(lifted.offset)
@@ -3086,13 +3218,13 @@ export function ConversationScreen(
     // put a browser's back where they were, and a phone moves its offset only
     // after this commit.
     const slid = !reducedMotion && Math.abs(rest) > 0.5 ? rest : 0
-    const covered = newlyCovered.current(
+    const under = newlyCovered.current(
       top,
       top + delta,
       web ? slid : before - after
     )
-    if (covered == null) return
-    const { anchor, by } = covered
+    if (under == null) return
+    const { anchor, by } = under
     if (reducedMotion) {
       // The rows are already out of sight.
       const to = rememberPosition(after - by, {
@@ -3437,10 +3569,7 @@ export function ConversationScreen(
       props.active === false ||
       !documentActive ||
       !readableNow() ||
-      menu != null ||
-      mentionChoosing != null ||
-      pinsOpen ||
-      reacting != null
+      covered
     )
       return
     if (newest === 0 && unread === 0 && !manualUnread) return
@@ -3456,10 +3585,7 @@ export function ConversationScreen(
     manualUnread,
     props.active,
     documentActive,
-    menu,
-    mentionChoosing,
-    pinsOpen,
-    reacting,
+    covered,
     held,
     attentionRevision
   ])
@@ -3503,10 +3629,7 @@ export function ConversationScreen(
       props.active === false ||
       !documentActive ||
       menuReading.current != null ||
-      menu != null ||
-      pinsOpen ||
-      mentionChoosing != null ||
-      reacting != null ||
+      covered ||
       composerOverlay ||
       initialFollow.current ||
       discovering.current ||
@@ -3610,10 +3733,7 @@ export function ConversationScreen(
   }, [
     view,
     documentActive,
-    menu,
-    pinsOpen,
-    mentionChoosing,
-    reacting,
+    covered,
     composerOverlay,
     resolvingJump,
     viewport.readableTop,
@@ -3741,10 +3861,7 @@ export function ConversationScreen(
     props.active !== false &&
     documentActive &&
     !composerOverlay &&
-    menu == null &&
-    !pinsOpen &&
-    reacting == null &&
-    mentionChoosing == null &&
+    !covered &&
     safetyAction == null
   const keysAvailable = useRef(shortcutsActive)
   keysAvailable.current = shortcutsActive
@@ -3840,6 +3957,7 @@ export function ConversationScreen(
       notices,
       highlight,
       resting,
+      rowHold,
       bubbleWidth,
       mediaRoom,
       swipe,
@@ -3854,6 +3972,7 @@ export function ConversationScreen(
       notices,
       highlight,
       resting,
+      rowHold,
       bubbleWidth,
       mediaRoom,
       swipe,
@@ -3872,6 +3991,7 @@ export function ConversationScreen(
     []
   )
   const acts = useRef<{
+    openMedia: (message: MessageView, attachmentId: string) => void
     jumpTo: (id: string) => void
     reply: (message: MessageView) => void
     react: (message: MessageView, emoji: string, remove: boolean) => void
@@ -4755,7 +4875,31 @@ export function ConversationScreen(
       </HeldContent>
     </RestingRow>
   )
+  // What the viewer shows is the message as it is now, and as it last was once
+  // it has gone, on its way out.
+  const viewedNow =
+    viewing == null
+      ? undefined
+      : view.messages.find(message => message.id === viewing.id)
+  if (viewing == null) viewed.current = undefined
+  else if (viewedNow?.status === 'ok')
+    viewed.current = { message: viewedNow, from: cameIn.get(viewedNow) }
+  const openMedia = (message: MessageView, attachmentId: string): void => {
+    if (viewing != null || props.active === false || isHeld()) return
+    if (message.status !== 'ok') return
+    const attachment = message.attachments.find(({ id }) => id === attachmentId)
+    if (attachment == null) return
+    setViewerNotice(undefined)
+    setViewing({
+      conversationId,
+      id: message.id,
+      attachmentId,
+      // In the tap itself: a browser lets it play with its sound later.
+      element: isPhoto(attachment) ? undefined : primeChatVideo()
+    })
+  }
   acts.current = {
+    openMedia,
     jumpTo,
     reply,
     react,
@@ -4764,7 +4908,13 @@ export function ConversationScreen(
       // A key reaches a hidden row on Android.
       if (isHeld()) return
       props.onOpenLink?.(address).catch(() => {
-        setError(lstrings.chat_link_failed)
+        if (viewed.current == null) setError(lstrings.chat_link_failed)
+        else
+          setViewerNotice({
+            id: Date.now(),
+            tone: 'error',
+            message: lstrings.chat_link_failed
+          })
       })
     }
   }
@@ -4775,6 +4925,7 @@ export function ConversationScreen(
     >
       <HistoryRow
         gap={rowGap}
+        least={rowHold?.id === message.id ? rowHold.height + rowGap : undefined}
         from={cameIn.get(message)}
         arrives={() => {
           const until = arriving.current.get(message.id)
@@ -4793,8 +4944,13 @@ export function ConversationScreen(
             collapsable={false}
             onLayout={event => {
               const { height } = event.nativeEvent.layout
+              const least = rowHold?.id === message.id ? rowHold.height : 0
               if (height > 0)
-                scroller.current?.reportRowHeight(message.id, height + rowGap)
+                scroller.current?.reportRowHeight(
+                  message.id,
+                  Math.max(least, height) + rowGap
+                )
+              if (least > 0) heldRowLaid(height)
               acts.current?.rowPlaced(message.id)
             }}
           >
@@ -4807,6 +4963,14 @@ export function ConversationScreen(
             <HistoryBubble
               onOpenLink={address => {
                 acts.current?.openLink(address)
+              }}
+              onOpenMedia={(pressed, attachmentId) => {
+                acts.current?.openMedia(pressed, attachmentId)
+              }}
+              onTile={(messageId, attachmentId, node) => {
+                const key = `${messageId}:${attachmentId}`
+                if (node == null) tiles.current.delete(key)
+                else tiles.current.set(key, node)
               }}
               bodyRef={node => {
                 if (node == null) bodyRefs.current.delete(message.id)
@@ -5034,6 +5198,9 @@ export function ConversationScreen(
                 }
               ]}
               keyboardShouldPersistTaps="handled"
+              // Back of a full-screen photo lies in an iPad's top strip, where
+              // a tap would take the history behind it to its first message.
+              scrollsToTop={viewing == null}
               onTouchStart={() => {
                 if (Platform.OS === 'android')
                   touchFirst.current = latestView.current?.messages[0]?.id
@@ -5844,6 +6011,42 @@ export function ConversationScreen(
           }}
         />
       )}
+      {viewing?.conversationId === conversationId &&
+        viewed.current != null &&
+        props.active !== false && (
+          <ChatMediaViewer
+            key={viewing.id}
+            message={viewed.current.message}
+            from={viewed.current.from}
+            attachmentId={viewing.attachmentId}
+            element={viewing.element}
+            closing={
+              // In a hold nobody knows yet whether it is still there.
+              !held && viewedNow?.status !== 'ok' ? 'fade' : viewing.closing
+            }
+            engine={engine}
+            files={files}
+            hold={hold}
+            notice={viewerNotice}
+            measure={measureTile}
+            onAway={emptyTile}
+            onOpenLink={address => {
+              acts.current?.openLink(address)
+            }}
+            onClose={() => {
+              setViewing(now =>
+                now == null ? now : { ...now, closing: 'return' }
+              )
+            }}
+            onClosed={attachmentId => {
+              const tile = tiles.current.get(`${viewing.id}:${attachmentId}`)
+              setViewing(undefined)
+              // On the web the focus goes back to where it came from; to the
+              // field only beside a real keyboard.
+              if (!focusWithin(tile) && isFinePointer()) focusComposer.current()
+            }}
+          />
+        )}
       {pinList.drawn && props.active !== false && (
         <PinnedMessages
           pins={view.pins ?? []}

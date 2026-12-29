@@ -15,6 +15,12 @@ import {
   trayRoutes
 } from '../../../rigs/chat/mediaTilesTray'
 import {
+  mediaShare,
+  oneTapVideo,
+  photoViewer,
+  viewerLifetimes
+} from '../../../rigs/chat/mediaTilesViewer'
+import {
   mediaWorld,
   photo,
   practiceClip,
@@ -262,6 +268,16 @@ export default defineHarness({
     'src/app/chat/BlockedPeople.tsx',
     'src/app/chat/ChatOverlayHost.tsx',
     'src/app/chat/ChatDropTarget.tsx',
+    'src/app/chat/ChatMediaViewer.tsx',
+    'src/app/chat/ChatGlassButton.tsx',
+    'src/app/chat/useViewer*',
+    'src/app/chat/viewerGestureModel.ts',
+    'src/app/chat/openedMedia.ts',
+    'src/app/chat/chatPhotos*',
+    'src/app/chat/chatPhotoModel.ts',
+    'src/app/chat/chatShareCopies.ts',
+    'src/app/chat/chatVideoPrime*',
+    'src/app/chat/NativeChatPhotos.ts',
     'src/app/chat/chatFiles.ts',
     'src/app/chat/chatFiles.native.ts',
     'src/app/chat/ChatVideo.tsx',
@@ -309,6 +325,15 @@ export default defineHarness({
     'tile-sends': everySize(tileSends),
     'tray-limits': everySize(trayLimits),
     'posted-tiles': everySize(postedTiles),
-    'video-poster': everySize(videoPoster)
+    'video-poster': everySize(videoPoster),
+    'photo-viewer': everySize(photoViewer),
+    'one-tap-video': everySize(oneTapVideo),
+    'viewer-lifetimes': everySize(viewerLifetimes),
+    // A browser shares nothing: on the phones alone.
+    'media-share': async ctx => {
+      if (platformOf(ctx) === 'web')
+        throw new BlockedError('media-share needs a phone’s share sheet')
+      await mediaShare(ctx, { pass: platformOf(ctx) })
+    }
   }
 })
