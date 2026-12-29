@@ -1203,6 +1203,82 @@ describe('the history counts by the game’s rules', function () {
       'Chase L. strikes out'
     )
   })
+  it('under iPride C, a hit batter is the ball or strike he stays at bat on, while the at-bat goes on', function () {
+    const hit = result('hit_by_pitch')
+    expect(told(iprideGame([1, 1]), hit)).deep.equals({
+      primary: 'Hit by pitch, a ball'
+    })
+    expect(
+      told(iprideGame([1, 1]), result('hit_by_pitch', { inZone: true }))
+    ).deep.equals({ primary: 'Hit by pitch, a strike' })
+    // The pitch that ends the at-bat says how it ended.
+    expect(told(iprideGame([3, 1]), hit)).deep.equals({
+      primary: 'Chase L. walks',
+      secondary: 'On hit by pitch, a ball'
+    })
+    expect(
+      told(iprideGame([1, 2]), result('hit_by_pitch', { inZone: true }))
+    ).deep.equals({
+      primary: 'Chase L. strikes out',
+      secondary: 'On hit by pitch, a strike'
+    })
+    // Under 'award' he takes first, as before.
+    expect(told(game(), hit)?.primary).equals('Chase L. hit by pitch')
+  })
+
+  it('under iPride C, each finished at-bat with a hit batter in it says how it ended', function () {
+    const opening = iprideGame([1, 1]).session
+    const close: ScoringAction = { type: 'gameFlow', kind: 'closePlay' }
+    const groundOut = (batter: number): ScoringAction[] => [
+      inPlay(14, 'ground_ball'),
+      result('field_out', { outBy: 'throw' }),
+      {
+        type: 'runnerMovement',
+        runner: batter,
+        to: '1B',
+        out: true,
+        fielders: [14, 12]
+      },
+      close
+    ]
+    const log: ScoringAction[] = [
+      result('hit_by_pitch'),
+      ...groundOut(1),
+      result('hit_by_pitch', { inZone: true }),
+      ...groundOut(2),
+      { type: 'pitch', call: 'B' },
+      { type: 'pitch', call: 'B' },
+      result('hit_by_pitch'),
+      close,
+      { type: 'pitch', call: 'S' },
+      result('hit_by_pitch', { inZone: true }),
+      close
+    ]
+    const states = [opening]
+    for (const action of log) {
+      const applied = applyAction(states.at(-1)!, action)
+      expect(applied.problems, JSON.stringify(action)).deep.equals([])
+      states.push(applied.state)
+    }
+    const described = describeCompletedPlays(
+      log,
+      new Set([0, 1, 2, 3]),
+      length => states[length]
+    )
+    expect([0, 1, 2, 3].map(index => described.get(index))).deep.equals([
+      {
+        primary: 'Chase L. ground out',
+        secondary: 'Noah D. (SS) to Sam P. (1B)'
+      },
+      {
+        primary: 'Ann B. ground out',
+        secondary: 'Noah D. (SS) to Sam P. (1B)'
+      },
+      { primary: 'Cal D. walks', secondary: 'On hit by pitch, a ball' },
+      { primary: 'Eve F. strikes out', secondary: 'On hit by pitch, a strike' }
+    ])
+  })
+
   it('under iPride C, a home run past the limit: “Chase L. out, home run over the limit”, as the narration and the rule notice read it', function () {
     const overFence: BallInPlayAction = {
       ...inPlay(16, 'fly_ball'),

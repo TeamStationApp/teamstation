@@ -148,10 +148,40 @@ class Words {
 }
 
 /** The pitches of the edit as a scorer would read them. */
-function pitchWords(
-  pitches: ReadonlyArray<Extract<ScoringAction, { type: 'pitch' }>>
-): string {
-  const words = pitches.map(pitch => PITCHES[pitch.call])
+type PitchAction = Extract<ScoringAction, { type: 'pitch' }>
+
+/** The pitches that hit a batter where the rules count them as a ball or a strike. */
+const HIT_BATTER = new WeakSet<PitchAction>()
+
+/**
+ * The actions as the game counts them: where the rules make a hit batter a
+ * ball or a strike (`hitBatter: 'ballOrStrike'`), his `hit_by_pitch` is the
+ * pitch the engine counts, a strike when it was in his zone, and he stays at
+ * bat. Under any other rule the actions are returned as they are.
+ */
+function countedActions(
+  game: GameState,
+  actions: readonly ScoringAction[]
+): readonly ScoringAction[] {
+  if (rulesOf(game).rules.hitBatter !== 'ballOrStrike') return actions
+  return actions.map(action => {
+    if (action.type !== 'result' || action.eventType !== 'hit_by_pitch')
+      return action
+    const pitch: PitchAction = {
+      type: 'pitch',
+      call: action.inZone === true ? 'C' : 'B'
+    }
+    HIT_BATTER.add(pitch)
+    return pitch
+  })
+}
+
+function pitchWords(pitches: readonly PitchAction[]): string {
+  const words = pitches.map(pitch =>
+    HIT_BATTER.has(pitch)
+      ? `hit by pitch, a ${pitch.call === 'C' ? 'strike' : 'ball'}`
+      : PITCHES[pitch.call]
+  )
   return capital(words.join(', '))
 }
 
@@ -209,7 +239,7 @@ function pitchEnding(
     } else if (counted.add === 'strike') {
       strikes++
       if (strikes >= rules.strikesForOut)
-        return counted.detail != null
+        return counted.detail != null || HIT_BATTER.has(pitch)
           ? 'strikes out'
           : pitch.call === 'C'
             ? 'strikes out looking'
@@ -277,11 +307,12 @@ function overTheLimit(after: GameState, batter: number): boolean {
  */
 export function describePlay(
   before: GameState,
-  actions: readonly ScoringAction[],
+  given: readonly ScoringAction[],
   after: GameState,
   includePitchClause = true
 ): PlayDescription | undefined {
-  if (actions.length === 0) return undefined
+  if (given.length === 0) return undefined
+  const actions = countedActions(before, given)
   const words = new Words(before)
   // The batter of the play these actions open: after a decided play the
   // first of them brings the next batter up.
@@ -473,7 +504,11 @@ export function describePlay(
         batter == null ? undefined : pitchEnding(before, count, pitches)
       if (ending != null && batter != null) {
         primary = `${words.name(batter)} ${ending}`
-        if (includePitchClause && pitches.length > 1)
+        // One pitch that hit him says so, not to read as a ball four.
+        if (
+          includePitchClause &&
+          (pitches.length > 1 || HIT_BATTER.has(pitches[0]))
+        )
           secondary.push(`on ${pitchWords(pitches).toLowerCase()}`)
       } else primary = pitchWords(pitches)
     } else if (lineup?.type === 'lineup') {
@@ -770,7 +805,8 @@ function describeSpan(
   after: GameState,
   readable: (game: GameState) => GameState
 ): string | undefined {
-  const sourceActions = log.slice(from, to)
+  // A hit batter counted as a ball or a strike is a pitch of the at-bat.
+  const sourceActions = countedActions(before, log.slice(from, to))
   const actions = sourceActions.filter(action => !closesPlay(action))
   if (actions.every(action => action.type === 'lineup')) return undefined
   // The pitch history has its own row. Like Undo's last-play span, begin
