@@ -22,6 +22,7 @@ import {
   type WheelNode,
   wheelValue
 } from '../../../rigs/iosWheel'
+import { overlayScrollbars } from '../../../rigs/motionSession'
 import { phoneScreen } from '../../../rigs/platform/existingPlayerNative'
 import { pinToPixel } from '../../../rigs/platform/pinnedPage'
 import { seedGolden } from '../../../rigs/platform/seedMasks'
@@ -251,6 +252,19 @@ async function signedIn(
       await m.assertVisible({ text, timeout })
     }
   }
+}
+
+/**
+ * Takes a picture, its masks measured inside `act` too. A browser's is taken
+ * with its scrollbars over the page: one host's Chromium gives them a column
+ * of their own, and another's does not.
+ */
+async function onItsLayout(
+  { web }: Picker,
+  act: () => Promise<void>
+): Promise<void> {
+  if (web == null) await act()
+  else await overlayScrollbars(web, act)
 }
 
 /** How far past "Use" the nearest box around it that cuts what it holds is. */
@@ -531,9 +545,11 @@ export default defineHarness({
       for (let minute = 5; minute <= 35; minute += 5)
         await p.tapId(`event-time-minute-${minute}`)
       await p.tapId('event-time-period-1')
-      await ctx.checkpoint('time-chosen', {
-        expect: [{ text: 'Choose time' }, { text: 'Use time' }],
-        golden: await p.golden()
+      await onItsLayout(p, async () => {
+        await ctx.checkpoint('time-chosen', {
+          expect: [{ text: 'Choose time' }, { text: 'Use time' }],
+          golden: await p.golden()
+        })
       })
       await p.tap('Use time')
       await ctx.checkpoint('time-used', { expect: [{ text: '.*7:35 PM.*' }] })
