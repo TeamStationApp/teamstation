@@ -533,6 +533,7 @@
   "scripts/creation-coverage.mjs:61",
   "scripts/creation-coverage.mjs:111",
   "scripts/refinements-coverage.mjs:75",
+  "scripts/testGroups.mjs",
   "scripts/ui-tweaks-coverage.mjs:106",
   "scripts/umpire-server-coverage.mjs:37",
   "src/app/chat/chatMessageLinks.test.ts:344",
