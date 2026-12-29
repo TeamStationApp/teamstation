@@ -19,6 +19,7 @@
 - changed: Tests: the people in the display name pictures have a team or a role under their names, a league's has staff, and an event's hours are drawn in one time zone
 - fixed: Tests: the check of two players with the same short name reads them on their division's People tab, since a league's lists its admins and staff only
 - fixed: Tests: the tests of a live recording through a reconnect wait for each stand-in recorder to be gone before they remove its folder, instead of failing on a busy test machine
+- fixed: Tests: the test of a live video published while it streams sends a clip made beforehand, and the live origin's tests wait for the recorder to finish, instead of failing on a busy test machine
 - fixed: Tests: the roster editor's test bundles build in batches that read the app once, instead of once a bundle, so the check of those bundles no longer runs out of time
 - fixed: Tests: the live scoreboard's tests of a database short of connections wait for each check, instead of failing on a busy test machine
 - fixed: Tests: the rating wheel's tests turn its frames by hand, instead of failing on a busy test machine

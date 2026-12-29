@@ -1,11 +1,13 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFileSync, chmodSync, writeFileSync } from 'node:fs'
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 
 import { expect } from 'chai'
-import { afterEach, beforeEach, describe, it } from 'mocha'
+import { after, afterEach, before, beforeEach, describe, it } from 'mocha'
 
 import { STREAM_REFUSAL_PREFIXES } from '../../common/api'
 import {
@@ -33,6 +35,44 @@ import { firstPublishOnDisk, placedAt } from './splitterFixtures'
 describe('a live origin shared by API nodes', function () {
   this.timeout(60000)
   let f: Awaited<ReturnType<typeof originFixture>>
+  let clipDir: string
+  let clip: string
+
+  // A second of a camera's picture, encoded before any test needs it: a busy
+  // machine encodes slower than real time, and a live stream cannot wait.
+  before(async function () {
+    this.timeout(180000)
+    clipDir = await mkdtemp(join(tmpdir(), 'tsOriginClip-'))
+    clip = join(clipDir, 'camera.flv')
+    // FFmpeg's own limit is the shorter, so it is gone before `after` removes
+    // its folder.
+    await promisify(execFile)(
+      process.env.TS_FFMPEG ?? 'ffmpeg',
+      [
+        '-v',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc2=size=1280x720:rate=10:duration=1',
+        '-c:v',
+        'libx265',
+        '-preset',
+        'ultrafast',
+        '-x265-params',
+        'log-level=error:bframes=0',
+        '-g',
+        '10',
+        '-f',
+        'flv',
+        clip
+      ],
+      { timeout: 170000, killSignal: 'SIGKILL' }
+    )
+  })
+  after(async () => {
+    if (clipDir != null) await rm(clipDir, { recursive: true, force: true })
+  })
   beforeEach(async () => {
     f = await originFixture()
   })
@@ -48,18 +88,12 @@ describe('a live origin shared by API nodes', function () {
         '-v',
         'error',
         '-re',
-        '-f',
-        'lavfi',
+        '-stream_loop',
+        '-1',
         '-i',
-        'testsrc2=size=1280x720:rate=10:duration=9',
-        '-c:v',
-        'libx265',
-        '-preset',
-        'ultrafast',
-        '-x265-params',
-        'log-level=error:bframes=0',
-        '-g',
-        '10',
+        clip,
+        '-c',
+        'copy',
         '-f',
         'flv',
         `rtmp://127.0.0.1:${ingestPort()}/live/${f.stream.key}`
@@ -105,7 +139,25 @@ describe('a live origin shared by API nodes', function () {
       expect(
         await stat(join(f.root, 'empty-viewer/work')).catch(() => undefined)
       ).equals(undefined)
-      await done
+      // The stream goes on past its first publish, with its camera kept. A
+      // camera dropped there still leaves the piece it was in the middle of,
+      // and the pieces before it, to go up; the one two later it never sends.
+      const newest = (names: string[]): number =>
+        Math.max(
+          ...names.map(name => Number(/seg(\d+)\.m4s$/.exec(name)?.[1] ?? -1))
+        )
+      const made = newest(await readdir(f.dir))
+      expect(made).at.least(0)
+      await until(
+        async () =>
+          newest(
+            f.requests
+              .filter((r: { method: string }) => r.method === 'PUT')
+              .map((r: { key: string }) => r.key)
+          ) >=
+          made + 2
+      )
+      expect(encoder.exitCode).equals(null)
     } finally {
       if (encoder.exitCode == null) encoder.kill('SIGKILL')
       await done.catch(() => {})

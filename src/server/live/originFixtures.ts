@@ -22,7 +22,7 @@ import {
   liveVideoDir,
   stopLiveController
 } from './controller'
-import { configureIngest, resetForTest } from './splitter'
+import { clearLiveSettled, configureIngest, resetForTest } from './splitter'
 import { createLiveStream } from './streamKeys'
 
 export interface OriginFixture {
@@ -195,6 +195,10 @@ export async function originFixture(): Promise<OriginFixture> {
       ...(await listSpaceObjects(f.h.space, oldVideoPrefix(videoId)))
     ],
     close: async () => {
+      // First, while the ingest still knows the stream: stopping the controller
+      // forgets it, and leaves its writer making files in the folder removed
+      // below.
+      await clearLiveSettled(stream.key, 'the test ended')
       stopLiveController()
       await drainLiveController()
       resetForTest()
