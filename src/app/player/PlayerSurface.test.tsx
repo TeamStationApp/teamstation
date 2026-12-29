@@ -1545,6 +1545,8 @@ describe('the card on the game clock (M4)', function () {
    */
   interface ClockHand {
     advance: (ms: number) => Promise<void>
+    /** Time passes with no tick, then one comes. */
+    skip: (ms: number) => Promise<void>
     ticking: () => number
     poll: () => Promise<void>
   }
@@ -1606,6 +1608,12 @@ describe('the card on the game clock (M4)', function () {
           })
         }
       },
+      skip: async ms => {
+        now += ms
+        await act(async () => {
+          for (const tick of [...ticks.values()]) tick()
+        })
+      },
       ticking: () => ticks.size,
       poll: async () => {
         const due = [...polls.values()]
@@ -1632,6 +1640,8 @@ describe('the card on the game clock (M4)', function () {
     notice: () => string | null
     press: (x: number, y: number) => Promise<void>
     scrubTo: (fraction: number) => Promise<void>
+    /** How many times the card said the viewer moved the picture. */
+    moved: () => number
     select: (
       videoId: string,
       mapping: WallMapping,
@@ -1675,6 +1685,7 @@ describe('the card on the game clock (M4)', function () {
     let selected = { videoId: options.videoId, mapping: options.mapping }
     let hold: number | null = null
     let shown = true
+    let moves = 0
     const view = (): React.ReactElement => (
       <SceneShownProvider value={shown}>
         <ThemeProvider>
@@ -1696,6 +1707,9 @@ describe('the card on the game clock (M4)', function () {
               gameId="g1"
               mapping={() => selected.mapping}
               handle={handle}
+              onViewerSeek={() => {
+                moves += 1
+              }}
               holdWallMs={hold}
             >
               <div data-testid="picture" />
@@ -1755,6 +1769,7 @@ describe('the card on the game clock (M4)', function () {
         document.querySelector('[data-testid="parkedNotice"]')?.textContent ??
         null,
       press,
+      moved: () => moves,
       scrubTo: async fraction => {
         // Up first, then the press on the bottom row.
         await press(W * 0.5, 10)
@@ -2067,6 +2082,27 @@ describe('the card on the game clock (M4)', function () {
     expect(card.notice()).equals(null)
     // `secondsAt` of 1:30 on `a`: where its media picks up after the gap.
     expect(card.video.currentTime).equals(120)
+    expect(card.video.paused).equals(false)
+  })
+
+  it('hands back at the clock’s own moment when its timer comes late', async function () {
+    clockHand = fakeTimers()
+    const card = await gameCard({
+      clock: twoAngles,
+      videoId: 'a',
+      mapping: aClosed,
+      at: 100,
+      duration: 210
+    })
+    await card.press(W * 0.5, H * 0.5)
+    expect(card.moved()).equals(0)
+    await card.scrubTo(along(Z + 75_000))
+    expect(card.moved()).greaterThan(0)
+    expect(card.notice()).equals(lstrings.angles_hole)
+    // The tab was in the background: one tick, 20 s on, 5 s into the span.
+    await clockHand.skip(20_000)
+    expect(card.notice()).equals(null)
+    expect(card.video.currentTime).equals(125)
     expect(card.video.paused).equals(false)
   })
 

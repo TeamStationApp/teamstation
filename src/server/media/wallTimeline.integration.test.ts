@@ -33,6 +33,7 @@ import {
   cursorAnchorsQuery,
   gameClockOf,
   placementOf,
+  SETTLE_LIMIT_MS,
   storeWallPoints,
   wallTimelineOf
 } from './wallTimeline'
@@ -654,6 +655,57 @@ describe("a video's wall-clock timeline (U20)", function () {
       const moved = (await gameClock(game)).body as GameClock
       expect(moved.zeroMs).equals(T0 + 5_000)
       expect(moved.angles).deep.equals(clock.angles)
+    })
+
+    it('says a stream that has ended is settling until its points are the recording’s own, for an hour at most', async function () {
+      const game = await newGame()
+      const id = await addVideo({ game, durationSec: 60 })
+      const ended = new Date()
+      const later = new Date(ended.getTime() + 1000)
+      const settlingWith = async (
+        fields: Partial<{
+          kind: 'live' | 'program'
+          status: 'live' | 'ready'
+          storage: 'local' | 'spaces'
+          published_at: Date | null
+          updated_at: Date
+          spaces_verified_at: Date | null
+        }>
+      ): Promise<boolean | undefined> => {
+        await db
+          .updateTable('videos')
+          .set({
+            kind: 'live',
+            status: 'ready',
+            storage: 'spaces',
+            published_at: ended,
+            updated_at: ended,
+            spaces_verified_at: null,
+            ...fields
+          })
+          .where('id', '=', id)
+          .execute()
+        const clock = (await gameClock(game)).body as GameClock
+        return clock.angles[0].settling
+      }
+      expect(await settlingWith({})).equals(true)
+      expect(await settlingWith({ updated_at: later })).equals(true)
+      expect(await settlingWith({ spaces_verified_at: later })).equals(
+        undefined
+      )
+      // Packed up here: done once its row is written again.
+      expect(await settlingWith({ storage: 'local' })).equals(true)
+      expect(
+        await settlingWith({ storage: 'local', updated_at: later })
+      ).equals(undefined)
+      // One whose finish failed for good is not waited for all day.
+      const old = new Date(ended.getTime() - SETTLE_LIMIT_MS - 60_000)
+      expect(await settlingWith({ published_at: old, updated_at: old })).equals(
+        undefined
+      )
+      expect(await settlingWith({ published_at: null })).equals(undefined)
+      expect(await settlingWith({ status: 'live' })).equals(undefined)
+      expect(await settlingWith({ kind: 'program' })).equals(undefined)
     })
 
     it('leaves out hidden and replaced videos', async function () {

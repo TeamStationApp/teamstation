@@ -1444,14 +1444,22 @@ export function useMultiCam(
   const cursorTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   /** The end the cursor was started to stop at: the window's, then. */
   const cursorUntil = useRef<number | null>(null)
+  /** The cursor held at a moment an angle has, for its picture to play. */
+  const cursorWaits = useRef(false)
   const stopCursor = (): void => {
     cursor.current.stop()
+    cursorWaits.current = false
     cursorUntil.current = null
     if (cursorTimer.current != null) clearTimeout(cursorTimer.current)
     cursorTimer.current = null
   }
   const tickCursor = (): void => {
-    if (cursorTimer.current != null || !cursor.current.running()) return
+    if (cursorTimer.current != null) return
+    if (
+      !cursor.current.running() &&
+      !(cursorWaits.current && playingRef.current)
+    )
+      return
     cursorTimer.current = setTimeout(() => {
       cursorTimer.current = null
       // A tile plays again: it carries the game, and the cursor stops, the
@@ -1475,6 +1483,13 @@ export function useMultiCam(
         atWallRef.current = at
         setAtWallMs(at)
       }
+      // Footage covers this moment and is still loading: the game waits for
+      // it here, as the grid does (`hold`), rather than running on over
+      // pictures nobody has seen. The tile carries it on once it plays.
+      if (at != null && cursor.current.running() && expectedAtRef.current(at)) {
+        cursor.current.pause()
+        cursorWaits.current = true
+      }
       tickCursor()
     }, CRAWL_UPDATE_MS)
   }
@@ -1493,6 +1508,11 @@ export function useMultiCam(
       held.start(at ?? fromMs, until)
       cursorUntil.current = until
       if (paused || !playingRef.current) held.pause()
+    }
+    // Nothing covers the moment after all: the wait for a picture is over.
+    if (cursorWaits.current) {
+      cursorWaits.current = false
+      if (playingRef.current) held.resume()
     }
     tickCursor()
     return held.at() ?? fromMs
@@ -1803,6 +1823,46 @@ export function useMultiCam(
         (video.durationSec == null || target <= video.durationSec)
       )
     })
+
+  /**
+   * Whether an angle that can play has a picture of `wallMs` itself: not one
+   * that has finished, however long its recording is declared, nor one whose
+   * next picture is still ahead, however near (`holeOf` calls that no hole,
+   * for a tile to start early). Its place first: a player is read only once
+   * its footage is reached, not on every tick of an hour's wait.
+   */
+  const expectedAt = (wallMs: number): boolean =>
+    chosenRef.current.some(video => {
+      const angle = angleOf(gameClockRef.current, video.id)
+      const spanned =
+        angle != null && !angle.unplaceable && angle.spans.length > 0
+      if (
+        spanned
+          ? spanAt(angle, wallMs).kind !== 'inside'
+          : holeOfRef.current(video, wallMs) != null
+      )
+        return false
+      const element = elements.current.get(video.id)
+      if (element == null || urls[video.id] == null) return false
+      const finished = isFinished({
+        ended: element.ended === true,
+        atSec: element.currentTime,
+        mediaSec: video.status === 'live' ? null : mediaLengthOf(element)
+      })
+      if (finished) return false
+      return (
+        correctionFor({
+          wallMs,
+          follower: {
+            video,
+            atSec: element.currentTime,
+            mediaSec: endOfTile(video, element)
+          }
+        }).kind !== 'park'
+      )
+    })
+  const expectedAtRef = useRef(expectedAt)
+  expectedAtRef.current = expectedAt
 
   /**
    * Where a parked tile waits for the game, in its own seconds: in a hole,
@@ -3174,7 +3234,8 @@ export function useMultiCam(
       // The cursor carrying the game pauses with the view.
       cursor.current.pause()
     } else {
-      cursor.current.resume()
+      // Not one held for a picture: that starts it (`tickCursor`).
+      if (!cursorWaits.current) cursor.current.resume()
       tickCursorRef.current()
     }
     setPlaying(current => {

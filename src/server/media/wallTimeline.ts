@@ -259,6 +259,39 @@ export function cursorAnchorsQuery(
 }
 
 /**
+ * How long after a stream ends its finish is waited for (`isSettling`): one
+ * that failed for good would otherwise be asked about for ever.
+ */
+export const SETTLE_LIMIT_MS = 60 * 60_000
+
+/**
+ * Whether a finished stream's points are still to be replaced by the
+ * recording's own, which happens behind `ready` (`queueOriginClose`). A
+ * recording in the Space is done once verified there; one packed up here,
+ * once its row is written again after the stream's end, which wrote
+ * `published_at` and `updated_at` alike.
+ */
+export function isSettling(
+  video: {
+    kind: string
+    status: string
+    storage: string
+    publishedAt: Date | string | null
+    updatedAt: Date | string
+    verifiedAt: Date | string | null
+  },
+  nowMs: number
+): boolean {
+  if (video.kind !== 'live' || video.status !== 'ready') return false
+  if (video.publishedAt == null) return false
+  const endedMs = new Date(video.publishedAt).getTime()
+  if (nowMs - endedMs > SETTLE_LIMIT_MS) return false
+  return video.storage === 'spaces'
+    ? video.verifiedAt == null
+    : new Date(video.updatedAt).getTime() <= endedMs
+}
+
+/**
  * A game on one clock: zero at its start, and the wall spans each visible
  * angle has pictures for.
  *
@@ -291,7 +324,12 @@ export async function gameClockOf(
       'status',
       'start_at as startAt',
       'start_at_clock_offset_ms as clockOffsetMs',
-      'duration_sec as durationSec'
+      'duration_sec as durationSec',
+      'kind',
+      'storage',
+      'published_at as publishedAt',
+      'updated_at as updatedAt',
+      'spaces_verified_at as verifiedAt'
     ])
     .where('game_id', '=', gameId)
     .where('hidden', '=', false)
@@ -324,12 +362,18 @@ export async function gameClockOf(
     }
   }
 
+  const nowMs = Date.now()
   const angles = videos.map((video): GameClockAngle => {
     const summary = summaries.get(video.id)
     const live = video.status === 'live'
     const durationMs =
       video.durationSec == null ? null : Math.round(video.durationSec * 1000)
-    const base = { videoId: video.id, label: video.title, live }
+    const base = {
+      videoId: video.id,
+      label: video.title,
+      live,
+      ...(isSettling(video, nowMs) ? { settling: true } : {})
+    }
     if (summary?.firstMediaMs != null) {
       const anchors = (points.get(video.id) ?? []).sort((a, b) => a[0] - b[0])
       const cursor = cursors.get(video.id)

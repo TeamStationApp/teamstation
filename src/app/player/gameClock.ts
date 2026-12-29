@@ -402,14 +402,16 @@ export function retryDelayMs(
 }
 
 /**
- * Whether the entry has more to ask: no answer yet, a game still live, an
- * angle to read whole, or one read owed (`recheck`).
+ * Whether the entry has more to ask: no answer yet, a game still live, a
+ * finished angle whose points are still to be replaced (`settling`), an angle
+ * to read whole, or one read owed (`recheck`).
  */
 function owes(entry: Entry): boolean {
   if (entry.refused) return false
   return (
     entry.clock == null ||
     entry.clock.live ||
+    entry.clock.angles.some(angle => angle.settling === true) ||
     entry.reread.size > 0 ||
     entry.recheck
   )
@@ -439,10 +441,13 @@ function ask(gameId: string, entry: Entry): void {
           .map(angle => [angle.videoId, angle.throughMs ?? 0])
       )
       // A live angle that has finished is read whole again: its arrival
-      // points are replaced by the recording's own once it ends.
+      // points are replaced by the recording's own once it ends, and where
+      // the server says they are still to be (`settling`), once they are.
       for (const angle of clock.angles) {
         const was = before?.angles.find(one => one.videoId === angle.videoId)
-        if (was?.live === true && !angle.live) entry.reread.add(angle.videoId)
+        const pending = was?.live === true || was?.settling === true
+        if (pending && !angle.live && angle.settling !== true)
+          entry.reread.add(angle.videoId)
       }
       publish(entry, clock)
       if (owes(entry)) later(gameId, entry)
@@ -455,6 +460,7 @@ function ask(gameId: string, entry: Entry): void {
       // asked, live or not, and a clock already held stays as it is.
       if (!retryable(error)) {
         entry.refused = true
+        missed(gameId, entry)
         return
       }
       // What it was to read is still owed, and asked again from the same
@@ -463,6 +469,7 @@ function ask(gameId: string, entry: Entry): void {
       if (recheck) entry.recheck = true
       entry.failures += 1
       later(gameId, entry, retryDelayMs(entry.failures, error))
+      missed(gameId, entry)
     })
 }
 
@@ -598,14 +605,42 @@ export function rereadGameClock(
 
 /**
  * Whether the game's clock is asked for and has yet to answer: a caller that
- * needs it may wait. Not while nobody has asked, nor once it was refused.
+ * needs it may wait. Not while nobody has asked, nor once a read has failed
+ * or was refused: the next is seconds away at best.
  */
 export function awaitingGameClock(
   client: TeamStationClient,
   gameId: string
 ): boolean {
   const entry = entries.get(gameId)
-  return entry?.client === client && entry.clock == null && !entry.refused
+  return (
+    entry?.client === client &&
+    entry.clock == null &&
+    !entry.refused &&
+    entry.failures === 0
+  )
+}
+
+/** Who waits for a clock's first answer, by game (`onGameClockMiss`). */
+const misses = new Set<(gameId: string) => void>()
+
+/**
+ * Calls `listener` when a game's clock fails or is refused before it has
+ * answered, for a caller that waits on `awaitingGameClock`: a subscriber
+ * hears only a clock. The returned function stops it.
+ */
+export function onGameClockMiss(
+  listener: (gameId: string) => void
+): () => void {
+  misses.add(listener)
+  return () => {
+    misses.delete(listener)
+  }
+}
+
+function missed(gameId: string, entry: Entry): void {
+  if (entry.clock != null) return
+  for (const listener of [...misses]) listener(gameId)
 }
 
 /**

@@ -4716,7 +4716,8 @@ export const asGameClock: Cleaner<GameClock> = asObject({
       confidence: asWallConfidence,
       live: asBoolean,
       throughMs: asNullable(asNumber),
-      unplaceable: asBoolean
+      unplaceable: asBoolean,
+      settling: asOptional(asBoolean)
     })
   ),
   live: asBoolean

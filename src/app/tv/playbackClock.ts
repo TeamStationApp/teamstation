@@ -125,7 +125,7 @@ export class PlaybackClock {
       Math.min(bounds.end, this.wall + seconds * 1000)
     )
     this.seek(next)
-    return next
+    return this.wall
   }
 
   /** Where a skip may go while a camera is live: its recording so far, on. */
@@ -258,9 +258,14 @@ export class PlaybackClock {
    * picture, which may be a camera that failed to load), goes on from the
    * earliest picture after it: sought into it, every camera was unavailable
    * there, so ended, and the clock stood still.
+   *
+   * One past the end of every camera here, which the game's window reaches
+   * when a camera the TV does not show ran on longer, goes to the last
+   * picture there is, for the same reason.
    */
   private pastSharedHole(wall: number): number {
     let earliest: number | null = null
+    let last: number | null = null
     for (const port of this.ports) {
       if (!port.loaded || port.failed) continue
       const target = targetTime(port.timeline, wall, port.duration)
@@ -268,12 +273,19 @@ export class PlaybackClock {
       if (target.available) return wall
       // Past its end: nothing after. Before its start, its first picture
       // (`seconds` is 0 there); inside a hole, the hole's far side.
-      if (target.seconds >= port.duration) continue
+      if (target.seconds >= port.duration) {
+        const end = wallAt(port.timeline.anchors, port.duration * 1000)
+        if (end !== null) last = Math.max(last ?? end, end)
+        continue
+      }
       const shown = wallAt(port.timeline.anchors, target.seconds * 1000)
       if (shown !== null && (earliest === null || shown < earliest))
         earliest = shown
     }
-    return earliest ?? wall
+    if (earliest !== null) return earliest
+    // Without the game's clock the window ends with these cameras, and a
+    // moment past it is the end. Before the final frame, as `extent` stops.
+    return last === null || gameWindow(this.game) === null ? wall : last - 100
   }
 
   /**

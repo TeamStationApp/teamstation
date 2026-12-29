@@ -265,6 +265,39 @@ describe('TV native playback clock on the game clock', () => {
     expect(clock.label(clock.recordingExtent()!.end)).equals('0:09:00')
   })
 
+  it('goes to the last picture it can show for a moment only a camera it does not show has', () => {
+    const seeks: number[][] = [[], []]
+    const clock = cameras(seeks)
+    // A fifth camera, not on the TV, ran on ten minutes longer.
+    clock.game = {
+      ...game,
+      angles: [
+        ...game.angles,
+        {
+          ...game.angles[0],
+          videoId: 'fifth',
+          spans: [[START, START + 1_260_000]]
+        }
+      ]
+    }
+    clock.load(0, 600)
+    clock.load(1, 600)
+    // The window, and so the total time, is still the whole game's.
+    expect(clock.recordingExtent()?.end).equals(START + 1_260_000)
+    clock.seek(START + 900_000)
+    expect(clock.wall).equals(START + 659_900)
+    expect(clock.master).equals(1)
+    expect(clock.available(1)).equals(true)
+    // It plays from there, and ends as the last camera does.
+    clock.settled(1)
+    expect(clock.progress(1, 599.95)).equals(START + 659_950)
+    expect(clock.end(1)).equals(true)
+    // A skip past them says where it went, and one back plays again.
+    expect(clock.move(300)).equals(START + 659_900)
+    expect(clock.move(-60)).equals(START + 599_900)
+    expect(clock.available(0)).equals(true)
+  })
+
   it('skips within the game window', () => {
     const clock = cameras()
     clock.game = game

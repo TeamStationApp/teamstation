@@ -2157,6 +2157,132 @@ describe('the videos page on the game clock (M4)', function () {
     expect(video.currentTime).closeTo(130, 0.01)
   })
 
+  it('lands a link’s moment at once when the clock’s read fails', async function () {
+    let fail = (_error: Error): void => undefined
+    const clockAfter = new Promise<void>((_resolve, reject) => {
+      fail = reject
+    })
+    await page(
+      [a, b],
+      { initialVideoId: 'a', gameAt: 100, autoPlay: false },
+      { startAt: START, clock, timelines, clockAfter }
+    )
+    const video = inline()
+    drive(video, 0)
+    await loaded(video)
+    expect(video.currentTime).equals(0)
+    await act(async () => {
+      fail(new HttpError('offline', 'No signal'))
+      await new Promise(resolve => setTimeout(resolve, 30))
+    })
+    // Not after the two seconds a clock on its way is given.
+    expect(video.currentTime).closeTo(130, 0.01)
+  })
+
+  it('stays at a highlight chosen while a link’s moment waits for the clock', async function () {
+    let answer = (): void => undefined
+    const clockAfter = new Promise<void>(resolve => {
+      answer = resolve
+    })
+    await page(
+      [a, b],
+      { initialVideoId: 'a', gameAt: 75, autoPlay: false },
+      {
+        startAt: START,
+        clock,
+        timelines,
+        clockAfter,
+        highlight: true,
+        highlightWalls: [Z + 125_000]
+      }
+    )
+    const video = inline()
+    drive(video, 0)
+    await loaded(video)
+    expect(video.currentTime).equals(0)
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>(
+          '[aria-label="Play highlight: Selected single"]'
+        )!
+        .click()
+    })
+    // 2:05 on the clock is 155 s into `a`, past its closed gap.
+    expect(video.currentTime).closeTo(155, 0.01)
+    await act(async () => {
+      answer()
+      await new Promise(resolve => setTimeout(resolve, 30))
+    })
+    expect(notice()).equals(null)
+    expect(video.currentTime).closeTo(155, 0.01)
+    await waitToLand()
+    expect(notice()).equals(null)
+    expect(video.currentTime).closeTo(155, 0.01)
+  })
+
+  it('stays where the viewer scrubbed or skipped while a link’s moment waits for the clock', async function () {
+    for (const [zone, fraction, height] of [
+      ['scrub', 0.5, 0.9],
+      ['skip', 0.85, 0.5]
+    ] as const) {
+      let answer = (): void => undefined
+      const clockAfter = new Promise<void>(resolve => {
+        answer = resolve
+      })
+      await page(
+        [a, b],
+        { initialVideoId: 'a', gameAt: 75, autoPlay: false },
+        { startAt: START, clock, timelines, clockAfter }
+      )
+      const video = inline()
+      drive(video, 0)
+      Object.defineProperty(video, 'duration', {
+        configurable: true,
+        get: () => 300
+      })
+      await loaded(video)
+      expect(video.currentTime, zone).equals(0)
+      const layer = document.querySelector<HTMLElement>(
+        '[data-testid="gameVideoZones"]'
+      )!
+      // The card's own size, which its layer covers.
+      const box = layer.parentElement!.style
+      const size = [box.width, box.height].map(Number.parseFloat)
+      const press = async (x: number, y: number): Promise<void> => {
+        for (const type of ['mousedown', 'mouseup'])
+          await act(async () => {
+            layer.dispatchEvent(
+              new window.MouseEvent(type, {
+                bubbles: true,
+                clientX: size[0] * x,
+                clientY: size[1] * y,
+                button: 0,
+                buttons: type === 'mouseup' ? 0 : 1
+              })
+            )
+          })
+      }
+      // The first press brings the controls up, the second uses them.
+      await press(0.5, 0.03)
+      await press(fraction, height)
+      const chosen = video.currentTime
+      expect(chosen, zone).greaterThan(0)
+      await act(async () => {
+        answer()
+        await new Promise(resolve => setTimeout(resolve, 30))
+      })
+      await waitToLand()
+      expect(notice(), zone).equals(null)
+      expect(video.currentTime, zone).equals(chosen)
+      await act(async () => {
+        root?.unmount()
+      })
+      root = undefined
+      document.body.replaceChildren()
+      forgetGameClocks()
+    }
+  })
+
   it('reads the clock again when a camera starts while the viewer stays on a recording', async function () {
     type Listener = Parameters<
       NonNullable<

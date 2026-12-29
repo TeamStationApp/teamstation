@@ -95,6 +95,7 @@ import {
   type GameClock,
   gameLabel,
   gameSeconds,
+  onGameClockMiss,
   rereadGameClock
 } from '../player/gameClock'
 import { heldSource } from '../player/heldSource'
@@ -1595,6 +1596,11 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   } | null>(null)
   /** A resume waiting on a mapping, to look again when one arrives. */
   const landRef = useRef<(() => void) | null>(null)
+  /** Gives that resume up: the viewer has gone somewhere else since. */
+  const dropLanding = useRef<(() => void) | null>(null)
+  const viewerMoved = useCallback((): void => {
+    dropLanding.current?.()
+  }, [])
   /** Whether the game's clock is still on its way (`awaitingGameClock`). */
   const awaitingClock = useRef<() => boolean>(() => false)
   awaitingClock.current = () => awaitingGameClock(client, gameId)
@@ -1917,10 +1923,16 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       pendingSince.current = undefined
     }
 
+    // A clock that failed is not waited for: the resume looks again.
+    const unlistenMiss = onGameClockMiss(missedId => {
+      if (missedId === gameId) landRef.current?.()
+    })
     const stop = (): void => {
       clearTimeout(datesTimer)
       clearTimeout(timelineTimer)
+      unlistenMiss()
       landRef.current = null
+      dropLanding.current = null
     }
     const stand = (): void => {
       current = false
@@ -2012,6 +2024,12 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           land()
         }
         landRef.current = land
+        dropLanding.current = () => {
+          for (const name of events) element.removeEventListener(name, land)
+          element.removeEventListener('loadedmetadata', loaded)
+          stop()
+          setResumeAt(undefined)
+        }
         for (const name of events) element.addEventListener(name, land)
         element.addEventListener('loadedmetadata', loaded)
         land()
@@ -2198,6 +2216,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     }
     setActiveEventId(highlight.eventId)
     setChosen(highlight)
+    // Where the viewer wants to be now, whatever the page was still landing.
+    viewerMoved()
     // The play's own moment, the same on every angle, through the selected
     // angle's mapping where it follows the recording's own wall clocks (its
     // timeline or its stream's dates); where it has only its start, the
@@ -2941,6 +2961,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           gameId={gameId}
           mapping={cardMapping}
           onClock={takeCardClock}
+          onViewerSeek={viewerMoved}
           handle={cardRef}
           holdWallMs={
             resumeAt != null && resumeAt.videoId === videoId

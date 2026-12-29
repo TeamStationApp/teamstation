@@ -252,6 +252,12 @@ export interface GameClockAngle {
   /** Still streaming: more points will follow. */
   live: boolean
   /**
+   * Finished, with its points still to be replaced by the recording's own:
+   * the client asks again, and reads it whole once this is gone. Absent from
+   * a server that does not say.
+   */
+  settling?: boolean
+  /**
    * The media time of the last point this answer read, which the next poll
    * sends back as the angle's cursor; null when it read none.
    */

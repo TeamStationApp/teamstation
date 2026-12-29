@@ -185,6 +185,8 @@ export interface PlayerSurfaceProps {
   mapping?: () => WallMapping | null
   /** Told the game's clock each time it changes. */
   onClock?: (clock: GameClock | null) => void
+  /** Told as the viewer moves the picture on this card: a scrub or a skip. */
+  onViewerSeek?: () => void
   /** Filled with the card's hold on the game clock (`CardHandle`). */
   handle?: React.RefObject<CardHandle | null>
   /**
@@ -236,6 +238,7 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
     onMutedChange,
     mapping,
     onClock,
+    onViewerSeek,
     handle,
     holdWallMs = null,
     children
@@ -363,6 +366,7 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
     const game = onGameRef.current
     const video = videoRef.current
     if (game == null || video == null) return
+    onViewerSeek?.()
     const held = parkedRef.current
     const plays = held != null ? held.playing : !video.paused
     const target = placeOnAngle(
@@ -378,6 +382,8 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
     seekTo(video, target.sec, kind, kind !== 'scrub')
     if (held?.playing === true) video.play().catch(() => undefined)
   }
+  const onViewerSeekRef = useRef(onViewerSeek)
+  onViewerSeekRef.current = onViewerSeek
   const goWallRef = useRef(goWall)
   goWallRef.current = goWall
   /**
@@ -434,7 +440,9 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
       if (game == null || held == null || at == null) return
       const where = spanAt(game.angle, at)
       if (where.kind === 'inside') {
-        const sec = mappingRef.current?.()?.secAt(where.span[0]) ?? null
+        // From the moment the clock has reached: a tick held back (a tab in
+        // the background) can come seconds into the span.
+        const sec = mappingRef.current?.()?.secAt(at) ?? null
         cursor.stop()
         setParked(null)
         const video = videoRef.current
@@ -754,7 +762,9 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
           return
         }
         const video = videoRef.current
-        if (video != null) seekTo(video, at / 1000, 'scrub', false)
+        if (video == null) return
+        onViewerSeekRef.current?.()
+        seekTo(video, at / 1000, 'scrub', false)
       }),
     [videoRef]
   )
@@ -799,7 +809,10 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
       // which the angle may have no pictures for.
       if (game != null && from != null)
         goWall(stepWall(from, step, game.window), 'seek_by')
-      else seekBy(video, step)
+      else {
+        onViewerSeek?.()
+        seekBy(video, step)
+      }
       return
     }
     // Parked, the play button runs and holds the cursor; the player stays

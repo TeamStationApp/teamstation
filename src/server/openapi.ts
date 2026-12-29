@@ -12106,14 +12106,19 @@ export function openApiDocument(version: string): OpenApiDocument {
             'videos, where playback opens, or null with none placed. ' +
             '`angles` lists each visible video in the order the game lists ' +
             'them: `{ videoId, label, spans, source, confidence, live, ' +
-            'throughMs, unplaceable }`. `spans` are `[fromMs, toMs]` ' +
+            'throughMs, unplaceable, settling }`. `spans` are ' +
+            '`[fromMs, toMs]` ' +
             'server-clock stretches the video has pictures for, of the ' +
             'anchors this answer read: a reconnect the recording closed, or ' +
             'a stretch of filled media with no anchor, is a gap between two ' +
             'spans. `source` and `confidence` are as the wall timeline ' +
             'says. `throughMs` is the media time of the last anchor read, ' +
             'or null with none. `unplaceable` is true for a video with no ' +
-            'start and no anchors, listed with no spans. `live` is true ' +
+            'start and no anchors, listed with no spans. `settling` is ' +
+            'true, and otherwise absent, for a stream that has ended and ' +
+            'whose anchors the server has yet to replace with the ' +
+            "recording's own: ask again, and read it whole once it is " +
+            'gone. `live` is true ' +
             'while any angle is still streaming. 404 for no such game, or ' +
             'one this caller cannot see.',
           security: [{ bearer: [] }],
@@ -12136,7 +12141,7 @@ export function openApiDocument(version: string): OpenApiDocument {
               description:
                 '`{ zeroMs, firstPictureMs, angles, live }`, each angle ' +
                 '`{ videoId, label, spans, source, confidence, live, ' +
-                'throughMs, unplaceable }`'
+                'throughMs, unplaceable, settling }`'
             },
             400: errorResponse,
             401: errorResponse,

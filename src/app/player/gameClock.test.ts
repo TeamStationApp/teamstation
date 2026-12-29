@@ -16,6 +16,7 @@ import {
   gameWindow,
   heldGameClock,
   joinClock,
+  onGameClockMiss,
   rereadGameClock,
   retryable,
   retryDelayMs,
@@ -505,6 +506,64 @@ describe('the game clock (M4)', function () {
       timers.fire()
     })
 
+    it('asks on while a finished angle’s points are still to be replaced, and reads it whole once they are', async function () {
+      const asked: Array<string | null> = []
+      const cam = (
+        spans: Array<[number, number]>,
+        extra: Partial<GameClockAngle>
+      ): GameClock =>
+        clockOf([angle('cam', spans, { throughMs: 9000, ...extra })])
+      const answers: GameClock[] = [
+        cam([[ZERO, ZERO + 9000]], { live: true, source: 'arrival' }),
+        cam([[ZERO + 9000, ZERO + 9000]], { settling: true }),
+        cam([[ZERO + 9000, ZERO + 9000]], { settling: true }),
+        cam([[ZERO + 9000, ZERO + 9000]], {}),
+        cam([[ZERO + 100, ZERO + 9100]], {})
+      ]
+      const client = {
+        gameClock: async (
+          _gameId: string,
+          after?: ReadonlyMap<string, number>
+        ) => {
+          asked.push(
+            after == null
+              ? null
+              : [...after].map(([id, ms]) => `${id}:${ms}`).join(',')
+          )
+          const answer = answers.shift()
+          if (answer == null) throw new Error('no more')
+          return answer
+        }
+      } as unknown as TeamStationClient
+      const timers = manualSchedule()
+      const leave = subscribeGameClock(
+        client,
+        'gSettling',
+        () => undefined,
+        timers.schedule
+      )
+      await settle()
+      for (let poll = 0; poll < 4; poll++) {
+        expect(timers.pending()).equals(1)
+        timers.fire()
+        await settle()
+      }
+      // From its cursor while it settles, then whole, once.
+      expect(asked).deep.equals([
+        null,
+        'cam:9000',
+        'cam:9000',
+        'cam:9000',
+        null
+      ])
+      expect(heldGameClock('gSettling')?.angles[0].spans).deep.equals([
+        [ZERO + 100, ZERO + 9100]
+      ])
+      expect(timers.pending()).equals(0)
+      leave()
+      timers.fire()
+    })
+
     it('asks a failed live poll again, and a refused first read never', async function () {
       let calls = 0
       const live = clockOf([
@@ -902,12 +961,54 @@ describe('the game clock (M4)', function () {
         () => undefined,
         timers.schedule
       )
+      const missed: string[] = []
+      const unlisten = onGameClockMiss(id => missed.push(id))
       expect(awaitingGameClock(client, 'g15')).equals(true)
       await settle()
       expect(awaitingGameClock(client, 'g15')).equals(false)
+      expect(missed).deep.equals(['g15'])
+      unlisten()
       rereadGameClock(client, 'g15')
       await settle()
       expect(calls).equals(1)
+      leave()
+      timers.fire()
+    })
+
+    it('does not wait for a clock whose read failed, says so, and still asks again', async function () {
+      let calls = 0
+      const recorded = clockOf([
+        angle('cam', [[ZERO, ZERO + 4000]], { live: true })
+      ])
+      const client = {
+        gameClock: async () => {
+          calls += 1
+          if (calls !== 2) throw new HttpError('offline', 'No signal')
+          return recorded
+        }
+      } as unknown as TeamStationClient
+      const timers = manualSchedule()
+      const missed: string[] = []
+      const unlisten = onGameClockMiss(id => missed.push(id))
+      const leave = subscribeGameClock(
+        client,
+        'gMissed',
+        () => undefined,
+        timers.schedule
+      )
+      expect(awaitingGameClock(client, 'gMissed')).equals(true)
+      await settle()
+      expect(awaitingGameClock(client, 'gMissed')).equals(false)
+      expect(missed).deep.equals(['gMissed'])
+      timers.fire()
+      await settle()
+      expect(heldGameClock('gMissed')).deep.equals(recorded)
+      // A later failure is no miss: the clock is held.
+      timers.fire()
+      await settle()
+      expect(calls).equals(3)
+      expect(missed).deep.equals(['gMissed'])
+      unlisten()
       leave()
       timers.fire()
     })

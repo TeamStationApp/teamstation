@@ -477,7 +477,7 @@ export function TvPlayer({
     },
     seek: target => {
       clock.current.seek(target)
-      setWall(target)
+      setWall(clock.current.wall)
       dispatch({ type: 'seek' })
       sought.current()
     },
