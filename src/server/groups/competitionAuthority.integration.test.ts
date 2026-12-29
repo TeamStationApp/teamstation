@@ -1,5 +1,5 @@
 import { expect } from 'chai'
-import { sql } from 'kysely'
+import { type Kysely, sql } from 'kysely'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import { userIdOfGumbo } from '../../common/userId'
@@ -13,6 +13,7 @@ import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { changeNodeAccount } from '../admin/nodeAdministration'
 import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
+import type { Database } from '../db/database'
 import { setScopeRoles } from '../invites/people'
 import { schedulingTeams } from '../scheduler/setup'
 import { addManagement, endParticipation } from './participation'
@@ -374,7 +375,24 @@ describe('ending a team’s participation in a division', function () {
   })
 
   it('reads the same rows in the same statements however much else the node holds', async () => {
-    /** Each statement's rows, as the pair is ended and then put back. */
+    /** The rows of the hierarchy the deferred checks read, run in `trx` now. */
+    const checked = async (trx: Kysely<Database>): Promise<number> => {
+      const total = async (): Promise<number> =>
+        (
+          await sql<{ n: number }>`
+            select sum(seq_tup_read + coalesce(idx_tup_fetch, 0))::int as n
+            from pg_stat_xact_user_tables
+            where relname in ('division_team_parents', 'teams', 'divisions')
+          `.execute(trx)
+        ).rows[0].n
+      const before = await total()
+      await sql`set constraints all immediate`.execute(trx)
+      return (await total()) - before
+    }
+    /**
+     * Each statement's rows, as the pair is ended and then put back. The checks
+     * at the commit read none for the end, and some for the link put back.
+     */
     const read = async (): Promise<number[]> => {
       const rows: number[] = []
       let ending = false
@@ -390,9 +408,11 @@ describe('ending a team’s participation in a division', function () {
         ending = true
         await endParticipation(trx, ids, userIdOfGumbo(101))
         ending = false
+        expect(await checked(trx)).equals(0)
       })
       await atomic(f.h.db, async trx => {
         await addManagement(trx, [ids])
+        expect(await checked(trx)).greaterThan(0)
       })
       return rows
     }

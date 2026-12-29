@@ -31,6 +31,69 @@ const locality = {
     timezone: { type: ['string', 'null'] }
   }
 }
+const ownershipReport = {
+  type: 'object',
+  required: ['ready', 'conflicts', 'parents', 'leftDivisions', 'managedOnly'],
+  properties: {
+    ready: { type: 'boolean' },
+    conflicts: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['kind', 'id', 'reason'],
+        properties: {
+          kind: { type: 'string' },
+          id: { type: 'string' },
+          reason: { type: 'string' }
+        }
+      }
+    },
+    parents: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['teamId', 'divisionId', 'leagueId'],
+        properties: {
+          teamId: { type: 'string' },
+          divisionId: { type: 'string' },
+          leagueId: { type: ['string', 'null'] }
+        }
+      }
+    },
+    leftDivisions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['teamId', 'divisionIds'],
+        properties: {
+          teamId: { type: 'string' },
+          divisionIds: {
+            type: 'array',
+            description: 'Every division the team played in and has left.',
+            items: { type: 'string' }
+          }
+        }
+      }
+    },
+    managedOnly: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['teamId', 'divisionId', 'playsInDivisionIds'],
+        properties: {
+          teamId: { type: 'string' },
+          divisionId: { type: 'string' },
+          playsInDivisionIds: {
+            type: 'array',
+            description:
+              'The division of the same season the team plays in. Empty when two divisions of that season manage it and it plays in neither.',
+            items: { type: 'string' }
+          }
+        }
+      }
+    }
+  }
+}
 const action = {
   type: 'object',
   required: ['operation', 'child', 'parent'],
@@ -481,7 +544,18 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
         summary:
           'Node admin privately reviews ownership, custody and direct-admin cutover conflicts',
         security: [{ bearer: [] }],
-        responses
+        responses: {
+          ...responses,
+          200: {
+            description:
+              'The conflicts and parents of the cutover, and `managedOnly`: each team a division manages that does not play in it, because it has another division of that season. An administrator settles one by ending the other participation and adding the team to its division again, or by removing the management. `leftDivisions` is each team that has left every division it played in and has no choice: the cutover gives it no parent division, and it can be added to a division later. It is empty after the cutover. Neither list affects `ready`; a team in either still needs an active administrator, its own or one it inherits, and is a conflict without one.',
+            content: {
+              'application/json': {
+                schema: ownershipReport
+              }
+            }
+          }
+        }
       },
       post: {
         summary:
@@ -508,6 +582,8 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
             },
             choices: {
               type: 'array',
+              description:
+                'The parent divisions of a team, from those it plays or played in; an empty list is none. A team with no choice gets the divisions it plays in. One it has left becomes its parent only when it is named here, and the team then plays there again. A team that has left every division it played in gets none without a choice.',
               items: {
                 type: 'object',
                 required: ['teamId', 'parentDivisionIds'],
@@ -522,7 +598,25 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
             }
           }
         }),
-        responses
+        responses: {
+          ...responses,
+          200: {
+            description:
+              'The report of the GET, after the cutover. `alreadyApplied` is true when an earlier one had applied it, and this one changed no parent.',
+            content: {
+              'application/json': {
+                schema: {
+                  ...ownershipReport,
+                  required: [...ownershipReport.required, 'alreadyApplied'],
+                  properties: {
+                    ...ownershipReport.properties,
+                    alreadyApplied: { type: 'boolean' }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     '/me/notifications': {

@@ -121,6 +121,21 @@ describe('a team a division manages plays in it', function () {
       .execute()
   }
 
+  /** A node not cut over yet, where team A has left its one division. */
+  const leftBeforeCutover = async (): Promise<void> => {
+    await f.h.db
+      .updateTable('system_settings')
+      .set({ value: false })
+      .where('key', '=', 'creation.hierarchyReady')
+      .execute()
+    await f.h.db.deleteFrom('division_team_parents').execute()
+    await f.h.db
+      .updateTable('division_teams')
+      .set({ active: false })
+      .where('team_id', '=', f.teamA)
+      .execute()
+  }
+
   describe('on every path that adds management', () => {
     it('a team made in a division, and not a placeholder kept by one', async () => {
       const made = await post(
@@ -242,20 +257,34 @@ describe('a team a division manages plays in it', function () {
     })
 
     it('the ownership cutover', async () => {
-      await f.h.db
-        .updateTable('system_settings')
-        .set({ value: false })
-        .where('key', '=', 'creation.hierarchyReady')
-        .execute()
-      await f.h.db.deleteFrom('division_team_parents').execute()
-      // It left Demo Regular, and is chosen to be managed by it.
-      await f.h.db
-        .updateTable('division_teams')
-        .set({ active: false })
-        .where('team_id', '=', f.teamA)
-        .execute()
-      const report = await ownershipPreflight(f.h.db, { dryRun: false })
+      await leftBeforeCutover()
+      // It is chosen to be managed by the division it left.
+      const report = await ownershipPreflight(f.h.db, {
+        dryRun: false,
+        choices: [{ teamId: f.teamA, parentDivisionIds: [f.divisionA] }]
+      })
       expect(report).deep.include({ conflicts: [], alreadyApplied: false })
+      expect(await held(f.teamA)).deep.equals({
+        managed: [f.divisionA],
+        plays: [f.divisionA],
+        left: []
+      })
+    })
+
+    it('a link made after a cutover that a team without a division did not hold up', async () => {
+      await leftBeforeCutover()
+      // Creating a team applies the cutover first, or answers 503.
+      await leagueTeam('Demo Cubs')
+      expect(await held(f.teamA)).deep.equals({
+        managed: [],
+        plays: [],
+        left: [f.divisionA]
+      })
+      expect(await ownershipPreflight(f.h.db, { dryRun: true })).deep.include({
+        ready: true,
+        leftDivisions: []
+      })
+      await link([manages(f.teamA, f.divisionA)])
       expect(await held(f.teamA)).deep.equals({
         managed: [f.divisionA],
         plays: [f.divisionA],

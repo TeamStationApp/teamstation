@@ -146,9 +146,11 @@ export async function refuseManagementConflict(
  * One that does not play there now is left as it is. Refused when the team
  * would be left with no administrator. Games, rosters and results stay.
  *
- * Every read is by the two groups' ids, whatever the node holds: it runs in
- * the caller's transaction, under the `creation:parent-graph` lock the
- * caller holds, which every pick, board and group write waits for.
+ * Every read is by the two groups' ids, whatever the node holds, and so is
+ * every read of the triggers its writes fire: taking a parent link away does
+ * not run `creation_check_parents`, which reads them all. It runs in the
+ * caller's transaction, under the `creation:parent-graph` lock the caller
+ * holds, which every pick, board and group write waits for.
  */
 export async function endParticipation(
   trx: Kysely<Database>,

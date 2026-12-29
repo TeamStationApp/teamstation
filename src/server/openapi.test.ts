@@ -191,6 +191,24 @@ describe('the API document', function () {
       'integer'
     )
   })
+  it('describes one ownership report, and whether the cutover was applied before', () => {
+    const { get, post } = (
+      openApiDocument('0.0.0').paths as Record<string, any>
+    )['/node/ownership-preflight']
+    const [review, applied] = [get, post].map(
+      method => method.responses[200].content['application/json'].schema
+    )
+    expect(review.required).to.include.members(['leftDivisions', 'managedOnly'])
+    expect(review.properties).not.to.have.property('alreadyApplied')
+    expect(applied).deep.equals({
+      ...review,
+      required: [...review.required, 'alreadyApplied'],
+      properties: {
+        ...review.properties,
+        alreadyApplied: { type: 'boolean' }
+      }
+    })
+  })
   it('lets an assessment move only to open or closed, with no reviewed definitions', () => {
     const document = openApiDocument('0.0.0')
     const one = (document.paths as Record<string, any>)[
