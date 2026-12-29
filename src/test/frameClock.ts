@@ -8,6 +8,11 @@ import { act } from 'react'
  * only inside `advance`, in 16 ms steps, each with its own timestamp, which is
  * recorded so a test can compute where an easing curve should be at the last
  * frame actually run rather than at a time that falls between frames.
+ *
+ * `restore` gives back the clock it was put in over, so the last clock put on
+ * comes off first. A test that restores it in `afterEach` over a steady clock
+ * needs that one on for its suite (`onSteadyClock`): `steadily` has taken its
+ * own off by then, and `restore` would put back a clock that has stopped.
  */
 export interface FrameClock {
   /** Steps `ms` in 16 ms frames, running what each frame has queued. */
@@ -36,7 +41,8 @@ export function installFrameClock(start = 1000): FrameClock {
     request: scope.requestAnimationFrame,
     cancel: scope.cancelAnimationFrame,
     windowRequest: windowScope.requestAnimationFrame,
-    windowCancel: windowScope.cancelAnimationFrame
+    windowCancel: windowScope.cancelAnimationFrame,
+    now: Object.getOwnPropertyDescriptor(performance, 'now')
   }
   let time = start
   let next = 1
@@ -79,8 +85,10 @@ export function installFrameClock(start = 1000): FrameClock {
       scope.cancelAnimationFrame = saved.cancel
       windowScope.requestAnimationFrame = saved.windowRequest
       windowScope.cancelAnimationFrame = saved.windowCancel
-      // The clock's own `now` shadowed the prototype's; this uncovers it.
-      delete (performance as { now?: () => number }).now
+      // The clock's own `now` shadowed the prototype's, or that of the steady
+      // clock it was put in over; this gives back whichever it was.
+      if (saved.now == null) delete (performance as { now?: () => number }).now
+      else Object.defineProperty(performance, 'now', saved.now)
     }
   }
 }
