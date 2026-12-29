@@ -8,6 +8,7 @@ import React, {
   useState
 } from 'react'
 import {
+  type HostInstance,
   Platform,
   Pressable,
   type StyleProp,
@@ -32,6 +33,7 @@ import { PillButton } from '../components/PillTabs'
 import { EASE_OUT } from '../components/presenceMotion'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, sprintf } from '../locales/strings'
+import { controlDim } from '../scoring/controlDim'
 import {
   InstructionToast,
   type ScoreboardBounds,
@@ -289,6 +291,7 @@ const KeptFieldContext = createContext<Relay<KeptFieldDraw | undefined> | null>(
  * the props of the screen drawn last and keeps them while none is drawn.
  */
 export function FieldKeeper(props: {
+  rootRef?: React.Ref<HostInstance>
   rootStyle?: ViewStyle
   children: React.ReactNode
 }): React.ReactElement {
@@ -299,6 +302,7 @@ export function FieldKeeper(props: {
   return (
     <KeptFieldContext.Provider value={relay}>
       <View
+        ref={props.rootRef}
         testID="scoring-viewport"
         style={[
           { backgroundColor: theme.backgroundColor },
@@ -1017,12 +1021,11 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                         ...button,
                         backgroundColor: CONTROL_COLORS[control.kind].bottom,
                         borderColor: CONTROL_COLORS[control.kind].border,
-                        opacity:
-                          props.canPitch &&
-                          (props.enabledPitchKinds == null ||
-                            props.enabledPitchKinds.includes(control.kind))
-                            ? 1
-                            : 0.5
+                        ...controlDim(
+                          !props.canPitch ||
+                            (props.enabledPitchKinds != null &&
+                              !props.enabledPitchKinds.includes(control.kind))
+                        )
                       }}
                     >
                       <ControlBackdrop kind={control.kind} />
@@ -1041,7 +1044,7 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                   onPress={() => {
                     props.onPitch('play')
                   }}
-                  style={{ ...button, opacity: props.canPitch ? 1 : 0.5 }}
+                  style={{ ...button, ...controlDim(!props.canPitch) }}
                 >
                   <ControlBackdrop kind="contact" />
                   <ControlFace kind="contact" contact="swing" />

@@ -1,21 +1,9 @@
-import React, {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState
-} from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import {
-  EASE_OUT_CSS,
-  GROW_FROM,
-  GROW_IN_MS,
-  GROW_OUT_MS
-} from '../components/presenceMotion'
-import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { outcomeAvailable } from './battedBall'
+import { menuTime } from './controlDim'
 import { DOUBLE_PLAYS, type DoublePlayKind } from './doublePlay'
 import { aimGrace, aimsAt, type Point } from './menuAim'
 import { DOUBLE_PLAY, OUT_TYPES, PRIMARY_OUTCOMES } from './outcomeChoices'
@@ -27,14 +15,15 @@ import {
   ControlBackdrop,
   ControlFace
 } from './ScoringControlAppearance'
-import { MENU_GAP, useMenuAnchor } from './scoringMenuAnchor'
+import { MENU_GAP, topInScorer, useMenuAnchor } from './scoringMenuAnchor'
 import {
   OutTypeHeader,
   SCORING_MENU,
   ScoringMenuLabel
 } from './ScoringMenuAppearance'
-import { scoringMenuPanel, scoringMenuRow } from './scoringMenuWebStyle'
-import { useEdgeScroll, useListTouch } from './useEdgeScroll'
+import { contains, MenuPanel, rowAt, useDrawnPanels } from './ScoringMenuPanel'
+import { scoringMenuRow } from './scoringMenuWebStyle'
+import { useEdgeScroll } from './useEdgeScroll'
 
 export { PRIMARY_OUTCOMES }
 
@@ -80,46 +69,20 @@ export function OutcomePicker({
   /** The row whose submenu is open, if one is. */
   const [submenu, setSubmenu] = useState<string>()
   const [hover, setHover] = useState('')
-  /** Where the row of each submenu opened was, and its panel's top beside it. */
+  /** Where in the scorer each submenu's row was, and its panel's top beside it. */
   const [places, setPlaces] = useState<
     Record<string, { row: number; top: number }>
   >({})
-  // Any panel is still on the screen: its last few frames outlast the menu.
-  const [drawn, setDrawn] = useState(false)
-  if (mode != null && !drawn) setDrawn(true)
-  const report = useRef(onPanels)
-  report.current = onPanels
-  /** What the screen was last told, and whether a panel is up for it. */
-  const told = useRef(false)
-  const up = useRef(false)
-  const tell = useCallback((on: boolean): void => {
-    if (told.current === on) return
-    told.current = on
-    report.current?.(on)
-  }, [])
-  useEffect(() => {
-    if (!drawn) return
-    up.current = true
-    tell(true)
-    return () => {
-      up.current = false
-      tell(false)
-    }
-  }, [drawn, tell])
+  const { drawn, opening, neverDrawn, gone } = useDrawnPanels(
+    mode != null,
+    onPanels
+  )
   /** Opens it, telling the screen of the menu and its panels at once. */
   const open = (how: 'tap' | 'drag'): void => {
     setMode(how)
     onActive(true)
-    tell(true)
+    opening()
   }
-  /**
-   * Takes that back when it closes before a panel was drawn (a flick whose
-   * move and release come together): no panel will leave to say so.
-   */
-  const neverDrawn = useCallback((): void => {
-    if (!up.current) tell(false)
-  }, [tell])
-  useEffect(() => neverDrawn, [neverDrawn])
   const gesture = useRef<{ pointer: number; y: number; drag: boolean } | null>(
     null
   )
@@ -145,6 +108,9 @@ export function OutcomePicker({
   // submenu to its left, both inside the deck's width and so the field column.
   const anchor = useMenuAnchor(drawn, trigger)
   const menuBottom = anchor?.bottom ?? SCORING_MENU.bottom
+  const scorerHeight = anchor?.height
+  // Above the menu's foot, and 12 below the scorer's top.
+  const maxHeight = `calc(100% - ${menuBottom + 12}px)`
   const panelWidth =
     anchor == null
       ? undefined
@@ -172,7 +138,10 @@ export function OutcomePicker({
         const { row, top } = all[submenu]
         const fits = Math.max(
           12,
-          Math.min(top, window.innerHeight - menuBottom - height)
+          Math.min(
+            top,
+            (scorerHeight ?? window.innerHeight) - menuBottom - height
+          )
         )
         return fits === top ? all : { ...all, [submenu]: { row, top: fits } }
       })
@@ -182,20 +151,28 @@ export function OutcomePicker({
     return () => {
       window.removeEventListener('resize', measure)
     }
-  }, [submenu, submenuTop, menuBottom])
+  }, [submenu, submenuTop, menuBottom, scorerHeight])
   /** Puts `value`'s submenu beside its row, as high as the deck lets it be. */
   const placeSubmenu = (value: string, item: HTMLElement): void => {
-    const row = settledTop(item)
+    const row = topInScorer(item)
     const top = Math.max(
       12,
       Math.min(
-        window.innerHeight - menuBottom - SCORING_MENU.outPanelHeight,
+        (scorerHeight ?? window.innerHeight) -
+          menuBottom -
+          SCORING_MENU.outPanelHeight,
         row
       )
     )
     setPlaces(all => ({ ...all, [value]: { row, top } }))
   }
   const close = (): void => {
+    // A drag under way ends with the menu: its panels, still on their way
+    // out, take nothing from it, and the click after it opens nothing.
+    if (gesture.current?.drag === true) {
+      suppressClick.current = true
+      gesture.current = null
+    }
     grace.clear()
     aimFrom.current = null
     setMode(undefined)
@@ -248,15 +225,8 @@ export function OutcomePicker({
       (panel): panel is HTMLDivElement =>
         panel != null && contains(panel.getBoundingClientRect(), point)
     )
-  // The row under a point, by the places the panels settle at, so a drag
-  // chooses the same while they are still growing.
   const hoverAt = (x: number, y: number): HTMLElement | undefined =>
-    Array.from(
-      panelAt({ x, y })?.querySelectorAll<HTMLElement>('[data-outcome]') ?? []
-    ).find(row => {
-      const top = settledTop(row)
-      return y >= top && y < top + row.offsetHeight
-    })
+    rowAt(panelAt({ x, y }), { x, y }, '[data-outcome]')
   const move = (event: React.PointerEvent): void => {
     const active = gesture.current
     if (disabled || active == null) return
@@ -281,7 +251,7 @@ export function OutcomePicker({
       aimFrom.current = pointer
       // Placed as it opens, or once its row has scrolled: each placing draws
       // every row again.
-      if (submenu !== value || places[value]?.row !== settledTop(item)) {
+      if (submenu !== value || places[value]?.row !== topInScorer(item)) {
         setSubmenu(value)
         placeSubmenu(value, item)
       }
@@ -421,6 +391,7 @@ export function OutcomePicker({
           width: '100%',
           height: CONTROL_HEIGHT,
           opacity: disabled ? 0.5 : 1,
+          transition: `opacity ${menuTime(disabled)}`,
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
@@ -472,15 +443,13 @@ export function OutcomePicker({
                 ? 40
                 : (anchor.triggerRight - anchor.triggerLeft) / 2
             }px) calc(100% + ${MENU_GAP}px)`}
-            onGone={() => {
-              setDrawn(false)
-            }}
+            onGone={gone}
             style={{
               right:
                 anchor == null ? 12 : window.innerWidth - anchor.triggerRight,
               bottom: menuBottom,
               width: panelWidth ?? 'min(230px, 46vw)',
-              maxHeight: `calc(100dvh - ${menuBottom + 12}px)`
+              maxHeight
             }}
           >
             {(mode === 'drag' ? [...outcomes].reverse() : outcomes).map(
@@ -545,7 +514,7 @@ export function OutcomePicker({
                   left: outLeft,
                   top,
                   width: panelWidth ?? 'min(230px, 46vw)',
-                  maxHeight: `calc(100dvh - ${menuBottom + 12}px)`
+                  maxHeight
                 }}
               >
                 {parent === DOUBLE_PLAY ? null : <OutTypeHeader />}
@@ -595,150 +564,6 @@ export function OutcomePicker({
             )
           })}
         </>
-      )}
-    </div>
-  )
-}
-
-function contains(rect: DOMRect, point: Point): boolean {
-  return (
-    point.x >= rect.left &&
-    point.x <= rect.right &&
-    point.y >= rect.top &&
-    point.y <= rect.bottom
-  )
-}
-
-/** The top of a row in the window once its panel (`MenuPanel`) has grown. */
-function settledTop(row: HTMLElement): number {
-  const look = row.offsetParent ?? row.parentElement!
-  return (
-    look.parentElement!.getBoundingClientRect().top +
-    look.clientTop +
-    row.offsetTop -
-    look.scrollTop
-  )
-}
-
-// The panel's blur is a layer of its own, under its look, and is there only
-// while the panel stands still: moving, it would be worked out again on every
-// frame. Chrome draws a layer that blurs what is behind it off the pixel grid
-// once it has been scaled, and the rows' text with it, for as long as the layer
-// lasts.
-const { backdropFilter, WebkitBackdropFilter, ...panelLook } = scoringMenuPanel
-
-/**
- * One panel of the web's menu. It stands at its settled place and size, which
- * is what is measured, while the look inside it grows from `origin` as it
- * fades in, and shrinks back, quicker, as it fades out; with Reduce Motion on
- * it only fades. Going, it is drawn as it last was and takes no pointer.
- */
-function MenuPanel({
-  shown,
-  label,
-  panel,
-  origin,
-  style,
-  onGone,
-  children
-}: {
-  shown: boolean
-  label: string
-  panel: React.Ref<HTMLDivElement>
-  origin: string
-  style: React.CSSProperties
-  onGone?: () => void
-  children: React.ReactNode
-}): React.ReactElement | null {
-  const reduced = useMotionPreference(true)
-  const [stage, setStage] = useState<'gone' | 'coming' | 'up'>('gone')
-  if (shown && stage === 'gone') setStage('coming')
-  /** It has grown, and is not going. */
-  const [still, setStill] = useState(false)
-  if (!shown && still) setStill(false)
-  const kept = useRef({ origin, style, children })
-  if (shown) kept.current = { origin, style, children }
-  const look = useRef<HTMLDivElement>(null)
-  const touchAction = useListTouch(look)
-  const ended = useRef(onGone)
-  ended.current = onGone
-  useLayoutEffect(() => {
-    if (stage !== 'coming') return
-    // Reading its layout has the browser take the small, clear style as the
-    // one the transition starts from.
-    look.current?.getBoundingClientRect()
-    setStage('up')
-  }, [stage])
-  useEffect(() => {
-    if (!shown) return
-    const timer = setTimeout(() => {
-      setStill(true)
-    }, GROW_IN_MS)
-    return () => {
-      clearTimeout(timer)
-    }
-  }, [shown])
-  useEffect(() => {
-    if (shown || stage === 'gone') return
-    const timer = setTimeout(() => {
-      setStage('gone')
-      ended.current?.()
-    }, GROW_OUT_MS)
-    return () => {
-      clearTimeout(timer)
-    }
-  }, [shown, stage])
-  if (stage === 'gone') return null
-  const up = shown && stage === 'up'
-  const time = `${shown ? GROW_IN_MS : GROW_OUT_MS}ms ${EASE_OUT_CSS}`
-  return (
-    <div
-      ref={panel}
-      role={shown ? 'menu' : undefined}
-      aria-label={shown ? label : undefined}
-      aria-hidden={!shown}
-      inert={!shown}
-      style={{
-        ...kept.current.style,
-        position: 'fixed',
-        zIndex: 20,
-        display: 'flex',
-        flexDirection: 'column',
-        pointerEvents: shown ? undefined : 'none'
-      }}
-    >
-      <div
-        ref={look}
-        style={{
-          ...panelLook,
-          position: 'relative',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 0,
-          minHeight: 0,
-          overflowY: 'auto',
-          overscrollBehavior: 'contain',
-          touchAction,
-          transformOrigin: kept.current.origin,
-          transform: up || reduced ? 'none' : `scale(${GROW_FROM})`,
-          opacity: up ? 1 : 0,
-          transition: `transform ${time}, opacity ${time}`
-        }}
-      >
-        {kept.current.children}
-      </div>
-      {still && (
-        <div
-          style={{
-            position: 'absolute',
-            inset: 0,
-            zIndex: -1,
-            borderRadius: panelLook.borderRadius,
-            backdropFilter,
-            WebkitBackdropFilter,
-            pointerEvents: 'none'
-          }}
-        />
       )}
     </div>
   )

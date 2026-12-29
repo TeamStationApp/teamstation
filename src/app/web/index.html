@@ -161,8 +161,17 @@
         height: var(--scoring-viewport-height);
         background-color: inherit;
       }
+      /* Safari's hidden Top toolbar leaves the window scrolled. The scorer
+         starts that much lower (`useFieldSurface.ts`), so the shell ends that
+         much lower too, or it would cut the scorer's foot off. It is
+         taller too for a moment as the toolbar shows and the scorer is carried
+         up from below its place. */
       html.scoring-viewport #root {
         contain: paint;
+        height: calc(
+          var(--scoring-viewport-height) + var(--scoring-viewport-offset, 0px) +
+            var(--scoring-viewport-foot, 0px)
+        );
       }
 
       /* React Native Web renders TextInput as a real <input>, which brings the

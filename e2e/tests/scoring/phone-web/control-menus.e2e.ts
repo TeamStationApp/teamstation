@@ -1,5 +1,32 @@
 import { defineHarness } from '../../../core/spec'
-import { withPhoneScorer } from '../../../rigs/scoring/phoneWebScorer'
+import {
+  type PhoneScorer,
+  withPhoneScorer
+} from '../../../rigs/scoring/phoneWebScorer'
+
+/**
+ * Finishes the at-bat from the lower Done. The at-bat also finishes by its
+ * own countdown, which a slow phone's reads can outlast: Undo then brings
+ * back first base's Safe, which waits for its answer with no countdown, and
+ * the lower Done is tapped as soon as that is answered.
+ */
+async function finishFromLowerDone(s: PhoneScorer): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    const tapped: boolean = await s.m
+      .tapOn({ text: '^Bottom Finish at-bat$', enabled: true, timeout: 3000 })
+      .then(
+        () => true,
+        () => false
+      )
+    if (tapped) return
+    if (attempt === 3)
+      throw new Error('The lower Done was never there to be tapped')
+    s.log('The countdown finished the at-bat first: Safe is asked again')
+    await s.tap('Undo Safe.*')
+    await s.visible('^Safe$')
+    await s.tap('Safe')
+  }
+}
 
 /**
  * The pitch controls' menus in Safari on an iPhone: Bunt in Play offers no
@@ -59,7 +86,7 @@ export default defineHarness({
         await s.visible('^Finish at-bat$')
         await s.visible('^Bottom Finish at-bat$')
         await s.shot('both-done-controls')
-        await s.tap('Bottom Finish at-bat')
+        await finishFromLowerDone(s)
         await ctx.checkpoint(
           'next-batter',
           { expect: [{ text: 'Batter Player 2' }] },

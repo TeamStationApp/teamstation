@@ -3,10 +3,14 @@ import { describe, it } from 'mocha'
 
 import type { MaestroDevice } from '../core/maestro'
 import {
+  bandMatchesFoot,
+  drawnMenu,
   foldSafariToolbar,
   footColours,
+  grassRows,
   hideSafariToolbar,
-  nativeFooterRows
+  nativeFooterRows,
+  safariToolbarShown
 } from './scoringViewportPhone'
 
 describe('web viewport screenshot calibration', function () {
@@ -49,6 +53,76 @@ describe('web viewport screenshot calibration', function () {
       }
     )
   }
+})
+
+describe('drawnMenu', function () {
+  // An iPhone on iOS 27 with Safari's Top toolbar hidden.
+  const reading = { top: 0, bottom: 749, menu: { top: 8 } }
+  const phone = (
+    menuY?: number,
+    type = 'Application'
+  ): Pick<MaestroDevice, 'hierarchy'> => ({
+    hierarchy: async () => ({
+      type,
+      bounds: { x: 0, y: 0, width: 393, height: 852 },
+      children:
+        menuY == null
+          ? []
+          : [
+              {
+                text: 'Open scoring menu',
+                bounds: { x: 8, y: menuY, width: 48, height: 48 }
+              }
+            ]
+    })
+  })
+  const failure = async (
+    ...input: Parameters<typeof drawnMenu>
+  ): Promise<string | undefined> =>
+    await drawnMenu(...input).then(
+      () => undefined,
+      (error: unknown) => (error as Error).message
+    )
+
+  it('agrees where the page is drawn in its place', async () => {
+    expect(await drawnMenu(phone(111), reading)).deep.equals({
+      y: 111,
+      expected: 111
+    })
+  })
+
+  it('tells a page drawn too high from one that only reads as in place', async () => {
+    expect(await drawnMenu(phone(8), reading)).deep.equals({
+      y: 8,
+      expected: 111
+    })
+  })
+
+  it('fails with no screen, no button or no reading of the button', async () => {
+    const message = 'Cannot place the scoring menu’s button on the screen'
+    expect(await failure(phone(111, 'Other'), reading)).equals(message)
+    expect(await failure(phone(), reading)).equals(message)
+    expect(await failure(phone(111), { top: 0, bottom: 749 })).equals(message)
+  })
+})
+
+describe('safariToolbarShown', function () {
+  const phone = (id: string, height: number): any => ({
+    hierarchy: async () => ({
+      type: 'Application',
+      children: [{ id, bounds: { x: 90, y: 770, width: 48, height } }]
+    })
+  })
+
+  it('goes by the Page Menu button, drawn', async () => {
+    expect(await safariToolbarShown(phone('PageFormatMenuButton', 48))).equals(
+      true
+    )
+    expect(await safariToolbarShown(phone('PageFormatMenuButton', 0))).equals(
+      false
+    )
+    expect(await safariToolbarShown(phone('TabBarItemTitle', 48))).equals(false)
+  })
 })
 
 describe('hideSafariToolbar', function () {
@@ -226,8 +300,93 @@ describe('foldSafariToolbar', function () {
   })
 })
 
+const GRASS = [78, 121, 57]
+
+describe('grassRows', function () {
+  const png = { width: 1179 }
+
+  it('is the page below the scorer, in the screenshot’s pixels', () => {
+    expect(
+      grassRows(png, { width: 393, bottom: 749, root: { bottom: 641 } })
+    ).equals(324)
+  })
+
+  it('is 0 where the page ends at the scorer’s foot', () => {
+    expect(
+      grassRows(png, { width: 393, bottom: 641, root: { bottom: 641 } })
+    ).equals(0)
+  })
+
+  it('fails on a reading without the scorer', () => {
+    expect(() => grassRows(png, { width: 393, bottom: 641 })).throws(
+      'The reading has no scorer'
+    )
+  })
+})
+
+describe('bandMatchesFoot', function () {
+  // The app's own background, which showed above the scorer without its band.
+  const CREAM = [246, 247, 240]
+  const INK = [0, 0, 0]
+  const BAND = 100
+  /** A 100 by 200 screenshot whose band has `colourAt`, over grass. */
+  const png = (
+    colourAt: (x: number, y: number) => number[]
+  ): { width: number; height: number; data: Uint8Array } => {
+    const width = 100
+    const height = 200
+    const data = new Uint8Array(width * height * 4)
+    for (let y = 0; y < height; y++)
+      for (let x = 0; x < width; x++)
+        data.set(
+          [...(y < BAND ? colourAt(x, y) : GRASS), 255],
+          4 * (width * y + x)
+        )
+    return { width, height, data }
+  }
+
+  it('matches a band of the foot’s colour', () => {
+    const shade = [90, 130, 50]
+    expect(
+      bandMatchesFoot(
+        png(() => shade),
+        BAND,
+        [INK, GRASS]
+      )
+    ).equals(true)
+  })
+
+  it('leaves room for a few rows of text at one edge', () => {
+    const text = png((x, y) => (x < 20 && y >= 50 && y < 65 ? INK : GRASS))
+    expect(bandMatchesFoot(text, BAND, [GRASS])).equals(true)
+  })
+
+  it('refuses another colour, over the whole band or half of it', () => {
+    expect(
+      bandMatchesFoot(
+        png(() => CREAM),
+        BAND,
+        [GRASS]
+      )
+    ).equals(false)
+    const half = png((_, y) => (y < 50 ? CREAM : GRASS))
+    expect(bandMatchesFoot(half, BAND, [GRASS])).equals(false)
+    const oneSide = png(x => (x > 50 ? CREAM : GRASS))
+    expect(bandMatchesFoot(oneSide, BAND, [GRASS])).equals(false)
+  })
+
+  it('fails with nothing to compare', () => {
+    const grass = png(() => GRASS)
+    expect(() => bandMatchesFoot(grass, BAND, [])).throws(
+      'There is no foot to compare with'
+    )
+    expect(() => bandMatchesFoot(grass, 0, [GRASS])).throws(
+      'There is no band above the page to compare'
+    )
+  })
+})
+
 describe('footColours', function () {
-  const GRASS = [78, 121, 57]
   const PILL = [160, 200, 137]
   const INK = [0, 0, 0]
   /** A 100 by 200 screenshot whose rows, from the foot up, have these colours. */

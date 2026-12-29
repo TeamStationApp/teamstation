@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { useTheme } from '../theme/ThemeContext'
+import { menuTime } from './controlDim'
 import type { Point } from './menuAim'
 import {
   MORE_GROUPS,
@@ -15,10 +16,11 @@ import {
   ControlBackdrop,
   ControlFace
 } from './ScoringControlAppearance'
-import { MENU_GAP, useMenuAnchor } from './scoringMenuAnchor'
+import { MENU_GAP, topInScorer, useMenuAnchor } from './scoringMenuAnchor'
 import { SCORING_MENU, ScoringMenuLabel } from './ScoringMenuAppearance'
-import { scoringMenuPanel, scoringMenuRow } from './scoringMenuWebStyle'
-import { useEdgeScroll, useListTouch } from './useEdgeScroll'
+import { contains, MenuPanel, rowAt, useDrawnPanels } from './ScoringMenuPanel'
+import { scoringMenuRow } from './scoringMenuWebStyle'
+import { useEdgeScroll } from './useEdgeScroll'
 import { useMenuEscape } from './useMenuEscape'
 
 const BASE = 'Put Batter on Base'
@@ -32,14 +34,21 @@ function inputOf(key: string): MoreInput {
   return { action: key as MoreAction }
 }
 
+/**
+ * More's menu in the browser: a tap or a press dragged up opens it over the
+ * deck, and Put Batter on Base opens its bases to the right. Each panel grows
+ * from what opened it and shrinks back there (`MenuPanel`).
+ */
 export function MoreMenu({
   state,
   disabled,
   onActive,
+  onPanels,
   onChoose
 }: MoreMenuProps): React.ReactElement {
   const theme = useTheme()
   const [open, setOpen] = useState(false)
+  const { drawn, opening, neverDrawn, gone } = useDrawnPanels(open, onPanels)
   /** The row whose submenu is open, if one is. */
   const [child, setChild] = useState<string>()
   const [hover, setHover] = useState<string>()
@@ -56,14 +65,14 @@ export function MoreMenu({
   const trigger = useRef<HTMLButtonElement>(null)
   const skipClick = useRef(false)
   const primaryPanel = useRef<HTMLDivElement>(null)
-  const primaryList = useRef<HTMLDivElement>(null)
-  const touchAction = useListTouch(primaryList)
   const childPanel = useRef<HTMLDivElement>(null)
-  const [childTop, setChildTop] = useState(8)
+  /** Where in the scorer the submenu's row is, and its panel's top beside it. */
+  const [childPlace, setChildPlace] = useState({ row: 8, top: 8 })
   // Over the deck, as the native menu is: left-aligned with this button, its
   // child to its right, both inside the deck's width and so the field column.
-  const anchor = useMenuAnchor(open, trigger)
+  const anchor = useMenuAnchor(drawn, trigger)
   const menuBottom = anchor?.bottom ?? SCORING_MENU.bottom
+  const scorerHeight = anchor?.height
   const center =
     anchor == null ? undefined : (anchor.deckLeft + anchor.deckRight) / 2
   const panelWidth =
@@ -80,14 +89,19 @@ export function MoreMenu({
   useLayoutEffect(() => {
     if (child == null) return
     const measure = (): void => {
-      const parent = primaryPanel.current
-        ?.querySelector(`[data-more="${child}"]`)
-        ?.getBoundingClientRect()
+      const parent = primaryPanel.current?.querySelector<HTMLElement>(
+        `[data-more="${child}"]`
+      )
+      if (parent == null) return
       const height = childPanel.current?.getBoundingClientRect().height ?? 132
-      if (parent != null)
-        setChildTop(
-          Math.max(8, Math.min(parent.top, window.innerHeight - height - 8))
-        )
+      const row = topInScorer(parent)
+      const top = Math.max(
+        8,
+        Math.min(row, (scorerHeight ?? window.innerHeight) - height - 8)
+      )
+      setChildPlace(place =>
+        place.row === row && place.top === top ? place : { row, top }
+      )
     }
     measure()
     window.addEventListener('resize', measure)
@@ -96,12 +110,17 @@ export function MoreMenu({
       window.removeEventListener('resize', measure)
       window.removeEventListener('scroll', measure, true)
     }
-  }, [child])
+    // Again once a new anchor has moved the row.
+  }, [child, menuBottom, scorerHeight])
   const close = (): void => {
+    // A drag under way ends with the menu: its panels, still on their way
+    // out, take nothing from it.
+    if (gesture.current != null) gesture.current.escaped = true
     setOpen(false)
     setChild(undefined)
     setHover(undefined)
     onActive(false)
+    neverDrawn()
   }
   useMenuEscape(open, close, 'More')
   useEffect(() => {
@@ -115,13 +134,16 @@ export function MoreMenu({
       gesture.current = null
       setOpen(false)
       setChild(undefined)
+      setHover(undefined)
       onActive(false)
+      neverDrawn()
     }
-  }, [disabled, onActive])
+  }, [disabled, onActive, neverDrawn])
   const show = (): void => {
     if (disabled) return
     setOpen(true)
     onActive(true)
+    opening()
   }
   const choose = (key: string): void => {
     if (disabled) return
@@ -134,23 +156,24 @@ export function MoreMenu({
     close()
     onChoose(input)
   }
-  const hit = (x: number, y: number): string | undefined =>
-    document
-      .elementsFromPoint(x, y)
-      .map(node => node.closest<HTMLElement>('[data-more]')?.dataset.more)
-      .find(value => value != null)
+  /** The submenu's panel while it is open: one on its way out takes no drag. */
+  const openChild = (): HTMLDivElement | undefined =>
+    child == null ? undefined : (childPanel.current ?? undefined)
+  const hit = (at: Point): string | undefined => {
+    const panel = [openChild(), primaryPanel.current].find(
+      (each): each is HTMLDivElement =>
+        each != null && contains(each.getBoundingClientRect(), at)
+    )
+    return rowAt(panel, at, '[data-more]')?.dataset.more
+  }
   const dragTo = (at: Point): void => {
     const active = gesture.current
     if (active == null) return
     const parentBounds = primaryPanel.current?.getBoundingClientRect()
-    const childBounds = childPanel.current?.getBoundingClientRect()
+    const childBounds = openChild()?.getBoundingClientRect()
     const inRect = (r: DOMRect | undefined): boolean =>
-      r != null &&
-      at.x >= r.left &&
-      at.x <= r.right &&
-      at.y >= r.top &&
-      at.y <= r.bottom
-    const key = hit(at.x, at.y)
+      r != null && contains(r, at)
+    const key = hit(at)
     const bridge =
       parentBounds != null &&
       childBounds != null &&
@@ -173,7 +196,6 @@ export function MoreMenu({
       !bridge &&
       !approach
     ) {
-      active.escaped = true
       close()
       return
     }
@@ -192,7 +214,7 @@ export function MoreMenu({
     },
     panelAt: () => primaryPanel.current,
     onScrolled: at => {
-      if (hit(at.x, at.y) !== gesture.current?.lit) dragTo(at)
+      if (hit(at) !== gesture.current?.lit) dragTo(at)
     }
   })
   const row = (
@@ -239,6 +261,7 @@ export function MoreMenu({
       </button>
     )
   }
+  const time = menuTime(open)
   return (
     <div
       style={{
@@ -264,10 +287,10 @@ export function MoreMenu({
           position: 'relative',
           height: CONTROL_HEIGHT,
           border: `1px solid ${open ? SCORING_MENU.accent : CONTROL_COLORS.more.border}`,
-          outline: open ? `1px solid ${SCORING_MENU.accent}` : undefined,
           borderRadius: 12,
           background: CONTROL_COLORS.more.bottom,
-          boxShadow: '0 4px 3px rgba(0, 0, 0, 0.4)',
+          boxShadow: `0 0 0 1px ${open ? SCORING_MENU.accent : 'transparent'}, 0 4px 3px rgba(0, 0, 0, 0.4)`,
+          transition: `border-color ${time}, box-shadow ${time}, opacity ${menuTime(disabled)}`,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
@@ -312,7 +335,7 @@ export function MoreMenu({
           event.currentTarget.releasePointerCapture(event.pointerId)
           if (active.dragged) {
             skipClick.current = true
-            const key = hit(event.clientX, event.clientY)
+            const key = hit({ x: event.clientX, y: event.clientY })
             if (!active.escaped && key != null) choose(key)
             else close()
           }
@@ -340,77 +363,70 @@ export function MoreMenu({
         <ControlFace kind="more" />
       </button>
       {open && (
+        <button
+          aria-label="Dismiss More"
+          onClick={close}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            border: 0,
+            background: 'transparent',
+            zIndex: 19
+          }}
+        />
+      )}
+      {drawn && (
         <>
-          <button
-            aria-label="Dismiss More"
-            onClick={close}
+          <MenuPanel
+            shown={open}
+            label="More scoring actions"
+            panel={primaryPanel}
+            // The button below it, whose left edge is its own.
+            origin={`calc(0% + ${
+              anchor == null
+                ? 40
+                : (anchor.triggerRight - anchor.triggerLeft) / 2
+            }px) calc(100% + ${MENU_GAP}px)`}
+            onGone={gone}
             style={{
-              position: 'fixed',
-              inset: 0,
-              border: 0,
-              background: 'transparent',
-              zIndex: 19
-            }}
-          />
-          <div
-            role="menu"
-            aria-label="More scoring actions"
-            ref={primaryPanel}
-            style={{
-              ...scoringMenuPanel,
-              position: 'fixed',
               left:
                 anchor?.triggerLeft ?? 'max(8px, env(safe-area-inset-left))',
               bottom: menuBottom,
               width: panelWidth ?? 'calc(50vw - 16px)',
               maxWidth: 300,
-              zIndex: 20
+              maxHeight: `calc(100% - ${menuBottom + 12}px)`
             }}
           >
-            <div
-              ref={primaryList}
-              style={{
-                maxHeight: `calc(100dvh - ${menuBottom + 12}px)`,
-                overflowY: 'auto',
-                overscrollBehavior: 'contain',
-                touchAction
-              }}
-            >
-              {MORE_GROUPS.map(group => (
-                <React.Fragment key={group.label}>
-                  {group.actions
-                    .filter(
-                      action =>
-                        !['Dropped Third Strike', BASE, 'Balk'].includes(
-                          action
-                        ) || moreEligibility(state, action) == null
-                    )
-                    .map(action => row(action, action))}
-                </React.Fragment>
-              ))}
-            </div>
-          </div>
-          {child != null && (
-            <div
-              key={child}
-              role="menu"
-              aria-label="Batter base"
-              ref={childPanel}
-              style={{
-                ...scoringMenuPanel,
-                position: 'fixed',
-                left: childLeft,
-                maxWidth: 300,
-                top: childTop,
-                zIndex: 20,
-                width: panelWidth ?? 'calc(50vw - 16px)'
-              }}
-            >
-              {['First', 'Second', 'Third'].map((label, index) =>
-                row(label, String(index + 1))
-              )}
-            </div>
-          )}
+            {MORE_GROUPS.map(group => (
+              <React.Fragment key={group.label}>
+                {group.actions
+                  .filter(
+                    action =>
+                      !['Dropped Third Strike', BASE, 'Balk'].includes(
+                        action
+                      ) || moreEligibility(state, action) == null
+                  )
+                  .map(action => row(action, action))}
+              </React.Fragment>
+            ))}
+          </MenuPanel>
+          <MenuPanel
+            shown={open && child != null}
+            label="Batter base"
+            panel={childPanel}
+            // Its row, level with it on its left.
+            origin={`0% ${childPlace.row - childPlace.top + SCORING_MENU.rowHeight / 2}px`}
+            style={{
+              left: childLeft,
+              top: childPlace.top,
+              width: panelWidth ?? 'calc(50vw - 16px)',
+              maxWidth: 300
+            }}
+          >
+            {['First', 'Second', 'Third'].map((label, index) =>
+              row(label, String(index + 1))
+            )}
+          </MenuPanel>
         </>
       )}
     </div>

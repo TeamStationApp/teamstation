@@ -19,6 +19,7 @@ export default defineHarness({
     'src/app/field/scoringFrame.ts',
     'src/app/field/BaseballScreen.tsx',
     'src/app/scoring/OutcomePicker.tsx',
+    'src/app/scoring/ScoringMenuPanel.tsx',
     'src/app/scoring/scoringMenuAnchor.ts'
   ],
   stack: 'isolated',

@@ -75,7 +75,11 @@ import { scoringMenuFrame, WEB_MENU_BUTTON } from '../field/fieldSafeArea'
 import type { BaseProjection } from '../field/fieldTypes'
 import { scoringFrame } from '../field/scoringFrame'
 import { homeRunKind, homeRunLabel } from '../field/stadiumBoundary'
-import { useFieldInsets, useFieldSurface } from '../field/useFieldSurface'
+import {
+  scoringBand,
+  useFieldInsets,
+  useFieldSurface
+} from '../field/useFieldSurface'
 import { lstrings } from '../locales/strings'
 import type { Route } from '../navigation/routes'
 import { scoringRotation } from '../player/multiCam/orientationLock'
@@ -1119,8 +1123,11 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
   )
     return (
       <View
+        ref={surface.ref}
+        testID="scoring-loading"
         style={[
           surface.root,
+          scoringBand(theme.backgroundColor),
           {
             backgroundColor: theme.backgroundColor,
             justifyContent: 'center',
@@ -1168,7 +1175,7 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
   return (
     // The field stays on screen while a game opened again replaces the
     // panel: a swap's own exchanged sides are drawn on it in the next frame.
-    <FieldKeeper rootStyle={surface.root}>
+    <FieldKeeper rootRef={surface.ref} rootStyle={surface.root}>
       <OnVanished relay={vanishing} onVanished={replaceVanished} />
       <ScoringPanel
         reducedMotion={reducedMotion}
@@ -1855,9 +1862,10 @@ function ScoringPanel(props: {
   // read this ref for the same latch `gestureActive` gives a pointer.
   const fingerDown = useRef(false)
   const [outcomeMenu, setOutcomeMenu] = useState(false)
-  // Its panels are still drawn, shrinking away, a moment after it closes.
+  // A menu's panels are still drawn, shrinking away, a moment after it closes.
   const [outcomePanels, setOutcomePanels] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
+  const [morePanels, setMorePanels] = useState(false)
   const [baseProjection, setBaseProjection] = useState<BaseProjection>()
   const [angle, setAngle] = useState(45)
   const [landingArc, setLandingArc] = useState<BallArcState | null>(null)
@@ -4067,6 +4075,7 @@ function ScoringPanel(props: {
             if (active) pauseClock()
             setMoreOpen(active)
           }}
+          onPanels={setMorePanels}
           onChoose={input => {
             if (
               fingerDown.current ||
@@ -4088,7 +4097,7 @@ function ScoringPanel(props: {
           }}
         />
       }
-      controlsAbove={outcomePanels || outcomeMenu || moreOpen}
+      controlsAbove={outcomePanels || outcomeMenu || morePanels || moreOpen}
       ballInPlayControl={
         <OutcomeControls
           hasRunners={baseIds(session).some(id => id != null)}

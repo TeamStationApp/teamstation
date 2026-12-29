@@ -12,9 +12,27 @@ export interface Reading {
   documentId: string
   width: number
   small: number
+  /** The visible page's top and foot, in the client pixels every box is in. */
   top: number
   bottom: number
+  scrollY?: number
   root?: ViewportBox
+  /** The scorer's largest distance from the visible top in any frame so far. */
+  rootDrift?: number
+  /**
+   * The least and the greatest space between the deck and the foot of the
+   * scoring menu above it, in any frame of the last time one was open.
+   */
+  menuGaps?: { least: number; greatest: number }
+  /** The largest distance of that menu's submenu from its row, in any frame. */
+  submenuDrift?: number
+  /**
+   * The least and the greatest distance of the deck's top from the scorer's,
+   * in any frame of the last carry against Safari's slide, and one each side.
+   */
+  deckPlaces?: { least: number; greatest: number }
+  /** The menus, their submenus, the history and Undo, while on the page. */
+  layers?: Partial<Record<string, ViewportBox>>
   strip?: ViewportBox
   deck?: ViewportBox
   catcher?: number

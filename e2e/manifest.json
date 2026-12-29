@@ -48391,11 +48391,17 @@
       "covers": [
         "src/app/field/useFieldSurface.ts",
         "src/app/web/index.html",
-        "src/app/field/BaseballScreen.tsx"
+        "src/app/field/BaseballScreen.tsx",
+        "src/app/scoring/MoreMenu.tsx",
+        "src/app/scoring/moreMenuProps.ts",
+        "src/app/scoring/OutcomePicker.tsx",
+        "src/app/scoring/scoringMenuAnchor.ts",
+        "src/app/scoring/ScoringMenuPanel.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
-        "coach-game"
+        "coach-game",
+        "roster-edit"
       ],
       "exclusive": false,
       "surfaces": {
@@ -48457,11 +48463,17 @@
       "covers": [
         "src/app/field/useFieldSurface.ts",
         "src/app/web/index.html",
-        "src/app/field/BaseballScreen.tsx"
+        "src/app/field/BaseballScreen.tsx",
+        "src/app/scoring/MoreMenu.tsx",
+        "src/app/scoring/moreMenuProps.ts",
+        "src/app/scoring/OutcomePicker.tsx",
+        "src/app/scoring/scoringMenuAnchor.ts",
+        "src/app/scoring/ScoringMenuPanel.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
-        "coach-game"
+        "coach-game",
+        "roster-edit"
       ],
       "exclusive": false,
       "surfaces": {
@@ -48489,6 +48501,168 @@
               "role": "phone",
               "needs": [
                 "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ],
+          "browser": {
+            "role": "peer",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [
+        "viewport-probe"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 35,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/web/scoring-toolbar",
+      "file": "e2e/tests/platform/web/scoring-toolbar.e2e.ts"
+    },
+    {
+      "id": "platform/web/scoring-toolbar#hidden-menu",
+      "title": "Scoring fits above the phone browser toolbar as it folds and opens",
+      "kind": "e2e",
+      "covers": [
+        "src/app/field/useFieldSurface.ts",
+        "src/app/web/index.html",
+        "src/app/field/BaseballScreen.tsx",
+        "src/app/scoring/MoreMenu.tsx",
+        "src/app/scoring/moreMenuProps.ts",
+        "src/app/scoring/OutcomePicker.tsx",
+        "src/app/scoring/scoringMenuAnchor.ts",
+        "src/app/scoring/ScoringMenuPanel.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game",
+        "roster-edit"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ],
+          "browser": {
+            "role": "peer",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [
+        "viewport-probe"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 35,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/web/scoring-toolbar",
+      "file": "e2e/tests/platform/web/scoring-toolbar.e2e.ts"
+    },
+    {
+      "id": "platform/web/scoring-toolbar#top-hidden",
+      "title": "Scoring fits above the phone browser toolbar as it folds and opens",
+      "kind": "e2e",
+      "covers": [
+        "src/app/field/useFieldSurface.ts",
+        "src/app/web/index.html",
+        "src/app/field/BaseballScreen.tsx",
+        "src/app/scoring/MoreMenu.tsx",
+        "src/app/scoring/moreMenuProps.ts",
+        "src/app/scoring/OutcomePicker.tsx",
+        "src/app/scoring/scoringMenuAnchor.ts",
+        "src/app/scoring/ScoringMenuPanel.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game",
+        "roster-edit"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ],
+          "browser": {
+            "role": "peer",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [
+        "viewport-probe"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 35,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/web/scoring-toolbar",
+      "file": "e2e/tests/platform/web/scoring-toolbar.e2e.ts"
+    },
+    {
+      "id": "platform/web/scoring-toolbar#top-hidden-visits",
+      "title": "Scoring fits above the phone browser toolbar as it folds and opens",
+      "kind": "e2e",
+      "covers": [
+        "src/app/field/useFieldSurface.ts",
+        "src/app/web/index.html",
+        "src/app/field/BaseballScreen.tsx",
+        "src/app/scoring/MoreMenu.tsx",
+        "src/app/scoring/moreMenuProps.ts",
+        "src/app/scoring/OutcomePicker.tsx",
+        "src/app/scoring/scoringMenuAnchor.ts",
+        "src/app/scoring/ScoringMenuPanel.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game",
+        "roster-edit"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
                 "gpu"
               ],
               "simulator": "never"
@@ -76212,6 +76386,7 @@
         "src/app/field/scoringFrame.ts",
         "src/app/field/BaseballScreen.tsx",
         "src/app/scoring/OutcomePicker.tsx",
+        "src/app/scoring/ScoringMenuPanel.tsx",
         "src/app/scoring/scoringMenuAnchor.ts"
       ],
       "stack": "isolated",
@@ -86555,6 +86730,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/scoring/OutcomePicker*.tsx",
+        "src/app/scoring/ScoringMenuPanel.tsx",
         "src/app/scoring/ScoringMenuAppearance.tsx",
         "src/app/components/BaseDiamond.tsx",
         "src/app/scoring/dropMenu.ts",
@@ -86729,6 +86905,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/scoring/OutcomePicker*.tsx",
+        "src/app/scoring/ScoringMenuPanel.tsx",
         "src/app/scoring/useEdgeScroll.ts",
         "src/app/scoring/menuEdgeScroll.ts",
         "src/app/scoring/runnerControlLayout.ts",
@@ -86768,6 +86945,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/scoring/OutcomePicker*.tsx",
+        "src/app/scoring/ScoringMenuPanel.tsx",
         "src/app/scoring/useEdgeScroll.ts",
         "src/app/scoring/menuEdgeScroll.ts",
         "src/app/scoring/runnerControlLayout.ts",
@@ -86807,6 +86985,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/scoring/OutcomePicker*.tsx",
+        "src/app/scoring/ScoringMenuPanel.tsx",
         "src/app/scoring/useEdgeScroll.ts",
         "src/app/scoring/menuEdgeScroll.ts",
         "src/app/scoring/runnerControlLayout.ts",
@@ -86846,6 +87025,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/scoring/OutcomePicker*.tsx",
+        "src/app/scoring/ScoringMenuPanel.tsx",
         "src/app/scoring/useEdgeScroll.ts",
         "src/app/scoring/menuEdgeScroll.ts",
         "src/app/scoring/runnerControlLayout.ts",
@@ -86885,6 +87065,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/scoring/OutcomePicker*.tsx",
+        "src/app/scoring/ScoringMenuPanel.tsx",
         "src/app/scoring/useEdgeScroll.ts",
         "src/app/scoring/menuEdgeScroll.ts",
         "src/app/scoring/runnerControlLayout.ts",
@@ -86924,6 +87105,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/scoring/OutcomePicker*.tsx",
+        "src/app/scoring/ScoringMenuPanel.tsx",
         "src/app/scoring/useEdgeScroll.ts",
         "src/app/scoring/menuEdgeScroll.ts",
         "src/app/scoring/runnerControlLayout.ts",
@@ -86963,6 +87145,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/scoring/OutcomePicker*.tsx",
+        "src/app/scoring/ScoringMenuPanel.tsx",
         "src/app/scoring/useEdgeScroll.ts",
         "src/app/scoring/menuEdgeScroll.ts",
         "src/app/scoring/runnerControlLayout.ts",
