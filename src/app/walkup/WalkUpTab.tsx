@@ -6,6 +6,7 @@ import { formatClip, type WalkUpSong } from '../../common/walkUpSong'
 import { Button, Card, Emblem } from '../components'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { lstrings, sprintf } from '../locales/strings'
+import { readRosterRow } from '../sync/useOffline'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { clipFade } from './useSongPlayer'
 import type { WalkUpMusic } from './walkUpMusicTypes'
@@ -78,13 +79,9 @@ export function WalkUpTab(props: WalkUpTabProps): React.ReactElement {
     if (!hasRead.current) setSong(undefined)
     hasRead.current = true
     setLoadError(undefined)
-    client
-      .roster(teamId)
-      .then(roster => {
+    readRosterRow(client, teamId, userId)
+      .then(entry => {
         if (cancelled) return
-        const entry = roster.find(
-          row => String(row.userId) === userId && row.isPlayer
-        )
         if (entry == null) {
           setLoadError(lstrings.player_settings_not_on_team)
           return
