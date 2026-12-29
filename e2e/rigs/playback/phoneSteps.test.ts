@@ -24,11 +24,13 @@ import {
   describeCameras,
   FILM_SLACK_MS,
   filmStart,
+  latestTouchMs,
   listsGame,
   LIVE_LISTED_WITHIN_MS,
   LIVE_POLL_MS,
   liveCardNotes,
   type LiveListing,
+  onlyMissedLanding,
   openingAngle,
   openingTile,
   READOUT_PADDING,
@@ -37,11 +39,15 @@ import {
   REVEAL_THEN_OPEN_MS,
   revealThenOpen,
   scrollForCard,
+  SCRUB_TRIES,
+  scrubAttempt,
+  scrubNote,
   SHEET_DRAG,
   tileAboveBar,
   waitListedLive
 } from './phoneSteps'
 import { contentRect, counterBox, labelBox } from './testPattern'
+import { judgeStep } from './verdict'
 
 const node = (text: string, x: number, y: number, w = 80, h = 40): Found => ({
   type: 'Other',
@@ -59,6 +65,51 @@ const inside = (
   box.y + box.h <= tile.y + tile.h
 
 describe('playback probe: phone steps', function () {
+  it('makes a scrub again only when its drag may have come after the controls hid', function () {
+    // Measured on an iPhone 15: a drag at most 2.1 s after its reveal landed,
+    // and those at 3.9 s only showed the controls again.
+    assert.equal(scrubAttempt([2100], false, CARD_HIDE_MS), 'done')
+    assert.equal(scrubAttempt([3900], true, CARD_HIDE_MS), 'again')
+    // In time and still elsewhere: the app's miss, which fails.
+    assert.equal(scrubAttempt([1500], true, CARD_HIDE_MS), 'done')
+    assert.equal(scrubAttempt([3900, 1500], true, CARD_HIDE_MS), 'done')
+    assert.equal(scrubAttempt([3900, 3700], false, CARD_HIDE_MS), 'done')
+    // Late every time: not measured, never a pass.
+    const late = Array(SCRUB_TRIES).fill(3900)
+    assert.equal(scrubAttempt(late, true, CARD_HIDE_MS), 'late')
+    assert.equal(
+      scrubNote([3900.4, 1500], 2000),
+      'dragged on try 2, at most 3900, 1500 ms after the reveal (the controls stay up 2000 ms)'
+    )
+  })
+
+  it('knows a missed landing alone from a step with any other reason', function () {
+    const miss = judgeStep({
+      step: 'scrub',
+      content: 'tp+',
+      tiles: [],
+      landing: { wantSec: 3941, gotSec: 1427, toleranceSec: 112 }
+    }).reasons
+    assert.equal(miss.length, 1)
+    assert.equal(onlyMissedLanding(miss), true)
+    // A stalled tile is the app's, however late the drag was.
+    assert.equal(
+      onlyMissedLanding([...miss, 'Home started after 4081 ms']),
+      false
+    )
+    assert.equal(onlyMissedLanding([]), false)
+  })
+
+  it('dates a drag from its lift on iOS, and from the answer on Android', function () {
+    assert.equal(latestTouchMs(2900, 'ios'), 2300)
+    // Android's swipe may answer 100 ms after a finger down at 2.3 s.
+    assert.equal(latestTouchMs(2400, 'android'), 2400)
+    assert.equal(
+      scrubAttempt([latestTouchMs(2400, 'android')], true, CARD_HIDE_MS),
+      'again'
+    )
+  })
+
   it('keeps the tile whole for the pattern and cuts motion short of the scrub line', function () {
     // The lowest of four stacked tiles on an iPhone, the bar across its foot.
     const tile = { x: 0, y: 560, w: 393, h: 221 }

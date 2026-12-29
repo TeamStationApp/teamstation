@@ -163,6 +163,63 @@ export function barNote(tries: readonly BarTry[], upMs: number): string {
   return `scrub bar found on tap ${tries.length}; tree reads ${reads} ms (the bar stays up ${upMs} ms)`
 }
 
+/** How long a scrub's finger moves along the line. */
+export const SCRUB_DRAG_MS = 600
+
+/** Reveal-then-drag tries for one scrub before it is left unmeasured. */
+export const SCRUB_TRIES = 3
+
+/**
+ * Whether all a step found wrong is that its scrub landed somewhere else
+ * (`judgeStep`): all a drag that came too late does. A step with any other
+ * reason is a failure to keep, never a scrub to make again.
+ */
+export function onlyMissedLanding(reasons: readonly string[]): boolean {
+  return (
+    reasons.length > 0 &&
+    reasons.every(reason => reason.startsWith('landed at '))
+  )
+}
+
+/**
+ * The latest a drag's finger can have come down after the reveal, from how
+ * long after it the swipe's call answered. On iOS the call answers once the
+ * finger has lifted, a whole drag after it came down. On Android it can
+ * answer sooner, so all that is sure is that the finger was down by then.
+ */
+export function latestTouchMs(
+  answeredMs: number,
+  platform: 'ios' | 'android'
+): number {
+  return platform === 'ios' ? answeredMs - SCRUB_DRAG_MS : answeredMs
+}
+
+/**
+ * What to do after a scrub. The controls hide `upMs` after the tap that
+ * reveals them, and a drag on the hidden line only shows them again, so a
+ * phone whose tap and swipe are slow drags too late and the game plays on
+ * from where it was. `lateBy` has, for each try, the latest its finger can
+ * have come down after the reveal.
+ *
+ * A scrub that landed, or missed with its drag surely in time, is `done`: a
+ * miss is then the app's and fails. A miss the lateness explains is made
+ * `again`, and after `SCRUB_TRIES` of them is `late`: not measured.
+ */
+export function scrubAttempt(
+  lateBy: readonly number[],
+  missed: boolean,
+  upMs: number
+): 'done' | 'again' | 'late' {
+  if (!missed || (lateBy.at(-1) ?? 0) <= upMs) return 'done'
+  return lateBy.length < SCRUB_TRIES ? 'again' : 'late'
+}
+
+/** A note of how late each try's drag can have come after its reveal. */
+export function scrubNote(lateBy: readonly number[], upMs: number): string {
+  const late = lateBy.map(ms => Math.round(ms)).join(', ')
+  return `dragged on try ${lateBy.length}, at most ${late} ms after the reveal (the controls stay up ${upMs} ms)`
+}
+
 /** Swipes down Home before its card is given up on. */
 export const CARD_SWIPES = 3
 
