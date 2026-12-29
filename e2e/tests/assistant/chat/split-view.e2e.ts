@@ -126,8 +126,11 @@ export default defineHarness({
             prompt:
               'A video of a moving test pattern plays beside the chat column, and is neither blank nor black.'
           })
+          await m.takeScreenshot({
+            path: ctx.artifact('split-view-video-after.png')
+          })
         },
-        { video: true, liveClock: true }
+        { video: true, liveClock: true, afterLoad: true }
       )
     },
     'fills-window-when-narrow': async ctx => {
