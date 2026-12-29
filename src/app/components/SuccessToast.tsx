@@ -20,6 +20,7 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { GlassView } from './GlassView'
 import { noticeKeyboardGap } from './keyboardGap'
+import type { NoticeCovers } from './noticeCovers'
 import { type NoticeKeyboard, useNoticeKeyboard } from './noticeKeyboard'
 import { EASE_OUT } from './presenceMotion'
 import { useLeaving } from './Reveal'
@@ -78,6 +79,9 @@ export function noticeShift(at: {
   const place = Math.max(at.rest + lift, Math.min(at.rest, at.highest))
   return place + (at.reduced ? 0 : (1 - at.entered) * DROP)
 }
+
+/** How long a notice stands before it leaves. */
+const STANDS_MS = 5000
 
 const noticeKey = (notice: SuccessNotice): string => String(notice.id)
 
@@ -139,6 +143,7 @@ export function ChannelToast({
  * It carries confirmations on the blue tint, and failures, when the notice's
  * `tone` is `'error'`, in the same pill on the theme's danger colour. Each
  * notice rises in, and sinks away after five seconds or as the next rises.
+ * Given `covers`, those are five seconds in which it could be read.
  * It stands above the on-screen keyboard while one is up, clear of a field
  * scrolled to the keyboard.
  */
@@ -147,6 +152,7 @@ export function SuccessToast({
   bannerHeight = 0,
   navigationHeight,
   clear,
+  covers,
   onEnded
 }: {
   notice?: SuccessNotice
@@ -158,6 +164,11 @@ export function SuccessToast({
    * the scene's foot (Search's dock), which the toast stands above.
    */
   clear?: number
+  /**
+   * What can keep the notice from being read, such as a sheet over the
+   * screen: covered, it waits, and its time goes on once uncovered.
+   */
+  covers?: NoticeCovers
   /** Told of a notice whose five seconds are up, as it starts to leave. */
   onEnded?: (notice: SuccessNotice) => void
 }): React.ReactElement | null {
@@ -172,14 +183,34 @@ export function SuccessToast({
   onTimeUp.current = onEnded
   useEffect(() => {
     if (notice == null) return
-    const timer = setTimeout(() => {
-      setEnded(notice.id)
-      onTimeUp.current?.(notice)
-    }, 5000)
+    let left = STANDS_MS
+    let from = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let stop: (() => void) | undefined
+    const heard = (): void => {
+      if (covers?.covered() === true) {
+        if (timer == null) return
+        clearTimeout(timer)
+        timer = undefined
+        left -= Date.now() - from
+      } else if (timer == null) {
+        from = Date.now()
+        timer = setTimeout(() => {
+          // It ends once, whatever covers the screen after.
+          stop?.()
+          stop = undefined
+          setEnded(notice.id)
+          onTimeUp.current?.(notice)
+        }, left)
+      }
+    }
+    heard()
+    stop = covers?.subscribe(heard)
     return () => {
+      stop?.()
       clearTimeout(timer)
     }
-  }, [notice])
+  }, [notice, covers])
   const live = notice == null || notice.id === ended ? undefined : notice
   const listed = useMemo(() => (live == null ? [] : [live]), [live])
   const { entries, gone } = useLeaving(listed, noticeKey)

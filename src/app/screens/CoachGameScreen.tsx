@@ -1802,6 +1802,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       </HeldSheet>
       <SuccessToast
         notice={toast}
+        covers={covers}
         onEnded={failureEnded}
         // Over the line the editor says things on, as over its buttons.
         clear={EDGE + rosterFooterSizes(false, false).mic + FOOTER_WORDS}
