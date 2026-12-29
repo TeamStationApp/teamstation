@@ -174,6 +174,7 @@ const withScoringApp = async (
     fixture.pauseSettings(false)
     fixture.pauseSettingsResponses(false)
     fixture.pauseRoleReads(false)
+    fixture.pauseRosterReads(false)
     fixture.pauseWrites(false)
     await act(async () => {
       root.unmount()
@@ -1709,6 +1710,46 @@ describe('actual App scoring player Settings return', function () {
       await fixture.close()
     }
   })
+  it('fills both lineups once the late rosters are read, and scores a new game', async function () {
+    const asksForSetup = (): boolean =>
+      /Assign a pitcher|Insufficient batting lineup\./.test(
+        document.body.textContent ?? ''
+      )
+    const ballDisabled = (): boolean =>
+      document
+        .querySelector('[role="button"][aria-label="Ball"]')
+        ?.getAttribute('aria-disabled') === 'true'
+    const rosterRead = (fixture: Fixture, side: 'away' | 'home'): boolean =>
+      fixture.trace.some(line =>
+        new RegExp(`^GET /api/v1/teams/${side}/roster\\S* -> 200`).test(line)
+      )
+    await withScoringApp(
+      async fixture => {
+        // Scoring opens without the rosters: neither side has a lineup.
+        await waitFor(asksForSetup)
+        expect(ballDisabled()).equals(true)
+        expect(fixture.stored().currentPlay).equals(null)
+        fixture.pauseRosterReads(false)
+        await waitFor(
+          () => rosterRead(fixture, 'away') && rosterRead(fixture, 'home')
+        )
+        await waitFor(() => !asksForSetup() && !ballDisabled())
+        await press('Ball')
+        await waitFor(
+          () => document.querySelector('[aria-label^="Undo Ball"]') != null
+        )
+        await waitFor(() => fixture.stored().currentPlay != null)
+        expect(
+          JSON.stringify(fixture.stored().currentPlay),
+          'the pitch, as a ball'
+        ).includes('"type":"pitch","call":"B"')
+      },
+      async fixture => {
+        fixture.pauseRosterReads(true)
+      }
+    )
+  })
+
   it('drops a scorekeeper’s draft on Cancel and stays, closes on Back, and Save Rosters applies it as one Undo step and closes', async function () {
     await withScoringApp(async () => {
       const saveDisabled = (): string | null | undefined =>

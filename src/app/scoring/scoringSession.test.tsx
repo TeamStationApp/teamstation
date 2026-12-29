@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import {
   asGameDetail,
   asRosterEntry,
+  type Lineup,
   type StoredChange,
   type TeamStationClient
 } from '../../common/api'
@@ -17,7 +18,7 @@ import {
   ScoringSession as GameSession,
   type StoredGame
 } from '../../common/scoring/session'
-import { setupOf } from '../../common/scoring/state'
+import { POSITIONS, setupOf } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
 import { expectEases, layOutAll, pass, untilGone } from '../../test/easedIn'
 import { preferMotion } from '../../test/gameFormDom'
@@ -1521,6 +1522,81 @@ describe('swapping from the scoring menu', function () {
 })
 
 describe('the scoring open, from what the phone stored', function () {
+  it('takes up a new game’s lineup once the roster it opened without is read, with nothing to undo (U5)', async function () {
+    const lineupFrom = (first: number): Lineup => {
+      const people = scoringRoster(first).map(entry => ({
+        gumboId: entry.gumboId,
+        name: entry.shortName,
+        jersey: entry.jersey ?? ''
+      }))
+      return {
+        batters: people,
+        defense: Object.fromEntries(
+          POSITIONS.map((position, index) => [position, people[index]])
+        ) as Lineup['defense']
+      }
+    }
+    let told: ((change: StoredChange) => void) | undefined
+    let late = true
+    const client = testCachingClient()
+    client.game = async () => gameFixture
+    client.myRoles = async () => ({ teams: {}, guardianOf: [] })
+    client.roster = async teamId => {
+      if (teamId === 'away' && late)
+        throw new HttpError('notStored', 'Not on this device yet')
+      return scoringRoster(teamId === 'away' ? 1 : 10)
+    }
+    client.defaultLineup = async teamId => ({
+      lineup: lineupFrom(teamId === 'away' ? 1 : 10),
+      fromGameId: null,
+      setAt: null
+    })
+    const store = memoryStore()
+    client.gameEvents = async gameId => await store.load(gameId)
+    client.saveGameEvents = async (gameId, change) =>
+      await store.save(gameId, change)
+    client.onStoredChanged = (_gameId, listener) => {
+      told = listener
+      return () => undefined
+    }
+    const ballDisabled = (): boolean => {
+      const ball = document.querySelector('[role="button"][aria-label="Ball"]')
+      expect(ball, 'Ball').not.equals(null)
+      return ball!.getAttribute('aria-disabled') === 'true'
+    }
+    const shown = (label: string): boolean =>
+      document.querySelector(`[aria-label="${label}"]`) != null
+    await mount(
+      client,
+      new ServerScoringSource(
+        client,
+        new ServerClock(async () => Date.now(), memoryStorage())
+      )
+    )
+    await pass(20)
+    const asked = 'Insufficient batting lineup.'
+    expect(document.body.textContent).includes(asked)
+    expect(ballDisabled()).equals(true)
+    late = false
+    await act(async () => {
+      told!('details')
+    })
+    for (
+      let turn = 0;
+      turn < 200 && document.body.textContent?.includes(asked) === true;
+      turn++
+    )
+      await pass(20)
+    expect(document.body.textContent).not.includes(asked)
+    expect(document.body.textContent).not.includes('Assign a pitcher')
+    expect(ballDisabled()).equals(false)
+    expect(shown('Nothing to undo')).equals(true)
+    await click('Ball')
+    await pass(20)
+    expect(shown('Undo Ball')).equals(true)
+    expect(document.body.textContent).includes('1 balls')
+  })
+
   it('opens on stored-first reads, reads the game again when one came back different, and a reload reads the server', async function () {
     const reads: string[] = []
     // What the phone stored, read first or alone (#358): either waits on
