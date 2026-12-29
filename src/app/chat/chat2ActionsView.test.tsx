@@ -511,7 +511,8 @@ describe('chat message presentation', function () {
           />
         </>
       )
-      expect(released).deep.equals(['blob:displayed-photo'])
+      // It stays for the next one to open it.
+      expect(released).deep.equals([])
       // A second render observes the original's completed snapshot teardown.
       node = await render(
         <MessageBubble

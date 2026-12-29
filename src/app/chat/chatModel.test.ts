@@ -17,6 +17,7 @@ import {
   messagePreview,
   readLine,
   safetyGroups,
+  sentLabel,
   sizeLabel,
   swipeOffset,
   swipeReplies,
@@ -299,6 +300,15 @@ describe('what a long press offers', function () {
     expect(
       actionsFor(message({ status: 'removed', mine: true }), view('enabled'))
     ).deep.equals([])
+  })
+})
+
+describe('when a message was sent', function () {
+  it('is told by its day and time, in the reader’s own zone', function () {
+    const label = sentLabel('2026-12-22T04:21:00.000Z', 'America/Los_Angeles')
+    expect(label).matches(/^Dec 21, 2026(,| at) 8:21 PM$/)
+    expect(sentLabel('2026-12-22T04:21:00.000Z')).contains('2026')
+    expect(sentLabel('not a time')).equals('')
   })
 })
 

@@ -20799,6 +20799,16 @@
         "src/app/chat/BlockedPeople.tsx",
         "src/app/chat/ChatOverlayHost.tsx",
         "src/app/chat/ChatDropTarget.tsx",
+        "src/app/chat/ChatMediaViewer.tsx",
+        "src/app/chat/ChatGlassButton.tsx",
+        "src/app/chat/useViewer*",
+        "src/app/chat/viewerGestureModel.ts",
+        "src/app/chat/openedMedia.ts",
+        "src/app/chat/chatPhotos*",
+        "src/app/chat/chatPhotoModel.ts",
+        "src/app/chat/chatShareCopies.ts",
+        "src/app/chat/chatVideoPrime*",
+        "src/app/chat/NativeChatPhotos.ts",
         "src/app/chat/chatFiles.ts",
         "src/app/chat/chatFiles.native.ts",
         "src/app/chat/ChatVideo.tsx",
@@ -20890,6 +20900,319 @@
         "src/app/chat/BlockedPeople.tsx",
         "src/app/chat/ChatOverlayHost.tsx",
         "src/app/chat/ChatDropTarget.tsx",
+        "src/app/chat/ChatMediaViewer.tsx",
+        "src/app/chat/ChatGlassButton.tsx",
+        "src/app/chat/useViewer*",
+        "src/app/chat/viewerGestureModel.ts",
+        "src/app/chat/openedMedia.ts",
+        "src/app/chat/chatPhotos*",
+        "src/app/chat/chatPhotoModel.ts",
+        "src/app/chat/chatShareCopies.ts",
+        "src/app/chat/chatVideoPrime*",
+        "src/app/chat/NativeChatPhotos.ts",
+        "src/app/chat/chatFiles.ts",
+        "src/app/chat/chatFiles.native.ts",
+        "src/app/chat/ChatVideo.tsx",
+        "src/app/chat/ChatVideo.native.tsx",
+        "src/app/chat/HeldContent.tsx",
+        "src/app/chat/chatHold.ts",
+        "src/app/chat/NativeChatVideoPoster.ts",
+        "src/app/chat/engine/engine.ts",
+        "src/app/chat/engine/posterCache.ts",
+        "src/common/chatContent.ts",
+        "src/app/components/Reveal.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "web-chat"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ],
+            "codecs": [
+              "h264"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "messaging/chat/media-tiles",
+      "file": "e2e/tests/messaging/chat/media-tiles.e2e.ts"
+    },
+    {
+      "id": "messaging/chat/media-tiles#media-share",
+      "title": "Photos, videos and files come and go in the draft and the history without a snap",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AttachmentView.tsx",
+        "src/app/chat/MessageBubble.tsx",
+        "src/app/chat/ChatMediaTile.tsx",
+        "src/app/chat/AttachmentTray.tsx",
+        "src/app/chat/mediaTileLayout.ts",
+        "src/app/chat/useDraftPreview.ts",
+        "src/app/chat/usePreparations.ts",
+        "src/app/components/PlayDisc.tsx",
+        "src/app/chat/Composer.tsx",
+        "src/app/chat/ConversationScreen.tsx",
+        "src/app/chat/ChatLinkPreviewCard.tsx",
+        "src/app/chat/PinnedMessage*",
+        "src/app/chat/ChatAttentionControl.tsx",
+        "src/app/chat/ChatActionOverlay.tsx",
+        "src/app/chat/ChatBlockConfirmation.tsx",
+        "src/app/chat/BlockedPeople.tsx",
+        "src/app/chat/ChatOverlayHost.tsx",
+        "src/app/chat/ChatDropTarget.tsx",
+        "src/app/chat/ChatMediaViewer.tsx",
+        "src/app/chat/ChatGlassButton.tsx",
+        "src/app/chat/useViewer*",
+        "src/app/chat/viewerGestureModel.ts",
+        "src/app/chat/openedMedia.ts",
+        "src/app/chat/chatPhotos*",
+        "src/app/chat/chatPhotoModel.ts",
+        "src/app/chat/chatShareCopies.ts",
+        "src/app/chat/chatVideoPrime*",
+        "src/app/chat/NativeChatPhotos.ts",
+        "src/app/chat/chatFiles.ts",
+        "src/app/chat/chatFiles.native.ts",
+        "src/app/chat/ChatVideo.tsx",
+        "src/app/chat/ChatVideo.native.tsx",
+        "src/app/chat/HeldContent.tsx",
+        "src/app/chat/chatHold.ts",
+        "src/app/chat/NativeChatVideoPoster.ts",
+        "src/app/chat/engine/engine.ts",
+        "src/app/chat/engine/posterCache.ts",
+        "src/common/chatContent.ts",
+        "src/app/components/Reveal.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "web-chat"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ],
+            "codecs": [
+              "h264"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "messaging/chat/media-tiles",
+      "file": "e2e/tests/messaging/chat/media-tiles.e2e.ts"
+    },
+    {
+      "id": "messaging/chat/media-tiles#one-tap-video",
+      "title": "Photos, videos and files come and go in the draft and the history without a snap",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AttachmentView.tsx",
+        "src/app/chat/MessageBubble.tsx",
+        "src/app/chat/ChatMediaTile.tsx",
+        "src/app/chat/AttachmentTray.tsx",
+        "src/app/chat/mediaTileLayout.ts",
+        "src/app/chat/useDraftPreview.ts",
+        "src/app/chat/usePreparations.ts",
+        "src/app/components/PlayDisc.tsx",
+        "src/app/chat/Composer.tsx",
+        "src/app/chat/ConversationScreen.tsx",
+        "src/app/chat/ChatLinkPreviewCard.tsx",
+        "src/app/chat/PinnedMessage*",
+        "src/app/chat/ChatAttentionControl.tsx",
+        "src/app/chat/ChatActionOverlay.tsx",
+        "src/app/chat/ChatBlockConfirmation.tsx",
+        "src/app/chat/BlockedPeople.tsx",
+        "src/app/chat/ChatOverlayHost.tsx",
+        "src/app/chat/ChatDropTarget.tsx",
+        "src/app/chat/ChatMediaViewer.tsx",
+        "src/app/chat/ChatGlassButton.tsx",
+        "src/app/chat/useViewer*",
+        "src/app/chat/viewerGestureModel.ts",
+        "src/app/chat/openedMedia.ts",
+        "src/app/chat/chatPhotos*",
+        "src/app/chat/chatPhotoModel.ts",
+        "src/app/chat/chatShareCopies.ts",
+        "src/app/chat/chatVideoPrime*",
+        "src/app/chat/NativeChatPhotos.ts",
+        "src/app/chat/chatFiles.ts",
+        "src/app/chat/chatFiles.native.ts",
+        "src/app/chat/ChatVideo.tsx",
+        "src/app/chat/ChatVideo.native.tsx",
+        "src/app/chat/HeldContent.tsx",
+        "src/app/chat/chatHold.ts",
+        "src/app/chat/NativeChatVideoPoster.ts",
+        "src/app/chat/engine/engine.ts",
+        "src/app/chat/engine/posterCache.ts",
+        "src/common/chatContent.ts",
+        "src/app/components/Reveal.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "web-chat"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ],
+            "codecs": [
+              "h264"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "messaging/chat/media-tiles",
+      "file": "e2e/tests/messaging/chat/media-tiles.e2e.ts"
+    },
+    {
+      "id": "messaging/chat/media-tiles#photo-viewer",
+      "title": "Photos, videos and files come and go in the draft and the history without a snap",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AttachmentView.tsx",
+        "src/app/chat/MessageBubble.tsx",
+        "src/app/chat/ChatMediaTile.tsx",
+        "src/app/chat/AttachmentTray.tsx",
+        "src/app/chat/mediaTileLayout.ts",
+        "src/app/chat/useDraftPreview.ts",
+        "src/app/chat/usePreparations.ts",
+        "src/app/components/PlayDisc.tsx",
+        "src/app/chat/Composer.tsx",
+        "src/app/chat/ConversationScreen.tsx",
+        "src/app/chat/ChatLinkPreviewCard.tsx",
+        "src/app/chat/PinnedMessage*",
+        "src/app/chat/ChatAttentionControl.tsx",
+        "src/app/chat/ChatActionOverlay.tsx",
+        "src/app/chat/ChatBlockConfirmation.tsx",
+        "src/app/chat/BlockedPeople.tsx",
+        "src/app/chat/ChatOverlayHost.tsx",
+        "src/app/chat/ChatDropTarget.tsx",
+        "src/app/chat/ChatMediaViewer.tsx",
+        "src/app/chat/ChatGlassButton.tsx",
+        "src/app/chat/useViewer*",
+        "src/app/chat/viewerGestureModel.ts",
+        "src/app/chat/openedMedia.ts",
+        "src/app/chat/chatPhotos*",
+        "src/app/chat/chatPhotoModel.ts",
+        "src/app/chat/chatShareCopies.ts",
+        "src/app/chat/chatVideoPrime*",
+        "src/app/chat/NativeChatPhotos.ts",
         "src/app/chat/chatFiles.ts",
         "src/app/chat/chatFiles.native.ts",
         "src/app/chat/ChatVideo.tsx",
@@ -20981,6 +21304,16 @@
         "src/app/chat/BlockedPeople.tsx",
         "src/app/chat/ChatOverlayHost.tsx",
         "src/app/chat/ChatDropTarget.tsx",
+        "src/app/chat/ChatMediaViewer.tsx",
+        "src/app/chat/ChatGlassButton.tsx",
+        "src/app/chat/useViewer*",
+        "src/app/chat/viewerGestureModel.ts",
+        "src/app/chat/openedMedia.ts",
+        "src/app/chat/chatPhotos*",
+        "src/app/chat/chatPhotoModel.ts",
+        "src/app/chat/chatShareCopies.ts",
+        "src/app/chat/chatVideoPrime*",
+        "src/app/chat/NativeChatPhotos.ts",
         "src/app/chat/chatFiles.ts",
         "src/app/chat/chatFiles.native.ts",
         "src/app/chat/ChatVideo.tsx",
@@ -21072,6 +21405,16 @@
         "src/app/chat/BlockedPeople.tsx",
         "src/app/chat/ChatOverlayHost.tsx",
         "src/app/chat/ChatDropTarget.tsx",
+        "src/app/chat/ChatMediaViewer.tsx",
+        "src/app/chat/ChatGlassButton.tsx",
+        "src/app/chat/useViewer*",
+        "src/app/chat/viewerGestureModel.ts",
+        "src/app/chat/openedMedia.ts",
+        "src/app/chat/chatPhotos*",
+        "src/app/chat/chatPhotoModel.ts",
+        "src/app/chat/chatShareCopies.ts",
+        "src/app/chat/chatVideoPrime*",
+        "src/app/chat/NativeChatPhotos.ts",
         "src/app/chat/chatFiles.ts",
         "src/app/chat/chatFiles.native.ts",
         "src/app/chat/ChatVideo.tsx",
@@ -21163,6 +21506,16 @@
         "src/app/chat/BlockedPeople.tsx",
         "src/app/chat/ChatOverlayHost.tsx",
         "src/app/chat/ChatDropTarget.tsx",
+        "src/app/chat/ChatMediaViewer.tsx",
+        "src/app/chat/ChatGlassButton.tsx",
+        "src/app/chat/useViewer*",
+        "src/app/chat/viewerGestureModel.ts",
+        "src/app/chat/openedMedia.ts",
+        "src/app/chat/chatPhotos*",
+        "src/app/chat/chatPhotoModel.ts",
+        "src/app/chat/chatShareCopies.ts",
+        "src/app/chat/chatVideoPrime*",
+        "src/app/chat/NativeChatPhotos.ts",
         "src/app/chat/chatFiles.ts",
         "src/app/chat/chatFiles.native.ts",
         "src/app/chat/ChatVideo.tsx",
@@ -21254,6 +21607,16 @@
         "src/app/chat/BlockedPeople.tsx",
         "src/app/chat/ChatOverlayHost.tsx",
         "src/app/chat/ChatDropTarget.tsx",
+        "src/app/chat/ChatMediaViewer.tsx",
+        "src/app/chat/ChatGlassButton.tsx",
+        "src/app/chat/useViewer*",
+        "src/app/chat/viewerGestureModel.ts",
+        "src/app/chat/openedMedia.ts",
+        "src/app/chat/chatPhotos*",
+        "src/app/chat/chatPhotoModel.ts",
+        "src/app/chat/chatShareCopies.ts",
+        "src/app/chat/chatVideoPrime*",
+        "src/app/chat/NativeChatPhotos.ts",
         "src/app/chat/chatFiles.ts",
         "src/app/chat/chatFiles.native.ts",
         "src/app/chat/ChatVideo.tsx",
@@ -21345,6 +21708,16 @@
         "src/app/chat/BlockedPeople.tsx",
         "src/app/chat/ChatOverlayHost.tsx",
         "src/app/chat/ChatDropTarget.tsx",
+        "src/app/chat/ChatMediaViewer.tsx",
+        "src/app/chat/ChatGlassButton.tsx",
+        "src/app/chat/useViewer*",
+        "src/app/chat/viewerGestureModel.ts",
+        "src/app/chat/openedMedia.ts",
+        "src/app/chat/chatPhotos*",
+        "src/app/chat/chatPhotoModel.ts",
+        "src/app/chat/chatShareCopies.ts",
+        "src/app/chat/chatVideoPrime*",
+        "src/app/chat/NativeChatPhotos.ts",
         "src/app/chat/chatFiles.ts",
         "src/app/chat/chatFiles.native.ts",
         "src/app/chat/ChatVideo.tsx",
@@ -21414,11 +21787,113 @@
       "file": "e2e/tests/messaging/chat/media-tiles.e2e.ts"
     },
     {
-      "id": "messaging/chat/media-tiles-ipad#posted-tiles",
-      "title": "Posted photos and videos are tiles of at most 160 points on an iPad",
+      "id": "messaging/chat/media-tiles#viewer-lifetimes",
+      "title": "Photos, videos and files come and go in the draft and the history without a snap",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AttachmentView.tsx",
+        "src/app/chat/MessageBubble.tsx",
+        "src/app/chat/ChatMediaTile.tsx",
+        "src/app/chat/AttachmentTray.tsx",
+        "src/app/chat/mediaTileLayout.ts",
+        "src/app/chat/useDraftPreview.ts",
+        "src/app/chat/usePreparations.ts",
+        "src/app/components/PlayDisc.tsx",
+        "src/app/chat/Composer.tsx",
+        "src/app/chat/ConversationScreen.tsx",
+        "src/app/chat/ChatLinkPreviewCard.tsx",
+        "src/app/chat/PinnedMessage*",
+        "src/app/chat/ChatAttentionControl.tsx",
+        "src/app/chat/ChatActionOverlay.tsx",
+        "src/app/chat/ChatBlockConfirmation.tsx",
+        "src/app/chat/BlockedPeople.tsx",
+        "src/app/chat/ChatOverlayHost.tsx",
+        "src/app/chat/ChatDropTarget.tsx",
+        "src/app/chat/ChatMediaViewer.tsx",
+        "src/app/chat/ChatGlassButton.tsx",
+        "src/app/chat/useViewer*",
+        "src/app/chat/viewerGestureModel.ts",
+        "src/app/chat/openedMedia.ts",
+        "src/app/chat/chatPhotos*",
+        "src/app/chat/chatPhotoModel.ts",
+        "src/app/chat/chatShareCopies.ts",
+        "src/app/chat/chatVideoPrime*",
+        "src/app/chat/NativeChatPhotos.ts",
+        "src/app/chat/chatFiles.ts",
+        "src/app/chat/chatFiles.native.ts",
+        "src/app/chat/ChatVideo.tsx",
+        "src/app/chat/ChatVideo.native.tsx",
+        "src/app/chat/HeldContent.tsx",
+        "src/app/chat/chatHold.ts",
+        "src/app/chat/NativeChatVideoPoster.ts",
+        "src/app/chat/engine/engine.ts",
+        "src/app/chat/engine/posterCache.ts",
+        "src/common/chatContent.ts",
+        "src/app/components/Reveal.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "web-chat"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ],
+            "codecs": [
+              "h264"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "messaging/chat/media-tiles",
+      "file": "e2e/tests/messaging/chat/media-tiles.e2e.ts"
+    },
+    {
+      "id": "messaging/chat/media-tiles-ipad#photo-viewer",
+      "title": "Posted photos and videos are tiles of at most 160 points on an iPad, and open full screen",
       "kind": "e2e",
       "covers": [
         "src/app/chat/ChatMediaTile.tsx",
+        "src/app/chat/ChatMediaViewer.tsx",
         "src/app/chat/mediaTileLayout.ts",
         "src/app/chat/MessageBubble.tsx"
       ],
@@ -21446,7 +21921,49 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 10,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "messaging/chat/media-tiles-ipad",
+      "file": "e2e/tests/messaging/chat/media-tiles-ipad.e2e.ts"
+    },
+    {
+      "id": "messaging/chat/media-tiles-ipad#posted-tiles",
+      "title": "Posted photos and videos are tiles of at most 160 points on an iPad, and open full screen",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/ChatMediaTile.tsx",
+        "src/app/chat/ChatMediaViewer.tsx",
+        "src/app/chat/mediaTileLayout.ts",
+        "src/app/chat/MessageBubble.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "web-chat"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "tablet",
+              "needs": [
+                "ipad"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -35885,7 +36402,7 @@
     },
     {
       "id": "messaging/web-chat/media-bounds#video-attach-sends-one-post",
-      "title": "A chat video is sent once, and its thumbnail and player stay inside the bubble",
+      "title": "A chat video is sent once, its thumbnail stays inside the bubble and its player inside the window",
       "kind": "e2e",
       "covers": [
         "src/app/chat/ChatWorkspace.tsx",
@@ -35931,7 +36448,7 @@
     },
     {
       "id": "messaging/web-chat/media-bounds#video-bounded-narrow",
-      "title": "A chat video is sent once, and its thumbnail and player stay inside the bubble",
+      "title": "A chat video is sent once, its thumbnail stays inside the bubble and its player inside the window",
       "kind": "e2e",
       "covers": [
         "src/app/chat/ChatWorkspace.tsx",
@@ -35977,7 +36494,7 @@
     },
     {
       "id": "messaging/web-chat/media-bounds#video-bounded-wide",
-      "title": "A chat video is sent once, and its thumbnail and player stay inside the bubble",
+      "title": "A chat video is sent once, its thumbnail stays inside the bubble and its player inside the window",
       "kind": "e2e",
       "covers": [
         "src/app/chat/ChatWorkspace.tsx",
