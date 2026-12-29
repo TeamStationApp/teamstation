@@ -3,7 +3,9 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 
 import { TeamStationClient } from '../../common/api'
+import { userIdOfGumbo } from '../../common/userId'
 import { mount, settle, unmount } from '../../test/gameFormDom'
+import { NO_PLAYERS_MADE, type PlayersMade } from './cacheStore'
 import { CachingClient } from './cachingClient'
 import { EDITS_PLACE } from './editsPlace'
 import type { OutboxListener, OutboxSummary } from './outbox'
@@ -13,7 +15,8 @@ import {
   heldEdits,
   useGameSent,
   useHeldNames,
-  useHeldTeamControl
+  useHeldTeamControl,
+  usePlayersMade
 } from './useOffline'
 
 /** A phone's client with a queue the test sets, and no file or network. */
@@ -277,5 +280,66 @@ describe("a held team's control and the holds' names", () => {
     })
     expect(names).deep.equals({})
     expect(calls).has.length(3)
+  })
+})
+
+describe('the players this phone made, as a screen follows them', () => {
+  const cardId = userIdOfGumbo(5001)
+  const WAITING: PlayersMade = new Map([
+    [5001, { serverId: null, userId: null, cardId }]
+  ])
+  const LANDED: PlayersMade = new Map([
+    [5001, { serverId: 901, userId: userIdOfGumbo(901), cardId }]
+  ])
+  afterEach(unmount)
+
+  it('draws again as he lands, and gives a client that makes nobody the one empty map', async () => {
+    const client = new CachingClient({
+      baseUrl: 'http://x/api/v1',
+      openCache: async () => {
+        throw new Error('no file')
+      }
+    })
+    let made = NO_PLAYERS_MADE
+    client.playersMade = () => made
+    const listeners = new Set<() => void>()
+    client.subscribeOutbox = listener => {
+      const heard = listener as () => void
+      listeners.add(heard)
+      return () => {
+        listeners.delete(heard)
+      }
+    }
+    const seen: PlayersMade[] = []
+    const Reader = (props: {
+      client?: TeamStationClient
+    }): React.ReactElement | null => {
+      seen.push(usePlayersMade(props.client))
+      return null
+    }
+    const tell = async (next: PlayersMade): Promise<void> => {
+      made = next
+      await act(async () => {
+        for (const listener of listeners) listener()
+      })
+    }
+    await mount(<Reader client={client} />)
+    expect(seen).deep.equals([NO_PLAYERS_MADE])
+    await tell(WAITING)
+    await tell(LANDED)
+    // The queue changed, and nobody in the map with it.
+    await tell(LANDED)
+    expect(seen).deep.equals([NO_PLAYERS_MADE, WAITING, LANDED])
+    await unmount()
+    expect(listeners.size).equals(0)
+    seen.length = 0
+    for (const plain of [
+      undefined,
+      new TeamStationClient({ baseUrl: 'http://x/api/v1' })
+    ]) {
+      await mount(<Reader client={plain} />)
+      await unmount()
+    }
+    expect(new Set(seen)).deep.equals(new Set([NO_PLAYERS_MADE]))
   })
 })

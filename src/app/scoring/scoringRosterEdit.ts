@@ -3,6 +3,11 @@ import { rosterFullName } from '../../common/names'
 import { keepsScore } from '../../common/roles'
 import type { GameState, Side } from '../../common/scoring/state'
 import { asGumboId } from '../../common/userId'
+import {
+  madeIdsOf,
+  NO_PLAYERS_MADE,
+  type PlayersMade
+} from '../sync/cacheStore'
 import { byJersey } from './rosterOrder'
 
 /** Prefer the one team where the scorer holds an admin or staff role. */
@@ -63,18 +68,27 @@ function sortName(entry: RosterEntry): string {
   if (entry.nameDetails == null) return entry.shortName
   return rosterFullName({ id: entry.userId, ...entry.nameDetails })
 }
-/** Private names stay in presentation rows, never in the scoring snapshot. */
+/**
+ * Private names stay in presentation rows, never in the scoring snapshot. A
+ * player the phone made (`made`) keeps one key under any of his ids.
+ */
 export function editRosterRows(
   entries: readonly RosterEntry[],
   draft: GameState,
-  side: Side
+  side: Side,
+  made: PlayersMade = NO_PLAYERS_MADE
 ): EditRosterRow[] {
+  const cardOf = (entry: RosterEntry): string => {
+    const localId =
+      entry.gumboId == null ? undefined : madeIdsOf(made, entry.gumboId)[0]
+    return localId == null ? entry.userId : made.get(localId)!.cardId
+  }
   const rows: EditRosterRow[] = entries
     .filter(entry => entry.isPlayer)
     .map(entry => ({
       id: asGumboId(entry.gumboId),
       navigationTitle: entry.shortName,
-      key: `player:${entry.userId}`,
+      key: `player:${cardOf(entry)}`,
       userId: entry.userId,
       name:
         entry.nameDetails == null

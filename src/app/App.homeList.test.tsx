@@ -11,7 +11,11 @@ import { App } from './App'
 import { showRoute } from './navigation/useAddressBar'
 import type { StoredUser } from './platform/storedUser'
 import { HOME_LIST_EXPANDED_KEY } from './screens/homeListExpanded'
-import type { DocumentStore, StoredDocument } from './sync/cacheStore'
+import {
+  type DocumentStore,
+  NO_PLAYERS_MADE,
+  type StoredDocument
+} from './sync/cacheStore'
 
 const ALEX: StoredUser = {
   id: userIdOfGumbo(18),
@@ -27,6 +31,7 @@ function memoryCaches(): (userId: string) => Promise<DocumentStore> {
     files.set(userId, file)
     return {
       read: async key => file.get(key),
+      playersMade: () => NO_PLAYERS_MADE,
       atomically: async () => {
         throw new Error('This file keeps no outbox')
       },
