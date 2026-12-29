@@ -186,7 +186,7 @@ async function removalAndReset(ctx: HarnessContext): Promise<void> {
     assert(!(await r.body(replacement)).includes(text))
   await replacement.m.assertVisible({ text: 'Locked message' })
   await r.shot(replacement, 'reset-awaiting-approval.png')
-  await approve(returning)
+  await approve(r, returning)
   for (const text of [first, second, third]) await r.message(replacement, text)
   const revoked = await r.attach('Hk', 'second-holder')
   await revoked.m.assertVisible({ text: 'Link this device', timeout: 30000 })

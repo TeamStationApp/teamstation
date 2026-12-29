@@ -80,10 +80,11 @@ export async function readChatComposer(
   web?: WebSession
 ): Promise<string> {
   if (web != null) {
-    return await web.page.$eval(
-      '[data-testid="chat-composer"]',
-      node => (node as HTMLTextAreaElement).value
-    )
+    return await web.web.evaluate(() => {
+      const node = document.querySelector('[data-testid="chat-composer"]')
+      if (node === null) throw new Error('No chat composer to read')
+      return (node as HTMLTextAreaElement).value
+    })
   }
   if (platform !== 'ios') return (await m.copyTextFrom(composer)).data
   const { element } = iosPublicRead(
@@ -157,9 +158,10 @@ async function waitForComposer(
     const nodes = flattenPublicHierarchy(await m.hierarchy())
     const labels = nodes.map(node => node.text ?? '')
     if (web != null) {
-      const notices = await web.page.$$eval(
-        '[role="dialog"],[aria-modal="true"]',
-        dialogs => dialogs.map(dialog => dialog.textContent)
+      const notices = await web.web.evaluate(() =>
+        Array.from(
+          document.querySelectorAll('[role="dialog"],[aria-modal="true"]')
+        ).map(dialog => dialog.textContent)
       )
       if (
         notices.some(
@@ -196,7 +198,9 @@ async function waitForComposer(
     } else if (
       nodes.some(node => node.id === composer.id) ||
       (web != null &&
-        (await web.page.$('[data-testid="chat-composer"]')) != null)
+        (await web.web.evaluate(
+          () => document.querySelector('[data-testid="chat-composer"]') != null
+        )))
     ) {
       // Give the initial app-level request and notification dialogs time to mount.
       if (readySince != null && Date.now() - readySince > 1500) return
@@ -204,8 +208,10 @@ async function waitForComposer(
     } else if (!approved) {
       if (web != null)
         labels.push(
-          ...(await web.page.$$eval('[aria-label^="Six-digit code "]', nodes =>
-            nodes.map(node => node.getAttribute('aria-label')!)
+          ...(await web.web.evaluate(() =>
+            Array.from(
+              document.querySelectorAll('[aria-label^="Six-digit code "]')
+            ).map(node => String(node.getAttribute('aria-label')))
           ))
         )
       const code = labels
@@ -253,14 +259,19 @@ export async function chatLinkUi(
   const m: ChatDevice = web?.m ?? ctx.attached(role)
   const room = '/chat/' + encodeURIComponent(f.conversationId)
   if (web != null) {
-    await web.page.browserContext().setCookie({
-      name: 'ts_session',
-      value: (await authenticatedActor(f, f.observer, 'browser')).token,
-      domain: new URL(f.origin).hostname,
-      path: '/',
-      httpOnly: true,
-      secure: true,
-      sameSite: 'Lax'
+    // Through Mason, which every browser serves, as the server sets it.
+    await web.m.setCookies({
+      cookies: [
+        {
+          name: 'ts_session',
+          value: (await authenticatedActor(f, f.observer, 'browser')).token,
+          domain: new URL(f.origin).hostname,
+          path: '/',
+          httpOnly: true,
+          secure: true,
+          sameSite: 'Lax'
+        }
+      ]
     })
     await m.grantPermissions({
       origin: f.origin,
