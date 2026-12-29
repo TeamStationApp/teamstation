@@ -74,6 +74,13 @@ export const REQUEST_CLASSES: RequestClassRow[] = [
     path: /^\/api\/v1\/leagues\/([^/]+)\/umpire-requirements$/
   },
   {
+    // A season's own read (its page's detail); the season's id is in the
+    // conversation slot.
+    name: 'season-read',
+    method: 'GET',
+    path: /^\/api\/v1\/seasons\/([^/]+)$/
+  },
+  {
     name: 'socket',
     method: 'GET',
     path: /^\/socket$/,
@@ -91,6 +98,7 @@ export const RULE_ACTIONS = [
   'fail',
   'defer',
   'empty',
+  'without',
   'hold-then-release',
   'hold-then-fail'
 ] as const
@@ -162,6 +170,8 @@ export interface RuleSpec {
   holdMs?: number
   status?: number
   code?: string
+  /** What `without` leaves out of the JSON object answered. */
+  fields?: string[]
 }
 
 /** An installed rule, as the routes answer it. */
@@ -186,7 +196,8 @@ const RULE_KEYS = new Set([
   'times',
   'holdMs',
   'status',
-  'code'
+  'code',
+  'fields'
 ])
 
 const isInteger = (value: unknown, low: number, high: number): boolean =>
@@ -233,6 +244,15 @@ export function ruleProblem(
     return `holdMs is from 1 to ${HOLD_CAP_MS}`
   if (rule.status !== undefined && !isInteger(rule.status, 400, 599))
     return 'status is from 400 to 599'
+  if ((action === 'without') !== (rule.fields !== undefined))
+    return 'fields go with the action without, and it needs them'
+  if (
+    rule.fields !== undefined &&
+    (!Array.isArray(rule.fields) ||
+      rule.fields.length === 0 ||
+      !rule.fields.every(field => typeof field === 'string' && field !== ''))
+  )
+    return 'fields is a list of names'
   if (rule.code !== undefined) {
     try {
       asErrorCode(rule.code)
@@ -271,6 +291,15 @@ export type RuleEvent =
       /** What a failed request was answered; null for the others. */
       status: number | null
     }
+
+/** A reply's JSON object without `fields`; anything else as it is. */
+export function withoutFields(value: unknown, fields: string[]): unknown {
+  if (value == null || typeof value !== 'object' || Array.isArray(value))
+    return value
+  return Object.fromEntries(
+    Object.entries(value).filter(([name]) => !fields.includes(name))
+  )
+}
 
 /** The timers holds use; the real ones by default, a fake clock in tests. */
 export interface RuleTimers {
@@ -327,6 +356,7 @@ export class RequestRules {
   readonly classes: RequestClassRow[]
   private readonly rules: Rule[] = []
   private next = 1
+  private readonly left = new WeakMap<IncomingMessage, string[]>()
   private readonly onEvent: (event: RuleEvent) => void
   private readonly now: () => number
   private readonly timers: RuleTimers
@@ -401,8 +431,9 @@ export class RequestRules {
 
   /**
    * Does what a claimed rule says to a request: answers `fail` and `empty`
-   * now, and holds the others until they settle, when `forward` sends the
-   * request on or it is failed.
+   * now, forwards a `without` marked for the proxy (`leftOut`), and holds the
+   * others until they settle, when `forward` sends the request on or it is
+   * failed.
    */
   act(
     claimed: RuleView,
@@ -425,6 +456,11 @@ export class RequestRules {
       res.end(JSON.stringify(row?.empty ?? []))
       return
     }
+    if (rule.action === 'without') {
+      this.left.set(req, rule.fields ?? [])
+      forward()
+      return
+    }
     this.hold(rule, request, person, {
       watch: left => {
         res.once('close', left)
@@ -435,6 +471,11 @@ export class RequestRules {
       },
       forward
     })
+  }
+
+  /** What the reply to a request goes on without, when a rule said so. */
+  leftOut(req: IncomingMessage): string[] | undefined {
+    return this.left.get(req)
   }
 
   /**

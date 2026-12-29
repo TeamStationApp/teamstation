@@ -2,11 +2,14 @@ import { expect } from 'chai'
 
 import { launchAppFresh } from '../../../core/cloudPhone'
 import type { FixtureManifest } from '../../../core/fixtures'
+import { eventually } from '../../../core/readback'
+import { BlockedError } from '../../../core/result'
 import {
   defineHarness,
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { recordScreen } from '../../../core/video'
 import { typeKeys } from '../../../rigs/app/keyboardDock'
 import {
   appLink,
@@ -26,9 +29,13 @@ import { navTop } from '../../../rigs/people/pinnedHeadLogic'
 import { insert, newId, stackSql } from '../../../rigs/umpires/seed'
 import { NARROW, openPath, signedIn } from '../../../rigs/umpires/session'
 import { api, bodyText, tap } from '../../../rigs/umpires/web'
+import { apiAs } from '../../schedule/divisions/divisionWeb'
 
 const ASSESSMENTS = 'Player Assessments'
 const DRAFT = 'Draft'
+/** The row's title: an iPhone reads the line beneath it too. */
+const AUTO_SCHEDULER = '^Auto-Scheduler(, .*)?$'
+const PLAYERS = '^Players(, .*)?$'
 
 /**
  * Opens the season and, once it has settled, reads its last rows; then the
@@ -166,7 +173,7 @@ async function whoSees(ctx: HarnessContext): Promise<void> {
 async function boxOf(
   m: ReturnType<HarnessContext['attached']>,
   { id, text }: { id?: string; text?: RegExp }
-): Promise<{ y: number; height: number }> {
+): Promise<{ x: number; y: number; width: number; height: number }> {
   const node = (await shownNodes(m)).find(
     one =>
       (id != null && String(one.id ?? '').endsWith(id)) ||
@@ -177,12 +184,13 @@ async function boxOf(
   return node.bounds
 }
 
-/**
- * On a phone: the season's two last rows clear of the tab bar, its Players
- * with the search docked at the foot and risen over the keyboard, and a
- * player added there, whose toast stands above the dock.
- */
-async function phone(ctx: HarnessContext): Promise<void> {
+/** The app on the row's phone, signed in on the stack as the league's admin. */
+async function adminPhone(ctx: HarnessContext): Promise<{
+  world: FixtureManifest
+  m: ReturnType<HarnessContext['attached']>
+  platform: 'ios' | 'android'
+  appId: string
+}> {
   const world = await ctx.fixture(SEASON_WORLD)
   const platform = ctx.surface === 'ios-app' ? 'ios' : 'android'
   const appId = ctx.app(
@@ -192,22 +200,123 @@ async function phone(ctx: HarnessContext): Promise<void> {
   await launchAppFresh(m, { appId })
   await pointAtStack(m, ctx.stack.origin, appId)
   await ctx.signIn('leagueAdmin', m)
+  return { world, m, platform, appId }
+}
+
+/**
+ * On a phone, a season's page that is open and at rest as the programs' rows
+ * arrive in it, on film. This server sends them with the season, so the page
+ * opens with them; one that does not send them yet is what the page must keep
+ * still for. The fault server stands in for it: the season's first read lacks
+ * the two fields, so the Auto-Scheduler follows Players. Back from Players
+ * reads the season again, held until the page has come to rest; the rows then
+ * come in above the Auto-Scheduler, which slides down to the page's end. The
+ * season has no division, so where they come is in sight without a scroll.
+ * Where each row ends is checked; that they move and never jump is for the
+ * film to show.
+ */
+async function programsArrive(ctx: HarnessContext): Promise<void> {
+  const { world, m, appId } = await adminPhone(ctx)
+  const made = await apiAs(ctx, world, 'leagueAdmin', 'POST', '/seasons', {
+    leagueId: world.ids.harbor,
+    name: 'Fall 2027',
+    startsOn: '2027-09-06',
+    endsOn: '2027-11-20',
+    timezone: 'UTC',
+    idempotencyKey: `${world.nonce}-programs-arrive`
+  })
+  expect(made.status, JSON.stringify(made.body)).equals(201)
+  const season = String(made.body.id)
+  const { control } = ctx.stack
+  if (control === undefined)
+    throw new BlockedError('this stack has no fault server to hold the read')
+  const rule = async (spec: Record<string, unknown>): Promise<string> =>
+    (
+      (await control.call('PUT', 'rules', {
+        class: 'season-read',
+        conversation: season,
+        ...spec
+      })) as { rule: { id: string } }
+    ).rule.id
+
+  const older = await rule({
+    action: 'without',
+    fields: ['canOpenAssessments', 'canOpenDrafts']
+  })
+  await openInApp(m, appId, appLink('/seasons/' + season))
+  await m.assertVisible({ text: AUTO_SCHEDULER, timeout: 20000 })
+  await m.waitForAnimationToEnd()
+  /** How far below the Players row the Auto-Scheduler is, wherever the page is scrolled. */
+  const below = async (): Promise<number> =>
+    (await boxOf(m, { text: new RegExp(AUTO_SCHEDULER) })).y -
+    (await boxOf(m, { text: new RegExp(PLAYERS) })).y
+  const before = await below()
+  await m.assertNotVisible({ text: `^${DRAFT}$` })
+  await m.tapOn({ text: PLAYERS, timeout: 15000 })
+  await m.assertVisible({ id: 'pool-create-player', timeout: 20000 })
+  await m.waitForAnimationToEnd()
+  await control.call('DELETE', `rules/${older}`)
+  const held = await rule({ action: 'defer' })
+
+  await recordScreen(m, ctx.runDir, 'season-page-programs', async () => {
+    await m.tapOn({ text: '^(Back|Go back)$', timeout: 15000 })
+    await m.assertVisible({ text: AUTO_SCHEDULER, timeout: 15000 })
+    // The page rests, open, with the read still held.
+    await pause(AT_REST_MS)
+    await m.assertNotVisible({ text: `^${DRAFT}$` })
+    await control.call('DELETE', `rules/${held}`)
+    await m.assertVisible({ text: `^${ASSESSMENTS}$`, timeout: 15000 })
+    await pause(AT_REST_MS)
+    // It ends under a short phone's tab bar, or past its screen: to the end
+    // of the page.
+    await m.swipe({ start: '50%,60%', end: '50%,30%', duration: 600 })
+    await pause(AT_REST_MS)
+  })
+  const bar = navTop(await shownNodes(m), Infinity)
+  expect(bar, 'the tab bar on show').lessThan(Infinity)
+  const draft = await boxOf(m, { text: /^Draft$/ })
+  const last = await boxOf(m, { text: new RegExp(AUTO_SCHEDULER) })
+  expect(last.y, 'the Auto-Scheduler below Draft').gte(draft.y + draft.height)
+  expect((await below()) - before, 'moved down by the two rows').gt(
+    2 * draft.height
+  )
+  expect(last.y + last.height, 'the last row above the tab bar').lte(bar)
+  await m.takeScreenshot(ctx.artifact('season-page-programs-after.png'))
+}
+
+/** How long the film holds the page at rest, before the rows come and after. */
+const AT_REST_MS = 1500
+const pause = async (ms: number): Promise<void> => {
+  await new Promise(resolve => setTimeout(resolve, ms))
+}
+
+/**
+ * On a phone: the season page, with the programs' rows and then the
+ * Auto-Scheduler last, above the tab bar; its Players with the search docked
+ * at the foot and risen over the keyboard; and a player created there from
+ * the name typed.
+ */
+async function phone(ctx: HarnessContext): Promise<void> {
+  const { world, m, platform, appId } = await adminPhone(ctx)
   const season = '/seasons/' + world.ids.spring2027
   await openInApp(m, appId, appLink(season))
-  await m.scrollUntilVisible({ element: { text: `^${DRAFT}$` } })
+  await m.scrollUntilVisible({ element: { text: AUTO_SCHEDULER } })
+  await m.assertVisible({ text: `^${DRAFT}$` })
   await m.assertVisible({ text: `^${ASSESSMENTS}$` })
-  const last = await boxOf(m, { text: /^Draft$/ })
+  const draft = await boxOf(m, { text: /^Draft$/ })
+  const last = await boxOf(m, { text: new RegExp(AUTO_SCHEDULER) })
+  expect(last.y, 'the Auto-Scheduler below Draft').gte(draft.y + draft.height)
   // The app's own bar on Android, the system's on an iPhone.
   const bar = navTop(await shownNodes(m), Infinity)
   expect(bar, 'the tab bar on show').lessThan(Infinity)
-  expect(last.y + last.height, 'Draft above the tab bar').lte(bar)
-  await m.takeScreenshot(ctx.artifact('season-tools-phone.png'))
+  expect(last.y + last.height, 'the last row above the tab bar').lte(bar)
+  await m.takeScreenshot(ctx.artifact('season-page-after.png'))
 
   await openInApp(m, appId, appLink(season + '/players'))
   await m.assertVisible({ text: '.*59 players$', timeout: 20000 })
   const docked = await boxOf(m, { id: 'search-field-input' })
   await m.tapOn({ id: 'search-field-input' })
-  await typeKeys(m, platform === 'ios', 'Griffey')
+  await typeKeys(m, platform === 'ios', 'Satchel Paige')
   // An iPhone lists the field where it stood until the keyboard has settled.
   let risen = await boxOf(m, { id: 'search-field-input' })
   for (let tries = 0; tries < 10 && risen.y >= docked.y; ++tries) {
@@ -218,24 +327,35 @@ async function phone(ctx: HarnessContext): Promise<void> {
     docked.y - 2 * docked.height
   )
   await m.takeScreenshot(ctx.artifact('season-players-search-phone.png'))
-  await m.hideKeyboard()
-  await m.tapOn({ text: '^Add Player to this season$', timeout: 15000 })
-  await m.tapOn({ text: '^Add Lou Gehrig to this season$', timeout: 20000 })
-  await m.assertVisible({ text: '^Added Lou Gehrig$', timeout: 15000 })
-  const toast = await boxOf(m, { text: /^Added Lou Gehrig$/ })
-  const dock = await boxOf(m, { id: 'search-field-input' })
-  expect(toast.y + toast.height, 'the toast above the dock').lte(dock.y)
+  await m.assertVisible({ text: '^Nothing matches.$', timeout: 20000 })
+  await m.tapOn({ id: 'pool-create-player', timeout: 15000 })
+  await m.assertVisible({ text: '^Create player$', timeout: 15000 })
+  await m.takeScreenshot(ctx.artifact('season-player-create-phone.png'))
+  await m.tapOn({ text: '^Add to season$', timeout: 15000 })
+  await m.assertVisible({ text: '.*60 players$', timeout: 20000 })
+  await m.assertVisible({ text: '^Remove Satchel Paige$', timeout: 15000 })
+  // The dialog leaves the search in sight: over the keyboard that comes back
+  // on an iPhone, and at the foot on Android, whose keyboard stays away.
+  await m.waitForAnimationToEnd()
+  await eventually(async () => {
+    const after = await boxOf(m, { id: 'search-field-input' })
+    expect(after.y, 'the search once the player is made').closeTo(
+      platform === 'ios' ? risen.y : docked.y,
+      2
+    )
+  })
   await m.takeScreenshot(ctx.artifact('season-player-added-phone.png'))
 }
 
 export default defineHarness({
   id: 'league/season/tools',
   title:
-    'Player Assessments and Draft stand at the bottom of a season for whoever may open one, and nowhere on the league',
+    'Player Assessments, Draft and then the Auto-Scheduler end a season, each for whoever may open it, and nowhere on the league',
   kind: 'e2e',
   covers: [
     'src/app/screens/SeasonScreen.tsx',
     'src/app/screens/SeasonPlayersScreen.tsx',
+    'src/app/assessments/PoolSearch.tsx',
     'src/app/screens/LeaguePage.tsx',
     'src/server/assessments/access.ts',
     'src/server/assessments/programs.ts',
@@ -255,7 +375,8 @@ export default defineHarness({
   },
   scenarioOn: {
     'who-sees': ['web-chromium'],
-    phone: ['ios-app', 'android-app']
+    phone: ['ios-app', 'android-app'],
+    'programs-arrive': ['ios-app', 'android-app']
   },
   services: [],
   apps: ['teamstation-ios', 'teamstation-android'],
@@ -265,5 +386,9 @@ export default defineHarness({
   guards: [],
   faults: ['api-500', 'wrong-data', 'hidden-element', 'blank-screen'],
   manual: false,
-  scenarios: { 'who-sees': whoSees, phone }
+  scenarios: {
+    'who-sees': whoSees,
+    phone,
+    'programs-arrive': programsArrive
+  }
 })

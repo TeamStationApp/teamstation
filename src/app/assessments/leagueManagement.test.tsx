@@ -2128,6 +2128,23 @@ describe('adding league players and assessors', () => {
     })
   )
 
+  it('makes no row again when typing pauses, until the answer lands', async () => {
+    const f = setup()
+    const server = new FakeSearchServer()
+    await f.mount('playersAdd', 'sat', server)
+    await searchFor('Search players', 'T')
+    await reply(server, [person(TED, 'Ted Williams', 'Red Sox')])
+    const made = (): unknown[] => {
+      const list = document.querySelector('[data-testid="pool-search-list"]')!
+      return [outerProp(list, 'data'), outerProp(list, 'renderItem')]
+    }
+    const before = made()
+    await searchFor('Search players', 'Te')
+    expect(server.last?.text).eq('Te')
+    expect(made()[0]).eq(before[0])
+    expect(made()[1]).eq(before[1])
+  })
+
   it('asks the Search engine once typing pauses for half a second, with the last text typed', async () => {
     const f = setup()
     const server = new FakeSearchServer()
@@ -2626,7 +2643,7 @@ describe('reviewed enrollment in the league player pool', () => {
         expect(f.calls.filter(c => c[0] === 'enroll')).length(0)
         await click(
           createDistinct
-            ? 'Create a different player with this name'
+            ? 'Create a different player'
             : 'Ted W, Already enrolled · #17 · Comets'
         )
         const decision = f.calls.find(([name]) => name === 'enroll')?.[1][0]

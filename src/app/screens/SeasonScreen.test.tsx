@@ -15,6 +15,7 @@ import {
 } from '../../common/seasons'
 import { seasonPeriodLabel } from '../../common/seasonTimeFrames'
 import { onAndroid } from '../../test/androidFrames'
+import { strengthAtChange, strengthOf } from '../../test/fadeWatch'
 import { copyOf } from '../../test/fadingCopy'
 import { propsAbove, propsOf } from '../../test/fiberProps'
 import { preferMotion } from '../../test/gameFormDom'
@@ -420,7 +421,7 @@ describe('the Season screen', () => {
     expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
   })
 
-  it('ends with Player Assessments and Draft, each for whoever may open one', async () => {
+  it('ends with the Auto-Scheduler, below Player Assessments and Draft, each for whoever may open one', async () => {
     const opens = (assessments: boolean, drafts: boolean): SeasonDetail => ({
       ...spring([division('sea_c', 'C')]),
       canOpenAssessments: assessments,
@@ -435,25 +436,28 @@ describe('the Season screen', () => {
     // The loading words, drawn over the page, have faded.
     await settle(300)
     const page = text()
-    const at = ['Auto-Scheduler', 'Player Assessments', 'Draft'].map(row =>
+    const at = ['Player Assessments', 'Draft', 'Auto-Scheduler'].map(row =>
       page.lastIndexOf(row)
     )
     expect(at).deep.equals([...at].sort((a, b) => a - b))
     expect(at[0]).greaterThan(-1)
     const rows = [...card()!.querySelectorAll('[role="button"]')]
-    expect(rows.at(-1), 'the last row').equals(button('Draft'))
-    expect(page.endsWith(card()!.textContent ?? '-'), 'the last card').equals(
-      true
-    )
+    expect(rows.at(-1), 'the last program').equals(button('Draft'))
+    expect(
+      page.endsWith(button(AUTO_SCHEDULER)!.textContent ?? '-'),
+      'the last row'
+    ).equals(true)
     await press('Player Assessments')
     await press('Draft')
     expect(moves.programs).deep.equals([
       ['assessments', { kind: 'league', id: league.id }, 'szn_spring'],
       ['drafts', { kind: 'league', id: league.id }, 'szn_spring']
     ])
-    // One row goes: the card stays, its other row in it.
+    // One row goes: the card stays, its other row in it. With the test page's
+    // Reduce Motion each change waits for the Auto-Scheduler to fade out.
     f.shown = opens(true, false)
     await showAgain(f)
+    await settle(200)
     await settle(600)
     expect(button('Draft')).equals(undefined)
     expect(button('Player Assessments')).not.equals(undefined)
@@ -461,16 +465,47 @@ describe('the Season screen', () => {
     // The last goes, and the card with it: one Reveal closes around both.
     f.shown = opens(false, false)
     await showAgain(f)
+    await settle(200)
     await settle()
     expect(propsOf<RevealProps>(Reveal).at(-1)!.shown).equals(false)
     expect(card()).equals(null)
+    // The Auto-Scheduler, below it, is there with no program too.
+    expect(button(AUTO_SCHEDULER)).not.equals(undefined)
     // And opens again with its first.
     f.shown = opens(false, true)
     await showAgain(f)
+    await settle(200)
     await settle(600)
     expect(closing()).equals(false)
     expect(button('Draft')).not.equals(undefined)
     expect(button('Player Assessments')).equals(undefined)
+  })
+
+  it('with Reduce Motion, moves the Auto-Scheduler for the programs only while it is faded out', async () => {
+    const opens = (may: boolean): SeasonDetail => ({
+      ...spring([division('sea_c', 'C')]),
+      canOpenAssessments: may,
+      canOpenDrafts: may
+    })
+    const card = (): Element | null =>
+      document.querySelector('[data-testid="season-programs"]')
+    const scheduler = (): HTMLElement => button(AUTO_SCHEDULER)!
+    const f = fake(opens(false))
+    await mount(f)
+    await settle(300)
+    for (const may of [true, false]) {
+      f.shown = opens(may)
+      const strength = strengthAtChange(
+        () => (card() != null) === may,
+        scheduler
+      )
+      await showAgain(f)
+      await settle(200)
+      await settle(400)
+      expect(card() != null).equals(may)
+      expect(strength()).lessThan(0.05)
+      expect(strengthOf(scheduler())).equals(1)
+    }
   })
 
   it('has neither row for somebody who may open none', async () => {

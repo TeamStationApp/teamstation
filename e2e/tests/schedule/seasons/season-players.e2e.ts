@@ -1,11 +1,47 @@
-import { writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
+import type { MotionSamples } from '../../../core/motion'
 import { eventually } from '../../../core/readback'
-import { defineHarness, type HarnessContext } from '../../../core/spec'
-import { apiAs, fill, pathMatches, visit } from '../divisions/divisionWeb'
+import {
+  defineHarness,
+  type HarnessContext,
+  type WebSession
+} from '../../../core/spec'
+import { recordScreen } from '../../../core/video'
+import { expression, waitForExpression } from '../../../core/webReads'
+import { appFetchThroughWindow } from '../../../rigs/appFetch'
+import {
+  addedIs,
+  addOf,
+  poolRows,
+  remove,
+  removeOf,
+  saveIs,
+  search,
+  unlisted
+} from '../../../rigs/league/assessmentPeople'
+import {
+  type Allowance,
+  beforeItsEntrance,
+  headerTitle,
+  judged,
+  labelFadesBack,
+  pageCut,
+  type Painted,
+  recycledRow,
+  resultsSwap,
+  rowsCloseUp,
+  sampled,
+  scaledAway,
+  tickerRestarts,
+  underPlayers
+} from '../../../rigs/league/playersMotion'
+import { scriptLiteral } from '../../../rigs/pageScript'
+import { apiAs, pathMatches, visit } from '../divisions/divisionWeb'
 import {
   bringIntoView,
   hasNamed,
@@ -30,33 +66,38 @@ import {
 } from './seasonlessWeb'
 
 /**
- * A season's players, on the `season-players` world, in a browser (E1 and E2
- * of the Seasons to Divisions 3 plan):
+ * A season's players, on the `season-players` world, in a browser:
  *
  * - `list-add-remove`: from the Season screen its league's admin opens
- *   Players and finds each of its 59 people once, those with a merged account
- *   too; searches a surname; adds a player of last fall, whose card closes
- *   and whose row grows in once the scene has gone; takes him back, whose row
- *   closes; takes back one who is on a team, who keeps his row and loses
- *   Remove. On a team's Add Existing Player the list and the form cross-fade.
- *   On the `seasonless-league` world: the Season screen's Players row, and
- *   Add Existing Player.
+ *   Players, the Add Players screen of assessments and drafts, and finds each
+ *   of its 59 people once, those with a merged account too, whoever is there
+ *   by a team alone locked on; searches the season and the rest of the
+ *   league; adds a player of last fall by keyboard and leaves with Cancel,
+ *   which writes nothing; adds two and takes back two in one Save, which asks
+ *   about the one who is on a team; and keeps everything staged through a
+ *   Save that fails. On a team's Add Existing Player the list and the form
+ *   cross-fade. On the `seasonless-league` world: the Season screen's Players
+ *   row, and Add Existing Player.
+ * - `create-player`: a name nobody has is made from the search, with a birth
+ *   date, and an assessment and a draft of the season find them; a name the
+ *   league has shows its players first; and a create whose answer was lost
+ *   makes one player when it is pressed again. Recorded.
  * - `hidden-from-others`: signed out, as a coach and as a parent the season
  *   has no Players row, its address says who may see it, and the API answers
  *   neither a name nor a count.
  *
  * `list-add-remove-motion` takes the same steps with every state change in
  * `checkMotion`, each report and its strip in the run directory's `motion`,
- * and adds and removes once more with Reduce Motion.
+ * and adds and removes once more with Reduce Motion. A flag stands unless it
+ * is one of the exact cases of `e2e/rigs/league/playersMotion.ts`, which the
+ * run lists in `season-players-motion-accepted.log`.
  */
 
 const WORLD = 'season-players'
 const PLAYERS = 'Players, On a team or added to the season'
-const ADD = 'Add Player to this season'
 const REFUSED = 'Only this league’s administrators can see a season’s players.'
 const SEARCH = 'Search players'
-/** Add Player's own search, over the covered list's of the same name. */
-const SCENE_SEARCH = `[role="dialog"] input[aria-label="${SEARCH}"]`
+const STAYS = 'They stay in the season while they are on one of its teams.'
 /** Those with an account merged into another. */
 const MERGED = { kenGriffey: 'Ken Griffey', randyJohnson: 'Randy Johnson' }
 
@@ -93,87 +134,305 @@ async function listed(
   return { people, total }
 }
 
-/** The names with Remove on show, in page order. */
-async function removable(s: Session): Promise<string[]> {
-  return await labelsOnTop(s.web, label =>
-    /^Remove .* from this season$/.test(label)
+/** What the page has written to the season's players, and what to do to it. */
+interface Writes {
+  /** Each PATCH and POST sent, its method and body. */
+  sent: Array<{ method: string; body: any }>
+  /** Answers the next one 429 without sending it. */
+  refuse: boolean
+  /** Sends the next one, and loses its answer. */
+  lose: boolean
+}
+
+/** Watches the open page's writes to a season's players, through its fetch. */
+async function watchWrites(web: WebSession): Promise<void> {
+  await appFetchThroughWindow({
+    evaluate: async script => await expression(web, script)
+  })
+  await web.m.evalBrowserScript({
+    script: `(function () {
+      if (window.__seasonWrites) return
+      var state = window.__seasonWrites = { sent: [], refuse: false, lose: false }
+      var send = window.fetch.bind(window)
+      window.fetch = function (input, init) {
+        var url = new URL(String(input && input.url ? input.url : input), location.href)
+        var method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase()
+        if (method === 'GET' || !/\\/seasons\\/[^/]+\\/players$/.test(url.pathname))
+          return send(input, init)
+        state.sent.push({ method: method, body: JSON.parse(String(init.body)) })
+        if (state.refuse) {
+          state.refuse = false
+          return Promise.resolve(new Response(
+            JSON.stringify({ code: 'rateLimited', message: 'Too many requests. Try again soon.' }),
+            { status: 429, headers: { 'content-type': 'application/json' } }
+          ))
+        }
+        var answer = send(input, init)
+        if (!state.lose) return answer
+        state.lose = false
+        return answer.then(function () { throw new TypeError('Failed to fetch') })
+      }
+    })()`
+  })
+}
+
+async function writesOf(web: WebSession): Promise<Writes['sent']> {
+  return await expression(web, 'window.__seasonWrites.sent')
+}
+
+async function nextWrite(
+  web: WebSession,
+  what: 'refuse' | 'lose'
+): Promise<void> {
+  await web.m.evalBrowserScript({
+    script: `window.__seasonWrites.${what} = true`
+  })
+}
+
+/** The names the list draws, top to bottom. */
+async function drawn(web: WebSession): Promise<string[]> {
+  return (await poolRows(web)).map(row => row.label.split(', ')[0])
+}
+
+/** Types in the search field and waits until `name` is listed, on or off. */
+async function searchFor(
+  s: Session,
+  value: string,
+  name: string,
+  on: boolean
+): Promise<void> {
+  await search(s.web, SEARCH, value)
+  await addedIs(s.web, name, on)
+}
+
+/** Opens Players from the Season screen beneath it. */
+async function openPlayers(s: Session, players: number): Promise<void> {
+  await bringIntoView(s.web, PLAYERS)
+  await pressNamed(s.web, PLAYERS)
+  await shows(s.web, `Spring 2027 · ${players} players`)
+  await addedIs(s.web, 'Aaron Judge', true)
+  await watchWrites(s.web)
+}
+
+/**
+ * `motion`, taking off its report the flags `allowances` name: each is judged
+ * by the change's own samples, logged in the run, and the others stand. A
+ * name's long line starts its next pass in any of them.
+ */
+async function motionBut(
+  s: Session,
+  label: string,
+  act: () => Promise<unknown>,
+  allowances: () => Allowance[] = () => [],
+  ignore: Parameters<typeof motion>[3] = []
+): Promise<void> {
+  const before = s.reports.length
+  await motion(s, label, act, ignore)
+  const report = s.reports[before]
+  if (report === undefined) return
+  const { samples } = JSON.parse(readFileSync(report.report, 'utf8')) as {
+    samples: MotionSamples
+  }
+  const { stands, allowed } = judged(sampled(samples, report.flags), [
+    tickerRestarts,
+    ...allowances()
+  ])
+  s.reports[before] = { ...report, flags: stands }
+  appendFileSync(
+    s.ctx.artifact('season-players-motion-accepted.log'),
+    `${report.label}: ${allowed.length} accepted, ${stands.length} stand\n` +
+      allowed.map(flag => `  ${flag.kind}: ${flag.detail}\n`).join('')
   )
 }
 
-/** Types in the search on show and waits until its answer is drawn. */
-async function search(s: Session, value: string, text: string): Promise<void> {
-  await fill(s.web, SEARCH, value)
-  await shows(s.web, text)
-  await settle(s.web)
+/**
+ * Runs `act`, reading the shown text `words` once each frame is painted: its
+ * width, and its opacity with what holds it. A message sent from a frame's
+ * callback arrives after that frame's paint.
+ */
+async function paintedThrough(
+  web: WebSession,
+  words: string,
+  act: () => Promise<unknown>
+): Promise<Painted[]> {
+  await web.m.evalBrowserScript({
+    script: `(function () {
+      var words = ${JSON.stringify(words)}
+      var watch = window.__painted = { on: true, seen: [] }
+      var channel = new MessageChannel()
+      channel.port1.onmessage = function () {
+        var found = null
+        var nodes = document.querySelectorAll('div, span, h1, h2, h3')
+        for (var i = 0; i < nodes.length && found === null; i++)
+          if (nodes[i].childElementCount === 0 && nodes[i].textContent === words) found = nodes[i]
+        if (found === null) return
+        var opacity = 1
+        for (var n = found; n !== null; n = n.parentElement)
+          opacity *= Number(getComputedStyle(n).opacity)
+        watch.seen.push([found.getBoundingClientRect().width, opacity])
+      }
+      var frame = function () {
+        if (!watch.on) return
+        channel.port2.postMessage(0)
+        requestAnimationFrame(frame)
+      }
+      requestAnimationFrame(frame)
+    })()`
+  })
+  await act()
+  await settle(web)
+  return await expression(
+    web,
+    '(function () { window.__painted.on = false; return window.__painted.seen })()'
+  )
 }
 
-/** Adds Lou Gehrig, and takes him back, each change watched. */
-async function addAndRemove(
+/** Adds and takes back, each change watched, and leaves nothing changed. */
+async function stageAndCancel(
   s: Session,
-  world: FixtureManifest,
-  frames: boolean
+  world: FixtureManifest
 ): Promise<void> {
   const { ctx, web } = s
-  const gehrig = world.ids.louGehrig
-  await motion(s, 'open Add Player', async () => {
-    await pressNamed(web, ADD)
-    await offered(web, 'Add Lou Gehrig to this season')
-  })
-  await settle(web)
-  await web.m.tapOn({ css: SCENE_SEARCH, timeout: 10000 })
-  await web.m.inputText({ text: 'Gehrig', css: SCENE_SEARCH })
-  await labelled(web, 'Add Joe DiMaggio to this season', true)
-  await offered(web, 'Add Lou Gehrig to this season')
-  await settle(web)
-  await motion(
+  await motionBut(
     s,
-    'add a player: the card closes and the toast rises',
+    'search a surname',
     async () => {
-      await pressNamed(web, 'Add Lou Gehrig to this season')
-      await shows(web, 'Added Lou Gehrig')
-    }
+      await search(web, SEARCH, 'Gehrig')
+      await addedIs(web, 'Lou Gehrig', false)
+    },
+    () => [resultsSwap(s.reduced)]
   )
-  await labelled(web, 'Add Lou Gehrig to this season', true)
-  // The write is there before the scene closes; the list behind has not moved.
-  const { people, total } = await listed(ctx, world)
-  expect(total).equals(60)
-  expect(people.find(one => one.userId === gehrig)).deep.include({
-    added: true,
-    teams: []
-  })
-  // The toast has gone: the check sees the scene leave and the row arrive.
-  await shows(web, 'Added Lou Gehrig', true)
-  await motion(
+  await motionBut(
     s,
-    'close Add Player: the scene leaves, the row grows in',
+    'pick by keyboard: the search clears',
+    async () => {
+      await web.m.pressKey({ key: 'down' })
+      await web.m.pressKey({ key: 'enter' })
+      await addedIs(web, 'Lou Gehrig', true)
+    },
+    () => [resultsSwap(s.reduced)]
+  )
+  expect((await drawn(web))[0], 'the one added, first').equals('Lou Gehrig')
+  expect(
+    await expression(
+      web,
+      `document.activeElement !== null && document.activeElement.getAttribute('aria-label') === '${SEARCH}' && document.activeElement.value === ''`
+    ),
+    'the cursor stays in the empty search'
+  ).equals(true)
+  await saveIs(web, true)
+  await motionBut(
+    s,
+    'switch him off: his row fades, the others move up',
+    async () => {
+      await remove(web, 'Lou Gehrig')
+    },
+    () => (s.reduced ? [recycledRow, rowsCloseUp] : [recycledRow])
+  )
+  await unlisted(web, 'Lou Gehrig')
+  await saveIs(web, false)
+  await motionBut(s, 'a search that finds nobody', async () => {
+    await search(web, SEARCH, 'Zzz')
+    await shows(web, 'Nothing matches.')
+  })
+  await motionBut(s, 'clear the search', async () => {
+    await search(web, SEARCH, '')
+    await addedIs(web, 'Aaron Judge', true)
+  })
+  await searchFor(s, 'Gehrig', 'Lou Gehrig', false)
+  await web.m.tapOn({ css: addOf('Lou Gehrig'), timeout: 15000 })
+  await addedIs(web, 'Lou Gehrig', true)
+  await motionBut(
+    s,
+    'Cancel leaves',
     async () => {
       await pressNamed(web, 'Cancel')
-      await shows(web, '60 players')
-    }
+      await pathMatches(web, new RegExp(`^/seasons/${world.ids.spring2027}$`))
+    },
+    () => (s.reduced ? [pageCut] : [underPlayers, headerTitle('Spring 2027')])
   )
-  await settle(web)
-  await search(s, 'Gehrig', 'Lou Gehrig')
-  await offered(web, 'Remove Lou Gehrig from this season')
-  await motion(s, 'ask to remove him', async () => {
-    await pressNamed(web, 'Remove Lou Gehrig from this season')
-    await shows(web, 'Remove Lou Gehrig from this season?')
-  })
-  if (frames) await shot(s, 'season-player-remove-sheet.png')
-  await motion(s, 'remove him: the sheet leaves, the row closes', async () => {
-    await pressNamed(web, 'Remove Lou Gehrig')
-    await shows(web, '59 players')
-  })
-  await labelled(web, 'Remove Lou Gehrig from this season', true)
-  await eventually(async () => {
-    const after = await listed(ctx, world)
-    expect(after.total).equals(59)
-    expect(after.people.some(one => one.userId === gehrig)).equals(false)
-  })
-  await motion(s, 'clear the search', async () => {
-    await fill(web, SEARCH, '')
-    await shows(web, 'Aaron Judge')
-  })
-  await settle(web)
+  const { people, total } = await listed(ctx, world)
+  expect(total, 'nothing was written').equals(59)
+  expect(people.some(one => one.name === 'Lou Gehrig')).equals(false)
+}
+
+/** Two added and two taken back in one Save, refused once and sent again. */
+async function saveMany(s: Session, world: FixtureManifest): Promise<void> {
+  const { ctx, web } = s
+  const { ids } = world
+  for (const [value, name] of [
+    ['Gehrig', 'Lou Gehrig'],
+    ['DiMaggio', 'Joe DiMaggio']
+  ]) {
+    await searchFor(s, value, name, false)
+    await web.m.tapOn({ css: addOf(name), timeout: 15000 })
+    await addedIs(web, name, true)
+  }
+  for (const [value, name] of [
+    ['Aaron', 'Hank Aaron'],
+    ['Griffey', 'Ken Griffey']
+  ]) {
+    await searchFor(s, value, name, true)
+    await remove(web, name)
+    await addedIs(web, name, false)
+  }
+  await search(web, SEARCH, '')
+  await addedIs(web, 'Joe DiMaggio', true)
+  expect((await drawn(web)).slice(0, 2)).deep.equals([
+    'Joe DiMaggio',
+    'Lou Gehrig'
+  ])
+  await nextWrite(web, 'refuse')
+  const question = 'Remove Ken Griffey from this season?'
+  let painted: Painted[] = []
+  await motionBut(
+    s,
+    'Save asks about one who is on a team',
+    async () => {
+      painted = await paintedThrough(web, question, async () => {
+        await pressNamed(web, 'Save')
+        await shows(web, question)
+      })
+    },
+    () => [labelFadesBack('Save'), beforeItsEntrance(painted)]
+  )
+  await shows(web, STAYS)
+  await pressNamed(web, 'Remove')
+  await shows(web, 'Too many requests. Try again soon.')
+  await motionBut(
+    s,
+    'the question leaves',
+    async () => {
+      await pressNamed(web, 'Cancel')
+      await shows(web, STAYS, true)
+    },
+    () => [scaledAway]
+  )
+  // Nothing was written, and everything is still staged.
+  expect((await listed(ctx, world)).total).equals(59)
+  await addedIs(web, 'Lou Gehrig', true)
+  await unlisted(web, 'Hank Aaron')
+  await saveIs(web, true)
+  await pressNamed(web, 'Save')
+  await shows(web, STAYS)
+  await pressNamed(web, 'Remove')
+  await pathMatches(web, new RegExp(`^/seasons/${ids.spring2027}$`))
+  const sent = await writesOf(web)
+  expect(
+    sent.map(one => one.method),
+    'one request a Save'
+  ).deep.equals(['PATCH', 'PATCH'])
+  expect(sent[1]).deep.equals(sent[0])
+  expect(sent[0].body.add).has.members([ids.louGehrig, ids.joeDiMaggio])
+  expect(sent[0].body.remove).has.members([ids.hankAaron, ids.kenGriffey])
+  const { people, total } = await listed(ctx, world)
+  expect(total).equals(60)
+  const added = (id: string): boolean | undefined =>
+    people.find(one => one.userId === id)?.added
+  expect(added(ids.louGehrig)).equals(true)
+  expect(added(ids.joeDiMaggio)).equals(true)
+  expect(added(ids.hankAaron), 'out of the season').equals(undefined)
+  expect(added(ids.kenGriffey), 'in it by his team alone').equals(false)
 }
 
 /**
@@ -201,13 +460,15 @@ async function listAddRemove(
   const { web } = s
   await open(s, `/seasons/${ids.spring2027}`, 'Spring 2027')
   await bringIntoView(web, PLAYERS)
-  await motion(
+  await motionBut(
     s,
     'open Players',
     async () => {
       await pressNamed(web, PLAYERS)
       await shows(web, 'Spring 2027 · 59 players')
+      await addedIs(web, 'Aaron Judge', true)
     },
+    () => [headerTitle('Spring 2027')],
     // The Season screen's own, taken off the page once Players covers it.
     [
       /^(hero-kind-pill|settings-pill-badge|settings-pill-header-action)$/,
@@ -217,7 +478,9 @@ async function listAddRemove(
   )
   await pathMatches(web, new RegExp(`^/seasons/${ids.spring2027}/players$`))
   await settle(web)
-  await shot(s, 'season-players.png')
+  await watchWrites(web)
+  await shot(s, 'season-players-after.png')
+  await saveIs(web, false)
 
   // Each person once, whichever account a team or the season holds them by.
   const { people, total } = await listed(ctx, world)
@@ -231,52 +494,44 @@ async function listAddRemove(
       added: true
     })
 
-  await motion(s, 'search a surname', async () => {
-    await fill(web, SEARCH, 'Griffey')
-    await shows(web, 'Aaron Judge', true)
-  })
-  await settle(web)
+  await searchFor(s, 'Griffey', 'Ken Griffey', true)
+  expect(await drawn(web), 'Ken Griffey, once').deep.equals(['Ken Griffey'])
   const found = await topText(web)
-  expect(found.split('ken griffey').length - 1, 'Ken Griffey, once').equals(1)
   expect(found).includes('hawks').and.includes('majors')
-  expect(await removable(s)).deep.equals([
-    'Remove Ken Griffey from this season'
-  ])
-  await motion(s, 'a search that finds nobody', async () => {
-    await fill(web, SEARCH, 'Zzz')
-    await shows(web, 'No players match “Zzz”.')
-  })
-  await fill(web, SEARCH, '')
-  await shows(web, 'Aaron Judge')
-  await settle(web)
+  const locked = async (name: string): Promise<boolean> =>
+    await expression(
+      web,
+      `document.querySelector(${JSON.stringify(removeOf(name))}).disabled`
+    )
+  expect(await locked('Ken Griffey')).equals(false)
+  await searchFor(s, 'Judge', 'Aaron Judge', true)
+  expect(await locked('Aaron Judge'), 'there by a team alone').equals(true)
+  await search(web, SEARCH, '')
+  await addedIs(web, 'Bobby Witt', true)
 
-  await addAndRemove(s, world, true)
-
-  // Added and on a team: taken back, he stays, and Remove fades where it stood.
-  await search(s, 'Griffey', 'Ken Griffey')
-  await pressNamed(web, 'Remove Ken Griffey from this season')
-  await shows(
-    web,
-    'They stay in the season while they are on one of its teams.'
-  )
-  await settle(web)
-  await motion(s, 'take back one who is on a team', async () => {
-    await pressNamed(web, 'Remove Ken Griffey')
-    await labelled(web, 'Remove Ken Griffey from this season', true)
-  })
-  await shows(web, 'Ken Griffey')
-  await shows(web, '59 players')
+  await stageAndCancel(s, world)
+  await openPlayers(s, 59)
+  await saveMany(s, world)
   await listAndForm(s, world)
   motionClean(s)
 
   if (checked) {
     const still = await session(w, 'leagueAdmin', PHONE, { reduced: true })
-    await open(
-      still,
-      `/seasons/${ids.spring2027}/players`,
-      'Spring 2027 · 59 players'
+    // `saveMany` left 60. Lou Gehrig goes, to be added again, and Joe DiMaggio
+    // stays: 59 once more. (Hank Aaron, on no team, left the league with the
+    // season, so he can't be put back.)
+    const back = await apiAs(
+      ctx,
+      world,
+      'leagueAdmin',
+      'DELETE',
+      `/seasons/${ids.spring2027}/players/${ids.louGehrig}`
     )
-    await addAndRemove(still, world, false)
+    expect(back.status, JSON.stringify(back.body)).equals(204)
+    expect((await listed(ctx, world)).total).equals(59)
+    await open(still, `/seasons/${ids.spring2027}`, 'Spring 2027')
+    await openPlayers(still, 59)
+    await stageAndCancel(still, world)
     await listAndForm(still, world)
     motionClean(still)
     return
@@ -307,14 +562,18 @@ async function refusals(
   }
   const admin = 'leagueAdmin'
   expect((await ask(admin, 'GET', `${path}?limit=2`)).status).equals(200)
+  // As `saveMany` left it: 60, with neither of the two below.
   const louGehrig = { userId: ids.louGehrig }
+  await ask(admin, 'DELETE', `${path}/${ids.louGehrig}`)
+  await ask(admin, 'DELETE', `${path}/${ids.joeDiMaggio}`)
+  expect((await listed(ctx, world)).total).equals(58)
   expect((await ask(admin, 'POST', path, louGehrig)).status).equals(201)
   // Already there: the same person, and still one row.
   expect((await ask(admin, 'POST', path, louGehrig)).status).within(200, 201)
-  expect((await listed(ctx, world)).total).equals(60)
+  expect((await listed(ctx, world)).total).equals(59)
   const gone = await ask(admin, 'DELETE', `${path}/${ids.louGehrig}`)
   expect(gone.status).within(200, 204)
-  expect((await listed(ctx, world)).total).equals(59)
+  expect((await listed(ctx, world)).total).equals(58)
   // Not an account's id at all.
   const nobody = await ask(admin, 'POST', path, { userId: 'usr_nobody' })
   expect(nobody.status).within(400, 404)
@@ -339,11 +598,15 @@ async function listAndForm(s: Session, world: FixtureManifest): Promise<void> {
     first = labels[0]
   })
   await settle(web)
-  await motion(s, 'choose a player: the list fades to the form', async () => {
-    await pressNamed(web, first)
-    await offered(web, 'Add to Roster')
-  })
-  await motion(s, 'Cancel: the form fades to the list', async () => {
+  await motionBut(
+    s,
+    'choose a player: the list fades to the form',
+    async () => {
+      await pressNamed(web, first)
+      await offered(web, 'Add to Roster')
+    }
+  )
+  await motionBut(s, 'Cancel: the form fades to the list', async () => {
     await pressNamed(web, 'Cancel')
     await labelled(web, 'Add to Roster', true)
   })
@@ -364,6 +627,144 @@ async function seasonAndTeamSettings(w: Seasonless): Promise<void> {
   await shot(s, 'team-add-player-after.png')
 }
 
+/** The value the create dialog's field labelled `label` holds. */
+async function fieldReads(
+  web: WebSession,
+  label: string,
+  value: string
+): Promise<void> {
+  await waitForExpression(
+    web,
+    `Array.from(document.querySelectorAll('input[aria-label="${label}"]')).some(function (n) {
+      return n.getClientRects().length > 0 && n.value === ${scriptLiteral(value)}
+    })`,
+    { timeout: 15000 }
+  )
+}
+
+/** Presses + with `name` in the search, and finds it in the form. */
+async function openCreate(s: Session, name: string): Promise<void> {
+  const [first, last] = name.split(' ')
+  await search(s.web, SEARCH, name)
+  await settle(s.web)
+  await pressNamed(s.web, 'Create player')
+  await fieldReads(s.web, 'First name', first)
+  await fieldReads(s.web, 'Last name', last)
+  await settle(s.web)
+}
+
+/** The season's people of this name, as the API lists them. */
+async function named(
+  ctx: HarnessContext,
+  world: FixtureManifest,
+  name: string
+): Promise<Listed[]> {
+  return (await listed(ctx, world)).people.filter(one => one.name === name)
+}
+
+async function createPlayer(ctx: HarnessContext): Promise<void> {
+  const world = await ctx.fixture(WORLD)
+  const { ids } = world
+  const s = await session(inWorld(ctx, world), 'leagueAdmin', PHONE)
+  const { web } = s
+  const at = `/seasons/${ids.spring2027}/players`
+  await open(s, at, 'Spring 2027 · 59 players')
+  await watchWrites(web)
+
+  await recordScreen(web.m, ctx.runDir, 'season-players', async () => {
+    // Search, pick by keyboard, and switch one off.
+    await searchFor(s, 'Berra', 'Yogi Berra', false)
+    await web.m.pressKey({ key: 'down' })
+    await web.m.pressKey({ key: 'enter' })
+    await addedIs(web, 'Yogi Berra', true)
+    await remove(web, 'Yogi Berra')
+    await settle(web)
+
+    // A name nobody has, with a birth date.
+    await search(web, SEARCH, 'Satchel Paige')
+    await shows(web, 'Nothing matches.')
+    await openCreate(s, 'Satchel Paige')
+    await web.m.tapOn({
+      css: '[data-testid="registration-birth-date"]',
+      timeout: 15000
+    })
+    await pressNamed(web, 'Use date')
+    await settle(web)
+    await pressNamed(web, 'Add to season')
+    await addedIs(web, 'Satchel Paige', true)
+    await shows(web, 'Spring 2027 · 60 players')
+    expect((await drawn(web))[0]).equals('Satchel Paige')
+
+    // A name the league has: its players first, then somebody else of it.
+    await openCreate(s, 'Mel Ott')
+    await pressNamed(web, 'Add to season')
+    await shows(web, 'Choose the player to add')
+    await settle(web)
+    await shot(s, 'season-create-matches.png')
+    await pressNamed(web, 'Create a different player')
+    await shows(web, 'Choose the player to add', true)
+    await shows(web, 'Spring 2027 · 61 players')
+    await settle(web)
+  })
+  const [paige] = await named(ctx, world, 'Satchel Paige')
+  expect(paige).deep.include({ added: true, teams: [] })
+  const registration = await apiAs(
+    ctx,
+    world,
+    'leagueAdmin',
+    'GET',
+    `/leagues/${ids.harbor}/player-registrations/${paige.userId}`
+  )
+  expect(registration.body.birthDate).match(/^\d{4}-\d\d-\d\d$/)
+  const [ott] = await named(ctx, world, 'Mel Ott')
+  expect(ott.userId, 'somebody else of the name').not.equals(ids.melOtt)
+
+  // The answer to the first press is lost: pressing again makes one player.
+  await openCreate(s, 'Rollie Fingers')
+  const before = (await writesOf(web)).length
+  await nextWrite(web, 'lose')
+  await pressNamed(web, 'Add to season')
+  await eventually(async () => {
+    expect(await named(ctx, world, 'Rollie Fingers')).has.length(1)
+  })
+  await settle(web)
+  await pressNamed(web, 'Add to season')
+  await addedIs(web, 'Rollie Fingers', true)
+  const sent = (await writesOf(web)).slice(before)
+  expect(sent).has.length(2)
+  expect(sent[1]).deep.equals(sent[0])
+  expect(await named(ctx, world, 'Rollie Fingers')).has.length(1)
+  // Created at once: there is nothing to save.
+  await saveIs(web, false)
+  await pressNamed(web, 'Cancel')
+
+  // An assessment and a draft of the season offer who was made.
+  for (const [kind, offer] of [
+    ['assessments', 'forAssessment'],
+    ['drafts', 'forDraft']
+  ]) {
+    const made = await apiAs(
+      ctx,
+      world,
+      'leagueAdmin',
+      'POST',
+      `/leagues/${ids.harbor}/${kind}`,
+      { id: randomUUID(), name: `Spring ${kind}`, seasonId: ids.spring2027 }
+    )
+    expect(made.status, JSON.stringify(made.body)).within(200, 201)
+    const found = await apiAs(
+      ctx,
+      world,
+      'leagueAdmin',
+      'GET',
+      `${at}?q=Paige&${offer}=${made.body.id}`
+    )
+    expect(found.body.items.map((one: Listed) => one.userId)).deep.equals([
+      paige.userId
+    ])
+  }
+}
+
 async function hiddenFromOthers(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture(WORLD)
   const w = inWorld(ctx, world)
@@ -380,7 +781,8 @@ async function hiddenFromOthers(ctx: HarnessContext): Promise<void> {
     expect(text).not.includes('59 player')
     expect(text).not.includes('hank aaron')
     expect(text).not.includes('mookie')
-    expect(await hasNamed(s.web, ADD)).equals(false)
+    for (const control of ['Save', 'Create player'])
+      expect(await hasNamed(s.web, control), control).equals(false)
   }
   for (const role of ['coach', 'parent']) {
     const s = await session(w, role, PHONE)
@@ -390,6 +792,19 @@ async function hiddenFromOthers(ctx: HarnessContext): Promise<void> {
       ['GET', `${season}/players`, undefined],
       ['GET', `/users?forSeason=${world.ids.spring2027}`, undefined],
       ['POST', `${season}/players`, { userId: world.ids.louGehrig }],
+      [
+        'POST',
+        `${season}/players`,
+        {
+          name: { firstName: 'Rickey', lastName: 'Henderson' },
+          operationId: 'not-theirs'
+        }
+      ],
+      [
+        'PATCH',
+        `${season}/players`,
+        { add: [], remove: [world.ids.hankAaron] }
+      ],
       ['DELETE', `${season}/players/${world.ids.hankAaron}`, undefined]
     ] as const) {
       const reply = await apiAs(ctx, world, role, method, path, body)
@@ -422,18 +837,21 @@ async function hiddenFromOthers(ctx: HarnessContext): Promise<void> {
 export default defineHarness({
   id: 'schedule/seasons/season-players',
   title:
-    'A season’s players: its league’s admin lists everybody once, searches, adds a player from the league and takes them back; nobody else sees a name or a count, on the web',
+    'A season’s players: its league’s admin lists everybody once, searches, adds and takes back players in one Save, and creates one; nobody else sees a name or a count, on the web',
   kind: 'e2e',
   covers: [
     'src/app/screens/SeasonPlayersScreen.tsx',
-    'src/app/screens/AddSeasonPlayerScene.tsx',
-    'src/app/screens/PersonSearchScene.tsx',
+    'src/app/assessments/PoolSearch.tsx',
+    'src/app/assessments/PlayerMatchReview.tsx',
+    'src/app/assessments/PlayerRegistrationDialog.tsx',
     'src/app/screens/AddPlayerScene.tsx',
     'src/app/screens/SeasonScreen.tsx',
     'src/app/components/CandidateCard.tsx',
     'src/app/components/InPlaceFade.tsx',
     'src/server/routes/seasons.ts',
     'src/server/seasons/players.ts',
+    'src/server/seasons/createPlayer.ts',
+    'src/server/seasons/savePlayers.ts',
     'src/server/users/seasonCandidates.ts',
     'src/server/users/namePages.ts',
     'src/migrate/migrations/158seasonPlayers.ts',
@@ -460,6 +878,7 @@ export default defineHarness({
     'list-add-remove-motion': async ctx => {
       await listAddRemove(ctx, true)
     },
+    'create-player': createPlayer,
     'hidden-from-others': hiddenFromOthers
   }
 })

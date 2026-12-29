@@ -18569,11 +18569,73 @@
     },
     {
       "id": "league/season/tools#phone",
-      "title": "Player Assessments and Draft stand at the bottom of a season for whoever may open one, and nowhere on the league",
+      "title": "Player Assessments, Draft and then the Auto-Scheduler end a season, each for whoever may open it, and nowhere on the league",
       "kind": "e2e",
       "covers": [
         "src/app/screens/SeasonScreen.tsx",
         "src/app/screens/SeasonPlayersScreen.tsx",
+        "src/app/assessments/PoolSearch.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/server/assessments/access.ts",
+        "src/server/assessments/programs.ts",
+        "src/server/groups/publicSummary.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "season-players"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "league/season/tools",
+      "file": "e2e/tests/league/season/tools.e2e.ts"
+    },
+    {
+      "id": "league/season/tools#programs-arrive",
+      "title": "Player Assessments, Draft and then the Auto-Scheduler end a season, each for whoever may open it, and nowhere on the league",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/SeasonPlayersScreen.tsx",
+        "src/app/assessments/PoolSearch.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/server/assessments/access.ts",
         "src/server/assessments/programs.ts",
@@ -18629,11 +18691,12 @@
     },
     {
       "id": "league/season/tools#who-sees",
-      "title": "Player Assessments and Draft stand at the bottom of a season for whoever may open one, and nowhere on the league",
+      "title": "Player Assessments, Draft and then the Auto-Scheduler end a season, each for whoever may open it, and nowhere on the league",
       "kind": "e2e",
       "covers": [
         "src/app/screens/SeasonScreen.tsx",
         "src/app/screens/SeasonPlayersScreen.tsx",
+        "src/app/assessments/PoolSearch.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/server/assessments/access.ts",
         "src/server/assessments/programs.ts",
@@ -62394,19 +62457,75 @@
       "file": "e2e/tests/schedule/seasons/season-picker-device.e2e.ts"
     },
     {
-      "id": "schedule/seasons/season-players#hidden-from-others",
-      "title": "A season’s players: its league’s admin lists everybody once, searches, adds a player from the league and takes them back; nobody else sees a name or a count, on the web",
+      "id": "schedule/seasons/season-players#create-player",
+      "title": "A season’s players: its league’s admin lists everybody once, searches, adds and takes back players in one Save, and creates one; nobody else sees a name or a count, on the web",
       "kind": "e2e",
       "covers": [
         "src/app/screens/SeasonPlayersScreen.tsx",
-        "src/app/screens/AddSeasonPlayerScene.tsx",
-        "src/app/screens/PersonSearchScene.tsx",
+        "src/app/assessments/PoolSearch.tsx",
+        "src/app/assessments/PlayerMatchReview.tsx",
+        "src/app/assessments/PlayerRegistrationDialog.tsx",
         "src/app/screens/AddPlayerScene.tsx",
         "src/app/screens/SeasonScreen.tsx",
         "src/app/components/CandidateCard.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/server/routes/seasons.ts",
         "src/server/seasons/players.ts",
+        "src/server/seasons/createPlayer.ts",
+        "src/server/seasons/savePlayers.ts",
+        "src/server/users/seasonCandidates.ts",
+        "src/server/users/namePages.ts",
+        "src/migrate/migrations/158seasonPlayers.ts",
+        "src/server/dev/fixtures/seasonPlayers.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "season-players",
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "schedule/seasons/season-players",
+      "file": "e2e/tests/schedule/seasons/season-players.e2e.ts"
+    },
+    {
+      "id": "schedule/seasons/season-players#hidden-from-others",
+      "title": "A season’s players: its league’s admin lists everybody once, searches, adds and takes back players in one Save, and creates one; nobody else sees a name or a count, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/SeasonPlayersScreen.tsx",
+        "src/app/assessments/PoolSearch.tsx",
+        "src/app/assessments/PlayerMatchReview.tsx",
+        "src/app/assessments/PlayerRegistrationDialog.tsx",
+        "src/app/screens/AddPlayerScene.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/components/CandidateCard.tsx",
+        "src/app/components/InPlaceFade.tsx",
+        "src/server/routes/seasons.ts",
+        "src/server/seasons/players.ts",
+        "src/server/seasons/createPlayer.ts",
+        "src/server/seasons/savePlayers.ts",
         "src/server/users/seasonCandidates.ts",
         "src/server/users/namePages.ts",
         "src/migrate/migrations/158seasonPlayers.ts",
@@ -62445,18 +62564,21 @@
     },
     {
       "id": "schedule/seasons/season-players#list-add-remove",
-      "title": "A season’s players: its league’s admin lists everybody once, searches, adds a player from the league and takes them back; nobody else sees a name or a count, on the web",
+      "title": "A season’s players: its league’s admin lists everybody once, searches, adds and takes back players in one Save, and creates one; nobody else sees a name or a count, on the web",
       "kind": "e2e",
       "covers": [
         "src/app/screens/SeasonPlayersScreen.tsx",
-        "src/app/screens/AddSeasonPlayerScene.tsx",
-        "src/app/screens/PersonSearchScene.tsx",
+        "src/app/assessments/PoolSearch.tsx",
+        "src/app/assessments/PlayerMatchReview.tsx",
+        "src/app/assessments/PlayerRegistrationDialog.tsx",
         "src/app/screens/AddPlayerScene.tsx",
         "src/app/screens/SeasonScreen.tsx",
         "src/app/components/CandidateCard.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/server/routes/seasons.ts",
         "src/server/seasons/players.ts",
+        "src/server/seasons/createPlayer.ts",
+        "src/server/seasons/savePlayers.ts",
         "src/server/users/seasonCandidates.ts",
         "src/server/users/namePages.ts",
         "src/migrate/migrations/158seasonPlayers.ts",
@@ -62495,18 +62617,21 @@
     },
     {
       "id": "schedule/seasons/season-players#list-add-remove-motion",
-      "title": "A season’s players: its league’s admin lists everybody once, searches, adds a player from the league and takes them back; nobody else sees a name or a count, on the web",
+      "title": "A season’s players: its league’s admin lists everybody once, searches, adds and takes back players in one Save, and creates one; nobody else sees a name or a count, on the web",
       "kind": "e2e",
       "covers": [
         "src/app/screens/SeasonPlayersScreen.tsx",
-        "src/app/screens/AddSeasonPlayerScene.tsx",
-        "src/app/screens/PersonSearchScene.tsx",
+        "src/app/assessments/PoolSearch.tsx",
+        "src/app/assessments/PlayerMatchReview.tsx",
+        "src/app/assessments/PlayerRegistrationDialog.tsx",
         "src/app/screens/AddPlayerScene.tsx",
         "src/app/screens/SeasonScreen.tsx",
         "src/app/components/CandidateCard.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/server/routes/seasons.ts",
         "src/server/seasons/players.ts",
+        "src/server/seasons/createPlayer.ts",
+        "src/server/seasons/savePlayers.ts",
         "src/server/users/seasonCandidates.ts",
         "src/server/users/namePages.ts",
         "src/migrate/migrations/158seasonPlayers.ts",

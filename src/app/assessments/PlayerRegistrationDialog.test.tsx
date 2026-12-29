@@ -1,12 +1,14 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React from 'react'
+import { Text } from 'react-native'
 
 import {
   fill,
   find,
   mount,
   press,
+  redraw,
   settle,
   text,
   unmount
@@ -100,6 +102,27 @@ describe('a player registration over another administrator’s change', function
     await press('Add to pool')
     expect(created).deep.equals([{ firstName: 'Sam', lastName: 'Rivera' }])
   })
+
+  it('opens with the name it is given, under the button it is given', async function () {
+    const created: NewLeaguePlayer[] = []
+    await mount(
+      <PlayerRegistrationDialog
+        kind="create"
+        name={{ firstName: 'Satchel', lastName: 'Paige' }}
+        label="Add to season"
+        busy={false}
+        error=""
+        onCreate={player => {
+          created.push(player)
+        }}
+        onClose={() => undefined}
+      />
+    )
+    await settle(0)
+    expect(find('Add to pool')).equals(undefined)
+    await press('Add to season')
+    expect(created).deep.equals([{ firstName: 'Satchel', lastName: 'Paige' }])
+  })
 })
 
 describe('the player dialog’s pages', function () {
@@ -154,6 +177,35 @@ describe('the player dialog’s pages', function () {
     await settle(500)
     expect(text()).includes('Current birth date2015-08-12')
     expect(pages()).deep.equals(['conflict:2015-08-12'])
+  })
+
+  it('cross-fade: the form, and the players of the name entered', async function () {
+    const dialog = (review?: React.ReactNode): React.ReactElement => (
+      <PlayerRegistrationDialog
+        kind="create"
+        name={{ firstName: 'Mel', lastName: 'Ott' }}
+        review={review}
+        busy={false}
+        error=""
+        onCreate={() => undefined}
+        onClose={() => undefined}
+      />
+    )
+    await mount(dialog())
+    expect(pages()).deep.equals(['form'])
+    await redraw(dialog(<Text>Choose the player to add</Text>))
+    expect(pages()).deep.equals(['form leaving', 'matches'])
+    await settle(500)
+    expect(pages()).deep.equals(['matches'])
+    expect(text()).includes('Choose the player to add')
+    // Back on the form, the name is as it was left.
+    await redraw(dialog())
+    await settle(500)
+    expect(pages()).deep.equals(['form'])
+    expect(
+      document.querySelector<HTMLInputElement>('input[aria-label="Last name"]')!
+        .value
+    ).equals('Ott')
   })
 })
 

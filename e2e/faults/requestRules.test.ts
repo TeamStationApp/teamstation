@@ -16,7 +16,8 @@ import {
   ruleProblem,
   type RuleSpec,
   rulesRoute,
-  type RuleTimers
+  type RuleTimers,
+  withoutFields
 } from './requestRules'
 
 const C = '/api/v1/chat/conversations/cnv_1'
@@ -258,6 +259,58 @@ describe('the live-streams class', function () {
       ['rule-matched', 'live-streams', 'g1'],
       ['rule-settled', 'release', 'forwarded']
     ])
+  })
+})
+
+describe('a rule that leaves fields out', function () {
+  it('names a season’s own read by its season', function () {
+    expect(requestClass('GET', '/api/v1/seasons/sea_1')).deep.equals({
+      class: 'season-read',
+      method: 'GET',
+      path: '/api/v1/seasons/sea_1',
+      conversation: 'sea_1',
+      query: {}
+    })
+    expect(requestClass('PATCH', '/api/v1/seasons/sea_1')).equals(null)
+    expect(requestClass('GET', '/api/v1/seasons/sea_1/players')).equals(null)
+  })
+
+  it('needs the fields, and only it takes them', function () {
+    const rule = { class: 'season-read', action: 'without' }
+    expect(ruleProblem({ ...rule, fields: ['canOpenDrafts'] })).equals(null)
+    const refused: unknown[] = [
+      rule,
+      { ...rule, fields: [] },
+      { ...rule, fields: [''] },
+      { ...rule, fields: 'canOpenDrafts' },
+      { ...rule, action: 'fail', fields: ['canOpenDrafts'] }
+    ]
+    for (const body of refused)
+      expect(ruleProblem(body), JSON.stringify(body)).a('string')
+  })
+
+  it('forwards the request marked, and no other', function () {
+    const { rules } = rulesWith()
+    rules.install({
+      class: 'season-read',
+      action: 'without',
+      fields: ['canOpenDrafts'],
+      times: 1
+    })
+    const request = classed('GET', '/api/v1/seasons/sea_1')
+    const x = exchange()
+    expect(run(rules, request, null, x)).equals(true)
+    expect([x.forwarded(), x.res.ended]).deep.equals([1, false])
+    expect(rules.leftOut(x.req)).deep.equals(['canOpenDrafts'])
+    const next = exchange()
+    expect(run(rules, request, null, next)).equals(false)
+    expect(rules.leftOut(next.req)).equals(undefined)
+  })
+
+  it('takes them off an object, and leaves anything else', function () {
+    expect(withoutFields({ a: 1, b: 2 }, ['b', 'c'])).deep.equals({ a: 1 })
+    for (const value of [null, 'b', [{ b: 1 }]])
+      expect(withoutFields(value, ['b'])).equals(value)
   })
 })
 

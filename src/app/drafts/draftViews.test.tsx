@@ -540,14 +540,14 @@ describe('league draft screens', () => {
         expect(
           stackGap(
             words('Choose the player to add'),
-            button('Create a different player with this name')
+            button('Create a different player')
           )
         ).eq('16px')
         expect(() => button('Rod C, Existing player')).to.throw()
         expect(text()).includes('Find by team or division')
         const choice = selectExisting
           ? 'Rod C, Existing player · Comets'
-          : 'Create a different player with this name'
+          : 'Create a different player'
         if (!selectExisting) {
           await click('Find by team or division')
           expect(calls).length(1)
@@ -638,11 +638,88 @@ describe('league draft screens', () => {
     const enabled = (label: string): boolean =>
       button(label).getAttribute('aria-disabled') !== 'true'
     expect(enabled('Rod C, Existing player · Comets')).eq(true)
-    expect(enabled('Create a different player with this name')).eq(true)
+    expect(enabled('Create a different player')).eq(true)
     await click('Rod C, Existing player · Comets')
     expect(calls).length(3)
     expect(calls[2].operationId).eq(calls[1].operationId)
     expect(calls[2]).includes({ matchUserId: 'comet', registrationVersion: 2 })
+  })
+  it('cancels the choice of a player with nobody added, and asks afresh the next time', async () => {
+    const restore = preferMotion(false)
+    try {
+      const b = board()
+      b.state = 'setup'
+      b.canAdmin = true
+      const calls: Array<Record<string, unknown>> = []
+      const client = {
+        group: async () => ({ children: [] }),
+        assessments: {
+          search: async () => ({ items: [], nextCursor: null })
+        },
+        drafts: {
+          board: async () => structuredClone(b),
+          setup: async (
+            _league: string,
+            _draft: string,
+            _v: number,
+            _action: string,
+            payload: Record<string, unknown>
+          ) => {
+            calls.push(payload)
+            if (payload.matchUserId == null)
+              throw conflict('Choose the matching player', {
+                matches: ['Falcons', 'Comets'].map(team => ({
+                  userId: team,
+                  name: 'Rod C',
+                  sources: [team],
+                  registrationVersion: 1
+                }))
+              })
+          }
+        }
+      } as unknown as TeamStationClient
+      close = await mountAssessment(
+        <LeagueDraftScreen
+          client={client}
+          leagueId="league"
+          recordId="draft"
+          userId="admin"
+          onOpen={() => {}}
+          onAssessment={() => {}}
+          onBack={() => {}}
+        />
+      )
+      const heading = 'Choose the player to add'
+      const left = async (): Promise<void> => {
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 600))
+        })
+        expect(text()).not.includes(heading)
+      }
+      const enter = async (): Promise<void> => {
+        await click('Create player')
+        await changeField('First name', 'Rod')
+        await changeField('Last name', 'Carew')
+        await click('Add to pool')
+        expect(text()).includes(heading)
+      }
+      await click('Add player manually')
+      await enter()
+      await click('Cancel')
+      await left()
+      expect(calls).length(1)
+      await enter()
+      await click('Rod C, Existing player · Comets')
+      expect(calls).length(3)
+      expect(calls[1].operationId).not.eq(calls[0].operationId)
+      expect(calls[2]).includes({
+        matchUserId: 'Comets',
+        operationId: calls[1].operationId
+      })
+      await left()
+    } finally {
+      restore()
+    }
   })
   it('shows live source attribution and preserves a manual unrated player in the available pool', async () => {
     const b = board()

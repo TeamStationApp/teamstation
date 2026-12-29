@@ -22,7 +22,7 @@ import Animated, {
   useSharedValue
 } from 'react-native-reanimated'
 
-import type { TeamStationClient } from '../../common/api'
+import type { Page, TeamStationClient } from '../../common/api'
 import type { PoolCandidate } from '../../common/assessmentEnrollment'
 import type { DraftTeamCandidate } from '../../common/leagueDrafts'
 import {
@@ -34,12 +34,15 @@ import type { SearchSocketStatus } from '../../common/searchSocket'
 import { Button } from '../components'
 import { CancelAction } from '../components/CancelAction'
 import { Expanding } from '../components/Expanding'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { listGap } from '../components/listGap'
+import { PagedListEmpty, PagedListEnd } from '../components/PagedListEnd'
 import { DialogStack, PickerDialog } from '../components/PickerDialog'
 import { RoundIconButton } from '../components/RoundIconButton'
 import { SaveAction } from '../components/SaveAction'
 import { SEARCH_FIELD_HEIGHT, SearchField } from '../components/SearchField'
 import { SearchResultRow } from '../components/SearchResultRow'
+import { StateCrossFade } from '../components/StateCrossFade'
 import {
   EXIT_MS,
   type StateMotion,
@@ -48,11 +51,15 @@ import {
 } from '../components/stateMotion'
 import { useSearchSocket } from '../hooks/searchSocketFactory'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
+import { usePagedList } from '../hooks/usePagedList'
+import { useReadSignal } from '../hooks/useReadSignal'
 import { CANDIDATE_DEBOUNCE_MS } from '../hooks/useRosterCandidates'
+import { dismissKeyboard } from '../screens/SearchDock'
 import { randomUuid } from '../stream/randomUuid'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
 import { useUnsavedWarning } from '../umpires/UmpireSelector'
+import { PlayerMatchReview } from './PlayerMatchReview'
 import {
   type NewLeaguePlayer,
   PlayerRegistrationDialog
@@ -98,13 +105,62 @@ export interface RemovalWarning {
   choices: PoolChoice[]
 }
 
+/** Somebody a caller's own list answers. */
+export interface PoolPerson extends PoolChoice {
+  /** Already added: their switch is on. */
+  added: boolean
+  /** Whether that switch may be turned off. */
+  removable: boolean
+}
+
+/** A list its caller reads, in place of the league's own search. */
+export interface PoolList {
+  /**
+   * A page of those `text` finds, or with no text of everybody added: the
+   * first with `after` null, else the one its `nextCursor` names.
+   */
+  read: (
+    text: string,
+    after: string | null,
+    signal: AbortSignal
+  ) => Promise<{ items: PoolPerson[]; nextCursor: string | null }>
+  /** What it says when nobody is added. */
+  nobody: string
+}
+
+/** One of the players a create finds of the name entered. */
+export interface PoolMatch {
+  userId: string
+  name: string
+  registrationVersion: number
+  sources?: string[]
+  enrolled: boolean
+}
+
+/** Whom a create means, once its matches have been shown. */
+export type PoolMatchChoice =
+  | { matchUserId: string; registrationVersion: number }
+  | { createDistinct: true }
+
+/** What a create of a `list` answers: the player, or whom it may mean. */
+export type PoolCreated = { person: PoolPerson } | { matches: PoolMatch[] }
+
 interface Props {
   client: TeamStationClient
-  leagueId: string
+  /** Whose people or teams are searched; a `list` searches for itself. */
+  leagueId?: string
   seasonId?: string
   role: Role
-  /** Those already added, listed with their red X. */
-  selected: readonly PoolChoice[]
+  /** Those already added, listed with their red X; a `list` reads its own. */
+  selected?: readonly PoolChoice[]
+  /** Reads the rows here, for the whole list and for each search. */
+  list?: PoolList
+  /** The heading, else what `role` adds. */
+  title?: string
+  /** A line under the heading. */
+  subtitle?: string
+  /** What the create dialog's button says. */
+  createLabel?: string
   /** Whether one already added may be removed here. */
   removable?: boolean
   /**
@@ -119,7 +175,35 @@ interface Props {
   onDone: (changes: PoolChanges) => Promise<void>
   /** What to confirm before these removals, or null for nothing. */
   confirmRemoval?: (removed: PoolChoice[]) => Promise<RemovalWarning | null>
-  onCreate?: (name: NewLeaguePlayer, operationId: string) => Promise<void>
+  /**
+   * Creates a player. With a `list` it answers the player, who is drawn first,
+   * or the matches to choose among, and is then called with the choice.
+   */
+  onCreate?: (
+    name: NewLeaguePlayer,
+    operationId: string,
+    choice?: PoolMatchChoice
+  ) => Promise<PoolCreated> | Promise<void>
+}
+
+/** What a `list` has drawn last, kept until the next answer lands. */
+interface Drawn {
+  /** Whether it is a search's, or everybody added. */
+  search: boolean
+  people: readonly PoolPerson[]
+  state: 'players' | 'loading' | 'failed' | 'nobody' | 'no match'
+}
+
+const NOBODY: readonly PoolChoice[] = []
+/** Nothing found: one array, so that what is made of it is not made again. */
+const NONE_FOUND: Row[] = []
+const personId = (person: PoolPerson): string => person.id
+
+/** A typed name in the form's two parts: its last word is the last name. */
+function typedName(text: string): { firstName: string; lastName: string } {
+  const words = text.split(/\s+/)
+  const lastName = words.pop() ?? ''
+  return { firstName: words.join(' '), lastName }
 }
 
 /** A row of the list: the Search screen's result, and the choice it is. */
@@ -339,13 +423,21 @@ function rowOfResult(result: SearchPersonResult): Row {
  * until the staged set differs from the saved one, and applies them all
  * (after `confirmRemoval`'s warning, when it gives one); Cancel leaves with
  * nothing written.
+ *
+ * With a `list` its caller reads the rows (a season's players): everybody
+ * added is read a page at a time, a search asks the same reader and opens no
+ * socket, and its loading, failed and empty states stand in the list's place.
  */
 export function PoolSearch({
   client,
   leagueId,
   seasonId,
   role,
-  selected,
+  selected = NOBODY,
+  list: own,
+  title: heading,
+  subtitle,
+  createLabel,
   removable = true,
   details,
   onBack,
@@ -373,7 +465,17 @@ export function PoolSearch({
   const [next, setNext] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [creating, setCreating] = useState<string | null>(null)
+  const [creating, setCreating] = useState<{
+    /** Kept from the first press until the dialog closes. */
+    operationId: string
+    /** What was typed in the search, which a `list` takes as the name. */
+    name?: { firstName: string; lastName: string }
+  } | null>(null)
+  // The players of the name entered, to choose among, kept as it closes.
+  const [review, setReview] = useState<{
+    player: NewLeaguePlayer
+    matches: PoolMatch[]
+  } | null>(null)
   const [warning, setWarning] = useState<{
     warning: RemovalWarning
     changes: PoolChanges
@@ -404,13 +506,17 @@ export function PoolSearch({
     }, EXIT_MS)
     leaveTimers.current.add(timer)
   }
+  // A caller's own list: whoever it has answered, as they were read, and of
+  // them those made here.
+  const people = useRef(new Map<string, PoolPerson>())
+  const created = useRef(new Set<string>())
   const working = useRef(false)
   const generation = useRef(0)
   const text = query.trim().slice(0, SEARCH_TEXT_MAX)
   // Teams come from the pool route, so their page opens no socket. Undefined
   // while it is being made: nothing is asked yet.
-  const peopleSocket = useSearchSocket(client, role !== 'team')
-  const viaHttp = peopleSocket === null
+  const peopleSocket = useSearchSocket(client, role !== 'team' && own == null)
+  const viaHttp = own == null && peopleSocket === null
   const [status, setStatus] = useState<SearchSocketStatus>('connecting')
   const [answer, setAnswer] = useState<{
     text: string
@@ -465,14 +571,16 @@ export function PoolSearch({
   // The socket is asked once typing pauses, as the pool route is. Text the
   // field already held when it last paused (back after a clear, say) is
   // asked at once, and so is a re-ask for the same text.
-  const pausedText = useDebouncedValue(text, CANDIDATE_DEBOUNCE_MS)
+  const asking = `${createdCount} ${text}`
+  const paused = useDebouncedValue(asking, CANDIDATE_DEBOUNCE_MS)
+  const pausedText = paused.slice(paused.indexOf(' ') + 1)
   useEffect(() => {
     if (peopleSocket == null || text === '' || text !== pausedText) return
     const seq = peopleSocket.search({
       text,
       location: null,
       mode: 'people',
-      forLeague: leagueId,
+      forLeague: leagueId!,
       leagueRole: role === 'assessor' ? 'assessor' : 'player'
     })
     asked.current = { seq, text }
@@ -485,8 +593,8 @@ export function PoolSearch({
       const params = new URLSearchParams({ q: text, limit: '50' })
       if (after != null) params.set('after', after)
       if (role === 'team')
-        return await client.drafts.teams(leagueId, seasonId!, params)
-      return await client.assessments.search(leagueId, role, params)
+        return await client.drafts.teams(leagueId!, seasonId!, params)
+      return await client.assessments.search(leagueId!, role, params)
     },
     [client, leagueId, seasonId, text, role]
   )
@@ -539,19 +647,54 @@ export function PoolSearch({
       setNext(page.nextCursor)
     }
   }
-  const added = useMemo(
+  const hasOwn = own != null
+  // Everybody added stays read while a search is asked beside it, so
+  // clearing the field draws them at once.
+  const everybodySignal = useReadSignal('everybody')
+  const foundSignal = useReadSignal(pausedText)
+  const readOwn = async (
+    asked: string,
+    cursor: string | null,
+    signal: AbortSignal
+  ): Promise<Page<PoolPerson>> => {
+    const page = await own!.read(asked, cursor, signal)
+    for (const person of page.items) people.current.set(person.id, person)
+    return { ...page, prevCursor: null, anchorId: null, counts: null }
+  }
+  const everybody = usePagedList<PoolPerson>({
+    listKey: 'everybody',
+    keyOf: personId,
+    auto: hasOwn,
+    read: async cursor => await readOwn('', cursor, everybodySignal())
+  })
+  const ownFound = usePagedList<PoolPerson>({
+    // Whoever is made here is found by the next search of the same text. The
+    // count waits with the text: making them clears the field, and the text
+    // that was in it is not asked again. Without a `list` nothing is read
+    // here, so its key stays, and a pause in typing draws nothing again.
+    listKey: hasOwn ? paused : '',
+    keyOf: personId,
+    auto: hasOwn && pausedText !== '',
+    read: async cursor => await readOwn(pausedText, cursor, foundSignal())
+  })
+  const selectedIds = useMemo(
     () => new Set(selected.map(choice => choice.id)),
     [selected]
   )
+  const isAdded = useCallback(
+    (id: string): boolean =>
+      people.current.get(id)?.added ?? selectedIds.has(id),
+    [selectedIds]
+  )
   const isOn = useCallback(
-    (id: string): boolean => staged.get(id)?.on ?? added.has(id),
-    [staged, added]
+    (id: string): boolean => staged.get(id)?.on ?? isAdded(id),
+    [staged, isAdded]
   )
   const stage = (choice: PoolChoice, on: boolean): void => {
     setStaged(old => new Map(old).set(choice.id, { choice, on }))
   }
   const changed = [...staged.values()].some(
-    ({ choice, on }) => on !== added.has(choice.id)
+    ({ choice, on }) => on !== isAdded(choice.id)
   )
   useUnsavedWarning(changed)
   // Each row is built once for what it is drawn from (a found result, a
@@ -569,7 +712,34 @@ export function PoolSearch({
     },
     []
   )
+  // What the caller's own list draws: everybody added, or what a search found.
+  // While a search is asked, what stood before it stays.
+  const ownList = text === '' ? everybody : ownFound
+  const ownAnswered = text === '' || paused === asking
+  const ownState = ((): Drawn['state'] => {
+    if (!ownAnswered || ownList.loading) return 'loading'
+    if (ownList.rows.length > 0) return 'players'
+    if (ownList.error != null || ownList.failed) return 'failed'
+    return text === '' ? 'nobody' : 'no match'
+  })()
+  const drawnBefore = useRef<Drawn>({
+    search: false,
+    people: [],
+    state: 'loading'
+  })
+  const waits =
+    text !== '' &&
+    ownState === 'loading' &&
+    drawnBefore.current.state !== 'loading' &&
+    drawnBefore.current.state !== 'failed'
+  const ownDrawn: Drawn = waits
+    ? drawnBefore.current
+    : { search: text !== '', people: ownList.rows, state: ownState }
+  drawnBefore.current = ownDrawn
   const answered = answer?.text === text
+  // What is listed goes by whether anything is typed, not by each letter,
+  // and a caller's own list by its answers alone.
+  const cleared = hasOwn || text === ''
   // The last answer stays drawn until the next one lands, as on the Search
   // screen: a row in both stays mounted and redraws in place, and only one
   // new to the list fades in. With the field empty the engine finds nobody.
@@ -579,26 +749,57 @@ export function PoolSearch({
         ? items.map(item =>
             rowFor(item, role, () => rowOfCandidate(item, role))
           )
-        : text === '' || answer == null
-          ? []
+        : cleared || answer == null
+          ? NONE_FOUND
           : answer.results.flatMap(result =>
               result.kind === 'person'
                 ? [rowFor(result, null, () => rowOfResult(result))]
                 : []
             ),
-    [viaHttp, items, role, text, answer, rowFor]
+    [viaHttp, items, role, cleared, answer, rowFor]
   )
   // Whether the list draws the answer to the text in the field.
-  const settled = viaHttp ? itemsFor === text : text === '' || answered
+  const settled =
+    own != null
+      ? !waits && ownState !== 'loading'
+      : viaHttp
+        ? itemsFor === text
+        : text === '' || answered
+  const { search: ownSearch, people: ownPeople } = ownDrawn
   const listed = useMemo(
-    () => new Set(found.map(row => row.choice.id)),
-    [found]
+    () =>
+      new Set(
+        !hasOwn
+          ? found.map(row => row.choice.id)
+          : ownSearch
+            ? ownPeople.map(personId)
+            : []
+      ),
+    [hasOwn, found, ownSearch, ownPeople]
   )
   // With the field empty, those added, already or here, come first, drawn
   // with what they were found with or what `details` read for them.
   const rows = useMemo(() => {
+    if (hasOwn) {
+      const rowOf = (person: PoolChoice): Row =>
+        rowFor(person, role, () => rowOfCandidate(candidateOf(person), role))
+      if (ownSearch) return ownPeople.map(rowOf)
+      const stays = (id: string): boolean => isOn(id) || leaving.has(id)
+      // Whoever was added or made here stands first, the latest at the top.
+      const first = [...staged.values()]
+        .map(change => change.choice)
+        .filter(
+          ({ id }) => stays(id) && (created.current.has(id) || !isAdded(id))
+        )
+        .reverse()
+      const above = new Set(first.map(choice => choice.id))
+      return [
+        ...first,
+        ...ownPeople.filter(({ id }) => stays(id) && !above.has(id))
+      ].map(rowOf)
+    }
     const kept = new Map<string, PoolChoice>()
-    if (text === '')
+    if (cleared)
       for (const choice of [
         ...selected,
         ...[...staged.values()].map(change => change.choice)
@@ -618,7 +819,11 @@ export function PoolSearch({
       ...found
     ]
   }, [
-    text,
+    hasOwn,
+    ownSearch,
+    ownPeople,
+    isAdded,
+    cleared,
     selected,
     staged,
     listed,
@@ -633,12 +838,13 @@ export function PoolSearch({
   // The list draws found rows or, with the field empty, those added. When it
   // turns from one to the other it fades in afresh; within one, a row that
   // joins it fades in. A list that has only just drawn fades in nothing.
-  const mode = text === '' ? 'added' : 'found'
+  const mode = (hasOwn ? !ownSearch : text === '') ? 'added' : 'found'
   const seen = useRef<{ mode: string; ids: ReadonlySet<string> } | null>(null)
   // Read through a ref, so `fresh`, and with it `renderItem`, keeps its
   // identity when the seen rows are replaced after each settled render. A
-  // row's memo ignores `fresh`; it matters only as a cell mounts, and the
-  // cell reads it in the same render this assignment is made in.
+  // row's memo ignores `fresh`; it matters only as a cell mounts. A cell
+  // mounted by the render that brings its row reads the rows from before it;
+  // one the list mounts later, as it scrolls, reads that row among the seen.
   const before = useRef<ReadonlySet<string> | null>(null)
   before.current = seen.current?.mode === mode ? seen.current.ids : null
   const fresh = useCallback((id: string): boolean => {
@@ -650,19 +856,42 @@ export function PoolSearch({
     // while the next is pending do not make the next one's rows fresh. A
     // list that has just turned is seen as it first draws, so the rows of
     // its first answer fade in.
-    if (settled || seen.current?.mode !== mode)
-      seen.current = { mode, ids: new Set(rows.map(row => row.choice.id)) }
+    if (settled || seen.current?.mode !== mode) {
+      const ids = new Set(rows.map(row => row.choice.id))
+      seen.current = { mode, ids }
+      before.current = ids
+    }
   })
+  // Everybody read is switched off: nobody is left once there is no more to
+  // read, and until then the next page is read, with no list to ask for it.
+  const emptied = rows.length === 0 && ownDrawn.state === 'players'
+  const emptiedState = everybody.ends.end
+    ? 'nobody'
+    : everybody.failed
+      ? 'failed'
+      : 'loading'
+  const state =
+    rows.length > 0 ? 'players' : emptied ? emptiedState : ownDrawn.state
+  const readsOn =
+    emptied && emptiedState === 'loading' && !everybody.loadingMore
+  const { loadMore: readEverybodyOn } = everybody
+  useEffect(() => {
+    if (readsOn) readEverybodyOn().catch(() => undefined)
+  }, [readsOn, readEverybodyOn])
   // One list for both: when it turns, its contents are swapped and it fades
-  // in on the UI thread, so the rows in both keep their cells.
+  // in on the UI thread, so the rows in both keep their cells. Where the
+  // caller's own list gives way to words, or they to it, their cross-fade
+  // moves it, and it does not blink out first.
   const listShown = useSharedValue(1)
-  const listMode = useRef(mode)
+  const hasList = !hasOwn || state === 'players'
+  const listWas = useRef({ mode, hasList })
   useLayoutEffect(() => {
-    if (listMode.current === mode) return
-    listMode.current = mode
+    const was = listWas.current
+    listWas.current = { mode, hasList }
+    if (was.mode === mode || !was.hasList || !hasList) return
     listShown.value = 0
     listShown.value = motion.timing(1)
-  }, [mode, listShown, motion])
+  }, [mode, hasList, listShown, motion])
   const listFade = useAnimatedStyle(() => ({ opacity: listShown.value }))
   useEffect(() => {
     if (pick != null)
@@ -710,7 +939,9 @@ export function PoolSearch({
           selected={info.index === pick}
           disabled={busy || going}
           on={on}
-          removable={removable || !added.has(id)}
+          removable={
+            !isAdded(id) || (people.current.get(id)?.removable ?? removable)
+          }
           onChoose={onChoose}
           onRemove={onRemove}
         />
@@ -726,7 +957,7 @@ export function PoolSearch({
       pick,
       busy,
       removable,
-      added,
+      isAdded,
       onChoose,
       onRemove
     ]
@@ -751,6 +982,15 @@ export function PoolSearch({
       if (pick != null && !busy) choose(rows[pick])
     }
   }
+  /**
+   * Puts Android's keyboard away before a dialog opens. A field left with the
+   * cursor has its keyboard back as the dialog closes, before the dock can
+   * follow it there, and is then behind it. An iPhone's rises with it, ready
+   * for the next name.
+   */
+  const leaveField = (): void => {
+    if (Platform.OS === 'android') dismissKeyboard()
+  }
   const apply = async (changes: PoolChanges): Promise<void> => {
     await onDone(changes)
     onBack()
@@ -759,7 +999,7 @@ export function PoolSearch({
     act(async () => {
       const changes: PoolChanges = { added: [], removed: [], confirmed: [] }
       for (const { choice, on } of staged.values())
-        if (on !== added.has(choice.id))
+        if (on !== isAdded(choice.id))
           (on ? changes.added : changes.removed).push({
             id: choice.id,
             name: choice.name
@@ -768,9 +1008,39 @@ export function PoolSearch({
         changes.removed.length === 0 || confirmRemoval == null
           ? null
           : await confirmRemoval(changes.removed)
-      if (warn != null) setWarning({ warning: warn, changes })
-      else await apply(changes)
+      if (warn != null) {
+        leaveField()
+        setWarning({ warning: warn, changes })
+      } else await apply(changes)
     })
+  }
+  const create = (player: NewLeaguePlayer, choice?: PoolMatchChoice): void => {
+    const { operationId } = creating ?? shownCreating!
+    act(async () => {
+      const answer = await onCreate!(player, operationId, choice)
+      if (answer != null && 'matches' in answer) {
+        setReview({ player, matches: answer.matches })
+        return
+      }
+      if (answer != null) {
+        const { person } = answer
+        people.current.set(person.id, person)
+        created.current.add(person.id)
+        setStaged(old => {
+          const next = new Map(old)
+          next.delete(person.id)
+          return next.set(person.id, { choice: person, on: true })
+        })
+        setQuery('')
+        setPicked(null)
+      }
+      setCreating(null)
+      setCreatedCount(count => count + 1)
+    })
+  }
+  const closeCreate = (): void => {
+    setCreating(null)
+    setError('')
   }
   const field = (
     <SearchField
@@ -813,7 +1083,12 @@ export function PoolSearch({
           disabled={busy}
           onPress={() => {
             setError('')
-            setCreating(randomUuid())
+            setReview(null)
+            leaveField()
+            setCreating({
+              operationId: randomUuid(),
+              ...(own != null && text !== '' && { name: typedName(text) })
+            })
           }}
         />
       </View>
@@ -822,12 +1097,107 @@ export function PoolSearch({
     )
   )
   const title =
-    role === 'team'
+    heading ??
+    (role === 'team'
       ? 'Add teams'
       : role === 'assessor'
         ? 'Add assessors'
-        : 'Add players'
+        : 'Add players')
   const offline = peopleSocket != null && status === 'offline'
+  // Whoever was added here stands over a first page that could not be read,
+  // whose Retry is then the list's foot.
+  const ownEnd =
+    ownList.rows.length === 0 && ownList.error != null
+      ? {
+          ...ownList,
+          failed: true,
+          failedWay: 'next' as const,
+          retry: ownList.refresh
+        }
+      : ownList
+  const ownStates = (
+    <PagedListEmpty
+      list={{
+        loading: state === 'loading',
+        empty: state !== 'failed',
+        error: state === 'failed' ? (ownList.error ?? true) : undefined,
+        refresh: emptied ? everybody.retry : ownList.refresh
+      }}
+      loadingWords={<Text style={s.hint}>Loading players…</Text>}
+      failure="The players could not load."
+      none={
+        <Text style={s.hint}>
+          {state === 'no match' ? 'Nothing matches.' : own?.nobody}
+        </Text>
+      }
+    />
+  )
+  const drawnRows = (
+    <Animated.View style={[{ flex: 1 }, listFade]}>
+      <Animated.FlatList
+        ref={list}
+        testID="pool-search-list"
+        data={rows}
+        keyExtractor={keyOf}
+        // The rows below one that comes or goes move to their places.
+        itemLayoutAnimation={motion.layout}
+        // A list that has just drawn fades in as one.
+        skipEnteringExitingAnimations
+        // React Native's own FlatList default, which Reanimated's raises.
+        scrollEventThrottle={50}
+        initialNumToRender={12}
+        windowSize={5}
+        ItemSeparatorComponent={ROW_GAP}
+        // React Native Web dismisses on every scroll, the list's own
+        // scroll to the arrow-key choice included, which blurred the field
+        // and left the arrow keys with nowhere to go. A drag still
+        // dismisses there through onScrollBeginDrag.
+        keyboardDismissMode={Platform.OS === 'web' ? 'none' : 'on-drag'}
+        onScrollBeginDrag={search.handleScrollBeginDrag}
+        keyboardShouldPersistTaps="handled"
+        onScrollToIndexFailed={({ index, averageItemLength }) => {
+          list.current?.scrollToOffset({
+            offset: index * averageItemLength,
+            animated: false
+          })
+        }}
+        style={{ flex: 1 }}
+        ListHeaderComponent={
+          answered && text !== '' && found.length === 0 && error === '' ? (
+            <Text style={s.hint}>Nothing matches.</Text>
+          ) : undefined
+        }
+        renderItem={renderItem}
+        onEndReached={
+          own == null
+            ? undefined
+            : () => {
+                // The list reports its end again as the foot changes height,
+                // so a page that failed waits for its Retry.
+                if (settled && !ownList.failed)
+                  ownList.loadMore().catch(() => undefined)
+              }
+        }
+        onEndReachedThreshold={1}
+        ListFooterComponent={
+          <>
+            {next != null && (
+              <Button
+                kind="text"
+                label="Show more"
+                busy={busy}
+                onPress={() => {
+                  act(more)
+                }}
+              />
+            )}
+            {hasOwn && <PagedListEnd list={ownEnd} />}
+            {search.clearance}
+          </>
+        }
+      />
+    </Animated.View>
+  )
   return (
     <View style={{ flex: 1, gap: theme.rem(0.45) }}>
       <View
@@ -839,6 +1209,11 @@ export function PoolSearch({
       >
         <View style={{ flex: 1 }}>
           <UmpireHeading>{title}</UmpireHeading>
+          {subtitle != null && (
+            <InPlaceFade id={subtitle}>
+              <Text style={s.hint}>{subtitle === '' ? ' ' : subtitle}</Text>
+            </InPlaceFade>
+          )}
         </View>
         <Button
           compact
@@ -867,78 +1242,57 @@ export function PoolSearch({
           {error}
         </Text>
       </Expanding>
-      <Animated.View style={[{ flex: 1 }, listFade]}>
-        <Animated.FlatList
-          ref={list}
-          testID="pool-search-list"
-          data={rows}
-          keyExtractor={keyOf}
-          // The rows below one that comes or goes move to their places.
-          itemLayoutAnimation={motion.layout}
-          // A list that has just drawn fades in as one.
-          skipEnteringExitingAnimations
-          // React Native's own FlatList default, which Reanimated's raises.
-          scrollEventThrottle={50}
-          initialNumToRender={12}
-          windowSize={5}
-          ItemSeparatorComponent={ROW_GAP}
-          // React Native Web dismisses on every scroll, the list's own
-          // scroll to the arrow-key choice included, which blurred the field
-          // and left the arrow keys with nowhere to go. A drag still
-          // dismisses there through onScrollBeginDrag.
-          keyboardDismissMode={Platform.OS === 'web' ? 'none' : 'on-drag'}
-          onScrollBeginDrag={search.handleScrollBeginDrag}
-          keyboardShouldPersistTaps="handled"
-          onScrollToIndexFailed={({ index, averageItemLength }) => {
-            list.current?.scrollToOffset({
-              offset: index * averageItemLength,
-              animated: false
-            })
-          }}
-          style={{ flex: 1 }}
-          ListHeaderComponent={
-            answered && text !== '' && found.length === 0 && error === '' ? (
-              <Text style={s.hint}>Nothing matches.</Text>
-            ) : undefined
-          }
-          renderItem={renderItem}
-          ListFooterComponent={
-            <>
-              {next != null && (
-                <Button
-                  kind="text"
-                  label="Show more"
-                  busy={busy}
-                  onPress={() => {
-                    act(more)
-                  }}
-                />
-              )}
-              {search.clearance}
-            </>
-          }
-        />
-      </Animated.View>
+      {own == null ? (
+        drawnRows
+      ) : (
+        <StateCrossFade fill id={state} layerTestID={id => 'pool-list-' + id}>
+          {state === 'players' ? drawnRows : ownStates}
+        </StateCrossFade>
+      )}
       {search.dock}
       {shownCreating != null && onCreate != null && (
         <PlayerRegistrationDialog
           // A fresh form for each creation, kept through its retries.
-          key={shownCreating}
+          key={shownCreating.operationId}
           kind="create"
           visible={creating != null}
           busy={busy}
           error={error}
-          onClose={() => {
-            setCreating(null)
-            setError('')
-          }}
-          onCreate={player => {
-            act(async () => {
-              await onCreate(player, creating ?? shownCreating)
-              setCreating(null)
-              setCreatedCount(count => count + 1)
-            })
-          }}
+          onClose={closeCreate}
+          name={shownCreating.name}
+          label={createLabel}
+          onCreate={create}
+          review={
+            review == null ? undefined : (
+              <PlayerMatchReview
+                heading="Choose the player to add"
+                matches={review.matches}
+                birthDate={review.player.birthDate}
+                disabled={match => busy || match.enrolled}
+                onChoose={match => {
+                  create(review.player, {
+                    matchUserId: match.userId,
+                    registrationVersion: match.registrationVersion
+                  })
+                }}
+                onFind={() => {
+                  closeCreate()
+                  const { firstName, lastName } = review.player
+                  setQuery(`${firstName} ${lastName}`.trim())
+                  setPicked(null)
+                }}
+                findDisabled={busy}
+                onCreate={() => {
+                  create(review.player, { createDistinct: true })
+                }}
+                createDisabled={busy}
+                error={error}
+                errorTestID="pool-match-error"
+                onCancel={closeCreate}
+                cancelDisabled={busy}
+              />
+            )
+          }
         />
       )}
       {shownWarning != null && (

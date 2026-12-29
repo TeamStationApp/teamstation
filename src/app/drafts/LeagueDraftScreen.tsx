@@ -38,10 +38,8 @@ import {
   teamOnTurn
 } from '../../common/leagueDrafts'
 import type { SeasonRef } from '../../common/seasons'
-import {
-  type NewLeaguePlayer,
-  RegistrationMatchRows
-} from '../assessments/PlayerRegistrationDialog'
+import { PlayerMatchReview } from '../assessments/PlayerMatchReview'
+import type { NewLeaguePlayer } from '../assessments/PlayerRegistrationDialog'
 import { PoolSearch } from '../assessments/PoolSearch'
 import { useLeagueSearchField } from '../assessments/useLeagueSearchField'
 import {
@@ -107,7 +105,6 @@ interface ManualRegistration {
   name: NewLeaguePlayer
   operationId: string
   matches: DraftPlayerMatch[]
-  choice?: DraftPlayerChoice
 }
 
 function draftPlayerMatches(error: unknown): DraftPlayerMatch[] | undefined {
@@ -407,20 +404,10 @@ export function LeagueDraftScreen({
   }
   const chooseManualPlayer = (choice: DraftPlayerChoice): void => {
     if (manual == null) return
-    const { name, operationId, matches } = manual
-    const chosen: ManualRegistration = { name, operationId, matches, choice }
-    setManual(chosen)
+    // A failed write leaves every match open to choose again.
+    const { name, operationId } = manual
     run(async () => {
-      try {
-        await addManualPlayer(name, operationId, choice)
-      } catch (error) {
-        // A failed write leaves every match open to choose again; the error
-        // still shows.
-        setManual(current =>
-          current === chosen ? { name, operationId, matches } : current
-        )
-        throw error
-      }
+      await addManualPlayer(name, operationId, choice)
     })
   }
   const saveTeams = async (teams: DraftTeam[]): Promise<void> => {
@@ -1520,60 +1507,32 @@ export function LeagueDraftScreen({
           }}
         >
           {shownManual != null && (
-            <DialogStack>
-              <UmpireHeading>Choose the player to add</UmpireHeading>
-              <RegistrationMatchRows
-                matches={shownManual.matches}
-                disabled={match =>
-                  busy ||
-                  (shownManual.choice != null &&
-                    (!('matchUserId' in shownManual.choice) ||
-                      shownManual.choice.matchUserId !== match.userId))
-                }
-                onChoose={match => {
-                  chooseManualPlayer({
-                    matchUserId: match.userId,
-                    registrationVersion: match.registrationVersion
-                  })
-                }}
-                onFind={() => {
-                  setManual(null)
-                }}
-                findDisabled={busy || shownManual.choice != null}
-              />
-              {shownManual.name.birthDate != null && (
-                <Text style={s.text}>
-                  Registration birth date · {shownManual.name.birthDate}
-                </Text>
-              )}
-              <Button
-                kind="secondary"
-                label="Create a different player with this name"
-                disabled={
-                  busy ||
-                  (shownManual.choice != null &&
-                    !('createDistinct' in shownManual.choice))
-                }
-                onPress={() => {
-                  chooseManualPlayer({ createDistinct: true })
-                }}
-              />
-              <Expanding
-                testID="draft-dialog-error"
-                open={error !== ''}
-                gap={theme.rem(1)}
-              >
-                <Text accessibilityRole="alert" style={s.error}>
-                  {error}
-                </Text>
-              </Expanding>
-              <CancelAction
-                disabled={busy}
-                onPress={() => {
-                  setManual(null)
-                }}
-              />
-            </DialogStack>
+            <PlayerMatchReview
+              heading="Choose the player to add"
+              matches={shownManual.matches}
+              birthDate={shownManual.name.birthDate}
+              disabled={() => busy}
+              onChoose={match => {
+                chooseManualPlayer({
+                  matchUserId: match.userId,
+                  registrationVersion: match.registrationVersion
+                })
+              }}
+              onFind={() => {
+                setManual(null)
+              }}
+              findDisabled={busy}
+              onCreate={() => {
+                chooseManualPlayer({ createDistinct: true })
+              }}
+              createDisabled={busy}
+              error={error}
+              errorTestID="draft-dialog-error"
+              onCancel={() => {
+                setManual(null)
+              }}
+              cancelDisabled={busy}
+            />
           )}
         </PickerDialog>
       )}

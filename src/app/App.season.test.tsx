@@ -219,7 +219,7 @@ describe('a league’s seasons in the app', () => {
     for (const [path, shows, lands = path] of [
       ['/seasons/szn_a', 'PARENT LEAGUE'],
       ['/seasons/szn_a/settings', 'Season Settings'],
-      ['/seasons/szn_a/players', 'IN THIS SEASON'],
+      ['/seasons/szn_a/players', 'No players in this season yet'],
       // Its dates' old address opens its settings, where they are a row.
       [
         '/seasons/szn_a/settings/time-frame',
@@ -369,7 +369,8 @@ describe('a league’s seasons in the app', () => {
     })
     host?.remove()
     await open('/seasons/szn_a/players')
-    await press('Back')
+    // Cancel leaves as Back does.
+    await press('Cancel')
     await settle()
     expect(address()).equals('/seasons/szn_a')
   })
