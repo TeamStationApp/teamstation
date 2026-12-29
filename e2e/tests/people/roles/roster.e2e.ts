@@ -45,8 +45,8 @@ async function teamRoles(
  * opens (a player's page, anybody else's profile), each name in full, and
  * Spectators holds the team's own members with no role, then a member of
  * its league and one of its division, each pilled with the level; Followers
- * holds the two who follow the team. The team card's place and gear share
- * its right-hand column without touching, on this phone and a narrow one.
+ * holds the two who follow the team. The team card's place, kind pill and gear
+ * share its right-hand column without touching, on this phone and a narrow one.
  */
 async function rosterSections(ctx: HarnessContext): Promise<void> {
   const world = await guardiansWorld(ctx)
@@ -167,24 +167,29 @@ async function rosterSections(ctx: HarnessContext): Promise<void> {
     },
     admin.m
   )
-  // The place and the gear share the card's right-hand column without
-  // touching, and the team's name keeps its words whole, on this phone and
-  // on a narrow one.
-  for (const size of [PHONE, NARROW])
+  // The place, the Team pill and the gear share the card's right-hand column
+  // without touching, and the team's name keeps its words whole, on this
+  // phone and on a narrow one, in a browser opened that narrow.
+  const narrow = await signedIn(ctx, 'admin', NARROW)
+  await visit(ctx, narrow, `/teams/${ids.teamA}?tab=team`)
+  await shown(narrow, 'FOLLOWERS')
+  for (const [session, size] of [
+    [admin, PHONE],
+    [narrow, NARROW]
+  ] as const)
     expect(
-      await cardColumn(admin, size, ids.teamAName),
+      await cardColumn(session, size, ids.teamAName),
       `${size.width} wide`
     ).deep.equals({
-      parts: ['1st Place', 'settings'],
+      parts: ['1st Place', 'Team', 'settings'],
       overlaps: [],
       brokenWords: []
     })
   await ctx.checkpoint(
     'roster-header-narrow',
     { expect: [{ text: literal('1st Place') }] },
-    admin.m
+    narrow.m
   )
-  await admin.resize(PHONE)
 }
 
 /**
