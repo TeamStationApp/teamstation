@@ -48,6 +48,7 @@ import {
 import { ChatCoreGate } from './chat/ChatCoreGate'
 import { chatCoreLog, chatStartLog } from './chat/chatCoreLog'
 import { ChatDevicesScreen } from './chat/ChatDevicesScreen'
+import * as chatFiles from './chat/chatFiles'
 import { ChatGate } from './chat/ChatGate'
 import { withChatKeyboard } from './chat/ChatHistoryList'
 import { ChatInfoScreen } from './chat/ChatInfoScreen'
@@ -55,6 +56,7 @@ import type { ChatLink } from './chat/ChatLinks'
 import { openChatMessageLink } from './chat/chatMessageLinks'
 import { hasUnread } from './chat/chatModel'
 import { ChatOverlayHost } from './chat/ChatOverlayHost'
+import { allowCopy } from './chat/chatPhotos'
 import { ChatWorkspace } from './chat/ChatWorkspace'
 import {
   CHAT_WIDE_WIDTH,
@@ -79,6 +81,7 @@ import {
 import { keyStore } from './chat/keyStore'
 import { LinkDeviceScreen } from './chat/LinkDeviceScreen'
 import { NewDmScreen } from './chat/NewDmScreen'
+import { openedMediaOf } from './chat/openedMedia'
 import { signInDeviceModel, thisDevice } from './chat/thisDevice'
 import {
   AppHeader,
@@ -139,8 +142,9 @@ import {
   type ScoringPlayerOrigin
 } from './navigation/scoringPlayerReturn'
 import {
-  CHAT_WORKSPACE_KEY,
-  inChatWorkspace,
+  chatSceneKey,
+  type ChatSceneKeys,
+  crossedChatScenes,
   keepOpenedAs,
   presentationOf,
   screenIdentity
@@ -1436,9 +1440,15 @@ function Shell(props: AppProps): React.ReactElement {
     } catch {
       // A platform with no socket address has no live chat hints.
     }
+    // What an app that was killed left opened goes before anything else opens.
+    chatFiles.sweepOpened().catch(() => undefined)
     return () => {
       stopListening()
       chatEngine.stop()
+      // Nothing that was opened, or handed to another app, outlives the person.
+      allowCopy(false)
+      openedMediaOf(chatEngine, chatFiles).clear()
+      chatFiles.releaseAllUris().catch(() => undefined)
     }
   }, [chatEngine])
   useEffect(() => {
@@ -1710,15 +1720,24 @@ function Shell(props: AppProps): React.ReactElement {
 
   // The scene a frame is drawn as: the same while that screen writes its own
   // frame (a pill, a filter), another for any other screen.
-  const sceneKeyOf = (index: number): string => {
+  const ownKeyOf = (index: number): string => {
     const frame = stack[index] as Pushed | undefined
-    if (inChatWorkspace(tab, frame, chatWide)) return CHAT_WORKSPACE_KEY
     return frame == null
       ? rootKey(tab)
       : frame.name === 'scoreGame'
         ? scoreKey(frame.gameId)
         : frameKey(tab, stack, index, screenIdentity)
   }
+  const [chatKeysBefore, setChatKeys] = useState<ChatSceneKeys>({
+    wide: chatWide
+  })
+  let chatKeys = chatKeysBefore
+  if (chatKeys.wide !== chatWide) {
+    chatKeys = crossedChatScenes(chatKeys, tab, top, ownKeyOf(stack.length - 1))
+    setChatKeys(chatKeys)
+  }
+  const sceneKeyOf = (index: number): string =>
+    chatSceneKey(chatKeys, tab, stack[index], ownKeyOf(index))
   const topKey = sceneKeyOf(stack.length - 1)
   const navScroll = useNavScroll()
   const canCompact =

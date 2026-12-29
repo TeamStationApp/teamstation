@@ -66,6 +66,8 @@
 	<string>TeamStation searches Apple Music and your library for walk-up songs, and plays each player's clip when they come up to bat.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Choose a profile picture for your TeamStation account.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>TeamStation adds photos and videos from your chats to your library when you save them.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>TeamStation uses your approximate location to find nearby events, teams and venues.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>

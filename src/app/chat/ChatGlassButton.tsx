@@ -1,35 +1,74 @@
 import React, { useEffect, useRef } from 'react'
-import { Pressable, type StyleProp, type ViewStyle } from 'react-native'
+import {
+  Pressable,
+  type StyleProp,
+  StyleSheet,
+  View,
+  type ViewStyle
+} from 'react-native'
 import Animated from 'react-native-reanimated'
 
 import { GlassView } from '../components/GlassView'
 import { FADE_IN } from '../components/presenceMotion'
+import { useTheme } from '../theme/ThemeContext'
 import { ChatScale } from './ChatScale'
 
 /** A round button's side, in points. */
-const SIDE = 48
+export const GLASS_BUTTON_SIDE = 48
+
+/** How much of the page's own colour lies on glass that is read over a photo. */
+const LAYER = 0.7
 
 /**
- * A round glass button that comes and goes over the page. Its glass is at
- * full opacity from its first frame, and grows from next to nothing as its
- * glyph fades in.
+ * The page's colour over a piece of glass, under what it holds, so that words
+ * and glyphs are read over a black photo and a white one alike.
  */
-export function ChatGlassButton(props: {
+export function GlassLayer(props: { radius: number }): React.ReactElement {
+  const theme = useTheme()
+  return (
+    <>
+      <View
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            borderRadius: props.radius,
+            backgroundColor: theme.backgroundColor,
+            opacity: LAYER
+          }
+        ]}
+      />
+      {/* Its edge: over the page itself the glass has the page's own colour. */}
+      <View
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            borderRadius: props.radius,
+            borderWidth: 1,
+            borderColor: theme.glassBorderColor
+          }
+        ]}
+      />
+    </>
+  )
+}
+
+/**
+ * A piece of glass that comes and goes over the page. The glass is at full
+ * opacity from its first frame, and grows from next to nothing.
+ */
+export function ChatGlass(props: {
   shown: boolean
-  label: string
-  onPress: () => void
-  testID?: string
-  /** The glass's own id. */
-  surfaceTestID?: string
+  radius: number
+  /** Read over a photo: with the page's colour on it. */
+  layer?: boolean
   /** Where it stands. */
   style?: StyleProp<ViewStyle>
-  /** Its glyph. */
+  /** The glass's own id. */
+  surfaceTestID?: string
+  onLayout?: React.ComponentProps<typeof View>['onLayout']
   children: React.ReactNode
 }): React.ReactElement {
-  const first = useRef(true)
-  useEffect(() => {
-    first.current = false
-  }, [])
+  const { radius, layer = false } = props
   return (
     <ChatScale
       shown={props.shown}
@@ -39,26 +78,69 @@ export function ChatGlassButton(props: {
     >
       <GlassView
         testID={props.surfaceTestID}
-        radius={SIDE / 2}
-        style={{ borderRadius: SIDE / 2 }}
+        onLayout={props.onLayout}
+        radius={radius}
+        {...(layer ? { interactive: true, androidBlur: true } : {})}
+        style={{ borderRadius: radius }}
       >
-        <Pressable
-          testID={props.testID}
-          accessibilityRole="button"
-          accessibilityLabel={props.label}
-          onPress={props.onPress}
-          style={{
-            minHeight: SIDE,
-            minWidth: SIDE,
-            alignItems: 'center',
-            justifyContent: 'center'
-          }}
-        >
-          <Animated.View entering={first.current ? undefined : FADE_IN}>
-            {props.children}
-          </Animated.View>
-        </Pressable>
+        {layer && <GlassLayer radius={radius} />}
+        {props.children}
       </GlassView>
     </ChatScale>
+  )
+}
+
+/** A round glass button, whose glyph fades in as its glass grows. */
+export function ChatGlassButton(props: {
+  shown: boolean
+  label: string
+  onPress: () => void
+  testID?: string
+  surfaceTestID?: string
+  layer?: boolean
+  style?: StyleProp<ViewStyle>
+  /** It is at work, and takes no press. */
+  busy?: boolean
+  /** It takes no press, and says nothing of it. */
+  disabled?: boolean
+  pressRef?: React.Ref<React.ComponentRef<typeof View>>
+  /** Its glyph. */
+  children: React.ReactNode
+}): React.ReactElement {
+  const { busy, disabled } = props
+  const first = useRef(true)
+  useEffect(() => {
+    first.current = false
+  }, [])
+  return (
+    <ChatGlass
+      shown={props.shown}
+      radius={GLASS_BUTTON_SIDE / 2}
+      layer={props.layer}
+      style={props.style}
+      surfaceTestID={props.surfaceTestID}
+    >
+      <Pressable
+        ref={props.pressRef}
+        testID={props.testID}
+        accessibilityRole="button"
+        accessibilityLabel={props.label}
+        {...(busy == null
+          ? {}
+          : { accessibilityState: { busy, disabled: busy } })}
+        disabled={busy === true || disabled === true}
+        onPress={props.onPress}
+        style={{
+          minHeight: GLASS_BUTTON_SIDE,
+          minWidth: GLASS_BUTTON_SIDE,
+          alignItems: 'center',
+          justifyContent: 'center'
+        }}
+      >
+        <Animated.View entering={first.current ? undefined : FADE_IN}>
+          {props.children}
+        </Animated.View>
+      </Pressable>
+    </ChatGlass>
   )
 }
