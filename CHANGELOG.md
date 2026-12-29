@@ -8,6 +8,7 @@
 - changed: Test infrastructure: the runner uses Mason's 2.14.1 client, and a browser test reads what the page asked for, what it was answered and what its sockets carried from Mason's network log, so the tests that were waiting for that log run on the shared mesh browsers
 - changed: Coach Game says what is unsent, changed elsewhere or offline over the team's name, and what failed in a notice, so the roster no longer moves down
 - changed: the team's name fades in as Coach Game opens, and stays while the game is read again
+- fixed: Coach Game's notice that a player was added waits while a sheet covers it
 - fixed: tapping a player just created on a game's rosters opens their settings, instead of saying the profile is not available
 - fixed: correcting the name of a game-only player made without a signal is saved
 - fixed: Coach Game's plan counts a player just created on a game's rosters as the same player in the team's other games that day

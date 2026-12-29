@@ -68458,6 +68458,37 @@
       "file": "e2e/tests/scoring/bunt-outcomes/menus-and-undo.e2e.ts"
     },
     {
+      "id": "scoring/coach-game/added-notice#waits-behind-a-sheet",
+      "title": "Coach Game’s notice that a player was added waits behind a sheet, and can be read for five seconds",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/SuccessToast.tsx",
+        "src/app/components/noticeCovers.ts",
+        "src/app/screens/CoachGameScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "existing-player"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/coach-game/added-notice",
+      "file": "e2e/tests/scoring/coach-game/added-notice.e2e.ts"
+    },
+    {
       "id": "scoring/coach-game/assistant-coaches#assistant-opens-plan",
       "title": "A team's assistant is offered Coach on its game and reads the whole plan; a scorekeeper is not",
       "kind": "e2e",
