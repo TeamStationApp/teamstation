@@ -345,7 +345,7 @@ export function plainPicture(size = 256): Buffer {
 }
 
 /**
- * Gives Lakes a picture as its administrator would, through the API's
+ * Gives the league a picture as its administrator would, through the API's
  * own upload, which stores it in the stack's media store: a seed cannot.
  * Answers the last part of where it is stored, which every address the app
  * draws it from holds.
@@ -389,6 +389,6 @@ export async function giveLeaguePicture(
   ])
   const found = rows[0]?.logo_path
   const stored = typeof found === 'string' ? found : ''
-  if (stored === '') throw new Error('Lakes’s picture was not stored')
+  if (stored === '') throw new Error('the league’s picture was not stored')
   return stored.split('/').filter(Boolean).pop()!
 }

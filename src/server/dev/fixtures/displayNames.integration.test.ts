@@ -9,9 +9,12 @@ import {
   dropScratchDatabase,
   testDatabaseUrl
 } from '../../../migrate/testDatabase'
+import { visibleScopes } from '../../access'
 import { addEmail } from '../../auth/emails'
 import { readPasswordRecord } from '../../auth/passwords'
 import { type Database, makeDatabase } from '../../db/database'
+import { teamRoster } from '../../teams/teamRoster'
+import { personAffiliations } from '../../users/personAffiliations'
 import { type FixtureManifest, makeNonce } from './accounts'
 import { refuseRealAddresses } from './baseline'
 import { runDisplayNames } from './displayNames'
@@ -120,7 +123,7 @@ describe('the display-names world', function () {
     ).deep.equals([])
   })
 
-  it('names Lakes, with no picture yet, its admins, member, teams and coaches', async function () {
+  it('names the league, with no picture yet, its admins, member, teams and coaches', async function () {
     const world = await seed()
     const { ids, accounts } = world
     const league = await the()
@@ -128,7 +131,7 @@ describe('the display-names world', function () {
       .select(['name', 'picture_catalog_id', 'logo_path'])
       .where('id', '=', ids.leagueA)
       .executeTakeFirstOrThrow()
-    expect(league.name).equals(`Lakes ${world.nonce}`)
+    expect(league.name).equals(`Demo Majors ${world.nonce}`)
     expect(league.picture_catalog_id).equals(null)
     expect(league.logo_path).equals(null)
     const division = await the()
@@ -198,6 +201,82 @@ describe('the display-names world', function () {
       `${ids.tonyGwynn} guardian ${ids.joshStaumont}`,
       `${accounts.heldGuardian.userId} guardian ${ids.rickeyHenderson}`
     ])
+  })
+
+  it('puts four people on a team as plain members, and gives Josh Smith his hands', async function () {
+    const { ids, accounts } = await seed()
+    const plain = await the()
+      .selectFrom('memberships')
+      .select(['user_id', 'team_id', 'role'])
+      .where('team_id', 'in', [ids.teamA, ids.owls])
+      .where('is_player', '=', false)
+      .execute()
+    expect(
+      plain.map(m => `${m.user_id} ${m.team_id} ${m.role}`)
+    ).to.have.members([
+      `${accounts.leagueAdmin.userId} ${ids.teamA} member`,
+      `${ids.louPiniella} ${ids.teamA} member`,
+      `${accounts.secondAdmin.userId} ${ids.owls} member`,
+      `${accounts.member.userId} ${ids.owls} member`
+    ])
+    const josh = await the()
+      .selectFrom('users')
+      .select(['bats', 'throws'])
+      .where('id', '=', ids.joshSmith as never)
+      .executeTakeFirstOrThrow()
+    expect(josh).deep.equals({ bats: 'right', throws: 'right' })
+  })
+
+  it('names those four’s teams to the league’s admin and member, not to an outsider', async function () {
+    const { ids, accounts, nonce } = await seed()
+    const people = [
+      accounts.leagueAdmin.userId,
+      ids.louPiniella,
+      accounts.secondAdmin.userId,
+      accounts.member.userId
+    ]
+    const linesFor = async (role: string): Promise<string[]> => {
+      const { userId } = accounts[role]
+      const lines = await personAffiliations(the(), people, {
+        reader: { userId, isAdmin: false },
+        scopes: await visibleScopes(the(), userId, false)
+      })
+      return people.map(id => lines.get(id) ?? 'none')
+    }
+    const teams = [
+      `Demo Hawks ${nonce}`,
+      `Demo Hawks ${nonce}`,
+      `Demo Owls ${nonce}`,
+      `Demo Owls ${nonce}`
+    ]
+    expect(await linesFor('leagueAdmin')).deep.equals(teams)
+    expect(await linesFor('member')).deep.equals(teams)
+    expect(await linesFor('bystander')).deep.equals(['', '', '', ''])
+  })
+
+  it('keeps those four where their roles and the league put them on both rosters', async function () {
+    const { ids, accounts } = await seed()
+    const placed = async (teamId: string): Promise<Record<string, unknown>> => {
+      const roster = await teamRoster(the(), undefined, teamId)
+      return Object.fromEntries(
+        roster.map(row => [row.userId, [row.section, row.inheritedFrom]])
+      )
+    }
+    const hawks = await placed(ids.teamA)
+    const owls = await placed(ids.owls)
+    for (const roster of [hawks, owls]) {
+      for (const role of ['leagueAdmin', 'secondAdmin'])
+        expect(roster[accounts[role].userId], role).deep.equals([
+          'admin',
+          { level: 'league', role: 'admin' }
+        ])
+      expect(roster[accounts.member.userId]).deep.equals([
+        'spectator',
+        { level: 'league', role: 'member' }
+      ])
+    }
+    expect(hawks[ids.louPiniella]).deep.equals(['staff', null])
+    expect(owls).not.to.have.property(ids.louPiniella)
   })
 
   it('holds Rickey Henderson by an open add his guardian may reject, and the practice', async function () {

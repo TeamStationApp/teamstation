@@ -21,17 +21,20 @@ export const PHONE = { width: 402, height: 874 }
  * A touch page of `size`, signed in as `role` of the world seeded last.
  * `still` asks for reduced motion, so nothing on the page moves by itself:
  * an affiliation line too long for its row is a ticker that scrolls through
- * it, and a golden must not catch it part way.
+ * it, and a golden must not catch it part way. `timeZone` is the zone the
+ * page draws its hours in; without one it is the browser's own, which on a
+ * shared browser is its machine's.
  */
 export async function signedInPage(
   ctx: HarnessContext,
   role: string,
   size = PHONE,
-  options: { still?: boolean } = {}
+  options: { still?: boolean; timeZone?: string } = {}
 ): Promise<WebSession> {
   const web = await ctx.browser(size, {
     touch: size,
-    ...(options.still === true ? { reducedMotion: true } : {})
+    ...(options.still === true ? { reducedMotion: true } : {}),
+    ...(options.timeZone == null ? {} : { timeZone: options.timeZone })
   })
   await web.m.openLink({ link: `${ctx.stack.origin}/sign-in` })
   await ctx.signIn(role, web.m)
@@ -140,6 +143,28 @@ export async function stableGolden(
   return {
     mask: [`[${VOLATILE}]`, ...also].map(css => ({ css, every: true }))
   }
+}
+
+/** The id of the box `maskGlow` lays over the header's near corner. */
+export const GLOW = 'e2e-glass-glow-mask'
+
+/**
+ * Lays a transparent, untappable box over the near corner of a phone's glass
+ * header and tab strip, and returns the selector that masks it. A tile
+ * scrolled under that glass shines through it, blurred, in its own tint,
+ * which follows its id: a glow about 110 px wide outside the tile's mask. The
+ * box draws nothing, and the rest of the strip is compared as it is.
+ */
+export async function maskGlow(web: Web): Promise<string> {
+  await web.m.evalBrowserScript({
+    script: `{ const cover = document.createElement('div')
+      cover.id = ${scriptLiteral(GLOW)}
+      cover.style.cssText = 'position:fixed;left:0;top:0;width:130px;height:104px;' +
+        'pointer-events:none;z-index:2147483647'
+      document.body.appendChild(cover) }
+      return true`
+  })
+  return `#${GLOW}`
 }
 
 /** The stack's own database, for setup a scenario makes beside its world. */

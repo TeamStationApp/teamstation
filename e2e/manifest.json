@@ -42117,11 +42117,15 @@
       "covers": [
         "src/server/users/readerNames.ts",
         "src/server/users/nameBook.ts",
+        "src/server/users/personAffiliations.ts",
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
         "src/app/components/FittedInitials.tsx",
-        "src/app/screens/OrgsTab.tsx"
+        "src/app/components/PeopleList.tsx",
+        "src/app/screens/LevelPeopleTab.tsx",
+        "src/app/screens/OrgsTab.tsx",
+        "src/app/screens/eventAttendance.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -42158,11 +42162,15 @@
       "covers": [
         "src/server/users/readerNames.ts",
         "src/server/users/nameBook.ts",
+        "src/server/users/personAffiliations.ts",
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
         "src/app/components/FittedInitials.tsx",
-        "src/app/screens/OrgsTab.tsx"
+        "src/app/components/PeopleList.tsx",
+        "src/app/screens/LevelPeopleTab.tsx",
+        "src/app/screens/OrgsTab.tsx",
+        "src/app/screens/eventAttendance.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -42199,11 +42207,15 @@
       "covers": [
         "src/server/users/readerNames.ts",
         "src/server/users/nameBook.ts",
+        "src/server/users/personAffiliations.ts",
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
         "src/app/components/FittedInitials.tsx",
-        "src/app/screens/OrgsTab.tsx"
+        "src/app/components/PeopleList.tsx",
+        "src/app/screens/LevelPeopleTab.tsx",
+        "src/app/screens/OrgsTab.tsx",
+        "src/app/screens/eventAttendance.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -42240,11 +42252,15 @@
       "covers": [
         "src/server/users/readerNames.ts",
         "src/server/users/nameBook.ts",
+        "src/server/users/personAffiliations.ts",
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
         "src/app/components/FittedInitials.tsx",
-        "src/app/screens/OrgsTab.tsx"
+        "src/app/components/PeopleList.tsx",
+        "src/app/screens/LevelPeopleTab.tsx",
+        "src/app/screens/OrgsTab.tsx",
+        "src/app/screens/eventAttendance.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -42281,11 +42297,15 @@
       "covers": [
         "src/server/users/readerNames.ts",
         "src/server/users/nameBook.ts",
+        "src/server/users/personAffiliations.ts",
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
         "src/app/components/FittedInitials.tsx",
-        "src/app/screens/OrgsTab.tsx"
+        "src/app/components/PeopleList.tsx",
+        "src/app/screens/LevelPeopleTab.tsx",
+        "src/app/screens/OrgsTab.tsx",
+        "src/app/screens/eventAttendance.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -42322,11 +42342,15 @@
       "covers": [
         "src/server/users/readerNames.ts",
         "src/server/users/nameBook.ts",
+        "src/server/users/personAffiliations.ts",
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
         "src/app/components/FittedInitials.tsx",
-        "src/app/screens/OrgsTab.tsx"
+        "src/app/components/PeopleList.tsx",
+        "src/app/screens/LevelPeopleTab.tsx",
+        "src/app/screens/OrgsTab.tsx",
+        "src/app/screens/eventAttendance.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -42363,11 +42387,15 @@
       "covers": [
         "src/server/users/readerNames.ts",
         "src/server/users/nameBook.ts",
+        "src/server/users/personAffiliations.ts",
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
         "src/app/components/FittedInitials.tsx",
-        "src/app/screens/OrgsTab.tsx"
+        "src/app/components/PeopleList.tsx",
+        "src/app/screens/LevelPeopleTab.tsx",
+        "src/app/screens/OrgsTab.tsx",
+        "src/app/screens/eventAttendance.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -42404,11 +42432,15 @@
       "covers": [
         "src/server/users/readerNames.ts",
         "src/server/users/nameBook.ts",
+        "src/server/users/personAffiliations.ts",
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
         "src/app/components/FittedInitials.tsx",
-        "src/app/screens/OrgsTab.tsx"
+        "src/app/components/PeopleList.tsx",
+        "src/app/screens/LevelPeopleTab.tsx",
+        "src/app/screens/OrgsTab.tsx",
+        "src/app/screens/eventAttendance.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -42445,11 +42477,15 @@
       "covers": [
         "src/server/users/readerNames.ts",
         "src/server/users/nameBook.ts",
+        "src/server/users/personAffiliations.ts",
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
         "src/app/components/FittedInitials.tsx",
-        "src/app/screens/OrgsTab.tsx"
+        "src/app/components/PeopleList.tsx",
+        "src/app/screens/LevelPeopleTab.tsx",
+        "src/app/screens/OrgsTab.tsx",
+        "src/app/screens/eventAttendance.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -42486,11 +42522,15 @@
       "covers": [
         "src/server/users/readerNames.ts",
         "src/server/users/nameBook.ts",
+        "src/server/users/personAffiliations.ts",
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
         "src/app/components/FittedInitials.tsx",
-        "src/app/screens/OrgsTab.tsx"
+        "src/app/components/PeopleList.tsx",
+        "src/app/screens/LevelPeopleTab.tsx",
+        "src/app/screens/OrgsTab.tsx",
+        "src/app/screens/eventAttendance.ts"
       ],
       "stack": "isolated",
       "fixtures": [

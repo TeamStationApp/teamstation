@@ -31,9 +31,15 @@ const ACCOUNTS = {
   divisionCoach: { first: 'Kirby', last: 'Puckett' }
 }
 
+/** Bats and throws right, which an event's attendance draws under a player. */
+const RIGHT_HANDED = { bats: 'right', throws: 'right' } as const
+
 /** People who never sign in: players, their guardians and a team's coach. */
-const PEOPLE = {
-  joshSmith: { first: 'Josh', last: 'Smith' },
+const PEOPLE: Record<
+  string,
+  { first: string; last: string; hands?: typeof RIGHT_HANDED }
+> = {
+  joshSmith: { first: 'Josh', last: 'Smith', hands: RIGHT_HANDED },
   joshStaumont: { first: 'Josh', last: 'Staumont' },
   kenGriffey: { first: 'Ken', last: 'Griffey' },
   tonyGwynn: { first: 'Tony', last: 'Gwynn' },
@@ -45,8 +51,8 @@ const PEOPLE = {
  * The world the display names pass reads, on `group-hierarchy`'s tree under
  * this run's nonce (every group's name ends in it).
  *
- * - Demo League A is `Lakes <nonce>`, a name short enough that its page's
- *   title takes one line whatever the nonce, with no picture yet: a picture
+ * - Demo League A is `Demo Majors <nonce>`, a name whose page title takes
+ *   two lines on a phone whatever the nonce, with no picture yet: a picture
  *   is an object in the stack's media store, which the seed cannot write,
  *   so a scenario that needs one uploads it through the API. Its division Demo
  *   Regular has none of its own either. Its administrators
@@ -62,6 +68,10 @@ const PEOPLE = {
  *   open roster add, which his guardian `heldGuardian` (Dave Winfield, on no
  *   level) may reject for a week.
  * - `divisionCoach` (Kirby Puckett) coaches Demo Regular and no team of it.
+ * - Babe Ruth and Lou Piniella are also plain members of Demo Hawks, and Cal
+ *   Ripken and Barry Larkin of Demo Owls, none a player: a list names the
+ *   teams somebody is a member of under their name, never those they only
+ *   hold a role on. Josh Smith bats and throws right.
  *
  * The league's, division's and teams' chats are made, as the server's
  * reconciler makes them. The tree's other accounts and ids are kept.
@@ -80,14 +90,15 @@ export async function runDisplayNames(
     ids[key] = await insertUser(db, {
       display_name: `${person.first} ${person.last}`,
       first_name: person.first,
-      last_name: person.last
+      last_name: person.last,
+      ...person.hands
     })
   const admin = accounts.leagueAdmin
   const by = admin.userId as never
 
   await db
     .updateTable('leagues')
-    .set({ name: `Lakes ${nonce}` })
+    .set({ name: `Demo Majors ${nonce}` })
     .where('id', '=', ids.leagueA)
     .execute()
   await db
@@ -137,15 +148,21 @@ export async function runDisplayNames(
   await db
     .insertInto('memberships')
     .values(
-      [
-        [ids.joshSmith, ids.teamA],
-        [ids.joshStaumont, ids.owls]
-      ].map(([userId, teamId]) => ({
+      (
+        [
+          [ids.joshSmith, ids.teamA, true],
+          [ids.joshStaumont, ids.owls, true],
+          [admin.userId, ids.teamA, false],
+          [ids.louPiniella, ids.teamA, false],
+          [accounts.secondAdmin.userId, ids.owls, false],
+          [accounts.member.userId, ids.owls, false]
+        ] as const
+      ).map(([userId, teamId, isPlayer]) => ({
         id: makeId('membership'),
         user_id: userId as never,
         team_id: teamId,
         role: 'member' as const,
-        is_player: true
+        is_player: isPlayer
       }))
     )
     .execute()
