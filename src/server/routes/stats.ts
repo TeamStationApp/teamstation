@@ -96,13 +96,9 @@ export function statsRoutes(
       const userId = userIdParam(req.params.userId)
       const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
 
-      const {
-        divisionId,
-        teamId,
-        year,
-        opponentDivisionId,
-        opponentDivisionClass
-      } = playerFilterOf(req.query)
+      const { divisionId, teamId, year, opponentDivisionId } = playerFilterOf(
+        req.query
+      )
       const includeExhibitions = exhibitionsAsked(req.query)
 
       // Every row that is this person, not every row under this id: one child
@@ -121,8 +117,8 @@ export function statsRoutes(
         ...row,
         userId: person.userId
       }))
-      // Each game's locked rules, read once: the ERA basis, MBA, whether it
-      // splits by opponent class, and the columns.
+      // Each game's locked rules, read once: whether it is softball, and the
+      // columns.
       const rules = await gameStatRules(
         db,
         read.map(row => row.gameId)
@@ -155,9 +151,7 @@ export function statsRoutes(
           (teamId == null || row.teamId === teamId) &&
           (year == null || yearOf(row.startAt) === year) &&
           (opponentDivisionId == null ||
-            row.opponentDivisionId === opponentDivisionId) &&
-          (opponentDivisionClass == null ||
-            row.opponentDivisionClass === opponentDivisionClass)
+            row.opponentDivisionId === opponentDivisionId)
       )
       const statFlags = rules.flagsOf(chosen.map(row => row.gameId))
       const byOpponentDivision = opponentSplits(chosen)

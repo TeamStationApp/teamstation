@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 
+import { BALLS_FOR_WALK, STRIKES_FOR_OUT } from '../../common/gameRules/play'
 import { shortName } from '../../common/names'
-import { rulesOf } from '../../common/scoring/gameRules'
 import { isEmptySpot } from '../../common/scoring/state'
 import { BaseDiamond } from '../components/BaseDiamond'
 import { CancelAction } from '../components/CancelAction'
@@ -65,7 +65,6 @@ export function OverridesEditor({
   const [runnerBase, setRunnerBase] = useState<number | null>(null)
   const session = state.session
   // The count ends at the game's walk and strikeout, one short of each.
-  const countRules = rulesOf(session).rules
   const team = session.liveData.boxscore.teams[draft.top ? 'away' : 'home']
   const error = useMemo(() => overrideProblem(state, draft), [state, draft])
   const labels = {
@@ -211,9 +210,9 @@ export function OverridesEditor({
                     label={label}
                     max={
                       key === 'balls'
-                        ? countRules.ballsForWalk - 1
+                        ? BALLS_FOR_WALK - 1
                         : key === 'strikes'
-                          ? countRules.strikesForOut - 1
+                          ? STRIKES_FOR_OUT - 1
                           : 2
                     }
                     value={draft[key]}

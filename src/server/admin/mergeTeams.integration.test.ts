@@ -3,11 +3,7 @@ import { Kysely, PostgresDialect, sql } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
-import {
-  asGameRulesForGame,
-  rulesForGame
-} from '../../common/gameRules/forGame'
-import { PRESETS } from '../../common/gameRules/presets'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { makeId } from '../../common/ids'
 import type { PlayerAddTerms } from '../../common/notifications'
 import {
@@ -25,6 +21,7 @@ import { testDatabaseUrl } from '../../migrate/testDatabase'
 import { mintUserId } from '../../test/historicalUserIds'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { listenScreenScopes } from '../../test/screenScopeNotices'
+import { softballGame } from '../../test/softballRules'
 import { openAdds } from '../access'
 import type { Database } from '../db/database'
 import { attachInt8Parser } from '../db/int8'
@@ -1127,8 +1124,8 @@ describe('merging two rows that are one team', function () {
       ...DEFAULT_PLAYING_TIME_RULES,
       continuousBatting: true
     }
-    const iprideA = { preset: 'ipride.A' }
-    const iprideC = { preset: 'ipride.C' }
+    const usa = { set: 'usaSoftball' }
+    const ipride = { set: 'ipride', homeRunLimit: 1 }
     const read = async (
       id: string
     ): Promise<{ playing_time_rules: unknown; game_rules: unknown }> =>
@@ -1139,10 +1136,10 @@ describe('merging two rows that are one team', function () {
         .executeTakeFirstOrThrow()
     // [own Playing Time Rules, own Game Rules, other's Game Rules, kept Game Rules]
     for (const [ownPlaying, own, other, kept] of [
-      [null, null, iprideC, iprideC],
-      [loose, null, iprideC, iprideC],
-      [loose, iprideA, iprideC, iprideA],
-      [null, iprideA, null, iprideA],
+      [null, null, ipride, ipride],
+      [loose, null, ipride, ipride],
+      [loose, usa, ipride, usa],
+      [null, usa, null, usa],
       [null, null, null, null]
     ] as const) {
       const from = makeId('team')
@@ -1178,7 +1175,7 @@ describe('merging two rows that are one team', function () {
     if (db == null) this.skip()
     const hour = 60 * 60 * 1000
     const now = Date.now()
-    for (const own of [null, { preset: 'ipride.A' }]) {
+    for (const own of [null, { set: 'usaSoftball' }]) {
       const from = makeId('team')
       const into = makeId('team')
       const rival = makeId('team')
@@ -1189,7 +1186,7 @@ describe('merging two rows that are one team', function () {
             id: from,
             name: 'Copy Cubs',
             kind: 'external',
-            game_rules: JSON.stringify({ preset: 'ipride.C' })
+            game_rules: JSON.stringify({ set: 'ipride' })
           },
           {
             id: into,
@@ -1222,7 +1219,7 @@ describe('merging two rows that are one team', function () {
             start_at: new Date(now - hour),
             status: 'inProgress',
             locked_at: new Date(now - hour),
-            locked_rules: JSON.stringify({ presetId: 'ipride.A' })
+            locked_rules: JSON.stringify(BASEBALL_GAME_RULES)
           },
           {
             id: over,
@@ -1434,10 +1431,6 @@ describe('merging two rows that are one team', function () {
       ])
       .where('id', '=', gameId)
       .executeTakeFirstOrThrow()
-  const IPRIDE_C = rulesForGame({
-    homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
-    awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
-  })
 
   it('moves a forfeit to the survivor with its side, and the forfeit still counts for it', async function () {
     if (db == null) this.skip()
@@ -1474,7 +1467,7 @@ describe('merging two rows that are one team', function () {
     })
   })
 
-  it('carries a retired duplicate’s forfeit onto the kept game, scores, limits and divisions on the kept game’s sides, with the rules it was entered under', async function () {
+  it('carries a retired duplicate’s forfeit onto the kept game, the scores on the kept game’s sides, and leaves the rules to the kept game', async function () {
     if (db == null) this.skip()
     const { from, into, opponent } = await forfeitTeams('Forfeit Larks')
     const at = '2026-07-08T17:00:00Z'
@@ -1482,24 +1475,14 @@ describe('merging two rows that are one team', function () {
     const kept = await forfeitGame(opponent, into, at, { status: 'inProgress' })
     await storePlay(kept, into)
     // The retired record, the sides the other way round and no plays: the
-    // opponent forfeited 7–0, entered under iPride C with each team's own
-    // home-run limit and division.
-    const entered = {
-      ...IPRIDE_C,
-      rules: { ...IPRIDE_C.rules, homeRunLimit: 3 },
-      homeRunLimit: { home: 3, away: 1 },
-      divisions: {
-        home: { id: 'div_merge_from', class: 'C' },
-        away: { id: 'div_merge_opponent', class: 'A' }
-      }
-    }
+    // opponent forfeited 7–0.
     const retired = await forfeitGame(from, opponent, at, {
       status: 'final',
       official_result: 'forfeit',
       forfeiting_team_id: opponent,
       official_home_score: 7,
       official_away_score: 0,
-      locked_rules: JSON.stringify(entered),
+      locked_rules: JSON.stringify(softballGame({ homeRunLimit: 1 })),
       locked_at: new Date()
     })
     const report = await mergeTeams(db, {
@@ -1525,100 +1508,8 @@ describe('merging two rows that are one team', function () {
       // Undoing the carried forfeit gives the kept game back its own status.
       status_before_forfeit: 'inProgress'
     })
-    // The opponent is at home on the kept game: its limit and division are
-    // the home ones there.
-    expect(asGameRulesForGame(stored.locked_rules)).deep.equals({
-      ...IPRIDE_C,
-      rules: { ...IPRIDE_C.rules, homeRunLimit: 1 },
-      homeRunLimit: { home: 1, away: 3 },
-      divisions: {
-        home: { id: 'div_merge_opponent', class: 'A' },
-        away: { id: 'div_merge_from', class: 'C' }
-      }
-    })
-    expect(
-      await db
-        .selectFrom('games')
-        .select([
-          'home_division_id',
-          'away_division_id',
-          'home_division_class',
-          'away_division_class'
-        ])
-        .where('id', '=', kept)
-        .executeTakeFirstOrThrow()
-    ).deep.equals({
-      home_division_id: 'div_merge_opponent',
-      away_division_id: 'div_merge_from',
-      home_division_class: 'A',
-      away_division_class: 'C'
-    })
-  })
-
-  it('carries how a retired double forfeit counts onto a kept game locked otherwise, keeping the rest of its lock, both ways', async function () {
-    if (db == null) this.skip()
-    const lockedWith = (
-      doubleForfeit: 'lossForBoth' | 'noResult'
-    ): typeof IPRIDE_C => ({
-      ...IPRIDE_C,
-      rules: { ...IPRIDE_C.rules, doubleForfeit }
-    })
-    for (const [label, retiredCounts, keptCounts, lost] of [
-      ['Forfeit Swifts', 'noResult', 'lossForBoth', 0],
-      ['Forfeit Rails', 'lossForBoth', 'noResult', 1]
-    ] as const) {
-      const { from, into, opponent } = await forfeitTeams(label)
-      const at = '2026-07-29T17:00:00Z'
-      // The kept record: scored, so locked under its own rules.
-      const keptLock = lockedWith(keptCounts)
-      const kept = await forfeitGame(opponent, into, at, {
-        status: 'inProgress',
-        locked_rules: JSON.stringify(keptLock),
-        locked_at: new Date('2026-07-29T17:05:00Z')
-      })
-      await storePlay(kept, into)
-      const retired = await forfeitGame(from, opponent, at, {
-        status: 'final',
-        official_result: 'doubleForfeit',
-        official_home_score: 0,
-        official_away_score: 0,
-        locked_rules: JSON.stringify(lockedWith(retiredCounts)),
-        locked_at: new Date()
-      })
-      const report = await mergeTeams(db, {
-        fromTeamId: from,
-        intoTeamId: into,
-        apply: true
-      })
-      expect(report.fixtures.map(fixture => fixture.retiredGameId)).deep.equals(
-        [retired]
-      )
-      const stored = await db
-        .selectFrom('games')
-        .select(['status', 'official_result', 'locked_rules', 'locked_at'])
-        .where('id', '=', kept)
-        .executeTakeFirstOrThrow()
-      expect(stored, label).deep.include({
-        status: 'final',
-        official_result: 'doubleForfeit',
-        locked_at: new Date('2026-07-29T17:05:00Z')
-      })
-      expect(asGameRulesForGame(stored.locked_rules), label).deep.equals(
-        lockedWith(retiredCounts)
-      )
-      const records = await teamRecords(db, { teamIds: [into, opponent] })
-      for (const team of [into, opponent])
-        if (lost === 0)
-          expect(
-            records.find(row => row.teamId === team),
-            label
-          ).equals(undefined)
-        else
-          expect(
-            records.find(row => row.teamId === team),
-            label
-          ).deep.include({ w: 0, l: 1, t: 0 })
-    }
+    // The kept game has no play, so no rules are locked for it.
+    expect(stored.locked_rules).equals(null)
   })
 
   it('keeps the kept game’s own result when both hold one, and leaves it cancelled with none when the retired game was withdrawn', async function () {

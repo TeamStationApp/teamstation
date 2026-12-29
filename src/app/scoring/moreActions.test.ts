@@ -1,13 +1,12 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { rulesForGame } from '../../common/gameRules/forGame'
-import { PRESETS } from '../../common/gameRules/presets'
-import type { GameRules } from '../../common/gameRules/types'
+import type { SoftballSettings } from '../../common/gameRules/types'
 import { RULED_OUT } from '../../common/scoring/rules'
 import { EMPTY_SPOT } from '../../common/scoring/state'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
+import { softballGame } from '../../test/softballRules'
 import { gameFixture } from './isUnscoredGame.test'
 import {
   MORE_GROUPS,
@@ -56,11 +55,10 @@ describe('More local scoring actions', function () {
   })
   it('takes a play as the first of a game an empty spot leads off', function () {
     const state = initial()
-    const { rules } = state.session.gameData
-    state.session.gameData.rules = {
-      ...rules,
-      rules: { ...rules.rules, shortLineup: 'automaticOut' }
-    }
+    state.session.gameData.rules = softballGame({
+      fielders: 9,
+      startCount: '0-0'
+    })
     const away = state.session.liveData.boxscore.teams.away
     away.battingOrder = [EMPTY_SPOT, ...away.battingOrder.slice(1)]
     state.session.liveData.plays.currentPlay = null
@@ -73,7 +71,9 @@ describe('More local scoring actions', function () {
     const { allPlays } = hit.session.liveData.plays
     expect(allPlays[0].result.eventType).equals('ts_automatic_out')
     expect(hit.session.liveData.linescore.outs).equals(1)
-    expect(hit.session.pending).not.equals(null)
+    // Softball counts a hit batter as a ball.
+    expect(hit.session.liveData.linescore.balls).equals(1)
+    expect(hit.session.pending).equals(null)
     expect(hit.session.liveData.plays.currentPlay?.matchup.batter.id).equals(
       away.battingOrder[1]
     )
@@ -352,22 +352,20 @@ describe('More local scoring actions', function () {
 })
 
 describe('More under a game’s rules', function () {
-  const iPride = (mask = 0, change: Partial<GameRules> = {}): ScoringState => {
+  const iPride = (
+    mask = 0,
+    change: Partial<SoftballSettings> = {}
+  ): ScoringState => {
     const state = initial(mask)
-    state.session.gameData.rules = rulesForGame({
-      homeRules: {
-        presetId: 'ipride.C',
-        rules: { ...PRESETS['ipride.C'].rules, fielders: 9, ...change }
-      },
-      awayRules: {
-        presetId: 'ipride.C',
-        rules: { ...PRESETS['ipride.C'].rules, fielders: 9, ...change }
-      }
+    state.session.gameData.rules = softballGame({
+      homeRunLimit: 1,
+      fielders: 9,
+      ...change
     })
     return state
   }
 
-  it('rules out the own-ball row unless a two-strike own ball is a strike, before asking the engine', function () {
+  it('rules out the own-ball row outside softball, before asking the engine', function () {
     expect(moreEligibility(initial(), OWN_BALL)).equals(RULED_OUT)
     expect(moreShown(initial(), OWN_BALL)).equals(false)
     expect(moreEligibility(iPride(), OWN_BALL)).equals(undefined)
@@ -392,7 +390,7 @@ describe('More under a game’s rules', function () {
     expect(moreShown(initial(0), 'Wild Pitch')).equals(true)
   })
 
-  it('posts an illegal pitch as a battery event and resolves the runners as a balk does', function () {
+  it('posts an illegal pitch as a battery event: a ball, and nobody moves', function () {
     const start = iPride(1)
     const state = resolveHomes(more(start, { action: 'Illegal Pitch' }))
     expect(
@@ -405,17 +403,9 @@ describe('More under a game’s rules', function () {
     expect(state.session.liveData.linescore.balls).equals(
       start.session.liveData.linescore.balls + 1
     )
-    // Where it advances the runners, they move as a balk's do.
-    const advanced = resolveHomes(
-      more(iPride(1, { illegalPitchPenalty: 'ballAndAdvance' }), {
-        action: 'Illegal Pitch'
-      })
-    )
-    expect(advanced.phase).equals('ready')
-    expect(advanced.session.liveData.linescore.offense.first ?? null).equals(
-      null
-    )
-    expect(advanced.session.liveData.linescore.offense.second?.id).equals(2)
+    const { offense } = state.session.liveData.linescore
+    expect(offense.first?.id).equals(2)
+    expect(offense.second ?? null).equals(null)
   })
 
   it('posts a hit batter’s Ball or Strike (in zone) as a pitch, and his own ball as a U pitch', function () {

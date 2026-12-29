@@ -9,6 +9,7 @@ import {
 
 import { asLiteral } from '../asLiteral'
 import { rulesSummary } from '../gameRules/summary'
+import { isSoftball } from '../gameRules/types'
 import type { PlayerNamePrivacy } from '../playerNamePrivacy'
 import { DEPTHS, FOUL_DEPTHS, FOUL_SIDES } from './depth'
 import { type GameRulesForGame, rulesOf } from './gameRules'
@@ -149,25 +150,15 @@ export const RUNNER_REASONS = [
   'Batter Interference',
   'Batter Out — Other',
   'Other',
-  // Softball's, each under a game rule: a runner off his base too soon, one
-  // who broke the look-back rule or passed the commitment line, and a base
-  // for every runner on a pitch out of play.
-  'Left Base Early',
-  'Look-Back Violation',
-  'Pitch Out of Play',
-  'Passed Commitment Line'
+  // Softball's: a runner off his base too soon.
+  'Left Base Early'
 ] as const
 export type RunnerReason = (typeof RUNNER_REASONS)[number]
 /**
- * The reasons only a game rule allows. Dictation offers one only under the
- * rule that allows it; today that is Left Base Early (`outReasons`).
+ * The reasons only softball has. Dictation offers them only in a softball
+ * game.
  */
-export const RULE_REASONS: readonly RunnerReason[] = [
-  'Left Base Early',
-  'Look-Back Violation',
-  'Pitch Out of Play',
-  'Passed Commitment Line'
-]
+export const RULE_REASONS: readonly RunnerReason[] = ['Left Base Early']
 /**
  * The reasons dictation offers: the ones it offered before the rename, so a
  * ground out is still said Throw Out, which `asRunnerReason` reads as Ground
@@ -278,12 +269,10 @@ export const PRODUCED_EVENT_TYPES = [
   'ts_courtesy_runner',
   'ts_at_bat_ended',
   'final_score',
-  // Softball's, under its rules: the engine folds illegal_pitch and
-  // ts_hr_over_limit; the others wait for the milestones that score them.
+  // Softball's.
   'ts_hr_over_limit',
   'illegal_pitch',
-  'ts_automatic_out',
-  'sac_slap'
+  'ts_automatic_out'
 ] as const
 
 export const ACTION_TYPES = [
@@ -1091,16 +1080,15 @@ const GAME_FLOW_DESCRIPTION =
 export function toolSchema(rules: GameRulesForGame): Tool[] {
   const game = rules.rules
   // A batter hit by his own ball is a call only where the rules count it.
-  const ownBall = game.ownBallStrikeWithTwoStrikes
+  const ownBall = isSoftball(game)
   const off: readonly string[] = ruledOut(game)
   const baseRunning = BASE_RUNNING_KINDS.filter(
     kind => !off.includes(BASE_RUNNING_PLAYS[kind])
   )
   const battery: BatteryKind[] = [
-    ...(game.wildPitchPassedBall
-      ? (['wild_pitch', 'passed_ball'] as const)
-      : []),
-    game.infraction === 'balk' ? 'balk' : 'illegal_pitch'
+    ...(isSoftball(game)
+      ? (['illegal_pitch'] as const)
+      : (['wild_pitch', 'passed_ball', 'balk'] as const))
   ]
   const tools = [
     tool(
@@ -1152,12 +1140,12 @@ export function toolSchema(rules: GameRulesForGame): Tool[] {
     ),
     tool(
       'result',
-      game.droppedThirdStrike
+      !isSoftball(game)
         ? 'What the plate appearance came to. strikeout here means a dropped third strike only — strike three the catcher did not hold — and is refused unless there are two strikes and first base is empty or two out. An ordinary strikeout is the pitch that makes strike three, and a walk is the pitch that makes ball four; the game records both from the pitch.'
         : 'What the plate appearance came to. A strikeout is the pitch that makes strike three, and a walk is the pitch that makes ball four; the game records both from the pitch.',
       {
         eventType: oneOf(
-          game.droppedThirdStrike
+          !isSoftball(game)
             ? RESULT_TYPES
             : RESULT_TYPES.filter(type => type !== 'strikeout'),
           'The outcome'
@@ -1168,7 +1156,7 @@ export function toolSchema(rules: GameRulesForGame): Tool[] {
         ),
         base: oneOf(BASES, 'For manual_placement: where the batter was put'),
         foulCaught: { type: 'boolean', description: 'A caught foul ball' },
-        ...(game.hitBatter === 'ballOrStrike'
+        ...(isSoftball(game)
           ? {
               inZone: {
                 type: 'boolean',
@@ -1226,7 +1214,7 @@ export function toolSchema(rules: GameRulesForGame): Tool[] {
       batteryDescription(battery),
       {
         kind: oneOf(battery, 'What happened'),
-        ...(game.wildPitchPassedBall
+        ...(!isSoftball(game)
           ? {
               advances: {
                 type: 'array',

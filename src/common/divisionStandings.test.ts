@@ -32,7 +32,19 @@ const game = (
   exhibition,
   status,
   side,
-  startAt: '2027-04-01T12:00:00Z'
+  startAt: '2027-04-01T12:00:00Z',
+  officialResult: null
+})
+
+/** A final game holding an official result, its scores the official ones. */
+const official = (
+  id: string,
+  homeTeamId: string,
+  awayTeamId: string,
+  result: OfficialResult
+): DivisionResult => ({
+  ...game(id, homeTeamId, awayTeamId, result.homeScore, result.awayScore),
+  officialResult: result
 })
 
 describe('division standings arithmetic', () => {
@@ -146,15 +158,13 @@ describe('division standings arithmetic', () => {
         kind: 'forfeit',
         forfeitingTeamId: 'B',
         homeScore: 7,
-        awayScore: 0,
-        doubleForfeit: null
+        awayScore: 0
       }),
       official('2', 'A', 'B', {
         kind: 'forfeit',
         forfeitingTeamId: 'A',
         homeScore: 0,
-        awayScore: 0,
-        doubleForfeit: null
+        awayScore: 0
       })
     ])
     const a = rows.find(row => row.teamId === 'A')
@@ -164,19 +174,34 @@ describe('division standings arithmetic', () => {
     expect(b).deep.include({ w: 1, l: 1, t: 0, runsFor: 0, runsAgainst: 7 })
     expect(b?.streak).equals('W1')
   })
-  it('counts a double forfeit as a loss for both, or for nobody, by its doubleForfeit', () => {
-    const lossForBoth = divisionStandings(teams, [
+  it('counts a forfeited crossover for the division’s own side alone', () => {
+    const rows = divisionStandings(teams, [
+      {
+        ...official('1', 'A', 'B', {
+          kind: 'forfeit',
+          forfeitingTeamId: 'A',
+          homeScore: 0,
+          awayScore: 7
+        }),
+        side: 'away'
+      }
+    ])
+    expect(
+      rows.filter(row => row.played > 0).map(row => [row.teamId, row.w, row.l])
+    ).deep.equals([['B', 1, 0]])
+  })
+  it('counts a double forfeit as a loss for both', () => {
+    const counted = divisionStandings(teams, [
       game('1', 'A', 'B', 3, 3),
       official('2', 'A', 'B', {
         kind: 'doubleForfeit',
         forfeitingTeamId: null,
         homeScore: 0,
-        awayScore: 0,
-        doubleForfeit: 'lossForBoth'
+        awayScore: 0
       })
     ])
     for (const id of ['A', 'B'])
-      expect(lossForBoth.find(row => row.teamId === id)).deep.include({
+      expect(counted.find(row => row.teamId === id)).deep.include({
         w: 0,
         l: 1,
         t: 1,
@@ -185,25 +210,6 @@ describe('division standings arithmetic', () => {
         runsAgainst: 3,
         winningPct: 0.25,
         streak: 'L1'
-      })
-    const noResult = divisionStandings(teams, [
-      game('1', 'A', 'B', 3, 3),
-      official('2', 'A', 'B', {
-        kind: 'doubleForfeit',
-        forfeitingTeamId: null,
-        homeScore: 0,
-        awayScore: 0,
-        doubleForfeit: 'noResult'
-      })
-    ])
-    for (const id of ['A', 'B'])
-      expect(noResult.find(row => row.teamId === id)).deep.include({
-        w: 0,
-        l: 0,
-        t: 1,
-        played: 1,
-        winningPct: 0.5,
-        streak: 'T1'
       })
   })
 })

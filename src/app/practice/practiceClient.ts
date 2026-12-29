@@ -104,6 +104,13 @@ export class PracticeClient extends TeamStationClient {
           practiceGameDetail(this.practiceTeams[0], this.practiceTeams[1])
         )
       if (team != null && rest === 'roster') return cleaner(team.roster)
+      if (team != null && rest === 'rules')
+        return cleaner({
+          rules: practiceGameDetail(
+            this.practiceTeams[0],
+            this.practiceTeams[1]
+          ).rules?.rules
+        })
       if (team != null && rest === 'default-lineup')
         return cleaner({ lineup: null, fromGameId: null, setAt: null })
     }

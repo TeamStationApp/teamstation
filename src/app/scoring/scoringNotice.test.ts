@@ -1,11 +1,10 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { rulesForGame } from '../../common/gameRules/forGame'
-import { PRESETS } from '../../common/gameRules/presets'
 import { EMPTY_SPOT, type GamePlay } from '../../common/scoring/state'
 import { after, F, game } from '../../test/scoringGames'
 import { scoringSession } from '../../test/scoringSession'
+import { softballGame } from '../../test/softballRules'
 import { lstrings } from '../locales/strings'
 import { OFFLINE_BANNER } from '../sync/useOffline'
 import { gameFixture } from './isUnscoredGame.test'
@@ -114,18 +113,17 @@ const ruleNoticeOf = (
 ): RuleNotice | undefined => ruleNoticesOf(state).at(-1)
 
 describe('a rule’s notice', function () {
+  /** No home run over the fence, and nine bat from 0-0. */
+  const LIMIT_NONE = {
+    homeRunLimit: 0,
+    overLimit: 'out',
+    startCount: '0-0',
+    fielders: 9
+  } as const
+
   it('says what a play did before the empty spot after it', function () {
-    const chain = {
-      presetId: 'baseball' as const,
-      rules: {
-        ...PRESETS.baseball.rules,
-        shortLineup: 'automaticOut' as const,
-        homeRunLimit: 0,
-        homeRunOverLimit: 'out' as const
-      }
-    }
     const state = game()
-    state.gameData.rules = rulesForGame({ homeRules: chain, awayRules: chain })
+    state.gameData.rules = softballGame(LIMIT_NONE)
     const hit = after(
       state,
       {
@@ -145,19 +143,8 @@ describe('a rule’s notice', function () {
   })
 
   it('stays put away while its play stands, and comes back with it', function () {
-    const chain = {
-      presetId: 'baseball' as const,
-      rules: {
-        ...PRESETS.baseball.rules,
-        homeRunLimit: 0,
-        homeRunOverLimit: 'out' as const
-      }
-    }
     const opening = game()
-    opening.gameData.rules = rulesForGame({
-      homeRules: chain,
-      awayRules: chain
-    })
+    opening.gameData.rules = softballGame(LIMIT_NONE)
     const close = { type: 'gameFlow', kind: 'closePlay' } as const
     const hit = after(
       opening,
@@ -189,10 +176,7 @@ describe('a rule’s notice', function () {
     details: Record<string, unknown> = {}
   ): ReturnType<typeof scoringSession> => {
     const session = scoringSession(gameFixture)
-    session.gameData.rules = rulesForGame({
-      homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
-      awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
-    })
+    session.gameData.rules = softballGame({ homeRunLimit: 1 })
     session.liveData.plays.allPlays.push({
       about: { atBatIndex: 7 },
       result: { eventType },

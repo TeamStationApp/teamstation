@@ -91,10 +91,7 @@ describe('a pitch on a Baseball game', () => {
     client.gameRules = async () => ({
       locked: false,
       rules: BASEBALL_GAME_RULES,
-      summary: 'Baseball',
-      divisions: BASEBALL_GAME_RULES.divisions,
-      mayEdit: true,
-      own: null
+      summary: 'Baseball'
     })
     const store = memoryStore()
     const context = {

@@ -281,18 +281,12 @@ function movementReason(runner: Runner, onThrow: boolean): string {
         return 'r_out_appeal'
       case 'Back':
         return 'r_out_returning'
-      // Softball's rule outs: MLB has no type for them, and the play's own
-      // record keeps the reason.
-      case 'Left Base Early':
-      case 'Look-Back Violation':
-      case 'Passed Commitment Line':
-        return 'r_thrown_out'
+      // Softball's Left Base Early too: MLB has no type for it, and the
+      // play's own record keeps the reason.
       default:
         return 'r_thrown_out'
     }
   }
-  // A base for every runner on a pitch out of play, never a throw's.
-  if (reason === 'Pitch Out of Play') return 'r_adv_play'
   // A balk or an illegal pitch moves every runner up, but only the batter
   // forces one.
   if (
@@ -668,11 +662,11 @@ function actionDescription(
 // ---- Hit data ----
 
 /**
- * MLB's fielded-ball zones are one digit per position. A softball short or
- * extra fielder has none, so his ball is placed in the zone between the
- * fielders he stands between: SF in left-center, EF in right-center.
+ * MLB's fielded-ball zones are one digit per position. A softball short
+ * fielder has none, so his ball is placed in the zone between the fielders he
+ * stands between, in left-center.
  */
-const FIELDED_ZONE: Partial<Record<string, string>> = { SF: '48', EF: '89' }
+const FIELDED_ZONE: Partial<Record<string, string>> = { SF: '48' }
 
 /** MLB's batted-ball trajectory for the scorer's, bunts on their own list. */
 const HIT_TRAJECTORIES: Record<string, { swing: string; bunt: string }> = {
@@ -1782,7 +1776,6 @@ export const HIGHLIGHT_CREDITED = {
     'sac_fly_double_play',
     'sac_bunt',
     'sac_bunt_double_play',
-    'sac_slap',
     // The engine's out, not a fielder's: the batter hit it.
     'ts_hr_over_limit'
   ]),

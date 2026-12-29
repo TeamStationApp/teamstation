@@ -12,9 +12,9 @@ import {
   REPLAY_TEAMS,
   replayContext,
   scored,
-  TEN_FIELDER_RULES,
   tenFielderSetup
 } from '../../test/replayGameFixture'
+import { softballGame } from '../../test/softballRules'
 import { gameStatLines } from './gumboStats'
 
 /**
@@ -89,6 +89,7 @@ describe('replay box score against the stats builder', function () {
   })
 
   it('agrees on a slowpitch game, counted by its rules', async function () {
+    const rules = softballGame({ homeRunLimit: 1 })
     const setup = tenFielderSetup()
     const a = (index: number): number => setup.sides.away.players[index]
     const h = (index: number): number => setup.sides.home.players[index]
@@ -141,12 +142,7 @@ describe('replay box score against the stats builder', function () {
       close,
       { type: 'gameFlow', kind: 'endGame' }
     ]
-    const stored = await scored(
-      actions,
-      setup,
-      new MemoryStore(),
-      TEN_FIELDER_RULES
-    )
+    const stored = await scored(actions, setup, new MemoryStore(), rules)
     const types = stored.plays.map(play => play.result.eventType)
     expect(types).includes('ts_hr_over_limit')
     expect(
@@ -159,10 +155,7 @@ describe('replay box score against the stats builder', function () {
       )
     ).equals(true)
     expect(types).includes('field_error')
-    const timeline = replayTimelineOf(
-      stored,
-      replayContext(setup, TEN_FIELDER_RULES)
-    )
+    const timeline = replayTimelineOf(stored, replayContext(setup, rules))
     const box = replayBoxScore(timeline.end)
     const known = new Set(
       [...AWAY_PLAYERS, ...HOME_PLAYERS].map(player => player.gumboId)
@@ -170,13 +163,11 @@ describe('replay box score against the stats builder', function () {
     const result = gameStatLines(
       stored.plays,
       { homeTeamId: REPLAY_TEAMS.home.id, awayTeamId: REPLAY_TEAMS.away.id },
-      known,
-      undefined,
-      TEN_FIELDER_RULES
+      known
     )
     if (result.kind !== 'lines') throw new Error(result.detail)
     const built = new Map(result.lines.map(line => [line.gumboId, line]))
-    // The foul-out is a strikeout under iPride's rules.
+    // The foul-out is a strikeout.
     expect(built.get(h(0))).include({ pa: 1, ab: 1, k: 1 })
     // The over-limit home run is an at-bat, and its putout the pitcher's
     // only out: the two the limit added are nobody's.

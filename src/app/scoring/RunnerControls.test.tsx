@@ -5,7 +5,6 @@ import { createRoot, type Root } from 'react-dom/client'
 import { PerspectiveCamera } from 'three'
 
 import { rulesForGame } from '../../common/gameRules/forGame'
-import { PRESETS } from '../../common/gameRules/presets'
 import { applyAction } from '../../common/scoring/session'
 import { asGameState } from '../../common/scoring/state'
 import { pass } from '../../test/easedIn'
@@ -13,6 +12,7 @@ import { preferMotion, restoreMotion } from '../../test/heldSheets'
 import { allOnShow, onShow } from '../../test/onShow'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
+import { ipride } from '../../test/softballRules'
 import { steadily } from '../../test/steadyClock'
 import { projectBases } from '../field/baseProjection'
 import { applyFieldCamera } from '../field/cameraModel'
@@ -742,13 +742,10 @@ describe('runner decisions', function () {
     await render(initial())
   })
   it('offers the reasons a game’s rules allow', async function () {
-    const chain = {
-      presetId: 'ipride.C',
-      rules: PRESETS['ipride.C'].rules
-    } as const
+    const chain = ipride({ homeRunLimit: 1 })
     const shown = (label: string): boolean =>
       document.querySelector(`[aria-label="${label}"]`) != null
-    /** A runner on first, proposed to `to`, in a game under that preset. */
+    /** A runner on first, proposed to `to`, in a game under those rules. */
     const proposed = (to: number): ScoringState => {
       const state = initial()
       state.session.gameData.rules = rulesForGame({

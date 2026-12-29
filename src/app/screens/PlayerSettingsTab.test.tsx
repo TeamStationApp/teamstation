@@ -17,7 +17,6 @@ import {
   unavailable
 } from '../../common/errors'
 import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
-import { PRESETS } from '../../common/gameRules/presets'
 import {
   type PersonSettings,
   playerPositionsFor,
@@ -28,6 +27,7 @@ import { layOutAll, preferMotion } from '../../test/gameFormDom'
 import { endModalAnimations } from '../../test/heldSheets'
 import { takeTime } from '../../test/realTimings'
 import { endFades, growing, leaving, pageSays } from '../../test/revealTesting'
+import { ipride } from '../../test/softballRules'
 import { steadily } from '../../test/steadyClock'
 import {
   type ManualClock,
@@ -133,10 +133,7 @@ function settingsClient(
 ): TeamStationClient {
   return {
     guardians: async () => [],
-    teamRules: async () => ({
-      presetId: 'baseball',
-      rules: BASEBALL_GAME_RULES.rules
-    }),
+    teamRules: async () => ({ rules: BASEBALL_GAME_RULES.rules }),
     roster: async () => {
       if (roster instanceof Error) throw roster
       return roster
@@ -641,8 +638,8 @@ describe('a player’s settings form', function () {
     )
   })
 
-  it('sends back a stored SF or EF the editor does not offer when the positions change', function () {
-    const fielder = { ...jordan, positions: ['P', 'SF', 'EF'] }
+  it('sends back a stored SF the editor does not offer when the positions change', function () {
+    const fielder = { ...jordan, positions: ['P', 'SF'] }
     const draft = {
       jersey: fielder.jersey ?? '',
       positions: ['C' as const],
@@ -650,7 +647,7 @@ describe('a player’s settings form', function () {
       throws: fielder.throws
     }
     expect(changesOf(fielder, draft, BASEBALL)).deep.equals({
-      positions: ['C', 'SF', 'EF']
+      positions: ['C', 'SF']
     })
     expect(
       changesOf(fielder, { ...draft, positions: ['P' as const] }, BASEBALL)
@@ -663,7 +660,7 @@ describe('a player’s settings form', function () {
     const client = Object.assign(settingsClient([jordan], saves), {
       teamRules: async (teamId: string) => {
         asked.push(teamId)
-        return { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
+        return { rules: ipride({ homeRunLimit: 1 }) }
       },
       group: async () => {
         throw new Error('The tab reads no group')
@@ -707,7 +704,7 @@ describe('a player’s settings form', function () {
     )
     expect(text()).includes('Loading')
     await act(async () => {
-      answer({ presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules })
+      answer({ rules: ipride({ homeRunLimit: 1 }) })
       await delay(10)
     })
     expect(checked('Player position CF')).equals(true)

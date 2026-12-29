@@ -1040,7 +1040,7 @@ export function changesOf(
   const jersey = draft.jersey.trim() === '' ? null : draft.jersey.trim()
   if (jersey !== saved.jersey) changes.jersey = jersey
   // The request replaces every position, so a stored one this editor does
-  // not offer (SF on a Baseball team, EF) goes back as it was; only an
+  // not offer (SF on a Baseball team) goes back as it was; only an
   // offered one can change.
   const positions = STORED_PLAYER_POSITIONS.filter(position =>
     offered.includes(position)

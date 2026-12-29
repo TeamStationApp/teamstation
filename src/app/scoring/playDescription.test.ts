@@ -1,12 +1,8 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import {
-  type GameRulesForGame,
-  rulesForGame
-} from '../../common/gameRules/forGame'
-import { type PresetId, PRESETS } from '../../common/gameRules/presets'
-import type { GameRules } from '../../common/gameRules/types'
+import { rulesForGame } from '../../common/gameRules/forGame'
+import type { SoftballSettings } from '../../common/gameRules/types'
 import type {
   BallInPlayAction,
   ResultAction,
@@ -18,6 +14,7 @@ import { copyState, EMPTY_SPOT, setupOf } from '../../common/scoring/state'
 import { game as scoringGame } from '../../test/scoringGames'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
+import { ipride, softballGame } from '../../test/softballRules'
 import { gameFixture } from './isUnscoredGame.test'
 import {
   describeCompletedPlays,
@@ -633,13 +630,7 @@ function tapHit(
 
 describe('the last play, however it was tapped', function () {
   it('describes a play under its own row when an empty spot follows it', () => {
-    const chain = {
-      presetId: 'baseball' as const,
-      rules: {
-        ...PRESETS.baseball.rules,
-        shortLineup: 'automaticOut' as const
-      }
-    }
+    const chain = ipride({ startCount: '0-0', fielders: 9 })
     const opening = scoringGame()
     opening.gameData.rules = rulesForGame({
       homeRules: chain,
@@ -671,13 +662,7 @@ describe('the last play, however it was tapped', function () {
 
   it('looks no further back than the oldest play asked for', () => {
     const opening = scoringGame()
-    const chain = {
-      presetId: 'baseball' as const,
-      rules: {
-        ...PRESETS.baseball.rules,
-        shortLineup: 'automaticOut' as const
-      }
-    }
+    const chain = ipride({ startCount: '0-0', fielders: 9 })
     opening.gameData.rules = rulesForGame({
       homeRules: chain,
       awayRules: chain
@@ -1130,22 +1115,13 @@ describe('a play a stand-in made (U48)', function () {
   })
 })
 
-/** A preset's rules on both sides, with `change` over its switches. */
-function rulesFor(
-  presetId: PresetId,
-  change: Partial<GameRules> = {}
-): GameRulesForGame {
-  const chain = { presetId, rules: { ...PRESETS[presetId].rules, ...change } }
-  return rulesForGame({ homeRules: chain, awayRules: chain })
-}
-
 /** The kit's game under iPride C's rules, at `count`. */
 function iprideGame(
   count?: [number, number],
-  change: Partial<GameRules> = {}
+  change: Partial<SoftballSettings> = {}
 ): ScoringState {
   const state = game({}, count)
-  state.session.gameData.rules = rulesFor('ipride.C', change)
+  state.session.gameData.rules = softballGame({ homeRunLimit: 1, ...change })
   return state
 }
 
@@ -1173,7 +1149,7 @@ describe('the history counts by the game’s rules', function () {
   it('under iPride C, the next batter starts 1-1, three balls: “Ann B. walks”', function () {
     // Ball four, then three balls from the next batter's 1-1 start.
     const opening = game({}, [3, 1], true)
-    opening.session.gameData.rules = rulesFor('ipride.C')
+    opening.session.gameData.rules = softballGame({ homeRunLimit: 1 })
     const state = completeMotions(
       scoringReducer(opening, {
         type: 'DICTATED',
@@ -1186,13 +1162,6 @@ describe('the history counts by the game’s rules', function () {
         sessionAt(state, logLength, () => opening.session)
       ).map(play => play.primary)
     ).deep.equals(['Chase L. walks', 'Ann B. walks'])
-  })
-
-  it('under iPride C, a walk at ballsForWalk: “Chase L. walks”', function () {
-    expect(
-      told(iprideGame([1, 1], { ballsForWalk: 3 }), pitch('B'), pitch('B'))
-        ?.primary
-    ).equals('Chase L. walks')
   })
 
   it('under iPride C, an own ball: “Hit by own ball”, and with two strikes “Chase L. strikes out”', function () {

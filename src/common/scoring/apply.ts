@@ -1,6 +1,7 @@
+import { BALLS_FOR_WALK, STRIKES_FOR_OUT } from '../gameRules/play'
+import { isSoftball } from '../gameRules/types'
 import { isLaunchAngle } from '../launchAngle'
 import { isPitchSpeed, isPitchZone } from '../pitchData'
-import { foldsLikeBaseball } from '../servedGameRules'
 import {
   type BallInPlayAction,
   type BaseRunningAction,
@@ -1646,7 +1647,7 @@ function reserveBeforePitch(ctx: Ctx, pitch: PitchAction): void {
   const rules = rulesOf(ctx.state).rules
   const inningEnds =
     countAfterPitch(lineScore, pitch.call, rules).add === 'strike' &&
-    lineScore.strikes === rules.strikesForOut - 1 &&
+    lineScore.strikes === STRIKES_FOR_OUT - 1 &&
     lineScore.outs === 2
   if (inningEnds) return
   for (const group of pitch.beforeAdvances ?? pitch.beforeErrors ?? []) {
@@ -1670,7 +1671,7 @@ function reserveBeforePitch(ctx: Ctx, pitch: PitchAction): void {
       // On ball four a forced runner takes his award instead.
       return (
         pitch.call !== 'B' ||
-        lineScore.balls !== rules.ballsForWalk - 1 ||
+        lineScore.balls !== BALLS_FOR_WALK - 1 ||
         bases.slice(0, base).some(id => id == null)
       )
     })
@@ -1711,7 +1712,6 @@ function pitch(ctx: Ctx, action: PitchAction): void {
   if (inPlay(play)) refuse('notNow', 'A ball in play needs its result')
   const l = line(ctx)
   const outs = l.outs
-  const { ballsForWalk, strikesForOut } = rulesOf(ctx.state).rules
   if (action.retainPitchFor != null) {
     const ref = ctx.state.recentPitch
     if (
@@ -1751,8 +1751,8 @@ function pitch(ctx: Ctx, action: PitchAction): void {
     action.call === 'F'
       ? null
       : { atBatIndex: play.about.atBatIndex, index: play.playEvents.length - 1 }
-  if (l.balls >= ballsForWalk || l.strikes >= strikesForOut) {
-    const walk = l.balls >= ballsForWalk
+  if (l.balls >= BALLS_FOR_WALK || l.strikes >= STRIKES_FOR_OUT) {
+    const walk = l.balls >= BALLS_FOR_WALK
     const originalBases = baseIds(ctx.state)
     const pending = newResolution(ctx, walk ? 'Walk' : 'Strikeout', {
       automaticAward: walk
@@ -1954,9 +1954,8 @@ function result(ctx: Ctx, action: ResultAction): void {
   if (inPlay(play))
     refuse('notNow', 'A ball in play needs a batted-ball result')
   const rules = rulesOf(ctx.state).rules
-  // Where the rules count a hit batter as a ball or a strike, he takes no
-  // base: the pitch counts, a strike when it was in his zone.
-  if (type === 'hit_by_pitch' && rules.hitBatter === 'ballOrStrike') {
+  // In softball a hit batter takes no base: the pitch counts, a strike when it was in his zone.
+  if (type === 'hit_by_pitch' && isSoftball(rules)) {
     pitch(ctx, { type: 'pitch', call: action.inZone === true ? 'C' : 'B' })
     return
   }
@@ -1964,7 +1963,7 @@ function result(ctx: Ctx, action: ResultAction): void {
   if (type === 'strikeout') {
     if (playEligibility(ctx.state, 'Dropped Third Strike') != null)
       refuse('illegal', 'Requires two strikes and first empty or two outs')
-    const strikes = rules.strikesForOut
+    const strikes = STRIKES_FOR_OUT
     countPitch(ctx)
     // Strike three the catcher did not hold: a strike, not a ball in play.
     pitchEvent(ctx, 'S', 'Dropped Third Strike', { ...count(ctx), strikes })
@@ -2056,7 +2055,7 @@ function battedResult(
   const play = current(ctx)
   if (!inPlay(play)) ballInPlay(ctx, { type: 'ballInPlay', contact: 'swing' })
   const contact = play.source.teamstation.contactKind ?? 'swing'
-  if (contact === 'bunt' && !rulesOf(ctx.state).rules.bunting) {
+  if (contact === 'bunt' && isSoftball(rulesOf(ctx.state).rules)) {
     illegalBunt(ctx)
     return
   }
@@ -2166,7 +2165,8 @@ function homeRunOverLimit(ctx: Ctx, contactKind: 'swing' | 'bunt'): void {
     reason: 'Home Run Over Limit',
     fielders: [line(ctx).defense.C?.id ?? 'C']
   })
-  if (rulesOf(ctx.state).rules.overLimit === 'inningEndingOut')
+  const { rules } = rulesOf(ctx.state)
+  if (isSoftball(rules) && rules.overLimit === 'endsInning')
     endHalfOverLimit(ctx)
 }
 
@@ -3036,18 +3036,16 @@ const BATTERY_LABELS = {
 } as const
 
 /**
- * The pitcher's illegal pitch, with or without runners: where the penalty
- * moves them, each runner takes a base, as on a balk, and the award closes;
- * then the ball counts, and may walk the batter. The engine sees no swing,
- * so a ball unless swung at is a ball, and until the manager's choice is
- * asked a manager's choice moves the runners.
+ * The pitcher's illegal pitch, with or without runners. In baseball each
+ * runner takes a base, as on a balk, and the award closes; in softball
+ * nobody moves. Then the ball counts, and may walk the batter: a pitch he
+ * swung at is scored as the swing.
  */
 function illegalPitch(ctx: Ctx): void {
   ctx.state.recentPitch = null
   playAction(ctx, 'illegal_pitch', 'Illegal Pitch')
-  const penalty = rulesOf(ctx.state).rules.illegalPitchPenalty
   if (
-    (penalty === 'ballAndAdvance' || penalty === 'managerChoice') &&
+    !isSoftball(rulesOf(ctx.state).rules) &&
     baseIds(ctx.state).some(id => id != null)
   ) {
     const pending = newResolution(ctx, 'Illegal Pitch', {
@@ -3254,11 +3252,11 @@ function lineup(ctx: Ctx, action: LineupAction): void {
     } else if (action.kind === 'position') {
       if (action.position == null || action.player == null)
         refuse('malformed', 'Give a position and a player')
-      // The self-pitch stand-in pitches only, and only where the rules do
-      // not fold like Baseball; elsewhere it is no member of the team.
+      // The self-pitch stand-in pitches only, and only in softball;
+      // elsewhere it is no member of the team.
       if (
         action.player === SELF_PITCH_ID &&
-        (action.position !== 'P' || foldsLikeBaseball(rulesOf(state)))
+        (action.position !== 'P' || !isSoftball(rulesOf(state).rules))
       )
         refuse(
           'illegal',

@@ -130,8 +130,7 @@ describe('an official result', function () {
     kind: 'forfeit' as const,
     forfeitingTeamId: 'tem_away',
     homeScore: 7,
-    awayScore: 0,
-    doubleForfeit: null
+    awayScore: 0
   }
   const homeForfeits = {
     ...awayForfeits,
@@ -143,10 +142,8 @@ describe('an official result', function () {
     kind: 'doubleForfeit' as const,
     forfeitingTeamId: null,
     homeScore: 0,
-    awayScore: 0,
-    doubleForfeit: 'lossForBoth' as const
+    awayScore: 0
   }
-  const noResult = { ...lossForBoth, doubleForfeit: 'noResult' as const }
   const forfeited = {
     ...teams,
     startAt: '2026-09-06T19:00:00Z',
@@ -161,14 +158,12 @@ describe('an official result', function () {
     expect(officialLine(awayForfeits)).equals('Forfeit: 7\u20130')
     expect(officialLine(homeForfeits)).equals('Forfeit: 7\u20130')
     expect(officialLine(lossForBoth)).equals('Double forfeit')
-    expect(officialLine(noResult)).equals('Double forfeit')
   })
 
   it('writes it as a status in capitals, like every other status', function () {
     expect(officialStatus(awayForfeits)).equals('FORFEIT 7\u20130')
     expect(officialStatus(homeForfeits)).equals('FORFEIT 7\u20130')
     expect(officialStatus(lossForBoth)).equals('DOUBLE FORFEIT')
-    expect(officialStatus(noResult)).equals('DOUBLE FORFEIT')
   })
 
   it('is the status line of a final game that holds one, without its played score', function () {
@@ -200,9 +195,6 @@ describe('an official result', function () {
     expect(winnerOf({ ...forfeited, officialResult: lossForBoth })).equals(
       undefined
     )
-    expect(winnerOf({ ...forfeited, officialResult: noResult })).equals(
-      undefined
-    )
     // The forfeit decides even when the forfeiter won the played game.
     expect(
       winnerOf({
@@ -230,9 +222,6 @@ describe('an official result', function () {
       expect(
         resultFor({ ...forfeited, officialResult: lossForBoth }, side)
       ).deep.equals({ label: 'L \u00b7 Double forfeit', tone: 'loss' })
-      expect(
-        resultFor({ ...forfeited, officialResult: noResult }, side)
-      ).deep.equals({ label: 'Double forfeit', tone: 'neutral' })
     }
   })
 

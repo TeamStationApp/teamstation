@@ -3,14 +3,11 @@ import { asEither, asNull } from 'cleaners'
 import { describe, it } from 'mocha'
 
 import { after, F, game, TEAMS } from '../../test/scoringGames'
+import { ipride, softballGame } from '../../test/softballRules'
 import { userIdOfGumbo } from '../userId'
 import type { ScoringAction } from './actions'
 import { applyAction } from './apply'
-import {
-  BASEBALL_GAME_RULES,
-  type GameRulesForGame,
-  rulesOf
-} from './gameRules'
+import { BASEBALL_GAME_RULES, rulesOf } from './gameRules'
 import { replayPlays } from './gumbo'
 import { freshGame, newSetup } from './lineup'
 import {
@@ -34,10 +31,10 @@ import {
 } from './state'
 
 /** Ten fielders: the nine and a short fielder. */
-const TEN: GameRulesForGame = {
-  ...BASEBALL_GAME_RULES,
-  rules: { ...BASEBALL_GAME_RULES.rules, fielders: 10 }
-}
+const TEN = softballGame({
+  startCount: '0-0',
+  missingBatter: 'skipped'
+})
 const NINE_KEYS = [...POSITIONS].sort()
 const TEN_KEYS = [...POSITIONS, 'SF'].sort()
 const SF_REFUSED = {
@@ -82,26 +79,21 @@ const keysOf = (record: object): string[] => Object.keys(record).sort()
 
 describe('the positions a game fields', function () {
   it('are the first of every position its rules field', function () {
-    expect(ALL_POSITIONS).deep.equals([...POSITIONS, 'SF', 'EF'])
-    expect(positionsFor({ fielders: 9 })).deep.equals(POSITIONS)
-    expect(positionsFor({ fielders: 10 })).deep.equals([...POSITIONS, 'SF'])
-    expect(positionsFor({ fielders: 11 })).deep.equals([
-      ...POSITIONS,
-      'SF',
-      'EF'
-    ])
+    expect(ALL_POSITIONS).deep.equals([...POSITIONS, 'SF'])
+    expect(positionsFor(ipride({ fielders: 9 }))).deep.equals(POSITIONS)
+    expect(positionsFor(ipride())).deep.equals([...POSITIONS, 'SF'])
     expect(positionsFor(BASEBALL_GAME_RULES.rules)).deep.equals(POSITIONS)
   })
 
-  it('names SF and EF positions, and nothing else new', function () {
+  it('names SF a position, and nothing else new', function () {
     expect(isPosition('SF')).equals(true)
-    expect(isPosition('EF')).equals(true)
+    expect(isPosition('EF')).equals(false)
     expect(isPosition('DH')).equals(false)
     expect(asPosition('SF')).equals('SF')
     expect(() => asPosition('X')).throws(TypeError)
   })
 
-  it('reads the positions a record holds: the nine, and SF or EF only with a key', function () {
+  it('reads the positions a record holds: the nine, and SF only with a key', function () {
     const nine = Object.fromEntries(POSITIONS.map(position => [position, 1]))
     expect(positionsIn(nine)).deep.equals(POSITIONS)
     expect(positionsIn({ ...nine, SF: null })).deep.equals([...POSITIONS, 'SF'])
@@ -132,13 +124,12 @@ describe('a defence cleaned', function () {
     expect(held.sides.home.defense.SF).equals(F.RF)
   })
 
-  it('leaves no SF or EF key in a baseball play’s lineups, even outside exactly', function () {
+  it('leaves no SF key in a baseball play’s lineups, even outside exactly', function () {
     const lineups = game().liveData.plays.currentPlay!.lineups!
     for (const moment of [lineups.opened, lineups.began])
       for (const side of ['away', 'home'] as const) {
         expect(keysOf(moment[side].defense)).deep.equals(NINE_KEYS)
         expect('SF' in moment[side].defense).equals(false)
-        expect('EF' in moment[side].defense).equals(false)
       }
     const ten = tenGame().liveData.plays.currentPlay!.lineups!
     expect(keysOf(ten.opened.home.defense)).deep.equals(TEN_KEYS)
@@ -276,27 +267,14 @@ describe('a position an action names outside the game’s', function () {
     ...(effectiveAtBat == null ? {} : { effectiveAtBat })
   })
 
-  it('refuses a lineup move to SF or EF in a nine-fielder game', function () {
-    for (const position of ['SF', 'EF'] as const) {
-      const state = game()
-      const applied = applyAction(state, {
-        type: 'lineup',
-        kind: 'position',
-        side: 'home',
-        position,
-        player: F.RF
-      })
-      expect(applied.problems).deep.equals([
-        {
-          code: 'malformed',
-          message: `${position} is not a position in this game`
-        }
-      ])
-      expect(applied.state).equals(state)
-      expect(
-        keysOf(applied.state.liveData.boxscore.teams.home.defense)
-      ).deep.equals(NINE_KEYS)
-    }
+  it('refuses a lineup move to SF in a nine-fielder game', function () {
+    const state = game()
+    const applied = applyAction(state, toSF(F.RF))
+    expect(applied.problems).deep.equals([SF_REFUSED])
+    expect(applied.state).equals(state)
+    expect(
+      keysOf(applied.state.liveData.boxscore.teams.home.defense)
+    ).deep.equals(NINE_KEYS)
   })
 
   it('moves a player to SF in a ten-fielder game', function () {

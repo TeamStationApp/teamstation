@@ -4,7 +4,13 @@ import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
 import { HttpError } from '../../common/errors'
-import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
+import {
+  answeredRules,
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame
+} from '../../common/gameRules/forGame'
+import { resolveGameRules } from '../../common/gameRules/resolve'
+import type { GameRules } from '../../common/gameRules/types'
 import { migrations } from '../../migrate/migrations'
 import {
   createMigratedDatabase,
@@ -12,12 +18,15 @@ import {
   testDatabaseUrl,
   testDatabaseUrlOf
 } from '../../migrate/testDatabase'
+import { gameOf, ipride, usaSoftball } from '../../test/softballRules'
 import type { Database } from '../db/database'
-import { groupGameRules } from './chain'
+import { groupLevels } from './chain'
 import {
+  gameRulesBothWays,
   gameRulesState,
   loadGameRules,
-  resolvedRulesForGame
+  type ResolvedGame,
+  resolvedGame
 } from './loadGameRules'
 import { lockGameRules } from './lock'
 
@@ -40,34 +49,26 @@ describe('a game’s Game Rules, through each team’s division chain', function
       [id, `Demo ${id}`, json(rules)]
     )
   }
-  const season = async (
-    id: string,
-    leagueId: string,
-    startsOn: string,
-    rules?: unknown
-  ): Promise<void> => {
-    await run(
-      `insert into seasons (id, league_id, name, starts_on, ends_on, timezone, game_rules)
-      values ($1, $2, $3, $4, ($4::date + 60), 'UTC', $5)`,
-      [id, leagueId, `Demo ${id}`, startsOn, json(rules)]
-    )
-  }
+  /** A division, in one of its league's seasons where one is given. */
   const division = async (
     id: string,
-    divisionName: string,
-    place: { leagueId: string; seasonId: string } | null,
-    rules?: unknown
+    leagueId: string | null,
+    rules?: unknown,
+    seasonId: string | null = null,
+    startsOn = '2027-03-01'
   ): Promise<void> => {
     await run(
       `insert into divisions (id, league_id, season_id, name, year, starts_on, ends_on, timezone, game_rules)
-      values ($1, $2, $3, $4, 2027, '2027-03-01', '2027-05-31', 'UTC', $5)`,
-      [
-        id,
-        place?.leagueId ?? null,
-        place?.seasonId ?? null,
-        divisionName,
-        json(rules)
-      ]
+      values ($1, $2, $3, $4, 2027, $5, ($5::date + 60), 'UTC', $6)`,
+      [id, leagueId, seasonId, `Demo ${id}`, startsOn, json(rules)]
+    )
+  }
+  /** A league's season: a team of one of its divisions plays the others for its own. */
+  const season = async (id: string, leagueId: string): Promise<void> => {
+    await run(
+      `insert into seasons (id, league_id, name, starts_on, ends_on, timezone)
+      values ($1, $2, $3, '2027-03-01', '2027-04-30', 'UTC')`,
+      [id, leagueId, `Demo ${id}`]
     )
   }
   const team = async (
@@ -94,13 +95,12 @@ describe('a game’s Game Rules, through each team’s division chain', function
     id: string,
     home: string,
     away: string,
-    divisionId: string | null,
-    rules?: unknown
+    divisionId: string | null
   ): Promise<void> => {
     await run(
-      `insert into games (id, home_team_id, away_team_id, division_id, start_at, game_rules)
-      values ($1, $2, $3, $4, '2027-04-01T18:00:00Z', $5)`,
-      [id, home, away, divisionId, json(rules)]
+      `insert into games (id, home_team_id, away_team_id, division_id, start_at)
+      values ($1, $2, $3, $4, '2027-04-01T18:00:00Z')`,
+      [id, home, away, divisionId]
     )
   }
   const live = (): Kysely<Database> => {
@@ -122,15 +122,17 @@ describe('a game’s Game Rules, through each team’s division chain', function
     pool = new Pool({ connectionString: testDatabaseUrlOf(name), max: 4 })
     db = new Kysely<Database>({ dialect: new PostgresDialect({ pool }) })
 
-    // One season of an iPride C league, ten fielders, whose division A plays
-    // iPride A and division B lifts its home-run limit to 3.
-    await league('lea_one', { preset: 'ipride.C' })
-    await season('szn_one', 'lea_one', '2027-03-01', {
-      overrides: { fielders: 10 }
-    })
-    const one = { leagueId: 'lea_one', seasonId: 'szn_one' }
-    await division('div_a', 'Demo A', one, { preset: 'ipride.A' })
-    await division('div_b', 'Demo B', one, { overrides: { homeRunLimit: 3 } })
+    // An iPride league with a limit of 1 and nine fielders, whose division A
+    // sets a limit of 5 and ten fielders, and division B a limit of 3.
+    await league('lea_one', { set: 'ipride', homeRunLimit: 1, fielders: 9 })
+    await season('szn_one', 'lea_one')
+    await division(
+      'div_a',
+      'lea_one',
+      { homeRunLimit: 5, fielders: 10 },
+      'szn_one'
+    )
+    await division('div_b', 'lea_one', { homeRunLimit: 3 }, 'szn_one')
     await team('tem_home', 'lea_one')
     await team('tem_away', 'lea_one')
     await join('div_a', 'tem_home')
@@ -145,269 +147,346 @@ describe('a game’s Game Rules, through each team’s division chain', function
     }
   })
 
-  it('resolves the away side through the division it plays in, not the one the game is filed in', async function () {
-    const rules = await loadGameRules(live(), 'gam_across')
-    // Home: league iPride C, season ten fielders, division A iPride A.
-    expect(rules.presetId).equals('ipride.A')
-    expect(rules.rules.fielders).equals(10)
-    // Away: league iPride C, season ten fielders, division B's limit of 3.
-    expect(rules.homeRunLimit).deep.equals({ home: 5, away: 3 })
-    expect(rules.rules.homeRunLimit).equals(5)
-    expect(rules).to.include({ runsPerHalfInning: null, exhibition: false })
-    expect(rules.pending).deep.equals([])
-    expect(rules.divisions).deep.equals({
-      home: { id: 'div_a', class: 'A' },
-      away: { id: 'div_b', class: 'C' }
+  const lockedRow = async (
+    id: string
+  ): Promise<{
+    locked_rules: unknown
+    home_division_id: string | null
+    away_division_id: string | null
+  }> =>
+    await live()
+      .selectFrom('games')
+      .select(['locked_rules', 'home_division_id', 'away_division_id'])
+      .where('id', '=', id)
+      .executeTakeFirstOrThrow()
+  const teamRules = async (id: string): Promise<GameRules> =>
+    resolveGameRules(await groupLevels(live(), { kind: 'team', id })).rules
+
+  it('takes the home team’s rules, and each side’s limit through the division it plays in', async function () {
+    const { rules, divisions } = await resolvedGame(live(), 'gam_across')
+    expect(rules).deep.equals({
+      rules: ipride({ homeRunLimit: 5 }),
+      homeRunLimit: { home: 5, away: 3 },
+      pending: [],
+      answer: null
     })
+    expect(divisions).deep.equals({ home: 'div_a', away: 'div_b' })
+    // The other way round, the game is played by division B's rules.
+    await game('gam_back', 'tem_away', 'tem_home', 'div_b')
+    const back = await loadGameRules(live(), 'gam_back')
+    expect(back.rules).deep.equals(ipride({ homeRunLimit: 3, fielders: 9 }))
+    expect(back.homeRunLimit).deep.equals({ home: 3, away: 5 })
   })
 
-  it('gives each snapshot division its preset’s class, or its own name under a preset with none', async function () {
-    await division('div_lone', 'Demo Lone', null, {
-      overrides: { homeRunLimit: 2 }
-    })
-    // The teams’ league plays iPride, which a league-less division never reads.
-    await league('lea_teams', { preset: 'ipride.A' })
+  it('plays Baseball where nothing is set, and by a division in no league', async function () {
+    await team('tem_alone')
+    await team('tem_other')
+    await game('gam_plain', 'tem_alone', 'tem_other', null)
+    expect(await loadGameRules(live(), 'gam_plain')).deep.equals(
+      BASEBALL_GAME_RULES
+    )
+    // The teams' league never reaches a division outside it.
+    await league('lea_teams', { set: 'ipride' })
+    await division('div_lone', null, { homeRunLimit: 2 })
     await team('tem_lone_home', 'lea_teams')
     await team('tem_lone_away', 'lea_teams')
     await join('div_lone', 'tem_lone_home')
     await join('div_lone', 'tem_lone_away')
     await game('gam_lone', 'tem_lone_home', 'tem_lone_away', 'div_lone')
-    const rules = await loadGameRules(live(), 'gam_lone')
-    expect(rules.presetId).equals('baseball')
-    expect(rules.homeRunLimit).deep.equals({ home: 2, away: 2 })
-    expect(rules.rules.fielders).equals(9)
-    expect(rules.divisions).deep.equals({
-      home: { id: 'div_lone', class: 'Demo Lone' },
-      away: { id: 'div_lone', class: 'Demo Lone' }
-    })
-    const across = await loadGameRules(live(), 'gam_across')
-    expect(across.divisions.home?.class).equals('A')
-    expect(across.divisions.away?.class).equals('C')
+    expect(await loadGameRules(live(), 'gam_lone')).deep.equals(
+      BASEBALL_GAME_RULES
+    )
   })
 
-  it('resolves a team’s own rules through the division that starts latest', async function () {
-    await league('lea_two', null)
-    await season('szn_spring', 'lea_two', '2027-03-01')
-    await season('szn_fall', 'lea_two', '2027-09-01')
+  it('plays a division in no league by the softball set it chose itself', async function () {
+    await division('div_own', null, { set: 'usaSoftball', homeRunLimit: 2 })
+    await team('tem_own_home')
+    await team('tem_own_away')
+    await join('div_own', 'tem_own_home')
+    await join('div_own', 'tem_own_away')
+    await game('gam_own', 'tem_own_home', 'tem_own_away', 'div_own')
+    const rules = await loadGameRules(live(), 'gam_own')
+    expect(rules.rules).deep.include({ set: 'usaSoftball', homeRunLimit: 2 })
+    expect(rules).deep.include({
+      homeRunLimit: { home: 2, away: 2 },
+      pending: [],
+      answer: null
+    })
+  })
+
+  it('asks nothing between two softball divisions of a league that plays Baseball itself', async function () {
+    await league('lea_ball', { set: 'baseball', betweenDivisions: 'choose' })
+    await season('szn_ball', 'lea_ball')
     await division(
-      'div_spring',
-      'Demo Spring',
-      { leagueId: 'lea_two', seasonId: 'szn_spring' },
-      { preset: 'ipride.A' }
+      'div_ball_a',
+      'lea_ball',
+      { set: 'ipride', homeRunLimit: 5 },
+      'szn_ball'
     )
+    await division(
+      'div_ball_b',
+      'lea_ball',
+      { set: 'ipride', homeRunLimit: 1 },
+      'szn_ball'
+    )
+    await team('tem_ball_home', 'lea_ball')
+    await team('tem_ball_away', 'lea_ball')
+    await join('div_ball_a', 'tem_ball_home')
+    await join('div_ball_b', 'tem_ball_away')
+    await game('gam_ball', 'tem_ball_home', 'tem_ball_away', 'div_ball_a')
+    expect(await loadGameRules(live(), 'gam_ball')).deep.include({
+      homeRunLimit: { home: 5, away: 1 },
+      pending: [],
+      answer: null
+    })
+  })
+
+  it('gives a team its division’s rules, else its league’s, and its own only outside both', async function () {
+    const own = { set: 'usaSoftball', homeRunLimit: 7 }
+    await league('lea_two', { set: 'ipride' })
+    await division('div_spring', 'lea_two', { homeRunLimit: 5 })
     await division(
       'div_fall',
-      'Demo Fall',
-      { leagueId: 'lea_two', seasonId: 'szn_fall' },
-      { preset: 'ipride.C' }
+      'lea_two',
+      { homeRunLimit: 1 },
+      null,
+      '2027-09-01'
     )
-    await team('tem_both', 'lea_two', { overrides: { stealing: true } })
+    await team('tem_both', 'lea_two', own)
     await join('div_spring', 'tem_both')
     await join('div_fall', 'tem_both')
-    const rules = await groupGameRules(live(), { kind: 'team', id: 'tem_both' })
-    expect(rules.presetId).equals('ipride.C')
-    expect(rules.source.homeRunLimit).deep.equals({
-      level: 'division',
-      kind: 'preset'
-    })
-    expect(rules.rules.stealing).equals(true)
-    expect(rules.source.stealing).deep.equals({
-      level: 'team',
-      kind: 'override'
-    })
-    // Once it leaves the fall division, the spring one is its own.
-    await run(
-      "update division_teams set active = false where team_id = 'tem_both' and division_id = 'div_fall'"
-    )
-    expect(
-      (await groupGameRules(live(), { kind: 'team', id: 'tem_both' })).presetId
-    ).equals('ipride.A')
-  })
-
-  it('resolves a team in no division through its league', async function () {
-    await league('lea_three', { preset: 'ipride.A' })
-    await team('tem_loose', 'lea_three', { overrides: { stealing: true } })
-    const rules = await groupGameRules(live(), {
-      kind: 'team',
-      id: 'tem_loose'
-    })
-    expect(rules.presetId).equals('ipride.A')
-    expect(rules.rules.homeRunLimit).equals(5)
-    expect(rules.source.homeRunLimit).deep.equals({
-      level: 'league',
-      kind: 'preset'
-    })
-    expect(rules.source.stealing).deep.equals({
-      level: 'team',
-      kind: 'override'
-    })
-    await team('tem_alone')
-    expect(
-      (await groupGameRules(live(), { kind: 'team', id: 'tem_alone' })).presetId
-    ).equals('baseball')
-  })
-
-  it('applies the season’s pair, and leaves a choice pending until the game answers it', async function () {
-    await league('lea_pairs', null)
-    await season('szn_pairs', 'lea_pairs', '2027-03-01')
-    const pairs = { leagueId: 'lea_pairs', seasonId: 'szn_pairs' }
-    await division('div_p', 'Demo P', pairs, { preset: 'ipride.A' })
-    await division('div_q', 'Demo Q', pairs, { preset: 'ipride.C' })
-    await team('tem_p', 'lea_pairs')
-    await team('tem_q', 'lea_pairs')
-    await join('div_p', 'tem_p')
-    await join('div_q', 'tem_q')
-    await game('gam_pair', 'tem_p', 'tem_q', 'div_p')
-    const setPairs = async (value: unknown): Promise<void> => {
+    // The division that starts latest.
+    expect(await teamRules('tem_both')).deep.equals(ipride({ homeRunLimit: 1 }))
+    const leave = async (divisionId: string): Promise<void> => {
       await run(
-        "update seasons set division_pairs = $1 where id = 'szn_pairs'",
-        [JSON.stringify(value)]
+        "update division_teams set active = false where team_id = 'tem_both' and division_id = $1",
+        [divisionId]
       )
     }
+    await leave('div_fall')
+    expect(await teamRules('tem_both')).deep.equals(ipride({ homeRunLimit: 5 }))
+    await leave('div_spring')
+    expect(await teamRules('tem_both')).deep.equals(ipride())
+    // What it stored applies again once it leaves the league too.
+    await run("update teams set league_id = null where id = 'tem_both'")
+    expect(await teamRules('tem_both')).deep.equals(
+      usaSoftball({ homeRunLimit: 7 })
+    )
+  })
 
-    expect((await loadGameRules(live(), 'gam_pair')).homeRunLimit).deep.equals({
+  it('applies the league’s limit between two of its divisions, and asks until the game answers', async function () {
+    const between = async (
+      betweenDivisions: string,
+      set = 'ipride'
+    ): Promise<GameRulesForGame> => {
+      await run("update leagues set game_rules = $1 where id = 'lea_pairs'", [
+        JSON.stringify({ set, betweenDivisions })
+      ])
+      return await loadGameRules(live(), 'gam_pair')
+    }
+    await league('lea_pairs')
+    await season('szn_pairs', 'lea_pairs')
+    await division('div_p', 'lea_pairs', { homeRunLimit: 5 }, 'szn_pairs')
+    await division('div_q', 'lea_pairs', { homeRunLimit: 1 }, 'szn_pairs')
+    await team('tem_p', 'lea_pairs')
+    await team('tem_q', 'lea_pairs')
+    await team('tem_p2', 'lea_pairs')
+    await join('div_p', 'tem_p')
+    await join('div_p', 'tem_p2')
+    await join('div_q', 'tem_q')
+    await game('gam_pair', 'tem_p', 'tem_q', 'div_p')
+    await game('gam_same', 'tem_p', 'tem_p2', 'div_p')
+
+    for (const [setting, home, away] of [
+      ['own', 5, 1],
+      ['home', 5, 5],
+      ['lower', 1, 1],
+      ['higher', 5, 5]
+    ] as const) {
+      const rules = await between(setting)
+      expect(rules.homeRunLimit, setting).deep.equals({ home, away })
+      expect(rules.pending, setting).deep.equals([])
+    }
+    const asked = await between('choose')
+    expect(asked.pending).deep.equals(['homeRuns'])
+    expect(asked.homeRunLimit).deep.equals({ home: 5, away: 1 })
+    // Two teams of one division are never asked about.
+    expect((await loadGameRules(live(), 'gam_same')).pending).deep.equals([])
+
+    await run("update games set home_run_rule = 'lower' where id = 'gam_pair'")
+    const answered = await loadGameRules(live(), 'gam_pair')
+    expect(answered).deep.include({ pending: [], answer: 'lower' })
+    expect(answered.homeRunLimit).deep.equals({ home: 1, away: 1 })
+    // An answer stays the game's, and counts only while the league asks.
+    expect((await between('own')).homeRunLimit).deep.equals({
       home: 5,
       away: 1
     })
-    await setPairs([
-      {
-        a: 'div_q',
-        b: 'div_p',
-        homeRuns: 'lower',
-        runLimit: { runs: 5 },
-        exhibition: true
+    expect(await between('choose', 'baseball')).deep.equals(BASEBALL_GAME_RULES)
+  })
+
+  it('gives a scorer the rules of a game swapped as well: as the server resolves them once it is', async function () {
+    await league('lea_ways', { set: 'ipride', betweenDivisions: 'choose' })
+    await season('szn_ways', 'lea_ways')
+    await division(
+      'div_ways_a',
+      'lea_ways',
+      { homeRunLimit: 5, fielders: 9, startCount: '0-0' },
+      'szn_ways'
+    )
+    await division(
+      'div_ways_b',
+      'lea_ways',
+      { set: 'usaSoftball', homeRunLimit: 1 },
+      'szn_ways'
+    )
+    await division('div_ways_c', 'lea_ways', { set: 'baseball' }, 'szn_ways')
+    for (const each of ['a', 'b', 'c']) {
+      await team(`tem_ways_${each}`, 'lea_ways')
+      await join(`div_ways_${each}`, `tem_ways_${each}`)
+    }
+    await team('tem_ways_a2', 'lea_ways')
+    await join('div_ways_a', 'tem_ways_a2')
+    // Across leagues each side keeps the division the game names for it.
+    await league('lea_ways_far', { set: 'ipride', homeRunLimit: 2 })
+    await division('div_ways_far', 'lea_ways_far')
+    await team('tem_ways_far', 'lea_ways_far')
+    await join('div_ways_far', 'tem_ways_far')
+
+    let made = 0
+    for (const [home, away, cross] of [
+      ['a', 'b'],
+      ['a', 'a2'],
+      ['a', 'c'],
+      ['c', 'a'],
+      ['a', 'far', 'div_ways_far']
+    ])
+      for (const answer of [null, 'own', 'home', 'lower', 'higher']) {
+        const id = `gam_ways_${made++}`
+        await game(id, `tem_ways_${home}`, `tem_ways_${away}`, 'div_ways_a')
+        await run(
+          'update games set home_run_rule = $1, cross_division_id = $2 where id = $3',
+          [answer, cross ?? null, id]
+        )
+        const both = await gameRulesBothWays(live(), id, true)
+        expect(both.rules).deep.equals(await loadGameRules(live(), id))
+        expect(await gameRulesBothWays(live(), id, false)).deep.equals({
+          rules: both.rules
+        })
+        // As the swap writes the row.
+        await run(
+          `update games set home_team_id = away_team_id, away_team_id = home_team_id,
+            division_id = coalesce(cross_division_id, division_id),
+            cross_division_id = case when cross_division_id is null then null else division_id end
+          where id = $1`,
+          [id]
+        )
+        const after = await loadGameRules(live(), id)
+        expect(both.swappedRules, `${home} ${away} ${answer}`).deep.equals(
+          after
+        )
       }
-    ])
-    const lower = await loadGameRules(live(), 'gam_pair')
-    expect(lower.homeRunLimit).deep.equals({ home: 1, away: 1 })
-    expect(lower.rules.homeRunLimit).equals(1)
-    expect(lower.runsPerHalfInning).deep.equals({
-      runs: 5,
-      innings: 'all',
-      exemptLastAndExtra: false
-    })
-    expect(lower.exhibition).equals(true)
-
-    await setPairs([
-      { a: 'div_p', b: 'div_q', homeRuns: 'choose', runLimit: 'off' }
-    ])
-    const pending = await loadGameRules(live(), 'gam_pair')
-    expect(pending.pending).deep.equals(['homeRuns'])
-    expect(pending.homeRunLimit).deep.equals({ home: 5, away: 1 })
-    expect(pending.exhibition).equals(false)
-
-    await run("update games set game_rules = $1 where id = 'gam_pair'", [
-      JSON.stringify({ choices: { homeRuns: 'higher' } })
-    ])
-    const answered = await loadGameRules(live(), 'gam_pair')
-    expect(answered.pending).deep.equals([])
-    expect(answered.choices).deep.equals({ homeRuns: 'higher' })
-    expect(answered.homeRunLimit).deep.equals({ home: 5, away: 5 })
   })
 
-  it('falls back to the game’s division for a guest team, and to each team’s own rules for a game with no division', async function () {
-    await team('tem_guest', null, { overrides: { stealing: true } })
+  it('serves no other rules where neither order is softball, and for a locked game those it would take after a reset', async function () {
+    await team('tem_ball_one')
+    await team('tem_ball_two')
+    await game('gam_ways_ball', 'tem_ball_one', 'tem_ball_two', null)
+    expect(await gameRulesBothWays(live(), 'gam_ways_ball', true)).deep.equals({
+      rules: BASEBALL_GAME_RULES
+    })
+    await lockGameRules(live(), 'gam_ways_ball', null)
+    expect(await gameRulesBothWays(live(), 'gam_ways_ball', true)).deep.equals({
+      rules: BASEBALL_GAME_RULES
+    })
+
+    await game('gam_ways_lock', 'tem_home', 'tem_away', 'div_a')
+    const posted = gameOf(ipride({ homeRunLimit: 2 }))
+    await lockGameRules(live(), 'gam_ways_lock', posted)
+    const locked = await gameRulesBothWays(live(), 'gam_ways_lock', true)
+    expect(locked.rules).deep.equals(posted)
+    expect(locked.swappedRules?.homeRunLimit).deep.equals({ home: 3, away: 5 })
+    let missing: unknown
+    await gameRulesBothWays(live(), 'gam_none', true).catch(
+      (error: unknown) => {
+        missing = error
+      }
+    )
+    expect(missing).instanceOf(HttpError)
+  })
+
+  it('takes the game’s division for a guest team', async function () {
+    await team('tem_guest', null, { set: 'baseball' })
     await game('gam_guest', 'tem_home', 'tem_guest', 'div_a')
-    const guest = await loadGameRules(live(), 'gam_guest')
-    expect(guest.homeRunLimit).deep.equals({ home: 5, away: 5 })
-    expect(guest.divisions.away).deep.equals({ id: 'div_a', class: 'A' })
-    expect(guest.rules.fielders).equals(10)
-
-    await game('gam_open', 'tem_loose', 'tem_alone', null)
-    const open = await loadGameRules(live(), 'gam_open')
-    expect(open.presetId).equals('ipride.A')
-    expect(open.homeRunLimit).deep.equals({ home: 5, away: null })
+    const guest = await resolvedGame(live(), 'gam_guest')
+    expect(guest.rules.homeRunLimit).deep.equals({ home: 5, away: 5 })
+    expect(guest.divisions.away).equals('div_a')
+    // With no division, each team has its own rules.
+    await game('gam_open', 'tem_guest', 'tem_home', null)
+    const open = await resolvedGame(live(), 'gam_open')
+    expect(open.rules).deep.equals(BASEBALL_GAME_RULES)
     expect(open.divisions).deep.equals({ home: null, away: null })
-    expect(open.exhibition).equals(false)
   })
 
-  it('resolves a crossover’s visitor through its own division, wherever the game counts', async function () {
+  it('takes a crossover’s visitor through its own division, wherever the game counts', async function () {
     // Another league's division, as the Auto-Scheduler pairs across leagues.
-    await league('lea_far', { preset: 'ipride.C' })
-    await season('szn_far', 'lea_far', '2027-03-01')
-    const far = { leagueId: 'lea_far', seasonId: 'szn_far' }
-    await division('div_far', 'Demo Far', far, {
-      overrides: { homeRunLimit: 2 }
-    })
+    await league('lea_far', { set: 'ipride', betweenDivisions: 'lower' })
+    await division('div_far', 'lea_far', { homeRunLimit: 2 })
     await team('tem_far', 'lea_far')
     await join('div_far', 'tem_far')
     await game('gam_cross', 'tem_home', 'tem_far', 'div_a')
     const cross = async (
       crossDivisionId: string | null,
       countsInBoth: boolean
-    ): Promise<void> => {
+    ): Promise<ResolvedGame> => {
       await run(
         "update games set cross_division_id = $1, counts_in_both = $2 where id = 'gam_cross'",
         [crossDivisionId, countsInBoth]
       )
+      return await resolvedGame(live(), 'gam_cross')
     }
-
     for (const countsInBoth of [true, false]) {
-      await cross('div_far', countsInBoth)
-      const rules = await loadGameRules(live(), 'gam_cross')
+      const { rules, divisions } = await cross('div_far', countsInBoth)
+      // Two leagues share no setting: each team has its own limit.
       expect(rules.homeRunLimit).deep.equals({ home: 5, away: 2 })
-      expect(rules.divisions).deep.equals({
-        home: { id: 'div_a', class: 'A' },
-        away: { id: 'div_far', class: 'C' }
-      })
+      expect(divisions).deep.equals({ home: 'div_a', away: 'div_far' })
     }
-
     // Its division deleted, the visitor falls back as a guest does.
-    await cross(null, false)
-    const fallen = await loadGameRules(live(), 'gam_cross')
-    expect(fallen.homeRunLimit).deep.equals({ home: 5, away: 5 })
-    expect(fallen.divisions.away).deep.equals({ id: 'div_a', class: 'A' })
-  })
-
-  it('applies a game’s own override to both sides', async function () {
-    await game('gam_override', 'tem_home', 'tem_away', 'div_a', {
-      overrides: { homeRunLimit: 7, stealing: false }
-    })
-    const rules = await loadGameRules(live(), 'gam_override')
-    expect(rules.homeRunLimit).deep.equals({ home: 7, away: 7 })
-    expect(rules.rules.stealing).equals(false)
-    expect(rules.presetId).equals('ipride.A')
+    const fallen = await cross(null, false)
+    expect(fallen.rules.homeRunLimit).deep.equals({ home: 5, away: 5 })
+    expect(fallen.divisions.away).equals('div_a')
   })
 
   it('keeps a locked game’s rules after its league changes, and never resolves a lock that no longer checks', async function () {
-    await game('gam_locked', 'tem_home', 'tem_away', 'div_a')
+    await league('lea_lock', { set: 'ipride', homeRunLimit: 1 })
+    await team('tem_lock', 'lea_lock')
+    await team('tem_lock2', 'lea_lock')
+    await game('gam_locked', 'tem_lock', 'tem_lock2', null)
     const locked = await lockGameRules(live(), 'gam_locked', null)
-    expect(locked.homeRunLimit).deep.equals({ home: 5, away: 3 })
-    expect(locked.rules.fielders).equals(10)
-    await run("update leagues set game_rules = $1 where id = 'lea_one'", [
-      JSON.stringify({ preset: 'baseball' })
-    ])
-    await run("update divisions set game_rules = null where id = 'div_a'")
-    expect(await loadGameRules(live(), 'gam_locked')).deep.equals(locked)
+    expect(locked).deep.equals(gameOf(ipride({ homeRunLimit: 1 })))
+    await run("update leagues set game_rules = null where id = 'lea_lock'")
     expect(await gameRulesState(live(), 'gam_locked')).deep.equals({
       locked: true,
       rules: locked
     })
-    const resolved = await resolvedRulesForGame(live(), 'gam_locked')
-    expect(resolved.presetId).equals('baseball')
-    expect(resolved.homeRunLimit).deep.equals({ home: null, away: 3 })
+    expect((await resolvedGame(live(), 'gam_locked')).rules).deep.equals(
+      BASEBALL_GAME_RULES
+    )
 
-    // A lock written before a switch was added keeps all it holds, and
-    // takes Baseball's for that switch; locking again writes nothing.
-    const { fielders: _fielders, ...older } = locked.rules
+    // A lock written before a setting was added keeps all it holds, and takes
+    // its set's own value for that one; locking again writes nothing.
+    const { fielders: _fielders, ...older } = ipride({ homeRunLimit: 1 })
     const olderLock = JSON.stringify({ ...locked, rules: older })
     await run("update games set locked_rules = $1 where id = 'gam_locked'", [
       olderLock
     ])
-    const kept = {
-      ...locked,
-      rules: { ...locked.rules, fielders: BASEBALL_GAME_RULES.rules.fielders }
-    }
-    expect(await loadGameRules(live(), 'gam_locked')).deep.equals(kept)
+    expect(await loadGameRules(live(), 'gam_locked')).deep.equals(locked)
     expect(
       await lockGameRules(live(), 'gam_locked', BASEBALL_GAME_RULES)
-    ).deep.equals(kept)
-    const stored = await live()
-      .selectFrom('games')
-      .select('locked_rules')
-      .where('id', '=', 'gam_locked')
-      .executeTakeFirstOrThrow()
-    expect(stored.locked_rules).deep.equals(JSON.parse(olderLock))
+    ).deep.equals(locked)
+    expect((await lockedRow('gam_locked')).locked_rules).deep.equals(
+      JSON.parse(olderLock)
+    )
 
     // One that does not read at all is Baseball, and still locked.
     await run("update games set locked_rules = $1 where id = 'gam_locked'", [
@@ -419,28 +498,89 @@ describe('a game’s Game Rules, through each team’s division chain', function
     })
   })
 
-  it('locks a game once: a second lock answers the first', async function () {
+  it('locks a game once, with the divisions it resolves to: a second lock answers the first', async function () {
     await game('gam_twice', 'tem_home', 'tem_away', 'div_a')
     expect((await gameRulesState(live(), 'gam_twice')).locked).equals(false)
-    // The posted rules lock, with the divisions the game resolves to.
-    const posted = {
-      ...BASEBALL_GAME_RULES,
-      divisions: (await resolvedRulesForGame(live(), 'gam_twice')).divisions
-    }
-    const first = await lockGameRules(live(), 'gam_twice', BASEBALL_GAME_RULES)
-    expect(first).deep.equals(posted)
+    expect(
+      await lockGameRules(live(), 'gam_twice', BASEBALL_GAME_RULES)
+    ).deep.equals(BASEBALL_GAME_RULES)
+    expect(await lockedRow('gam_twice')).deep.include({
+      home_division_id: 'div_a',
+      away_division_id: 'div_b'
+    })
     // A caller that read the row before the first lock does not overwrite it.
     expect(
       await lockGameRules(live(), 'gam_twice', null, {
         locked_rules: null,
         locked_at: null
       })
-    ).deep.equals(posted)
-    expect(await loadGameRules(live(), 'gam_twice')).deep.equals(posted)
+    ).deep.equals(BASEBALL_GAME_RULES)
+    expect(await loadGameRules(live(), 'gam_twice')).deep.equals(
+      BASEBALL_GAME_RULES
+    )
+  })
+
+  it('stores the answer a save brings, and refuses a save with another once one is stored', async function () {
+    await league('lea_ask', { set: 'ipride', betweenDivisions: 'choose' })
+    await season('szn_ask', 'lea_ask')
+    await division('div_five', 'lea_ask', { homeRunLimit: 5 }, 'szn_ask')
+    await division('div_one', 'lea_ask', { homeRunLimit: 1 }, 'szn_ask')
+    await team('tem_five', 'lea_ask')
+    await team('tem_one', 'lea_ask')
+    await join('div_five', 'tem_five')
+    await join('div_one', 'tem_one')
+    const ruleOf = async (id: string): Promise<string | null> =>
+      (
+        await live()
+          .selectFrom('games')
+          .select('home_run_rule')
+          .where('id', '=', id)
+          .executeTakeFirstOrThrow()
+      ).home_run_rule
+
+    await game('gam_first', 'tem_five', 'tem_one', 'div_five')
+    const asked = await loadGameRules(live(), 'gam_first')
+    const lower = answeredRules(asked, 'lower')
+    expect(await lockGameRules(live(), 'gam_first', lower)).deep.equals(lower)
+    expect(await ruleOf('gam_first')).equals('lower')
+
+    // Another scorer's answer came first.
+    await game('gam_second', 'tem_five', 'tem_one', 'div_five')
+    await run("update games set home_run_rule = 'home' where id = 'gam_second'")
+    const refused = await lockGameRules(live(), 'gam_second', lower).then(
+      () => null,
+      (caught: unknown) => caught
+    )
+    expect(refused).instanceOf(HttpError)
+    expect((refused as HttpError).status).equals(409)
+    expect((refused as HttpError).details).deep.include({
+      reason: 'rulesChanged',
+      rules: answeredRules(asked, 'home')
+    })
+    expect((await lockedRow('gam_second')).locked_rules).equals(null)
+    expect(await ruleOf('gam_second')).equals('home')
+    // The higher limit is the home team's here: it folds the same, so the
+    // save is taken, and the game's answer is still the first.
+    const first = answeredRules(asked, 'home')
+    expect(
+      await lockGameRules(live(), 'gam_second', answeredRules(asked, 'higher'))
+    ).deep.equals(first)
+    expect((await lockedRow('gam_second')).locked_rules).deep.equals(first)
+    expect(await ruleOf('gam_second')).equals('home')
+
+    // A save with no answer, from a scorer never asked, is not refused for it.
+    await game('gam_unasked', 'tem_five', 'tem_one', 'div_five')
+    await run(
+      "update games set home_run_rule = 'home' where id = 'gam_unasked'"
+    )
+    expect(
+      await lockGameRules(live(), 'gam_unasked', BASEBALL_GAME_RULES)
+    ).deep.equals(BASEBALL_GAME_RULES)
+    expect(await ruleOf('gam_unasked')).equals('home')
   })
 
   it('answers not found for a game that does not exist', async function () {
-    for (const read of [loadGameRules, resolvedRulesForGame, gameRulesState]) {
+    for (const read of [loadGameRules, resolvedGame, gameRulesState]) {
       const error = await read(live(), 'gam_missing').then(
         () => null,
         (caught: unknown) => caught

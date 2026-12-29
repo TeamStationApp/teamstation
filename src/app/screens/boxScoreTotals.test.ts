@@ -130,10 +130,10 @@ describe('box score totals arithmetic', function () {
   })
   it('adds the game’s rule counts, an older line’s as none', function () {
     const total = battingTotals([
-      { ...batter(1, { ab: 3, h: 1 }), hrx: 1, sacSlap: 2 },
-      { ...batter(2, { ab: 2, h: 0 }), hrx: undefined, sacSlap: undefined }
+      { ...batter(1, { ab: 3, h: 1 }), hrx: 1 },
+      { ...batter(2, { ab: 2, h: 0 }), hrx: undefined }
     ])
-    expect(total).deep.include({ hrx: 1, sacSlap: 2 })
+    expect(total).deep.include({ hrx: 1 })
     const one = { ...pitcher(10, 4, '1.1'), ilp: 2 }
     const two = { ...pitcher(11, 5, '1.2'), ilp: 1 }
     expect(pitchingTotals([one, two]).ilp).equals(3)

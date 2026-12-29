@@ -18,14 +18,13 @@ import {
 
 /**
  * Stats by the game's rules, in a browser, as the `softball-game` world's
- * reader (a member of Hosts C) reads them: two iPride C games scored over
- * the API, one against Division C and one against Division A. The box score
+ * reader (a member of Hosts C) reads them: two iPride games scored over the
+ * API, one against Division C and one against Division A. The box score
  * draws ILP and no HBP, P-V's illegal pitch and P-H's one out of an
  * inning-ending over-limit home run; a Team line draws under the pitchers;
  * the team's tables draw MBA, HRX and ILP and not the stealing columns, with
- * P-H's ERA over seven innings; the leadoff's page splits by opponent
- * division; and the division's tables follow the same flags, In-Season
- * without the C–A pair's exhibition game and with exhibitions both games.
+ * P-H's ERA over seven innings; the leadoff's page splits by the opponent's
+ * division, by name; and the division's tables follow the same flags.
  *
  * The world's names carry its nonce, and its ids tint every emblem, so the
  * goldens mask both.
@@ -33,7 +32,7 @@ import {
 
 const SIZE = { width: 1280, height: 800 }
 
-/** Labels no iPride table draws: its rules have no steals, hit batters, bunts, balks or wild pitches. */
+/** Labels no softball table draws: it has no steals, hit batters, bunts, balks or wild pitches. */
 const NO_STEALING = ['SB', 'CS', 'SB%', 'PIK']
 
 /** Team, division, league and person tiles, tinted by the world's new ids. */
@@ -147,7 +146,7 @@ const JUDGE = pitcher(
 export default defineHarness({
   id: 'scoring/softball-rules/stats-columns',
   title:
-    "Box score, team, player and division stats follow each game's locked rules: ILP, HRX, MBA, the ERA basis, the Team line and the opponent-division split",
+    "Box score, team, player and division stats follow each game's locked rules: ILP, HRX, MBA, the ERA basis, the Team line and the split by the opponent's division",
   kind: 'e2e',
   covers: [
     'src/server/stats/**',
@@ -197,7 +196,7 @@ export default defineHarness({
 })
 
 /**
- * The world's two iPride C games scored over the API, each with its stats
+ * The world's two iPride games scored over the API, each with its stats
  * built.
  */
 async function builtWorld(ctx: HarnessContext): Promise<StatsWorld> {
@@ -230,39 +229,18 @@ type Session = Awaited<ReturnType<typeof signedInBrowser>>
 async function tablesAt(
   ctx: HarnessContext,
   session: Session,
-  route: string | null,
+  route: string,
   text: string,
   checks: TableCheck[],
   nonce: string
 ): Promise<unknown> {
-  if (route != null) await session.m.openLink({ link: origin(ctx) + route })
+  await session.m.openLink({ link: origin(ctx) + route })
   await session.m.assertVisible({ text, timeout: 30000 })
   const result = await session.m.evalBrowserScript({
     script: tablesScript(checks)
   })
   await markNames(session, nonce)
   return result
-}
-
-/**
- * `tablesAt` on the page as it stands, read again for up to 10 s while the
- * tables it changed cross-fade in, until they pass.
- */
-async function tablesSettled(
-  ctx: HarnessContext,
-  session: Session,
-  text: string,
-  checks: TableCheck[],
-  nonce: string
-): Promise<unknown> {
-  for (let tries = 1; ; tries++) {
-    try {
-      return await tablesAt(ctx, session, null, text, checks, nonce)
-    } catch (error) {
-      if (tries >= 10) throw error
-      await new Promise(resolve => setTimeout(resolve, 1000))
-    }
-  }
 }
 
 /** Marks every element whose own text holds the world's nonce. */
@@ -536,19 +514,20 @@ async function playerSplit(
       {
         namesHead: 'Opponent division',
         cells: [
-          { row: 'vs A', column: 'AB', value: '1' },
-          { row: 'vs A', column: 'H', value: '0' },
-          { row: 'vs A', column: 'ROE', value: '0' },
-          { row: 'vs A', column: 'MBA', value: '.000' },
-          { row: 'vs C', column: 'AB', value: '1' },
-          { row: 'vs C', column: 'H', value: '0' },
-          { row: 'vs C', column: 'ROE', value: '1' },
-          { row: 'vs C', column: 'MBA', value: '1.000' }
+          { row: 'Division A', column: 'AB', value: '1' },
+          { row: 'Division A', column: 'H', value: '0' },
+          { row: 'Division A', column: 'ROE', value: '0' },
+          { row: 'Division A', column: 'MBA', value: '.000' },
+          { row: 'Division C', column: 'AB', value: '1' },
+          { row: 'Division C', column: 'H', value: '0' },
+          { row: 'Division C', column: 'ROE', value: '1' },
+          { row: 'Division C', column: 'MBA', value: '1.000' }
         ]
       }
     ],
     world.world.nonce
   )
+  await session.m.takeScreenshot(ctx.artifact('player-stats-after.png'))
   await ctx.checkpoint(
     'player-split',
     {
@@ -561,19 +540,25 @@ async function playerSplit(
           'GET',
           `/players/${world.hostsLeadoff}/stats`
         )
+        const splits = stats.body.byOpponentDivision as Array<{
+          divisionName: string
+          ab: number
+          roe: number
+          mba: number
+        }>
         expect(
-          stats.body.byOpponentDivision?.map(
-            (entry: {
-              class: string
-              ab: number
-              roe: number
-              mba: number
-            }) => [entry.class, entry.ab, entry.roe, entry.mba]
-          ),
+          splits
+            .map(({ divisionName, ab, roe, mba }) => [
+              divisionName,
+              ab,
+              roe,
+              mba
+            ])
+            .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
           'the split by opponent division'
         ).deep.equals([
-          ['A', 1, 0, 0],
-          ['C', 1, 1, 1]
+          ['Division A', 1, 0, 0],
+          ['Division C', 1, 1, 1]
         ])
       }
     },
@@ -586,29 +571,10 @@ async function divisionTables(
   world: StatsWorld,
   session: Session
 ): Promise<void> {
-  // The tab opens In-Season: the C–A pair makes cVsA an exhibition, as a
-  // flagged one is, so Hosts C's batters have played cVsC alone.
-  const inSeason = await tablesAt(
+  const result = await tablesAt(
     ctx,
     session,
     `/divisions/${world.divisionC}?tab=stats`,
-    '.*Batting.*|.*BATTING.*',
-    [
-      {
-        withLabel: 'PA',
-        cells: ['Alonso', 'Ohtani', 'Lindor', 'Nimmo'].flatMap(row =>
-          ['GP', 'PA', 'AB'].map(column => ({ row, column, value: '1' }))
-        )
-      }
-    ],
-    world.world.nonce
-  )
-  tablesPassed(inSeason, 'the In-Season division batting')
-  // With exhibitions, both games.
-  await session.m.tapOn({ text: 'Include Exhibitions' })
-  const result = await tablesSettled(
-    ctx,
-    session,
     '.*Batting.*|.*BATTING.*',
     [
       {

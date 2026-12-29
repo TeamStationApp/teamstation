@@ -1,12 +1,7 @@
 import { type Kysely, type RawBuilder, sql } from 'kysely'
 
 import type { Database } from '../db/database'
-import {
-  countsNothingSql,
-  exhibitionSql,
-  officialScoreSql,
-  playedSql
-} from '../games/officialResult'
+import { officialScoreSql, playedSql } from '../games/officialResult'
 
 /**
  * A team's record in one division, read from the games themselves.
@@ -47,9 +42,7 @@ export async function teamRecords(
 ): Promise<TeamRecord[]> {
   const { teamIds, divisionId } = filter
   const exhibitionClause =
-    filter.includeExhibitions === false
-      ? sql`and not (${exhibitionSql})`
-      : sql``
+    filter.includeExhibitions === false ? sql`and not games.exhibition` : sql``
   if (teamIds?.length === 0) return []
 
   // The away side of a counting crossover is its own division's, each arm
@@ -69,13 +62,13 @@ export async function teamRecords(
   const away = officialScoreSql('away')
   // A final game's official result counts by its kind: the forfeiter loses
   // and the other team wins, and a double forfeit is a loss for both, with
-  // the official runs; one that counts for nobody is left out, and one
-  // entered ahead of its game's start counts only once that start passes.
+  // the official runs; one entered ahead of its game's start counts only
+  // once that start passes.
   const counted = (
     awaySide: boolean
   ): RawBuilder<unknown> => sql`status = 'final'
       and ${home} is not null and ${away} is not null
-      and not (${countsNothingSql}) and ${playedSql} ${clause(awaySide)} ${exhibitionClause}`
+      and ${playedSql} ${clause(awaySide)} ${exhibitionClause}`
   const outcome = (
     team: 'home_team_id' | 'away_team_id'
   ): RawBuilder<unknown> => sql`case

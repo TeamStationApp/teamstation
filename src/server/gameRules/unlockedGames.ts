@@ -2,20 +2,13 @@ import type { Kysely } from 'kysely'
 
 import type { Database } from '../db/database'
 import { noteScopeChange } from '../socket/syncRevision'
+import type { GameRulesGroup } from './chain'
 
 /**
- * A change to the Game Rules a league, season, division or team stores, or
- * to a season's division pairs, changes what `GET /games/:gameId` serves for
+ * A change to the Game Rules a league, division or team stores changes what `GET /games/:gameId` serves for
  * every game below it that is not locked yet. Its readers are told, as a
  * player name privacy change tells the games around it.
  */
-
-/** A level whose stored Game Rules or division pairs changed. */
-export type RulesLevel =
-  | { kind: 'league'; id: string }
-  | { kind: 'season'; id: string }
-  | { kind: 'division'; id: string }
-  | { kind: 'team'; id: string }
 
 const DAY_MS = 24 * 60 * 60 * 1000
 /** `gamesAround`'s window: a game somebody could have open now. */
@@ -29,7 +22,7 @@ const AFTER_MS = DAY_MS
  */
 async function reached(
   trx: Kysely<Database>,
-  level: RulesLevel
+  level: GameRulesGroup
 ): Promise<{ divisionIds: string[]; teamIds: string[] }> {
   if (level.kind === 'team') return { divisionIds: [], teamIds: [level.id] }
   const divisionIds =
@@ -39,11 +32,7 @@ async function reached(
           await trx
             .selectFrom('divisions')
             .select('id')
-            .where(
-              level.kind === 'season' ? 'season_id' : 'league_id',
-              '=',
-              level.id
-            )
+            .where('league_id', '=', level.id)
             .execute()
         ).map(row => row.id)
   const members =
@@ -74,7 +63,7 @@ async function reached(
 }
 
 /**
- * Notes the scope of each game below `level` that is not locked and that
+ * Notes the scope of each game below `level`, one or several, that is not locked and that
  * somebody could have open now (`gamesAround`'s window), so its screens and
  * the caches behind them read it again with the rules it resolves to now.
  * A locked game folds with its locked rules whatever changes above it.
@@ -82,10 +71,16 @@ async function reached(
  */
 export async function noteUnlockedGamesBelow(
   trx: Kysely<Database>,
-  level: RulesLevel,
+  level: GameRulesGroup | readonly GameRulesGroup[],
   now: Date
 ): Promise<string[]> {
-  const { divisionIds, teamIds } = await reached(trx, level)
+  const divisionIds: string[] = []
+  const teamIds: string[] = []
+  for (const each of Array.isArray(level) ? level : [level]) {
+    const found = await reached(trx, each)
+    divisionIds.push(...found.divisionIds)
+    teamIds.push(...found.teamIds)
+  }
   if (divisionIds.length === 0 && teamIds.length === 0) return []
   const games = await trx
     .selectFrom('games')

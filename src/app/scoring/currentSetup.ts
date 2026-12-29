@@ -1,4 +1,5 @@
 import type { RosterEntry } from '../../common/api'
+import { emptySpotIsOut, fieldersOf } from '../../common/gameRules/play'
 import type { GameRules } from '../../common/gameRules/types'
 import { shortName } from '../../common/names'
 import { gamePlayerNames } from '../../common/replay/replayNames'
@@ -127,10 +128,7 @@ export function battingWarningKey(session: ScoringSessionState): string {
  * How short the lineup is of a full one, and what its rules make of each
  * player missing.
  */
-export function lineupCountMessage(
-  count: number,
-  rules: Pick<GameRules, 'fullLineup' | 'shortLineup'>
-): string {
+export function lineupCountMessage(count: number, rules: GameRules): string {
   const words = [
     'zero',
     'one',
@@ -145,9 +143,8 @@ export function lineupCountMessage(
   ]
   if (count === 0) return 'No players in lineup'
   const only = `Only ${words[count] ?? String(count)} ${count === 1 ? 'player' : 'players'}`
-  const missing = rules.fullLineup - count
-  if (rules.shortLineup !== 'automaticOut' || missing < 1)
-    return `${only} in lineup`
+  const missing = fieldersOf(rules) - count
+  if (!emptySpotIsOut(rules) || missing < 1) return `${only} in lineup`
   return missing === 1
     ? sprintf(lstrings.scoring_lineup_short_one, only)
     : sprintf(lstrings.scoring_lineup_short, only, missing)

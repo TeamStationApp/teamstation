@@ -13,10 +13,9 @@ import {
   strike,
   TEAMS
 } from '../../test/scoringGames'
+import { ipride, softballGame } from '../../test/softballRules'
 import { BASEBALL_GAME_RULES, rulesForGame } from '../gameRules/forGame'
-import type { DivisionPair } from '../gameRules/pairs'
-import { type PresetId, PRESETS } from '../gameRules/presets'
-import type { GameRules } from '../gameRules/types'
+import type { BetweenDivisions, HomeRunAnswer } from '../gameRules/stored'
 import { gumboViolations } from '../gumbo/validate'
 import { asGumboPlay, type GumboPlay } from '../gumboPlay'
 import { replayBoxScore } from '../replay/replayBoxScore'
@@ -65,34 +64,6 @@ function rosters(): Record<
   return { away: side(1), home: side(10) }
 }
 
-/** A preset's rules on both sides, with `change` over its switches. */
-function rulesFor(
-  presetId: PresetId,
-  change: Partial<GameRules> = {}
-): GameRulesForGame {
-  const chain = { presetId, rules: { ...PRESETS[presetId].rules, ...change } }
-  return rulesForGame({ homeRules: chain, awayRules: chain })
-}
-
-/** A preset's rules as a division chain's. */
-const chain = (
-  presetId: PresetId,
-  change: Partial<GameRules> = {}
-): { presetId: PresetId; rules: GameRules } => ({
-  presetId,
-  rules: { ...PRESETS[presetId].rules, ...change }
-})
-
-/** Games between the divisions `d1` and `d2` under `pair`. */
-const pairOf = (pair: Partial<DivisionPair>): DivisionPair => ({
-  a: 'd1',
-  b: 'd2',
-  homeRuns: 'own',
-  runLimit: 'off',
-  exhibition: false,
-  ...pair
-})
-
 /** The kit's game under `rules`, with the home catcher's place `catcher`. */
 function gameUnder(
   rules: GameRulesForGame,
@@ -103,7 +74,7 @@ function gameUnder(
   return freshGame('g1', TEAMS, setup, undefined, rules)
 }
 
-const IPRIDE_C = rulesFor('ipride.C')
+const IPRIDE_C = softballGame({ homeRunLimit: 1 })
 const CATCHER = 11
 
 const overFence: ScoringAction[] = [
@@ -252,7 +223,7 @@ const runnersOf = (play: GumboPlay): Json[] => play.runners ?? []
 
 describe('the home-run limit', function () {
   describe('an over-the-fence home run past the limit is an out', function () {
-    const rules = rulesFor('ipride.C', { overLimit: 'out' })
+    const rules = softballGame({ homeRunLimit: 1, overLimit: 'out' })
     /** One over the fence, then first and third with one out. */
     const cornersAtLimit = (start: GameState): GameState =>
       after(start, ...HR, ...triple, ...SOFT_WALK, ...SOFT_K)
@@ -427,10 +398,10 @@ describe('the home-run limit', function () {
   })
 
   describe('each team’s own limit', function () {
-    it('holds each team to its own with no pair', function () {
+    it('holds each team to its own where nothing says otherwise', function () {
       const rules = rulesForGame({
-        homeRules: chain('ipride.C'),
-        awayRules: chain('ipride.A')
+        homeRules: ipride({ homeRunLimit: 1 }),
+        awayRules: ipride({ homeRunLimit: 5 })
       })
       expect(rules.homeRunLimit).deep.equals({ home: 1, away: 5 })
       const top = after(gameUnder(rules), ...HR, ...HR, ...HR)
@@ -447,12 +418,12 @@ describe('the home-run limit', function () {
       expect(runs(over, 'home')).equals(1)
     })
 
-    it('takes the pair’s rule: the home team’s, the lower or the higher', function () {
-      const under = (homeRuns: DivisionPair['homeRuns']): GameRulesForGame =>
+    it('takes the league’s rule between divisions: the home team’s, the lower or the higher', function () {
+      const under = (between: BetweenDivisions): GameRulesForGame =>
         rulesForGame({
-          homeRules: chain('ipride.C'),
-          awayRules: chain('ipride.A'),
-          pair: pairOf({ homeRuns })
+          homeRules: ipride({ homeRunLimit: 1 }),
+          awayRules: ipride({ homeRunLimit: 5 }),
+          between
         })
       const home = under('home')
       expect(home.homeRunLimit).deep.equals({ home: 1, away: 1 })
@@ -470,7 +441,7 @@ describe('the home-run limit', function () {
   })
 
   it('allows none over the fence under a limit of 0, and still scores one in the park', function () {
-    const rules = rulesFor('ipride.D')
+    const rules = softballGame({ homeRunLimit: 0 })
     const over = after(gameUnder(rules), ...overFence)
     expect(currentPlay(over).result.eventType).equals('ts_hr_over_limit')
     expect(runs(over)).equals(0)
@@ -529,8 +500,8 @@ describe('the home-run limit', function () {
 
     it('is read by the batting team’s own limit', function () {
       const rules = rulesForGame({
-        homeRules: chain('ipride.C'),
-        awayRules: chain('ipride.C', { homeRunLimit: null })
+        homeRules: ipride({ homeRunLimit: 1 }),
+        awayRules: ipride({ homeRunLimit: null })
       })
       expect(rules.homeRunLimit).deep.equals({ home: 1, away: null })
       const top = after(gameUnder(rules), ...unsaid)
@@ -612,20 +583,17 @@ describe('the home-run limit', function () {
 
 describe('rule choices left to game start', function () {
   const ANSWER = "Answer the game's rule choices before scoring"
-  const choosing = (
-    pair: Partial<DivisionPair>,
-    choices = {}
-  ): GameRulesForGame =>
+  const choosing = (answer: HomeRunAnswer | null = null): GameRulesForGame =>
     rulesForGame({
-      homeRules: chain('ipride.C'),
-      awayRules: chain('ipride.A'),
-      pair: pairOf(pair),
-      choices
+      homeRules: ipride({ homeRunLimit: 1 }),
+      awayRules: ipride({ homeRunLimit: 5 }),
+      between: 'choose',
+      answer
     })
   const live = { requireCurrentSetup: true }
 
   it('refuse the first pitch until they are answered', function () {
-    const rules = choosing({ homeRuns: 'choose' })
+    const rules = choosing()
     expect(rules.pending).deep.equals(['homeRuns'])
     const start = gameUnder(rules)
     expect(currentSetupError(start)).equals(ANSWER)
@@ -635,7 +603,7 @@ describe('rule choices left to game start', function () {
   })
 
   it('come after a missing pitcher and an empty order', function () {
-    const start = gameUnder(choosing({ homeRuns: 'choose' }))
+    const start = gameUnder(choosing())
     const noPitcher = copyState(start)
     noPitcher.liveData.boxscore.teams.home.defense.P = null
     expect(currentSetupError(noPitcher)).equals('Missing pitcher')
@@ -645,7 +613,7 @@ describe('rule choices left to game start', function () {
   })
 
   it('leave lineups, game flow and replays alone', function () {
-    const start = gameUnder(choosing({ homeRuns: 'choose' }))
+    const start = gameUnder(choosing())
     for (const action of [
       {
         type: 'lineup',
@@ -660,13 +628,11 @@ describe('rule choices left to game start', function () {
   })
 
   it('refuse nothing once answered, or once the game has begun', function () {
-    const answered = gameUnder(
-      choosing({ homeRuns: 'choose' }, { homeRuns: 'own' })
-    )
+    const answered = gameUnder(choosing('own'))
     expect(rulesOf(answered).pending).deep.equals([])
     expect(currentSetupError(answered)).equals(undefined)
     expect(applyAction(answered, ball, live).problems).deep.equals([])
-    const begun = after(gameUnder(choosing({ homeRuns: 'choose' })), ball)
+    const begun = after(gameUnder(choosing()), ball)
     expect(currentSetupError(begun)).equals(undefined)
     expect(applyAction(begun, ball, live).problems).deep.equals([])
   })

@@ -12,8 +12,7 @@ import type { Position } from './scoringTypes'
 /**
  * Position centres as percentages of the top-down field, on six rows (CF;
  * LF RF; SS 2B; 3B 1B; P; C) 16 apart, so no row of the nine ever holds
- * three cards. Softball's short fielder and extra fielder stand in shallow
- * left-centre and right-centre.
+ * three cards. Softball's short fielder stands in shallow left-centre.
  */
 export const DEFENSE_LOCATIONS: Record<Position, readonly [number, number]> = {
   CF: [50, 8],
@@ -25,8 +24,7 @@ export const DEFENSE_LOCATIONS: Record<Position, readonly [number, number]> = {
   '1B': [83, 56],
   P: [50, 73],
   C: [50, 90],
-  SF: [34, 16],
-  EF: [66, 16]
+  SF: [34, 16]
 }
 
 /**

@@ -165,51 +165,49 @@ describe('what a scored game puts on its scoreboard', function () {
     })
   })
 
-  it('charges a pinch hitter’s strikeout as the box score does, by the game’s strikes for an out', function () {
-    // The pinch hitter, 19, comes in for Away 1 at one strike and strikes out.
-    let state = drive(
-      freshGame('g4', TEAMS, setup, undefined, BASEBALL_GAME_RULES),
-      {
-        type: 'lineup',
-        kind: 'addPlayer',
-        player: 19,
-        side: 'away',
-        name: 'Bench'
-      },
-      { type: 'pitch', call: 'C' },
-      {
-        type: 'lineup',
-        kind: 'substitute',
-        side: 'away',
-        player: 19,
-        replaces: 1
-      },
-      { type: 'pitch', call: 'C' },
-      { type: 'pitch', call: 'C' }
-    )
-    state = finish(state)
-    for (
-      let i = 0;
-      i < 40 && state.liveData.linescore.offense.batter?.id !== 19;
-      i++
-    )
-      state = punchOut(state)
-    expect(state.liveData.linescore.offense.batter?.id).equals(19)
-    expect(scoreboardOfGame(state)).includes({ batterAtBats: 1 })
-    // Two strikes for an out: he came in one short of it, so the strikeout
-    // is Away 1's on the box score and on the board.
-    const twoStrikes = structuredClone(state)
-    twoStrikes.gameData.rules = {
-      ...BASEBALL_GAME_RULES,
-      rules: { ...BASEBALL_GAME_RULES.rules, strikesForOut: 2 }
+  it('charges a pinch hitter’s strikeout as the box score does, by the strikes he came in with', function () {
+    // The pinch hitter, 19, comes in for Away 1 and strikes out: his own
+    // strikeout from one strike, and Away 1's from two.
+    for (const [strikes, his] of [
+      [1, 1],
+      [2, 0]
+    ]) {
+      const strike = { type: 'pitch', call: 'C' } as const
+      let state = drive(
+        freshGame('g4', TEAMS, setup, undefined, BASEBALL_GAME_RULES),
+        {
+          type: 'lineup',
+          kind: 'addPlayer',
+          player: 19,
+          side: 'away',
+          name: 'Bench'
+        },
+        ...Array.from({ length: strikes }, () => strike),
+        {
+          type: 'lineup',
+          kind: 'substitute',
+          side: 'away',
+          player: 19,
+          replaces: 1
+        },
+        ...Array.from({ length: 3 - strikes }, () => strike)
+      )
+      state = finish(state)
+      for (
+        let i = 0;
+        i < 40 && state.liveData.linescore.offense.batter?.id !== 19;
+        i++
+      )
+        state = punchOut(state)
+      expect(state.liveData.linescore.offense.batter?.id).equals(19)
+      expect(scoreboardOfGame(state), String(strikes)).includes({
+        batterNumHits: 0,
+        batterAtBats: his
+      })
+      const box = replayBoxScore(state).away.batting
+      expect(box.find(each => each.id === 19)?.ab ?? 0).equals(his)
+      expect(box.find(each => each.id === 1)?.k ?? 0).equals(1 - his)
     }
-    const box = replayBoxScore(twoStrikes).away.batting
-    expect(box.find(each => each.id === 1)).includes({ ab: 1, k: 1 })
-    expect(scoreboardOfGame(twoStrikes)).includes({
-      batterNumHits: 0,
-      batterAtBats: box.find(each => each.id === 19)?.ab ?? 0
-    })
-    expect(scoreboardOfGame(twoStrikes).batterAtBats).equals(0)
   })
 })
 

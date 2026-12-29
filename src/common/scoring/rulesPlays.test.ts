@@ -12,9 +12,8 @@ import {
   strike,
   TEAMS
 } from '../../test/scoringGames'
-import { rulesForGame } from '../gameRules/forGame'
-import { type PresetId, PRESETS } from '../gameRules/presets'
-import type { GameRules } from '../gameRules/types'
+import { gameOf, softballGame, usaSoftball } from '../../test/softballRules'
+import { BASEBALL_GAME_RULES } from '../gameRules/forGame'
 import { gumboViolations } from '../gumbo/validate'
 import type { GumboPlay } from '../gumboPlay'
 import { userIdOfGumbo } from '../userId'
@@ -56,15 +55,6 @@ function rosters(): Record<
   return { away: side(1), home: side(10) }
 }
 
-/** A preset's rules on both sides, with `change` over its switches. */
-function rulesFor(
-  presetId: PresetId,
-  change: Partial<GameRules> = {}
-): GameRulesForGame {
-  const chain = { presetId, rules: { ...PRESETS[presetId].rules, ...change } }
-  return rulesForGame({ homeRules: chain, awayRules: chain })
-}
-
 /** The kit's game under `rules`, with the home catcher's place `catcher`. */
 function gameUnder(
   rules: GameRulesForGame,
@@ -75,8 +65,8 @@ function gameUnder(
   return freshGame('g1', TEAMS, setup, undefined, rules)
 }
 
-const IPRIDE_C = rulesFor('ipride.C')
-const FOUL_OUT = rulesFor('usaSoftball.slowpitch.mens.C')
+const IPRIDE_C = softballGame({ homeRunLimit: 1 })
+const FOUL_OUT = gameOf(usaSoftball({ homeRunLimit: 1 }))
 const CATCHER = 11
 const PITCHER = 10
 
@@ -343,16 +333,11 @@ describe('a hit batter counted as a ball or a strike', function () {
     replayed(start, IPRIDE_C, scored)
   })
 
-  it('awards first base where the rules award it', function () {
-    for (const state of [
-      game(),
-      gameUnder(rulesFor('ipride.C', { hitBatter: 'awardUnlessNoAttempt' }))
-    ]) {
-      const awarded = after(state, hitBatter(true))
-      expect(awarded.pending?.outcome).equals('Walk')
-      expect(currentPlay(awarded).result.eventType).equals('hit_by_pitch')
-      expect(bases(awarded)).deep.equals([1, null, null])
-    }
+  it('awards first base in Baseball', function () {
+    const awarded = after(game(), hitBatter(true))
+    expect(awarded.pending?.outcome).equals('Walk')
+    expect(currentPlay(awarded).result.eventType).equals('hit_by_pitch')
+    expect(bases(awarded)).deep.equals([1, null, null])
   })
 })
 
@@ -362,7 +347,7 @@ describe('a batter hit by his own ball', function () {
     expect(count(after(game(), pitch('U')))).equals('0-1')
   })
 
-  it('strikes the batter out with two strikes where the rules say so', function () {
+  it('strikes the batter out with two strikes in softball', function () {
     const start = gameUnder(FOUL_OUT)
     const scored = score(start, [strike, pitch('U'), close])
     const out = scored.state.liveData.plays.allPlays[0]
@@ -376,29 +361,10 @@ describe('a batter hit by his own ball', function () {
     replayed(start, FOUL_OUT, scored)
   })
 
-  it('is a foul with two strikes where the rules do not strike him out', function () {
+  it('is a foul with two strikes in Baseball', function () {
     const twoStrikes = after(game(), strike, strike, pitch('U'))
     expect(count(twoStrikes)).equals('0-2')
     expect(outs(twoStrikes)).equals(0)
-    const courtesy = after(
-      gameUnder(rulesFor('ipride.C', { ownBallStrikeWithTwoStrikes: false })),
-      strike,
-      pitch('U')
-    )
-    expect(outs(courtesy)).equals(0)
-    expect(courtesy.liveData.linescore.courtesyFoulsUsed).equals(1)
-    const foulOut = after(
-      gameUnder(
-        rulesFor('usaSoftball.slowpitch.mens.C', {
-          ownBallStrikeWithTwoStrikes: false
-        })
-      ),
-      strike,
-      pitch('U')
-    )
-    expect(outs(foulOut)).equals(1)
-    expect(currentPlay(foulOut).source.teamstation.foulOut).equals(true)
-    expect(currentPlay(foulOut).source.teamstation).not.have.property('ownBall')
   })
 })
 
@@ -451,81 +417,68 @@ describe('a play the game holds, cleaned', function () {
 })
 
 describe('an illegal pitch', function () {
-  const PENALTIES = [
-    'ballAndAdvance',
-    'ballOnly',
-    'ballUnlessSwung',
-    'managerChoice'
-  ] as const
-  const advances = (penalty: (typeof PENALTIES)[number]): boolean =>
-    penalty === 'ballAndAdvance' || penalty === 'managerChoice'
+  it('adds a ball with nobody on', function () {
+    const start = gameUnder(IPRIDE_C)
+    const thrown = after(start, illegalPitch)
+    const events = currentPlay(thrown).playEvents
+    expect(events.map(event => [event.type, event.details.code])).deep.equals([
+      ['action', 'illegal_pitch'],
+      ['pitch', 'B']
+    ])
+    expect(events[0].player.id).equals(PITCHER)
+    expect(count(thrown)).equals('2-1')
+    expect(thrown.liveData.boxscore.teams.home.pitchCounts[PITCHER]).equals(1)
+    expect(thrown.pending).equals(null)
+  })
 
-  for (const penalty of PENALTIES) {
-    const rules = rulesFor('ipride.C', { illegalPitchPenalty: penalty })
+  it('leaves softball’s runners where they stand, and adds the ball', function () {
+    const start = gameUnder(IPRIDE_C)
+    const corners = after(start, ...cornersFrom(start))
+    const thrown = after(corners, illegalPitch)
+    expect(count(thrown)).equals('2-1')
+    expect(thrown.pending).equals(null)
+    expect(bases(thrown)).deep.equals([2, null, 1])
+    expect(runs(thrown)).equals(runs(corners))
+  })
 
-    it(`adds a ball with nobody on (${penalty})`, function () {
-      const start = gameUnder(rules)
-      const thrown = after(start, illegalPitch)
-      const events = currentPlay(thrown).playEvents
-      expect(events.map(event => [event.type, event.details.code])).deep.equals(
-        [
-          ['action', 'illegal_pitch'],
-          ['pitch', 'B']
-        ]
-      )
-      expect(events[0].player.id).equals(PITCHER)
-      expect(count(thrown)).equals('2-1')
-      expect(thrown.liveData.boxscore.teams.home.pitchCounts[PITCHER]).equals(1)
-      expect(thrown.pending).equals(null)
-    })
+  it('moves Baseball’s runners up a base, then adds the ball', function () {
+    const start = gameUnder(BASEBALL_GAME_RULES)
+    const corners = after(start, ...cornersFrom(start))
+    expect(bases(corners)).deep.equals([2, null, 1])
+    const pitched = corners.liveData.boxscore.teams.home.pitchCounts[PITCHER]
+    const thrown = after(corners, illegalPitch)
+    expect(count(thrown)).equals('1-0')
+    expect(thrown.pending).equals(null)
+    expect(thrown.liveData.boxscore.teams.home.pitchCounts[PITCHER]).equals(
+      pitched + 1
+    )
+    const play = currentPlay(thrown)
+    expect(bases(thrown)).deep.equals([null, 2, null])
+    expect(runs(thrown)).equals(runs(corners) + 1)
+    const scored = play.runners.find(
+      runner => runner.movement.runScored === true
+    )!
+    expect(scored.details.runner.id).equals(1)
+    expect(scored.details.movementReason).equals('Illegal Pitch')
+    expect(scored.details.rbi).equals(false)
+    expect(scored.details.earned).equals(true)
+    expect(play.result.rbi).equals(0)
+    // The runners moved before the ball was thrown.
+    expect(play.playEvents.at(-1)!.details.code).equals('B')
+  })
 
-    it(`moves the runners as the penalty says, then adds the ball (${penalty})`, function () {
-      const start = gameUnder(rules)
-      const corners = after(start, ...cornersFrom(start))
-      expect(bases(corners)).deep.equals([2, null, 1])
-      const pitched = corners.liveData.boxscore.teams.home.pitchCounts[PITCHER]
-      const thrown = after(corners, illegalPitch)
-      expect(count(thrown)).equals('2-1')
-      expect(thrown.pending).equals(null)
-      expect(thrown.liveData.boxscore.teams.home.pitchCounts[PITCHER]).equals(
-        pitched + 1
-      )
-      const play = currentPlay(thrown)
-      if (advances(penalty)) {
-        expect(bases(thrown)).deep.equals([null, 2, null])
-        expect(runs(thrown)).equals(runs(corners) + 1)
-        const scored = play.runners.find(
-          runner => runner.movement.runScored === true
-        )!
-        expect(scored.details.runner.id).equals(1)
-        expect(scored.details.movementReason).equals('Illegal Pitch')
-        expect(scored.details.rbi).equals(false)
-        expect(scored.details.earned).equals(true)
-        expect(play.result.rbi).equals(0)
-        // The runners moved before the ball was thrown.
-        expect(play.playEvents.at(-1)!.details.code).equals('B')
-      } else {
-        expect(bases(thrown)).deep.equals([2, null, 1])
-        expect(runs(thrown)).equals(runs(corners))
-        expect(play.runners).deep.equals([])
-      }
-    })
-
-    it(`walks the batter on ball four (${penalty})`, function () {
-      const walked = after(gameUnder(rules), ball, ball, illegalPitch)
-      expect(walked.pending?.outcome).equals('Walk')
-      expect(bases(walked)).deep.equals([1, null, null])
-    })
-  }
+  it('walks the batter on ball four', function () {
+    const walked = after(gameUnder(IPRIDE_C), ball, ball, illegalPitch)
+    expect(walked.pending?.outcome).equals('Walk')
+    expect(bases(walked)).deep.equals([1, null, null])
+  })
 
   it('stores the pitcher’s illegal pitch, the runners it moved, and replays it', function () {
-    const rules = rulesFor('ipride.C', {
-      illegalPitchPenalty: 'ballAndAdvance'
-    })
-    const start = gameUnder(rules)
+    const start = gameUnder(BASEBALL_GAME_RULES)
     const scored = score(start, [
       ...cornersFrom(start),
       illegalPitch,
+      ball,
       ball,
       ball,
       close
@@ -560,19 +513,18 @@ describe('an illegal pitch', function () {
     expect(moved).length(2)
     for (const runner of moved)
       expect((runner.details as Json).movementReason).equals('r_adv_play')
-    replayed(start, rules, scored)
+    replayed(start, BASEBALL_GAME_RULES, scored)
   })
 
   it('does not mark an illegal pitch that moved nobody as base running', function () {
-    const rules = rulesFor('ipride.C', { illegalPitchPenalty: 'ballOnly' })
-    const start = gameUnder(rules)
+    const start = gameUnder(IPRIDE_C)
     const scored = score(start, [illegalPitch, ball, ball, close])
     const stored = scored.plays[0]
     expect(gumboViolations(stored)).deep.equals([])
     const action = eventsOf(stored).find(event => event.type === 'action')!
     expect((action.details as Json).eventType).equals('illegal_pitch')
     expect(action).not.have.property('isBaseRunningPlay')
-    replayed(start, rules, scored)
+    replayed(start, IPRIDE_C, scored)
   })
 })
 

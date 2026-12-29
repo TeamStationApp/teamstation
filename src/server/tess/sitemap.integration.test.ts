@@ -90,8 +90,8 @@ describe('Tess sitemap', function () {
   it('has the Game Rules screen of each level, at its own address', function () {
     const rules = routeOf(sitemap, 'gameRules')
     expect(JSON.stringify(rules)).includes('/settings/game-rules')
-    expect(routePath({ name: 'gameRules', kind: 'season', id: 's1' })).equals(
-      '/seasons/s1/settings/game-rules'
+    expect(routePath({ name: 'gameRules', kind: 'league', id: 'l1' })).equals(
+      '/groups/league/l1/settings/game-rules'
     )
     expect(routePath({ name: 'gameRules', kind: 'team', id: 't1' })).equals(
       '/groups/team/t1/settings/game-rules'

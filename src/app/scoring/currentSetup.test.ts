@@ -14,6 +14,7 @@ import { userIdOfGumbo } from '../../common/userId'
 import { guestCreator } from '../../test/guestPlayers'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
+import { ipride } from '../../test/softballRules'
 import { projectPlayerLabel } from '../field/playerPresentation'
 import {
   assignDefender,
@@ -255,13 +256,13 @@ describe('current scoring setup', function () {
     )
   })
   it('formats actual lineup counts, stable acceptance keys and roster names', function () {
-    const baseball = { fullLineup: 9, shortLineup: 'batPresent' } as const
+    const baseball = BASEBALL_GAME_RULES.rules
     const told = (count: number): string => lineupCountMessage(count, baseball)
     expect(told(0)).equals('No players in lineup')
     expect(told(1)).equals('Only one player in lineup')
     expect(told(8)).equals('Only eight players in lineup')
     expect(told(10)).equals('Only 10 players in lineup')
-    const softball = { fullLineup: 10, shortLineup: 'automaticOut' } as const
+    const softball = ipride()
     expect(lineupCountMessage(0, softball)).equals('No players in lineup')
     expect(lineupCountMessage(9, softball)).equals(
       'Only nine players in lineup. The empty spot is an automatic out.'

@@ -104,7 +104,6 @@ describe('stats keys by the games’ rules', function () {
     wildPitch: false,
     illegalPitch: true,
     homeRunLimit: true,
-    sacrificeSlap: true,
     mba: true
   }
   const OVER_LIMIT =
@@ -124,7 +123,6 @@ describe('stats keys by the games’ rules', function () {
     expect(key).includes(
       'HRX - Home runs over the limit (each an at-bat and an out)'
     )
-    expect(key).includes('SAC-SL - Sacrifice slaps')
     expect(key).includes(OVER_LIMIT)
     expect(key.some(line => line.startsWith('SB - '))).equals(false)
   })

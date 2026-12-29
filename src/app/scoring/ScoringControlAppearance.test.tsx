@@ -4,10 +4,9 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
-import { rulesForGame } from '../../common/gameRules/forGame'
-import { PRESETS } from '../../common/gameRules/presets'
 import { fadingIn } from '../../test/drawnFade'
 import { scoringSession } from '../../test/scoringSession'
+import { softballGame } from '../../test/softballRules'
 import { BaseballScreen } from '../field/BaseballScreen'
 import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -151,12 +150,8 @@ describe('the pitch buttons’ faces', function () {
 
   it('names the Foul button "Free Foul" with a courtesy foul left and "Foul — Out" once it is used', async function () {
     const session = scoringSession(gameFixture)
-    session.gameData.rules = rulesForGame({
-      homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
-      awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
-    })
-    session.liveData.linescore.strikes =
-      session.gameData.rules.rules.strikesForOut - 1
+    session.gameData.rules = softballGame({ homeRunLimit: 1 })
+    session.liveData.linescore.strikes = 2
     session.liveData.linescore.courtesyFoulsUsed = 0
     const foul = (): HTMLElement | null =>
       document.querySelector<HTMLElement>('[aria-label="Free Foul"]') ??

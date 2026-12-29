@@ -1,7 +1,8 @@
 import type { GameDetail, RosterEntry } from '../../common/api'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { ScoringSession } from '../../common/scoring/session'
 import { startingSetup, teamsOf } from '../../common/scoring/startingSetup'
-import { type GameSetup, POSITIONS } from '../../common/scoring/state'
+import type { GameSetup, Position } from '../../common/scoring/state'
 import { DevelopmentScoringSource, memoryStore } from '../scoring/scoringSource'
 
 /**
@@ -16,14 +17,18 @@ export class PracticeScoringSource extends DevelopmentScoringSource {
     away: RosterEntry[],
     home: RosterEntry[]
   ): Promise<ScoringSession> {
+    const rules = game.rules ?? BASEBALL_GAME_RULES
     return await ScoringSession.open(
       this.store,
       game.id,
       {
         gamePk: game.id,
         teams: teamsOf(game),
-        setup: practiceSetup(startingSetup(game, away, home)),
-        fenceDistanceFt: game.fenceDistanceFt
+        setup: practiceSetup(
+          startingSetup(game, away, home, {}, true, rules.rules)
+        ),
+        fenceDistanceFt: game.fenceDistanceFt,
+        rules
       },
       { requireCurrentSetup: true }
     )
@@ -40,7 +45,8 @@ function practiceSetup(setup: GameSetup): GameSetup {
   for (const side of [setup.sides.away, setup.sides.home]) {
     side.battingOrder = []
     side.battingIndex = 0
-    for (const position of POSITIONS) side.defense[position] = null
+    for (const position of Object.keys(side.defense) as Position[])
+      side.defense[position] = null
   }
   for (const player of Object.values(setup.players)) player.local = true
   return setup

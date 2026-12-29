@@ -11,9 +11,13 @@ import {
   strike,
   TEAMS
 } from '../../test/scoringGames'
-import { rulesForGame } from '../gameRules/forGame'
-import { type PresetId, PRESETS } from '../gameRules/presets'
-import type { GameRules } from '../gameRules/types'
+import {
+  gameOf,
+  ipride,
+  softballGame,
+  usaSoftball
+} from '../../test/softballRules'
+import { BASEBALL_GAME_RULES } from '../gameRules/forGame'
 import { gumboViolations } from '../gumbo/validate'
 import { asGumboPlay, type GumboPlay } from '../gumboPlay'
 import { userIdOfGumbo } from '../userId'
@@ -34,7 +38,7 @@ import {
   type Override,
   overrideOf
 } from './lineup'
-import { countAfterPitch, playEligibility, tiebreakerSetupError } from './rules'
+import { countAfterPitch, tiebreakerSetupError } from './rules'
 import { asGameState, copyState, type GameState, setupOf } from './state'
 
 /** The kit's nine a side: visitors 1-9, the home side 10-18. */
@@ -59,15 +63,6 @@ function rosters(): Record<
   return { away: side(1), home: side(10) }
 }
 
-/** A preset's rules on both sides, with `change` over its switches. */
-function rulesFor(
-  presetId: PresetId,
-  change: Partial<GameRules> = {}
-): GameRulesForGame {
-  const chain = { presetId, rules: { ...PRESETS[presetId].rules, ...change } }
-  return rulesForGame({ homeRules: chain, awayRules: chain })
-}
-
 /** The kit's game under `rules`. */
 function gameUnder(rules: GameRulesForGame): GameState {
   return freshGame(
@@ -79,8 +74,8 @@ function gameUnder(rules: GameRulesForGame): GameState {
   )
 }
 
-const IPRIDE_C = rulesFor('ipride.C')
-const FOUL_OUT = rulesFor('usaSoftball.slowpitch.mens.C')
+const IPRIDE_C = softballGame({ homeRunLimit: 1 })
+const FOUL_OUT = gameOf(usaSoftball({ homeRunLimit: 1 }))
 
 const pitch = (
   call: 'B' | 'C' | 'S' | 'F' | 'T' | 'L' | 'U'
@@ -171,7 +166,7 @@ describe('the count a game starts from', function () {
     expect([count(kept), playCount(kept)]).deep.equals(['1-1', '1-1'])
 
     expect(count(game())).equals('0-0')
-    expect(count(gameUnder(rulesFor('baseball')))).equals('0-0')
+    expect(count(gameUnder(BASEBALL_GAME_RULES))).equals('0-0')
   })
 
   it('replays the stored plays to the same count', function () {
@@ -266,51 +261,12 @@ describe('the start count after plays scored elsewhere', function () {
     expect(seen).deep.equals(['1-1'])
     expect(count(carried.state)).equals('2-1')
 
-    const baseball = gameUnder(rulesFor('baseball'))
+    const baseball = gameUnder(BASEBALL_GAME_RULES)
     const derived = replayPlays(
       { plays, currentPlay: null },
-      contextOf(baseball, rulesFor('baseball'))
+      contextOf(baseball, BASEBALL_GAME_RULES)
     )
     expect(count(derived.state)).equals('0-0')
-  })
-})
-
-describe('the walk and the strikeout', function () {
-  it('walks on the game’s balls and strikes out on its strikes', function () {
-    const three = after(
-      gameUnder(rulesFor('baseball', { ballsForWalk: 3 })),
-      ball,
-      ball,
-      ball
-    )
-    expect(three.pending?.outcome).equals('Walk')
-    expect(three.liveData.plays.currentPlay!.result.eventType).equals('walk')
-    const two = after(
-      gameUnder(rulesFor('baseball', { strikesForOut: 2 })),
-      strike,
-      strike
-    )
-    expect(two.pending?.outcome).equals('Strikeout')
-    expect(outs(two)).equals(1)
-  })
-
-  it('takes a dropped third strike at the game’s last strike', function () {
-    const twoStrikes = gameUnder(
-      rulesFor('baseball', { strikesForOut: 2, droppedThirdStrike: true })
-    )
-    expect(playEligibility(twoStrikes, 'Dropped Third Strike')).equals(
-      'Requires two strikes and first empty or two outs'
-    )
-    const one = after(twoStrikes, strike)
-    expect(playEligibility(one, 'Dropped Third Strike')).equals(undefined)
-    const dropped = after(one, { type: 'result', eventType: 'strikeout' })
-    expect(dropped.liveData.linescore.strikes).equals(2)
-    const play = dropped.liveData.plays.currentPlay!
-    expect(play.count.strikes).equals(2)
-    expect(play.playEvents.at(-1)!.count.strikes).equals(2)
-    expect(play.playEvents.at(-1)!.details.description).equals(
-      'Dropped Third Strike'
-    )
   })
 })
 
@@ -337,7 +293,7 @@ describe('a foul with two strikes', function () {
     expect(gumboViolations(stored)).deep.equals([])
   })
 
-  it('uses the courtesy fouls the game gives, then strikes the batter out', function () {
+  it('uses the one free foul the game gives, then strikes the batter out', function () {
     const twoStrikes = after(gameUnder(IPRIDE_C), strike)
     expect(count(twoStrikes)).equals('1-2')
     expect(courtesy(twoStrikes)).equals(0)
@@ -351,16 +307,6 @@ describe('a foul with two strikes', function () {
     expect(out.liveData.plays.currentPlay!.source.teamstation.foulOut).equals(
       true
     )
-
-    const two = after(
-      gameUnder(rulesFor('ipride.C', { twoStrikeFoul: { courtesyFouls: 2 } })),
-      strike,
-      foul,
-      foul
-    )
-    expect(courtesy(two)).equals(2)
-    expect(outs(two)).equals(0)
-    expect(outs(after(two, foul))).equals(1)
   })
 
   it('gives each new batter his own courtesy fouls', function () {
@@ -471,7 +417,7 @@ describe('a foul with two strikes', function () {
     ])
     const replayed = replayPlays(
       { plays: scored.plays, currentPlay: scored.current },
-      contextOf(start, rulesFor('baseball'))
+      contextOf(start, BASEBALL_GAME_RULES)
     )
     expect(has(replayed.state)).equals(false)
     expect(has(asGameState(copyState(scored.state)))).equals(false)
@@ -488,21 +434,9 @@ describe('a foul tip and a foul bunt with two strikes', function () {
     ).not.have.property('foulOut')
   })
 
-  it('takes a foul bunt as strike three only where the rules make it one', function () {
+  it('takes a foul bunt as strike three, in either game', function () {
     expect(outs(after(game(), strike, strike, pitch('L')))).equals(1)
     expect(outs(after(gameUnder(IPRIDE_C), strike, pitch('L')))).equals(1)
-    const kept = after(
-      gameUnder(rulesFor('ipride.C', { foulBuntOut: false })),
-      strike,
-      foul,
-      pitch('L')
-    )
-    expect(outs(kept)).equals(0)
-    expect(count(kept)).equals('1-2')
-    expect(courtesy(kept)).equals(1)
-    expect(
-      kept.liveData.plays.currentPlay!.playEvents.at(-1)!.details.code
-    ).equals('L')
   })
 })
 
@@ -522,22 +456,6 @@ describe('an override of the count', function () {
         'Use whole numbers: inning 1 or higher, scores 0 or higher, balls 0–3, strikes 0–2, outs 0–2.'
       )
   })
-
-  it('stays short of the game’s own walk and strikeout', function () {
-    const state = gameUnder(
-      rulesFor('baseball', { ballsForWalk: 3, strikesForOut: 2 })
-    )
-    expect(
-      applyOverride(state, draft(state, { balls: 2, strikes: 1 })).error
-    ).equals(undefined)
-    for (const change of [{ balls: 3 }, { strikes: 2 }]) {
-      const error = applyOverride(state, draft(state, change)).error
-      expect(error).equals(
-        'Use whole numbers: inning 1 or higher, scores 0 or higher, balls 0–2, strikes 0–1, outs 0–2.'
-      )
-      expect(error).includes('balls 0–2, strikes 0–1')
-    }
-  })
 })
 
 describe('the tie-breaker setup', function () {
@@ -551,8 +469,8 @@ describe('the tie-breaker setup', function () {
 })
 
 describe('the shared count of one pitch', function () {
-  const baseball = PRESETS.baseball.rules
-  const iprideC = PRESETS['ipride.C'].rules
+  const baseball = BASEBALL_GAME_RULES.rules
+  const iprideC = ipride({ homeRunLimit: 1 })
 
   it('changes nothing it is given, and reports the courtesy foul it would use', function () {
     const count = { strikes: 2, courtesyFoulsUsed: 0 }

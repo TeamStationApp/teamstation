@@ -16,9 +16,9 @@ import {
   shortFielderGame,
   TEN_FIELDER_RULES
 } from '../../test/replayGameFixture'
+import { softballGame } from '../../test/softballRules'
 import { withoutHalves } from '../../test/storedNamesRoundTrip'
-import { BASEBALL_GAME_RULES, rulesForGame } from '../gameRules/forGame'
-import { PRESETS } from '../gameRules/presets'
+import { BASEBALL_GAME_RULES } from '../gameRules/forGame'
 import type { ScoringAction } from '../scoring/actions'
 import { baseIds } from '../scoring/lineup'
 import type { StoredGame } from '../scoring/session'
@@ -290,10 +290,7 @@ describe('replay context and whether a game replays', function () {
 
   it('opens a game with the rules its detail serves, and Baseball without', async function () {
     const final = await finalGame()
-    const ipride = rulesForGame({
-      homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
-      awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
-    })
+    const ipride = softballGame({ homeRunLimit: 1 })
     expect(
       replayContextOf({ ...gameDetail(), rules: ipride }, final)!.rules
     ).deep.equals(ipride)

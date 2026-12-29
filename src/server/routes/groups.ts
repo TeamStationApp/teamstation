@@ -43,6 +43,7 @@ import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import type { GuardianInvitation } from '../email/sendMail'
+import { teamHasParent } from '../gameRules/chain'
 import { noteUnlockedGamesBelow } from '../gameRules/unlockedGames'
 import { createGroup } from '../groups/createGroup'
 import { setFollow } from '../groups/follows'
@@ -1160,6 +1161,12 @@ export function groupRoutes(
         }
         if (!allowed) throw forbidden()
         await endParticipation(trx, { teamId, divisionId }, actor.userId)
+        // The team's games not locked yet resolve without this division now.
+        await noteUnlockedGamesBelow(
+          trx,
+          { kind: 'team', id: teamId },
+          clock.now()
+        )
       })
       res.json({ ok: true })
     })
@@ -1257,13 +1264,20 @@ export function groupRoutes(
             .execute()
         }
         if (Object.hasOwn(req.body ?? {}, 'gameRules')) {
-          // A league's, a division's or a team's preset and overrides,
-          // cleaned strictly: a bad preset, switch or value, or a game's
-          // choices, is a 400. Null, or neither field, is none set here.
+          // A league's, a division's or a team's set and settings, cleaned
+          // strictly: a bad one is a 400. Null, or no field, is none set
+          // here. A team in a division or a league plays by theirs.
+          if (ref.kind === 'team' && (await teamHasParent(trx, ref.id)))
+            throw conflict(
+              "This team plays by its league's or division's game rules"
+            )
           const stored =
             req.body.gameRules === null
               ? null
-              : clean(checkStoredGameRules, req.body.gameRules)
+              : clean(
+                  raw => checkStoredGameRules(raw, ref.kind),
+                  req.body.gameRules
+                )
           const gameRules =
             stored == null || Object.keys(stored).length === 0 ? null : stored
           await trx
@@ -1361,8 +1375,8 @@ export function groupRoutes(
                     .execute()
               )
               season = seasonId
-              // Its games not locked yet resolve through the new season: its
-              // level, its pair and each side's division for the game.
+              // Each side of its games not locked yet may play for another
+              // division in the new season.
               await noteUnlockedGamesBelow(trx, ref, clock.now())
             }
           }
@@ -1379,7 +1393,8 @@ export function groupRoutes(
               .where('id', '=', ref.id)
               .execute()
             season = null
-            // Its games not locked yet resolve without the season's rules.
+            // Each side of its games not locked yet may play for another
+            // division now.
             await noteUnlockedGamesBelow(trx, ref, clock.now())
           }
           if (override === false && season != null)

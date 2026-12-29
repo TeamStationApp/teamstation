@@ -150,15 +150,6 @@ describe('clauses by event type', function () {
     }
   })
 
-  it('says a batter hits a sacrifice slap', function () {
-    expect(
-      describePlay({
-        eventType: 'sac_slap',
-        credits: [credit('sac_slap', 'Sacrifice slap: Kai L', 'Kai L')]
-      })
-    ).equals('Kai L hits a sacrifice slap.')
-  })
-
   it('says a batter homers over the limit and is out', function () {
     expect(
       describePlay({

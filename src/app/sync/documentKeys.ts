@@ -37,6 +37,9 @@ export const fullRosterKey = (teamId: string): string => `roster.full.${teamId}`
 export const lineupsKey = (gameId: string): string => `lineups.${gameId}`
 export const gameKey = (gameId: string): string => `game.${gameId}`
 export const eventsKey = (gameId: string): string => `events.${gameId}`
+/** The rules a game is played under, kept under the path they are read from. */
+export const gameRulesKey = (gameId: string): string =>
+  `/games/${encodeURIComponent(gameId)}/rules`
 export const defaultLineupKey = (teamId: string): string =>
   `defaultLineup.${teamId}`
 /**

@@ -14,13 +14,13 @@ import { describe, it } from 'mocha'
 import type { HttpError } from '../../common/errors'
 import {
   BASEBALL_GAME_RULES,
-  type GameRulesForGame,
-  rulesForGame
+  type GameRulesForGame
 } from '../../common/gameRules/forGame'
-import { type PresetId, PRESETS } from '../../common/gameRules/presets'
+import { fieldersOf } from '../../common/gameRules/play'
 import { toolSchema } from '../../common/scoring/actions'
 import { rosterToolSchema } from '../../common/scoring/rosterCommands'
 import { userIdOfGumbo } from '../../common/userId'
+import { softballGame } from '../../test/softballRules'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import {
@@ -30,14 +30,6 @@ import {
   SCOPES,
   scoringTools
 } from './scopes'
-
-/** One preset's rules on both sides. */
-function rulesOf(preset: PresetId): GameRulesForGame {
-  return rulesForGame({
-    homeRules: { presetId: preset, rules: PRESETS[preset].rules },
-    awayRules: { presetId: preset, rules: PRESETS[preset].rules }
-  })
-}
 
 /** Every statement `oneGame` was sent. */
 const reads: string[] = []
@@ -195,6 +187,62 @@ describe('dictation scopes', function () {
     )
   })
 
+  it("answers a scoring start with its game's own tools, built from the game's rules", async function () {
+    const iPride = softballGame({ homeRunLimit: 1 })
+    const granted = await gameScoringTools(oneGame(iPride), 'g1')
+    expect(granted).deep.equals(scoringTools(iPride))
+    const tools = granted.tools!
+    expect(tools).deep.equals(
+      toolSchema(iPride).filter(tool => tool.name !== 'lineup')
+    )
+    expect(tools).not.deep.equals(SCOPES.get('scoring')!.tools)
+    // No stealing under iPride: the runner's play tool is not offered.
+    expect(tools.map(tool => tool.name)).not.includes('baseRunning')
+    expect(tools.map(tool => tool.name)).not.includes('lineup')
+    expect(granted.rosterTools).deep.equals(rosterToolSchema(iPride))
+    expect(granted.rules).deep.equals(iPride)
+    // A Baseball game's are the scope's own.
+    const baseball = await gameScoringTools(oneGame(BASEBALL_GAME_RULES), 'g1')
+    expect(baseball.tools).deep.equals(SCOPES.get('scoring')!.tools)
+    expect(baseball.rosterTools).deep.equals(SCOPES.get('scoring')!.rosterTools)
+  })
+
+  it("answers the roster sheet with the game's roster tools: SF in a ten-fielder game", async function () {
+    const iPride = softballGame({ homeRunLimit: 1 })
+    expect(fieldersOf(iPride.rules)).equals(10)
+    const granted = await gameRosterTools(oneGame(iPride), 'g1')
+    expect(granted).deep.equals({
+      rosterTools: rosterToolSchema(iPride),
+      rules: iPride
+    })
+    const positions = (tools: readonly unknown[] | undefined): string =>
+      JSON.stringify(
+        tools?.find(tool => (tool as { name: string }).name === 'setPositions')
+      )
+    expect(positions(granted.rosterTools)).contains('"SF"')
+    expect(positions(SCOPES.get('roster')!.rosterTools)).not.contains('"SF"')
+  })
+
+  for (const name of ['scoring', 'roster'])
+    it(`refuses a ${name} start about a game the person cannot see (404), before reading its rules`, async function () {
+      reads.length = 0
+      try {
+        await SCOPES.get(name)!.authorise(
+          oneGame(softballGame({ homeRunLimit: 1 })),
+          person,
+          { gameId: 'g1' }
+        )
+      } catch (error) {
+        expect((error as HttpError).status).equals(404)
+        expect(reads.length).greaterThan(0)
+        expect(reads.filter(sql => sql.includes('locked_rules'))).deep.equals(
+          []
+        )
+        return
+      }
+      expect.fail('the game was dictated for')
+    })
+
   describe('a practice game', function () {
     const person: Actor = {
       userId: userIdOfGumbo(1),
@@ -225,6 +273,22 @@ describe('dictation scopes', function () {
           expect(await refusal(name, person, target)).equals(undefined)
       })
 
+      it(`offers ${name} the tools of the rules a practice game says, Baseball's when it says none`, async function () {
+        const { authorise } = SCOPES.get(name)!
+        for (const rules of [softballGame({ homeRunLimit: 1 }), undefined]) {
+          const granted = await authorise(db, person, {
+            practice: true,
+            ...(rules == null ? {} : { rules })
+          })
+          const played = rules ?? BASEBALL_GAME_RULES
+          expect(granted).deep.equals(
+            name === 'scoring'
+              ? scoringTools(played)
+              : { rosterTools: rosterToolSchema(played), rules: played }
+          )
+        }
+      })
+
       it(`refuses ${name} to a machine token and to Tess`, async function () {
         const machines: Actor[] = [
           { ...person, scopes: ['read'], apiTokenId: 'tok_1' },
@@ -245,6 +309,7 @@ describe('dictation scopes', function () {
           { practice: 'yes' },
           { practice: true, side: 'left' },
           { practice: true, gameId: 'gam_1' },
+          { practice: true, rules: { rules: { set: 'cricket' } } },
           { practice: false, gameId: 'gam_1' }
         ])
           expect(await refusal(name, person, target)).instanceOf(TypeError)

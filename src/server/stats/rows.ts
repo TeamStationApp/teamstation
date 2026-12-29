@@ -1,6 +1,5 @@
 import { type Kysely, type RawBuilder, sql, type SqlBool } from 'kysely'
 
-import { isPresetId, PRESETS } from '../../common/gameRules/presets'
 import { asStatExtras } from '../../common/statExtras'
 import {
   BASEBALL_STAT_FLAGS,
@@ -16,7 +15,6 @@ import {
 import { survivorsOf } from '../admin/people'
 import { anyOf } from '../db/anyOf'
 import type { Database } from '../db/database'
-import { exhibitionSql } from '../games/officialResult'
 import { withdrawnKey, withdrawnPlayers } from '../games/withdrawn'
 import {
   countedDivision,
@@ -65,8 +63,6 @@ export interface StatRowFilter {
   noCountedDivision?: boolean
   /** Games against a team of this division, as the game was locked. */
   opponentDivisionId?: string
-  /** Games against a team of a division of this class, as locked. */
-  opponentDivisionClass?: string
 }
 
 /** What a player's page narrows its figures and highlights to. */
@@ -76,7 +72,6 @@ export interface PlayerFilter {
   /** The calendar year the game was played in. */
   year?: number
   opponentDivisionId?: string
-  opponentDivisionClass?: string
 }
 
 /**
@@ -85,13 +80,7 @@ export interface PlayerFilter {
  * year that is not four digits, is not a filter.
  */
 export function playerFilterOf(query: Record<string, unknown>): PlayerFilter {
-  const {
-    divisionId,
-    teamId,
-    year,
-    opponentDivisionId,
-    opponentDivisionClass
-  } = query
+  const { divisionId, teamId, year, opponentDivisionId } = query
   return {
     ...(typeof divisionId === 'string' && divisionId !== ''
       ? { divisionId }
@@ -102,10 +91,6 @@ export function playerFilterOf(query: Record<string, unknown>): PlayerFilter {
       : {}),
     ...(typeof opponentDivisionId === 'string' && opponentDivisionId !== ''
       ? { opponentDivisionId }
-      : {}),
-    ...(typeof opponentDivisionClass === 'string' &&
-    opponentDivisionClass !== ''
-      ? { opponentDivisionClass }
       : {})
   }
 }
@@ -133,21 +118,14 @@ export interface StatRowWithGame extends StatRow {
   /** The game's id for the person whose line it is. */
   gumboId: number
   opponentDivisionId: string | null
-  opponentDivisionClass: string | null
   opponentDivisionName: string | null
 }
 
-/** The other side's division as the game was locked (M6's snapshot). */
+/** The other side's division as the game was locked. */
 const opponentDivisionId = sql<string | null>`case
   when game_player_stats.team_id = games.home_team_id
     then games.away_division_id
   else games.home_division_id
-end`
-
-const opponentDivisionClass = sql<string | null>`case
-  when game_player_stats.team_id = games.home_team_id
-    then games.away_division_class
-  else games.home_division_class
 end`
 
 export async function statRows(
@@ -268,7 +246,6 @@ export async function statRows(
         'eraInnings'
       ),
       opponentDivisionId.as('opponentDivisionId'),
-      opponentDivisionClass.as('opponentDivisionClass'),
       'opponent_divisions.name as opponentDivisionName'
     ])
 
@@ -277,8 +254,7 @@ export async function statRows(
     if (allowed != null) query = query.where(allowed)
   }
   if (filter.includeExhibitions === false)
-    // An exhibition is one flagged so or locked under rules that say so.
-    query = query.where(sql<SqlBool>`not (${exhibitionSql})`)
+    query = query.where('games.exhibition', '=', false)
   if (filter.gameId != null) {
     query = query.where('game_player_stats.game_id', '=', filter.gameId)
   }
@@ -315,13 +291,6 @@ export async function statRows(
   }
   if (filter.opponentDivisionId != null) {
     query = query.where(opponentDivisionId, '=', filter.opponentDivisionId)
-  }
-  if (filter.opponentDivisionClass != null) {
-    query = query.where(
-      opponentDivisionClass,
-      '=',
-      filter.opponentDivisionClass
-    )
   }
   if (filter.playedBy != null) {
     query = query.where('games.start_at', '<=', filter.playedBy)
@@ -440,14 +409,11 @@ export interface GameStatRules {
   flagsOf: (ids: Iterable<string>) => StatFlags
 }
 
-const lockedEraInnings = (raw: unknown): number | null =>
-  typeof raw === 'number' && Number.isInteger(raw) && raw >= 1 ? raw : null
-
 /**
- * The locked rules a stats answer needs, for its games: each game's ERA
- * basis, MBA and classification, and the stat flags. Two queries on the
- * games' key, run together, whatever the count; the flags are read once per distinct rule
- * set, never once a game or a row. A game never locked reads as Baseball.
+ * The locked rules a stats answer needs, for its games: which are softball,
+ * and the stat flags. One query on the games' key, whatever the count; the
+ * flags are read once per distinct rule set, never once a game or a row. A
+ * game never locked reads as Baseball.
  */
 export async function gameStatRules(
   db: Kysely<Database>,
@@ -460,41 +426,16 @@ export async function gameStatRules(
       statFlags: { ...BASEBALL_STAT_FLAGS },
       flagsOf: () => ({ ...BASEBALL_STAT_FLAGS })
     }
-  // The two reads need nothing of each other's, so they go out together.
-  const [games, sets] = await Promise.all([
-    db
-      .selectFrom('games')
-      .select([
-        'id',
-        sql`games.locked_rules->'rules'->'eraInnings'`.as('eraInnings'),
-        sql`games.locked_rules->'rules'->'mba'`.as('mba'),
-        sql<string | null>`games.locked_rules->>'presetId'`.as('presetId')
-      ])
-      .where('id', '=', anyOf(ids))
-      .execute(),
-    db
-      .selectFrom('games')
-      .select([
-        sql`games.locked_rules->'rules'`.as('rules'),
-        sql`games.locked_rules->'homeRunLimit'`.as('limits'),
-        sql<string[]>`array_agg(games.id)`.as('gameIds')
-      ])
-      .where('id', '=', anyOf(ids))
-      .groupBy(sql`1, 2`)
-      .execute()
-  ])
-  const byGame = new Map<string, GameStatRule>(
-    games.map(game => [
-      game.id,
-      {
-        eraInnings: lockedEraInnings(game.eraInnings),
-        mba: game.mba === true,
-        classed:
-          isPresetId(game.presetId) &&
-          PRESETS[game.presetId].classification != null
-      }
+  const sets = await db
+    .selectFrom('games')
+    .select([
+      sql`games.locked_rules->'rules'`.as('rules'),
+      sql`games.locked_rules->'homeRunLimit'`.as('limits'),
+      sql<string[]>`array_agg(games.id)`.as('gameIds')
     ])
-  )
+    .where('id', '=', anyOf(ids))
+    .groupBy(sql`1, 2`)
+    .execute()
   const flagged = sets.map(set => ({
     flags:
       set.rules == null
@@ -502,6 +443,11 @@ export async function gameStatRules(
         : statFlagsOf(set.rules, set.limits ?? undefined),
     gameIds: set.gameIds
   }))
+  const byGame = new Map<string, GameStatRule>(
+    flagged.flatMap(({ flags, gameIds: held }) =>
+      held.map(id => [id, { softball: flags.mba }] as const)
+    )
+  )
   return {
     byGame,
     statFlags: unionStatFlags(flagged.map(set => set.flags)),

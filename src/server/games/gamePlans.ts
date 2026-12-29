@@ -33,16 +33,13 @@ type StoredPlan = Pick<
   'enabled' | 'innings' | 'rows'
 >
 
-/** The rules a plan is read by: the positions the game fields. */
-type PlanRules = Pick<GameRules, 'fielders'>
-
 /**
  * A stored row as the plan it holds, cleaned as a save is: on when it holds
  * a position the game's `rules` field (SF in a ten-fielder game), and a `-`
  * from before the bench was blank read as blank. With no rules, by
  * Baseball's nine, for a read of its cells alone.
  */
-function planOf(row: StoredPlan, rules?: PlanRules): GamePlan {
+function planOf(row: StoredPlan, rules?: GameRules): GamePlan {
   const plan = asGamePlan({
     enabled: row.enabled,
     innings: row.innings,
@@ -178,7 +175,7 @@ export async function loadSidePlan(
   db: Kysely<Database>,
   game: PlanGame,
   teamId: string,
-  gameRules: PlanRules
+  gameRules: GameRules
 ): Promise<SidePlan> {
   // Each read is its own, so they go out together.
   const [stored, rules, sameDay] = await Promise.all([
@@ -286,7 +283,7 @@ function inningChanged(
   before: GamePlan | null,
   after: GamePlan,
   inning: number,
-  rules: PlanRules
+  rules: GameRules
 ): boolean {
   const cellsOf = (plan: GamePlan | null): Map<string, string> =>
     new Map(
@@ -322,7 +319,7 @@ export async function saveGamePlan(
   teamId: string,
   plan: GamePlan,
   userId: string,
-  gameRules: PlanRules
+  gameRules: GameRules
 ): Promise<void> {
   const values = {
     enabled: planHasPositions(plan, gameRules),

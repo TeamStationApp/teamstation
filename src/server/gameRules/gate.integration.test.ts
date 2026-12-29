@@ -38,6 +38,8 @@ import { teamRoutes } from '../routes/teams'
 import { RULES_UPDATE_MESSAGE } from './gate'
 import { loadGameRules } from './loadGameRules'
 
+const IPRIDE = { set: 'ipride', homeRunLimit: 1 }
+
 type Context = Pick<SessionContext, 'teams' | 'setup'>
 
 /**
@@ -87,10 +89,11 @@ describe('the rules gate for an app that does not know the rules', function () {
   let leagueScorer: Person
   let apiKey = ''
   let context: Context
+  let baseballContext: Context
   let leagueContext: Context
-  /** A game whose own rules are iPride C. */
+  /** A game whose home team, in no league, plays iPride. */
   let ipride = ''
-  /** A Baseball game between the same teams. */
+  /** The same teams at the other's field, whose home team plays Baseball. */
   let baseball = ''
   const leagueId = makeId('league')
 
@@ -107,16 +110,26 @@ describe('the rules gate for an app that does not know the rules', function () {
       startAt: at
     })
     await db
-      .updateTable('games')
-      .set({ game_rules: JSON.stringify({ preset: 'ipride.C' }) })
-      .where('id', '=', ipride)
+      .updateTable('teams')
+      .set({ game_rules: JSON.stringify(IPRIDE) })
+      .where('id', '=', context.teams.home.id)
       .execute()
     baseball = await addGame(db, {
-      homeTeamId: context.teams.home.id,
-      awayTeamId: context.teams.away.id,
+      homeTeamId: context.teams.away.id,
+      awayTeamId: context.teams.home.id,
       startAt: at
     })
-    // Two teams of a league that plays iPride C, for the league's rules.
+    baseballContext = {
+      teams: { home: context.teams.away, away: context.teams.home },
+      setup: {
+        ...context.setup,
+        sides: {
+          home: context.setup.sides.away,
+          away: context.setup.sides.home
+        }
+      }
+    }
+    // Two teams of a league that plays iPride, for the league's rules.
     leagueContext = await addScorableTeams(db, {
       away: 'Wrens',
       home: 'Larks'
@@ -129,7 +142,7 @@ describe('the rules gate for an app that does not know the rules', function () {
       .values({
         id: leagueId,
         name: 'Rules League',
-        game_rules: JSON.stringify({ preset: 'ipride.C' })
+        game_rules: JSON.stringify(IPRIDE)
       })
       .execute()
     await db
@@ -266,13 +279,13 @@ describe('the rules gate for an app that does not know the rules', function () {
     expect(taken.status, JSON.stringify(await taken.json())).equals(200)
     const locked = await lockOf(ipride)
     expect(locked.locked_at).not.equals(null)
-    expect(asGameRulesForGame(locked.locked_rules)?.presetId).equals('ipride.C')
+    expect(asGameRulesForGame(locked.locked_rules)).deep.equals(served)
 
     // A Baseball game takes the same post at 8, rules and all, and locks
     // Baseball: a post without rules is accepted as before.
     const plain = await post(
       baseball,
-      await firstPitchBody(baseball, context),
+      await firstPitchBody(baseball, baseballContext),
       8
     )
     expect(plain.status, JSON.stringify(await plain.json())).equals(200)
@@ -300,52 +313,6 @@ describe('the rules gate for an app that does not know the rules', function () {
     ).equals(200)
   })
 
-  it('serves an app below 8 the plays of a game whose division overrides only tiesAllowed, or only forfeitScore, as a Baseball game, and still answers updateRequired for ballsForWalk', async () => {
-    const at = new Date('2026-05-03T18:00:00Z')
-    const gameIn = async (
-      overrides: Record<string, unknown>
-    ): Promise<string> => {
-      const divisionId = makeId('division')
-      await db
-        .insertInto('divisions')
-        .values({
-          id: divisionId,
-          name: `Override ${Object.keys(overrides).join(' ')}`,
-          year: 2026,
-          starts_on: '2026-03-01',
-          ends_on: '2026-09-30',
-          game_rules: JSON.stringify({ overrides })
-        })
-        .execute()
-      const gameId = await addGame(db, {
-        homeTeamId: context.teams.home.id,
-        awayTeamId: context.teams.away.id,
-        startAt: at
-      })
-      await db
-        .updateTable('games')
-        .set({ division_id: divisionId })
-        .where('id', '=', gameId)
-        .execute()
-      return gameId
-    }
-    const noTies = await gameIn({ tiesAllowed: false })
-    expect((await loadGameRules(db, noTies)).rules.tiesAllowed).equals(false)
-    const sevenNothing = await gameIn({
-      forfeitScore: { winner: 7, loser: 0 }
-    })
-    expect(
-      (await loadGameRules(db, sevenNothing)).rules.forfeitScore
-    ).deep.equals({ winner: 7, loser: 0 })
-    for (const gameId of [noTies, sevenNothing]) {
-      const response = await read(`/games/${gameId}/events`, 7)
-      expect(response.status, gameId).equals(200)
-    }
-    const threeBalls = await gameIn({ ballsForWalk: 3 })
-    expect((await loadGameRules(db, threeBalls)).rules.ballsForWalk).equals(3)
-    await updateRequired(await read(`/games/${threeBalls}/events`, 7))
-  })
-
   it('decides by the locked rules once locked, and by the live resolution before', async () => {
     const home = leagueContext.teams.home.id
     const away = leagueContext.teams.away.id
@@ -370,7 +337,7 @@ describe('the rules gate for an app that does not know the rules', function () {
       leagueScorer.token
     )
     expect(pitched.status, JSON.stringify(await pitched.json())).equals(200)
-    expect((await loadGameRules(db, scored)).presetId).equals('ipride.C')
+    expect((await loadGameRules(db, scored)).rules.set).equals('ipride')
     await updateRequired(
       await read(`/games/${unscored}/events`, 8, leagueScorer.token)
     )

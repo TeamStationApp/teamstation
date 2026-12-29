@@ -28,7 +28,7 @@ describe('dictation vocabulary', function () {
       expect(DICTATION_TERMS).not.includes(term)
     expect(DICTATION_TERMS).includes('six four three')
     expect(DICTATION_TERMS).includes('intentional walk')
-    expect(DICTATION_TERMS).to.have.length(51)
+    expect(DICTATION_TERMS).to.have.length(49)
     for (const term of [
       'blooper',
       'dribbler',
@@ -105,11 +105,9 @@ describe('dictation vocabulary', function () {
     for (const term of [
       'courtesy foul',
       'illegal pitch',
-      'slap',
       'over the limit',
       'short fielder',
-      'left early',
-      'look-back'
+      'left early'
     ])
       expect(DICTATION_TERMS).includes(term)
   })

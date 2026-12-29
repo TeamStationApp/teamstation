@@ -33,8 +33,7 @@ const AWAY_FORFEITS = {
   kind: 'forfeit',
   forfeitingTeamId: 'away',
   homeScore: 7,
-  awayScore: 0,
-  doubleForfeit: null
+  awayScore: 0
 }
 
 function clientFor(fields: Record<string, unknown>): TeamStationClient {

@@ -2,14 +2,8 @@ import { createHash, randomUUID } from 'node:crypto'
 
 import { type Kysely, type Selectable, sql, type Transaction } from 'kysely'
 
-import {
-  badRequest,
-  conflict,
-  type HttpError,
-  notFound
-} from '../../common/errors'
+import { badRequest, conflict, notFound } from '../../common/errors'
 import { withPreviousTagIdentities } from '../../common/eventTags'
-import type { GameRulesForGame } from '../../common/gameRules/forGame'
 import type {
   PlayEdit,
   PlayEditsData,
@@ -67,6 +61,7 @@ import {
   lockGameRules,
   releaseGameRules,
   rulesChanged,
+  rulesRefusal,
   storesScoring
 } from '../gameRules/lock'
 import { lockedRulesOf } from '../gameRules/lockedRules'
@@ -261,6 +256,13 @@ export interface PostOptions {
    */
   replaceFinal?: boolean
   /**
+   * The sender posts the rules it folded with on each save of plays: a
+   * person's app at protocol 9 or above (`rulesApp`), as the route tells.
+   * Its post with no rules was folded as Baseball, on a detail read before
+   * Game Rules. API keys, machines and the server's own writes post as before.
+   */
+  postsRules?: boolean
+  /**
    * What a changed final game's written recap comes to (`recapAfterPost`):
    * `queue` has it written again, for a scorer's own post; `forget`, when
    * absent, leaves that to the next person who opens it, so that writing
@@ -275,12 +277,6 @@ export const RESET_SINCE_READ = 'This game was reset since it was read'
 /** A post to a forfeited game that would delete a stored play. */
 export const FORFEIT_KEEPS_PLAYS =
   "This game's forfeit keeps its plays: undo the forfeit to delete any"
-/** The refusal of a post folded under other rules than the game's locked ones. */
-export const RULES_CHANGED = "This game's rules changed since it was opened"
-
-/** The refusal of a post folded otherwise than `rules`, the game's. */
-const rulesRefusal = (rules: GameRulesForGame): HttpError =>
-  conflict(RULES_CHANGED, { stale: true, reason: 'rulesChanged', rules })
 
 /**
  * Writes a checked post to a game: the plays, the half's outs on each half's

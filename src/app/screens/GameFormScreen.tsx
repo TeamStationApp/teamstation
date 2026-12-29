@@ -50,6 +50,7 @@ import {
   swapSides,
   TEAM_GAME_NOTE
 } from './gameDraft'
+import { GameRulesSection } from './GameRulesSection'
 import { orderCustodians, type TeamChoice } from './PlaceholderTeamForm'
 import { TeamSelectorScene } from './TeamSelectorScene'
 
@@ -77,6 +78,9 @@ function draftFields(value: GameDraft, loaded: LoadedGame): string | undefined {
  * in characters: about half the capsule's 27rem on a narrow phone.
  */
 const COUNTS_SHARED_NAME = 16
+
+/** The gap between the page's cards. */
+const PAGE_GAP_REM = 1.25
 
 const retryKey = (): string =>
   `game-${Date.now()}-${Math.random().toString(36).slice(2)}`
@@ -1033,6 +1037,14 @@ export function GameFormScreen({
                 </>
               )}
             </Card>
+            {gameId != null && loaded != null && (
+              <GameRulesSection
+                client={client}
+                gameId={gameId}
+                revision={`${loaded.game.homeTeamId}:${loaded.game.awayTeamId}:${loaded.game.divisionId ?? ''}`}
+                gap={theme.rem(PAGE_GAP_REM)}
+              />
+            )}
             {creating && !permitted && (
               <Text style={styles.hint}>
                 You need administrator access to create a game here.
@@ -1233,7 +1245,7 @@ export function GameFormScreen({
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
-  page: { gap: theme.rem(1.25) },
+  page: { gap: theme.rem(PAGE_GAP_REM) },
   title: {
     fontSize: theme.rem(1.5),
     color: theme.primaryTextColor,

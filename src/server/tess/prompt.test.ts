@@ -4,8 +4,8 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { PRESET_IDS } from '../../common/gameRules/presets'
-import { GAME_RULE_KEYS } from '../../common/gameRules/types'
+import { BETWEEN_DIVISIONS } from '../../common/gameRules/stored'
+import { RULE_SETS, SETTING_KEYS } from '../../common/gameRules/types'
 import { FIXTURE_MAP, sourceIndexFixture } from '../../test/sourceIndexFixture'
 import { checkApiRequest } from './denyList'
 import {
@@ -262,68 +262,35 @@ describe("Tess's system prompt", function () {
     expect(rules).includes('locked at its first pitch')
     for (const route of [
       'GET /games/{gameId}/rules',
-      'PUT /games/{gameId}/rules',
       'PUT /games/{gameId}/rules/choices',
       'GET /leagues/{id}',
       'GET /divisions/{id}',
       'GET /teams/{id}',
-      'GET /seasons/{seasonId}',
-      'PUT /seasons/{seasonId}',
       'PUT /groups/{kind}/{id}'
     ])
       expect(index, route).includes(`\n${route}: `)
-    // She reaches every route a key reaches, re-locking and forfeits too, each
-    // behind the person's Confirm.
-    expect(index).includes('\nPOST /games/{gameId}/rules/reapply: ')
+    // She reaches every route a key reaches, forfeits too, each behind the
+    // person's Confirm.
     expect(index).includes('/forfeit: ')
     expect(rules).includes('`officialResult`')
     expect(rules).includes('`statFlags`')
-    // Each switch she is told of by name is one the server serves.
-    for (const key of [
-      'runAhead',
-      'regulationAfter',
-      'scheduledInnings',
-      'extraInningRunner',
-      'tiebreakerRunChargedToTeam',
-      'shortLineup'
-    ] as const) {
-      expect(GAME_RULE_KEYS).includes(key)
+    // Every set and setting there is, by name.
+    for (const key of [...RULE_SETS, ...SETTING_KEYS])
       expect(rules).includes(`\`${key}\``)
-    }
+    for (const answer of BETWEEN_DIVISIONS)
+      expect(rules).match(new RegExp(`betweenDivisions.*\\b${answer}\\b`))
     expect(rules).includes('`empty: true`')
   })
 
-  it('has her say what a reapply, a forfeit and taking it back do before she proposes one', function () {
+  it('has her say what a forfeit and taking it back do before she proposes one', function () {
     const rules = instructions().split('## Game rules')[1].split('\n## ')[0]
     const said = rules.slice(rules.indexOf('Before you propose one of these'))
     expect(said).includes('tell the person what it does')
-    expect(said).includes(
-      '`POST /games/{gameId}/rules/reapply` locks a started game to the rules its levels give now and counts its plays again under them, which can change its score and its stats'
-    )
     expect(said).includes(
       '`POST /games/{gameId}/forfeit` makes the game final with an official result, the score that standings count'
     )
     expect(said).includes(
       '`DELETE /games/{gameId}/forfeit` takes the forfeit back: the game returns to its played score'
-    )
-  })
-
-  it('names the presets the server takes', function () {
-    const rules = instructions().split('## Game rules')[1].split('\n## ')[0]
-    const named = [
-      'baseball',
-      ...['mens', 'womens'].flatMap(gender =>
-        ['AA', 'A', 'B', 'C', 'D', 'E'].map(
-          division => `usaSoftball.slowpitch.${gender}.${division}`
-        )
-      ),
-      ...['A', 'B', 'C', 'D', 'E', 'legendsC', 'legendsD'].map(
-        division => `ipride.${division}`
-      )
-    ]
-    expect(named).to.have.members([...PRESET_IDS])
-    expect(rules).includes(
-      'Presets are baseball, usaSoftball.slowpitch.mens.C (mens or womens; AA, A, B, C, D or E) and ipride.C (A, B, C, D, E, legendsC or legendsD).'
     )
   })
 

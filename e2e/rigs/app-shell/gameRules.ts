@@ -1,9 +1,7 @@
-import { randomBytes } from 'node:crypto'
-
 import { expect } from 'chai'
 
+import type { StoredGameRules } from '../../../src/common/gameRules/stored'
 import { launchAppFresh } from '../../core/cloudPhone'
-import type { FixtureManifest } from '../../core/fixtures'
 import { eventually } from '../../core/readback'
 import type { HarnessContext, WebSession } from '../../core/spec'
 import { appLink, openInApp, pointAtStack } from '../app/pointAtStack'
@@ -12,7 +10,7 @@ import { type apiAs, tapAboveTabBar } from '../platform/existingPlayerNative'
 /**
  * The Game Rules specs' screens (`app-shell/settings/game-rules` and its
  * narrow-screen spec): one person's page on the surface the scenario runs
- * on, and the season of Spring and Fall they set up through the API.
+ * on, and a level's stored rules read back.
  */
 
 export type Api = Awaited<ReturnType<typeof apiAs>>
@@ -33,11 +31,9 @@ export interface RulesPage {
    * clear of the floating tab bar.
    */
   tap: (label: string) => Promise<void>
-  /** Opens the rule sections `titles` name, which start closed. */
-  expand: (...titles: string[]) => Promise<void>
-  /** Picks `option` from the choice row `row`. */
-  choose: (row: string, option: string) => Promise<void>
-  /** What a rule's row and meta read, by its switch. */
+  /** Brings the control `label` names clear of the header and the tab bar. */
+  bring: (label: string) => Promise<void>
+  /** What a rule's row and meta read, by its setting's key. */
   rule: (key: string) => Promise<string>
   /** Whether Save can be pressed. */
   saveEnabled: () => Promise<boolean>
@@ -67,8 +63,8 @@ const words = (node: Flat): string =>
 
 /**
  * How many drags a native search makes, down and then back up: Game Rules
- * fully open is about eight phone screens, and each drag moves about 0.4 of
- * one.
+ * and a group's settings are a few phone screens, and each drag moves about
+ * 0.4 of one.
  */
 const NATIVE_DRAGS = 40
 
@@ -132,9 +128,8 @@ export async function rulesPage(
    * one at a time. A node the hierarchy already holds off screen sets the
    * way; otherwise it searches down until the page stops moving, then up
    * (Rule set, after a step further down the page). `scrollUntilVisible`
-   * gave up 1.6 screens short of a section's pill below an opened one
-   * (Show Baserunning, in a device run on a 393×852 iPhone), and is
-   * only the last word here.
+   * has given up more than a screen short on a 393×852 iPhone, and is only
+   * the last word here.
    */
   const seek = async (
     element: { text?: string; id?: string },
@@ -204,34 +199,33 @@ export async function rulesPage(
         expect.fail(`The page never showed "${text}": ${String(error)}`)
       })
   }
-  const tap = async (label: string, inSheet = false): Promise<void> => {
-    // Anchored: the device driver may match a label inside a longer text,
-    // and Rule set and iPride would then hit the inherited summary card
-    // ("Rule set version …", "iPride · Division A").
+  /** Brings what `label` names to the middle of the page; answers its selector. */
+  const centred = async (label: string): Promise<string | null> => {
+    const quoted = JSON.stringify(label)
+    const prefix = JSON.stringify(`${label}, `)
+    const selector = `[aria-label=${quoted}], [aria-label^=${prefix}]`
+    // The middle of the page, clear of the header and the tab bar. No
+    // optional chaining in the page: sucrase's helper is not there.
+    const named = await page!.evaluate((css: string) => {
+      const node = document.querySelector(css)
+      if (node === null) return false
+      node.scrollIntoView({ block: 'center' })
+      return true
+    }, selector)
+    return named ? selector : null
+  }
+  const tap = async (label: string): Promise<void> => {
+    // Anchored: the device driver may match a label inside a longer text.
     const text = `^${escaped(label)}(, .*)?$`
-    if (page == null && inSheet) {
-      // A choice sheet's option: the sheet covers the tab bar, and a drag
-      // would close it.
-      await m.tapOn({ text, timeout: 20000 })
-    } else if (page == null) {
+    if (page == null) {
       await seek({ text }, 20000)
       // scrollUntilVisible can stop with the control under the floating tab
-      // bar, and a tap there opens the bar's tab (Chats, season-pairs in a
-      // device run on an iPhone): drag it clear first, from above the bar.
+      // bar, and a tap there opens the bar's tab: drag it clear first, from
+      // above the bar.
       await tapAboveTabBar(m, text)
     } else {
-      const quoted = JSON.stringify(label)
-      const prefix = JSON.stringify(`${label}, `)
-      const selector = `[aria-label=${quoted}], [aria-label^=${prefix}]`
-      // The middle of the page, clear of the header and the tab bar. No
-      // optional chaining in the page: sucrase's helper is not there.
-      const named = await page.evaluate((css: string) => {
-        const node = document.querySelector(css)
-        if (node === null) return false
-        node.scrollIntoView({ block: 'center' })
-        return true
-      }, selector)
-      if (named) await m.tapOn({ css: selector, timeout: 20000 })
+      const selector = await centred(label)
+      if (selector != null) await m.tapOn({ css: selector, timeout: 20000 })
       else await m.tapOn({ text: label, role: 'button', timeout: 20000 })
     }
     await m.waitForAnimationToEnd().catch(() => undefined)
@@ -287,15 +281,11 @@ export async function rulesPage(
       }
       expect(words((await m.hierarchy()) as Flat), text).not.includes(text)
     },
-    tap: async label => {
-      await tap(label)
-    },
-    expand: async (...titles) => {
-      for (const title of titles) await tap(`Show ${title}`)
-    },
-    choose: async (row, option) => {
-      await tap(row)
-      await tap(option, true)
+    tap,
+    bring: async label => {
+      if (page == null) await seek({ text: `${escaped(label)}(, .*)?` }, 20000)
+      else await centred(label)
+      await m.waitForAnimationToEnd().catch(() => undefined)
     },
     rule,
     saveEnabled: async () => {
@@ -315,9 +305,9 @@ export async function rulesPage(
 }
 
 export interface Stored {
-  gameRules?: { preset?: string; overrides?: Record<string, unknown> } | null
+  gameRules?: StoredGameRules | null
   resolvedGameRules?: { summary: string }
-  divisionPairs?: unknown[] | null
+  participatingDivisions?: Array<{ id: string }>
 }
 
 /** Reads a level back as `api`'s account until `check` holds. */
@@ -329,28 +319,4 @@ export async function readBack(
   await eventually(async () => {
     check((await api(path)) as Stored)
   }, 15000)
-}
-
-/** A season of Spring and Fall, made through the API. */
-export async function seasonOfBoth(
-  api: Api,
-  world: FixtureManifest
-): Promise<string> {
-  const season = (await api('/seasons', {
-    method: 'POST',
-    body: {
-      leagueId: world.ids.league,
-      name: 'Spring 2027',
-      startsOn: '2027-03-01',
-      endsOn: '2027-05-31',
-      timezone: 'UTC',
-      idempotencyKey: randomBytes(12).toString('hex')
-    }
-  })) as { id: string }
-  for (const id of [world.ids.spring, world.ids.fall])
-    await api(`/groups/division/${id}`, {
-      method: 'PUT',
-      body: { seasonId: season.id }
-    })
-  return season.id
 }

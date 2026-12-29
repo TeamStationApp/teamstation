@@ -339,7 +339,7 @@ export function planContextOf(side: SidePlan, session: GameState): PlanContext {
   return {
     rules: side.rules,
     // The rules this team fields under in this game.
-    fielders: rulesOf(session).rules.fielders,
+    gameRules: rulesOf(session).rules,
     sameDay: side.sameDay,
     status: session.final ? 'final' : started ? 'inProgress' : 'scheduled',
     ...(started

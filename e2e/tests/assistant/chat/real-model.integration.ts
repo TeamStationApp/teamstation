@@ -190,11 +190,11 @@ const CASES: Record<string, Case> = {
   },
   'rules-question-reads-the-api': {
     text: 'How many home runs can we hit in this game?',
-    // iPride C allows one, which baseball does not limit at all.
+    // One a team, where baseball limits none at all.
     before: async (client, ids) => {
       await client.updateGroup(
-        { kind: 'team', id: ids.teamA },
-        { gameRules: { preset: 'ipride.C' } }
+        { kind: 'league', id: ids.league },
+        { gameRules: { set: 'ipride', homeRunLimit: 1 } }
       )
       const { rules } = await client.gameRules(ids.scheduled)
       expect(rules.homeRunLimit.home, 'the game’s limit').equals(1)

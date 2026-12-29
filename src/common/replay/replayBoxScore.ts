@@ -1,3 +1,4 @@
+import { emptySpotIsOut } from '../gameRules/play'
 import { statLines } from '../scoring/credits'
 import { rulesOf } from '../scoring/gameRules'
 import {
@@ -124,7 +125,7 @@ function slots(state: GameState, side: Side): number[][] {
   }
   // Where a batter may leave his spot empty, whoever fills it later has no
   // change that names him: the plays' own lineups say who held the spot.
-  if (rulesOf(state).rules.shortLineup === 'automaticOut')
+  if (emptySpotIsOut(rulesOf(state).rules))
     for (const [slot, chain] of chains.entries())
       chain.unshift(
         ...heldBefore(state, side, slot).filter(
@@ -273,7 +274,7 @@ export function replayBoxScore(
   from: ReplayBoxScore['from'] = null
 ): ReplayBoxScore {
   const plays = playsOf(state)
-  const lines = statLines(plays, rulesOf(state).rules)
+  const lines = statLines(plays)
   const names = namesOf(state)
   const runs = new Map<number, { r: number; er: number }>()
   // The runs charged to each fielding side's team, not a pitcher.

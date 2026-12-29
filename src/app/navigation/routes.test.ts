@@ -321,7 +321,7 @@ describe('addresses', function () {
       parseRoute('/groups/league/lea1/settings/playing-time', '')
     ).deep.include({ name: 'groupSettings', kind: 'league', id: 'lea1' })
   })
-  it('round-trips each level’s Game Rules, a season’s under its own address', () => {
+  it('round-trips each level’s Game Rules, and has none for a season', () => {
     for (const kind of ['league', 'division', 'team'] as const) {
       const route: Route = { name: 'gameRules', kind, id: 'g 1' }
       expect(routePath(route)).equals(
@@ -329,9 +329,6 @@ describe('addresses', function () {
       )
       expect(roundTrip(route)).deep.equals(route)
     }
-    const season: Route = { name: 'gameRules', kind: 'season', id: 'szn_1' }
-    expect(routePath(season)).equals('/seasons/szn_1/settings/game-rules')
-    expect(roundTrip(season)).deep.equals(season)
     // `/groups/season/…` is a division's old address.
     expect(
       parseRoute(
@@ -339,11 +336,12 @@ describe('addresses', function () {
         ''
       )
     ).deep.equals({ name: 'gameRules', kind: 'division', id: 'sea_1' })
-    expect(screenIdentity(season)).not.equals(
-      screenIdentity({ name: 'gameRules', kind: 'season', id: 'szn_2' })
+    const division: Route = { name: 'gameRules', kind: 'division', id: 'g1' }
+    expect(screenIdentity(division)).not.equals(
+      screenIdentity({ name: 'gameRules', kind: 'division', id: 'g2' })
     )
-    expect(screenIdentity(season)).not.equals(
-      screenIdentity({ name: 'gameRules', kind: 'league', id: 'szn_1' })
+    expect(screenIdentity(division)).not.equals(
+      screenIdentity({ name: 'gameRules', kind: 'league', id: 'g1' })
     )
   })
   it('round-trips team settings return addresses, including aliases and selected sections', () => {

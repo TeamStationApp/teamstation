@@ -142,6 +142,10 @@ function asPublicStaff(
     return { ...person, isHeadCoach: asBoolean(raw.isHeadCoach) }
   return person
 }
+/** A level's stored Game Rules: null for none, undefined where not served. */
+const storedOrLeftOut = (raw: unknown): StoredGameRules | null | undefined =>
+  raw == null ? raw : asStoredGameRules(raw)
+
 const cleanGroupDetail = asObject({
   group: asEditableGroup,
   parents: asArray(asPublicGroup),
@@ -242,14 +246,12 @@ const cleanGroupDetail = asObject({
   ),
   /**
    * The Game Rules this level stores itself, for its administrators only:
-   * null is none set here, so it follows the levels above it.
+   * null is none set here, so it follows its league, or Baseball. Left out
+   * for a team in a league or a division, which sets none of its own.
    */
-  gameRules: (raw: unknown): StoredGameRules | null | undefined =>
-    raw === undefined
-      ? undefined
-      : raw === null
-        ? null
-        : asStoredGameRules(raw),
+  gameRules: storedOrLeftOut,
+  /** What a division's league stores, beside its `gameRules`. */
+  leagueGameRules: storedOrLeftOut,
   /**
    * The Game Rules this group resolves to, with where each switch came from;
    * for a team, through the division it plays in. Left out when the answer
@@ -263,6 +265,7 @@ export type GroupDetail = ReturnType<typeof cleanGroupDetail>
 export function asGroupDetail(raw: unknown): GroupDetail {
   const detail = cleanGroupDetail(raw)
   if (detail.gameRules === undefined) delete detail.gameRules
+  if (detail.leagueGameRules === undefined) delete detail.leagueGameRules
   if (detail.resolvedGameRules === undefined) delete detail.resolvedGameRules
   return detail
 }

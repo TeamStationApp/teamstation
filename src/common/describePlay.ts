@@ -117,8 +117,7 @@ export const DID_BY_TYPE: Record<GumboEventType, string | null> = {
   ts_at_bat_ended: null,
   ts_hr_over_limit: 'homers over the limit and is out',
   illegal_pitch: null,
-  ts_automatic_out: null,
-  sac_slap: 'hits a sacrifice slap'
+  ts_automatic_out: null
 }
 
 /** The strikeouts, whose clause turns on who is credited with them. */

@@ -182,8 +182,6 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'GET /leagues/{leagueId}/schedule-setup',
     'POST /teams/{teamId}/games',
     'PUT /games/{gameId}/field',
-    'PUT /games/{gameId}/rules',
-    'POST /games/{gameId}/rules/reapply',
     'POST /games/{gameId}/forfeit',
     'DELETE /games/{gameId}/forfeit',
     'POST /events',

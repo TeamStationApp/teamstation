@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { after, ball, TEAMS, walk } from '../../test/scoringGames'
+import { softballGame } from '../../test/softballRules'
 import { userIdOfGumbo } from '../userId'
 import type { JsonSchema } from './actions'
 import { BASEBALL_GAME_RULES, type GameRulesForGame } from './gameRules'
@@ -60,10 +61,10 @@ const id = (name: string): number =>
   AWAY.includes(name) ? AWAY.indexOf(name) + 1 : HOME.indexOf(name) + 11
 
 /** Ten fielders: the nine and a short fielder. */
-const TEN: GameRulesForGame = {
-  ...BASEBALL_GAME_RULES,
-  rules: { ...BASEBALL_GAME_RULES.rules, fielders: 10 }
-}
+const TEN = softballGame({
+  startCount: '0-0',
+  missingBatter: 'skipped'
+})
 
 function pregame(rules: GameRulesForGame = BASEBALL_GAME_RULES): GameState {
   const roster = (names: string[], first: number): RosterPlayer[] =>

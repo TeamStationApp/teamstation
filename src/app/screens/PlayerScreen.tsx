@@ -42,6 +42,7 @@ import {
   usePinnedHandoff,
   usePinnedTabs
 } from '../components'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import { PagedListEnd } from '../components/PagedListEnd'
@@ -1047,9 +1048,14 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
           {shownTab === 'stats' && (
             <View style={styles.section}>
               <View style={styles.filterRow}>
-                <Text style={styles.scope}>
-                  {scopeOf(stats, filter, player?.teams)}
-                </Text>
+                <InPlaceFade
+                  id={scopeOf(stats, filter, player?.teams)}
+                  style={styles.scopeBox}
+                >
+                  <Text style={styles.scope}>
+                    {scopeOf(stats, filter, player?.teams)}
+                  </Text>
+                </InPlaceFade>
                 <Button
                   label={filterName(stats, filter, player?.teams)}
                   accessibilityLabel="Filter stats"
@@ -1279,8 +1285,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     justifyContent: 'space-between',
     gap: theme.rem(theme.spaceSmRem)
   },
+  scopeBox: { flex: 1 },
   scope: {
-    flex: 1,
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.875),
     color: theme.secondaryTextColor

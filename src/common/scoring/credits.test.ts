@@ -12,7 +12,7 @@ import {
   TEAMS,
   walk
 } from '../../test/scoringGames'
-import { PRESETS } from '../gameRules/presets'
+import { softballGame } from '../../test/softballRules'
 import { userIdOfGumbo } from '../userId'
 import { type ScoringAction, usesRunnerChain } from './actions'
 import { applyAction } from './apply'
@@ -23,7 +23,6 @@ import {
   statLines,
   strikeoutBatter
 } from './credits'
-import { BASEBALL_GAME_RULES } from './gameRules'
 import { freshGame, newSetup } from './lineup'
 import {
   type FielderRef,
@@ -74,10 +73,10 @@ function tenFielders(): GameState {
       shortName: `Player ${i + 1}`,
       jersey: String(i + 1)
     }))
-  const rules = {
-    ...BASEBALL_GAME_RULES,
-    rules: { ...BASEBALL_GAME_RULES.rules, fielders: 10 as const }
-  }
+  const rules = softballGame({
+    startCount: '0-0',
+    missingBatter: 'skipped'
+  })
   return freshGame(
     'g1',
     TEAMS,
@@ -433,23 +432,18 @@ describe('a pinch hitter at two strikes (U25, 9.15(b))', function () {
 })
 
 describe('stat lines by the game’s rules', function () {
-  const IPRIDE = PRESETS['ipride.C'].rules
   const struckOut = (): GamePlay =>
     structuredClone(strikeout(game()).liveData.plays.allPlays[0])
 
-  it('counts a foul-out as a strikeout only where the rules say so', function () {
+  it('counts a foul-out as a strikeout', function () {
     const play = struckOut()
     play.source.teamstation.foulOut = true
-    const counted = statLines([play], IPRIDE)
+    const counted = statLines([play])
     expect(counted.batting[1]).includes({ pa: 1, ab: 1, k: 1 })
     expect(counted.pitching[F.P].k).equals(1)
-    const not = statLines([play], { ...IPRIDE, foulOutIsStrikeout: false })
-    expect(not.batting[1]).includes({ pa: 1, ab: 1, k: 0 })
-    expect(not.pitching[F.P].k).equals(0)
-    expect(not.pitching[F.P].outs).equals(1)
   })
 
-  it('charges a pinch hitter’s strikeout one strike short of the game’s out', function () {
+  it('charges a pinch hitter’s strikeout with two strikes to whoever was up for them', function () {
     const plays = after(
       game(),
       {
@@ -473,64 +467,17 @@ describe('stat lines by the game’s rules', function () {
     ).liveData.plays.allPlays
     const play = plays.find(each => each.result.eventType === 'strikeout')!
     expect(strikeoutBatter(play)).equals(19)
-    expect(strikeoutBatter(play, 2)).equals(1)
     expect(finishedPlateLine(play)).deep.equals({ id: 19, hits: 0, atBats: 1 })
-    expect(
-      finishedPlateLine(play, {
-        ...BASEBALL_GAME_RULES.rules,
-        strikesForOut: 2
-      })
-    ).deep.equals({ id: 1, hits: 0, atBats: 1 })
-    expect(
-      statLines(plays, { ...BASEBALL_GAME_RULES.rules, strikesForOut: 2 })
-        .batting[1]
-    ).includes({ pa: 1, k: 1 })
-    // A foul-out the rules count as no strikeout stays the pinch hitter's.
-    const fouled = structuredClone(plays)
-    const out = fouled.find(each => each.result.eventType === 'strikeout')!
-    out.source.teamstation.foulOut = true
-    const notK = statLines(fouled, {
-      ...BASEBALL_GAME_RULES.rules,
-      strikesForOut: 2,
-      foulOutIsStrikeout: false
-    })
-    expect(notK.batting[19]).includes({ pa: 1, ab: 1, k: 0 })
-    expect(notK.batting[1]).equals(undefined)
-    // The imported scoreboard charges it the same way.
-    expect(
-      finishedPlateLine(out, {
-        ...BASEBALL_GAME_RULES.rules,
-        strikesForOut: 2,
-        foulOutIsStrikeout: false
-      })
-    ).deep.equals({ id: 19, hits: 0, atBats: 1 })
-    expect(
-      finishedPlateLine(out, {
-        ...BASEBALL_GAME_RULES.rules,
-        strikesForOut: 2,
-        foulOutIsStrikeout: true
-      })
-    ).deep.equals({ id: 1, hits: 0, atBats: 1 })
+    expect(statLines(plays).batting[1]).equals(undefined)
+    expect(statLines(plays).batting[19]).includes({ pa: 1, k: 1 })
   })
 
   it('gives no pitcher an automatic out', function () {
     const play = struckOut()
     play.result.eventType = 'ts_automatic_out'
-    const lines = statLines([play], IPRIDE)
+    const lines = statLines([play])
     expect(lines.pitching[F.P].outs).equals(0)
     expect(lines.batting).deep.equals({})
-  })
-
-  it('counts Baseball’s games as it always has', function () {
-    let state = walk(game())
-    state = strikeout(state)
-    state = after(state, { type: 'result', eventType: 'hit_by_pitch' })
-    state = single(state)
-    state = after(state, close)
-    const plays = state.liveData.plays.allPlays
-    expect(statLines(plays, BASEBALL_GAME_RULES.rules)).deep.equals(
-      statLines(plays)
-    )
   })
 })
 

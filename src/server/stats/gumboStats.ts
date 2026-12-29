@@ -1,7 +1,4 @@
-import {
-  BASEBALL_GAME_RULES,
-  type GameRulesForGame
-} from '../../common/gameRules/forGame'
+import { STRIKES_FOR_OUT } from '../../common/gameRules/play'
 import { normalizeEventType } from '../../common/gumboEventTypes'
 import type { GumboPlay } from '../../common/gumboPlay'
 import { battingTeamForHalf, type GameTeams } from '../events/eventWrite'
@@ -43,8 +40,7 @@ const PLATE_APPEARANCE = new Set([
   'sac_bunt_double_play',
   'ts_batter_out',
   'ts_manual_placement',
-  'ts_hr_over_limit',
-  'sac_slap'
+  'ts_hr_over_limit'
 ])
 
 /** Not a plate appearance: only the runners, their runs and the outs count. */
@@ -91,8 +87,7 @@ const NON_AB = new Set([
   'sac_fly_double_play',
   'sac_bunt',
   'sac_bunt_double_play',
-  'ts_manual_placement',
-  'sac_slap'
+  'ts_manual_placement'
 ])
 
 export const HIT_TYPES = new Set(['single', 'double', 'triple', 'home_run'])
@@ -107,9 +102,6 @@ export const STRIKEOUTS = new Set([
 export const SAC_FLIES = new Set(['sac_fly', 'sac_fly_double_play'])
 
 export const SAC_BUNTS = new Set(['sac_bunt', 'sac_bunt_double_play'])
-
-/** A sacrifice slap: a plate appearance that is no at-bat, and not a bunt. */
-export const SAC_SLAPS = new Set(['sac_slap'])
 
 /** A home run over the team's limit: an at-bat and an out, never a hit. */
 export const HR_OVER_LIMIT = 'ts_hr_over_limit'
@@ -145,20 +137,6 @@ export function ruleDetail(play: unknown): {
         ? added
         : 0
   }
-}
-
-/**
- * Whether a strikeout counts as one (K) under the game's rules: a two-strike
- * foul that struck the batter out is a K only where the rules say so. It is a
- * plate appearance and an at-bat either way.
- */
-export function countsAsK(
-  eventType: string,
-  play: unknown,
-  rules: GameRulesForGame = BASEBALL_GAME_RULES
-): boolean {
-  if (!STRIKEOUTS.has(normalizeEventType(eventType))) return false
-  return !ruleDetail(play).foulOut || rules.rules.foulOutIsStrikeout
 }
 
 /**
@@ -395,8 +373,7 @@ function sameMan(
  */
 function strikeoutReplaced(
   play: GumboPlay,
-  batter: Record<string, unknown>,
-  strikesForOut: number
+  batter: Record<string, unknown>
 ): { player: Record<string, unknown>; path: string } | null {
   const events: unknown = (play as Record<string, unknown>).playEvents
   if (!Array.isArray(events)) return null
@@ -413,7 +390,7 @@ function strikeoutReplaced(
       !isRecord(event.replacedPlayer)
     )
       continue
-    if (isRecord(event.count) && event.count.strikes === strikesForOut - 1)
+    if (isRecord(event.count) && event.count.strikes === STRIKES_FOR_OUT - 1)
       charged = {
         player: event.replacedPlayer,
         path: `playEvents[${i}].replacedPlayer`
@@ -456,7 +433,7 @@ export interface ChargedPlay {
   eventType: string
   isPa: boolean
   isAb: boolean
-  /** A strikeout that counts as one under the game's rules. */
+  /** A strikeout. */
   isK: boolean
   /** Whose plate appearance it was: the batter a two-strike strikeout is charged to. */
   batterId: number | null
@@ -481,8 +458,7 @@ export function gameStatLines(
   plays: GumboPlay[],
   teams: GameTeams,
   knownGumboIds: ReadonlySet<number>,
-  charged?: (play: ChargedPlay) => void,
-  rules: GameRulesForGame = BASEBALL_GAME_RULES
+  charged?: (play: ChargedPlay) => void
 ): GameStatResult {
   const lines = new Map<number, PlayerGameLine>()
   const teamLines = new Map<string, TeamGameLine>()
@@ -588,16 +564,11 @@ export function gameStatLines(
     }
 
     // A strikeout completed by a pinch hitter sent in at two strikes is the
-    // batter's he replaced: its plate appearance, at-bat and strikeout. A
-    // foul-out the rules count as no strikeout stays the pinch hitter's.
-    const isK = isPa && countsAsK(eventType, play, rules)
+    // batter's he replaced: its plate appearance, at-bat and strikeout.
+    const isK = isPa && STRIKEOUTS.has(eventType)
     let strikeoutId = batterId
     if (isK && matchup.batter != null) {
-      const replaced = strikeoutReplaced(
-        play,
-        matchup.batter,
-        rules.rules.strikesForOut
-      )
+      const replaced = strikeoutReplaced(play, matchup.batter)
       if (replaced != null) {
         const resolved = resolveId(
           replaced.player,

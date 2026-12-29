@@ -178,8 +178,7 @@ describe('event classes', function () {
       ts_at_bat_ended: [false, undefined],
       ts_hr_over_limit: [true, undefined],
       illegal_pitch: [false, undefined],
-      ts_automatic_out: [true, undefined],
-      sac_slap: [true, undefined]
+      ts_automatic_out: [true, undefined]
     }
     expect(Object.keys(expected).sort()).deep.equals(
       [...GUMBO_EVENT_TYPES].sort()

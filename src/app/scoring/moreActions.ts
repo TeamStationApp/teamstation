@@ -1,3 +1,4 @@
+import { isSoftball } from '../../common/gameRules/types'
 import { shortName } from '../../common/scoring/actions'
 import { rulesOf } from '../../common/scoring/gameRules'
 import {
@@ -53,17 +54,14 @@ export interface MoreInput {
 }
 /**
  * Why a More row cannot be chosen now, or undefined when it can. The own-ball
- * row, which the engine does not name, is ruled out unless the game's rules
- * strike a two-strike batter out on it; the engine answers every other row.
+ * row, which the engine does not name, is softball's alone; the engine
+ * answers every other row.
  */
 export function moreEligibility(
   state: ScoringState,
   action: MoreAction
 ): string | undefined {
-  if (
-    action === OWN_BALL &&
-    !rulesOf(state.session).rules.ownBallStrikeWithTwoStrikes
-  )
+  if (action === OWN_BALL && !isSoftball(rulesOf(state.session).rules))
     return RULED_OUT
   if (!playSettled(state)) return 'Finish the current play first'
   // An empty spot that leads off is out before the play. A runner is placed

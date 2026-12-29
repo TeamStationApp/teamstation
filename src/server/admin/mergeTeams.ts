@@ -1,7 +1,6 @@
 import { type Kysely, type RawBuilder, sql } from 'kysely'
 
 import { conflict } from '../../common/errors'
-import type { GameRulesForGame } from '../../common/gameRules/forGame'
 import {
   mostRestrictive,
   type PlayerNamePrivacy
@@ -14,8 +13,6 @@ import {
   holdingEventChildren,
   rebuildEventChildren
 } from '../events/eventChildren'
-import { writeLockedRules } from '../gameRules/lock'
-import { readLock } from '../gameRules/lockedRules'
 import { noteUnlockedGamesBelow } from '../gameRules/unlockedGames'
 import { recordNamesTeam, retargetGameTeams } from '../games/retargetTeams'
 import { requireAdministrator } from '../groups/adminGuard'
@@ -320,30 +317,10 @@ async function carryWithdrawals(
 }
 
 /**
- * A game's rules with home and away exchanged: each team's home-run limit
- * (and the home one the shared switches carry) and each division, so they
- * stay with their teams on a game whose sides are the other way round.
- */
-function mirroredRules(rules: GameRulesForGame): GameRulesForGame {
-  return {
-    ...rules,
-    rules: { ...rules.rules, homeRunLimit: rules.homeRunLimit.away },
-    homeRunLimit: {
-      home: rules.homeRunLimit.away,
-      away: rules.homeRunLimit.home
-    },
-    divisions: { home: rules.divisions.away, away: rules.divisions.home }
-  }
-}
-
-/**
  * A retired fixture's official result onto the game that stays, when that
  * game holds none and is not cancelled: final, the same forfeit, each
- * official score on the side of its team, and how a double forfeit counts.
- * A kept game with no lock takes the rules the result was entered under,
- * turned to its own sides; a locked one keeps the rules its plays were
- * folded with and takes only the double forfeit's switch, which folds no
- * play. The kept game's own result wins when both hold one. Its own status
+ * official score on the side of its team. The kept game's own result wins
+ * when both hold one. Its own status
  * until now is the one undoing the result gives back.
  */
 async function carryOfficialResult(
@@ -358,8 +335,6 @@ async function carryOfficialResult(
     forfeiting_team_id: string | null
     official_home_score: number | null
     official_away_score: number | null
-    locked_rules: unknown
-    locked_at: Date | null
   }
   const read = async (id: string): Promise<Held> =>
     await trx
@@ -370,9 +345,7 @@ async function carryOfficialResult(
         'official_result',
         'forfeiting_team_id',
         'official_home_score',
-        'official_away_score',
-        'locked_rules',
-        'locked_at'
+        'official_away_score'
       ])
       .where('id', '=', id)
       .executeTakeFirstOrThrow()
@@ -395,29 +368,6 @@ async function carryOfficialResult(
       official_away_score: flipped
         ? retired.official_home_score
         : retired.official_away_score
-    })
-    .where('id', '=', keptGameId)
-    .execute()
-  // Read as every reader of the result reads it (`readLock`).
-  const carried =
-    retired.locked_rules == null ? null : readLock(retired.locked_rules).rules
-  if (kept.locked_rules == null && kept.locked_at == null) {
-    if (carried != null)
-      await writeLockedRules(
-        trx,
-        keptGameId,
-        flipped ? mirroredRules(carried) : carried,
-        { unlockedOnly: true }
-      )
-    return
-  }
-  if (retired.official_result !== 'doubleForfeit') return
-  const counts = carried?.rules.doubleForfeit ?? 'lossForBoth'
-  if (readLock(kept.locked_rules).rules.rules.doubleForfeit === counts) return
-  await trx
-    .updateTable('games')
-    .set({
-      locked_rules: sql`jsonb_set(locked_rules, '{rules,doubleForfeit}', ${JSON.stringify(counts)}::jsonb)`
     })
     .where('id', '=', keptGameId)
     .execute()

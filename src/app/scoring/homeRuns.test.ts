@@ -1,12 +1,11 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { rulesForGame } from '../../common/gameRules/forGame'
-import { PRESETS } from '../../common/gameRules/presets'
-import type { GameRules } from '../../common/gameRules/types'
+import type { SoftballSettings } from '../../common/gameRules/types'
 import type { GamePlay } from '../../common/scoring/state'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
+import { softballGame } from '../../test/softballRules'
 import { sampleHit } from '../field/playAnimationModel'
 import {
   homeRunKind,
@@ -172,15 +171,10 @@ describe('home-run landing and automatic arrivals', function () {
 })
 
 describe('home-run limits through the scoring screen', function () {
-  /** ipride.C's rules on both chains, with `change` over its switches. */
-  function limited(change: Partial<GameRules> = {}): ScoringState {
+  /** An iPride game with a limit of one, with `change` over its settings. */
+  function limited(change: Partial<SoftballSettings> = {}): ScoringState {
     const state = initial(0)
-    const rules = { ...PRESETS['ipride.C'].rules, ...change }
-    const chain = { presetId: 'ipride.C' as const, rules }
-    state.session.gameData.rules = rulesForGame({
-      homeRules: chain,
-      awayRules: chain
-    })
+    state.session.gameData.rules = softballGame({ homeRunLimit: 1, ...change })
     return state
   }
   /** The bases loaded as `initial(7)` loads them, with the batters after the one up. */

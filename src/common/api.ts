@@ -1466,18 +1466,33 @@ export type GameDetail = ReturnType<typeof asGameDetailFields> & {
   /**
    * The rules the game is played under: the locked ones once it has stored
    * anything scored, else what it resolves to today. Absent from a server
-   * from before Game Rules, from a detail that does not clean, and from the
-   * game a phone-side swap wrote; a reader that folds then takes
-   * `BASEBALL_GAME_RULES`, and the app posts no rules for it.
+   * from before Game Rules, from a detail that does not clean, and from a
+   * game a phone swapped whose `swappedRules` it did not have; a reader that
+   * folds then takes `BASEBALL_GAME_RULES`, and the app posts no rules for it.
    */
   rules?: GameRulesForGame
+  /**
+   * The rules with home and away the other way round, which the phone gives
+   * the game when it swaps them with no connection. Only a reader who may
+   * score it is served them, and only where either order is a softball game.
+   */
+  swappedRules?: GameRulesForGame
 }
 
-/** A game's detail; its `rules` are left out when absent or not valid. */
+/** A game's detail; its rules are left out when absent or not valid. */
 export function asGameDetail(raw: unknown): GameDetail {
   const detail = asGameDetailFields(raw)
-  const rules = asGameRulesForGame((raw as { rules?: unknown }).rules)
-  return rules == null ? detail : { ...detail, rules }
+  const { rules, swappedRules } = raw as {
+    rules?: unknown
+    swappedRules?: unknown
+  }
+  const own = asGameRulesForGame(rules)
+  const other = asGameRulesForGame(swappedRules)
+  return {
+    ...detail,
+    ...(own == null ? {} : { rules: own }),
+    ...(other == null ? {} : { swappedRules: other })
+  }
 }
 
 export const asHighlight = asObject({
@@ -1538,12 +1553,11 @@ const asRates = asObject({
 })
 
 /**
- * A player's batting against one opponent division, by its class as the
- * game was locked: only where his games span more than one class.
+ * A player's batting against one opponent division, as the game was locked:
+ * only where his softball games span more than one.
  */
 const asOpponentDivisionSplit = asObject({
-  class: asString,
-  divisionId: asNullable(asString),
+  divisionId: asString,
   divisionName: asNullable(asString),
   /** The latest game's start. */
   startAt: asNullable(asString),
@@ -1609,9 +1623,7 @@ const asBattingRowFields = asObject({
   pik: asOptional(asNullable(asNumber), null),
   /** Home runs over the limit, each an at-bat and an out. */
   hrx: asOptional(asNumber, 0),
-  /** Sacrifice slaps. */
-  sacSlap: asOptional(asNumber, 0),
-  /** The split by opponent division class, on the division and team tables. */
+  /** The split by the opponent's division, on the division and team tables. */
   byOpponentDivision: asOptional(asArray(asOpponentDivisionSplit)),
   rates: asRates,
   /**
@@ -1630,9 +1642,9 @@ type CleanBattingRow = ReturnType<typeof asBattingRowFields>
  */
 export type BattingRow = Omit<
   CleanBattingRow,
-  'hrx' | 'sacSlap' | 'byOpponentDivision' | 'rates'
+  'hrx' | 'byOpponentDivision' | 'rates'
 > &
-  Partial<Pick<CleanBattingRow, 'hrx' | 'sacSlap' | 'byOpponentDivision'>> & {
+  Partial<Pick<CleanBattingRow, 'hrx' | 'byOpponentDivision'>> & {
     rates: Omit<CleanBattingRow['rates'], 'mba'> & { mba?: number }
   }
 export const asBattingRow: Cleaner<BattingRow> = asBattingRowFields
@@ -4641,6 +4653,12 @@ export interface SaveLineupsBody {
   /** Indexes into `players`, or `EMPTY_SPOT` for a spot nobody fills. */
   battingOrder: number[]
   defense: Partial<Record<Position, number>>
+  /**
+   * Whether the team pitches to itself, with nobody at P in `defense`: false
+   * ends it. An older app sends none, and a team that pitches to itself then
+   * goes on doing so while `defense` names nobody at P.
+   */
+  selfPitch?: boolean
   /** Who bats next, when it is not the batter due. */
   nextBatter?: number
   /** Pinch runners who keep the batting order, each on the base he takes. */
@@ -4685,6 +4703,7 @@ const asSaveLineupsShape = asObject({
       ALL_POSITIONS.map(position => [position, asOptional(asIndex)])
     ) as Record<Position, Cleaner<number | undefined>>
   ),
+  selfPitch: asOptional(asBoolean),
   nextBatter: asOptional(asIndex),
   runners: asOptional(
     asArray(asObject({ base: asLiteral('1B', '2B', '3B'), player: asIndex }))
@@ -4719,12 +4738,15 @@ export const asSaveLineupsBody: Cleaner<SaveLineupsBody> = raw => {
     const index = body.defense[position]
     if (index != null) defense[position] = index
   }
+  if (body.selfPitch === true && defense.P != null)
+    throw new TypeError('A team that pitches to itself has no player at P')
   return {
     side: body.side,
     base: body.base,
     players: body.players,
     battingOrder: body.battingOrder,
     defense,
+    ...(body.selfPitch == null ? {} : { selfPitch: body.selfPitch }),
     ...(body.nextBatter == null ? {} : { nextBatter: body.nextBatter }),
     ...(body.runners == null ? {} : { runners: body.runners }),
     ...(body.generation == null ? {} : { generation: body.generation }),
@@ -8116,6 +8138,14 @@ export class TeamStationClient {
     )
   }
 
+  /**
+   * The rules this device's unsent plays of the game were scored under
+   * (`CachingClient`); a plain client keeps none.
+   */
+  async scoredRules(_gameId: string): Promise<GameRulesForGame | undefined> {
+    return undefined
+  }
+
   async game(gameId: string, options?: ReadOptions): Promise<GameDetail> {
     return await this.request(
       'GET',
@@ -8144,38 +8174,20 @@ export class TeamStationClient {
     )
   }
 
-  /** Answers what a division pair leaves to game start; refused once locked. */
-  async setGameRuleChoices(
+  /**
+   * Answers whose home run limit applies, where the league leaves it to game
+   * start. Answers the rules the game has: another scorer's answer, where
+   * theirs came first.
+   */
+  async answerHomeRunRule(
     gameId: string,
-    choices: GameChoices
+    homeRuns: HomeRunAnswer
   ): Promise<GameRulesAnswer> {
     return await this.request(
       'PUT',
       `/games/${encodeURIComponent(gameId)}/rules/choices`,
       asGameRulesAnswer,
-      choices
-    )
-  }
-
-  /** The game's own preset and overrides, for both sides; null clears them. */
-  async setGameRules(
-    gameId: string,
-    gameRules: StoredGameRules | null
-  ): Promise<GameRulesAnswer> {
-    return await this.request(
-      'PUT',
-      `/games/${encodeURIComponent(gameId)}/rules`,
-      asGameRulesAnswer,
-      { gameRules }
-    )
-  }
-
-  /** Locks a game in progress under what its rules resolve to today. */
-  async reapplyGameRules(gameId: string): Promise<GameRulesAnswer> {
-    return await this.request(
-      'POST',
-      `/games/${encodeURIComponent(gameId)}/rules/reapply`,
-      asGameRulesAnswer
+      { homeRuns }
     )
   }
 

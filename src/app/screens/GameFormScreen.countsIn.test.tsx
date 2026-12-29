@@ -4,6 +4,7 @@ import React from 'react'
 
 import { type GameDivision, TeamStationClient } from '../../common/api'
 import { asGameScheduling } from '../../common/gameApprovals'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
 import {
   fill,
@@ -14,6 +15,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { softballGame } from '../../test/softballRules'
 import { HeaderSlotProvider } from '../components/headerSlot'
 import { GameFormScreen, type GameSettingsResult } from './GameFormScreen'
 
@@ -247,6 +249,67 @@ const SWAPPED = 'Home and away swapped: Demo Eagles vs Demo Hawks'
 
 describe('Counts in on Game Settings', () => {
   afterEach(unmount)
+
+  it('shows a softball game’s rules, read again once the game counts in another division', async () => {
+    const f = fixture()
+    const read: string[] = []
+    f.client.gameRules = async gameId => {
+      read.push(gameId)
+      return {
+        locked: false,
+        rules: softballGame({ homeRunLimit: read.length === 1 ? 3 : 7 }),
+        summary: ''
+      }
+    }
+    await mount(f)
+    expect(read).deep.equals(['game_demo'])
+    expect(text()).includes('Rule setiPride')
+    expect(text()).includes('Home run limit3')
+    await press('Counts in Demo South')
+    await settle()
+    expect(f.moves).deep.equals([['game_demo', south.divisionId]])
+    expect(read).deep.equals(['game_demo', 'game_demo'])
+    expect(text()).includes('Home run limit7')
+  })
+  it('takes the rules away once the game counts in a Baseball division', async () => {
+    const f = fixture()
+    let reads = 0
+    f.client.gameRules = async () => ({
+      locked: false,
+      rules: reads++ === 0 ? softballGame() : BASEBALL_GAME_RULES,
+      summary: ''
+    })
+    await mount(f)
+    expect(text()).includes('Rule setiPride')
+    await press('Counts in Demo South')
+    await settle(600)
+    expect(reads).equals(2)
+    expect(text()).not.includes('Rule set')
+    expect(text()).not.includes('Home run limit')
+  })
+
+  it('shows the rules to a scorekeeper, who administers neither team', async () => {
+    const f = fixture()
+    f.client.ownGroups = async () => []
+    f.client.gameScheduling = async () =>
+      asGameScheduling({
+        game,
+        version: '1'.repeat(64),
+        canPropose: false,
+        withdrawTeamIds: [],
+        administeredTeamIds: [],
+        canSwap: true,
+        plays: { atBats: 0, innings: 0, playsDigest: 'digest', generation: 3 }
+      })
+    f.client.gameRules = async () => ({
+      locked: false,
+      rules: softballGame({ homeRunLimit: 3 }),
+      summary: ''
+    })
+    await mount(f)
+    expect(text()).includes('Rule setiPride')
+    expect(text()).includes('Home run limit3')
+  })
 
   it('shows both divisions, the home team’s first, with the game’s selected', async () => {
     const f = fixture()

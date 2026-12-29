@@ -205,24 +205,19 @@ export function resultFor(
 
 /**
  * A pill for a game an official result decides: `W 7–0 · Forfeit`,
- * `L 0–7 · Forfeit`, `L · Double forfeit` when a double forfeit is a loss for
- * both, and a neutral `Double forfeit` when it counts for nobody.
+ * `L 0–7 · Forfeit`, or `L · Double forfeit`, a loss for both.
  */
 function officialResultFor(
   result: OfficialResult,
   game: { homeTeamId: string },
   teamId: string
-): { label: string; tone: 'win' | 'loss' | 'neutral' } {
-  const outcome = officialOutcome(result, teamId)
-  if (result.kind === 'doubleForfeit') {
-    return outcome === 'l'
-      ? { label: 'L \u00b7 Double forfeit', tone: 'loss' }
-      : { label: 'Double forfeit', tone: 'neutral' }
-  }
+): { label: string; tone: 'win' | 'loss' } {
+  if (result.kind === 'doubleForfeit')
+    return { label: 'L \u00b7 Double forfeit', tone: 'loss' }
   const isHome = game.homeTeamId === teamId
   const ours = isHome ? result.homeScore : result.awayScore
   const theirs = isHome ? result.awayScore : result.homeScore
-  return outcome === 'w'
+  return officialOutcome(result, teamId) === 'w'
     ? { label: `W ${ours}\u2013${theirs} \u00b7 Forfeit`, tone: 'win' }
     : { label: `L ${ours}\u2013${theirs} \u00b7 Forfeit`, tone: 'loss' }
 }

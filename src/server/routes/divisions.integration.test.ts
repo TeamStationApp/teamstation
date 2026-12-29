@@ -816,8 +816,7 @@ describe('GET /divisions', function () {
       kind: 'forfeit',
       forfeitingTeamId: terns,
       homeScore: 9,
-      awayScore: 0,
-      doubleForfeit: null
+      awayScore: 0
     })
     expect(of(played)).deep.include({
       homeScore: 6,

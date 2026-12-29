@@ -14,9 +14,8 @@
  * `ts_at_bat_ended`, an at-bat the half was ended in before the batter
  * finished, with nothing but pitches in it: no plate appearance, and
  * softball's: `ts_hr_over_limit`, a home run past the game's limit, which is
- * the batter's out, `illegal_pitch`, softball's balk, `ts_automatic_out`, an
- * empty spot in the batting order coming up, and `sac_slap`, a sacrifice on a
- * slap.
+ * the batter's out, `illegal_pitch`, softball's balk, and `ts_automatic_out`,
+ * an empty spot in the batting order coming up.
  */
 export const GUMBO_EVENT_TYPES = [
   'pickoff_1b',
@@ -103,8 +102,7 @@ export const GUMBO_EVENT_TYPES = [
   'ts_at_bat_ended',
   'ts_hr_over_limit',
   'illegal_pitch',
-  'ts_automatic_out',
-  'sac_slap'
+  'ts_automatic_out'
 ] as const
 
 export type GumboEventType = (typeof GUMBO_EVENT_TYPES)[number]
@@ -120,8 +118,7 @@ export const GUMBO_EXTENSION_EVENT_TYPES: readonly GumboEventType[] = [
   'ts_at_bat_ended',
   'ts_hr_over_limit',
   'illegal_pitch',
-  'ts_automatic_out',
-  'sac_slap'
+  'ts_automatic_out'
 ]
 
 /**
@@ -259,8 +256,7 @@ const EVENT_TYPE_NAMES: Record<GumboEventType, string> = {
   ts_at_bat_ended: 'At-bat ended with the half',
   ts_hr_over_limit: 'Home run over the limit',
   illegal_pitch: 'Illegal pitch',
-  ts_automatic_out: 'Automatic out',
-  sac_slap: 'Sacrifice slap'
+  ts_automatic_out: 'Automatic out'
 }
 
 export function eventTypeName(eventType: string | null): string {

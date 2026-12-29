@@ -31,6 +31,7 @@ import {
   type Person,
   scratchDatabase
 } from '../../test/scoreboardKit'
+import { softballGame } from '../../test/softballRules'
 import { statsDatabase } from '../../test/statsDatabase'
 import { hashToken } from '../auth/tokens'
 import type { Database } from '../db/database'
@@ -1458,7 +1459,7 @@ describe('GET /games/:gameId with its rules', function () {
       .values({
         id: league,
         name: 'Rules League',
-        game_rules: JSON.stringify({ preset: 'ipride.C' })
+        game_rules: JSON.stringify({ set: 'ipride', homeRunLimit: 1 })
       })
       .execute()
     home = await addTeam(db, 'Owls')
@@ -1506,8 +1507,7 @@ describe('GET /games/:gameId with its rules', function () {
       startAt: at
     })
     const before = await rulesOf(scored)
-    expect(before.presetId).equals('ipride.C')
-    expect(before.divisions).deep.equals({ home: null, away: null })
+    expect(before).deep.equals(softballGame({ homeRunLimit: 1 }))
     expect(
       (
         await db
@@ -1535,7 +1535,7 @@ describe('GET /games/:gameId with its rules', function () {
     )
     await db
       .updateTable('leagues')
-      .set({ game_rules: JSON.stringify({ preset: 'ipride.A' }) })
+      .set({ game_rules: JSON.stringify({ set: 'ipride', homeRunLimit: 5 }) })
       .where('id', '=', league)
       .execute()
     const locked = await rulesOf(scored)
@@ -1547,7 +1547,9 @@ describe('GET /games/:gameId with its rules', function () {
       .executeTakeFirstOrThrow()
     expect(checkGameRulesForGame(stored.locked_rules)).deep.equals(locked)
     // A game with nothing scored follows its league.
-    expect((await rulesOf(unscored)).presetId).equals('ipride.A')
+    expect(await rulesOf(unscored)).deep.equals(
+      softballGame({ homeRunLimit: 5 })
+    )
   })
 
   it('carries a forfeited game’s played scores and its official result, and counts the forfeit in both records', async function () {
@@ -1597,8 +1599,7 @@ describe('GET /games/:gameId with its rules', function () {
         kind: 'forfeit',
         forfeitingTeamId: wrens,
         homeScore: 0,
-        awayScore: 7,
-        doubleForfeit: null
+        awayScore: 7
       },
       homeRecord: '0–1',
       awayRecord: '1–0'
@@ -1705,9 +1706,8 @@ describe('GET /teams/:teamId/stats with and without the flags', function () {
       fc: 0,
       pik: 0,
       firstPa: 4,
-      // The two the rules added, and nothing else.
+      // The one the rules added, and nothing else.
       hrx: 0,
-      sacSlap: 0,
       rates: { avg: 0.5, slg: 0, obp: 0.5, ops: 0.5 }
     }
   ]

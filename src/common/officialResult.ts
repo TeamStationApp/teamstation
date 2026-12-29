@@ -13,8 +13,6 @@ export interface OfficialResult {
   forfeitingTeamId: string | null
   homeScore: number
   awayScore: number
-  /** How a double forfeit counts, from the game's locked rules; null for a single forfeit. */
-  doubleForfeit: 'lossForBoth' | 'noResult' | null
 }
 
 const isRecord = (raw: unknown): raw is Record<string, unknown> =>
@@ -29,20 +27,19 @@ const isScore = (raw: unknown): raw is number =>
  */
 export function asOfficialResult(raw: unknown): OfficialResult | null {
   if (!isRecord(raw)) return null
-  const { kind, forfeitingTeamId, homeScore, awayScore, doubleForfeit } = raw
+  const { kind, forfeitingTeamId, homeScore, awayScore } = raw
   if (kind !== 'forfeit' && kind !== 'doubleForfeit') return null
   if (!isScore(homeScore) || !isScore(awayScore)) return null
   if (kind === 'forfeit') {
     if (typeof forfeitingTeamId !== 'string' || forfeitingTeamId === '')
       return null
-    return { kind, forfeitingTeamId, homeScore, awayScore, doubleForfeit: null }
+    return { kind, forfeitingTeamId, homeScore, awayScore }
   }
   return {
     kind,
     forfeitingTeamId: null,
     homeScore,
-    awayScore,
-    doubleForfeit: doubleForfeit === 'noResult' ? 'noResult' : 'lossForBoth'
+    awayScore
   }
 }
 
@@ -87,14 +84,13 @@ export function asForfeitAnswer(raw: unknown): ForfeitAnswer {
 
 /**
  * A team's outcome under an official result: the forfeiter loses and the
- * other team wins; a double forfeit is a loss for both under `lossForBoth`
- * and counts for nobody (null) under `noResult`.
+ * other team wins; a double forfeit is a loss for both.
  */
 export function officialOutcome(
   result: OfficialResult,
   teamId: string
-): 'w' | 'l' | null {
-  if (result.kind === 'forfeit')
-    return result.forfeitingTeamId === teamId ? 'l' : 'w'
-  return result.doubleForfeit === 'noResult' ? null : 'l'
+): 'w' | 'l' {
+  return result.kind === 'forfeit' && result.forfeitingTeamId !== teamId
+    ? 'w'
+    : 'l'
 }

@@ -5,7 +5,8 @@ import {
   MAX_API_KEY_NAME,
   MAX_API_KEYS
 } from '../common/apiKeys'
-import { GAME_RULE_KEYS } from '../common/gameRules/types'
+import { BETWEEN_DIVISIONS, HOME_RUN_ANSWERS } from '../common/gameRules/stored'
+import { RULE_SETS, SETTING_KEYS } from '../common/gameRules/types'
 import {
   MINIMUM_APP_PROTOCOL,
   MINIMUM_GAME_RULES_PROTOCOL
@@ -1696,81 +1697,85 @@ const fenceDistanceBody = {
   properties: { fenceDistanceFt }
 }
 
-/** Anything with an id and a name, which is how the tree is drawn. */
-/** What the switches for a game's length and its order do, for a reader of the document. */
-const GAME_RULE_TEXT: Partial<Record<(typeof GAME_RULE_KEYS)[number], string>> =
-  {
-    fullLineup: 'How many batters a full batting order has.',
-    shortLineup:
-      '`automaticOut` lets a batting order hold empty spots, each an out when it comes up (`ts_automatic_out`); under `batPresent` an order with one is refused.'
+/** Softball's six settings, as every shape of Game Rules holds them. */
+const softballSettings = {
+  homeRunLimit: {
+    type: ['integer', 'null'],
+    minimum: 0,
+    description: 'Over-the-fence home runs a team may hit; null is no limit.'
+  },
+  overLimit: {
+    type: 'string',
+    enum: ['out', 'endsInning'],
+    description: 'What a home run over the limit is.'
+  },
+  twoStrikeFoul: {
+    type: 'string',
+    enum: ['out', 'oneFree'],
+    description:
+      'A foul with two strikes: an out, or an out after one free foul.'
+  },
+  startCount: {
+    type: 'string',
+    enum: ['1-1', '0-0'],
+    description: 'Balls and strikes as each batter starts.'
+  },
+  fielders: {
+    type: 'integer',
+    enum: [9, 10],
+    description: 'Fielders a side, and batters in a full lineup.'
+  },
+  missingBatter: {
+    type: 'string',
+    enum: ['out', 'skipped'],
+    description:
+      '`out` lets a batting order hold empty spots, each an out when it comes up (`ts_automatic_out`); under `skipped` an order with one is refused.'
   }
-
-/** Every switch of a rule set, each required in a resolved one. */
-const gameRulesSchema = {
-  type: 'object',
-  required: [...GAME_RULE_KEYS],
-  description:
-    'One switch for each rule a league, season, division, team or game can set, as the presets define them; a resolved set has every switch.',
-  properties: Object.fromEntries(
-    GAME_RULE_KEYS.map(key => {
-      const description = GAME_RULE_TEXT[key]
-      return [key, description == null ? {} : { description }]
-    })
-  )
 }
 
-/** The answers to the choices a division pair leaves to game start. */
-const gameChoicesSchema = {
-  type: 'object',
-  properties: {
-    homeRuns: { type: 'string', enum: ['own', 'home', 'lower', 'higher'] },
-    runLimit: { type: 'boolean' }
-  }
+/** The rules something is played under. */
+const gameRulesSchema = {
+  description:
+    'A rule set: `baseball`, which has no settings, or a softball one with all six.',
+  oneOf: [
+    {
+      type: 'object',
+      required: ['set'],
+      properties: { set: { type: 'string', enum: ['baseball'] } }
+    },
+    {
+      type: 'object',
+      required: ['set', ...SETTING_KEYS],
+      properties: {
+        set: {
+          type: 'string',
+          enum: RULE_SETS.filter(set => set !== 'baseball')
+        },
+        ...softballSettings
+      }
+    }
+  ]
 }
 
 /** What one level stores of its Game Rules. */
 const storedGameRulesSchema = {
   type: 'object',
   description:
-    'A level\u2019s own Game Rules: a `preset` to start from and `overrides` of single switches (`homeRunLimit: null` lifts an inherited limit), either left out. A write takes it exactly: an unknown preset, an unknown switch, a bad value or any other field is refused with 400 naming it, and nothing is stored.',
+    'A level\u2019s own Game Rules, holding only what it sets: a `set`, any of the six softball settings (`homeRunLimit: null` lifts an inherited limit) and, on a league, `betweenDivisions`: whose home-run limit applies in a softball game between two of its divisions, which counts only while the league\u2019s own set is a softball one. A write takes it exactly: a bad value or any other field is refused with 400 naming it, and nothing is stored.',
   properties: {
-    preset: { type: 'string' },
-    overrides: { type: 'object' }
+    set: { type: 'string', enum: [...RULE_SETS] },
+    ...softballSettings,
+    betweenDivisions: { type: 'string', enum: [...BETWEEN_DIVISIONS] }
   }
 }
 
-/** The rules for games between two divisions of a season. */
-const divisionPairSchema = {
-  type: 'object',
-  required: ['a', 'b', 'homeRuns', 'runLimit', 'exhibition'],
-  properties: {
-    a: { type: 'string', description: 'A division id' },
-    b: { type: 'string', description: 'Another division id' },
-    homeRuns: {
-      type: 'string',
-      enum: ['own', 'home', 'lower', 'higher', 'choose']
-    },
-    runLimit: {
-      oneOf: [
-        { type: 'string', enum: ['off', 'choose'] },
-        {
-          type: 'object',
-          required: ['runs'],
-          properties: { runs: { type: 'integer', minimum: 1 } }
-        }
-      ]
-    },
-    exhibition: { type: 'boolean' }
-  }
+/** The level a rule comes from. */
+const ruleSourceSchema = {
+  type: ['string', 'null'],
+  enum: ['league', 'division', 'team', null]
 }
 
-/** One side's division when a game's rules were resolved, or null. */
-const gameDivisionSchema = {
-  type: ['object', 'null'],
-  required: ['id', 'class'],
-  properties: { id: { type: 'string' }, class: { type: 'string' } }
-}
-
+/** Anything with an id and a name, which is how the tree is drawn. */
 const namedThing = {
   type: 'object',
   required: ['id', 'name'],
@@ -1903,8 +1908,7 @@ const gumboEventType = {
     'the half was ended in with only pitches in it, no plate appearance), ' +
     "and softball's: `ts_hr_over_limit` (a home run past the game's " +
     "limit, the batter's out), `illegal_pitch` (softball's balk), " +
-    '`ts_automatic_out` (an empty spot in the batting order coming up) and ' +
-    '`sac_slap` (a sacrifice on a slap). ' +
+    'and `ts_automatic_out` (an empty spot in the batting order coming up). ' +
     'A post ' +
     'may still send `catcher_interference`, `placed_runner` or ' +
     '`manual_placement`; they are stored as `catcher_interf`, ' +
@@ -1924,9 +1928,8 @@ const gumboPosition = {
       type: 'string',
       enum: sorted(POSITION_CODES),
       description:
-        "MLB's position codes, and TeamStation's for softball's tenth and " +
-        'eleventh fielders: `14` the short fielder (`SF`) and `15` the extra ' +
-        'fielder (`EF`).'
+        "MLB's position codes, and TeamStation's for softball's tenth " +
+        'fielder: `14`, the short fielder (`SF`).'
     },
     name: { type: 'string' },
     type: { type: 'string' },
@@ -3139,100 +3142,63 @@ export function openApiDocument(version: string): OpenApiDocument {
         StoredGameRules: storedGameRulesSchema,
         ServedGameRules: {
           type: 'object',
-          required: ['presetId', 'summary', 'rules', 'source'],
+          required: ['summary', 'rules', 'source'],
           description:
-            'The rules a league, season, division or team resolves to: the innermost level that names a preset sets the base (Baseball when none does), and each switch comes from the innermost level that sets it.',
+            'The rules a league, division or team resolves to: its league\u2019s, with what a division sets itself over them. A team in a division or a league follows theirs. Baseball when no level names a set.',
           properties: {
-            presetId: { type: 'string' },
-            summary: {
-              type: 'string',
-              description: 'The headline rules that differ from Baseball'
-            },
+            summary: { type: 'string', description: 'The rules in one line' },
             rules: { $ref: '#/components/schemas/GameRules' },
             source: {
               type: 'object',
+              required: ['set'],
               description:
-                'Where each switch came from: `level` (league, season, division, team, game, or null for the Baseball default) and `kind` (preset, override or default).',
-              additionalProperties: {
-                type: 'object',
-                required: ['level', 'kind'],
-                properties: {
-                  level: {
-                    type: ['string', 'null'],
-                    enum: ['league', 'season', 'division', 'team', 'game', null]
-                  },
-                  kind: {
-                    type: 'string',
-                    enum: ['preset', 'override', 'default']
-                  }
-                }
-              }
+                'The level the set and, for softball, each setting came from; null where no level sets it.',
+              properties: Object.fromEntries(
+                ['set', ...SETTING_KEYS].map(key => [key, ruleSourceSchema])
+              )
             }
           }
         },
-        DivisionPair: divisionPairSchema,
         GameRulesForGame: {
           type: 'object',
-          required: [
-            'presetId',
-            'rules',
-            'homeRunLimit',
-            'runsPerHalfInning',
-            'exhibition',
-            'pending',
-            'choices',
-            'divisions'
-          ],
+          required: ['rules', 'homeRunLimit', 'pending', 'answer'],
           description:
-            "The rules one game is played under: the home team's division chain for the shared switches (with the game's home-run limit for the home team and its run limit), each team's home-run limit after the season's division pair, whether the pair makes it an exhibition, the choices it leaves still to answer, and each side's division and class.",
+            "The rules one game is played under: the home team's division's, with each team's own home-run limit. Where a softball game's teams play for two divisions of one league, the league's `betweenDivisions` says whose limit applies.",
           properties: {
-            presetId: { type: 'string' },
             rules: { $ref: '#/components/schemas/GameRules' },
             homeRunLimit: {
               type: 'object',
               required: ['home', 'away'],
+              description: 'Each team\u2019s limit; null is none.',
               properties: {
                 home: { type: ['integer', 'null'] },
                 away: { type: ['integer', 'null'] }
               }
             },
-            runsPerHalfInning: { type: ['object', 'null'] },
-            exhibition: { type: 'boolean' },
             pending: {
               type: 'array',
-              items: { type: 'string', enum: ['homeRuns', 'runLimit'] }
+              description:
+                'Holds `homeRuns` while the league leaves the limit to game start and nobody has answered.',
+              items: { type: 'string', enum: ['homeRuns'] }
             },
-            choices: gameChoicesSchema,
-            divisions: {
-              type: 'object',
-              required: ['home', 'away'],
-              properties: {
-                home: gameDivisionSchema,
-                away: gameDivisionSchema
-              }
+            answer: {
+              type: ['string', 'null'],
+              enum: [...HOME_RUN_ANSWERS, null],
+              description:
+                'The answer given at game start; null in a game that asks nothing.'
             }
           }
         },
         OfficialResult: {
           type: 'object',
           description:
-            "A final game's official result. `homeScore` and `awayScore` are the official scores; `forfeitingTeamId` is null for a double forfeit, and `doubleForfeit` (from the game's locked rules) is how a double forfeit counts, null for a single one.",
-          required: [
-            'kind',
-            'forfeitingTeamId',
-            'homeScore',
-            'awayScore',
-            'doubleForfeit'
-          ],
+            "A final game's official result. `homeScore` and `awayScore` are the official scores; `forfeitingTeamId` is null for a double forfeit, which is a loss for both.",
+          required: ['kind', 'forfeitingTeamId', 'homeScore', 'awayScore'],
           properties: {
             kind: { type: 'string', enum: ['forfeit', 'doubleForfeit'] },
             forfeitingTeamId: { type: ['string', 'null'] },
             homeScore: { type: 'integer', minimum: 0 },
-            awayScore: { type: 'integer', minimum: 0 },
-            doubleForfeit: {
-              type: ['string', 'null'],
-              enum: ['lossForBoth', 'noResult', null]
-            }
+            awayScore: { type: 'integer', minimum: 0 }
           }
         },
         ForfeitAnswer: {
@@ -3250,65 +3216,23 @@ export function openApiDocument(version: string): OpenApiDocument {
         },
         GameRulesAnswer: {
           type: 'object',
-          required: [
-            'locked',
-            'rules',
-            'summary',
-            'divisions',
-            'mayEdit',
-            'own'
-          ],
+          required: ['locked', 'rules', 'summary'],
           properties: {
             locked: {
               type: 'boolean',
               description:
-                'True once the game has stored anything scored: its rules no longer follow its divisions, season or league.'
+                'True once the game has stored anything scored: its rules no longer follow its divisions or league.'
             },
             rules: { $ref: '#/components/schemas/GameRulesForGame' },
-            summary: {
-              type: 'string',
-              description:
-                "The headline rules that differ from Baseball, from the home team's side"
-            },
-            divisions: {
-              type: 'object',
-              required: ['home', 'away'],
-              properties: {
-                home: gameDivisionSchema,
-                away: gameDivisionSchema
-              }
-            },
-            mayEdit: {
-              type: 'boolean',
-              description:
-                "The caller's own: true when they may set the game's own preset and overrides (`PUT /games/{gameId}/rules`) — a site admin, an admin of either team, or of the game's division or its league."
-            },
-            own: {
-              description:
-                'What the game stores of its own: its preset, overrides and choices; null when it stores none.',
-              oneOf: [
-                {
-                  type: 'object',
-                  properties: {
-                    preset: { type: 'string' },
-                    overrides: { type: 'object' },
-                    choices: gameChoicesSchema
-                  }
-                },
-                { type: 'null' }
-              ]
-            }
+            summary: { type: 'string', description: 'The rules in one line' }
           }
         },
         TeamRulesAnswer: {
           type: 'object',
-          required: ['presetId', 'rules'],
+          required: ['rules'],
           description:
-            "The rules a team resolves to through its own levels: its division's (or, for a team in none, its league's) and the team's.",
-          properties: {
-            presetId: { type: 'string' },
-            rules: { $ref: '#/components/schemas/GameRules' }
-          }
+            "The rules a team plays under by itself: its division's, or its league's for a team in no division, or its own for a team in neither.",
+          properties: { rules: { $ref: '#/components/schemas/GameRules' } }
         },
         ApiError: {
           type: 'object',
@@ -3659,8 +3583,7 @@ export function openApiDocument(version: string): OpenApiDocument {
               description:
                 'Each position, P, C, 1B, 2B, SS, 3B, LF, CF and RF, and who ' +
                 'plays it, or null. A game whose rules field ten also has SF, ' +
-                'the short fielder, and one that fields eleven EF, the extra ' +
-                'fielder.',
+                'the short fielder.',
               additionalProperties: {
                 oneOf: [
                   { $ref: '#/components/schemas/LineupPerson' },
@@ -6383,7 +6306,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             '`homeScore` and `awayScore` are the played runs. A final game ' +
             'holding an official result (a forfeit or a double forfeit) ' +
             'carries it beside them as `officialResult` `{kind, ' +
-            'forfeitingTeamId, homeScore, awayScore, doubleForfeit}`, whose ' +
+            'forfeitingTeamId, homeScore, awayScore}`, whose ' +
             'scores are the official ones the lists, standings and records ' +
             'count; null for every other game. ' +
             '`fenceDistanceFt` is the fence the game is played to, in feet: ' +
@@ -6420,6 +6343,10 @@ export function openApiDocument(version: string): OpenApiDocument {
             '`rules` is the `GameRulesForGame` the game folds with: its ' +
             'locked rules once it has stored anything scored, else what it ' +
             'resolves to now (`GET /games/{gameId}/rules`). ' +
+            '`swappedRules` is the same with home and away the other way ' +
+            'round, for an app that swaps them with no connection: served ' +
+            'only to a caller who may score the game, and left out where ' +
+            'neither order is a softball game. ' +
             '`umpires` is null when league umpire management is off or no positions are required; otherwise it contains positions with stable slot, typeId, typeName, ordinal, required and person (a { userId, name, avatarUrl } or null; a tile\u2019s colour is a hash of `userId` alone), and `leagueId`, the game\u2019s league, only for a caller accepted into it (who may open its umpires\u2019 league cards), with `openable: true` on each person who still holds the league\u2019s umpire role (whose card that caller can open). Names are abbreviated.',
           security: [{}, { bearer: [] }],
           parameters: [gameIdParam],
@@ -6580,13 +6507,13 @@ export function openApiDocument(version: string): OpenApiDocument {
         get: {
           summary: 'The rules a game is played under',
           description:
-            "`rules` is the `GameRulesForGame` the game folds with: once it has stored anything scored (its first pitch), the rules it locked then (`locked: true`), whatever its divisions, season or league later set; before, what it resolves to now (`locked: false`). Each side resolves through the division its team plays the game for (else the game's own division, else the team's own levels), that division's season and league, the team and the game; the season's division pair decides the home-run limits, a run limit and whether the game is an exhibition, and leaves to game start what it says to choose (`pending`, answered by `PUT /games/{gameId}/rules/choices`). `summary` lists the headline rules that differ from Baseball, naming each side's home-run limit where the two differ (\"HR limit 2 home, 5 away\"). `mayEdit` is the caller's own (whether they may set the game's own rules) and `own` is what the game stores of its own. **Who may call:** anybody who can see the game; 404 otherwise.",
+            "`rules` is the `GameRulesForGame` the game folds with: once it has stored anything scored (its first pitch), the rules it locked then (`locked: true`), whatever its divisions or league later set; before, what it resolves to now (`locked: false`). Each side resolves through the division its team plays the game for (else the game's own division, else the team's own levels), under its league; the home side's rules are the game's, and each side keeps its own home-run limit unless the league says whose applies between its divisions, or leaves that to game start (`pending`, answered by `PUT /games/{gameId}/rules/choices`). `summary` is the rules in one line, naming each side's home-run limit where the two differ (\"HR limit 2 home, 5 away\"). **Who may call:** anybody who can see the game; 404 otherwise.",
           security: [{ bearer: [] }],
           parameters: [gameIdParam],
           responses: {
             200: {
               description:
-                "The game's rules, whether they are locked, their summary and each side's division",
+                "The game's rules, whether they are locked, and their summary",
               content: {
                 'application/json': {
                   schema: { $ref: '#/components/schemas/GameRulesAnswer' }
@@ -6596,11 +6523,14 @@ export function openApiDocument(version: string): OpenApiDocument {
             401: errorResponse,
             404: errorResponse
           }
-        },
+        }
+      },
+      '/games/{gameId}/rules/choices': {
         put: {
-          summary: "Set or clear a game's own preset and overrides",
+          summary:
+            'Answer whose home-run limit applies, where the league leaves it to game start',
           description:
-            "`gameRules` is the game's own preset and overrides, which apply to both sides over their divisions'; null clears them. Taken exactly: an unknown preset, an unknown switch, a bad value or any other field (choices included) is refused with 400 naming it, and nothing is stored. The game's choices stay. 409 once the game's rules are locked (its first pitch). **Who may call:** a site admin, an admin of either team, or an admin of the game's division or its league; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers are told, and its `updated_at` moves. The answer's `mayEdit` is the caller's own.",
+            "`homeRuns` is `own` (each team its own limit), `home` (the home team's), `lower` or `higher`. The first answer is the game's: one that comes second, after the first pitch or in a game that asks nothing changes nothing and is answered with the rules the game has, whose `answer` says which was taken. Anything else in the body is refused with 400 naming it. **Who may call:** a scorekeeper of either team, or a site admin, an admin of either team, or of the game's division or its league; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers are told, and its `updated_at` moves.",
           security: [{ bearer: [] }],
           parameters: [gameIdParam],
           requestBody: {
@@ -6609,14 +6539,10 @@ export function openApiDocument(version: string): OpenApiDocument {
               'application/json': {
                 schema: {
                   type: 'object',
-                  required: ['gameRules'],
+                  required: ['homeRuns'],
+                  additionalProperties: false,
                   properties: {
-                    gameRules: {
-                      oneOf: [
-                        { $ref: '#/components/schemas/StoredGameRules' },
-                        { type: 'null' }
-                      ]
-                    }
+                    homeRuns: { type: 'string', enum: [...HOME_RUN_ANSWERS] }
                   }
                 }
               }
@@ -6625,7 +6551,7 @@ export function openApiDocument(version: string): OpenApiDocument {
           responses: {
             200: {
               description:
-                "The game's rules, whether they are locked, their summary and each side's division",
+                "The game's rules, whether they are locked, and their summary",
               content: {
                 'application/json': {
                   schema: { $ref: '#/components/schemas/GameRulesAnswer' }
@@ -6635,42 +6561,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             400: errorResponse,
             401: errorResponse,
             403: errorResponse,
-            404: errorResponse,
-            409: errorResponse
-          }
-        }
-      },
-      '/games/{gameId}/rules/choices': {
-        put: {
-          summary:
-            "Answer the rule choices a game's division pair leaves to game start",
-          description:
-            "`homeRuns` (`own`, `home`, `lower` or `higher`) and `runLimit` (true or false) answer the choices the season's division pair leaves to game start, and an empty body clears them. Taken exactly: an answer that is not valid, or any other field, is refused with 400 naming it, and nothing is stored. The game's preset and overrides stay. 409 once the game's rules are locked (its first pitch). **Who may call:** a scorekeeper of either team, or a site admin, an admin of either team, or of the game's division or its league; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers are told, and its `updated_at` moves. The answer's `mayEdit` is the caller's own.",
-          security: [{ bearer: [] }],
-          parameters: [gameIdParam],
-          requestBody: {
-            required: true,
-            content: {
-              'application/json': {
-                schema: gameChoicesSchema
-              }
-            }
-          },
-          responses: {
-            200: {
-              description:
-                "The game's rules, whether they are locked, their summary and each side's division",
-              content: {
-                'application/json': {
-                  schema: { $ref: '#/components/schemas/GameRulesAnswer' }
-                }
-              }
-            },
-            400: errorResponse,
-            401: errorResponse,
-            403: errorResponse,
-            404: errorResponse,
-            409: errorResponse
+            404: errorResponse
           }
         }
       },
@@ -6678,7 +6569,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         post: {
           summary: 'Make a game final as a forfeit or a double forfeit',
           description:
-            "`{forfeitingTeamId}` (one of the game's teams; 400 otherwise) forfeits that team: the other team gets the game's `forfeitScore.winner` and the forfeiter its `forfeitScore.loser`, on their sides. `{both: true}` is a double forfeit, 0–0, which counts by the game's `doubleForfeit`: a loss for both (`lossForBoth`) or nothing (`noResult`). The game becomes final with that official result; its plays and played scores stay, and its rules are locked (an unlocked game locks what it resolves to). Plays posted afterwards are stored and the game stays final. A forfeit of a forfeited game replaces its result when the caller may also undo the one it holds (`DELETE`); otherwise it is 409. A cancelled game is 409. **Who may call:** a site admin, or an admin of the game's division or of that division's league, for either side or both; in a game with no division, a team's schedule admin for their own team only, and a double forfeit there is 403 for everybody else; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers, its teams and its division are told, and its `updated_at` moves.",
+            "`{forfeitingTeamId}` (one of the game's teams; 400 otherwise) forfeits that team: the other team wins 7–0 in a softball game and 9–0 in a baseball one. `{both: true}` is a double forfeit, 0–0, a loss for both. The game becomes final with that official result; its plays and played scores stay. Plays posted afterwards are stored and the game stays final. A forfeit of a forfeited game replaces its result when the caller may also undo the one it holds (`DELETE`); otherwise it is 409. A cancelled game is 409. **Who may call:** a site admin, or an admin of the game's division or of that division's league, for either side or both; in a game with no division, a team's schedule admin for their own team only, and a double forfeit there is 403 for everybody else; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers, its teams and its division are told, and its `updated_at` moves.",
           security: [{ bearer: [] }],
           parameters: [gameIdParam],
           requestBody: {
@@ -6723,7 +6614,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         delete: {
           summary: "Take a game's forfeit back",
           description:
-            "Clears the game's official result and gives it back the status it held when the forfeit was entered, as the plays posted to it since would have moved it. A game that stores nothing scored has its rules lock released. A game with no forfeit (never forfeited, undone, or withdrawn since) is 409; in a game with no division either team's schedule admin reaches that 409. **Who may call:** a site admin, or an admin of the game's division or of that division's league, for either side or both; in a game with no division, a team's schedule admin for their own team only, and a double forfeit there is 403 for everybody else; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers, its teams and its division are told, and its `updated_at` moves.",
+            "Clears the game's official result and gives it back the status it held when the forfeit was entered, as the plays posted to it since would have moved it. A game with no forfeit (never forfeited, undone, or withdrawn since) is 409; in a game with no division either team's schedule admin reaches that 409. **Who may call:** a site admin, or an admin of the game's division or of that division's league, for either side or both; in a game with no division, a team's schedule admin for their own team only, and a double forfeit there is 403 for everybody else; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers, its teams and its division are told, and its `updated_at` moves.",
           security: [{ bearer: [] }],
           parameters: [gameIdParam],
           responses: {
@@ -6732,30 +6623,6 @@ export function openApiDocument(version: string): OpenApiDocument {
               content: {
                 'application/json': {
                   schema: { $ref: '#/components/schemas/ForfeitAnswer' }
-                }
-              }
-            },
-            401: errorResponse,
-            403: errorResponse,
-            404: errorResponse,
-            409: errorResponse
-          }
-        }
-      },
-      '/games/{gameId}/rules/reapply': {
-        post: {
-          summary: 'Re-lock a started game with the rules it resolves to now',
-          description:
-            "For a game whose rules are locked (409 otherwise): writes what it resolves to now, as after its league's rules changed, as its locked rules and division snapshot, folds its stored plays and at-bat again under them and stores them as a scorer's save does (its score and line score with them), and asks for its statistics to be built again. A game whose scored plays no longer play under the new rules is refused with 409 and keeps its lock. A scorer still holding the old rules has their next save refused with 409 `rulesChanged` and reads the game again. **Who may call:** a site admin, or an admin of the game's division, of either side's division when the game was locked, or of one of their leagues; in a game with no division, a side locked with no division counts its team's own division, or for a team in none its league; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers are told, and its `updated_at` moves. The answer's `mayEdit` is the caller's own.",
-          security: [{ bearer: [] }],
-          parameters: [gameIdParam],
-          responses: {
-            200: {
-              description:
-                "The game's rules, whether they are locked, their summary and each side's division",
-              content: {
-                'application/json': {
-                  schema: { $ref: '#/components/schemas/GameRulesAnswer' }
                 }
               }
             },
@@ -6977,12 +6844,12 @@ export function openApiDocument(version: string): OpenApiDocument {
             '`rules` it carries, else what the game resolves to then. A post ' +
             'that leaves the game storing nothing scored (the first pitch ' +
             'taken back) releases them, as a reset does. A later post whose ' +
-            '`rules` fold otherwise than the locked ones (the switches, the ' +
-            'two home-run limits, the run limit, the pending choices) is ' +
+            '`rules` fold otherwise than the locked ones (the settings, the ' +
+            'two home-run limits, a pending choice) is ' +
             "refused with 409 and `details: { stale: true, reason: 'rulesChanged', " +
             'rules }`, `rules` being the locked rules, and writes nothing; one ' +
-            'that differs only in its preset id, exhibition flag, choices or ' +
-            'divisions, or carries no `rules`, is accepted. A person\u2019s ' +
+            'that differs only in the name of its softball set, or carries ' +
+            'no `rules`, is accepted. A person\u2019s ' +
             'post whose x-teamstation-protocol is 9 or above, though, ' +
             'carries the rules it was folded with, so one that carries none ' +
             'was folded as Baseball: to a game whose rules do not fold like ' +
@@ -7788,10 +7655,19 @@ export function openApiDocument(version: string): OpenApiDocument {
                       type: 'object',
                       description:
                         'Each position held, P, C, 1B, 2B, SS, 3B, LF, CF ' +
-                        'or RF, or SF (the short fielder) or EF (the extra ' +
-                        'fielder) in a game whose rules field ten or eleven, ' +
+                        'or RF, or SF (the short fielder) in a game whose ' +
+                        'rules field ten, ' +
                         'and the index into `players` of who plays it',
                       additionalProperties: { type: 'integer', minimum: 0 }
+                    },
+                    selfPitch: {
+                      type: 'boolean',
+                      description:
+                        'Whether the team pitches to itself, with nobody at ' +
+                        'P in `defense`: 400 beside a player at P, and under ' +
+                        "Baseball's rules. False ends it. Left out, a team " +
+                        'that pitches to itself goes on doing so unless ' +
+                        '`defense` names somebody at P.'
                     },
                     nextBatter: {
                       type: 'integer',
@@ -8324,8 +8200,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             'A person\u2019s request whose x-teamstation-protocol is below 9, for a game whose rules do not fold like Baseball (its locked rules, else what it resolves to), receives 503 with reason updateRequired; API keys and machine actors are exempt.' +
             ' ' +
             'No query preserves the totals response used by installed clients. ' +
-            'Without `view`, the answer also carries `statFlags`, which counts the game\u2019s locked rules keep (stealing, hitBatter, bunting, balk, wildPitch, illegalPitch, homeRunLimit, sacrificeSlap, mba), and `teamLines`, a row per side `{ teamId, r, er, autoOuts }` of the runs charged to the fielding team rather than a pitcher (empty before the game is built). ' +
-            'Batting lines carry `hrx` (home runs over the limit, each an at-bat and an out) and `sacSlap` (sacrifice slaps), and pitching lines `ilp` (illegal pitches); each is 0 on a game that has none.',
+            'Without `view`, the answer also carries `statFlags`, which counts the game\u2019s locked rules keep (stealing, hitBatter, bunting, balk, wildPitch, illegalPitch, homeRunLimit, mba), and `teamLines`, a row per side `{ teamId, r, er, autoOuts }` of the runs charged to the fielding team rather than a pitcher (empty before the game is built). ' +
+            'Batting lines carry `hrx` (home runs over the limit, each an at-bat and an out), and pitching lines `ilp` (illegal pitches); each is 0 on a game that has none.',
           security: [{ bearer: [] }],
           parameters: [
             gameIdParam,
@@ -8633,16 +8509,16 @@ export function openApiDocument(version: string): OpenApiDocument {
             'opponent and side. Each of `splits.batting` and ' +
             '`splits.pitching` lists only rows with that kind of line, ' +
             'newest first, each `{ split, line }`, its rates worked out the ' +
-            'same way as the totals. ERA divides by each game\u2019s locked ' +
-            'ERA innings where it has them. `statFlags`, before `splits`, ' +
+            'same way as the totals. A softball game\u2019s ERA is over 7 ' +
+            'innings. `statFlags`, before `splits`, ' +
             'says which counts the rules of the games counted keep, and ' +
             '`rates.mba` (hits plus times reached on error, per at-bat, over ' +
-            'the games whose rules use it) is there where they do. ' +
-            '`byOpponentDivision`, before `splits` and only when the games ' +
-            'span more than one opponent division class, is a row per class ' +
-            'and division `{ class, divisionId, divisionName, startAt, ab, h, ' +
-            'roe, mba }`. ' +
-            'Batting lines carry `hrx` (home runs over the limit, each an at-bat and an out) and `sacSlap` (sacrifice slaps), and pitching lines `ilp` (illegal pitches); each is 0 on a game that has none.',
+            'the softball games) is there where any is one. ' +
+            '`byOpponentDivision`, before `splits` and only when the softball ' +
+            'games span more than one opponent division, is a row per ' +
+            'division `{ divisionId, divisionName, startAt, ab, h, roe, ' +
+            'mba }`. ' +
+            'Batting lines carry `hrx` (home runs over the limit, each an at-bat and an out), and pitching lines `ilp` (illegal pitches); each is 0 on a game that has none.',
           security: [{ bearer: [] }],
           parameters: [
             userIdParam,
@@ -8672,13 +8548,6 @@ export function openApiDocument(version: string): OpenApiDocument {
               schema: { type: 'string' },
               description:
                 'Only games against a team of this division, as the game locked it'
-            },
-            {
-              name: 'opponentDivisionClass',
-              in: 'query',
-              schema: { type: 'string' },
-              description:
-                'Only games against a division of this class, as the game locked it'
             }
           ],
           responses: {
@@ -9672,12 +9541,12 @@ export function openApiDocument(version: string): OpenApiDocument {
         get: {
           summary: 'The rules a team plays under by default',
           description:
-            "The rules the team resolves to through its own levels (its division's, or for a team in none its league's, and the team's), for its plan grid and its players' positions. **Who may call:** a member of the team (or a site admin), or a schedule admin of the team (an admin of the team, its division or its league). Anybody else, and a team that does not exist, gets 404.",
+            "The rules the team plays under by itself (its division's, or its league's for a team in none, or its own for a team in neither), for its plan grid and its players' positions. **Who may call:** a member of the team (or a site admin), or a schedule admin of the team (an admin of the team, its division or its league). Anybody else, and a team that does not exist, gets 404.",
           security: [{ bearer: [] }],
           parameters: [teamIdParam],
           responses: {
             200: {
-              description: "The team's preset and resolved rules",
+              description: "The team's rules",
               content: {
                 'application/json': {
                   schema: { $ref: '#/components/schemas/TeamRulesAnswer' }
@@ -11825,12 +11694,12 @@ export function openApiDocument(version: string): OpenApiDocument {
           description:
             'For members. Anybody else signed in is answered 403 ' +
             '`membersOnly`; a team that is not there (or merged into ' +
-            'another), 404. An array of lines, ERA by each game\u2019s locked ' +
-            'ERA innings, and `rates.mba` on a batting line whose games use ' +
-            'it. With `withFlags=true` the answer is `{ lines, statFlags }` ' +
+            'another), 404. An array of lines, a softball game\u2019s ERA over ' +
+            '7 innings, and `rates.mba` on a batting line with softball ' +
+            'games. With `withFlags=true` the answer is `{ lines, statFlags }` ' +
             'instead, each batting line with `byOpponentDivision` where its ' +
-            'games span more than one opponent division class. ' +
-            'Batting lines carry `hrx` (home runs over the limit, each an at-bat and an out) and `sacSlap` (sacrifice slaps), and pitching lines `ilp` (illegal pitches); each is 0 on a game that has none.',
+            'softball games span more than one opponent division. ' +
+            'Batting lines carry `hrx` (home runs over the limit, each an at-bat and an out), and pitching lines `ilp` (illegal pitches); each is 0 on a game that has none.',
           security: [{ bearer: [] }],
           parameters: [
             teamIdParam,
@@ -14029,8 +13898,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             "So the table takes in its teams' games filed in another division " +
             'of its season. Each name is full where the caller may read it and ' +
             'shortened otherwise. Public discovery never receives this resource. ' +
-            '`statFlags`, after `divisionId`, says which counts the rules of the division\u2019s games keep; ERA divides by each game\u2019s locked ERA innings; a batting line has `rates.mba` where its games use it, and `byOpponentDivision` where they span more than one opponent division class. ' +
-            'Batting lines carry `hrx` (home runs over the limit, each an at-bat and an out) and `sacSlap` (sacrifice slaps), and pitching lines `ilp` (illegal pitches); each is 0 on a game that has none.',
+            '`statFlags`, after `divisionId`, says which counts the rules of the division\u2019s games keep; a softball game\u2019s ERA is over 7 innings; a batting line has `rates.mba` where it has softball games, and `byOpponentDivision` where they span more than one opponent division. ' +
+            'Batting lines carry `hrx` (home runs over the limit, each an at-bat and an out), and pitching lines `ilp` (illegal pitches); each is 0 on a game that has none.',
           security: [{ bearer: [] }],
           parameters: [
             {

@@ -1,25 +1,19 @@
 import type { Kysely } from 'kysely'
 
-import { type PresetId, PRESETS } from '../../common/gameRules/presets'
-import {
-  type ResolvedGameRules,
-  resolveGameRules,
-  type StoredAtLevel
-} from '../../common/gameRules/resolve'
+import type { StoredAtLevel } from '../../common/gameRules/resolve'
 import { asStoredGameRules } from '../../common/gameRules/stored'
+import type { RuleLevel } from '../../common/gameRules/types'
 import type { Database } from '../db/database'
 
 /**
  * The stored levels of a group's Game Rules, outermost first, for
- * `resolveGameRules`: a league, its seasons, their divisions, their teams.
- * A stored value is read leniently, so a bad one counts as nothing set.
+ * `resolveGameRules`: a league, then a division; or a team that is in no
+ * league and no division. A stored value is read leniently, so a bad one
+ * counts as nothing set.
  */
 
 /** One level's stored rules; a null stores nothing. */
-export const atLevel = (
-  level: StoredAtLevel['level'],
-  raw: unknown
-): StoredAtLevel => ({
+const atLevel = (level: RuleLevel, raw: unknown): StoredAtLevel => ({
   level,
   stored: raw == null ? null : asStoredGameRules(raw)
 })
@@ -27,9 +21,8 @@ export const atLevel = (
 /** A league's level, or none for a league that does not exist. */
 async function leagueLevels(
   db: Kysely<Database>,
-  leagueId: string | null | undefined
+  leagueId: string
 ): Promise<StoredAtLevel[]> {
-  if (leagueId == null) return []
   const league = await db
     .selectFrom('leagues')
     .select('game_rules')
@@ -38,16 +31,15 @@ async function leagueLevels(
   return league == null ? [] : [atLevel('league', league.game_rules)]
 }
 
-/** A division's levels with its name and season, or null when it does not exist. */
+/** A division's levels and its league, or null when it does not exist. */
 export interface DivisionChain {
   levels: StoredAtLevel[]
-  name: string
-  seasonId: string | null
+  leagueId: string | null
 }
 
 /**
- * A division's levels, outermost first: its league's and its season's when
- * it has them (a league-less division has neither), then its own.
+ * A division's levels, outermost first: its league's when it has one, then
+ * its own.
  */
 export async function divisionChain(
   db: Kysely<Database>,
@@ -56,14 +48,10 @@ export async function divisionChain(
   const division = await db
     .selectFrom('divisions')
     .leftJoin('leagues', 'leagues.id', 'divisions.league_id')
-    .leftJoin('seasons', 'seasons.id', 'divisions.season_id')
     .select([
       'divisions.game_rules as division',
-      'divisions.name',
       'divisions.league_id',
-      'divisions.season_id',
-      'leagues.game_rules as league',
-      'seasons.game_rules as season'
+      'leagues.game_rules as league'
     ])
     .where('divisions.id', '=', divisionId)
     .executeTakeFirst()
@@ -73,22 +61,10 @@ export async function divisionChain(
       ...(division.league_id == null
         ? []
         : [atLevel('league', division.league)]),
-      ...(division.season_id == null
-        ? []
-        : [atLevel('season', division.season)]),
       atLevel('division', division.division)
     ],
-    name: division.name,
-    seasonId: division.season_id
+    leagueId: division.league_id
   }
-}
-
-/** A division's levels (`divisionChain`), none for a division that does not exist. */
-export async function divisionLevels(
-  db: Kysely<Database>,
-  divisionId: string
-): Promise<StoredAtLevel[]> {
-  return (await divisionChain(db, divisionId))?.levels ?? []
 }
 
 /**
@@ -111,10 +87,23 @@ export async function teamDivision(
   return row?.id ?? null
 }
 
+/** Whether a team is in a league or a division, whose rules are then its own. */
+export async function teamHasParent(
+  db: Kysely<Database>,
+  teamId: string
+): Promise<boolean> {
+  const team = await db
+    .selectFrom('teams')
+    .select('league_id')
+    .where('id', '=', teamId)
+    .executeTakeFirst()
+  return team?.league_id != null || (await teamDivision(db, teamId)) != null
+}
+
 /**
- * A team's own levels: its division's and the team's, or for a team in no
- * division its league's (when it has one) and the team's. These are the
- * team's own rules, for its plan grid, positions and settings.
+ * The levels a team plays under by itself: its division's, else its
+ * league's, else its own. What a team stored is read only while it is in
+ * neither, and applies again if it leaves both.
  */
 export async function teamLevels(
   db: Kysely<Database>,
@@ -127,56 +116,29 @@ export async function teamLevels(
     .executeTakeFirst()
   if (team == null) return []
   const division = await teamDivision(db, teamId)
-  const outer =
-    division == null
-      ? await leagueLevels(db, team.league_id)
-      : await divisionLevels(db, division)
-  return [...outer, atLevel('team', team.game_rules)]
+  if (division != null) return (await divisionChain(db, division))?.levels ?? []
+  return team.league_id != null
+    ? await leagueLevels(db, team.league_id)
+    : [atLevel('team', team.game_rules)]
 }
-
-/**
- * The class a division plays in: its preset's classification, or the
- * division's own name under a preset with none (Baseball).
- */
-export const divisionClass = (
-  presetId: PresetId,
-  divisionName: string
-): string => PRESETS[presetId].classification ?? divisionName
 
 /** The groups that hold Game Rules, by kind and id. */
-export type GameRulesGroup =
-  | { kind: 'league'; id: string }
-  | { kind: 'division'; id: string }
-  | { kind: 'team'; id: string }
-
-/** The rules a league, division or team resolves to, with each switch's source. */
-export async function groupGameRules(
-  db: Kysely<Database>,
-  ref: GameRulesGroup
-): Promise<ResolvedGameRules> {
-  switch (ref.kind) {
-    case 'league':
-      return resolveGameRules(await leagueLevels(db, ref.id))
-    case 'division':
-      return resolveGameRules(await divisionLevels(db, ref.id))
-    case 'team':
-      return resolveGameRules(await teamLevels(db, ref.id))
-  }
+export interface GameRulesGroup {
+  kind: RuleLevel
+  id: string
 }
 
-/** The rules a season resolves to: its league's, then its own. */
-export async function seasonGameRules(
+/** A league's, division's or team's levels, outermost first. */
+export async function groupLevels(
   db: Kysely<Database>,
-  seasonId: string
-): Promise<ResolvedGameRules> {
-  const season = await db
-    .selectFrom('seasons')
-    .select(['game_rules', 'league_id'])
-    .where('id', '=', seasonId)
-    .executeTakeFirst()
-  if (season == null) return resolveGameRules([])
-  return resolveGameRules([
-    ...(await leagueLevels(db, season.league_id)),
-    atLevel('season', season.game_rules)
-  ])
+  ref: GameRulesGroup
+): Promise<StoredAtLevel[]> {
+  switch (ref.kind) {
+    case 'league':
+      return await leagueLevels(db, ref.id)
+    case 'division':
+      return (await divisionChain(db, ref.id))?.levels ?? []
+    case 'team':
+      return await teamLevels(db, ref.id)
+  }
 }

@@ -210,7 +210,7 @@ export function importedSetup(
   plays: readonly GumboPlay[],
   rosters: Record<Side, readonly RosterPlayer[]>,
   teams: Record<Side, GameTeam>,
-  rules: Pick<GameRules, 'fielders'> = BASEBALL_GAME_RULES.rules
+  rules: GameRules = BASEBALL_GAME_RULES.rules
 ): GameSetup {
   const positions = positionsFor(rules)
   const sorted = [...plays].sort(
@@ -393,14 +393,13 @@ const POSITION_NUMBERS: Record<string, Position> = {
   '7': 'LF',
   '8': 'CF',
   '9': 'RF',
-  // TeamStation's Gumbo extension codes for softball's extra fielders.
-  '14': 'SF',
-  '15': 'EF'
+  // TeamStation's Gumbo extension code for softball's short fielder.
+  '14': 'SF'
 }
 
 /**
  * A position as a document names it: `'SS'`, `{ abbreviation }`, `'6'`, or
- * a softball extension code (`'14'` SF, `'15'` EF). One outside the game's
+ * softball's extension code (`'14'` SF). One outside the game's
  * `positions` is none, whichever way it is named.
  */
 function positionOf(

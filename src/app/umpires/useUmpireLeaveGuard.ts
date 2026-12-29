@@ -51,7 +51,6 @@ export function useUmpireLeaveGuard(): UmpireLeaveGuard {
     (move: () => void, rejected?: () => void): boolean => {
       const asked = held.current
       if (asked == null || approved.current) return false
-      if (holding.current?.() === false && deciding.current === 0) return false
       // A second move while the check is still deciding (Back again, once
       // a drag has sprung back past its wait) is refused: both moving would
       // leave two steps. Its caller hears so, and a history step it rode in

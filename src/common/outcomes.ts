@@ -111,8 +111,7 @@ export const OUTCOME_BY_TYPE: Record<GumboEventType, string | null> = {
   ts_at_bat_ended: null,
   ts_hr_over_limit: null,
   illegal_pitch: null,
-  ts_automatic_out: null,
-  sac_slap: 'Sacrifice slap'
+  ts_automatic_out: null
 }
 
 /** The strikeouts, which read by who is credited with them. */

@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 import type Provider from 'oidc-provider'
 
-import { GAME_RULE_KEYS } from '../common/gameRules/types'
+import { SETTING_KEYS } from '../common/gameRules/types'
 import {
   HIT_TRAJECTORIES,
   MOVEMENT_REASONS,
@@ -1272,9 +1272,7 @@ describe('the API document', function () {
     const answer = { $ref: '#/components/schemas/GameRulesAnswer' }
     for (const [path, method] of [
       ['/games/{gameId}/rules', 'get'],
-      ['/games/{gameId}/rules', 'put'],
-      ['/games/{gameId}/rules/choices', 'put'],
-      ['/games/{gameId}/rules/reapply', 'post']
+      ['/games/{gameId}/rules/choices', 'put']
     ]) {
       const operation = paths[path][method]
       expect(
@@ -1282,16 +1280,26 @@ describe('the API document', function () {
         `${method} ${path}`
       ).deep.equals(answer)
       expect(operation.description).includes('Who may call')
-      if (method !== 'get') expect(operation.responses).has.property('409')
     }
+    for (const path of [
+      '/games/{gameId}/rules',
+      '/games/{gameId}/rules/reapply'
+    ])
+      expect(paths[path]?.put ?? paths[path]?.post, path).equals(undefined)
     const { schemas } = document.components as unknown as {
       schemas: Record<string, any>
     }
-    expect(schemas.GameRules.required).deep.equals([...GAME_RULE_KEYS])
+    const [baseball, softball] = schemas.GameRules.oneOf
+    expect(baseball.required).deep.equals(['set'])
+    expect(softball.required).deep.equals(['set', ...SETTING_KEYS])
+    expect(Object.keys(softball.properties)).deep.equals([
+      'set',
+      ...SETTING_KEYS
+    ])
     expect(schemas.GameRulesForGame.required).include.members([
       'homeRunLimit',
-      'runsPerHalfInning',
-      'pending'
+      'pending',
+      'answer'
     ])
     const stored = {
       oneOf: [
@@ -1299,26 +1307,20 @@ describe('the API document', function () {
         { type: 'null' }
       ]
     }
-    for (const path of ['/groups/{kind}/{id}', '/seasons/{seasonId}'])
-      expect(
-        paths[path].put.requestBody.content['application/json'].schema
-          .properties.gameRules,
-        path
-      ).deep.include(stored)
+    const written = (path: string): unknown =>
+      paths[path].put.requestBody.content['application/json'].schema.properties
+        .gameRules
+    expect(written('/groups/{kind}/{id}')).deep.include(stored)
+    expect(written('/seasons/{seasonId}')).equals(undefined)
     for (const path of ['/leagues/{id}', '/divisions/{id}', '/teams/{id}'])
       expect(paths[path].get.description, path).includes('`resolvedGameRules`')
   })
 
-  it('says what the switches for a short order do, and how a lineup holds an empty spot', function () {
+  it('says how a lineup holds an empty spot', function () {
     const document = openApiDocument('0.0.0')
     const { schemas } = document.components as unknown as {
       schemas: Record<string, any>
     }
-    const switches = schemas.GameRules.properties
-    expect(Object.keys(switches)).deep.equals([...GAME_RULE_KEYS])
-    for (const key of ['fullLineup', 'shortLineup'])
-      expect(switches[key].description, key).a('string')
-    expect(switches.shortLineup.description).includes('`ts_automatic_out`')
     expect(schemas.LineupPerson.properties.empty.type).equals('boolean')
     const save = (document.paths as Record<string, any>)[
       '/games/{gameId}/lineups'
@@ -1360,7 +1362,7 @@ describe('the API document', function () {
     ).includes('withFlags')
   })
 
-  it('names every position a lineup’s defense can hold, softball’s two among them', function () {
+  it('names every position a lineup’s defense can hold, softball’s short fielder among them', function () {
     const document = openApiDocument('0.0.0')
     const { schemas } = document.components as unknown as {
       schemas: Record<string, any>

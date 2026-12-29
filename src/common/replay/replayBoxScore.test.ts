@@ -324,10 +324,10 @@ describe('the replay box score totals', function () {
   })
 })
 
-describe('replay box score by the game’s rules', function () {
+describe('replay box score of a softball game', function () {
   this.timeout(20000)
 
-  it('counts a foul-out as a strikeout only where the game’s rules say so', async function () {
+  it('counts a foul-out as a strikeout', async function () {
     const setup = tenFielderSetup()
     const close: ScoringAction = { type: 'gameFlow', kind: 'closePlay' }
     const stored = await scored(
@@ -345,16 +345,9 @@ describe('replay box score by the game’s rules', function () {
       stored,
       replayContext(setup, TEN_FIELDER_RULES)
     ).end
-    expect(end.gameData.rules?.rules.foulOutIsStrikeout).equals(true)
     const batter = setup.sides.away.battingOrder[0]
-    const line = (state: typeof end): ReplayBattingLine =>
-      replayBoxScore(state).away.batting.find(each => each.id === batter)!
-    expect(line(end)).includes({ ab: 1, k: 1 })
-    const off = structuredClone(end)
-    off.gameData.rules = {
-      ...TEN_FIELDER_RULES,
-      rules: { ...TEN_FIELDER_RULES.rules, foulOutIsStrikeout: false }
-    }
-    expect(line(off)).includes({ ab: 1, k: 0 })
+    expect(
+      replayBoxScore(end).away.batting.find(each => each.id === batter)
+    ).includes({ ab: 1, k: 1 })
   })
 })

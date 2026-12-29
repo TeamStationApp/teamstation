@@ -5,8 +5,6 @@ import { after, before, describe, it } from 'mocha'
 import { Client, Pool } from 'pg'
 
 import { asBoxScore } from '../../common/api'
-import { rulesForGame } from '../../common/gameRules/forGame'
-import { PRESETS } from '../../common/gameRules/presets'
 import { makeId } from '../../common/ids'
 import { BASEBALL_STAT_FLAGS, statFlagsOf } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
@@ -15,6 +13,7 @@ import { migrateUp } from '../../migrate/runner'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
 import { asUserId, mintUserId } from '../../test/historicalUserIds'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
+import { softballGame } from '../../test/softballRules'
 import type { Database } from '../db/database'
 import { attachInt8Parser } from '../db/int8'
 import type { MediaContext } from '../media/mediaContext'
@@ -541,10 +540,7 @@ describe('GET /games/:gameId/box-score stats', function () {
   })
 
   describe('by the game’s rules', function () {
-    const IPRIDE = rulesForGame({
-      homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
-      awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
-    })
+    const IPRIDE = softballGame({ homeRunLimit: 1 })
     const raw = async (): Promise<any> => {
       const res = await fetch(`${base}/games/${gameId}/box-score`, {
         headers: { 'x-test-actor': String(viewer) }
@@ -573,8 +569,7 @@ describe('GET /games/:gameId/box-score stats', function () {
       for (const line of [...body.batting, ...body.pitching])
         for (const key of ['mbaAb', 'mbaH', 'mbaRoe'])
           expect(line).not.has.property(key)
-      for (const line of body.batting)
-        expect(line).to.include({ hrx: 0, sacSlap: 0 })
+      for (const line of body.batting) expect(line).to.include({ hrx: 0 })
     })
 
     it('answers an iPride game’s flags, and its Team lines as stored', async function () {

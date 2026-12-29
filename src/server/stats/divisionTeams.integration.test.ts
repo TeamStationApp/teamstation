@@ -28,7 +28,6 @@ import {
   divisionResults,
   schedulingTeamsOf
 } from './divisionTeams'
-import { teamRecords } from './records'
 
 /** Every statement the counted routes ran, with the rows it returned. */
 const counted: Array<{ text: string; rows: number }> = []
@@ -345,7 +344,7 @@ describe('division teams and standings without the division game rows', function
     }
   })
 
-  it('returns a forfeit with no plays by its official scores, a double forfeit and a played game by its own, but not a forfeit later withdrawn, and an exhibition the locked rules say', async () => {
+  it('returns a forfeit with no plays by its official scores, a double forfeit and a played game by its own, but not a forfeit later withdrawn, and an exhibition', async () => {
     const division = makeId('division')
     await f.h.db
       .insertInto('divisions')
@@ -427,7 +426,7 @@ describe('division teams and standings without the division game rows', function
       status: 'final',
       home_score: 2,
       away_score: 1,
-      locked_rules: JSON.stringify({ ...BASEBALL_GAME_RULES, exhibition: true })
+      exhibition: true
     })
 
     const results = await divisionResults(f.h.db, division)
@@ -448,16 +447,14 @@ describe('division teams and standings without the division game rows', function
       kind: 'forfeit',
       forfeitingTeamId: away,
       homeScore: 7,
-      awayScore: 0,
-      doubleForfeit: null
+      awayScore: 0
     })
     expect(of(double)).deep.include({ homeScore: 0, awayScore: 0 })
     expect(of(double).officialResult).deep.equals({
       kind: 'doubleForfeit',
       forfeitingTeamId: null,
       homeScore: 0,
-      awayScore: 0,
-      doubleForfeit: 'lossForBoth'
+      awayScore: 0
     })
     expect(of(played)).deep.include({
       homeScore: 5,
@@ -466,56 +463,5 @@ describe('division teams and standings without the division game rows', function
       officialResult: null
     })
     expect(of(paired)).deep.include({ exhibition: true, officialResult: null })
-  })
-
-  it('reads how a double forfeit counts from a lock that no longer checks strictly, as the records do', async () => {
-    const division = makeId('division')
-    await f.h.db
-      .insertInto('divisions')
-      .values({
-        id: division,
-        league_id: f.leagueA,
-        name: 'Demo Old Locks',
-        year: 2026,
-        starts_on: '2026-03-01',
-        ends_on: '2026-05-31'
-      })
-      .execute()
-    const [home, away] = [makeId('team'), makeId('team')]
-    await f.h.db
-      .insertInto('teams')
-      .values([
-        { id: home, name: 'Demo Old Lock Home' },
-        { id: away, name: 'Demo Old Lock Away' }
-      ])
-      .execute()
-    // Written before a later rule key: the strict reader refuses it, the
-    // lenient one keeps its switch.
-    const { tiesAllowed: _later, ...older } = {
-      ...BASEBALL_GAME_RULES.rules,
-      doubleForfeit: 'noResult' as const
-    }
-    const id = makeId('game')
-    await f.h.db
-      .insertInto('games')
-      .values({
-        id,
-        home_team_id: home,
-        away_team_id: away,
-        division_id: division,
-        start_at: new Date(Date.UTC(2026, 3, 1, 18)),
-        status: 'final',
-        official_result: 'doubleForfeit',
-        official_home_score: 0,
-        official_away_score: 0,
-        locked_rules: JSON.stringify({ ...BASEBALL_GAME_RULES, rules: older })
-      })
-      .execute()
-    const [result] = await divisionResults(f.h.db, division)
-    expect(result.officialResult).deep.include({
-      kind: 'doubleForfeit',
-      doubleForfeit: 'noResult'
-    })
-    expect(await teamRecords(f.h.db, { teamIds: [home, away] })).deep.equals([])
   })
 })

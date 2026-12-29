@@ -1,11 +1,11 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
+import { isSoftball } from '../../common/gameRules/types'
 import { rulesOf } from '../../common/scoring/gameRules'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { menuTime } from './controlDim'
 import type { Point } from './menuAim'
-import { MenuPanel, settledTop } from './MenuPanel'
 import {
   HIT_BATTER,
   MORE_GROUPS,
@@ -45,10 +45,11 @@ export function MoreMenu({
 }: MoreMenuProps): React.ReactElement {
   const theme = useTheme()
   const rules = rulesOf(state.session).rules
-  // The rows that open a submenu to their right: a hit batter's too, where
-  // the rules count him a ball or a strike.
-  const SUBMENUS: readonly string[] =
-    rules.hitBatter === 'ballOrStrike' ? [BASE, HIT_BATTER] : [BASE]
+  // The rows that open a submenu to their right: a hit batter's too in
+  // softball, which counts him a ball or a strike.
+  const SUBMENUS: readonly string[] = isSoftball(rules)
+    ? [BASE, HIT_BATTER]
+    : [BASE]
   const [open, setOpen] = useState(false)
   const { drawn, opening, neverDrawn, gone } = useDrawnPanels(open, onPanels)
   /** The row whose submenu is open, if one is. */
@@ -67,7 +68,7 @@ export function MoreMenu({
   const trigger = useRef<HTMLButtonElement>(null)
   const skipClick = useRef(false)
   const primaryPanel = useRef<HTMLDivElement>(null)
-  const childPanel = useRef<HTMLDivElement>(null)
+  const childPanels = useRef(new Map<string, HTMLDivElement>())
   /** Where in the scorer the submenu's row is, and its panel's top beside it. */
   const [childPlace, setChildPlace] = useState({ row: 8, top: 8 })
   // Over the deck, as the native menu is: left-aligned with this button, its
@@ -95,7 +96,8 @@ export function MoreMenu({
         `[data-more="${child}"]`
       )
       if (parent == null) return
-      const height = childPanel.current?.getBoundingClientRect().height ?? 132
+      const height =
+        childPanels.current.get(child)?.getBoundingClientRect().height ?? 132
       const row = topInScorer(parent)
       const top = Math.max(
         8,
@@ -160,7 +162,7 @@ export function MoreMenu({
   }
   /** The submenu's panel while it is open: one on its way out takes no drag. */
   const openChild = (): HTMLDivElement | undefined =>
-    child == null ? undefined : (childPanel.current ?? undefined)
+    child == null ? undefined : childPanels.current.get(child)
   const hit = (at: Point): string | undefined => {
     const panel = [openChild(), primaryPanel.current].find(
       (each): each is HTMLDivElement =>
@@ -404,31 +406,46 @@ export function MoreMenu({
                 {group.actions
                   .filter(
                     action =>
-                      !['Dropped Third Strike', BASE, 'Balk'].includes(
+                      moreShown(state, action) &&
+                      (!['Dropped Third Strike', BASE, 'Balk'].includes(
                         action
-                      ) || moreEligibility(state, action) == null
+                      ) ||
+                        moreEligibility(state, action) == null)
                   )
-                  .map(action => row(action, action))}
+                  .map(action => row(moreLabel(action, rules), action))}
               </React.Fragment>
             ))}
           </MenuPanel>
-          <MenuPanel
-            shown={open && child != null}
-            label="Batter base"
-            panel={childPanel}
-            // Its row, level with it on its left.
-            origin={`0% ${childPlace.row - childPlace.top + SCORING_MENU.rowHeight / 2}px`}
-            style={{
-              left: childLeft,
-              top: childPlace.top,
-              width: panelWidth ?? 'calc(50vw - 16px)',
-              maxWidth: 300
-            }}
-          >
-            {['First', 'Second', 'Third'].map((label, index) =>
-              row(label, String(index + 1))
-            )}
-          </MenuPanel>
+          {SUBMENUS.map(parent => (
+            <MenuPanel
+              key={parent}
+              shown={open && child === parent}
+              label={parent === BASE ? 'Batter base' : 'Pitch hit batter'}
+              panel={node => {
+                if (node == null) childPanels.current.delete(parent)
+                else childPanels.current.set(parent, node)
+              }}
+              // Its row, level with it on its left.
+              origin={`0% ${
+                childPlace.row - childPlace.top + SCORING_MENU.rowHeight / 2
+              }px`}
+              style={{
+                left: childLeft,
+                top: childPlace.top,
+                width: panelWidth ?? 'calc(50vw - 16px)',
+                maxWidth: 300
+              }}
+            >
+              {parent === BASE
+                ? ['First', 'Second', 'Third'].map((label, index) =>
+                    row(label, String(index + 1))
+                  )
+                : [
+                    row(lstrings.scoring_more_hit_ball, 'hit-ball'),
+                    row(lstrings.scoring_more_hit_strike, 'hit-strike')
+                  ]}
+            </MenuPanel>
+          ))}
         </>
       )}
     </div>

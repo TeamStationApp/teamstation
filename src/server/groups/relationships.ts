@@ -16,6 +16,7 @@ import type { Actor } from '../auth/sessions'
 import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
+import { noteUnlockedGamesBelow } from '../gameRules/unlockedGames'
 import { supersedeDatedRequests } from '../seasons/dates'
 import { refuseSeasonConflict } from '../seasons/divisionConflict'
 import { groupScopeIds, noteScopeChange } from '../socket/syncRevision'
@@ -757,6 +758,23 @@ export async function applyParents(
           .execute()
       }
     await addManagement(trx, managed)
+    // Where each of them plays, or the league above it, decides the rules of
+    // its games that are not locked yet.
+    await noteUnlockedGamesBelow(
+      trx,
+      [
+        ...new Map(
+          [
+            ...current.effects.map(({ child }) => child),
+            ...[...managed, ...left].map(({ teamId }) => ({
+              kind: 'team' as const,
+              id: teamId
+            }))
+          ].map(ref => [groupKey(ref), ref])
+        ).values()
+      ],
+      at
+    )
     // A group administered only through a parent loses it with that link.
     for (const ref of administered)
       await requireAdministrator(trx, ref, leftWithoutAdministrator(ref.kind))

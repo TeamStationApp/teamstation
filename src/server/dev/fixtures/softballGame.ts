@@ -1,6 +1,5 @@
 import { sql, type Transaction } from 'kysely'
 
-import type { DivisionPair } from '../../../common/gameRules/pairs'
 import type { StoredGameRules } from '../../../common/gameRules/stored'
 import { makeId } from '../../../common/ids'
 import type { StoredDefaultLineup } from '../../../common/scoring/lineupHistory'
@@ -26,13 +25,13 @@ const PEOPLE = {
 }
 
 /** A ten-fielder lineup: the nine, then the short fielder. */
-export const TEN_FIELDERS = ALL_POSITIONS.filter(position => position !== 'EF')
+export const TEN_FIELDERS = ALL_POSITIONS
 
 /** The world's divisions: each one's manifest key, name and stored rules. */
 const DIVISIONS = {
   divisionC: { name: 'Division C', rules: null },
-  divisionA: { name: 'Division A', rules: { preset: 'ipride.A' } },
-  divisionB: { name: 'Division B', rules: { preset: 'ipride.B' } }
+  divisionA: { name: 'Division A', rules: { homeRunLimit: 5 } },
+  divisionB: { name: 'Division B', rules: { homeRunLimit: 3 } }
 } as const satisfies Record<
   string,
   { name: string; rules: StoredGameRules | null }
@@ -113,50 +112,25 @@ const TEAMS = {
 
 type TeamKey = keyof typeof TEAMS
 
-/**
- * The world's games, away at home, each filed in the home team's division:
- * `ownRules` stores rules of its own for the Game rules sheet.
- */
+/** The world's games, away at home, each filed in the home team's division. */
 const GAMES = {
-  cVsC: { away: 'visitorsC', home: 'hostsC', rules: null },
-  cVsA: { away: 'visitorsA', home: 'hostsC', rules: null },
-  aVsB: { away: 'bees', home: 'visitorsA', rules: null },
-  ownRules: {
-    away: 'visitorsC',
-    home: 'hostsC',
-    rules: { preset: 'ipride.C', overrides: { ballsForWalk: 3 } }
-  }
-} as const satisfies Record<
-  string,
-  { away: TeamKey; home: TeamKey; rules: StoredGameRules | null }
->
+  cVsC: { away: 'visitorsC', home: 'hostsC' },
+  cVsA: { away: 'visitorsA', home: 'hostsC' },
+  aVsB: { away: 'bees', home: 'visitorsA' }
+} as const satisfies Record<string, { away: TeamKey; home: TeamKey }>
 
-/** The rules between two of the league's divisions, by their keys. */
-const PAIRS: Array<
-  Omit<DivisionPair, 'a' | 'b'> & { a: DivisionKey; b: DivisionKey }
-> = [
-  {
-    a: 'divisionC',
-    b: 'divisionA',
-    homeRuns: 'home',
-    runLimit: { runs: 5 },
-    exhibition: true
-  },
-  {
-    a: 'divisionA',
-    b: 'divisionB',
-    homeRuns: 'choose',
-    runLimit: 'off',
-    exhibition: false
-  }
-]
+/** The league's rules: Division C follows them, and two divisions ask at game start. */
+const LEAGUE_RULES: StoredGameRules = {
+  set: 'ipride',
+  homeRunLimit: 1,
+  betweenDivisions: 'choose'
+}
 
 const STARTS_ON = '2026-03-01'
 const ENDS_ON = '2026-05-31'
 
 /**
- * A league's three divisions under one term (the row that joins them and
- * holds their pairs), each with its stored rules: the ids by key.
+ * A league's three divisions under one term (the row that joins them), each with its stored rules: the ids by key.
  */
 async function addDivisions(
   trx: Transaction<Database>,
@@ -175,10 +149,7 @@ async function addDivisions(
       name: `Softball ${nonce}`,
       starts_on: STARTS_ON,
       ends_on: ENDS_ON,
-      timezone: 'America/Los_Angeles',
-      division_pairs: JSON.stringify(
-        PAIRS.map(pair => ({ ...pair, a: ids[pair.a], b: ids[pair.b] }))
-      )
+      timezone: 'America/Los_Angeles'
     })
     .execute()
   for (const [key, division] of Object.entries(DIVISIONS)) {
@@ -265,20 +236,17 @@ async function addPlayers(
 
 /**
  * What the softball rules' scoring specs score, and the stats specs read:
- * an iPride league (`{ preset: 'ipride.C' }`) whose one term holds three
- * divisions, C (the league's preset, class C), A (`ipride.A`) and B
- * (`ipride.B`), and the pairs C–A (the home team's home-run limit, a run
- * limit of 5, an exhibition) and A–B (the home-run limit chosen at game
- * start, no run limit). Hosts C and Visitors C play in C, Visitors A in A
- * and Bees in B, ten players each (`addPlayers`). Four unscored games:
- * `cVsC` (Visitors C at Hosts C), `cVsA` (Visitors A at Hosts C, filed in
- * C), `aVsB` (Bees at Visitors A) and `ownRules` (Visitors C at Hosts C,
- * storing `{ preset: 'ipride.C', overrides: { ballsForWalk: 3 } }`).
+ * an iPride league with a home-run limit of 1, which leaves the limit between
+ * its divisions to game start. Its division C follows it, A sets a limit of 5
+ * and B one of 3. Hosts C and Visitors C play in C, Visitors A in A and Bees
+ * in B, ten players each (`addPlayers`). Three unscored games: `cVsC`
+ * (Visitors C at Hosts C), `cVsA` (Visitors A at Hosts C, filed in C) and
+ * `aVsB` (Bees at Visitors A).
  *
  * People: `scorekeeper` keeps score for every team; `coach` coaches Hosts
  * C; `reader` is a member of Hosts C and of the league; `leagueAdmin`
- * administers the league, so may schedule every game in it and set a
- * game's rules, and keeps score for Hosts C. Neither the scorekeeper's nor
+ * administers the league, so may schedule every game in it and set its
+ * rules, and keeps score for Hosts C. Neither the scorekeeper's nor
  * the coach's flag is the right to schedule.
  *
  * Ids: the games, divisions and teams by their keys, `league`,
@@ -306,7 +274,7 @@ export async function runSoftballGame(
         id: leagueId,
         name: `Softball League ${context.nonce}`,
         short_name: 'SBL',
-        game_rules: JSON.stringify({ preset: 'ipride.C' })
+        game_rules: JSON.stringify(LEAGUE_RULES)
       })
       .execute()
     const divisions = await addDivisions(trx, leagueId, context.nonce)
@@ -351,8 +319,7 @@ export async function runSoftballGame(
           division_id: divisions[TEAMS[game.home].division],
           start_at: new Date(Date.now() + (i + 1) * 3600_000),
           venue: 'Softball Field',
-          status: 'scheduled',
-          game_rules: game.rules == null ? null : JSON.stringify(game.rules)
+          status: 'scheduled'
         })
         .execute()
       games[key] = gameId

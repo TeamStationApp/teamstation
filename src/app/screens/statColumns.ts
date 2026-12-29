@@ -45,7 +45,6 @@ const allBattingColumns: Array<StatColumn<BattingRow>> = [
   { label: 'HBP', value: row => count(row.hbp) },
   { label: 'SAC', value: row => count(row.sh) },
   { label: 'SF', value: row => count(row.sf) },
-  { label: 'SAC-SL', value: row => count(row.sacSlap) },
   { label: 'ROE', value: row => count(row.roe) },
   { label: 'FC', value: row => count(row.fc) },
   { label: 'SB', value: row => count(row.sb) },
@@ -95,8 +94,6 @@ function shown(label: string, flags: StatFlags): boolean {
       return flags.mba
     case 'HRX':
       return flags.homeRunLimit
-    case 'SAC-SL':
-      return flags.sacrificeSlap
     case 'ILP':
       return flags.illegalPitch
     case 'SAC':
@@ -119,8 +116,8 @@ function shown(label: string, flags: StatFlags): boolean {
 
 /**
  * The batting columns a table draws for games played under these flags:
- * MBA after AVG, HRX after HR and SAC-SL after SF where the rules count
- * them, and no SAC, HBP or stealing column where they have none.
+ * MBA after AVG and HRX after HR where the rules count them, and no SAC, HBP
+ * or stealing column where they have none.
  */
 export function battingColumnsFor(
   flags: StatFlags

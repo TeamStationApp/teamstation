@@ -28,6 +28,8 @@ import {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import type { TagTarget } from '../../common/eventTags'
+import { fieldersOf } from '../../common/gameRules/play'
+import { isSoftball } from '../../common/gameRules/types'
 import { gamePlayerNames } from '../../common/replay/replayNames'
 import { managesRoster } from '../../common/roles'
 import type { ScoringAction } from '../../common/scoring/actions'
@@ -2171,7 +2173,7 @@ function ScoringPanel(props: {
     session.liveData.boxscore.teams[battingSide(session)].battingOrder.length
   const lineupKey = battingWarningKey(session)
   const lineupAccepted =
-    battingCount >= rulesOf(session).rules.fullLineup ||
+    battingCount >= fieldersOf(rulesOf(session).rules) ||
     (battingCount > 0 && acceptedLineup === lineupKey)
   const hasActivePlay =
     session.pending != null ||
@@ -4365,7 +4367,7 @@ function ScoringPanel(props: {
       controlsAbove={outcomePanels || outcomeMenu || morePanels || moreOpen}
       ballInPlayControl={
         <OutcomeControls
-          bunting={rulesOf(session).rules.bunting}
+          bunting={!isSoftball(rulesOf(session).rules)}
           hasRunners={baseIds(session).some(id => id != null)}
           disabled={
             !actionsAllowed ||

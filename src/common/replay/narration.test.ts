@@ -22,9 +22,9 @@ import {
   TEAMS,
   walk
 } from '../../test/scoringGames'
-import { type GameRulesForGame, rulesForGame } from '../gameRules/forGame'
-import { type PresetId, PRESETS } from '../gameRules/presets'
-import type { GameRules } from '../gameRules/types'
+import { softballGame } from '../../test/softballRules'
+import type { GameRulesForGame } from '../gameRules/forGame'
+import type { SoftballSettings } from '../gameRules/types'
 import type { ScoringAction } from '../scoring/actions'
 import { applyAction } from '../scoring/apply'
 import { freshGame, newSetup } from '../scoring/lineup'
@@ -75,18 +75,14 @@ const inPlay = (
 describe('what a game’s rules do on their own', function () {
   const short = (
     order: number[],
-    change: Partial<GameRules> = {}
+    change: Partial<SoftballSettings> = {}
   ): GameState => {
-    const chain = {
-      presetId: 'baseball' as const,
-      rules: {
-        ...PRESETS.baseball.rules,
-        shortLineup: 'automaticOut' as const,
-        ...change
-      }
-    }
     const state = game()
-    state.gameData.rules = rulesForGame({ homeRules: chain, awayRules: chain })
+    state.gameData.rules = softballGame({
+      startCount: '0-0',
+      fielders: 9,
+      ...change
+    })
     return after(state, {
       type: 'lineup',
       kind: 'battingOrder',
@@ -746,17 +742,8 @@ function gameUnder(rules: GameRulesForGame): GameState {
   return freshGame('g1', TEAMS, setup, undefined, rules)
 }
 
-/** A preset's rules on both sides, with `change` over its switches. */
-function rulesFor(
-  presetId: PresetId,
-  change: Partial<GameRules> = {}
-): GameRulesForGame {
-  const chain = { presetId, rules: { ...PRESETS[presetId].rules, ...change } }
-  return rulesForGame({ homeRules: chain, awayRules: chain })
-}
-
 describe('narration under a game’s rules', function () {
-  const IPRIDE_C = rulesFor('ipride.C')
+  const IPRIDE_C = softballGame({ homeRunLimit: 1 })
   const pitch = (call: 'B' | 'C' | 'S' | 'F' | 'U'): ScoringAction => ({
     type: 'pitch',
     call
@@ -805,16 +792,6 @@ describe('narration under a game’s rules', function () {
       { type: 'result', eventType: 'single' }
     )
     expect(said.text).equals("Illegal bunt, he's out.")
-  })
-
-  it('under iPride C with two strikes for an out, a strikeout: “Strike two called! Player 1 is out looking.”', function () {
-    const two = gameUnder(rulesFor('ipride.C', { strikesForOut: 2 }))
-    expect(say(after(two, ball), pitch('C')).text).equals(
-      'Strike two called! Player 1 is out looking.'
-    )
-    expect(say(after(two, ball), pitch('S')).text).equals(
-      'Swing and a miss, strike two! Player 1 strikes out.'
-    )
   })
 
   it('under iPride C, a home run over the limit: “Over the limit — Player 2 is out.” and “Over the home-run limit, inning over.”', function () {

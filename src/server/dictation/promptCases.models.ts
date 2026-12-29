@@ -3,11 +3,7 @@ import { readFileSync } from 'node:fs'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import {
-  BASEBALL_GAME_RULES,
-  rulesForGame
-} from '../../common/gameRules/forGame'
-import { PRESETS } from '../../common/gameRules/presets'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import {
   type DictatedAction as ScoringAction,
   namesFieldersById,
@@ -29,6 +25,7 @@ import { placePhrases } from '../../test/dictationPlacePhrases'
 import { choiceRelayPhrases } from '../../test/fieldersChoicePhrases'
 import { gameFixture } from '../../test/gameFixture'
 import { scoringSession } from '../../test/scoringSession'
+import { softballGame } from '../../test/softballRules'
 import { Interpretation, type Turn } from './interpreter'
 
 /**
@@ -2057,25 +2054,22 @@ const BLAKE = 2
 )
 
 /**
- * An iPride Division C game as the app sends it: its own tools
+ * An iPride game with a home-run limit of 1 as the app sends it: its own tools
  * (`toolSchema` of its rules, no steal), its rules in the context
- * (`promptContext`'s rules lines) and its count starting 1-1, one courtesy
- * foul with two strikes and a foul after it an out.
+ * (`promptContext`'s rules lines) and its count starting 1-1, one free foul
+ * with two strikes and a foul after it an out.
  */
-const IPRIDE_C = rulesForGame({
-  homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
-  awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
-})
+const IPRIDE = softballGame({ homeRunLimit: 1 })
 
 function iprideGame(input: {
   strikes?: number
   runnerOnFirst?: boolean
 }): GameState {
   const state = scoringSession(gameFixture)
-  state.gameData.rules = IPRIDE_C
+  state.gameData.rules = IPRIDE
   const line = state.liveData.linescore
-  line.balls = IPRIDE_C.rules.startBalls
-  line.strikes = input.strikes ?? IPRIDE_C.rules.startStrikes
+  line.balls = 1
+  line.strikes = input.strikes ?? 1
   if (input.runnerOnFirst === true) line.offense.first = playerRef(state, 5)
   return state
 }
@@ -2090,9 +2084,9 @@ async function sayIpride(state: GameState, said: string): Promise<Turn> {
         model: 'claude-haiku-5-5',
         api: 'messages',
         baseUrl: endpoint.baseUrl,
-        tools: toolSchema(IPRIDE_C).filter(tool => tool.name !== 'lineup'),
-        rosterTools: rosterToolSchema(IPRIDE_C),
-        rules: IPRIDE_C
+        tools: toolSchema(IPRIDE).filter(tool => tool.name !== 'lineup'),
+        rosterTools: rosterToolSchema(IPRIDE),
+        rules: IPRIDE
       },
       `${promptContext(state)}\nROSTERS\n${rosterPrompt(state, ['away', 'home'])}`,
       said

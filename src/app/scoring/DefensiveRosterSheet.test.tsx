@@ -4,7 +4,6 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { rulesForGame } from '../../common/gameRules/forGame'
-import { PRESETS } from '../../common/gameRules/presets'
 import { expectEases, layOutAll, pass } from '../../test/easedIn'
 import {
   endModalAnimations,
@@ -12,6 +11,7 @@ import {
   restoreMotion
 } from '../../test/heldSheets'
 import { scoringSession } from '../../test/scoringSession'
+import { ipride } from '../../test/softballRules'
 import { steadily } from '../../test/steadyClock'
 import { ModalPresenceProvider } from '../components/modalPresence'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -402,10 +402,7 @@ describe('defensive roster sheet', function () {
   describe('in a ten-fielder game', function () {
     const iPride = (): ReturnType<typeof scoringSession> => {
       const session = scoringSession(gameFixture)
-      const chain = {
-        presetId: 'ipride.C' as const,
-        rules: PRESETS['ipride.C'].rules
-      }
+      const chain = ipride({ homeRunLimit: 1 })
       session.gameData.rules = rulesForGame({
         homeRules: chain,
         awayRules: chain

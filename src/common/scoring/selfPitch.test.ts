@@ -9,8 +9,7 @@ import {
 import { gameStatLines } from '../../server/stats/gumboStats'
 import { MemoryStore } from '../../test/replayGameFixture'
 import { after, F, game, TEAMS } from '../../test/scoringGames'
-import { rulesForGame } from '../gameRules/forGame'
-import { PRESETS } from '../gameRules/presets'
+import { softballGame } from '../../test/softballRules'
 import { gumboViolations } from '../gumbo/validate'
 import type { GumboPlay } from '../gumboPlay'
 import { replayBoxScore } from '../replay/replayBoxScore'
@@ -35,10 +34,7 @@ import {
  * self-pitch stand-in at P. Its runners are charged to the team, whose Team
  * line takes their runs, and nobody's pitching line is built for it.
  */
-const IPRIDE_C = rulesForGame({
-  homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
-  awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
-})
+const IPRIDE_C = softballGame({ homeRunLimit: 1 })
 
 function ipride(): GameState {
   const state = game()

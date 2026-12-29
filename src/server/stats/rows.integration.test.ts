@@ -3,11 +3,7 @@ import type { KyselyPlugin } from 'kysely'
 import { before, describe, it } from 'mocha'
 
 import { divisionStandings } from '../../common/divisionStandings'
-import {
-  BASEBALL_GAME_RULES,
-  rulesForGame
-} from '../../common/gameRules/forGame'
-import { PRESETS } from '../../common/gameRules/presets'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { shortNames } from '../../common/names'
 import { BASEBALL_STAT_FLAGS, statFlagsOf } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
@@ -18,6 +14,7 @@ import {
 } from '../../test/crossDivisionWorld'
 import { mintUserId } from '../../test/historicalUserIds'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
+import { softballGame } from '../../test/softballRules'
 import { statsDatabase } from '../../test/statsDatabase'
 import {
   battingLines,
@@ -492,10 +489,7 @@ describe('stat rows', function () {
 describe('stat rows by the game’s locked rules', function () {
   this.timeout(60000)
   const fixture = statsDatabase('rowsrules')
-  const IPRIDE = rulesForGame({
-    homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
-    awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
-  })
+  const IPRIDE = softballGame({ homeRunLimit: 1 })
   /** Two games against C, one against A, one locked Baseball, and `gam_demo` unlocked. */
   const CC = 'gam_rules_cc'
   const CA = 'gam_rules_ca'
@@ -546,7 +540,7 @@ describe('stat rows by the game’s locked rules', function () {
     const game = (
       id: string,
       rules: unknown,
-      away: { id: string; cls: string } | null
+      away: string | null
     ): Record<string, unknown> => ({
       id,
       start_at: new Date('2026-04-01T18:00:00Z'),
@@ -556,15 +550,13 @@ describe('stat rows by the game’s locked rules', function () {
       locked_rules: JSON.stringify(rules),
       locked_at: new Date('2026-04-01T18:00:00Z'),
       home_division_id: away == null ? null : 'div_rules_c',
-      home_division_class: away == null ? null : 'C',
-      away_division_id: away?.id ?? null,
-      away_division_class: away?.cls ?? null
+      away_division_id: away
     })
     await db
       .insertInto('games')
       .values([
-        game(CC, IPRIDE, { id: 'div_rules_c', cls: 'C' }),
-        game(CA, IPRIDE, { id: 'div_rules_a', cls: 'A' }),
+        game(CC, IPRIDE, 'div_rules_c'),
+        game(CA, IPRIDE, 'div_rules_a'),
         game(BASE, BASEBALL_GAME_RULES, null)
       ] as never)
       .execute()
@@ -597,30 +589,22 @@ describe('stat rows by the game’s locked rules', function () {
       .execute()
   })
 
-  it('narrows to the games against a class or a division, each row naming the other side’s', async function () {
+  it('narrows to the games against a division, each row naming the other side’s', async function () {
     const user = userIdOfGumbo(fixture.ids[2])
     const all = await statRows(fixture.db, { userId: user })
     const byGame = new Map(all.map(row => [row.gameId, row]))
     expect(byGame.get(CA)).deep.include({
       opponentDivisionId: 'div_rules_a',
-      opponentDivisionClass: 'A',
       opponentDivisionName: 'Demo A'
     })
     expect(byGame.get(CC)).deep.include({
       opponentDivisionId: 'div_rules_c',
-      opponentDivisionClass: 'C',
       opponentDivisionName: 'Demo C'
     })
     expect(byGame.get(BASE)).deep.include({
       opponentDivisionId: null,
-      opponentDivisionClass: null,
       opponentDivisionName: null
     })
-    const crossed = await statRows(fixture.db, {
-      userId: user,
-      opponentDivisionClass: 'A'
-    })
-    expect(crossed.map(row => row.gameId)).deep.equals([CA])
     const byId = await statRows(fixture.db, {
       userId: user,
       opponentDivisionId: 'div_rules_c'
@@ -635,42 +619,33 @@ describe('stat rows by the game’s locked rules', function () {
     for (const statement of sql) expect(statement).not.includes('locked_rules')
   })
 
-  it('answers each game’s ERA basis, MBA and class, and the flags, in two queries', async function () {
+  it('answers whether each game is softball, and the flags, in one query', async function () {
     const { db, sql } = spied()
     const rules = await gameStatRules(db, [CC, CA, BASE, 'gam_demo'])
-    expect(sql).has.length(2)
-    expect(rules.byGame.get(CC)).deep.equals({
-      eraInnings: 7,
-      mba: true,
-      classed: true
-    })
-    expect(rules.byGame.get(BASE)).deep.equals({
-      eraInnings: null,
-      mba: false,
-      classed: false
-    })
-    expect(rules.byGame.get('gam_demo')).deep.equals({
-      eraInnings: null,
-      mba: false,
-      classed: false
+    expect(sql).has.length(1)
+    expect(Object.fromEntries(rules.byGame)).deep.equals({
+      [CC]: { softball: true },
+      [CA]: { softball: true },
+      [BASE]: { softball: false },
+      gam_demo: { softball: false }
     })
     const ipride = statFlagsOf(IPRIDE.rules, IPRIDE.homeRunLimit)
     expect(rules.statFlags).deep.include({ stealing: true, mba: true })
     expect(rules.flagsOf([BASE])).deep.equals(BASEBALL_STAT_FLAGS)
     expect(rules.flagsOf([CC])).deep.equals(ipride)
     expect(rules.flagsOf([])).deep.equals(BASEBALL_STAT_FLAGS)
-    expect(sql).has.length(2)
+    expect(sql).has.length(1)
 
-    // On real rows: 7 beats the division's 5 and the league's 9; a game
-    // with no locked basis keeps the division's.
+    // On real rows: softball's 7 beats the division's 5 and the league's 9;
+    // a Baseball game keeps the division's.
     const rows = withGameRules(
       await statRows(fixture.db, { userId: userIdOfGumbo(fixture.ids[2]) }),
       rules.byGame
     )
     const era = new Map(rows.map(row => [row.gameId, row.eraInnings]))
     expect([era.get(CC), era.get(BASE)]).deep.equals([7, 5])
-    expect(rows.find(row => row.gameId === BASE)?.mbaGame).equals(false)
-    expect(rows.find(row => row.gameId === CC)?.mbaGame).equals(true)
+    expect(rows.find(row => row.gameId === BASE)?.softballGame).not.equals(true)
+    expect(rows.find(row => row.gameId === CC)?.softballGame).equals(true)
   })
 
   it('asks nothing for no games', async function () {

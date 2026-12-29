@@ -14,11 +14,7 @@ import {
   TeamStationClient
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
-import {
-  BASEBALL_GAME_RULES,
-  rulesForGame
-} from '../../common/gameRules/forGame'
-import { PRESETS } from '../../common/gameRules/presets'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { makeId } from '../../common/ids'
 import {
   SCORING_FEATURES,
@@ -32,6 +28,7 @@ import { migrateUp } from '../../migrate/runner'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
 import { mintUserId } from '../../test/historicalUserIds'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
+import { softballGame } from '../../test/softballRules'
 import type { Actor } from '../auth/sessions'
 import { hashToken, SESSION_COOKIE } from '../auth/tokens'
 import type { Database } from '../db/database'
@@ -1606,10 +1603,7 @@ describe('dictation route', function () {
 
   describe('per-game scoring tools', function () {
     const iPrideGame = makeId('game')
-    const iPride = rulesForGame({
-      homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
-      awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
-    })
+    const iPride = softballGame({ homeRunLimit: 1 })
 
     before(async function () {
       if (db == null) this.skip()
@@ -1691,8 +1685,7 @@ describe('dictation route', function () {
       expect(config.rosterTools).deep.equals(
         rosterToolSchema(BASEBALL_GAME_RULES)
       )
-      expect(config.rules?.presetId).equals('baseball')
-      expect(config.rules?.rules).deep.equals(BASEBALL_GAME_RULES.rules)
+      expect(config.rules).deep.equals(BASEBALL_GAME_RULES)
     })
   })
 })

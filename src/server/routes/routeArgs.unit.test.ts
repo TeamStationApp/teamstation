@@ -223,6 +223,8 @@ describe('the routes that read where a crossover counts', () => {
     await withQueryReplies(
       ({ sql }) => {
         if (!sql.includes('from "games"')) return []
+        // The rules its statistics were scored under: none locked.
+        if (sql.includes('locked_rules')) return []
         if (sql.startsWith('select "home_team_id"'))
           expect(sql).includes('"cross_division_id", "counts_in_both"')
         return [crossover]

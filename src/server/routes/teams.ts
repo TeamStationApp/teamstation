@@ -64,10 +64,10 @@ import {
 import { videoSearchDetails } from '../events/videoSearchDetails'
 import { whyEmpty } from '../events/whyEmpty'
 import { needsRulesUpdate, RULES_UPDATE_MESSAGE } from '../gameRules/gate'
-import { loadGameRules } from '../gameRules/loadGameRules'
+import { gameRulesBothWays } from '../gameRules/loadGameRules'
 import { resolvedFenceDistance } from '../games/fenceDistance'
 import { gameIsLive } from '../games/gameLive'
-import { doubleForfeitSql, officialResultOf } from '../games/officialResult'
+import { officialResultOf } from '../games/officialResult'
 import { gameAvailability } from '../games/rosterAvailability'
 import { hasRecapPlaysSql, hasScoringEventsSql } from '../games/scoringActivity'
 import { isWithdrawnKey, publicUserId } from '../games/withdrawn'
@@ -754,6 +754,11 @@ export function teamRoutes(
         // The guests are shown only to a member.
         reader: nonMemberView ? undefined : readerOf(actor)
       })
+      const mayScore =
+        !nonMemberView &&
+        roles != null &&
+        (canScore(roles, game.home_team_id) ||
+          canScore(roles, game.away_team_id))
       const answer = {
         id: game.id,
         umpires: await gameUmpires(
@@ -824,17 +829,14 @@ export function teamRoutes(
           : game.linescore,
         fenceDistanceFt: Number(game.resolved_fence_distance_ft),
         // The rules the game folds with: its locked ones once it has stored
-        // anything scored, else what it resolves to today.
-        rules: await loadGameRules(db, gameId),
+        // anything scored, else what it resolves to today. A scorer also
+        // reads those of the two teams the other way round.
+        ...(await gameRulesBothWays(db, gameId, mayScore)),
         assignedRoles: {
           away: assigned?.get(game.away_team_id)?.get(actor!.userId) ?? [],
           home: assigned?.get(game.home_team_id)?.get(actor!.userId) ?? []
         },
-        canScore:
-          !nonMemberView &&
-          roles != null &&
-          (canScore(roles, game.home_team_id) ||
-            canScore(roles, game.away_team_id)),
+        canScore: mayScore,
         canDj:
           !nonMemberView &&
           roles != null &&

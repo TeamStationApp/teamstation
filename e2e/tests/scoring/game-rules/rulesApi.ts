@@ -166,49 +166,62 @@ export async function rulesWorld(
   }
 }
 
+/** Checks a game's rules are iPride's, with `limit` home runs for each team. */
+export function expectIpride(
+  rules: GameRulesForGame | undefined,
+  limit: number,
+  what: string
+): void {
+  expect(rules?.rules.set, `${what}: the set`).equals('ipride')
+  expect(rules?.homeRunLimit, `${what}: the limits`).deep.equals({
+    home: limit,
+    away: limit
+  })
+}
+
 /**
  * The game's rules and detail read back, checked: its rules answer and its
- * detail carry `presetId`, `locked` is as given, and the detail names the
- * world's two teams (`Hosts …` at home, `Visitors …` away), which a
- * corrupted answer would not.
+ * detail are iPride's with `limit` home runs for each team, `locked` is as
+ * given, and the detail names the world's two teams (`Hosts …` at home,
+ * `Visitors …` away), which a corrupted answer would not.
  */
 export async function readBack(
   world: RulesWorld,
   gameId: string,
-  want: { presetId: string; locked: boolean },
+  want: { limit: number; locked: boolean },
   who: Person = 'scorer'
 ): Promise<void> {
   const rules = await world.call(who, 'GET', `/games/${gameId}/rules`)
   expect(rules.status, 'the game rules read').equals(200)
   expect(rules.body.locked, 'locked').equals(want.locked)
-  expect(rules.body.rules.presetId, 'the rules read').equals(want.presetId)
+  expectIpride(rules.body.rules, want.limit, 'the rules read')
   expect(rules.body.summary, 'the rules summary').a('string')
   const game = await world.call(who, 'GET', `/games/${gameId}`)
   expect(game.status, 'the game read').equals(200)
-  expect(game.body.rules?.presetId, "the game detail's rules").equals(
-    want.presetId
-  )
+  expectIpride(game.body.rules, want.limit, "the game detail's rules")
   expect(game.body.homeTeamName, 'the home team').match(/^Hosts /)
   expect(game.body.awayTeamName, 'the away team').match(/^Visitors /)
 }
 
-/** Sets the league's stored rules to `preset`, as its administrator. */
-export async function setLeaguePreset(
+/** Sets the league to iPride with a limit of `homeRunLimit`, as its administrator. */
+export async function setLeagueLimit(
   world: RulesWorld,
-  preset: string
+  homeRunLimit: number
 ): Promise<void> {
   const put = await world.call(
     'scorer',
     'PUT',
     `/groups/league/${world.league}`,
-    { gameRules: { preset } }
+    { gameRules: { set: 'ipride', homeRunLimit } }
   )
-  expect(put.status, `the league set to ${preset}`).equals(200)
+  expect(put.status, `the league's limit set to ${homeRunLimit}`).equals(200)
 }
 
 export interface RulesSession {
   /** Applies one pitch, `B` a ball. */
   pitch: (call: PitchCall) => void
+  /** Takes the last action back. */
+  undo: () => void
   /** Saves everything applied, and checks nothing was left unsaved. */
   flush: () => Promise<void>
   /** The rules the session's game folds with now. */
@@ -270,6 +283,10 @@ export async function openSession(
     pitch: call => {
       const action: PitchAction = { type: 'pitch', call }
       const problems = session.apply(action).problems
+      if (problems.length > 0) throw new Error(problems[0].message)
+    },
+    undo: () => {
+      const problems = session.undo().problems
       if (problems.length > 0) throw new Error(problems[0].message)
     },
     flush: async () => {

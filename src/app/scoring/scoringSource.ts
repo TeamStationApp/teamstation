@@ -30,6 +30,7 @@ import { gameRosterEntries } from '../../common/scoring/rosterAvailability'
 import {
   type EventStore,
   sameAction,
+  samePlayAction,
   type SaveChange,
   ScoringSession,
   type SessionLog,
@@ -126,9 +127,9 @@ function context(
 
 /**
  * A change as the app posts it: without `rules` when the game it was folded
- * for carried none (a detail from before Game Rules, or the game a phone-side
- * swap wrote), so the server locks the rules it resolves itself. The app
- * posts only rules the server served.
+ * for carried none (a detail from before Game Rules, or a game the phone
+ * swapped without knowing its other rules), so the server locks the rules it
+ * resolves itself. The app posts only rules the server served.
  */
 function servedOnly(change: SaveChange, served: boolean): SaveChange {
   if (served || change.rules === undefined) return change
@@ -417,6 +418,15 @@ export interface GameReads {
   server: () => Promise<StoredGame>
 }
 
+/** How many actions of the game's log its plays hold. */
+function actionsIn(stored: StoredGame): number {
+  return [...stored.plays, stored.currentPlay].reduce<number>((count, play) => {
+    const actions = (play as { teamStation?: { actions?: unknown } } | null)
+      ?.teamStation?.actions
+    return count + (Array.isArray(actions) ? actions.length : 0)
+  }, 0)
+}
+
 /**
  * The game as this build folds it (`ScoringSession.wholeChange`) once `log`,
  * the whole session log a build kept beside a save it queued, is played on
@@ -452,6 +462,18 @@ export async function rebuildGameEvents(
   ])
   if (away == null || home == null) return null
   const served = await reads.server()
+  // Under rules it is given, the log plays at the times it was scored at, as
+  // the scorer's own session played it, so two rebuilds of one log come out
+  // the same (`recoverRules` compares two). It opens where the server's plays
+  // end. Without them it plays now.
+  let at: Date | undefined
+  const playAt = (time: unknown): void => {
+    if (rules == null || typeof time !== 'string') return
+    const next = new Date(time)
+    // Play times run forward, whatever the log says.
+    if (at == null || next > at) at = next
+  }
+  playAt(log.times[actionsIn(served)])
   // Opened as the scoring screen opens it (`ServerScoringSource.open`): a
   // game with records is rebuilt from them, and one with none starts where
   // the scorer's own session did, from the teams' defaults.
@@ -472,6 +494,7 @@ export async function rebuildGameEvents(
       rules ?? game.rules ?? BASEBALL_GAME_RULES
     ),
     {
+      now: () => at ?? new Date(),
       requireCurrentSetup: true,
       reconcileSetup: (setup, state) =>
         reconcileRoster(
@@ -486,13 +509,18 @@ export async function rebuildGameEvents(
   )
   if (server.readOnly) return null
   const base = server.actions
+  // Under rules it is given, a change that landed by itself before the save
+  // that was refused is the log's own, though the server's read of it names
+  // its players and the log does not.
+  const same = rules == null ? sameAction : samePlayAction
   if (
     actions.length < base.length ||
-    base.some((action, i) => !sameAction(action, actions[i]))
+    base.some((action, i) => !same(action, actions[i]))
   )
     return null
   for (let i = base.length; i < actions.length; i++) {
     const time = log.times[i]
+    playAt(time)
     const applied = server.apply(
       actions[i],
       typeof time === 'string' ? { time } : {}

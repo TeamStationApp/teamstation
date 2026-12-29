@@ -42,12 +42,6 @@ import {
 } from '../umpires/UmpireSettingsCard'
 import { DivisionParticipations } from './DivisionParticipations'
 import { gameRulesRowLabel } from './gameRulesDraft'
-import {
-  type GameRulesSeed,
-  gameRulesSeedOf,
-  handedRead
-} from './GameRulesScreen'
-import { gameRulesReadOptions, noteGameRulesMove } from './gameRulesWrites'
 import { GroupGameSchedule } from './GroupGameSchedule'
 import { InvitationsWaiting } from './InvitationsWaiting'
 import { ManagementCard, type ManagementCardProps } from './ManagementCard'
@@ -87,16 +81,8 @@ export function GroupSettingsScreen({
   onLocation?: (ref: GroupRef) => void
   /** A division's or team's Playing Time Rules row: opens the rules. */
   onOpenPlayingTime?: (ref: { kind: 'division' | 'team'; id: string }) => void
-  /**
-   * The Game Rules row: opens the level's rules from what this screen holds,
-   * or, while it reads again (what it holds may predate a save on Game
-   * Rules), from that read, so Game Rules reads nothing of its own. After a
-   * failed read it hands nothing (`undefined`): Game Rules reads itself.
-   */
-  onOpenGameRules?: (
-    ref: GroupRef,
-    seed: GameRulesSeed | Promise<GameRulesSeed> | undefined
-  ) => void
+  /** The Game Rules row, where this level sets rules: opens them. */
+  onOpenGameRules?: (ref: GroupRef) => void
   onAddPeople?: (ref: GroupRef) => void
   onInvites?: (ref: GroupRef) => void
   onUmpires?: (screen: UmpireSettingsDestination) => void
@@ -170,13 +156,6 @@ export function GroupSettingsScreen({
   const lastName = useRef<string | undefined>(undefined)
   const lastGroup = useRef<string | undefined>(undefined)
   const working = useRef(false)
-  /**
-   * The read under way, which Game Rules opened meanwhile takes; cleared
-   * once it answers or fails, so a settled read is never handed on.
-   */
-  const pending = useRef<Promise<GroupDetail> | undefined>(undefined)
-  /** `detail` is what the latest read answered, not one before a failure. */
-  const fresh = useRef(false)
   const begin = useLatestRequest()
   const beginSave = useLatestRequest()
   const doubtName = (doubt: boolean): void => {
@@ -205,14 +184,9 @@ export function GroupSettingsScreen({
     // Release its UI lock; the stale completion cannot update this visit.
     working.current = false
     setBusy(false)
-    // Once this phone stored a Game Rules write, its copy predates it.
-    const read = client.group({ kind, id }, gameRulesReadOptions(client))
-    pending.current = read
-    read.then(
+    client.group({ kind, id }).then(
       value => {
         if (!current()) return
-        pending.current = undefined
-        fresh.current = true
         setDetail(value)
         const previousName = lastName.current
         if (!doubted.current)
@@ -231,16 +205,12 @@ export function GroupSettingsScreen({
           )
       },
       (error: unknown) => {
-        if (!current()) return
-        // What is shown may predate a Game Rules save: Game Rules opened
-        // now reads for itself.
-        pending.current = undefined
-        fresh.current = false
-        setError(
-          error instanceof Error
-            ? error.message
-            : 'Settings could not load. Retry.'
-        )
+        if (current())
+          setError(
+            error instanceof Error
+              ? error.message
+              : 'Settings could not load. Retry.'
+          )
       }
     )
   }, [client, kind, id, revision, reveals, begin, beginSave])
@@ -336,42 +306,21 @@ export function GroupSettingsScreen({
     setSeasonError('')
     setChoosingSeason(true)
   }
+  // The Game Rules row, where this level has rules of its own to set: a
+  // team's comes as it leaves its last division or its league, and goes as it
+  // joins one. Its words cross-fade when the set or where it comes from
+  // changes.
   const gameRulesLabel =
-    detail?.resolvedGameRules == null
-      ? null
+    detail?.gameRules === undefined || detail.resolvedGameRules == null
+      ? undefined
       : gameRulesRowLabel(detail.resolvedGameRules, detail.group.kind)
-  // The row's words cross-fade when the level its rules come from changes,
-  // as when its division joins or leaves a season, like the season row's.
-  // Held at its height through the swap, so a page scrolled to its end keeps
-  // its place on the web (`HeldThroughSwap`).
-  const gameRulesRow =
-    detail == null || gameRulesLabel == null ? null : (
-      <HeldThroughSwap shows={`game-rules:${gameRulesLabel}`}>
-        <Animated.View
-          key={`game-rules:${gameRulesLabel}`}
-          entering={FADE_IN}
-          exiting={FADE_OUT}
-        >
-          <ListRow
-            title={lstrings.game_rules_title}
-            subtitle={gameRulesLabel}
-            subtitleNumberOfLines={0}
-            disabled={busy}
-            onPress={() => {
-              const read = pending.current
-              onOpenGameRules?.(
-                { kind: detail.group.kind, id: detail.group.id },
-                read != null
-                  ? handedRead(read)
-                  : fresh.current
-                    ? gameRulesSeedOf(detail)
-                    : undefined
-              )
-            }}
-          />
-        </Animated.View>
-      </HeldThroughSwap>
-    )
+  const rulesRow = useLeaving(
+    useMemo(
+      () => (gameRulesLabel == null ? [] : [gameRulesLabel]),
+      [gameRulesLabel]
+    ),
+    gameRulesRowKey
+  )
   return (
     <Screen onScroll={handoff.handleScroll}>
       <View style={styles.page}>
@@ -392,12 +341,6 @@ export function GroupSettingsScreen({
               onAddPlayer={onAddPlayer}
               onCreatePlayer={onCreatePlayer}
             />
-            {gameRulesRow != null && (
-              <View style={styles.section}>
-                <SectionHeader title={lstrings.game_rules_rules_section} />
-                <ListCard>{gameRulesRow}</ListCard>
-              </View>
-            )}
             <Text style={styles.hint}>
               Only a current administrator can change these settings.
             </Text>
@@ -603,7 +546,37 @@ export function GroupSettingsScreen({
                       }}
                     />
                   )}
-                  {gameRulesRow}
+                  {rulesRow.entries.map(entry => (
+                    <Reveal
+                      key={entry.key}
+                      shown={entry.shown}
+                      appear={entry.fresh}
+                      onGone={() => {
+                        rulesRow.gone(entry.key)
+                      }}
+                    >
+                      <HeldThroughSwap shows={entry.item}>
+                        <Animated.View
+                          key={entry.item}
+                          entering={FADE_IN}
+                          exiting={FADE_OUT}
+                        >
+                          <ListRow
+                            title={lstrings.game_rules_title}
+                            subtitle={entry.item}
+                            subtitleNumberOfLines={0}
+                            disabled={busy}
+                            onPress={() => {
+                              onOpenGameRules?.({
+                                kind: detail.group.kind,
+                                id: detail.group.id
+                              })
+                            }}
+                          />
+                        </Animated.View>
+                      </HeldThroughSwap>
+                    </Reveal>
+                  ))}
                 </ListCard>
               </View>
               <ManagementCard
@@ -775,6 +748,8 @@ export function GroupSettingsScreen({
 }
 /** A line under a row is the only one of its kind there. */
 const line = (): string => 'line'
+/** The Game Rules row, the same one whatever its words. */
+const gameRulesRowKey = (): string => 'game-rules'
 
 /** The detail line of the Playing Time Rules row: whose rules apply. */
 export function playingTimeRowDetail(detail: GroupDetail): string {

@@ -1,3 +1,4 @@
+import { SOFTBALL_ERA_INNINGS } from '../common/gameRules/play'
 import { addStatCount, type StatExtras } from '../common/statExtras'
 import { BASEBALL_STAT_FLAGS, type StatFlags } from '../common/statFlags'
 
@@ -27,18 +28,16 @@ export interface StatRow {
    */
   eraInnings: number
   /**
-   * Whether the game's rules count MBA, so its figures count toward one.
-   * False until `withGameRules` reads the game's rules.
+   * Whether the game's locked rules are softball's, so its figures count
+   * toward MBA and the split by opponent. False until `withGameRules` reads
+   * them.
    */
-  mbaGame?: boolean
+  softballGame?: boolean
   /**
-   * The opponent's division and class as the game was locked (null for a
-   * game locked before divisions were recorded, or never locked), and its
-   * name. `withGameRules` clears the class of a game whose rules have no
-   * classification, so only classed games split by it.
+   * The opponent's division as the game was locked (null for a game locked
+   * before divisions were recorded, or never locked), and its name.
    */
   opponentDivisionId?: string | null
-  opponentDivisionClass?: string | null
   opponentDivisionName?: string | null
   /** When the game started, for the opponent-division split's order. */
   startAt?: Date | string | null
@@ -104,8 +103,6 @@ export interface BattingLine {
   sh: number
   /** Home runs over the limit: each an at-bat and an out. */
   hrx: number
-  /** Sacrifice slaps, which an on-base percentage leaves out too. */
-  sacSlap: number
 }
 
 export interface PitchingLine {
@@ -171,8 +168,7 @@ function emptyBatting(userId: string, teamId: string | null): BattingLine {
     fc: 0,
     pik: 0,
     firstPa: null,
-    hrx: 0,
-    sacSlap: 0
+    hrx: 0
   }
 }
 
@@ -236,7 +232,6 @@ export function battingLines(rows: StatRow[]): BattingLine[] {
     held.fc = addStatCount(held.fc, row.extra?.fc)
     held.pik = addStatCount(held.pik, row.extra?.pik)
     held.hrx += row.extra?.hrx ?? 0
-    held.sacSlap += row.extra?.sacSlap ?? 0
     if (row.extra?.firstPa != null)
       held.firstPa = Math.min(held.firstPa ?? Infinity, row.extra.firstPa)
     byPlayer.set(row.userId, held)
@@ -346,7 +341,7 @@ export interface MbaCounts {
 export function mbaCounts(rows: Iterable<StatRow>): Map<string, MbaCounts> {
   const counts = new Map<string, MbaCounts>()
   for (const row of rows) {
-    if (row.mbaGame !== true) continue
+    if (row.softballGame !== true) continue
     const held = counts.get(row.userId) ?? { ab: 0, h: 0, roe: 0 }
     held.ab += row.ab
     held.h += row.h
@@ -393,17 +388,13 @@ export function battingRates(
 
 /** What a game's locked rules say about its stat rows (`gameStatRules`). */
 export interface GameStatRule {
-  /** The locked ERA basis, or null to keep the division's, league's or 6. */
-  eraInnings: number | null
-  mba: boolean
-  /** Whether the locked preset has a classification, so the game splits. */
-  classed: boolean
+  softball: boolean
 }
 
 /**
- * Each row as its game's locked rules read it: the locked ERA basis over the
- * division's, whether the game counts MBA, and no opponent class for a game
- * whose preset has none. A row of a game missing from `byGame` is unchanged.
+ * Each row as its game's locked rules read it: a softball game's is marked
+ * so, and its ERA is over softball's innings whatever its division's. A
+ * Baseball game's row, or one missing from `byGame`, is unchanged.
  */
 export function withGameRules<T extends StatRow>(
   rows: T[],
@@ -412,20 +403,15 @@ export function withGameRules<T extends StatRow>(
   return rows.map(row => {
     const gameId = (row as { gameId?: unknown }).gameId
     const rule = typeof gameId === 'string' ? byGame.get(gameId) : undefined
-    if (rule == null) return row
-    return {
-      ...row,
-      eraInnings: rule.eraInnings ?? row.eraInnings,
-      mbaGame: rule.mba,
-      ...(rule.classed ? {} : { opponentDivisionClass: null })
-    }
+    return rule?.softball === true
+      ? { ...row, softballGame: true, eraInnings: SOFTBALL_ERA_INNINGS }
+      : row
   })
 }
 
 /** One opponent division's share of a player's batting. */
 export interface OpponentSplit {
-  class: string
-  divisionId: string | null
+  divisionId: string
   divisionName: string | null
   /** The latest game's start, ISO 8601. */
   startAt: string | null
@@ -443,11 +429,9 @@ const isoOf = (value: Date | string | null | undefined): string | null =>
       : new Date(value).toISOString()
 
 /**
- * A player's batting split by the opponent's division class, over the
- * classed games he came to the plate in: undefined unless they span more
- * than one class. Ordered by
- * class, then division name, then division id; MBA counted only over the
- * games that use it.
+ * A player's batting split by the opponent's division, over the softball
+ * games he came to the plate in: undefined unless they span more than one.
+ * Ordered by the division's name, then its id.
  */
 export function opponentSplits(
   rows: Iterable<StatRow>
@@ -456,16 +440,12 @@ export function opponentSplits(
     string,
     OpponentSplit & { mbaCounts: MbaCounts; latest: number }
   >()
-  const classes = new Set<string>()
   for (const row of rows) {
-    const cls = row.opponentDivisionClass
-    // A game he only pitched or ran in is no batting against its class.
-    if (cls == null || row.pa === 0) continue
-    classes.add(cls)
-    const divisionId = row.opponentDivisionId ?? null
-    const key = JSON.stringify([cls, divisionId])
-    const group = groups.get(key) ?? {
-      class: cls,
+    const divisionId = row.opponentDivisionId
+    // A game he only pitched or ran in is no batting against it.
+    if (row.softballGame !== true || divisionId == null || row.pa === 0)
+      continue
+    const group = groups.get(divisionId) ?? {
       divisionId,
       divisionName: row.opponentDivisionName ?? null,
       startAt: null,
@@ -479,11 +459,9 @@ export function opponentSplits(
     group.ab += row.ab
     group.h += row.h
     group.roe = addStatCount(group.roe, row.extra?.roe)
-    if (row.mbaGame === true) {
-      group.mbaCounts.ab += row.ab
-      group.mbaCounts.h += row.h
-      group.mbaCounts.roe = addStatCount(group.mbaCounts.roe, row.extra?.roe)
-    }
+    group.mbaCounts.ab += row.ab
+    group.mbaCounts.h += row.h
+    group.mbaCounts.roe = addStatCount(group.mbaCounts.roe, row.extra?.roe)
     const started = isoOf(row.startAt)
     const at = started == null ? -Infinity : Date.parse(started)
     if (at > group.latest) {
@@ -492,16 +470,15 @@ export function opponentSplits(
     }
     if (group.divisionName == null && row.opponentDivisionName != null)
       group.divisionName = row.opponentDivisionName
-    groups.set(key, group)
+    groups.set(divisionId, group)
   }
-  if (classes.size < 2) return undefined
+  if (groups.size < 2) return undefined
   const compare = (a: string | null, b: string | null): number =>
     (a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0
   return [...groups.values()]
     .sort(
       (a, b) =>
         [
-          compare(a.class, b.class),
           compare(a.divisionName, b.divisionName),
           compare(a.divisionId, b.divisionId)
         ].find(order => order !== 0) ?? 0

@@ -9,8 +9,9 @@ import {
   dropScratchDatabase,
   testDatabaseUrl
 } from '../../../migrate/testDatabase'
+import { ipride } from '../../../test/softballRules'
 import { type Database, makeDatabase } from '../../db/database'
-import { resolvedRulesForGame } from '../../gameRules/loadGameRules'
+import { resolvedGame } from '../../gameRules/loadGameRules'
 import { mayScheduleIn, scheduleRights } from '../../schedule/scheduleGames'
 import { gumboIdOf } from '../../users/insertUser'
 import type { FixtureManifest } from './accounts'
@@ -27,7 +28,7 @@ const MAILBOX = 'testmailbox@example.test'
 const scratchName = `teamstation_softball_game_${Date.now()}`
 const scratchUrl = testDatabaseUrl.replace(/\/[^/]*$/, `/${scratchName}`)
 
-const GAMES = ['cVsC', 'cVsA', 'aVsB', 'ownRules']
+const GAMES = ['cVsC', 'cVsA', 'aVsB']
 const DIVISIONS = ['divisionC', 'divisionA', 'divisionB']
 const TEAMS = ['hostsC', 'visitorsC', 'visitorsA', 'bees']
 const PEOPLE = ['scorekeeper', 'coach', 'reader', 'leagueAdmin']
@@ -86,14 +87,18 @@ describe('the softball-game world', function () {
       expect(accounts[role].userId, role).a('string').and.not.equals('')
   })
 
-  it('puts its three divisions in one term of an iPride C league, with their own rules and pairs', async function () {
+  it('puts its three divisions in one term of an iPride league that asks at game start, two with their own limit', async function () {
     const { ids } = world
     const league = await the()
       .selectFrom('leagues')
       .select('game_rules')
       .where('id', '=', ids.league)
       .executeTakeFirstOrThrow()
-    expect(league.game_rules).deep.equals({ preset: 'ipride.C' })
+    expect(league.game_rules).deep.equals({
+      set: 'ipride',
+      homeRunLimit: 1,
+      betweenDivisions: 'choose'
+    })
     const divisions = await the()
       .selectFrom('divisions')
       .select(['id', 'name', 'league_id', 'season_id', 'game_rules'])
@@ -106,35 +111,14 @@ describe('the softball-game world', function () {
     const byId = new Map(divisions.map(row => [row.id, row]))
     expect(byId.get(ids.divisionC)?.game_rules).equals(null)
     expect(byId.get(ids.divisionA)?.game_rules).deep.equals({
-      preset: 'ipride.A'
+      homeRunLimit: 5
     })
     expect(byId.get(ids.divisionB)?.game_rules).deep.equals({
-      preset: 'ipride.B'
+      homeRunLimit: 3
     })
     const terms = new Set(divisions.map(row => row.season_id))
     expect(terms.size, 'one term').equals(1)
     for (const row of divisions) expect(row.league_id).equals(ids.league)
-    const term = await the()
-      .selectFrom('seasons')
-      .select('division_pairs')
-      .where('id', '=', [...terms][0]!)
-      .executeTakeFirstOrThrow()
-    expect(term.division_pairs).deep.equals([
-      {
-        a: ids.divisionC,
-        b: ids.divisionA,
-        homeRuns: 'home',
-        runLimit: { runs: 5 },
-        exhibition: true
-      },
-      {
-        a: ids.divisionA,
-        b: ids.divisionB,
-        homeRuns: 'choose',
-        runLimit: 'off',
-        exhibition: false
-      }
-    ])
   })
 
   it('gives every team ten players with gumbo ids, a ten-fielder default lineup and its division', async function () {
@@ -191,7 +175,7 @@ describe('the softball-game world', function () {
     expect(leadoff).equals(Number(ids.hostsCGumbos.split(',')[0]))
   })
 
-  it('schedules four unscored games, ownRules storing its own override', async function () {
+  it('schedules three unscored games', async function () {
     const { ids } = world
     const games = await the()
       .selectFrom('games')
@@ -201,7 +185,7 @@ describe('the softball-game world', function () {
         'home_team_id',
         'division_id',
         'status',
-        'game_rules',
+        'home_run_rule',
         'locked_at',
         'currentPlay'
       ])
@@ -215,8 +199,7 @@ describe('the softball-game world', function () {
     const sides: Record<string, [string, string, string]> = {
       cVsC: ['visitorsC', 'hostsC', 'divisionC'],
       cVsA: ['visitorsA', 'hostsC', 'divisionC'],
-      aVsB: ['bees', 'visitorsA', 'divisionA'],
-      ownRules: ['visitorsC', 'hostsC', 'divisionC']
+      aVsB: ['bees', 'visitorsA', 'divisionA']
     }
     for (const key of GAMES) {
       const game = byId.get(ids[key])
@@ -229,52 +212,30 @@ describe('the softball-game world', function () {
       expect(game?.status, key).equals('scheduled')
       expect(game?.locked_at, `${key} is unscored`).equals(null)
       expect(game?.currentPlay, `${key} is unscored`).equals(null)
-      expect(game?.game_rules, key).deep.equals(
-        key === 'ownRules'
-          ? { preset: 'ipride.C', overrides: { ballsForWalk: 3 } }
-          : null
-      )
+      expect(game?.home_run_rule, `${key} is unanswered`).equals(null)
     }
   })
 
-  it('resolves each game through its teams’ divisions and the pairs', async function () {
+  it('resolves each game through its teams’ divisions, and asks between two', async function () {
     const { ids } = world
-    const c = await resolvedRulesForGame(the(), ids.cVsC)
-    expect(c.presetId).equals('ipride.C')
-    expect(c.homeRunLimit).deep.equals({ home: 1, away: 1 })
-    expect(c.exhibition).equals(false)
-    expect(c.pending).deep.equals([])
-    expect([c.divisions.home?.class, c.divisions.away?.class]).deep.equals([
-      'C',
-      'C'
-    ])
-    const cross = await resolvedRulesForGame(the(), ids.cVsA)
-    expect(cross.homeRunLimit, "the home team's limit").deep.equals({
-      home: 1,
-      away: 1
-    })
-    expect(cross.runsPerHalfInning?.runs, 'the run limit').equals(5)
-    expect(cross.exhibition).equals(true)
-    expect([
-      cross.divisions.home?.id,
-      cross.divisions.away?.id,
-      cross.divisions.away?.class
-    ]).deep.equals([ids.divisionC, ids.divisionA, 'A'])
-    const chosen = await resolvedRulesForGame(the(), ids.aVsB)
-    expect(chosen.pending).deep.equals(['homeRuns'])
-    expect(chosen.homeRunLimit, 'each its own until chosen').deep.equals({
-      home: 5,
-      away: 3
-    })
-    expect(chosen.runsPerHalfInning).equals(null)
-    expect(chosen.exhibition).equals(false)
-    expect([
-      chosen.divisions.home?.class,
-      chosen.divisions.away?.class
-    ]).deep.equals(['A', 'B'])
-    const own = await resolvedRulesForGame(the(), ids.ownRules)
-    expect(own.presetId).equals('ipride.C')
-    expect(own.rules.ballsForWalk).equals(3)
+    for (const [key, home, away, pending] of [
+      ['cVsC', 1, 1, []],
+      ['cVsA', 1, 5, ['homeRuns']],
+      ['aVsB', 5, 3, ['homeRuns']]
+    ] as const) {
+      const { rules, divisions } = await resolvedGame(the(), ids[key])
+      expect(rules, key).deep.equals({
+        rules: ipride({ homeRunLimit: home }),
+        homeRunLimit: { home, away },
+        pending,
+        answer: null
+      })
+      if (key === 'cVsA')
+        expect(divisions).deep.equals({
+          home: ids.divisionC,
+          away: ids.divisionA
+        })
+    }
   })
 
   it('gives each person their roles, and only the league admin the right to schedule', async function () {

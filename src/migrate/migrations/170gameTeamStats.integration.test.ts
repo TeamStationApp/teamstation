@@ -2,11 +2,6 @@ import { expect } from 'chai'
 import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
-import {
-  BASEBALL_GAME_RULES,
-  rulesForGame
-} from '../../common/gameRules/forGame'
-import { PRESETS } from '../../common/gameRules/presets'
 import { migrateDown, migrateUp } from '../runner'
 import {
   createMigratedDatabase,
@@ -14,31 +9,20 @@ import {
   testDatabaseUrl,
   testDatabaseUrlOf
 } from '../testDatabase'
-import {
-  migration167GameTeamStats as migration,
-  UP_167
-} from './167gameTeamStats'
+import { migration169GameTeamStats as migration } from './169gameTeamStats'
 import { migrations as all } from './index'
 
-const through167 = all.slice(
+const through168 = all.slice(
   0,
   all.findIndex(m => m.name === migration.name) + 1
 )
 
-const LEAGUE = 'lea_recount_league'
-const DIVISION = 'div_recount_division'
-const HOME = 'tem_recount_home'
-const AWAY = 'tem_recount_away'
-/** iPride C with a play; iPride C with none; Baseball with a play; unlocked with a play. */
-const IPRIDE_PLAYED = 'gam_recount_ipride'
-const IPRIDE_UNPLAYED = 'gam_recount_ipride_empty'
-const BASEBALL_PLAYED = 'gam_recount_baseball'
-const UNLOCKED_PLAYED = 'gam_recount_unlocked'
-
-const IPRIDE = rulesForGame({
-  homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
-  awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
-})
+const LEAGUE = 'lea_team_line_league'
+const DIVISION = 'div_team_line_division'
+const HOME = 'tem_team_line_home'
+const AWAY = 'tem_team_line_away'
+const FIRST = 'gam_team_line_1'
+const SECOND = 'gam_team_line_2'
 
 const TEAM_COLUMNS = [
   ['computed_at', 'timestamp with time zone', 'NO'],
@@ -49,7 +33,7 @@ const TEAM_COLUMNS = [
   ['team_id', 'text', 'NO']
 ]
 
-describe('167: a team’s own line, and the games an older builder counted as Baseball', function () {
+describe('168: a team’s own line in a game', function () {
   this.timeout(120000)
   const name = `teamstation_team_stats_${process.pid}_${Date.now()}`
   let admin: Pool | undefined
@@ -66,16 +50,9 @@ describe('167: a team’s own line, and the games an older builder counted as Ba
       await rows<{ table_name: string }>(
         `select table_name from information_schema.tables
         where table_schema = 'public'
-          and table_name in ('game_team_stats', 'game_stats_recount')
-        order by table_name`
+          and table_name = 'game_team_stats'`
       )
     ).map(row => row.table_name)
-  const listed = async (): Promise<string[]> =>
-    (
-      await rows<{ game_id: string }>(
-        'select game_id from game_stats_recount order by game_id'
-      )
-    ).map(row => row.game_id)
   const states = async (): Promise<unknown[]> =>
     await rows(
       `select game_id, requested_generation::int, built_generation::int, status
@@ -92,15 +69,15 @@ describe('167: a team’s own line, and the games an older builder counted as Ba
       this.skip()
       return
     }
-    await createMigratedDatabase(admin, name, through167.slice(0, -1))
+    await createMigratedDatabase(admin, name, through168.slice(0, -1))
     pool = new Pool({ connectionString: testDatabaseUrlOf(name), max: 4 })
     await live().query(
-      `insert into leagues (id, name) values ($1, 'Demo Recount League')`,
+      `insert into leagues (id, name) values ($1, 'Demo Team Line League')`,
       [LEAGUE]
     )
     await live().query(
       `insert into divisions (id, league_id, name, year, starts_on, ends_on, timezone)
-      values ($1, $2, 'Demo Recount', 2027, '2027-03-01', '2027-05-31', 'UTC')`,
+      values ($1, $2, 'Demo Team Line', 2027, '2027-03-01', '2027-05-31', 'UTC')`,
       [DIVISION, LEAGUE]
     )
     await live().query(
@@ -108,39 +85,18 @@ describe('167: a team’s own line, and the games an older builder counted as Ba
         ($1, 'Demo Home', $3), ($2, 'Demo Away', $3)`,
       [HOME, AWAY, LEAGUE]
     )
-    const locks: Array<[string, unknown]> = [
-      [IPRIDE_PLAYED, IPRIDE],
-      [IPRIDE_UNPLAYED, IPRIDE],
-      [BASEBALL_PLAYED, BASEBALL_GAME_RULES],
-      [UNLOCKED_PLAYED, null]
-    ]
-    for (const [id, rules] of locks) {
+    for (const id of [FIRST, SECOND]) {
       await live().query(
-        `insert into games (id, home_team_id, away_team_id, division_id, start_at,
-          locked_rules, locked_at)
-        values ($1, $2, $3, $4, '2027-04-01T18:00:00Z', $5::jsonb,
-          case when $5::jsonb is null then null else now() end)`,
-        [id, HOME, AWAY, DIVISION, rules == null ? null : JSON.stringify(rules)]
+        `insert into games (id, home_team_id, away_team_id, division_id, start_at)
+        values ($1, $2, $3, $4, '2027-04-01T18:00:00Z')`,
+        [id, HOME, AWAY, DIVISION]
       )
-      // Every game's stats are built; the migration requests none.
       await live().query(
         `insert into game_stats_state (game_id, requested_generation, built_generation, status)
         values ($1, 1, 1, 'built')`,
         [id]
       )
     }
-    for (const id of [IPRIDE_PLAYED, BASEBALL_PLAYED, UNLOCKED_PLAYED])
-      await live().query(
-        'insert into events (id, "gameId", gumbo) values ($1, $2, $3)',
-        [
-          `evt_${id}`,
-          id,
-          JSON.stringify({
-            about: { atBatIndex: 0, inning: 1, halfInning: 'top' },
-            result: { eventType: 'single', awayScore: 0, homeScore: 0 }
-          })
-        ]
-      )
   })
   after(async function () {
     pool?.end().catch(() => undefined)
@@ -151,28 +107,18 @@ describe('167: a team’s own line, and the games an older builder counted as Ba
     }
   })
 
-  it('creates the team table last, after the list and its insert', function () {
-    expect(UP_167).has.length(3)
-    expect(UP_167[0]).matches(/^create table game_stats_recount/)
-    expect(UP_167[1]).matches(/^insert into game_stats_recount/)
-    expect(UP_167.at(-1)).matches(/^create table game_team_stats/)
-  })
-
-  it('applies only 167, and nothing on a second run', async function () {
+  it('applies only 168, and nothing on a second run', async function () {
     const before = await states()
-    expect((await migrateUp(live(), through167)).applied).deep.equals([
+    expect((await migrateUp(live(), through168)).applied).deep.equals([
       migration.name
     ])
-    expect((await migrateUp(live(), through167)).applied).deep.equals([])
-    // No request: an older builder still serving has nothing to build.
+    expect((await migrateUp(live(), through168)).applied).deep.equals([])
+    // It asks for no game's stats again.
     expect(await states()).deep.equals(before)
   })
 
-  it('creates both tables, the team table with its columns, key and cascades', async function () {
-    expect(await tables()).deep.equals([
-      'game_stats_recount',
-      'game_team_stats'
-    ])
+  it('creates the table with its columns, key and cascades', async function () {
+    expect(await tables()).deep.equals(['game_team_stats'])
     const columns = await rows<{
       column_name: string
       data_type: string
@@ -209,25 +155,17 @@ describe('167: a team’s own line, and the games an older builder counted as Ba
     ])
   })
 
-  it('lists only the scored game locked with rules that do not fold like Baseball', async function () {
-    expect(await listed()).deep.equals([IPRIDE_PLAYED])
-  })
-
-  it('drops both tables on the way down, and lists the game again on the way up', async function () {
-    expect(await migrateDown(live(), through167)).deep.equals([migration.name])
+  it('drops the table on the way down, and makes it again on the way up', async function () {
+    expect(await migrateDown(live(), through168)).deep.equals([migration.name])
     expect(await tables()).deep.equals([])
-    expect((await migrateUp(live(), through167)).applied).deep.equals([
+    expect((await migrateUp(live(), through168)).applied).deep.equals([
       migration.name
     ])
-    expect(await tables()).deep.equals([
-      'game_stats_recount',
-      'game_team_stats'
-    ])
-    expect(await listed()).deep.equals([IPRIDE_PLAYED])
+    expect(await tables()).deep.equals(['game_team_stats'])
   })
 
   it('deletes a team line with its game, and with its team', async function () {
-    const OTHER = 'tem_recount_other'
+    const OTHER = 'tem_team_line_other'
     await live().query(
       `insert into teams (id, name, league_id) values ($1, 'Demo Other', $2)`,
       [OTHER, LEAGUE]
@@ -235,7 +173,7 @@ describe('167: a team’s own line, and the games an older builder counted as Ba
     await live().query(
       `insert into game_team_stats (game_id, team_id, pitch_r, pitch_er)
       values ($1, $2, 1, 0), ($1, $3, 2, 1), ($4, $3, 0, 0)`,
-      [IPRIDE_UNPLAYED, HOME, OTHER, BASEBALL_PLAYED]
+      [FIRST, HOME, OTHER, SECOND]
     )
     const left = async (): Promise<string[]> =>
       (
@@ -244,8 +182,8 @@ describe('167: a team’s own line, and the games an older builder counted as Ba
         )
       ).map(row => `${row.game_id} ${row.team_id}`)
     expect(await left()).has.length(3)
-    await live().query('delete from games where id = $1', [IPRIDE_UNPLAYED])
-    expect(await left()).deep.equals([`${BASEBALL_PLAYED} ${OTHER}`])
+    await live().query('delete from games where id = $1', [FIRST])
+    expect(await left()).deep.equals([`${SECOND} ${OTHER}`])
     await live().query('delete from teams where id = $1', [OTHER])
     expect(await left()).deep.equals([])
   })

@@ -56,18 +56,17 @@ describe('a player’s split rows', function () {
     expect(splits.batting.map(row => row.line.ab)).deep.equals([4, 4])
   })
 
-  it('gives each split’s rates its MBA when the flags ask, over that split’s MBA games', async function () {
+  it('gives each split’s rates its MBA when the flags ask, over that split’s softball games', async function () {
     const rows = [
       {
         ...line('tem_home', 'Hawks'),
         userId: 'usr_1',
-        mbaGame: true,
+        softballGame: true,
         extra: { roe: 1 }
       },
       {
         ...line('tem_away', 'Ravens'),
         userId: 'usr_1',
-        mbaGame: false,
         extra: { roe: 1 }
       }
     ]

@@ -1345,15 +1345,13 @@ describe('a forfeited game’s box score', function () {
     kind: 'forfeit' as const,
     forfeitingTeamId: gameFixture.homeTeamId,
     homeScore: 0,
-    awayScore: 7,
-    doubleForfeit: null
+    awayScore: 7
   }
   const doubleForfeit = {
     kind: 'doubleForfeit' as const,
     forfeitingTeamId: null,
     homeScore: 0,
-    awayScore: 0,
-    doubleForfeit: 'lossForBoth' as const
+    awayScore: 0
   }
   const box = { batting: [], pitching: [BLAIR], stats: undefined }
   const linescore = {
@@ -1406,7 +1404,6 @@ describe('the box score by the game’s rules', function () {
     wildPitch: false,
     illegalPitch: true,
     homeRunLimit: true,
-    sacrificeSlap: true,
     mba: true
   }
   const pitcher = (

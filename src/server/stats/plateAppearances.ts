@@ -1,7 +1,3 @@
-import {
-  BASEBALL_GAME_RULES,
-  type GameRulesForGame
-} from '../../common/gameRules/forGame'
 import type { GumboPlay } from '../../common/gumboPlay'
 import { isRecordedPitch, pitchCall } from '../../common/pitchStrike'
 import type { GameTeams } from '../events/eventWrite'
@@ -200,19 +196,12 @@ function basesBefore(plays: GumboPlay[]): Array<Map<Base, string> | null> {
 export function plateAppearances(
   plays: GumboPlay[],
   teams: GameTeams,
-  known: ReadonlySet<number>,
-  rules: GameRulesForGame = BASEBALL_GAME_RULES
+  known: ReadonlySet<number>
 ): PlateAppearance[] {
   const charged: ChargedPlay[] = []
-  const result = gameStatLines(
-    plays,
-    teams,
-    known,
-    play => {
-      charged.push(play)
-    },
-    rules
-  )
+  const result = gameStatLines(plays, teams, known, play => {
+    charged.push(play)
+  })
   // A game whose plays do not add up has no lines, and so no rows either.
   return result.kind === 'lines' ? rowsOf(plays, charged) : []
 }

@@ -5,7 +5,6 @@ import { applyAction } from '../../common/scoring/apply'
 import { statLines, strikeoutBatter } from '../../common/scoring/credits'
 import { finalDocumentOf } from '../../common/scoring/document'
 import { halfPitcher } from '../../common/scoring/earnedRuns'
-import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { overrideOf } from '../../common/scoring/lineup'
 import {
   baseIds,
@@ -20,6 +19,7 @@ import {
   setupOf
 } from '../../common/scoring/state'
 import { scoringSession } from '../../test/scoringSession'
+import { softballGame } from '../../test/softballRules'
 import { gameFixture } from './isUnscoredGame.test'
 import { overrideActions, overrideDraftOf, overrideHalf } from './overrideModel'
 import {
@@ -194,10 +194,7 @@ describe('override settings model', function () {
   })
   it('takes a pinch-hit batter who played SF off the field in a ten-fielder game', function () {
     const state = initial()
-    state.session.gameData.rules = {
-      ...BASEBALL_GAME_RULES,
-      rules: { ...BASEBALL_GAME_RULES.rules, fielders: 10 }
-    }
+    state.session.gameData.rules = softballGame({ missingBatter: 'skipped' })
     const away = state.session.liveData.boxscore.teams.away
     away.battingOrder = [1, 2, 3, 4, 5, 6, 7, 8]
     // The batter, 1, moves from the mound to SF.

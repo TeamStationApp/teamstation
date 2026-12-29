@@ -353,8 +353,7 @@ describe('the games feed', function () {
               kind: 'forfeit',
               forfeitingTeamId: 'tem_badgers',
               homeScore: 7,
-              awayScore: 0,
-              doubleForfeit: null
+              awayScore: 0
             }
           }),
           game('gam_double', {
@@ -366,8 +365,7 @@ describe('the games feed', function () {
               kind: 'doubleForfeit',
               forfeitingTeamId: null,
               homeScore: 0,
-              awayScore: 0,
-              doubleForfeit: 'lossForBoth'
+              awayScore: 0
             }
           })
         ],

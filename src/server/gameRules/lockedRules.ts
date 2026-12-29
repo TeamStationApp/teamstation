@@ -1,18 +1,19 @@
 import {
   BASEBALL_GAME_RULES,
   checkGameRulesForGame,
-  type GameDivision,
   type GameRulesForGame,
   type PendingChoice
 } from '../../common/gameRules/forGame'
-import { isPresetId } from '../../common/gameRules/presets'
-import { asGameChoices } from '../../common/gameRules/stored'
+import { SET_SETTINGS } from '../../common/gameRules/sets'
+import { isHomeRunAnswer } from '../../common/gameRules/stored'
 import {
-  cleanRule,
-  GAME_RULE_KEYS,
+  cleanSetting,
   type GameRules,
   isPlainObject,
-  ownValue
+  isRuleSet,
+  isSoftballSet,
+  ownValue,
+  SETTING_KEYS
 } from '../../common/gameRules/types'
 
 /**
@@ -33,27 +34,24 @@ export interface LockColumns {
 export const isLocked = (row: LockColumns): boolean =>
   row.locked_at != null || row.locked_rules != null
 
-/** A part of a lock that still reads, else Baseball's; a null reads. */
-function orBaseball<T>(value: T | undefined, baseball: T): T {
-  if (value === undefined) return baseball
-  return value
+/** What still reads of a lock's rules: its set's own value for the rest, and Baseball with no set. */
+function rulesLeft(raw: unknown): GameRules {
+  const given = isPlainObject(raw) ? raw : {}
+  const set = ownValue(given, 'set')
+  if (!isRuleSet(set) || !isSoftballSet(set)) return { set: 'baseball' }
+  const settings: Record<string, unknown> = { ...SET_SETTINGS[set] }
+  for (const key of SETTING_KEYS) {
+    const value = cleanSetting(key, ownValue(given, key))
+    if (value !== undefined) settings[key] = value
+  }
+  const rules: unknown = { set, ...settings }
+  return rules as GameRules
 }
-
-const divisionOf = (raw: unknown): GameDivision | null =>
-  isPlainObject(raw) &&
-  typeof raw.id === 'string' &&
-  raw.id !== '' &&
-  typeof raw.class === 'string'
-    ? { id: raw.id, class: raw.class }
-    : null
 
 /**
  * A stored lock, read so that it never stops being one: the lock itself
- * when it checks strictly, else every part of it that still reads and
- * Baseball's for the rest, with what did not check. A switch added after
- * the lock was written did not exist when its plays were folded, which
- * folded them as Baseball does there; a value that does not read at all
- * (not an object) is Baseball whole.
+ * when it checks strictly, else every part of it that still reads, with what
+ * did not check. A value that is not an object is Baseball whole.
  */
 export function readLock(raw: unknown): {
   rules: GameRulesForGame
@@ -64,55 +62,21 @@ export function readLock(raw: unknown): {
   } catch (error) {
     const problem = error instanceof Error ? error.message : String(error)
     if (!isPlainObject(raw)) return { rules: BASEBALL_GAME_RULES, problem }
-    const baseball = BASEBALL_GAME_RULES
-    const given = isPlainObject(raw.rules) ? raw.rules : {}
-    const rules: Partial<Record<keyof GameRules, unknown>> = {}
-    for (const key of GAME_RULE_KEYS)
-      rules[key] = orBaseball(
-        cleanRule(key, ownValue(given, key)),
-        baseball.rules[key]
-      )
     const limits = isPlainObject(raw.homeRunLimit) ? raw.homeRunLimit : {}
-    const divisions = isPlainObject(raw.divisions) ? raw.divisions : {}
-    const pending = Array.isArray(raw.pending)
-      ? [
-          ...new Set(
-            raw.pending.filter(
-              (item): item is PendingChoice =>
-                item === 'homeRuns' || item === 'runLimit'
-            )
-          )
-        ]
-      : baseball.pending
-    const presetId = ownValue(raw, 'presetId')
-    const exhibition = ownValue(raw, 'exhibition')
+    const limit = (side: 'home' | 'away'): number | null =>
+      cleanSetting('homeRunLimit', ownValue(limits, side)) ?? null
+    const asks: PendingChoice[] =
+      Array.isArray(raw.pending) && raw.pending.includes('homeRuns')
+        ? ['homeRuns']
+        : []
+    const answer = ownValue(raw, 'answer')
     return {
-      rules: checkGameRulesForGame({
-        presetId: isPresetId(presetId) ? presetId : baseball.presetId,
-        rules,
-        homeRunLimit: {
-          home: orBaseball(
-            cleanRule('homeRunLimit', ownValue(limits, 'home')),
-            baseball.homeRunLimit.home
-          ),
-          away: orBaseball(
-            cleanRule('homeRunLimit', ownValue(limits, 'away')),
-            baseball.homeRunLimit.away
-          )
-        },
-        runsPerHalfInning: orBaseball(
-          cleanRule('runsPerHalfInning', ownValue(raw, 'runsPerHalfInning')),
-          baseball.runsPerHalfInning
-        ),
-        exhibition:
-          typeof exhibition === 'boolean' ? exhibition : baseball.exhibition,
-        pending,
-        choices: asGameChoices(ownValue(raw, 'choices')),
-        divisions: {
-          home: divisionOf(ownValue(divisions, 'home')),
-          away: divisionOf(ownValue(divisions, 'away'))
-        }
-      }),
+      rules: {
+        rules: rulesLeft(raw.rules),
+        homeRunLimit: { home: limit('home'), away: limit('away') },
+        pending: asks,
+        answer: isHomeRunAnswer(answer) ? answer : null
+      },
       problem
     }
   }
@@ -135,7 +99,7 @@ export function lockedRulesOf(
   if (problem != null && !reported.has(gameId)) {
     reported.add(gameId)
     console.error(
-      `game rules: game ${gameId}'s locked rules do not check (${problem}); folding with what still reads, and Baseball's for the rest`
+      `game rules: game ${gameId}'s locked rules do not check (${problem}); folding with what still reads`
     )
   }
   return rules

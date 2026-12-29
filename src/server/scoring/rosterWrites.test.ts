@@ -8,6 +8,7 @@ import {
 import { newSetup } from '../../common/scoring/lineup'
 import type { SessionContext, StoredGame } from '../../common/scoring/session'
 import type { GameSetup } from '../../common/scoring/state'
+import { softballGame } from '../../test/softballRules'
 import { assertAuthoredRosters } from './rosterWrites'
 
 describe('the placements a saved setup authors', function () {
@@ -23,10 +24,7 @@ describe('the placements a saved setup authors', function () {
       shortName: 'Mike T'
     }))
   const setup = newSetup(teams, { away: roster(101), home: roster(110) })
-  const TEN: GameRulesForGame = {
-    ...BASEBALL_GAME_RULES,
-    rules: { ...BASEBALL_GAME_RULES.rules, fielders: 10 }
-  }
+  const TEN = softballGame({ missingBatter: 'skipped' })
   const contextOf = (rules: GameRulesForGame): SessionContext => ({
     gamePk: 'gam_authored_rosters',
     teams,

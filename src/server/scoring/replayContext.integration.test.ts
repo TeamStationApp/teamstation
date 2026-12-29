@@ -17,6 +17,7 @@ import { userIdOfGumbo } from '../../common/userId'
 import { mintUserId } from '../../test/historicalUserIds'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { after as afterActions, ball, close } from '../../test/scoringGames'
+import { softballGame } from '../../test/softballRules'
 import { statsDatabase } from '../../test/statsDatabase'
 import { lineupContext } from '../events/teamLineups'
 import { loadGameRules } from '../gameRules/loadGameRules'
@@ -85,13 +86,13 @@ describe('the rules a game is replayed under', function () {
         display_name: `Demo Player ${i + 1}`
       }))
     )
-    // The game's division joins a league of iPride C, ten fielders.
+    // The game's division joins an iPride league, ten fielders.
     await fixture.db
       .insertInto('leagues')
       .values({
         id: LEAGUE,
         name: 'Demo Rules League',
-        game_rules: JSON.stringify({ preset: 'ipride.C' })
+        game_rules: JSON.stringify({ set: 'ipride', homeRunLimit: 1 })
       })
       .execute()
     await fixture.db
@@ -100,8 +101,7 @@ describe('the rules a game is replayed under', function () {
       .where('id', '=', DIVISION)
       .execute()
     rules = await loadGameRules(fixture.db, GAME_ID)
-    expect(rules.presetId).equals('ipride.C')
-    expect(rules.rules.fielders).equals(10)
+    expect(rules).deep.equals(softballGame({ homeRunLimit: 1 }))
   })
 
   it('carries the game’s rules in the context of a game with a stored record', async function () {
@@ -239,7 +239,7 @@ describe('the rules a game is replayed under', function () {
     expect(locked).deep.equals(rules)
     await fixture.db
       .updateTable('leagues')
-      .set({ game_rules: JSON.stringify({ preset: 'ipride.A' }) })
+      .set({ game_rules: JSON.stringify({ set: 'ipride', homeRunLimit: 5 }) })
       .where('id', '=', LEAGUE)
       .execute()
     try {
@@ -254,13 +254,13 @@ describe('the rules a game is replayed under', function () {
       ).deep.equals(locked)
       // Released, the game reads its league's new rules.
       await releaseGameRules(fixture.db, GAME_ID)
-      expect(
-        (await contextParts(fixture.db, GAME_ID, GAME)).rules.presetId
-      ).equals('ipride.A')
+      expect((await contextParts(fixture.db, GAME_ID, GAME)).rules).deep.equals(
+        softballGame({ homeRunLimit: 5 })
+      )
     } finally {
       await fixture.db
         .updateTable('leagues')
-        .set({ game_rules: JSON.stringify({ preset: 'ipride.C' }) })
+        .set({ game_rules: JSON.stringify({ set: 'ipride', homeRunLimit: 1 }) })
         .where('id', '=', LEAGUE)
         .execute()
     }

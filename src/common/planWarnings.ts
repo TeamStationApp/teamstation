@@ -58,7 +58,7 @@ export interface PlanWarningsInput {
    * The game rules that say how many the team fields; absent, baseball's
    * nine. A cell outside its positions is fielded nowhere.
    */
-  gameRules?: Pick<GameRules, 'fielders'>
+  gameRules?: GameRules
   /**
    * The innings the game has reached: its current one while it is in
    * progress, its last once it is final.

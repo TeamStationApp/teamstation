@@ -1,9 +1,9 @@
 import { DID_BY_TYPE } from '../describePlay'
+import { STRIKES_FOR_OUT } from '../gameRules/play'
 import type { GumboEventType } from '../gumboEventTypes'
 import type { ScoringAction } from '../scoring/actions'
 import { applyAction } from '../scoring/apply'
 import { positionOf } from '../scoring/credits'
-import { rulesOf } from '../scoring/gameRules'
 import { ordinal } from '../scoring/lineup'
 import { trajectoryOf } from '../scoring/rules'
 import {
@@ -202,8 +202,7 @@ function pitchSentence(
   detail: RuleDetail | undefined
 ): string {
   const strikes = before.liveData.linescore.strikes
-  const { strikesForOut } = rulesOf(after).rules
-  const last = spoken(strikesForOut)
+  const last = spoken(STRIKES_FOR_OUT)
   if (type === 'walk' || type === 'intent_walk')
     return `Ball four, ${batter} walks.`
   if (type === 'hit_by_pitch') return `${batter} is hit by the pitch.`
@@ -229,7 +228,7 @@ function pitchSentence(
     case 'U':
       return `Hit by his own ball, ${now}.`
     default:
-      return strikes === strikesForOut - 1
+      return strikes === STRIKES_FOR_OUT - 1
         ? `Fouled off, still ${now}.`
         : `Foul ball, ${now}.`
   }

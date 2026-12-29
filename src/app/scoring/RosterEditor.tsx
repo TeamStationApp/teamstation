@@ -34,6 +34,7 @@ import type {
   TeamStationClient
 } from '../../common/api'
 import type { GamePlan } from '../../common/gamePlan'
+import { emptySpotIsOut } from '../../common/gameRules/play'
 import { playerAddToldWords } from '../../common/notifications'
 import {
   type ExistingRosterPlayer,
@@ -1010,7 +1011,7 @@ export function RosterEditor({
       next.liveData.boxscore.teams[side].battingOrder.splice(index, 1)
     })
   }
-  const emptySpots = rulesOf(draft).rules.shortLineup === 'automaticOut'
+  const emptySpots = emptySpotIsOut(rulesOf(draft).rules)
   // From the first pitch the lineup can't be reordered by insertion or have
   // players removed (no Clear and no X): a player dropped on a row replaces
   // the batter in that slot, and a late arrival can still be added at the end.

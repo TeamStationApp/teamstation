@@ -106,8 +106,7 @@ export const EVENT_CLASS: Record<
   ts_at_bat_ended: { countable: false },
   ts_hr_over_limit: { countable: true },
   illegal_pitch: { countable: false },
-  ts_automatic_out: { countable: true },
-  sac_slap: { countable: true }
+  ts_automatic_out: { countable: true }
 }
 
 function classOf(

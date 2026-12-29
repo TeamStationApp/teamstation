@@ -55,7 +55,6 @@ export const STORED_PLAN_CELLS = [
   'CF',
   'RF',
   'SF',
-  'EF',
   'DH',
   'EH'
 ] as const
@@ -63,9 +62,7 @@ export const STORED_PLAN_CELLS = [
 export type PlanCell = (typeof STORED_PLAN_CELLS)[number] | ''
 
 /** The cells a team's plan offers: its fielders' positions, then DH and EH. */
-export function planCellsFor(
-  rules: Pick<GameRules, 'fielders'>
-): readonly PlanCell[] {
+export function planCellsFor(rules: GameRules): readonly PlanCell[] {
   const positions = positionsFor(rules)
   return STORED_PLAN_CELLS.filter(
     cell => !isPosition(cell) || positions.includes(cell)
@@ -164,7 +161,7 @@ export const asPlanColumnCell: Cleaner<PlanColumnCell> = asObject({
 export function planColumn(
   plan: Pick<GamePlan, 'innings' | 'rows'>,
   inning: number,
-  rules: Pick<GameRules, 'fielders'> = BASEBALL_GAME_RULES.rules
+  rules: GameRules = BASEBALL_GAME_RULES.rules
 ): PlanColumnCell[] {
   if (inning < 1 || inning > plan.innings || !planHasPositions(plan, rules))
     return []
@@ -188,7 +185,7 @@ export function planColumn(
  */
 export function columnPlan(
   column: readonly PlanColumnCell[],
-  rules: Pick<GameRules, 'fielders'> = BASEBALL_GAME_RULES.rules
+  rules: GameRules = BASEBALL_GAME_RULES.rules
 ): GamePlan {
   const rows = column.map(({ player, cell }) => ({ player, cells: [cell] }))
   return { enabled: planHasPositions({ rows }, rules), innings: 1, rows }
@@ -200,7 +197,7 @@ export function columnPlan(
  */
 export function planHasPositions(
   plan: Pick<GamePlan, 'rows'>,
-  rules: Pick<GameRules, 'fielders'> = BASEBALL_GAME_RULES.rules
+  rules: GameRules = BASEBALL_GAME_RULES.rules
 ): boolean {
   const positions: readonly string[] = positionsFor(rules)
   return plan.rows.some(row => row.cells.some(cell => positions.includes(cell)))
@@ -422,7 +419,7 @@ export function planPlayerKey(player: LineupPlayer): string {
  */
 export function plannedInnings(
   plan: Pick<GamePlan, 'innings' | 'rows'>,
-  rules: Pick<GameRules, 'fielders'> = BASEBALL_GAME_RULES.rules
+  rules: GameRules = BASEBALL_GAME_RULES.rules
 ): boolean[] {
   const positions: readonly string[] = positionsFor(rules)
   return Array.from({ length: plan.innings }, (_, inning) =>
@@ -463,7 +460,7 @@ function duplicatedIn(
 export function planPositionErrors(
   plan: Pick<GamePlan, 'innings' | 'rows'>,
   innings = plan.innings,
-  rules: Pick<GameRules, 'fielders'> = BASEBALL_GAME_RULES.rules
+  rules: GameRules = BASEBALL_GAME_RULES.rules
 ): PlanPositionError[] {
   const cells = planCellsFor(rules)
   const required = cells.filter(cell => isPosition(cell))
@@ -526,7 +523,7 @@ export function inningDefense(
   players: Readonly<
     Record<number, Pick<GamePlayer, 'id' | 'fullName' | 'jersey' | 'local'>>
   >,
-  rules: Pick<GameRules, 'fielders'> = BASEBALL_GAME_RULES.rules
+  rules: GameRules = BASEBALL_GAME_RULES.rules
 ): Partial<Record<Position, number | null>> | null {
   if (inning < 1 || inning > plan.innings) return null
   const order = side.battingOrder.filter(id => players[id] != null)

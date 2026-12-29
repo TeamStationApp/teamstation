@@ -372,7 +372,6 @@ function emptyLine(batter: LineupBatter, teamId: string | null): BattingLine {
     sf: 0,
     sh: 0,
     hrx: 0,
-    sacSlap: 0,
     kl: null,
     roe: null,
     fc: null,

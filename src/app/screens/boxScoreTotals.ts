@@ -42,7 +42,6 @@ export function battingTotals(lines: readonly BattingLine[]): BattingLine {
     sf: sum('sf'),
     sh: sum('sh'),
     hrx: lines.reduce((total, line) => total + (line.hrx ?? 0), 0),
-    sacSlap: lines.reduce((total, line) => total + (line.sacSlap ?? 0), 0),
     kl: null,
     roe: null,
     fc: null,

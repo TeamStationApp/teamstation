@@ -39,8 +39,7 @@ export const DEFENSIVE_POSITION_NAMES: Record<Position, string> = {
   LF: 'left field',
   CF: 'center field',
   RF: 'right field',
-  SF: 'short fielder',
-  EF: 'extra fielder'
+  SF: 'short fielder'
 }
 
 export function DefensiveRosterSheet({

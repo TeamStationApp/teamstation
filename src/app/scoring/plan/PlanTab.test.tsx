@@ -10,6 +10,7 @@ import {
   type GamePlan,
   type PlanCell
 } from '../../../common/gamePlan'
+import { BASEBALL_GAME_RULES } from '../../../common/gameRules/forGame'
 import { EMPTY_PLAN_SAME_DAY } from '../../../common/planWarnings'
 import {
   DEFAULT_PLAYING_TIME_RULES,
@@ -21,6 +22,7 @@ import {
   preferMotion,
   restoreMotion
 } from '../../../test/heldSheets'
+import { ipride } from '../../../test/softballRules'
 import { drawnFrom, raised, stackCards } from '../../../test/stackedCards'
 import { onSteadyClock, steadily } from '../../../test/steadyClock'
 import {
@@ -65,7 +67,7 @@ const PLAN: GamePlan = {
 }
 const NO_RULES: PlanContext = {
   rules: null,
-  fielders: 9,
+  gameRules: BASEBALL_GAME_RULES.rules,
   sameDay: EMPTY_PLAN_SAME_DAY,
   status: 'scheduled'
 }
@@ -1132,7 +1134,7 @@ describe('the game plan tab', function () {
   })
 
   it('offers SF and counts it on for a ten-fielder team, and neither for Baseball', async function () {
-    await mount({ os: 'ios', context: { ...NO_RULES, fielders: 10 } })
+    await mount({ os: 'ios', context: { ...NO_RULES, gameRules: ipride() } })
     await press(byId('Plan cell 1-1'))
     expect(byId('Plan pick SF')).not.equals(null)
     await press(byId('Plan pick SF'))
@@ -1150,7 +1152,7 @@ describe('the game plan tab', function () {
 
   it('lists SF among a ten-fielder inning’s missing positions', async function () {
     await mount({
-      context: ruled({}, { fielders: 10 }),
+      context: ruled({}, { gameRules: ipride() }),
       plan: {
         ...PLAN,
         rows: [

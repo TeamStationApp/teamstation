@@ -4,11 +4,7 @@ import { Kysely, type KyselyPlugin, PostgresDialect } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
-import {
-  BASEBALL_GAME_RULES,
-  rulesForGame
-} from '../../common/gameRules/forGame'
-import { PRESETS } from '../../common/gameRules/presets'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { makeId } from '../../common/ids'
 import { emptyStatExtras } from '../../common/statExtras'
 import { BASEBALL_STAT_FLAGS, statFlagsOf } from '../../common/statFlags'
@@ -23,6 +19,7 @@ import {
 } from '../../test/crossDivisionWorld'
 import { asUserId, mintUserId } from '../../test/historicalUserIds'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
+import { softballGame } from '../../test/softballRules'
 import type { Database } from '../db/database'
 import { attachInt8Parser } from '../db/int8'
 import {
@@ -1138,10 +1135,7 @@ describe('one player’s figures by the games’ rules', function () {
   this.timeout(60000)
   const name = `teamstation_statsrules_${Date.now()}`
   const url = adminUrl.replace(/\/[^/]*$/, `/${name}`)
-  const IPRIDE = rulesForGame({
-    homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
-    awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
-  })
+  const IPRIDE = softballGame({ homeRunLimit: 1 })
   const IPRIDE_FLAGS = statFlagsOf(IPRIDE.rules, IPRIDE.homeRunLimit)
   const divC = makeId('division')
   const divA = makeId('division')
@@ -1252,7 +1246,7 @@ describe('one player’s figures by the games’ rules', function () {
       divisionId: string,
       away: string,
       rules: unknown,
-      classes: [string, string, string, string],
+      divisions: [string, string],
       startAt: string
     ): Record<string, unknown> => ({
       id,
@@ -1263,10 +1257,8 @@ describe('one player’s figures by the games’ rules', function () {
       status: 'final',
       locked_rules: JSON.stringify(rules),
       locked_at: new Date(startAt),
-      home_division_id: classes[0],
-      home_division_class: classes[1],
-      away_division_id: classes[2],
-      away_division_class: classes[3]
+      home_division_id: divisions[0],
+      away_division_id: divisions[1]
     })
     await db
       .insertInto('games')
@@ -1276,7 +1268,7 @@ describe('one player’s figures by the games’ rules', function () {
           divC,
           visitorsC,
           IPRIDE,
-          [divC, 'C', divC, 'C'],
+          [divC, divC],
           '2026-04-04T18:00:00Z'
         ),
         game(
@@ -1284,16 +1276,15 @@ describe('one player’s figures by the games’ rules', function () {
           divC,
           visitorsA,
           IPRIDE,
-          [divC, 'C', divA, 'A'],
+          [divC, divA],
           '2026-04-11T18:00:00Z'
         ),
-        // Baseball locks write each side's division name as its class.
         game(
           majorsGame,
           majors,
           visitorsC,
           BASEBALL_GAME_RULES,
-          [majors, 'Majors', minors, 'Minors'],
+          [majors, minors],
           '2026-04-18T18:00:00Z'
         ),
         game(
@@ -1301,7 +1292,7 @@ describe('one player’s figures by the games’ rules', function () {
           majors,
           visitorsA,
           BASEBALL_GAME_RULES,
-          [majors, 'Majors', majors, 'Majors'],
+          [majors, majors],
           '2026-04-25T18:00:00Z'
         )
       ] as never)
@@ -1383,7 +1374,7 @@ describe('one player’s figures by the games’ rules', function () {
     }
   })
 
-  it('answers the union of the flags, MBA over the MBA games, and a split by class', async function () {
+  it('answers the union of the flags, MBA over the softball games, and a split by the opponent’s division', async function () {
     const body = await ask(`/players/${userIdOfGumbo(kim)}/stats`, kim)
     // Baseball's stealing and iPride's MBA, from games under both.
     expect(body.statFlags).deep.include({ stealing: true, mba: true })
@@ -1392,7 +1383,6 @@ describe('one player’s figures by the games’ rules', function () {
     expect(body.batting.rates.mba).equals(0.571)
     expect(body.byOpponentDivision).deep.equals([
       {
-        class: 'A',
         divisionId: divA,
         divisionName: 'Demo A',
         startAt: '2026-04-11T18:00:00.000Z',
@@ -1402,7 +1392,6 @@ describe('one player’s figures by the games’ rules', function () {
         mba: 0.333
       },
       {
-        class: 'C',
         divisionId: divC,
         divisionName: 'Demo C',
         startAt: '2026-04-04T18:00:00.000Z',
@@ -1420,14 +1409,14 @@ describe('one player’s figures by the games’ rules', function () {
     expect(keys.at(-1)).equals('splits')
   })
 
-  it('answers iPride’s flags for the iPride games alone, and narrows by class', async function () {
+  it('answers iPride’s flags for the iPride games alone, and narrows by the opponent’s division', async function () {
     const body = await ask(
       `/players/${userIdOfGumbo(kim)}/stats?divisionId=${divC}`,
       kim
     )
     expect(body.statFlags).deep.equals(IPRIDE_FLAGS)
     const narrowed = await ask(
-      `/players/${userIdOfGumbo(kim)}/stats?opponentDivisionClass=A`,
+      `/players/${userIdOfGumbo(kim)}/stats?opponentDivisionId=${divA}`,
       kim
     )
     expect(narrowed.batting).deep.include({ ab: 3, h: 1 })
@@ -1439,7 +1428,7 @@ describe('one player’s figures by the games’ rules', function () {
     expect(byId.batting).deep.include({ ab: 4, h: 2 })
   })
 
-  it('answers Baseball’s flags for the narrowed Baseball games, reading the rules in two queries', async function () {
+  it('answers Baseball’s flags for the narrowed Baseball games, reading the rules in one query', async function () {
     statements.length = 0
     const body = await ask(
       `/players/${userIdOfGumbo(kim)}/stats?divisionId=${majors}`,
@@ -1447,7 +1436,7 @@ describe('one player’s figures by the games’ rules', function () {
     )
     expect(body.statFlags).deep.equals(BASEBALL_STAT_FLAGS)
     expect(body.batting.rates).not.has.property('mba')
-    expect(rulesReads()).has.length(2)
+    expect(rulesReads()).has.length(1)
   })
 
   it('splits no Baseball games, whatever their divisions are called', async function () {
@@ -1463,7 +1452,7 @@ describe('one player’s figures by the games’ rules', function () {
     }
   })
 
-  it('answers a division’s flags after its id, and a split batting line’s classes', async function () {
+  it('answers a division’s flags after its id, and a split batting line’s divisions', async function () {
     const body = await ask(`/divisions/${divC}/stats`, 'admin')
     expect(Object.keys(body).slice(0, 2)).deep.equals([
       'divisionId',
@@ -1475,8 +1464,10 @@ describe('one player’s figures by the games’ rules', function () {
     )
     expect(line.rates.mba).equals(0.571)
     expect(
-      line.byOpponentDivision.map((entry: { class: string }) => entry.class)
-    ).deep.equals(['A', 'C'])
+      line.byOpponentDivision.map(
+        (entry: { divisionId: string }) => entry.divisionId
+      )
+    ).deep.equals([divA, divC])
     for (const key of ['mbaAb', 'mbaH', 'mbaRoe'])
       expect(line).not.has.property(key)
   })

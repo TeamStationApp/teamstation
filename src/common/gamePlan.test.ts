@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { ipride } from '../test/softballRules'
 import type { LineupPlayer } from './api'
 import {
   addInning,
@@ -32,8 +33,7 @@ import {
 import { type Position, POSITIONS } from './scoring/state'
 
 /** A softball team's rules: ten fielders, SF the tenth. */
-const TEN = { fielders: 10 as const }
-const ELEVEN = { fielders: 11 as const }
+const TEN = ipride()
 
 const ruth: LineupPlayer = { gumboId: 3, fullName: 'Ruth B', jersey: '3' }
 const gehrig: LineupPlayer = { gumboId: 4, fullName: 'Gehrig L', jersey: '4' }
@@ -119,25 +119,26 @@ describe('game plan model', function () {
     })
 
     it('keeps S for SS on a baseball grid, and leaves it open beside SF', function () {
-      expect(completeCell('S', planCellsFor({ fielders: 9 }))).equals('SS')
+      expect(completeCell('S', planCellsFor(ipride({ fielders: 9 })))).equals(
+        'SS'
+      )
       expect(completeCell('s', planCellsFor(TEN))).equals(null)
       expect(completeCell('E', planCellsFor(TEN))).equals('EH')
-      expect(completeCell('E', planCellsFor(ELEVEN))).equals(null)
       expect(completeCell('C', planCellsFor(TEN))).equals('C')
       expect(completeCell('L', planCellsFor(TEN))).equals('LF')
     })
   })
 
   describe('planCellsFor', function () {
-    it('gives a baseball team the baseball cells, and a softball team SF and EF after RF', function () {
-      expect(planCellsFor({ fielders: 9 })).deep.equals(PLAN_CELLS)
+    it('gives a baseball team the baseball cells, and a softball team SF after RF', function () {
+      expect(planCellsFor(ipride({ fielders: 9 }))).deep.equals(PLAN_CELLS)
       expect(planCellsFor(TEN)).deep.equals([
         ...PLAN_CELLS.slice(0, 9),
         'SF',
         'DH',
         'EH'
       ])
-      expect(planCellsFor(ELEVEN)).deep.equals(STORED_PLAN_CELLS)
+      expect(planCellsFor(TEN)).deep.equals(STORED_PLAN_CELLS)
     })
 
     it('reads SF as a cell only on a grid that has it', function () {
@@ -278,11 +279,9 @@ describe('game plan model', function () {
     })
 
     it('counts only the positions the team fields: a Baseball plan of SF alone is off, a ten-fielder plan’s SF counts', function () {
-      const sfOnly = plan([[ruth, ['SF', '', 'EF']]])
+      const sfOnly = plan([[ruth, ['SF', '', '']]])
       expect(planHasPositions(sfOnly)).equals(false)
       expect(planHasPositions(sfOnly, TEN)).equals(true)
-      expect(planHasPositions(plan([[ruth, ['', 'EF']]]), TEN)).equals(false)
-      expect(planHasPositions(plan([[ruth, ['', 'EF']]]), ELEVEN)).equals(true)
       expect(asGamePlan({ ...sfOnly, enabled: true }).enabled).equals(false)
       expect(planColumn(sfOnly, 1)).deep.equals([])
       expect(planColumn(sfOnly, 1, TEN)).deep.equals([
@@ -293,10 +292,10 @@ describe('game plan model', function () {
       expect(columnPlan(column, TEN).enabled).equals(true)
     })
 
-    it('keeps a stored SF or EF cell', function () {
+    it('keeps a stored SF cell', function () {
       expect(
-        asGamePlan(sent([['SF', 'EF', 'P']], true)).rows[0].cells
-      ).deep.equals(['SF', 'EF', 'P'])
+        asGamePlan(sent([['SF', '', 'P']], true)).rows[0].cells
+      ).deep.equals(['SF', '', 'P'])
     })
 
     it('refuses a cell that is no value, and rows that miss an inning', function () {

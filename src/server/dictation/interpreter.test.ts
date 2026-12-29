@@ -3,10 +3,8 @@ import { describe, it } from 'mocha'
 
 import {
   BASEBALL_GAME_RULES,
-  type GameRulesForGame,
-  rulesForGame
+  type GameRulesForGame
 } from '../../common/gameRules/forGame'
-import { PRESETS } from '../../common/gameRules/presets'
 import {
   ACTION_TYPES,
   toolSchema,
@@ -22,6 +20,7 @@ import {
 } from '../../common/scoring/rosterCommands'
 import { DICTATION_VOCABULARY } from '../../common/scoring/vocabulary'
 import { placePhrases } from '../../test/dictationPlacePhrases'
+import { softballGame } from '../../test/softballRules'
 import {
   ASK_SCORER,
   asOpenAiTools,
@@ -5317,10 +5316,7 @@ describe('where the ball went and the pitch, in the prompt', function () {
 })
 
 describe("the plays a game's rules turn off", function () {
-  const iPride: GameRulesForGame = rulesForGame({
-    homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
-    awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
-  })
+  const iPride: GameRulesForGame = softballGame({ homeRunLimit: 1 })
   const runner = `On second: Ian K. #9 ${writtenTag(3)}.`
 
   it('drops a steal in an iPride game with "Stealing is off in this game." and keeps the rest', async function () {

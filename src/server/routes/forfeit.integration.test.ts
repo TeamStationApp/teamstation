@@ -8,10 +8,6 @@ import { Client } from 'pg'
 import { asGameDetail, TeamStationClient } from '../../common/api'
 import { type ApiKeyPermission, asApiKey } from '../../common/apiKeys'
 import { HttpError } from '../../common/errors'
-import {
-  asGameRulesForGame,
-  type GameRulesForGame
-} from '../../common/gameRules/forGame'
 import { asPostEventsBody } from '../../common/gumboPlay'
 import { makeId } from '../../common/ids'
 import {
@@ -38,7 +34,7 @@ import {
   gamePlaysDigest,
   postGamePlays
 } from '../events/postPlays'
-import { resolvedRulesForGame } from '../gameRules/loadGameRules'
+import { resolvedGame } from '../gameRules/loadGameRules'
 import { FORFEIT_HELD, SCORED_ELSEWHERE } from '../games/resetSwap'
 import { swapGameSides } from '../games/swapSides'
 import { scheduleGames } from '../schedule/scheduleGames'
@@ -63,7 +59,7 @@ import { gameRulesRoutes } from './gameRules'
  */
 type GameRow = Selectable<Database['games']>
 
-const SLOWPITCH = 'usaSoftball.slowpitch.mens.C'
+const SLOWPITCH = { set: 'usaSoftball' }
 const DIVISION_ADMIN = 106
 const LEAGUE_ADMIN = 107
 const HOME_ADMIN = 108
@@ -253,7 +249,7 @@ describe('forfeiting a game', function () {
         gamePk: gameId,
         teams: TEAMS,
         setup: setupOf(fixture()),
-        rules: await resolvedRulesForGame(f.h.db, gameId)
+        rules: (await resolvedGame(f.h.db, gameId)).rules
       },
       { setTimer: () => null, clearTimer: () => undefined }
     )
@@ -428,7 +424,7 @@ describe('forfeiting a game', function () {
     robins = await teamIn(f.divisionA, 'Demo Robins')
     await f.h.db
       .updateTable('divisions')
-      .set({ game_rules: JSON.stringify({ preset: SLOWPITCH }) })
+      .set({ game_rules: JSON.stringify(SLOWPITCH) })
       .where('id', '=', f.divisionA)
       .execute()
     await grant(DIVISION_ADMIN, 'division', f.divisionA, 'admin')
@@ -455,7 +451,7 @@ describe('forfeiting a game', function () {
     await f?.h.close()
   })
 
-  it('forfeits an unplayed slowpitch game 7–0 for a division admin, locking the rules it resolves to, and a Baseball game 9–0', async function () {
+  it('forfeits an unplayed slowpitch game 7–0 for a division admin, and a Baseball game 9–0, locking no rules', async function () {
     const game = await makeGame()
     expect((await row(game)).locked_rules).equals(null)
     const answer = await answerOf(
@@ -465,13 +461,11 @@ describe('forfeiting a game', function () {
       kind: 'forfeit',
       forfeitingTeamId: robins,
       homeScore: 7,
-      awayScore: 0,
-      doubleForfeit: null
+      awayScore: 0
     }
     expect(answer).deep.equals({ status: 'final', officialResult: result })
     const stored = await row(game)
-    expect(asGameRulesForGame(stored.locked_rules)?.presetId).equals(SLOWPITCH)
-    expect(stored.locked_at).instanceOf(Date)
+    expect([stored.locked_rules, stored.locked_at]).deep.equals([null, null])
     const detail = await detailOf(game)
     expect(detail).deep.include({
       status: 'final',
@@ -495,8 +489,7 @@ describe('forfeiting a game', function () {
       kind: 'forfeit',
       forfeitingTeamId: TEAMS.home.id,
       homeScore: 0,
-      awayScore: 9,
-      doubleForfeit: null
+      awayScore: 9
     })
   })
 
@@ -512,8 +505,7 @@ describe('forfeiting a game', function () {
       kind: 'forfeit',
       forfeitingTeamId: TEAMS.away.id,
       homeScore: 9,
-      awayScore: 0,
-      doubleForfeit: null
+      awayScore: 0
     })
     expect(await eventsOf(id)).deep.equals(plays)
     const stored = await row(id)
@@ -526,7 +518,7 @@ describe('forfeiting a game', function () {
     })
   })
 
-  it('enters a double forfeit 0–0, counted as the rules it locks say', async function () {
+  it('enters a double forfeit 0–0', async function () {
     const game = await makeGame()
     expect(
       (await answerOf(await forfeit(game, { both: true }))).officialResult
@@ -534,41 +526,8 @@ describe('forfeiting a game', function () {
       kind: 'doubleForfeit',
       forfeitingTeamId: null,
       homeScore: 0,
-      awayScore: 0,
-      doubleForfeit: 'lossForBoth'
+      awayScore: 0
     })
-    await f.h.db
-      .updateTable('divisions')
-      .set({
-        game_rules: JSON.stringify({
-          preset: SLOWPITCH,
-          overrides: { doubleForfeit: 'noResult' }
-        })
-      })
-      .where('id', '=', f.divisionA)
-      .execute()
-    try {
-      const noResult = await makeGame()
-      expect(
-        (await answerOf(await forfeit(noResult, { both: true }))).officialResult
-      ).deep.equals({
-        kind: 'doubleForfeit',
-        forfeitingTeamId: null,
-        homeScore: 0,
-        awayScore: 0,
-        doubleForfeit: 'noResult'
-      })
-      // The first stays as it was entered: its lock says lossForBoth.
-      expect((await detailOf(game)).officialResult?.doubleForfeit).equals(
-        'lossForBoth'
-      )
-    } finally {
-      await f.h.db
-        .updateTable('divisions')
-        .set({ game_rules: JSON.stringify({ preset: SLOWPITCH }) })
-        .where('id', '=', f.divisionA)
-        .execute()
-    }
   })
 
   it('undoes a forfeit to the status the game held, releasing the lock only of a game that stores nothing scored', async function () {
@@ -1230,27 +1189,6 @@ describe('forfeiting a game', function () {
     expect(await officialOf(id)).deep.equals({ status: 'scheduled', ...NONE })
   })
 
-  it('re-applies a forfeited game’s rules, re-folding its plays, and leaves it final with its result', async function () {
-    const { id, session } = await scoredGame()
-    session.close()
-    await answerOf(
-      await forfeit(id, { forfeitingTeamId: TEAMS.away.id }, LEAGUE_ADMIN)
-    )
-    const before = await officialOf(id)
-    const reapplied = await call(
-      'POST',
-      `/games/${id}/rules/reapply`,
-      undefined,
-      LEAGUE_ADMIN
-    )
-    expect(reapplied.status, await reapplied.clone().text()).equals(200)
-    expect(await officialOf(id)).deep.equals(before)
-    const rules: GameRulesForGame | null = asGameRulesForGame(
-      (await row(id)).locked_rules
-    )
-    expect(rules).deep.equals(await resolvedRulesForGame(f.h.db, id))
-  })
-
   it('resets a forfeited game TeamStation scored to scheduled with no result, refuses the reset of one with no plays, and a withdrawal leaves no result to count or undo', async function () {
     const { id, session } = await scoredGame()
     session.close()
@@ -1304,7 +1242,7 @@ describe('forfeiting a game', function () {
         year: 2027,
         starts_on: '2027-03-01',
         ends_on: '2027-05-31',
-        game_rules: JSON.stringify({ preset: SLOWPITCH })
+        game_rules: JSON.stringify(SLOWPITCH)
       })
       .execute()
     const larks = await teamIn(division, 'Demo Larks')

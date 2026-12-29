@@ -508,6 +508,14 @@ export default defineHarness({
         timeout: 15000
       })
       await m.assertVisible({ text: 'Save', timeout: 15000 })
+      // Back to the team rows at the top: the Forfeit section above Save names
+      // both teams too, and a tap there opens no team picker.
+      await m.scrollUntilVisible({
+        element: { text: 'Swap home and away' },
+        direction: 'UP',
+        maxScrolls: 20,
+        timeout: 15000
+      })
       const count = (await worldCounts(s)).teams
       const preview = `Demo Native Preview ${s.world.nonce}`
       await nativeTap(m, s.names.Eagles)

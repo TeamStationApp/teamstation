@@ -101,8 +101,7 @@ describe('ScheduleRow', function () {
           kind: 'forfeit',
           forfeitingTeamId: 'tem_away',
           homeScore: 7,
-          awayScore: 0,
-          doubleForfeit: null
+          awayScore: 0
         }
       })
     )
@@ -120,8 +119,7 @@ describe('ScheduleRow', function () {
           kind: 'doubleForfeit',
           forfeitingTeamId: null,
           homeScore: 0,
-          awayScore: 0,
-          doubleForfeit: 'lossForBoth'
+          awayScore: 0
         }
       })
     )
@@ -134,8 +132,7 @@ describe('ScheduleRow', function () {
       kind: 'forfeit' as const,
       forfeitingTeamId: 'tem_away',
       homeScore: 7,
-      awayScore: 0,
-      doubleForfeit: null
+      awayScore: 0
     }
     const sided = await render(
       row({

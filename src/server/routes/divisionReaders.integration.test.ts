@@ -1011,14 +1011,11 @@ describe('division standings with official results', function () {
         }),
         // The Wrens beat the Hawks 5–1.
         game(4, wrens, hawks, { home_score: 5, away_score: 1 }),
-        // A pair exhibition, flagged only in its locked rules: Hawks 10–0.
+        // An exhibition: Hawks 10–0.
         game(5, hawks, wrens, {
           home_score: 10,
           away_score: 0,
-          locked_rules: JSON.stringify({
-            ...BASEBALL_GAME_RULES,
-            exhibition: true
-          })
+          exhibition: true
         })
       ] as never)
       .execute()
@@ -1150,7 +1147,7 @@ describe('division standings with official results', function () {
       await f.h.db.deleteFrom('games').where('id', '=', ahead).execute()
     }
   })
-  it('leaves out a pair-exhibition game with includeExhibitions=false', async () => {
+  it('leaves out an exhibition game with includeExhibitions=false', async () => {
     expect(await standings('?includeExhibitions=false')).deep.equals([
       {
         teamId: wrens,

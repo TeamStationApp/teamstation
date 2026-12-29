@@ -9,10 +9,10 @@ import {
   testDatabaseUrl,
   testDatabaseUrlOf
 } from '../testDatabase'
-import { migration166OfficialResults as migration } from './166officialResults'
+import { migration168OfficialResults as migration } from './168officialResults'
 import { migrations as all } from './index'
 
-const through166 = all.slice(
+const through167 = all.slice(
   0,
   all.findIndex(m => m.name === migration.name) + 1
 )
@@ -49,7 +49,7 @@ interface Official {
   status_before_forfeit: string | null
 }
 
-describe('166: a final game holds an official result, whole, on its own sides', function () {
+describe('167: a final game holds an official result, whole, on its own sides', function () {
   this.timeout(120000)
   const name = `teamstation_official_results_${process.pid}_${Date.now()}`
   let admin: Pool | undefined
@@ -163,7 +163,7 @@ describe('166: a final game holds an official result, whole, on its own sides', 
       this.skip()
       return
     }
-    await createMigratedDatabase(admin, name, through166.slice(0, -1))
+    await createMigratedDatabase(admin, name, through167.slice(0, -1))
     pool = new Pool({ connectionString: testDatabaseUrlOf(name), max: 4 })
     await live().query(
       `insert into leagues (id, name) values ($1, 'Demo Official League')`,
@@ -184,11 +184,11 @@ describe('166: a final game holds an official result, whole, on its own sides', 
     }
   })
 
-  it('applies only 166, and nothing on a second run', async function () {
-    expect((await migrateUp(live(), through166)).applied).deep.equals([
+  it('applies only 167, and nothing on a second run', async function () {
+    expect((await migrateUp(live(), through167)).applied).deep.equals([
       migration.name
     ])
-    expect((await migrateUp(live(), through166)).applied).deep.equals([])
+    expect((await migrateUp(live(), through167)).applied).deep.equals([])
   })
 
   it('adds the five official columns, the five constraints and the trigger', async function () {
@@ -327,52 +327,27 @@ describe('166: a final game holds an official result, whole, on its own sides', 
     })
   })
 
-  it('drops the forfeit’s rules lock with the result only from a game that stores nothing scored', async function () {
-    const lock = {
-      locked_rules: JSON.stringify({ presetId: 'demo' }),
+  it('drops only the result: a lock and its plays stay', async function () {
+    const id = await insertGame({
+      ...forfeit,
+      locked_rules: JSON.stringify({ rules: { set: 'baseball' } }),
       locked_at: '2027-04-01T18:00:00Z',
-      home_division_class: 'demo'
-    }
-    const locks = async (id: string): Promise<unknown[]> => {
-      const [row] = await rows<Record<string, unknown>>(
-        `select locked_rules, locked_at, home_division_class from games
-        where id = $1`,
-        [id]
-      )
-      return [row.locked_rules, row.locked_at, row.home_division_class]
-    }
-    const unplayed = await insertGame({ ...forfeit, ...lock })
-    const lineupOnly = await insertGame({
-      ...forfeit,
-      ...lock,
-      currentPlay: JSON.stringify({
-        teamStation: { version: 2, actions: [{ type: 'lineup' }] }
-      })
+      home_division_id: 'div_locked'
     })
-    const pitched = await insertGame({
-      ...forfeit,
-      ...lock,
-      currentPlay: JSON.stringify({ playEvents: [{ isPitch: true }] })
+    await live().query(`update games set status = 'cancelled' where id = $1`, [
+      id
+    ])
+    expect(await official(id)).to.include({ status: 'cancelled', ...cleared })
+    const [row] = await rows<Record<string, unknown>>(
+      `select locked_rules, locked_at is not null as locked, home_division_id
+      from games where id = $1`,
+      [id]
+    )
+    expect(row).deep.equals({
+      locked_rules: { rules: { set: 'baseball' } },
+      locked: true,
+      home_division_id: 'div_locked'
     })
-    const played = await insertGame({ ...forfeit, ...lock })
-    await live().query(
-      `insert into events (id, "gameId", gumbo) values ($1, $2, $3)`,
-      [
-        'evt_official_played',
-        played,
-        JSON.stringify({ about: { atBatIndex: 0 } })
-      ]
-    )
-    await live().query(
-      `update games set status = 'cancelled' where id = any($1::text[])`,
-      [[unplayed, lineupOnly, pitched, played]]
-    )
-    for (const id of [unplayed, lineupOnly, pitched, played])
-      expect(await official(id)).to.include({ status: 'cancelled', ...cleared })
-    expect(await locks(unplayed)).deep.equals([null, null, null])
-    expect(await locks(lineupOnly)).deep.equals([null, null, null])
-    for (const id of [pitched, played])
-      expect((await locks(id))[0]).deep.equals({ presetId: 'demo' })
   })
 
   it('moves the forfeit to a team that takes the forfeiting side, and leaves it when the other side changes', async function () {
@@ -444,10 +419,22 @@ describe('166: a final game holds an official result, whole, on its own sides', 
   })
 
   it('drops every column, constraint, the trigger and its function on the way down', async function () {
-    expect(await migrateDown(live(), through166)).deep.equals([migration.name])
+    expect(await migrateDown(live(), through167)).deep.equals([migration.name])
     expect(await columns()).deep.equals([])
     expect(await constraints()).deep.equals([])
     expect(await triggers()).deep.equals([])
     expect(await functions()).deep.equals([])
+  })
+
+  it('goes up again on the games the way down left', async function () {
+    expect((await migrateUp(live(), through167)).applied).deep.equals([
+      migration.name
+    ])
+    expect(await columns()).has.length(5)
+    expect(await constraints()).deep.equals([...CONSTRAINTS].sort())
+    expect(await triggers()).deep.equals([TRIGGER])
+    expect(await functions()).deep.equals([TRIGGER])
+    const id = await insertGame(forfeit)
+    expect((await official(id)).official_result).equals('forfeit')
   })
 })

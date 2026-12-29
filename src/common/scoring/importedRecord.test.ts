@@ -3,9 +3,7 @@ import { readFileSync } from 'node:fs'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { rulesForGame } from '../gameRules/forGame'
-import { PRESETS } from '../gameRules/presets'
-import type { GameRules } from '../gameRules/types'
+import { ipride, softballGame } from '../../test/softballRules'
 import { asGumboPlay, type GumboPlay } from '../gumboPlay'
 import { usesOverrideSlots } from './actions'
 import { BASEBALL_GAME_RULES, type GameRulesForGame } from './gameRules'
@@ -1001,13 +999,13 @@ describe('records for imported plays', function () {
       homeRun(2, 3, 'in-park'),
       homeRun(3, 4)
     ]
-    // Baseball with a limit of one home run over the fence a side: the
+    // A limit of one home run over the fence a side: the
     // records are converted under the game's own rules, as the server does.
-    const chain = {
-      presetId: 'baseball' as const,
-      rules: { ...PRESETS.baseball.rules, homeRunLimit: 1 }
-    }
-    const limited = rulesForGame({ homeRules: chain, awayRules: chain })
+    const limited = softballGame({
+      homeRunLimit: 1,
+      startCount: '0-0',
+      fielders: 9
+    })
     const converted = convert(plays, false, limited)
     expect(
       plays.map(
@@ -1608,18 +1606,10 @@ describe('the setup an imported game starts from', function () {
         naming({ abbreviation: 'SF' }),
         ROSTERS,
         TEAMS,
-        {
-          ...BASEBALL_GAME_RULES.rules,
-          fielders: 10
-        }
+        ipride()
       )
       expect(setup.sides.home.defense.SF).equals(14)
       expect(setup.sides.home.defense.SS).equals(16)
-    })
-
-    const fielding = (fielders: 9 | 10 | 11): Pick<GameRules, 'fielders'> => ({
-      ...BASEBALL_GAME_RULES.rules,
-      fielders
     })
 
     it('reads the extension code 14 as no position in baseball, and as SF in a game that fields ten', function () {
@@ -1630,21 +1620,10 @@ describe('the setup an imported game starts from', function () {
           JSON.stringify(code)
         ).not.have.property('SF')
         expect(
-          importedSetup(sent, ROSTERS, TEAMS, fielding(10)).sides.home.defense
-            .SF,
+          importedSetup(sent, ROSTERS, TEAMS, ipride()).sides.home.defense.SF,
           JSON.stringify(code)
         ).equals(14)
       }
-    })
-
-    it('reads the extension code 15 as EF only in a game that fields eleven', function () {
-      const sent = naming({ code: '15' })
-      expect(
-        importedSetup(sent, ROSTERS, TEAMS, fielding(10)).sides.home.defense
-      ).not.have.property('EF')
-      expect(
-        importedSetup(sent, ROSTERS, TEAMS, fielding(11)).sides.home.defense.EF
-      ).equals(14)
     })
   })
 

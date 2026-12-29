@@ -144,15 +144,15 @@ export default defineHarness({
     'single-and-double': async ctx => {
       const s = await divisionOf(ctx)
       const { Hawks, Eagles, Comets } = s.ids
-      const preset = await apiAs(
+      const ruleSet = await apiAs(
         ctx,
         s.world,
         'admin',
         'PUT',
         `/groups/league/${s.ids.league}`,
-        { gameRules: { preset: 'usaSoftball.slowpitch.mens.C' } }
+        { gameRules: { set: 'usaSoftball' } }
       )
-      expect(preset.status, 'the league preset').equals(200)
+      expect(ruleSet.status, 'the league rules').equals(200)
       // The played game is the admin's newest, inside Home's three days; the
       // Eagles' game started yesterday, and the double forfeit is entered
       // ahead of its start, so it is not played (nor counted) yet and the
@@ -178,8 +178,7 @@ export default defineHarness({
         kind: 'forfeit',
         forfeitingTeamId: Eagles,
         homeScore: 7,
-        awayScore: 0,
-        doubleForfeit: null
+        awayScore: 0
       })
       const played = await forfeit(s, s.ids.cometsHawks, {
         forfeitingTeamId: Comets
@@ -188,16 +187,14 @@ export default defineHarness({
         kind: 'forfeit',
         forfeitingTeamId: Comets,
         homeScore: 0,
-        awayScore: 7,
-        doubleForfeit: null
+        awayScore: 7
       })
       const both = await forfeit(s, s.ids.managedGame, { both: true })
       expect(both.officialResult).deep.equals({
         kind: 'doubleForfeit',
         forfeitingTeamId: null,
         homeScore: 0,
-        awayScore: 0,
-        doubleForfeit: 'lossForBoth'
+        awayScore: 0
       })
       const detail = await apiAs(
         ctx,

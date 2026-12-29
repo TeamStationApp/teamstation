@@ -3,6 +3,12 @@ import {
   type GameDetail,
   type RosterEntry
 } from '../../common/api'
+import {
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame,
+  rulesForGame
+} from '../../common/gameRules/forGame'
+import type { GameRules } from '../../common/gameRules/types'
 import { copyState } from '../../common/scoring/state'
 
 /** The one practice game's id. No server game has it: theirs are UUIDs. */
@@ -29,6 +35,11 @@ export interface PracticeTeam {
   /** One of the two teams built into the app. */
   placeholder: boolean
   roster: RosterEntry[]
+  /**
+   * The rules it plays under, its division's, its league's or its own. A
+   * placeholder has none, nor a team whose rules could not be read.
+   */
+  rules?: GameRules
 }
 
 /**
@@ -37,6 +48,23 @@ export interface PracticeTeam {
  */
 export function practiceTeam(team: PracticeTeam): PracticeTeam {
   return { ...team, roster: team.roster.map(entry => copyState(entry)) }
+}
+
+/**
+ * The rules of a game between two practice teams, as of a real one: each team
+ * under its own, home run limit included, and one with none under the other
+ * team's. Nothing is asked at its start: which limit applies between two
+ * divisions is for a league's own games to say.
+ */
+function practiceRules(
+  away: PracticeTeam,
+  home: PracticeTeam
+): GameRulesForGame {
+  const homeRules = home.rules ?? away.rules
+  const awayRules = away.rules ?? home.rules
+  return homeRules == null || awayRules == null
+    ? BASEBALL_GAME_RULES
+    : rulesForGame({ homeRules, awayRules })
 }
 
 /** The game the scoring screen reads, between two practice teams. */
@@ -61,6 +89,7 @@ export function practiceGameDetail(
     homeScore: null,
     awayScore: null,
     ingestStatus: 'none',
-    ingestMessage: null
+    ingestMessage: null,
+    rules: practiceRules(away, home)
   })
 }

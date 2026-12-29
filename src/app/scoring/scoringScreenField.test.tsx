@@ -11,8 +11,7 @@ import {
 } from '../../common/api'
 import { tagTargets } from '../../common/eventTags'
 import { rulesForGame } from '../../common/gameRules/forGame'
-import { PRESETS } from '../../common/gameRules/presets'
-import type { GameRules } from '../../common/gameRules/types'
+import type { SoftballSettings } from '../../common/gameRules/types'
 import type { ScoringAction } from '../../common/scoring/actions'
 import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { storedRecordOf } from '../../common/scoring/gumbo'
@@ -32,6 +31,7 @@ import {
 import { leaveRosters } from '../../test/rosterSheet'
 import { F } from '../../test/scoringGames'
 import { scoringRoster, scoringSession } from '../../test/scoringSession'
+import { ipride, softballGame } from '../../test/softballRules'
 import { steadily } from '../../test/steadyClock'
 import { testCachingClient } from '../../test/testCachingClient'
 import { ENTER_MS } from '../components/stateMotion'
@@ -4501,11 +4501,11 @@ describe('a game’s length on the scoring screen', function () {
     await fadeDone()
   }
   const text = (): string => document.body.textContent ?? ''
-  /** An iPride C game at the start of the top of an inning. */
+  /** An iPride game at the start of the top of an inning. */
   const open = async (
     inning: number,
     [away, home]: [number, number],
-    change: Partial<GameRules> = {},
+    change: Partial<SoftballSettings> = {},
     outs = 0,
     begin: {
       prepare?: (session: ScoringSessionState) => void
@@ -4514,10 +4514,10 @@ describe('a game’s length on the scoring screen', function () {
   ): Promise<ScoringSession> => {
     const session = scoringSession(gameFixture)
     // The fixture's nine bat, a full lineup unless `change` asks for more.
-    const rules = { ...PRESETS['ipride.C'].rules, fullLineup: 9, ...change }
+    const rules = { ...ipride({ homeRunLimit: 1, fielders: 9 }), ...change }
     session.gameData.rules = rulesForGame({
-      homeRules: { presetId: 'ipride.C', rules },
-      awayRules: { presetId: 'ipride.C', rules }
+      homeRules: rules,
+      awayRules: rules
     })
     const line = session.liveData.linescore
     line.currentInning = inning
@@ -4534,7 +4534,7 @@ describe('a game’s length on the scoring screen', function () {
   }
 
   it('accepts a short lineup with its empty spot', async function () {
-    const live = await open(1, [0, 0], { fullLineup: 10 })
+    const live = await open(1, [0, 0], { fielders: 10 })
     expect(props().setupToast?.message).equals(
       'Only nine players in lineup. The empty spot is an automatic out.'
     )
@@ -4562,7 +4562,7 @@ describe('a game’s length on the scoring screen', function () {
     ]
     const endHalf: ScoringAction = { type: 'gameFlow', kind: 'endHalf' }
     // Eight have struck out: the ninth is up, with nobody on or out.
-    const live = await open(1, [0, 0], { fullLineup: 10 }, 0, {
+    const live = await open(1, [0, 0], { fielders: 10 }, 0, {
       prepare: session => {
         session.liveData.boxscore.teams.away.battingOrder.push(EMPTY_SPOT)
       },
@@ -4626,10 +4626,10 @@ describe('a game’s length on the scoring screen', function () {
     const told = new Set<(notice: OutboxNotice) => void>()
     // The spot after the batter up is empty: his strikeout brings its out.
     const session = scoringSession(gameFixture)
-    const rules = { ...PRESETS['ipride.C'].rules, fullLineup: 9 }
+    const rules = ipride({ homeRunLimit: 1, fielders: 9 })
     session.gameData.rules = rulesForGame({
-      homeRules: { presetId: 'ipride.C', rules },
-      awayRules: { presetId: 'ipride.C', rules }
+      homeRules: rules,
+      awayRules: rules
     })
     const { battingIndex, battingOrder } = session.liveData.boxscore.teams.away
     battingOrder[(battingIndex + 1) % battingOrder.length] = EMPTY_SPOT
@@ -4702,15 +4702,10 @@ describe('a home run under a home-run limit on the scoring screen', function () 
 
   it('takes the out past the limit at once, and holds the rule’s notice until Done', async function () {
     const session = scoringSession(gameFixture)
-    const rules = {
-      ...PRESETS['ipride.C'].rules,
-      fullLineup: 9,
+    session.gameData.rules = softballGame({
       homeRunLimit: 0,
-      overLimit: 'out' as const
-    }
-    session.gameData.rules = rulesForGame({
-      homeRules: { presetId: 'ipride.C', rules },
-      awayRules: { presetId: 'ipride.C', rules }
+      overLimit: 'out',
+      fielders: 9
     })
     const live = ScoringSession.start(memoryStore(), 'g1', session)
     const render = await mount({ open: async () => live })

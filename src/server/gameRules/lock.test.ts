@@ -3,11 +3,8 @@ import { describe, it } from 'mocha'
 
 import {
   BASEBALL_GAME_RULES,
-  type GameRulesForGame,
-  rulesForGame
+  type GameRulesForGame
 } from '../../common/gameRules/forGame'
-import type { PresetId } from '../../common/gameRules/presets'
-import { resolveGameRules } from '../../common/gameRules/resolve'
 import type { CurrentPlay } from '../../common/gumboPlay'
 import type { ScoringAction } from '../../common/scoring/actions'
 import {
@@ -18,14 +15,10 @@ import {
 } from '../../common/scoring/session'
 import { setupOf } from '../../common/scoring/state'
 import { game, TEAMS } from '../../test/scoringGames'
+import { softballGame } from '../../test/softballRules'
 import { RELEASED_LOCK, rulesChanged, storesScoring } from './lock'
 
-const gameOf = (presetId: PresetId): GameRulesForGame => {
-  const chain = resolveGameRules([
-    { level: 'division', stored: { preset: presetId } }
-  ])
-  return rulesForGame({ homeRules: chain, awayRules: chain })
-}
+const C = softballGame({ homeRunLimit: 1 })
 
 /** The at-bat a session leaves open after these actions. */
 async function scored(actions: ScoringAction[]): Promise<CurrentPlay> {
@@ -75,65 +68,31 @@ const roster: ScoringAction = {
 describe('the rules lock', function () {
   describe('rulesChanged', function () {
     it('is false for equal rules, whatever the order of their keys', function () {
-      const locked = gameOf('ipride.C')
-      expect(rulesChanged(locked, gameOf('ipride.C'))).equals(false)
-      expect(rulesChanged(locked, reversed(locked) as GameRulesForGame)).equals(
-        false
-      )
+      expect(rulesChanged(C, softballGame({ homeRunLimit: 1 }))).equals(false)
+      expect(rulesChanged(C, reversed(C) as GameRulesForGame)).equals(false)
     })
 
     it('is false for rules that differ only in what folds nothing', function () {
-      const snapshot: GameRulesForGame = {
-        ...BASEBALL_GAME_RULES,
-        divisions: {
-          home: { id: 'div_a', class: 'A' },
-          away: { id: 'div_b', class: 'B' }
-        }
-      }
-      // What a session that opens on Baseball posts to a game locked with its snapshot.
-      expect(rulesChanged(snapshot, BASEBALL_GAME_RULES)).equals(false)
-      for (const posted of [
-        {
-          ...BASEBALL_GAME_RULES,
-          presetId: 'usaSoftball.slowpitch.mens.A' as const
-        },
-        { ...BASEBALL_GAME_RULES, exhibition: true },
-        { ...BASEBALL_GAME_RULES, choices: { homeRuns: 'lower' as const } }
-      ])
-        expect(rulesChanged(BASEBALL_GAME_RULES, posted)).equals(false)
-    })
-
-    it('is false for rules that differ only in what folds no play: the forfeit score, decisions', function () {
-      const posted = {
-        ...BASEBALL_GAME_RULES,
-        rules: {
-          ...BASEBALL_GAME_RULES.rules,
-          forfeitScore: { winner: 7, loser: 0 },
-          decisions: 'ncaa' as const
-        }
-      }
-      expect(rulesChanged(BASEBALL_GAME_RULES, posted)).equals(false)
+      // Two answers that come to the same limits.
+      expect(rulesChanged(C, { ...C, answer: 'lower' })).equals(false)
+      // What a session that opens on Baseball posts.
+      expect(
+        rulesChanged(
+          { ...BASEBALL_GAME_RULES, homeRunLimit: { home: 2, away: null } },
+          BASEBALL_GAME_RULES
+        )
+      ).equals(false)
     })
 
     it('is true for rules that fold otherwise', function () {
-      const locked = BASEBALL_GAME_RULES
       for (const posted of [
-        { ...locked, rules: { ...locked.rules, stealing: false } },
-        { ...locked, homeRunLimit: { home: 2, away: null } },
-        { ...locked, homeRunLimit: { home: null, away: 2 } },
-        {
-          ...locked,
-          runsPerHalfInning: {
-            runs: 5,
-            innings: 'all' as const,
-            exemptLastAndExtra: false
-          }
-        },
-        { ...locked, pending: ['homeRuns' as const] }
+        BASEBALL_GAME_RULES,
+        softballGame({ homeRunLimit: 5 }),
+        softballGame({ homeRunLimit: 1, twoStrikeFoul: 'out' }),
+        { ...C, homeRunLimit: { home: 1, away: 2 } },
+        { ...C, pending: ['homeRuns' as const] }
       ])
-        expect(rulesChanged(locked, posted)).equals(true)
-      // Home-run limits 1 and 5.
-      expect(rulesChanged(gameOf('ipride.C'), gameOf('ipride.A'))).equals(true)
+        expect(rulesChanged(C, posted)).equals(true)
     })
   })
 
@@ -157,14 +116,12 @@ describe('the rules lock', function () {
     })
   })
 
-  it('releases exactly the six lock columns', function () {
+  it('releases exactly the four lock columns', function () {
     expect(RELEASED_LOCK).deep.equals({
       locked_rules: null,
       locked_at: null,
       home_division_id: null,
-      away_division_id: null,
-      home_division_class: null,
-      away_division_class: null
+      away_division_id: null
     })
   })
 })

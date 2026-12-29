@@ -3,7 +3,6 @@ import { describe, it } from 'mocha'
 
 import { asRosterEntry } from '../../common/api'
 import { rulesForGame } from '../../common/gameRules/forGame'
-import { PRESETS } from '../../common/gameRules/presets'
 import { lineupOf } from '../../common/scoring/lineupHistory'
 import { nextDecision } from '../../common/scoring/rules'
 import { applyAction } from '../../common/scoring/session'
@@ -17,6 +16,7 @@ import {
 import { userIdOfGumbo } from '../../common/userId'
 import { completeMotions, singleCorrection } from '../../test/scoringHelpers'
 import { scoringRoster, scoringSession } from '../../test/scoringSession'
+import { ipride } from '../../test/softballRules'
 import { advancePlayer } from '../field/fieldModel'
 import {
   addDevelopmentPlayer,
@@ -1195,21 +1195,9 @@ describe('a dictated sentence before the rule choices are answered', function ()
     const initial = scoringSession(gameFixture)
     initial.gameData.rules = rulesForGame({
       // The fixture's nine are a full lineup: nothing else is left to accept.
-      homeRules: {
-        presetId: 'ipride.C',
-        rules: { ...PRESETS['ipride.C'].rules, fullLineup: 9 }
-      },
-      awayRules: {
-        presetId: 'ipride.A',
-        rules: { ...PRESETS['ipride.A'].rules, fullLineup: 9 }
-      },
-      pair: {
-        a: 'C',
-        b: 'A',
-        homeRuns: 'choose',
-        runLimit: 'off',
-        exhibition: false
-      }
+      homeRules: ipride({ homeRunLimit: 1, fielders: 9 }),
+      awayRules: ipride({ homeRunLimit: 5, fielders: 9 }),
+      between: 'choose'
     })
     expect(initial.gameData.rules.pending).deep.equals(['homeRuns'])
     const roster = {

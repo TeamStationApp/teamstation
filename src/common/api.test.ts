@@ -8,6 +8,7 @@ import { gameFixture } from '../test/gameFixture'
 import { mintedRosterEntry } from '../test/mintedRosterEntry'
 import { testPasswordParameters } from '../test/passwordFixtures'
 import { practiceDeviceFixture } from '../test/practiceDeviceFixture'
+import { ipride, softballGame } from '../test/softballRules'
 import { asAccountSettings } from './accountSettings'
 import {
   asAccountAffiliations,
@@ -43,12 +44,7 @@ import {
 } from './api'
 import { API_KEY_AREAS } from './apiKeys'
 import { HttpError, isUpdateRequired } from './errors'
-import {
-  BASEBALL_GAME_RULES,
-  type GameRulesForGame,
-  rulesForGame
-} from './gameRules/forGame'
-import { PRESETS } from './gameRules/presets'
+import { BASEBALL_GAME_RULES } from './gameRules/forGame'
 import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from './gameSocket'
 import { asGumboPlay } from './gumboPlay'
 import { asNodeAccount } from './nodeAdministration'
@@ -1409,6 +1405,15 @@ describe('api client', function () {
       nextBatter: 1,
       runners: [{ base: '2B', player: 0 }]
     })
+    // A team that pitches to itself has nobody at P.
+    const itself = { side: 'away', base: '', players, battingOrder: [0, 1] }
+    for (const selfPitch of [true, false])
+      expect(
+        asSaveLineupsBody({ ...itself, defense: { C: 1 }, selfPitch })
+      ).deep.equals({ ...itself, defense: { C: 1 }, selfPitch })
+    expect(() =>
+      asSaveLineupsBody({ ...itself, defense: { P: 1 }, selfPitch: true })
+    ).to.throw('no player at P')
     // A softball save keeps its SF and EF.
     expect(
       asSaveLineupsBody({
@@ -6160,14 +6165,7 @@ describe('the ingest refusals a camera row shows', function () {
 })
 
 describe('a game’s rules', function () {
-  const ipride: GameRulesForGame = rulesForGame({
-    homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
-    awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
-    divisions: {
-      home: { id: 'div_c', class: 'C' },
-      away: { id: 'div_c', class: 'C' }
-    }
-  })
+  const rules = softballGame({ homeRunLimit: 1 })
   const detail = {
     id: 'gam_1',
     nonMemberView: false,
@@ -6187,18 +6185,18 @@ describe('a game’s rules', function () {
   }
   const answer = {
     locked: true,
-    rules: ipride,
-    summary: 'Count starts 1-1',
-    divisions: ipride.divisions,
-    mayEdit: true,
-    own: { preset: 'ipride.C' }
+    rules,
+    summary: 'iPride · Count starts 1-1'
   }
 
   it('reads a game detail’s rules, and leaves them out when absent or not valid', function () {
-    expect(asGameDetail({ ...detail, rules: ipride }).rules).deep.equals(ipride)
+    expect(asGameDetail({ ...detail, rules }).rules).deep.equals(rules)
     expect(asGameDetail(detail)).not.to.have.property('rules')
     expect(
-      asGameDetail({ ...detail, rules: { ...ipride, presetId: 'cricket' } })
+      asGameDetail({
+        ...detail,
+        rules: { ...rules, rules: { set: 'cricket' } }
+      })
     ).not.to.have.property('rules')
     expect(asGameDetail({ ...detail, rules: null })).not.to.have.property(
       'rules'
@@ -6214,18 +6212,11 @@ describe('a game’s rules', function () {
     )
   })
 
-  it('reads, sets and re-applies a game’s rules at their paths, and cleans each answer', async function () {
+  it('reads a game’s rules and answers its question at their paths, and cleans each answer', async function () {
     const { fetch, calls } = stubFetch(200, answer)
     const client = new TeamStationClient({ baseUrl: 'http://x/api/v1', fetch })
     expect(await client.gameRules('gam 1')).deep.equals(answer)
-    expect(
-      await client.setGameRuleChoices('gam 1', { homeRuns: 'lower' })
-    ).deep.equals(answer)
-    expect(
-      await client.setGameRules('gam 1', { preset: 'ipride.C' })
-    ).deep.equals(answer)
-    expect(await client.setGameRules('gam 1', null)).deep.equals(answer)
-    expect(await client.reapplyGameRules('gam 1')).deep.equals(answer)
+    expect(await client.answerHomeRunRule('gam 1', 'lower')).deep.equals(answer)
     expect(
       calls.map(call => [
         call.method,
@@ -6238,14 +6229,7 @@ describe('a game’s rules', function () {
         'PUT',
         'http://x/api/v1/games/gam%201/rules/choices',
         { homeRuns: 'lower' }
-      ],
-      [
-        'PUT',
-        'http://x/api/v1/games/gam%201/rules',
-        { gameRules: { preset: 'ipride.C' } }
-      ],
-      ['PUT', 'http://x/api/v1/games/gam%201/rules', { gameRules: null }],
-      ['POST', 'http://x/api/v1/games/gam%201/rules/reapply', undefined]
+      ]
     ])
   })
 
@@ -6254,7 +6238,7 @@ describe('a game’s rules', function () {
       baseUrl: 'http://x/api/v1',
       fetch: stubFetch(200, {
         ...answer,
-        rules: { ...ipride, homeRunLimit: { home: -1, away: 1 } }
+        rules: { ...rules, homeRunLimit: { home: -1, away: 1 } }
       }).fetch
     })
     let failure: unknown
@@ -6267,7 +6251,7 @@ describe('a game’s rules', function () {
   })
 
   it('reads a team’s rules at its path, and refuses an answer that does not clean', async function () {
-    const team = { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
+    const team = { rules: ipride({ homeRunLimit: 1 }) }
     const { fetch, calls } = stubFetch(200, team)
     const client = new TeamStationClient({ baseUrl: 'http://x/api/v1', fetch })
     expect(await client.teamRules('tea 1')).deep.equals(team)
@@ -6276,7 +6260,7 @@ describe('a game’s rules', function () {
     ])
     const refusing = new TeamStationClient({
       baseUrl: 'http://x/api/v1',
-      fetch: stubFetch(200, { ...team, presetId: 'cricket' }).fetch
+      fetch: stubFetch(200, { rules: { set: 'cricket' } }).fetch
     })
     let failure: unknown
     try {
@@ -6293,8 +6277,7 @@ describe('a game’s official result', function () {
     kind: 'forfeit',
     forfeitingTeamId: 'tem_owls',
     homeScore: 7,
-    awayScore: 0,
-    doubleForfeit: null
+    awayScore: 0
   }
   const game = {
     id: 'gam_1',

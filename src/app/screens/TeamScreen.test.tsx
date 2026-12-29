@@ -621,7 +621,6 @@ describe('TeamScreen’s stat tables by the games’ rules', function () {
     wildPitch: false,
     illegalPitch: true,
     homeRunLimit: true,
-    sacrificeSlap: true,
     mba: true
   }
   const line = {

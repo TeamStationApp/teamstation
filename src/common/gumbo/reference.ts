@@ -52,8 +52,7 @@ const EXTENSION_NAMES: Record<string, string> = {
   ts_at_bat_ended: 'At Bat Ended',
   ts_hr_over_limit: 'Home Run Over Limit',
   illegal_pitch: 'Illegal Pitch',
-  ts_automatic_out: 'Automatic Out',
-  sac_slap: 'Sac Slap'
+  ts_automatic_out: 'Automatic Out'
 }
 
 /**
@@ -139,9 +138,8 @@ export const HIT_TRAJECTORIES: ReadonlySet<string> = new Set(
 )
 
 /**
- * TeamStation's softball positions, which MLB's list has no codes for: the
- * short fielder and the extra fielder, numbered after MLB's last numbered
- * position.
+ * TeamStation's softball position, which MLB's list has no code for: the
+ * short fielder, numbered after MLB's last numbered position.
  */
 export const POSITION_EXTENSIONS = [
   {
@@ -149,13 +147,6 @@ export const POSITION_EXTENSIONS = [
     abbrev: 'SF',
     type: 'Outfielder',
     fullName: 'Short Fielder',
-    gamePosition: true
-  },
-  {
-    code: '15',
-    abbrev: 'EF',
-    type: 'Outfielder',
-    fullName: 'Extra Fielder',
     gamePosition: true
   }
 ] as const
@@ -171,7 +162,7 @@ const allPositions: ReadonlyArray<{
 
 /**
  * Position codes, `1` to `9` for the fielders, then `D`, `O`, …, and the
- * softball extensions `14` and `15`.
+ * softball extension `14`.
  */
 export const POSITION_CODES: ReadonlySet<string> = new Set(
   allPositions.map(entry => entry.code)
@@ -192,7 +183,7 @@ export interface GumboPosition {
 
 /**
  * The positions a player can take in a game (`P` to `RF`, `DH`, `PH`, …, and
- * softball's `SF` and `EF`), by abbreviation, in the shape a credit's
+ * softball's `SF`), by abbreviation, in the shape a credit's
  * `position` has in the live feed.
  */
 export const GAME_POSITIONS: ReadonlyMap<string, GumboPosition> = new Map(

@@ -1,14 +1,14 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { rulesForGame } from '../../common/gameRules/forGame'
-import { PRESETS } from '../../common/gameRules/presets'
+import type { SoftballSettings } from '../../common/gameRules/types'
 import type {
   DictatedAction as ScoringAction,
   Direction
 } from '../../common/scoring/actions'
 import { nextDecision } from '../../common/scoring/rules'
 import { scoringSession } from '../../test/scoringSession'
+import { softballGame } from '../../test/softballRules'
 import {
   answerOf,
   baseOutsSaid,
@@ -4132,16 +4132,11 @@ describe('strike three in a sentence', function () {
   })
 
   it('is the strikeout by itself when the third strike hit the batter: an out sent after it is dropped', function () {
-    // Only a game whose rules count a batter's own ball as a strike with two
-    // strikes (ownBallStrikeWithTwoStrikes) strikes him out on it.
+    // Only softball strikes a batter out on his own ball with two strikes.
     const start = game()
-    const own = {
-      presetId: 'baseball' as const,
-      rules: { ...PRESETS.baseball.rules, ownBallStrikeWithTwoStrikes: true }
-    }
-    start.session.gameData.rules = rulesForGame({
-      homeRules: own,
-      awayRules: own
+    start.session.gameData.rules = softballGame({
+      startCount: '0-0',
+      fielders: 9
     })
     const state = settle(
       sayAs(
@@ -6374,17 +6369,10 @@ describe('a sentence counted by the game’s rules', function () {
   function iprideGame(
     count: [number, number] = [1, 1],
     courtesyFoulsUsed = 0,
-    change: Partial<(typeof PRESETS)['ipride.C']['rules']> = {}
+    change: Partial<SoftballSettings> = {}
   ): ScoringState {
     const state = game()
-    const chain = {
-      presetId: 'ipride.C' as const,
-      rules: { ...PRESETS['ipride.C'].rules, ...change }
-    }
-    state.session.gameData.rules = rulesForGame({
-      homeRules: chain,
-      awayRules: chain
-    })
+    state.session.gameData.rules = softballGame({ homeRunLimit: 1, ...change })
     const line = state.session.liveData.linescore
     line.balls = count[0]
     line.strikes = count[1]

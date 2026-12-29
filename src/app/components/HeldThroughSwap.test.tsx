@@ -9,14 +9,16 @@ import { HeldThroughSwap } from './HeldThroughSwap'
 let root: Root | undefined
 let host: HTMLDivElement
 
-/** What the box's own `min-height` was as each drawing was taken away. */
+/** The least and most the box could stand at as each drawing was taken away. */
 let heldAtUnmount: string[] = []
 let box: HTMLElement | null = null
 
 /** A drawing that notes the box's hold as React takes it away. */
 class Drawing extends React.Component<{ words: string }> {
   componentWillUnmount(): void {
-    heldAtUnmount.push(box?.style.minHeight ?? 'no box')
+    heldAtUnmount.push(
+      box == null ? 'no box' : `${box.style.minHeight} ${box.style.maxHeight}`
+    )
   }
 
   render(): React.ReactElement {
@@ -56,15 +58,16 @@ describe('HeldThroughSwap', () => {
     host.remove()
   })
 
-  it('stands at its height while the old drawing is taken away, so the page never lays out without either', async () => {
+  it('stands at its height while the drawings are swapped, so the page is never laid out shorter or taller', async () => {
     await draw('new')
-    expect(heldAtUnmount).deep.equals(['300px'])
+    expect(heldAtUnmount).deep.equals(['300px 300px'])
     expect(host.textContent).equals('new')
   })
 
   it('lets go of its height once the commit is in, for a Reveal around it to ease the change', async () => {
     await draw('new')
     expect(box!.style.minHeight).equals('')
+    expect(box!.style.maxHeight).equals('')
   })
 
   it('holds nothing when what it shows is the same', async () => {

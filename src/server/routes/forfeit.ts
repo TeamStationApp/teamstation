@@ -8,6 +8,7 @@ import {
   notFound,
   unauthorized
 } from '../../common/errors'
+import { forfeitScoreOf } from '../../common/gameRules/play'
 import {
   checkForfeitBody,
   type ForfeitAnswer,
@@ -19,16 +20,8 @@ import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { requireVisibleGame } from '../events/requireVisibleGame'
-import {
-  lockGameRules,
-  releaseGameRules,
-  storesScoring
-} from '../gameRules/lock'
-import {
-  doubleForfeitSql,
-  OFFICIAL_CLEARED,
-  officialResultOf
-} from '../games/officialResult'
+import { loadGameRules } from '../gameRules/loadGameRules'
+import { OFFICIAL_CLEARED, officialResultOf } from '../games/officialResult'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
 import { mayScheduleIn, scheduleRights } from '../schedule/scheduleGames'
@@ -38,14 +31,12 @@ import { noteGameFigures } from '../socket/syncRevision'
 /**
  * A game's official result: `POST /games/:gameId/forfeit` makes a game final
  * as a forfeit by one team (`{forfeitingTeamId}`) or both (`{both: true}`),
- * and `DELETE` takes it back. A single forfeit scores the game's
- * `forfeitScore`, a double forfeit 0–0; the plays and played scores stay as
- * they were, and the game's rules are locked (an unlocked game locks what it
- * resolves to), so a double forfeit counts by the rules it was entered
- * under. The undo clears the result, gives the game back the status it held
- * under it (`status_before_forfeit`: its status when the forfeit was
- * entered, as every post made to it since moved it), and releases the lock
- * of a game that stores nothing scored.
+ * and `DELETE` takes it back. A single forfeit scores 9–0, or 7–0 in
+ * softball, and a double forfeit 0–0; the plays and played scores stay as
+ * they were. The score is stored with the result, so a forfeit locks no
+ * rules. The undo clears the result and gives the game back the status it
+ * held under it (`status_before_forfeit`: its status when the forfeit was
+ * entered, as every post made to it since moved it).
  *
  * Who may: a site admin, or an admin of the game's division or of that
  * division's league, either side or both. In a game with no division, a
@@ -208,7 +199,6 @@ async function forfeitWrite(
         'official_home_score',
         'official_away_score'
       ])
-      .select(doubleForfeitSql.as('double_forfeit'))
       .where('id', '=', gameId)
       .executeTakeFirstOrThrow()
     return { status: row.status, officialResult: officialResultOf(row) }
@@ -258,8 +248,8 @@ export function forfeitRoutes(db: Kysely<Database>): Router {
             !(await mayForfeit(trx, user, game, held, true)).may
           )
             throw conflict('This game already has a forfeit you may not undo')
-          const rules = await lockGameRules(trx, gameId, null, game)
-          const { winner, loser } = rules.rules.forfeitScore
+          const { rules } = await loadGameRules(trx, gameId)
+          const { winner, loser } = forfeitScoreOf(rules)
           const forfeiter = 'teamId' in which ? which.teamId : null
           await trx
             .updateTable('games')
@@ -326,14 +316,6 @@ export function forfeitRoutes(db: Kysely<Database>): Router {
             }))
             .where('id', '=', gameId)
             .execute()
-          const plays = await trx
-            .selectFrom('events')
-            .select('id')
-            .where('gameId', '=', gameId)
-            .limit(1)
-            .execute()
-          if (!storesScoring(plays, game.currentPlay))
-            await releaseGameRules(trx, gameId)
         })
       )
     })

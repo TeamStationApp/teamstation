@@ -1,12 +1,11 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { rulesForGame } from '../../common/gameRules/forGame'
-import { PRESETS } from '../../common/gameRules/presets'
 import type { BallInPlayAction } from '../../common/scoring/actions'
 import type { Position } from '../../common/scoring/state'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
+import { softballGame } from '../../test/softballRules'
 import { BASES } from '../field/fieldModel'
 import { allowedAngle, startingAngle, trajectoryLabel } from './battedBall'
 import { gameFixture } from './isUnscoredGame.test'
@@ -454,17 +453,12 @@ describe('Out at First', function () {
 describe('a home run under a home-run limit', function () {
   const limited = (
     limit: number | null,
-    overLimit: 'out' | 'inningEndingOut' = 'inningEndingOut'
+    overLimit: 'out' | 'endsInning' = 'endsInning'
   ): ScoringState => {
     const state = initial()
-    const rules = {
-      ...PRESETS['ipride.C'].rules,
+    state.session.gameData.rules = softballGame({
       homeRunLimit: limit,
       overLimit
-    }
-    state.session.gameData.rules = rulesForGame({
-      homeRules: { presetId: 'ipride.C', rules },
-      awayRules: { presetId: 'ipride.C', rules }
     })
     return state
   }

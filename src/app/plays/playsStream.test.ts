@@ -332,15 +332,6 @@ describe('the plays stream', function () {
     expect(line.detail).equals(null)
   })
 
-  it('says a sacrifice slap as the batter’s', function () {
-    const plays = copy(final.plays) as Array<Record<string, any>>
-    plays[19].result.eventType = 'sac_slap'
-    plays[19].result.event = 'Sacrifice Slap'
-    const line = lineAt(stream(plays as GumboPlay[]), 19)
-    expect(line.sentence).equals('Aaron Judge hits a sacrifice slap.')
-    expect(line.detail).equals('Rowan Pell (2B)')
-  })
-
   it('says an out of a batter the play does not name from the batter’s side', function () {
     const plays = copy(final.plays) as Array<Record<string, any>>
     const strikeout = plays.find(play => play.result.eventType === 'strikeout')!

@@ -13,12 +13,12 @@ import {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import {
+  answeredRules,
   asGameRulesForGame,
   BASEBALL_GAME_RULES,
-  type GameRulesForGame,
-  rulesForGame
+  type GameRulesForGame
 } from '../../common/gameRules/forGame'
-import { type PresetId, PRESETS } from '../../common/gameRules/presets'
+import type { StoredGameRules } from '../../common/gameRules/stored'
 import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from '../../common/gameSocket'
 import { asPostEventsBody } from '../../common/gumboPlay'
 import { makeId } from '../../common/ids'
@@ -48,11 +48,11 @@ import { migrateUp } from '../../migrate/runner'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { game as fixture, TEAMS } from '../../test/scoringGames'
+import { softballGame } from '../../test/softballRules'
 import type { Actor } from '../auth/sessions'
 import { type Database, makeDatabase } from '../db/database'
-import { refoldGame } from '../dev/refoldScoredGames'
-import { resolvedRulesForGame } from '../gameRules/loadGameRules'
-import { releaseGameRules } from '../gameRules/lock'
+import { resolvedGame } from '../gameRules/loadGameRules'
+import { releaseGameRules, RULES_CHANGED } from '../gameRules/lock'
 import { jsonBody } from '../jsonBody'
 import type { MediaContext } from '../media/mediaContext'
 import { errorHandler } from '../middleware/withErrors'
@@ -61,7 +61,7 @@ import { gameRulesRoutes } from '../routes/gameRules'
 import { lineupRoutes } from '../routes/lineups'
 import { teamRoutes } from '../routes/teams'
 import { addPlayEvents } from './playEventTimes'
-import { gamePlaysDigest, postGamePlays, RULES_CHANGED } from './postPlays'
+import { gamePlaysDigest, postGamePlays } from './postPlays'
 
 /**
  * The rules a game is played under are locked by the post that first stores
@@ -95,14 +95,11 @@ const KEYED: Actor = {
   apiKey: { id: 'uak_rules_lock', permissions: new Set(['gameEvents:write']) }
 }
 
-/** A preset's rules on both sides of a game, with no pair or divisions. */
-const presetGame = (presetId: PresetId): GameRulesForGame =>
-  rulesForGame({
-    homeRules: { presetId, rules: PRESETS[presetId].rules },
-    awayRules: { presetId, rules: PRESETS[presetId].rules }
-  })
-const IPRIDE_A = presetGame('ipride.A')
-const IPRIDE_C = presetGame('ipride.C')
+/** Two divisions' own rules, as they store them, and a game's under each. */
+const RULES_A = { set: 'ipride', homeRunLimit: 5 } as const
+const RULES_C = { set: 'ipride', homeRunLimit: 1 } as const
+const IPRIDE_A = softballGame({ homeRunLimit: 5 })
+const IPRIDE_C = softballGame({ homeRunLimit: 1 })
 
 const LEAGUE = 'lea_rules_lock'
 const OTHER_LEAGUE = 'lea_rules_lock_other'
@@ -120,6 +117,12 @@ const DIVISION_P = 'div_rules_p'
 const DIVISION_Q = 'div_rules_q'
 
 type GameRow = Selectable<Database['games']>
+
+/** The rules a game resolves to today. */
+const resolvedRules = async (
+  db: Kysely<Database>,
+  gameId: string
+): Promise<GameRulesForGame> => (await resolvedGame(db, gameId)).rules
 
 describe('the rules a game locks at its first pitch', function () {
   this.timeout(120000)
@@ -208,7 +211,7 @@ describe('the rules a game locks at its first pitch', function () {
       leagueId: string,
       seasonId: string,
       name: string,
-      preset?: PresetId
+      rules?: StoredGameRules
     ): {
       id: string
       league_id: string
@@ -226,13 +229,13 @@ describe('the rules a game locks at its first pitch', function () {
       year: 2026,
       starts_on: dates.starts_on,
       ends_on: dates.ends_on,
-      game_rules: preset == null ? null : JSON.stringify({ preset })
+      game_rules: rules == null ? null : JSON.stringify(rules)
     })
     await db
       .insertInto('divisions')
       .values([
-        division(DIVISION_A, LEAGUE, IPRIDE_SEASON, 'A Division', 'ipride.A'),
-        division(DIVISION_C, LEAGUE, IPRIDE_SEASON, 'C Division', 'ipride.C'),
+        division(DIVISION_A, LEAGUE, IPRIDE_SEASON, 'A Division', RULES_A),
+        division(DIVISION_C, LEAGUE, IPRIDE_SEASON, 'C Division', RULES_C),
         division(DIVISION_X, LEAGUE, BASEBALL_SEASON, 'Majors'),
         division(DIVISION_Y, LEAGUE, BASEBALL_SEASON, 'Minors'),
         division(DIVISION_P, OTHER_LEAGUE, LEAGUE_SEASON, 'P Division'),
@@ -320,12 +323,7 @@ describe('the rules a game locks at its first pitch', function () {
     return {
       rules: asGameRulesForGame(game.locked_rules),
       at: game.locked_at,
-      snapshot: [
-        game.home_division_id,
-        game.away_division_id,
-        game.home_division_class,
-        game.away_division_class
-      ]
+      snapshot: [game.home_division_id, game.away_division_id]
     }
   }
   const unlocked = async (id: string): Promise<void> => {
@@ -334,16 +332,12 @@ describe('the rules a game locks at its first pitch', function () {
       locked_rules: game.locked_rules,
       locked_at: game.locked_at,
       home_division_id: game.home_division_id,
-      away_division_id: game.away_division_id,
-      home_division_class: game.home_division_class,
-      away_division_class: game.away_division_class
+      away_division_id: game.away_division_id
     }).deep.equals({
       locked_rules: null,
       locked_at: null,
       home_division_id: null,
-      away_division_id: null,
-      home_division_class: null,
-      away_division_class: null
+      away_division_id: null
     })
   }
   /** Whether the game stores a play, or an at-bat past its lineups. */
@@ -493,7 +487,7 @@ describe('the rules a game locks at its first pitch', function () {
 
   it('locks the rules, the time and both divisions at the first pitch, and keeps them after', async function () {
     await newGame('gam_rules_pitch', DIVISION_A)
-    const resolved = await resolvedRulesForGame(db, 'gam_rules_pitch')
+    const resolved = await resolvedRules(db, 'gam_rules_pitch')
     expect(resolved.homeRunLimit).deep.equals({ home: 5, away: 1 })
     const session = await open('gam_rules_pitch', { rules: resolved })
     posting = resolved
@@ -501,7 +495,7 @@ describe('the rules a game locks at its first pitch', function () {
     const locked = await lockOf('gam_rules_pitch')
     expect(locked.rules).deep.equals(resolved)
     expect(locked.at).instanceOf(Date)
-    expect(locked.snapshot).deep.equals([DIVISION_A, DIVISION_C, 'A', 'C'])
+    expect(locked.snapshot).deep.equals([DIVISION_A, DIVISION_C])
     // A second pitch leaves the lock as it was.
     await accepted(session, () => [ball])
     expect(await lockOf('gam_rules_pitch')).deep.equals(locked)
@@ -525,16 +519,9 @@ describe('the rules a game locks at its first pitch', function () {
     await unlocked('gam_rules_play')
     await post([stolen(0)])
     const locked = await lockOf('gam_rules_play')
-    expect(locked.rules).deep.equals(
-      await resolvedRulesForGame(db, 'gam_rules_play')
-    )
-    expect(locked.rules?.presetId).equals('baseball')
-    expect(locked.snapshot).deep.equals([
-      DIVISION_X,
-      DIVISION_Y,
-      'Majors',
-      'Minors'
-    ])
+    expect(locked.rules).deep.equals(await resolvedRules(db, 'gam_rules_play'))
+    expect(locked.rules).deep.equals(BASEBALL_GAME_RULES)
+    expect(locked.snapshot).deep.equals([DIVISION_X, DIVISION_Y])
     await post([stolen(0), stolen(1)])
     expect(await lockOf('gam_rules_play')).deep.equals(locked)
   })
@@ -562,18 +549,14 @@ describe('the rules a game locks at its first pitch', function () {
 
   it('locks the rules the scorer posted when the league changed them after he opened the game', async function () {
     await newGame('gam_rules_opened', DIVISION_P)
-    await setLeague(OTHER_LEAGUE, 'ipride.C')
-    const opened = await resolvedRulesForGame(db, 'gam_rules_opened')
-    expect(opened.presetId).equals('ipride.C')
+    await setLeague(OTHER_LEAGUE, RULES_C)
+    const opened = await resolvedRules(db, 'gam_rules_opened')
+    expect(opened).deep.equals(IPRIDE_C)
     const session = await open('gam_rules_opened', { rules: opened })
-    await setLeague(OTHER_LEAGUE, 'ipride.A')
+    await setLeague(OTHER_LEAGUE, RULES_A)
     posting = opened
     await accepted(session, firstPitch)
-    // What folds is the scorer's; the division snapshot is the server's own.
-    expect((await lockOf('gam_rules_opened')).rules).deep.equals({
-      ...opened,
-      divisions: (await resolvedRulesForGame(db, 'gam_rules_opened')).divisions
-    })
+    expect((await lockOf('gam_rules_opened')).rules).deep.equals(opened)
     session.close()
     await setLeague(OTHER_LEAGUE, null)
   })
@@ -602,13 +585,7 @@ describe('the rules a game locks at its first pitch', function () {
     expect(refused.details).deep.equals({
       stale: true,
       reason: 'rulesChanged',
-      rules: JSON.parse(
-        JSON.stringify({
-          ...IPRIDE_C,
-          divisions: (await resolvedRulesForGame(db, 'gam_rules_stale'))
-            .divisions
-        })
-      )
+      rules: IPRIDE_C
     })
     expect(posts.every(post => post.status === 409)).equals(true)
     expect(await row('gam_rules_stale')).deep.equals(before.game)
@@ -631,18 +608,163 @@ describe('the rules a game locks at its first pitch', function () {
     expect(await row('gam_rules_stale')).deep.equals(before.game)
   })
 
+  /** The other league asks at game start: 5 for the home division, 1 for the visitors'. */
+  const asking = async (work: () => Promise<void>): Promise<void> => {
+    const limit = async (rules: StoredGameRules | null): Promise<void> => {
+      await db
+        .updateTable('divisions')
+        .set({ game_rules: rules == null ? null : JSON.stringify(rules) })
+        .where('id', '=', DIVISION_Q)
+        .execute()
+    }
+    await setLeague(OTHER_LEAGUE, { ...RULES_A, betweenDivisions: 'choose' })
+    await limit({ homeRunLimit: 1 })
+    try {
+      await work()
+    } finally {
+      await limit(null)
+      await setLeague(OTHER_LEAGUE, null)
+    }
+  }
+  const setAnswer = async (id: string, answer: string): Promise<void> => {
+    await db
+      .updateTable('games')
+      .set({ home_run_rule: answer as 'own' })
+      .where('id', '=', id)
+      .execute()
+  }
+
+  it('stores the answer the first scored save brings, with its lock', async function () {
+    await asking(async () => {
+      await newGame('gam_rules_brings', DIVISION_P)
+      const asked = await resolvedRules(db, 'gam_rules_brings')
+      expect(asked.pending).deep.equals(['homeRuns'])
+      posting = answeredRules(asked, 'lower')
+      const session = await open('gam_rules_brings', { rules: posting })
+      await accepted(session, session => [confirmed(session)])
+      // The lineups alone answer nothing.
+      expect((await row('gam_rules_brings')).home_run_rule).equals(null)
+      await accepted(session, () => [ball])
+      session.close()
+      expect((await row('gam_rules_brings')).home_run_rule).equals('lower')
+      expect((await lockOf('gam_rules_brings')).rules).deep.equals(posting)
+    })
+  })
+
+  it('keeps the first answer over a save’s other one: taken where both fold alike, refused where they do not', async function () {
+    await asking(async () => {
+      await newGame('gam_rules_second', DIVISION_P)
+      const asked = await resolvedRules(db, 'gam_rules_second')
+      await setAnswer('gam_rules_second', 'home')
+      const first = answeredRules(asked, 'home')
+      const lower = await open('gam_rules_second', {
+        rules: answeredRules(asked, 'lower')
+      })
+      posting = answeredRules(asked, 'lower')
+      await score(lower, firstPitch)
+      expect(refusals().at(-1)?.details).deep.include({
+        reason: 'rulesChanged',
+        rules: first
+      })
+      lower.close()
+      expect(await scoring('gam_rules_second')).equals(false)
+      await unlocked('gam_rules_second')
+
+      posts = []
+      const higher = await open('gam_rules_second', {
+        rules: answeredRules(asked, 'higher')
+      })
+      posting = answeredRules(asked, 'higher')
+      await accepted(higher, firstPitch)
+      higher.close()
+      expect((await row('gam_rules_second')).home_run_rule).equals('home')
+      expect((await lockOf('gam_rules_second')).rules).deep.equals(first)
+    })
+  })
+
+  it('locks what an answered save was scored under, and stores no answer, once the league stopped asking', async function () {
+    let answered = IPRIDE_A
+    await asking(async () => {
+      await newGame('gam_rules_stopped', DIVISION_P)
+      answered = answeredRules(
+        await resolvedRules(db, 'gam_rules_stopped'),
+        'lower'
+      )
+    })
+    posting = answered
+    const session = await open('gam_rules_stopped', { rules: answered })
+    await accepted(session, firstPitch)
+    session.close()
+    expect((await row('gam_rules_stopped')).home_run_rule).equals(null)
+    expect((await lockOf('gam_rules_stopped')).rules).deep.equals(answered)
+  })
+
+  it('answers a save built on an older state superseded before it looks at its rules', async function () {
+    await newGame('gam_rules_older', DIVISION_A)
+    const winner = await open('gam_rules_older', { rules: IPRIDE_A })
+    const loser = await open('gam_rules_older', { rules: IPRIDE_C })
+    posting = await resolvedRules(db, 'gam_rules_older')
+    await accepted(winner, firstPitch)
+    const before = await row('gam_rules_older')
+    posts = []
+    posting = IPRIDE_C
+    await score(loser, firstPitch)
+    expect(posts[0].status).equals(200)
+    expect(posts[0].answer.superseded).equals(true)
+    expect(await row('gam_rules_older')).deep.equals(before)
+    winner.close()
+    loser.close()
+  })
+
+  it('keeps the answer through a swap and a reset', async function () {
+    await asking(async () => {
+      await newGame('gam_rules_kept', DIVISION_P)
+      const asked = await resolvedRules(db, 'gam_rules_kept')
+      await setAnswer('gam_rules_kept', 'home')
+      const swap = async (extra: object = {}): Promise<void> => {
+        const game = await row('gam_rules_kept')
+        const swapped = await call('POST', '/games/gam_rules_kept/swap-sides', {
+          homeTeamId: game.home_team_id,
+          awayTeamId: game.away_team_id,
+          ...extra
+        })
+        expect(swapped.status, JSON.stringify(swapped.body)).equals(200)
+        expect((await row('gam_rules_kept')).home_run_rule).equals('home')
+      }
+      await swap()
+      // The limit of the team that is home now.
+      expect(
+        (await resolvedRules(db, 'gam_rules_kept')).homeRunLimit
+      ).deep.equals({ home: 1, away: 1 })
+      await swap()
+      posting = answeredRules(asked, 'home')
+      const session = await open('gam_rules_kept', { rules: posting })
+      await accepted(session, firstPitch)
+      session.close()
+      const game = await row('gam_rules_kept')
+      await swap({
+        generation: game.play_generation,
+        playsDigest: await gamePlaysDigest(db, game)
+      })
+      await unlocked('gam_rules_kept')
+      expect(await resolvedRules(db, 'gam_rules_kept')).deep.include({
+        pending: [],
+        answer: 'home'
+      })
+    })
+  })
+
   it('accepts a Baseball session’s post on a Baseball game locked with its divisions, and refuses it on an iPride one', async function () {
-    // Locked by a post with no rules: what the game resolves to, Baseball
-    // with both teams' divisions.
+    // Locked by a post with no rules: what the game resolves to, Baseball.
     await newGame('gam_rules_baseball', DIVISION_X)
-    const resolved = await resolvedRulesForGame(db, 'gam_rules_baseball')
+    const resolved = await resolvedRules(db, 'gam_rules_baseball')
     const scorer = await open('gam_rules_baseball')
     posting = null
     await accepted(scorer, firstPitch)
     const locked = await lockOf('gam_rules_baseball')
     expect(locked.rules).deep.equals(resolved)
     expect(locked.snapshot.slice(0, 2)).deep.equals([DIVISION_X, DIVISION_Y])
-    // A tool's session that opens on Baseball posts it, with no divisions.
+    // A tool's session that opens on Baseball posts it.
     posting = BASEBALL_GAME_RULES
     const before = (await eventsOf('gam_rules_baseball')).length
     await accepted(scorer, () => [...walked])
@@ -675,68 +797,21 @@ describe('the rules a game locks at its first pitch', function () {
     tool.close()
 
     // The first post of a Baseball session locks Baseball, with the
-    // divisions the game resolves to: the post's name none.
+    // divisions the game resolves to.
     posts = []
     await newGame('gam_rules_tool', DIVISION_A)
     const first = await open('gam_rules_tool')
     posting = BASEBALL_GAME_RULES
     await accepted(first, firstPitch)
     const tooled = await lockOf('gam_rules_tool')
-    expect(tooled.rules).deep.equals({
-      ...BASEBALL_GAME_RULES,
-      divisions: (await resolvedRulesForGame(db, 'gam_rules_tool')).divisions
-    })
-    expect(tooled.snapshot).deep.equals([DIVISION_A, DIVISION_C, 'A', 'C'])
+    expect(tooled.rules).deep.equals(BASEBALL_GAME_RULES)
+    expect(tooled.snapshot).deep.equals([DIVISION_A, DIVISION_C])
     first.close()
-  })
-
-  it('accepts a post whose rules differ from the Baseball lock only in what folds no play, and still refuses one that changes ballsForWalk', async function () {
-    await newGame('gam_rules_nonfolding', DIVISION_X)
-    const scorer = await open('gam_rules_nonfolding')
-    posting = null
-    await accepted(scorer, firstPitch)
-    const locked = await lockOf('gam_rules_nonfolding')
-    expect(locked.rules?.presetId).equals('baseball')
-    const lockedRules = locked.rules!
-    // Results and statistics only: a forfeit's score, ties, a double
-    // forfeit and decisions.
-    posting = {
-      ...lockedRules,
-      rules: {
-        ...lockedRules.rules,
-        forfeitScore: { winner: 7, loser: 0 },
-        tiesAllowed: false,
-        doubleForfeit: 'noResult',
-        decisions: 'ncaa'
-      }
-    }
-    posts = []
-    await accepted(scorer, () => [ball])
-    expect(posts.map(post => post.status)).deep.equals([200])
-    expect(await lockOf('gam_rules_nonfolding')).deep.equals(locked)
-
-    const held = {
-      game: await row('gam_rules_nonfolding'),
-      events: await eventsOf('gam_rules_nonfolding')
-    }
-    posts = []
-    posting = {
-      ...lockedRules,
-      rules: { ...lockedRules.rules, ballsForWalk: 3 }
-    }
-    await score(scorer, () => [ball])
-    expect(
-      refusals().map(answer => (answer.details as { reason?: string }).reason)
-    ).include('rulesChanged')
-    expect(await row('gam_rules_nonfolding')).deep.equals(held.game)
-    expect(await eventsOf('gam_rules_nonfolding')).deep.equals(held.events)
-    scorer.close()
-    posting = null
   })
 
   it('saves and reads back a game whose home side pitches to itself, the stand-in kept as the stand-in', async function () {
     await newGame('gam_rules_selfpitch', DIVISION_A)
-    const resolved = await resolvedRulesForGame(db, 'gam_rules_selfpitch')
+    const resolved = await resolvedRules(db, 'gam_rules_selfpitch')
     expect(foldsLikeBaseball(resolved)).equals(false)
     const scorer = await open('gam_rules_selfpitch', { rules: resolved })
     posting = resolved
@@ -816,8 +891,8 @@ describe('the rules a game locks at its first pitch', function () {
 
   it('saves and reads back an order with empty spots, each an automatic out', async function () {
     await newGame('gam_rules_short', DIVISION_A)
-    const resolved = await resolvedRulesForGame(db, 'gam_rules_short')
-    expect(resolved.rules.shortLineup).equals('automaticOut')
+    const resolved = await resolvedRules(db, 'gam_rules_short')
+    expect(resolved.rules).deep.include({ missingBatter: 'out' })
     const scorer = await open('gam_rules_short', { rules: resolved })
     posting = resolved
     const spots = (session: ScoringSession): number[] =>
@@ -884,7 +959,7 @@ describe('the rules a game locks at its first pitch', function () {
 
   it('locks what the game resolves to for an API key’s post with no rules', async function () {
     await newGame('gam_rules_none', DIVISION_A)
-    const resolved = await resolvedRulesForGame(db, 'gam_rules_none')
+    const resolved = await resolvedRules(db, 'gam_rules_none')
     const session = await open('gam_rules_none', { rules: resolved })
     posting = null
     keyed = true
@@ -924,7 +999,7 @@ describe('the rules a game locks at its first pitch', function () {
     try {
       // Unlocked: refused with what the game resolves to, and nothing is
       // written or locked.
-      const resolved = await resolvedRulesForGame(db, 'gam_rules_unruled')
+      const resolved = await resolvedRules(db, 'gam_rules_unruled')
       expect(foldsLikeBaseball(resolved)).equals(false)
       const before = await row('gam_rules_unruled')
       const first = await unruled('gam_rules_unruled', firstPitch)
@@ -950,9 +1025,9 @@ describe('the rules a game locks at its first pitch', function () {
 
       // Locked: the division moves on, and the post is refused with the
       // locked rules, not the new resolution; the lock and plays stay.
-      await setDivision(DIVISION_A, 'ipride.C')
+      await setDivision(DIVISION_A, RULES_C)
       expect(
-        (await resolvedRulesForGame(db, 'gam_rules_unruled')).homeRunLimit
+        (await resolvedRules(db, 'gam_rules_unruled')).homeRunLimit
       ).not.deep.equals(resolved.homeRunLimit)
       const held = {
         game: await row('gam_rules_unruled'),
@@ -968,7 +1043,7 @@ describe('the rules a game locks at its first pitch', function () {
       expect(await eventsOf('gam_rules_unruled')).deep.equals(held.events)
       expect(await lockOf('gam_rules_unruled')).deep.equals(locked)
     } finally {
-      await setDivision(DIVISION_A, 'ipride.A')
+      await setDivision(DIVISION_A, RULES_A)
     }
 
     // A Baseball game takes the same post, and locks Baseball.
@@ -981,7 +1056,7 @@ describe('the rules a game locks at its first pitch', function () {
     expect(posts.every(post => !('rules' in post.body))).equals(true)
     const baseball = await lockOf('gam_rules_unruled_plain')
     expect(baseball.rules).deep.equals(
-      await resolvedRulesForGame(db, 'gam_rules_unruled_plain')
+      await resolvedRules(db, 'gam_rules_unruled_plain')
     )
     expect(foldsLikeBaseball(baseball.rules!)).equals(true)
   })
@@ -1015,10 +1090,10 @@ describe('the rules a game locks at its first pitch', function () {
     }
     try {
       await newGame('gam_rules_outside', DIVISION_A)
-      await setDivision(DIVISION_A, 'ipride.C')
+      await setDivision(DIVISION_A, RULES_C)
       await outside('gam_rules_outside', [single(0)])
       const locked = await lockOf('gam_rules_outside')
-      expect(locked.rules?.presetId).equals('ipride.C')
+      expect(locked.rules?.homeRunLimit).deep.equals({ home: 1, away: 1 })
       expect(folded.map(fold => fold.rules).filter(Boolean)).deep.equals([
         JSON.parse(JSON.stringify(locked.rules))
       ])
@@ -1026,15 +1101,18 @@ describe('the rules a game locks at its first pitch', function () {
         locked.rules!.rules
       ])
       // The division moves on; the game converts with its locked rules.
-      await setDivision(DIVISION_A, 'ipride.A')
+      await setDivision(DIVISION_A, RULES_A)
       folded.length = 0
       await outside('gam_rules_outside', [single(0), single(1)])
       expect(await lockOf('gam_rules_outside')).deep.equals(locked)
       expect(
         folded
-          .map(fold => (fold.rules as GameRulesForGame | undefined)?.presetId)
+          .map(
+            fold =>
+              (fold.rules as GameRulesForGame | undefined)?.homeRunLimit.home
+          )
           .filter(Boolean)
-      ).deep.equals(['ipride.C'])
+      ).deep.equals([1])
 
       // The importer's events, on a game whose plays hold no lock, lock it.
       await releaseGameRules(db, 'gam_rules_outside')
@@ -1064,12 +1142,15 @@ describe('the rules a game locks at its first pitch', function () {
         ]
       })
       const patched = await lockOf('gam_rules_outside')
-      expect(patched.rules?.presetId).equals('ipride.A')
+      expect(patched.rules?.homeRunLimit).deep.equals({ home: 5, away: 1 })
       expect(
         folded
-          .map(fold => (fold.rules as GameRulesForGame | undefined)?.presetId)
+          .map(
+            fold =>
+              (fold.rules as GameRulesForGame | undefined)?.homeRunLimit.home
+          )
           .filter(Boolean)
-      ).deep.equals(['ipride.A'])
+      ).deep.equals([5])
 
       // A post that empties the game, with no at-bat stored, releases it.
       await outside('gam_rules_outside', [])
@@ -1100,7 +1181,7 @@ describe('the rules a game locks at its first pitch', function () {
     } finally {
       records.importedSetup = realSetup
       records.importedRecords = realRecords
-      await setDivision(DIVISION_A, 'ipride.A')
+      await setDivision(DIVISION_A, RULES_A)
     }
   })
 
@@ -1113,101 +1194,17 @@ describe('the rules a game locks at its first pitch', function () {
     await accepted(session, firstPitch)
     session.close()
     const game = await row('gam_rules_ten')
-    expect(asGameRulesForGame(game.locked_rules)?.rules.fielders).equals(10)
+    expect(asGameRulesForGame(game.locked_rules)).deep.equals(IPRIDE_C)
     const record = recordOf(game.currentPlay, teamsOfRow(game))
     expect(record?.setupBefore.sides.home.defense.SF).equals(
       setup.sides.home.defense.SF
     )
   })
 
-  it('folds the stored plays again under the rules a reapply locks, and refuses rules they no longer play under', async function () {
-    // Two games of the league's, locked at their first pitch under its
-    // iPride C, with a tenth fielder at SF on each side.
-    await setLeague(OTHER_LEAGUE, 'ipride.C')
-    try {
-      const [refolded, unplayable] = ['gam_rules_refold', 'gam_rules_sf']
-      for (const id of [refolded, unplayable]) await newGame(id, DIVISION_P)
-      const opened = await resolvedRulesForGame(db, refolded)
-      expect(opened.rules.fielders).equals(10)
-      const setup = tenASide(opened)
-      posting = opened
-      // The first is walked and taken a ball from; SF fields nothing.
-      const walking = await open(refolded, { rules: opened, setup })
-      await accepted(walking, session => [
-        ...firstPitch(session),
-        ...walked,
-        ball
-      ])
-      walking.close()
-      // In the second SF catches a fly ball.
-      const catching = await open(unplayable, { rules: opened, setup })
-      await accepted(catching, session => [
-        ...firstPitch(session),
-        {
-          type: 'ballInPlay',
-          contact: 'swing',
-          launchAngle: 38,
-          location: { x: 4, z: -92 },
-          fielder: setup.sides.home.defense.SF!
-        },
-        { type: 'result', eventType: 'field_out', outBy: 'catch' },
-        { type: 'gameFlow', kind: 'closePlay' }
-      ])
-      catching.close()
-      // The league moves to Baseball, which fields nine.
-      await setLeague(OTHER_LEAGUE, null)
-      const fielding = async (id: string): Promise<unknown[]> => {
-        const game = await row(id)
-        const plays = await db
-          .selectFrom('events')
-          .select('gumbo')
-          .where('gameId', '=', id)
-          .orderBy('atBatIndex')
-          .execute()
-        return [...plays.map(play => play.gumbo), game.currentPlay].map(
-          play => {
-            const { sides } = recordOf(play, teamsOfRow(game))!.setupBefore
-            return [sides.away.defense.SF, sides.home.defense.SF]
-          }
-        )
-      }
-      const atSF = [setup.sides.away.defense.SF, setup.sides.home.defense.SF]
-      expect(atSF.every(id => typeof id === 'number')).equals(true)
-      expect(await fielding(refolded)).deep.equals([atSF, atSF])
-
-      // Re-locked, and its play and at-bat written again as Baseball folds
-      // them: nobody at SF. A refold finds nothing left to write.
-      const reapplied = await call('POST', `/games/${refolded}/rules/reapply`)
-      expect(reapplied.status, JSON.stringify(reapplied.body)).equals(200)
-      expect((await lockOf(refolded)).rules?.rules.fielders).equals(9)
-      expect(await fielding(refolded)).deep.equals([
-        [undefined, undefined],
-        [undefined, undefined]
-      ])
-      expect((await refoldGame(db, refolded, true)).kind).equals('unchanged')
-
-      // SF's catch does not play with nine fielders: refused, and the game
-      // keeps its lock and its plays.
-      const held = {
-        game: await row(unplayable),
-        events: await eventsOf(unplayable)
-      }
-      const refused = await call('POST', `/games/${unplayable}/rules/reapply`)
-      expect(refused.status, JSON.stringify(refused.body)).equals(409)
-      expect(String(refused.body.message)).contains(
-        'That player is not in the field'
-      )
-      expect(await row(unplayable)).deep.equals(held.game)
-      expect(await eventsOf(unplayable)).deep.equals(held.events)
-    } finally {
-      await setLeague(OTHER_LEAGUE, null)
-    }
-  })
-
   it('clears the lock with a reset, and the next first pitch locks again', async function () {
     await newGame('gam_rules_reset', DIVISION_A)
     const session = await open('gam_rules_reset', { rules: IPRIDE_A })
-    posting = await resolvedRulesForGame(db, 'gam_rules_reset')
+    posting = await resolvedRules(db, 'gam_rules_reset')
     await accepted(session, firstPitch)
     session.close()
     expect((await lockOf('gam_rules_reset')).rules).not.equals(null)
@@ -1221,7 +1218,7 @@ describe('the rules a game locks at its first pitch', function () {
     expect(reset.status, JSON.stringify(reset.body)).equals(200)
     expect(reset.body.generation).equals(game.play_generation + 1)
     await unlocked('gam_rules_reset')
-    posting = await resolvedRulesForGame(db, 'gam_rules_reset')
+    posting = await resolvedRules(db, 'gam_rules_reset')
     const again = await open('gam_rules_reset', {
       swapped: true,
       rules: posting
@@ -1237,7 +1234,7 @@ describe('the rules a game locks at its first pitch', function () {
   it('releases the lock when the first pitch is taken back, so a swap carries none and the next pitch locks the new sides', async function () {
     await newGame('gam_rules_back', DIVISION_A)
     const session = await open('gam_rules_back', { rules: IPRIDE_A })
-    posting = await resolvedRulesForGame(db, 'gam_rules_back')
+    posting = await resolvedRules(db, 'gam_rules_back')
     await accepted(session, firstPitch)
     const first = await lockOf('gam_rules_back')
     expect(first.rules?.homeRunLimit).deep.equals({ home: 5, away: 1 })
@@ -1263,10 +1260,6 @@ describe('the rules a game locks at its first pitch', function () {
     expect(detail.status).equals(200)
     const served = asGameDetail(detail.body).rules
     expect(served?.homeRunLimit).deep.equals({ home: 1, away: 5 })
-    expect(served?.divisions).deep.equals({
-      home: first.rules!.divisions.away,
-      away: first.rules!.divisions.home
-    })
 
     const again = await open('gam_rules_back', { swapped: true, rules: served })
     posting = served ?? null
@@ -1338,20 +1331,23 @@ describe('the rules a game locks at its first pitch', function () {
     other.close()
   })
 
-  async function setLeague(id: string, preset: PresetId | null): Promise<void> {
+  async function setLeague(
+    id: string,
+    rules: StoredGameRules | null
+  ): Promise<void> {
     await db
       .updateTable('leagues')
-      .set({ game_rules: preset == null ? null : JSON.stringify({ preset }) })
+      .set({ game_rules: rules == null ? null : JSON.stringify(rules) })
       .where('id', '=', id)
       .execute()
   }
   async function setDivision(
     id: string,
-    preset: PresetId | null
+    rules: StoredGameRules | null
   ): Promise<void> {
     await db
       .updateTable('divisions')
-      .set({ game_rules: preset == null ? null : JSON.stringify({ preset }) })
+      .set({ game_rules: rules == null ? null : JSON.stringify(rules) })
       .where('id', '=', id)
       .execute()
   }

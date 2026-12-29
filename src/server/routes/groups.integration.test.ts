@@ -4,10 +4,17 @@ import { after, before, beforeEach, describe, it } from 'mocha'
 import { Client } from 'pg'
 
 import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
+import { asParentActions } from '../../common/groupLinks'
 import { makeId } from '../../common/ids'
 import { asGroupDetail, type GroupDetail } from '../../common/publicGroups'
 import { testDatabaseUrlOf } from '../../migrate/testDatabase'
-import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
+import {
+  actor,
+  type GroupFixture,
+  groupFixture
+} from '../../test/groupFixtures'
+import { ipride, usaSoftball } from '../../test/softballRules'
+import { applyParents, previewParents } from '../groups/relationships'
 import { SCREEN_SCOPES_CHANNEL } from '../socket/syncRevision'
 
 /**
@@ -57,43 +64,6 @@ describe('Game Rules on leagues, divisions and teams', function () {
         .where('id', '=', id)
         .executeTakeFirstOrThrow()
     ).game_rules
-  /**
-   * The division's season. A league division is in none until an admin adds
-   * it to one, so one is made for it, on its own dates, when it has none.
-   */
-  const seasonOf = async (divisionId: string): Promise<string> => {
-    const division = await f.h.db
-      .selectFrom('divisions')
-      .select([
-        'season_id',
-        'league_id',
-        'name',
-        'starts_on',
-        'ends_on',
-        'timezone'
-      ])
-      .where('id', '=', divisionId)
-      .executeTakeFirstOrThrow()
-    if (division.season_id != null) return division.season_id
-    const season = makeId('season')
-    await f.h.db
-      .insertInto('seasons')
-      .values({
-        id: season,
-        league_id: division.league_id!,
-        name: `${division.name} season`,
-        starts_on: division.starts_on,
-        ends_on: division.ends_on,
-        timezone: division.timezone
-      })
-      .execute()
-    await f.h.db
-      .updateTable('divisions')
-      .set({ season_id: season })
-      .where('id', '=', divisionId)
-      .execute()
-    return season
-  }
 
   let listener: Client | undefined
   const heard: Array<Record<string, unknown>> = []
@@ -130,49 +100,45 @@ describe('Game Rules on leagues, divisions and teams', function () {
     await f.h.close()
   })
   beforeEach(async function () {
-    for (const table of ['leagues', 'seasons', 'divisions', 'teams'] as const)
+    for (const table of ['leagues', 'divisions', 'teams'] as const)
       await f.h.db.updateTable(table).set({ game_rules: null }).execute()
   })
 
   it('stores a league’s, a division’s and a team’s rules exactly as sent, and clears them with null', async function () {
-    for (const [kind, table, id] of [
-      ['league', 'leagues', f.leagueA],
-      ['division', 'divisions', f.divisionA],
-      ['team', 'teams', f.teamA]
+    // The team is in no league and no division, so its rules are its own.
+    for (const [kind, table, id, by] of [
+      ['league', 'leagues', f.leagueA, 101],
+      ['division', 'divisions', f.divisionA, 101],
+      ['team', 'teams', f.standaloneTeam, 103]
     ] as const) {
-      const answer = await put(kind, id, {
-        gameRules: { preset: 'ipride.C', overrides: { homeRunLimit: 2 } }
-      })
+      const answer = await put(
+        kind,
+        id,
+        { gameRules: { set: 'ipride', homeRunLimit: 2 } },
+        by
+      )
       expect(answer.status, kind).equals(200)
       expect(await stored(table, id), kind).deep.equals({
-        preset: 'ipride.C',
-        overrides: { homeRunLimit: 2 }
+        set: 'ipride',
+        homeRunLimit: 2
       })
-      // A bad preset, switch or value, or a game's choices, is refused
-      // naming it, and nothing the request sent is stored.
+      // A bad set, setting or value is refused naming it, and nothing the
+      // request sent is stored.
       for (const [gameRules, message] of [
-        [{ preset: 'cricket' }, 'gameRules.preset is not a preset'],
+        [{ set: 'cricket' }, 'gameRules.set is not valid'],
         [
-          { preset: 'ipride.A', overrides: { stealing: 'sometimes' } },
-          'gameRules.overrides.stealing is not valid'
+          { set: 'ipride', startCount: '2-2' },
+          'gameRules.startCount is not valid'
         ],
-        [
-          { overrides: { fielders: 12 } },
-          'gameRules.overrides.fielders is not valid'
-        ],
-        [
-          { overrides: { unknown: 1 } },
-          'gameRules.overrides.unknown is not a switch'
-        ],
-        [
-          { preset: 'ipride.A', choices: { homeRuns: 'lower' } },
-          'gameRules.choices is not a field here'
-        ]
+        [{ fielders: 12 }, 'gameRules.fielders is not valid'],
+        [{ unknown: 1 }, 'gameRules.unknown is not a field here']
       ] as const) {
-        const refused = await put(kind, id, {
-          name: 'Demo Renamed',
-          gameRules
-        })
+        const refused = await put(
+          kind,
+          id,
+          { name: 'Demo Renamed', gameRules },
+          by
+        )
         expect(refused.status, `${kind} ${JSON.stringify(gameRules)}`).equals(
           400
         )
@@ -180,20 +146,20 @@ describe('Game Rules on leagues, divisions and teams', function () {
           message
         )
         expect(await stored(table, id), kind).deep.equals({
-          preset: 'ipride.C',
-          overrides: { homeRunLimit: 2 }
+          set: 'ipride',
+          homeRunLimit: 2
         })
       }
-      // Neither field is none set here.
-      expect((await put(kind, id, { gameRules: {} })).status).equals(200)
+      // No field is none set here.
+      expect((await put(kind, id, { gameRules: {} }, by)).status).equals(200)
       expect(await stored(table, id), kind).equals(null)
-      await put(kind, id, { gameRules: { preset: 'ipride.A' } })
-      expect(await stored(table, id), kind).deep.equals({ preset: 'ipride.A' })
-      expect((await put(kind, id, { gameRules: null })).status).equals(200)
+      await put(kind, id, { gameRules: { set: 'usaSoftball' } }, by)
+      expect(await stored(table, id), kind).deep.equals({ set: 'usaSoftball' })
+      expect((await put(kind, id, { gameRules: null }, by)).status).equals(200)
       expect(await stored(table, id), kind).equals(null)
     }
     // The refused renames stored nothing either.
-    expect((await detail('team', f.teamA)).group.name).not.equals(
+    expect((await detail('team', f.standaloneTeam, 103)).group.name).not.equals(
       'Demo Renamed'
     )
   })
@@ -232,11 +198,7 @@ describe('Game Rules on leagues, divisions and teams', function () {
   }
 
   it('tells the unlocked games around now below a level whose rules change', async function () {
-    // The Hawks play for Demo Regular.
-    await f.h.db
-      .insertInto('division_teams')
-      .values({ division_id: f.divisionA, team_id: f.teamA, active: true })
-      .execute()
+    // The Hawks play for Demo Regular, which manages them.
     const games: string[] = []
     try {
       // Filed in no division, its home side the division's member.
@@ -269,20 +231,20 @@ describe('Game Rules on leagues, divisions and teams', function () {
       expect(
         (
           await put('division', f.divisionA, {
-            gameRules: { preset: 'ipride.C' }
+            gameRules: { set: 'ipride' }
           })
         ).status
       ).equals(200)
       expect(await notedGames()).deep.equals([member, filed].sort())
       // The same rules again change nothing a game is served.
-      await put('division', f.divisionA, { gameRules: { preset: 'ipride.C' } })
+      await put('division', f.divisionA, { gameRules: { set: 'ipride' } })
       expect(await notedGames()).deep.equals([])
       // A refused write tells nobody.
-      await put('division', f.divisionA, { gameRules: { preset: 'cricket' } })
+      await put('division', f.divisionA, { gameRules: { set: 'cricket' } })
       expect(await notedGames()).deep.equals([])
 
       const league = await put('league', f.leagueA, {
-        gameRules: { overrides: { stealing: false } }
+        gameRules: { overLimit: 'out' }
       })
       expect(league.status).equals(200)
       const byLeague = await notedGames()
@@ -290,14 +252,13 @@ describe('Game Rules on leagues, divisions and teams', function () {
       expect(byLeague).not.to.include.members([locked])
       expect(byLeague).not.to.include.members([nextWeek])
 
-      await put('team', f.teamA, { gameRules: { overrides: { fielders: 10 } } })
-      expect(await notedGames()).deep.equals([member])
+      // A team in a division plays by its division's rules, and sets none.
+      const own = await put('team', f.teamA, { gameRules: { fielders: 10 } })
+      expect(own.status).equals(409)
+      expect(await stored('teams', f.teamA)).equals(null)
+      expect(await notedGames()).deep.equals([])
     } finally {
       await f.h.db.deleteFrom('games').where('id', 'in', games).execute()
-      await f.h.db
-        .deleteFrom('division_teams')
-        .where('team_id', '=', f.teamA)
-        .execute()
     }
   })
 
@@ -308,8 +269,7 @@ describe('Game Rules on leagues, divisions and teams', function () {
       ['team', f.teamA]
     ] as const)
       expect(
-        (await put(kind, id, { gameRules: { preset: 'ipride.C' } }, 104))
-          .status,
+        (await put(kind, id, { gameRules: { set: 'ipride' } }, 104)).status,
         kind
       ).equals(403)
     expect(await stored('leagues', f.leagueA)).equals(null)
@@ -317,78 +277,60 @@ describe('Game Rules on leagues, divisions and teams', function () {
     expect(await stored('teams', f.teamA)).equals(null)
   })
 
-  it('serves every reader the rules a group resolves to, with where each switch came from', async function () {
-    await put('league', f.leagueA, { gameRules: { preset: 'ipride.C' } })
-    await f.h.db
-      .updateTable('seasons')
-      .set({
-        game_rules: JSON.stringify({ overrides: { stealing: true } })
-      })
-      .where('id', '=', await seasonOf(f.divisionA))
-      .execute()
-    await put('division', f.divisionA, {
-      gameRules: { overrides: { homeRunLimit: 2 } }
+  it('serves every reader the rules a group resolves to, with the level each came from', async function () {
+    await put('league', f.leagueA, {
+      gameRules: { set: 'ipride', homeRunLimit: 1 }
     })
-
+    await put('division', f.divisionA, { gameRules: { homeRunLimit: 2 } })
     const league = await detail('league', f.leagueA, 104)
-    expect(league.resolvedGameRules?.presetId).equals('ipride.C')
-    expect(league.resolvedGameRules?.source.homeRunLimit).deep.equals({
-      level: 'league',
-      kind: 'preset'
+    expect(league.resolvedGameRules).deep.include({
+      rules: ipride({ homeRunLimit: 1 })
+    })
+    expect(league.resolvedGameRules?.source).deep.include({
+      set: 'league',
+      homeRunLimit: 'league'
     })
 
-    // League, then season, then division.
     const division = await detail('division', f.divisionA, 104)
     const served = division.resolvedGameRules!
-    expect(served.presetId).equals('ipride.C')
-    expect(served.rules.homeRunLimit).equals(2)
-    expect(served.rules.stealing).equals(true)
-    expect(served.source.homeRunLimit).deep.equals({
-      level: 'division',
-      kind: 'override'
-    })
-    expect(served.source.stealing).deep.equals({
-      level: 'season',
-      kind: 'override'
-    })
-    expect(served.source.twoStrikeFoul).deep.equals({
-      level: 'league',
-      kind: 'preset'
+    expect(served.rules).deep.equals(ipride({ homeRunLimit: 2 }))
+    expect(served.source).deep.include({
+      set: 'league',
+      homeRunLimit: 'division'
     })
     expect(served.summary).contains('HR limit 2')
-    // Only an administrator is sent what the level stores.
+    // Only an administrator is sent what the levels store.
     expect(division.canManage).equals(false)
-    expect(
-      Object.hasOwn(await raw('division', f.divisionA, 104), 'gameRules')
-    ).equals(false)
+    const sent = await raw('division', f.divisionA, 104)
+    for (const key of ['gameRules', 'leagueGameRules'])
+      expect(Object.hasOwn(sent, key), key).equals(false)
 
     // A division that sets nothing, in a league that sets nothing: Baseball.
     const other = await detail('division', f.divisionB, 104)
-    expect(other.resolvedGameRules?.presetId).equals('baseball')
-    expect(other.resolvedGameRules?.source.homeRunLimit).deep.equals({
-      level: null,
-      kind: 'default'
+    expect(other.resolvedGameRules).deep.equals({
+      summary: 'Baseball rules',
+      rules: { set: 'baseball' },
+      source: { set: null }
     })
   })
 
-  it('resolves a team through its active division that starts latest, else its league', async function () {
-    // A team in no division follows its league, when it has one.
+  it('resolves a team through its active division that starts latest, else its league, else its own', async function () {
+    // Made by 103, and in league A's hands while it is in that league.
+    const team = f.standaloneTeam
+    const inLeague = async (leagueId: string | null): Promise<void> => {
+      await f.h.db
+        .updateTable('teams')
+        .set({ league_id: leagueId })
+        .where('id', '=', team)
+        .execute()
+    }
+    const rulesOf = async (): Promise<unknown> =>
+      (await detail('team', team, 103)).resolvedGameRules?.rules
     const { league_id: leagueBefore } = await f.h.db
       .selectFrom('teams')
       .select('league_id')
-      .where('id', '=', f.teamA)
+      .where('id', '=', team)
       .executeTakeFirstOrThrow()
-    await f.h.db
-      .updateTable('teams')
-      .set({ league_id: f.leagueA })
-      .where('id', '=', f.teamA)
-      .execute()
-    await put('league', f.leagueA, { gameRules: { preset: 'ipride.E' } })
-    expect(
-      (await detail('team', f.teamA, 104)).resolvedGameRules?.presetId
-    ).equals('ipride.E')
-
-    // In two divisions of two seasons: the one that starts latest.
     const later = makeId('division')
     await f.h.db
       .insertInto('divisions')
@@ -401,66 +343,72 @@ describe('Game Rules on leagues, divisions and teams', function () {
         ends_on: '2028-05-31'
       })
       .execute()
-    await f.h.db
-      .insertInto('division_teams')
-      .values([
-        { division_id: f.divisionA, team_id: f.teamA, active: true },
-        { division_id: later, team_id: f.teamA, active: true }
-      ])
-      .execute()
     try {
-      await put('division', f.divisionA, { gameRules: { preset: 'ipride.A' } })
-      await put('division', later, { gameRules: { preset: 'ipride.C' } })
-      await put('team', f.teamA, { gameRules: { overrides: { fielders: 11 } } })
-      const team = (await detail('team', f.teamA, 104)).resolvedGameRules!
-      expect(team.presetId).equals('ipride.C')
-      expect(team.source.twoStrikeFoul).deep.equals({
-        level: 'division',
-        kind: 'preset'
-      })
-      expect(team.rules.fielders).equals(11)
-      expect(team.source.fielders).deep.equals({
-        level: 'team',
-        kind: 'override'
-      })
+      await inLeague(null)
+      expect(
+        (await put('team', team, { gameRules: { set: 'usaSoftball' } }, 103))
+          .status
+      ).equals(200)
+      expect(await rulesOf()).deep.equals(usaSoftball())
+
+      // In a league, what it stored waits, and it is served neither.
+      await inLeague(f.leagueA)
+      await put('league', f.leagueA, { gameRules: { set: 'ipride' } })
+      expect(await rulesOf()).deep.equals(ipride())
+      const sent = await raw('team', team, 101)
+      for (const key of ['gameRules', 'leagueGameRules'])
+        expect(Object.hasOwn(sent, key), key).equals(false)
+      expect((await put('team', team, { gameRules: null })).status).equals(409)
+
+      await f.h.db
+        .insertInto('division_teams')
+        .values([
+          { division_id: f.divisionA, team_id: team, active: true },
+          { division_id: later, team_id: team, active: true }
+        ])
+        .execute()
+      await put('division', f.divisionA, { gameRules: { homeRunLimit: 5 } })
+      await put('division', later, { gameRules: { homeRunLimit: 1 } })
+      expect(await rulesOf()).deep.equals(ipride({ homeRunLimit: 1 }))
       // Once it leaves that division, the other is its own.
       await f.h.db
         .updateTable('division_teams')
         .set({ active: false })
         .where('division_id', '=', later)
         .execute()
-      expect(
-        (await detail('team', f.teamA, 104)).resolvedGameRules?.presetId
-      ).equals('ipride.A')
+      expect(await rulesOf()).deep.equals(ipride({ homeRunLimit: 5 }))
     } finally {
       await f.h.db
         .deleteFrom('division_teams')
-        .where('team_id', '=', f.teamA)
+        .where('team_id', '=', team)
         .execute()
       await f.h.db.deleteFrom('divisions').where('id', '=', later).execute()
-      if (leagueBefore !== f.leagueA)
-        await f.h.db
-          .updateTable('teams')
-          .set({ league_id: leagueBefore })
-          .where('id', '=', f.teamA)
-          .execute()
+      await inLeague(leagueBefore)
     }
   })
 
-  it('sends an administrator what each level stores, and null when it stores nothing', async function () {
-    await put('league', f.leagueA, { gameRules: { preset: 'ipride.C' } })
-    await put('team', f.teamA, {
-      gameRules: { overrides: { homeRunLimit: null } }
-    })
-    expect((await detail('league', f.leagueA)).gameRules).deep.equals({
-      preset: 'ipride.C'
-    })
-    expect((await detail('division', f.divisionA)).gameRules).equals(null)
-    const team = await detail('team', f.teamA)
-    expect(team.canManage).equals(true)
+  it('sends an administrator what a group and its league store, and null for nothing', async function () {
+    const stores = { set: 'ipride', betweenDivisions: 'lower' }
+    await put('league', f.leagueA, { gameRules: stores })
+    const league = await detail('league', f.leagueA)
+    expect(league.gameRules).deep.equals(stores)
+    expect(league.leagueGameRules).equals(null)
+    const plain = await detail('division', f.divisionA)
+    expect(plain.gameRules).equals(null)
+    expect(plain.leagueGameRules).deep.equals(stores)
     // A null lifts an inherited limit, so it is kept.
-    expect(team.gameRules).deep.equals({ overrides: { homeRunLimit: null } })
-    expect(team.resolvedGameRules?.rules.homeRunLimit).equals(null)
+    await put('division', f.divisionA, { gameRules: { homeRunLimit: null } })
+    expect((await detail('division', f.divisionA)).gameRules).deep.equals({
+      homeRunLimit: null
+    })
+    // Whose limit applies between divisions is a league's to say.
+    expect(
+      (
+        await put('division', f.divisionA, {
+          gameRules: { betweenDivisions: 'own' }
+        })
+      ).status
+    ).equals(400)
   })
 
   it('tells the unlocked games around now of a division moved to another season or out of its season, and of a team that joins or leaves a division', async function () {
@@ -469,6 +417,9 @@ describe('Game Rules on leagues, divisions and teams', function () {
       .select('season_id')
       .where('id', '=', f.playoffs)
       .executeTakeFirstOrThrow()
+    // The Hawks start in no division: Demo Regular's management goes first.
+    for (const table of ['division_team_parents', 'division_teams'] as const)
+      await f.h.db.deleteFrom(table).where('team_id', '=', f.teamA).execute()
     const fall = makeId('season')
     await f.h.db
       .insertInto('seasons')
@@ -483,7 +434,7 @@ describe('Game Rules on leagues, divisions and teams', function () {
       .execute()
     const games: string[] = []
     try {
-      // Filed in Demo Playoffs, whose season, and so its rules, move.
+      // Filed in Demo Playoffs, whose season moves.
       const filed = await game(
         f.teamB,
         f.standaloneTeam,
@@ -519,8 +470,8 @@ describe('Game Rules on leagues, divisions and teams', function () {
         (await put('division', f.playoffs, { seasonId: fall })).status
       ).equals(200)
       expect(await notedGames()).deep.equals([])
-      // Taken out of its season, it resolves without the season's rules;
-      // taking it out again moves nothing.
+      // Taken out of its season it is told again; taking it out again
+      // moves nothing.
       expect(
         (await put('division', f.playoffs, { seasonId: null })).status
       ).equals(200)
@@ -572,6 +523,39 @@ describe('Game Rules on leagues, divisions and teams', function () {
         .where('id', '=', f.playoffs)
         .execute()
       await f.h.db.deleteFrom('seasons').where('id', '=', fall).execute()
+    }
+  })
+
+  it('tells the unlocked games around now of a team a division starts to manage, where it plays from then on', async function () {
+    const joins = await previewParents(
+      f.h.db,
+      asParentActions([
+        {
+          operation: 'attach',
+          child: { kind: 'team', id: f.teamA },
+          parent: { kind: 'division', id: f.playoffs }
+        }
+      ])
+    )
+    const games: string[] = []
+    try {
+      const open = await game(f.teamA, f.teamB, null, hoursFromNow(2))
+      games.push(
+        open,
+        await game(f.teamA, f.teamB, null, hoursFromNow(-1), true),
+        await game(f.teamB, f.standaloneTeam, null, hoursFromNow(2))
+      )
+      await notedGames()
+      await applyParents(f.h.db, [actor(101)], joins, f.clock.now())
+      expect(await notedGames()).deep.equals([open])
+    } finally {
+      await f.h.db.deleteFrom('games').where('id', 'in', games).execute()
+      for (const table of ['division_teams', 'division_team_parents'] as const)
+        await f.h.db
+          .deleteFrom(table)
+          .where('team_id', '=', f.teamA)
+          .where('division_id', '=', f.playoffs)
+          .execute()
     }
   })
 })

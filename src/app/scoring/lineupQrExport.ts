@@ -20,8 +20,7 @@ const EH = 11
 const DH = 12
 
 /**
- * Each position's GameChanger code. A softball short fielder is its Roamer;
- * GameChanger has no code for an extra fielder, who exports as an EH.
+ * Each position's GameChanger code. A softball short fielder is its Roamer.
  */
 const CODE_OF: Record<Position, number> = {
   ...(Object.fromEntries(
@@ -29,9 +28,8 @@ const CODE_OF: Record<Position, number> = {
       position,
       Number(code)
     ])
-  ) as Record<Exclude<Position, 'SF' | 'EF'>, number>),
-  SF: ROAMER,
-  EF: EH
+  ) as Record<Exclude<Position, 'SF'>, number>),
+  SF: ROAMER
 }
 
 /**

@@ -5,7 +5,7 @@ import { MINIMUM_GAME_RULES_PROTOCOL } from '../../common/gameSocket'
 import { foldsLikeBaseball } from '../../common/servedGameRules'
 import { type Actor, isMachine } from '../auth/sessions'
 import type { Database } from '../db/database'
-import { loadGameRules, resolvedRulesForGame } from './loadGameRules'
+import { loadGameRules, resolvedGame } from './loadGameRules'
 
 /**
  * An app built before Game Rules (protocol 8 and below) folds every game as
@@ -70,6 +70,6 @@ export async function rulesUnlikeBaseball(
   gameId: string,
   locked: GameRulesForGame | null
 ): Promise<GameRulesForGame | null> {
-  const rules = locked ?? (await resolvedRulesForGame(db, gameId))
+  const rules = locked ?? (await resolvedGame(db, gameId)).rules
   return foldsLikeBaseball(rules) ? null : rules
 }

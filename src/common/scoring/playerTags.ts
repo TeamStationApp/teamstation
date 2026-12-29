@@ -172,8 +172,7 @@ const SPOKEN_POSITIONS: Readonly<Record<string, Position>> = {
   '3rd base': '3B',
   '3rd': '3B',
   'short fielder': 'SF',
-  shortfielder: 'SF',
-  'extra fielder': 'EF'
+  shortfielder: 'SF'
 }
 
 /**

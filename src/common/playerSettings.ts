@@ -1,8 +1,9 @@
 import { asArray } from 'cleaners'
 
 import { asBats, asThrows } from './api'
+import type { GameRules } from './gameRules/types'
 import { asPlayerSettingsName } from './playerName'
-import { POSITIONS } from './scoring/state'
+import { ALL_POSITIONS, POSITIONS, positionsFor } from './scoring/state'
 
 export { asPlayerSettingsName, PLAYER_NAME_MAX_LENGTH } from './playerName'
 
@@ -14,7 +15,7 @@ export { asPlayerSettingsName, PLAYER_NAME_MAX_LENGTH } from './playerName'
  */
 export const PLAYER_POSITIONS = [...POSITIONS, 'DH'] as const
 /**
- * Every position a player's settings can store: the eleven a game can field
+ * Every position a player's settings can store: the ten a game can field
  * and DH.
  */
 export const STORED_PLAYER_POSITIONS = [...ALL_POSITIONS, 'DH'] as const
@@ -22,7 +23,7 @@ export type PlayerPosition = (typeof STORED_PLAYER_POSITIONS)[number]
 
 /** The positions a coach may give a player of a team playing by `rules`. */
 export function playerPositionsFor(
-  rules: Pick<GameRules, 'fielders'>
+  rules: GameRules
 ): readonly PlayerPosition[] {
   return [...positionsFor(rules), 'DH']
 }

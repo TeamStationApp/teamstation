@@ -19,6 +19,10 @@ interface HeldThroughSwapProps {
  * scrolled under its pinned pills). The page is as tall as before by the
  * next frame, so nothing that watches for a shrink ever sees one.
  *
+ * One that grows is held as well: what fades out below it in the same commit
+ * is placed by where its own parent stands then, and would be drawn as far
+ * off as this one grew.
+ *
  * So, read before React changes anything, the box is held at the height it
  * stands at until the commit is in, and let go of then, before a `Reveal`
  * around it measures the change and eases it. `Reveal`'s own `swaps` is too
@@ -37,7 +41,9 @@ export class HeldThroughSwap extends React.Component<HeldThroughSwapProps> {
       node == null
     )
       return false
-    node.style.minHeight = `${node.getBoundingClientRect().height}px`
+    const height = `${node.getBoundingClientRect().height}px`
+    node.style.minHeight = height
+    node.style.maxHeight = height
     return true
   }
 
@@ -46,7 +52,9 @@ export class HeldThroughSwap extends React.Component<HeldThroughSwapProps> {
     state: unknown,
     held: boolean
   ): void {
-    if (held && this.ref.current != null) this.ref.current.style.minHeight = ''
+    if (!held || this.ref.current == null) return
+    this.ref.current.style.minHeight = ''
+    this.ref.current.style.maxHeight = ''
   }
 
   render(): React.ReactElement {

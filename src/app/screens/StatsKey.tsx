@@ -53,7 +53,6 @@ const meanings: Record<string, string> = {
   BAA: 'Opponent batting average',
   ILP: 'Illegal pitches',
   HRX: 'Home runs over the limit (each an at-bat and an out)',
-  'SAC-SL': 'Sacrifice slaps',
   MBA: 'Modified batting average: hits plus times reached on error, per at-bat'
 }
 

@@ -12,9 +12,7 @@ import {
   TEAMS,
   walk
 } from '../../test/scoringGames'
-import { rulesForGame } from '../gameRules/forGame'
-import { type PresetId, PRESETS } from '../gameRules/presets'
-import type { GameRules } from '../gameRules/types'
+import { ipride, softballGame } from '../../test/softballRules'
 import { userIdOfGumbo } from '../userId'
 import type { PitchAction, ScoringAction } from './actions'
 import { applyAction } from './apply'
@@ -56,15 +54,7 @@ import {
   setupOf
 } from './state'
 
-/** A preset's rules on both sides, with `change` over its switches. */
-function rulesFor(
-  presetId: PresetId,
-  change: Partial<GameRules> = {}
-): GameRulesForGame {
-  const chain = { presetId, rules: { ...PRESETS[presetId].rules, ...change } }
-  return rulesForGame({ homeRules: chain, awayRules: chain })
-}
-const IPRIDE_C = rulesFor('ipride.C')
+const IPRIDE_C = softballGame({ homeRunLimit: 1 })
 
 /** The kit's nine a side (visitors 1-9, the home side 10-18) under `rules`. */
 function gameUnder(rules: GameRulesForGame): GameState {
@@ -588,9 +578,6 @@ describe('what the game allows between pitches', function () {
       'Balk',
       'Dropped Third Strike'
     ])
-    expect(
-      ruledOut({ ...BASEBALL_GAME_RULES.rules, stealing: false })
-    ).deep.equals(['Steal', 'Caught Stealing', 'Defensive Indifference'])
   })
 
   it('offers the runner reasons a game’s rules allow', function () {
@@ -628,16 +615,6 @@ describe('what the game allows between pitches', function () {
     expect(
       runnerReasons({ decision: 'out', from: 1, to: 1 }, BASEBALL_GAME_RULES)
     ).equals(STATIONARY_OUT_REASONS)
-    const noEarlyNoPickoff = rulesFor('baseball', {
-      outReasons: [],
-      pickoffs: false
-    })
-    expect(
-      reasons({ decision: 'out', from: 1, to: 1 }, noEarlyNoPickoff)
-    ).deep.equals(['Offensive Interference', 'Out on Appeal', 'Other'])
-    expect(
-      reasons({ decision: 'out', from: 1, to: 2 }, noEarlyNoPickoff)
-    ).deep.equals([...ADVANCE_OUT_REASONS])
   })
 
   it('lets the batter change sides only before the first pitch', function () {
@@ -902,13 +879,8 @@ describe('who can field a ball', function () {
     const defense = copyState(game().liveData.linescore.defense)
     expect(defense.SF).equals(undefined)
     expect(canField(defense, 'SF', POSITIONS)).equals(false)
-    expect(canField(defense, 'SF', positionsFor({ fielders: 10 }))).equals(true)
-    expect(canField(defense, 'EF', positionsFor({ fielders: 10 }))).equals(
-      false
-    )
+    expect(canField(defense, 'SF', positionsFor(ipride()))).equals(true)
     defense.SF = { id: F.SS, fullName: 'Short' }
-    expect(canField(defense, 'SF', positionsFor({ fielders: 10 }))).equals(
-      false
-    )
+    expect(canField(defense, 'SF', positionsFor(ipride()))).equals(false)
   })
 })

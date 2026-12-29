@@ -1,65 +1,53 @@
-import { isPresetId, type PresetId } from './presets'
 import {
-  cleanRule,
-  GAME_RULE_KEYS,
-  type GameRules,
+  cleanSetting,
   isPlainObject,
-  ownValue
+  isRuleSet,
+  ownValue,
+  type RuleSet,
+  SETTING_KEYS,
+  type SoftballSettings
 } from './types'
 
-/** Answers to the rule choices a division pair leaves to game start. */
-export interface GameChoices {
-  homeRuns?: 'own' | 'home' | 'lower' | 'higher'
-  runLimit?: boolean
+/** Whose home run limit a game takes when its teams play for two divisions. */
+export const HOME_RUN_ANSWERS = ['own', 'home', 'lower', 'higher'] as const
+export type HomeRunAnswer = (typeof HOME_RUN_ANSWERS)[number]
+
+/** A league's setting for those games; `choose` asks at game start. */
+export type BetweenDivisions = HomeRunAnswer | 'choose'
+export const BETWEEN_DIVISIONS: readonly BetweenDivisions[] = Object.freeze([
+  ...HOME_RUN_ANSWERS,
+  'choose'
+])
+
+/** What one level sets, and nothing it doesn't. */
+export interface StoredGameRules extends Partial<SoftballSettings> {
+  set?: RuleSet
+  /** Only a league's stored rules hold it. */
+  betweenDivisions?: BetweenDivisions
 }
 
-/** What one level stores: a preset to start from, and switches it sets. */
-export interface StoredGameRules {
-  preset?: PresetId
-  overrides?: Partial<GameRules>
-  /** Only a game's stored rules hold choices. */
-  choices?: GameChoices
-}
+export const isHomeRunAnswer = (raw: unknown): raw is HomeRunAnswer =>
+  (HOME_RUN_ANSWERS as readonly unknown[]).includes(raw)
 
-const HOME_RUN_CHOICES = ['own', 'home', 'lower', 'higher'] as const
-
-/** Game choices, leniently: anything not a valid answer is dropped. */
-export function asGameChoices(raw: unknown): GameChoices {
-  const choices: GameChoices = {}
-  if (!isPlainObject(raw)) return choices
-  const homeRuns = ownValue(raw, 'homeRuns')
-  if ((HOME_RUN_CHOICES as readonly unknown[]).includes(homeRuns)) {
-    choices.homeRuns = homeRuns as GameChoices['homeRuns']
-  }
-  const runLimit = ownValue(raw, 'runLimit')
-  if (typeof runLimit === 'boolean') choices.runLimit = runLimit
-  return choices
-}
+export const isBetweenDivisions = (raw: unknown): raw is BetweenDivisions =>
+  (BETWEEN_DIVISIONS as readonly unknown[]).includes(raw)
 
 /**
- * A level's stored rules, leniently: an unknown preset, an unknown switch
- * and a bad value are dropped, and empty overrides and choices are left out.
- * A null is kept only where the switch takes one (`homeRunLimit: null` lifts
- * an inherited limit). Never throws.
+ * A level's stored rules, leniently: an unknown key and a bad value are
+ * dropped. A null is kept only for the home run limit, where it lifts an
+ * inherited one. Never throws.
  */
 export function asStoredGameRules(raw: unknown): StoredGameRules {
-  const stored: StoredGameRules = {}
-  if (!isPlainObject(raw)) return stored
-  const preset = ownValue(raw, 'preset')
-  if (isPresetId(preset)) stored.preset = preset
-  const given = ownValue(raw, 'overrides')
-  if (isPlainObject(given)) {
-    const overrides: Partial<Record<keyof GameRules, unknown>> = {}
-    for (const key of GAME_RULE_KEYS) {
-      if (!Object.hasOwn(given, key)) continue
-      const value = cleanRule(key, given[key])
-      if (value !== undefined) overrides[key] = value
-    }
-    if (Object.keys(overrides).length > 0) {
-      stored.overrides = overrides as Partial<GameRules>
-    }
+  if (!isPlainObject(raw)) return {}
+  const stored: Record<string, unknown> = {}
+  const set = ownValue(raw, 'set')
+  if (isRuleSet(set)) stored.set = set
+  for (const key of SETTING_KEYS) {
+    if (!Object.hasOwn(raw, key)) continue
+    const value = cleanSetting(key, raw[key])
+    if (value !== undefined) stored[key] = value
   }
-  const choices = asGameChoices(ownValue(raw, 'choices'))
-  if (Object.keys(choices).length > 0) stored.choices = choices
+  const between = ownValue(raw, 'betweenDivisions')
+  if (isBetweenDivisions(between)) stored.betweenDivisions = between
   return stored
 }

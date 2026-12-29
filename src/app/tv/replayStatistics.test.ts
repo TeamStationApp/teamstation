@@ -7,14 +7,13 @@ import {
   type TeamLineups,
   type TeamStationClient
 } from '../../common/api'
-import { rulesForGame } from '../../common/gameRules/forGame'
-import { PRESETS } from '../../common/gameRules/presets'
 import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { freshGame } from '../../common/scoring/lineup'
 import { lineupOf } from '../../common/scoring/lineupHistory'
 import { lineupsOf } from '../../common/scoring/state'
 import { nativeStatistics } from '../../test/gameStatisticsFixture'
 import { finalGame, replayContext } from '../../test/replayGameFixture'
+import { softballGame } from '../../test/softballRules'
 import {
   lineOf,
   readTvStatistics,
@@ -165,10 +164,7 @@ describe('TV replay statistics source', () => {
     ).equals(null)
   })
   it('fields the starters its rules name: a tenth fielder at SF keeps his place in the box', () => {
-    const ten = rulesForGame({
-      homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
-      awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
-    })
+    const ten = softballGame({ homeRunLimit: 1 })
     const tenth = { gumboId: 9110, name: 'Tenth Fielder', jersey: '' }
     const withSf = structuredClone(lineups)
     withSf.away.current!.batters.push(tenth)

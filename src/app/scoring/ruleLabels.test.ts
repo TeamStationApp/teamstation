@@ -2,16 +2,16 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { rulesForGame } from '../../common/gameRules/forGame'
-import { PRESETS } from '../../common/gameRules/presets'
 import type { GameRules } from '../../common/gameRules/types'
 import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import type { GameState } from '../../common/scoring/state'
 import { scoringSession } from '../../test/scoringSession'
+import { ipride, usaSoftball } from '../../test/softballRules'
 import { gameFixture } from './isUnscoredGame.test'
 import { moreLabel, OWN_BALL, pitchLabels } from './ruleLabels'
 
 const BASEBALL = BASEBALL_GAME_RULES.rules
-const IPRIDE = PRESETS['ipride.C'].rules
+const IPRIDE = ipride({ homeRunLimit: 1 })
 
 function game(
   rules: GameRules,
@@ -20,8 +20,8 @@ function game(
 ): GameState {
   const session = scoringSession(gameFixture)
   session.gameData.rules = rulesForGame({
-    homeRules: { presetId: 'ipride.C', rules },
-    awayRules: { presetId: 'ipride.C', rules }
+    homeRules: rules,
+    awayRules: rules
   })
   session.liveData.linescore.strikes = strikes
   if (courtesyFoulsUsed != null)
@@ -41,7 +41,7 @@ describe('the rules’ labels', function () {
   })
 
   it('reads "Foul — Out" with two strikes where a two-strike foul is an out', function () {
-    const rules = { ...BASEBALL, twoStrikeFoul: 'out' as const }
+    const rules = usaSoftball()
     expect(pitchLabels(game(rules, 2)).foul).deep.equals({
       label: 'Foul — Out',
       face: 'FOUL —\nOUT'
@@ -63,7 +63,7 @@ describe('the rules’ labels', function () {
       )
   })
 
-  it('names Pitch Hit Batter under ball-or-strike and leaves other rows their names', function () {
+  it('names Pitch Hit Batter in softball and leaves other rows their names', function () {
     expect(moreLabel('Hit by Pitch', IPRIDE)).equals('Pitch Hit Batter')
     expect(moreLabel('Hit by Pitch', BASEBALL)).equals('Hit by Pitch')
     expect(moreLabel('Illegal Pitch', IPRIDE)).equals('Illegal Pitch')

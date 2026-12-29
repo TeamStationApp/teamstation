@@ -26,13 +26,6 @@ import { baseIds } from './lineup'
 import { runnerReasons } from './rules'
 import { copyState, type GameState, setupOf } from './state'
 
-const FOUR = [
-  'Left Base Early',
-  'Look-Back Violation',
-  'Pitch Out of Play',
-  'Passed Commitment Line'
-]
-
 const context = {
   gamePk: 'g1',
   teams: TEAMS,
@@ -89,13 +82,11 @@ function entryOf(
 }
 
 describe('the rule reasons', function () {
-  it('cleans each of the four and leaves them out of dictation', function () {
-    expect(RULE_REASONS).deep.equals(FOUR)
-    for (const reason of FOUR) {
-      expect(RUNNER_REASONS).includes(reason)
-      expect(asRunnerReason(reason)).equals(reason)
-      expect(SPOKEN_RUNNER_REASONS).not.includes(reason)
-    }
+  it('has only Left Base Early, cleaned and left out of dictation', function () {
+    expect(RULE_REASONS).deep.equals(['Left Base Early'])
+    expect(RUNNER_REASONS).includes('Left Base Early')
+    expect(asRunnerReason('Left Base Early')).equals('Left Base Early')
+    expect(SPOKEN_RUNNER_REASONS).not.includes('Left Base Early')
   })
 
   it('puts out a runner who left base early, stores him thrown out and replays him', function () {
@@ -143,42 +134,6 @@ describe('the rule reasons', function () {
     expect(again.movement.isOut).equals(true)
     expect(again.details.movementReason).equals('Left Base Early')
     expect(again.credits).deep.equals(first.credits)
-  })
-
-  it('stores the other rule outs as a runner thrown out', function () {
-    for (const reason of [
-      'Look-Back Violation',
-      'Passed Commitment Line'
-    ] as const) {
-      const out: ScoringAction = {
-        type: 'runnerMovement',
-        runner: 1,
-        to: '1B',
-        out: true,
-        reason
-      }
-      const stored = score([...walked, out, ...walked]).plays[1]
-      expect(entryOf(stored, 1, '1B').details.movementReason, reason).equals(
-        'r_thrown_out'
-      )
-      expect(storedRecordOf(stored)!.actions, reason).deep.includes(out)
-    }
-  })
-
-  it('stores a runner sent up on a pitch out of play as an advance on the play', function () {
-    const outOfPlay: ScoringAction = {
-      type: 'runnerMovement',
-      runner: 1,
-      to: '2B',
-      reason: 'Pitch Out of Play'
-    }
-    const scored = score([...walked, outOfPlay, ...walked])
-    expect(scored.plays).length(2)
-    const stored = scored.plays[1]
-    const advance = entryOf(stored, 1, '1B')
-    expect(advance.movement.isOut).equals(false)
-    expect(advance.details.movementReason).equals('r_adv_play')
-    expect(gumboViolations(stored)).deep.equals([])
   })
 
   it('offers baseball’s reasons for every move in a baseball game', function () {

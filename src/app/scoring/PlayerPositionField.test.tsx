@@ -87,7 +87,7 @@ describe('the player entry sheet’s position field', function () {
 
   it('draws today’s nine spots exactly without SF', async function () {
     expect(positionSpots(POSITIONS, [])).deep.equals(PLAYER_POSITION_SPOTS)
-    expect(positionSpots(POSITIONS, ['SS', 'DH', 'EF'])).deep.equals(
+    expect(positionSpots(POSITIONS, ['SS', 'DH'])).deep.equals(
       PLAYER_POSITION_SPOTS
     )
     await mount({ positions: ['SS'] })

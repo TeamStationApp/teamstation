@@ -18,11 +18,7 @@ import { isRealVideo } from '../db/realVideos'
 import { teamEventSchedule } from '../events/eventInfo'
 import type { SchedulePageAsk } from '../events/eventListQuery'
 import { gameIsLive } from '../games/gameLive'
-import {
-  doubleForfeitSql,
-  officialResultOf,
-  officialScoreSql
-} from '../games/officialResult'
+import { officialResultOf, officialScoreSql } from '../games/officialResult'
 import { hasScoringEventsSql } from '../games/scoringActivity'
 import { leaguePictures } from '../groups/leaguePictures'
 import { imageUrl } from '../media/imageUrls'
@@ -454,7 +450,6 @@ export async function scheduleOf(
       'games.forfeiting_team_id',
       'games.official_home_score',
       'games.official_away_score',
-      doubleForfeitSql.as('double_forfeit'),
       'home.logo_path as homeLogoPath',
       'away.logo_path as awayLogoPath'
     ])

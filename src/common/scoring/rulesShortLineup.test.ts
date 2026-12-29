@@ -15,10 +15,10 @@ import {
   game,
   strike
 } from '../../test/scoringGames'
+import { softballGame } from '../../test/softballRules'
 import { asSaveLineupsBody } from '../api'
-import { rulesForGame } from '../gameRules/forGame'
-import { PRESETS } from '../gameRules/presets'
-import type { GameRules } from '../gameRules/types'
+import type { GameRulesForGame } from '../gameRules/forGame'
+import type { SoftballSettings } from '../gameRules/types'
 import { gumboViolations } from '../gumbo/validate'
 import { replayBoxScore } from '../replay/replayBoxScore'
 import { promptContext, type ScoringAction } from './actions'
@@ -73,24 +73,13 @@ import {
  * Short lineups: a batting order may hold empty spots, each of which takes an
  * automatic out when it comes up.
  */
-const rulesFor = (
-  change: Partial<GameRules> = {}
-): ReturnType<typeof rulesForGame> => {
-  const side = {
-    presetId: 'baseball' as const,
-    rules: {
-      ...PRESETS.baseball.rules,
-      shortLineup: 'automaticOut' as const,
-      ...change
-    }
-  }
-  return rulesForGame({ homeRules: side, awayRules: side })
-}
+const rulesFor = (change: Partial<SoftballSettings> = {}): GameRulesForGame =>
+  softballGame({ startCount: '0-0', fielders: 9, ...change })
 
 /** A game whose visitors bat `order`, before its first pitch. */
 function withOrder(
   order: number[],
-  change: Partial<GameRules> = {}
+  change: Partial<SoftballSettings> = {}
 ): GameState {
   const state = game()
   state.gameData.rules = rulesFor(change)
@@ -188,7 +177,7 @@ function saved(
 describe('a lineup short of a full one', function () {
   it('accepts nine for ten with one empty spot at the end', function () {
     const nine = [1, 2, 3, 4, 5, 6, 7, 8, 9]
-    const { rules } = rulesFor({ fullLineup: 10 })
+    const { rules } = rulesFor({ fielders: 10 })
     expect(withEmptySpots(nine, rules)).deep.equals([...nine, E])
     expect(withEmptySpots(nine.slice(0, 8), rules)).deep.equals([
       ...nine.slice(0, 8),
@@ -200,7 +189,7 @@ describe('a lineup short of a full one', function () {
   })
 
   it('bats who is present where the rules take no automatic out', function () {
-    const { rules } = rulesFor({ shortLineup: 'batPresent', fullLineup: 10 })
+    const { rules } = rulesFor({ missingBatter: 'skipped', fielders: 10 })
     expect(withEmptySpots([1, 2, 3], rules)).deep.equals([1, 2, 3])
     const state = game()
     const refused = applyAction(state, {
@@ -221,10 +210,10 @@ describe('a lineup short of a full one', function () {
   })
 
   it('asks for the acceptance the full lineup of the rules calls for', function () {
-    const nine = withOrder([1, 2, 3, 4, 5, 6, 7, 8, 9], { fullLineup: 10 })
+    const nine = withOrder([1, 2, 3, 4, 5, 6, 7, 8, 9], { fielders: 10 })
     expect(currentSetupError(nine, null)).includes('Accept the current')
     expect(currentSetupError(nine, battingLineupKey(nine))).equals(undefined)
-    const filled = withOrder([1, 2, 3, 4, 5, 6, 7, 8, 9, E], { fullLineup: 10 })
+    const filled = withOrder([1, 2, 3, 4, 5, 6, 7, 8, 9, E], { fielders: 10 })
     expect(currentSetupError(filled, null)).equals(undefined)
   })
 
@@ -512,7 +501,7 @@ describe('the readers of an order with empty spots', function () {
     expect(lineup.batters[0]).not.have.property('empty')
     expect(order(withSideLineup(state, 'away', lineup))).deep.equals([1, E, 3])
     const present = copyGame(state)
-    present.gameData.rules = rulesFor({ shortLineup: 'batPresent' })
+    present.gameData.rules = rulesFor({ missingBatter: 'skipped' })
     expect(order(withSideLineup(present, 'away', lineup))).deep.equals([1, 3])
     expect(sameArrangement(lineup, copyState(lineup))).equals(true)
     const placeholder = copyState(lineup)

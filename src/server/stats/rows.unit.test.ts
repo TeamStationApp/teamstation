@@ -42,8 +42,7 @@ describe('statistics’ lines', () => {
     expect(all.sql).includes(
       'left join "divisions" as "line_cross" on "line_cross"."id" = "games"."cross_division_id"'
     )
-    // An exhibition is one flagged so or locked under rules that say so.
-    const exhibitionsLeft = 'not (coalesce(games.exhibition or'
+    const exhibitionsLeft = '"games"."exhibition" = '
     expect(all.sql).not.includes(exhibitionsLeft)
     for (const [filter, asked] of [
       [{ divisionId: 'east', includeExhibitions: false }, true],

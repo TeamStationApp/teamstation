@@ -168,7 +168,8 @@ export async function statsWorld(ctx: HarnessContext): Promise<StatsWorld> {
 /**
  * Scores `actions` into `gameId` through a session opened the app's way,
  * as the scorekeeper, with the game's served rules: every problem an error,
- * and everything saved at the end.
+ * and everything saved at the end. Where the game asks whose home run limit
+ * applies, each team keeps its own.
  */
 export async function scoreGame(
   world: StatsWorld,
@@ -182,6 +183,17 @@ export async function scoreGame(
     await import('../../../../src/common/scoring/session')
   const { startingSetup, teamsOf } =
     await import('../../../../src/common/scoring/startingSetup')
+  const read = await world.call('scorekeeper', 'GET', `/games/${gameId}/rules`)
+  expect(read.status, `${gameId}'s rules`).equals(200)
+  if (read.body.rules.pending.length > 0) {
+    const answered = await world.call(
+      'scorekeeper',
+      'PUT',
+      `/games/${gameId}/rules/choices`,
+      { homeRuns: 'own' }
+    )
+    expect(answered.status, `${gameId}'s answer`).equals(200)
+  }
   const client = new TeamStationClient({
     baseUrl: world.apiBase,
     token: world.token('scorekeeper'),
@@ -222,10 +234,9 @@ export async function scoreGame(
     await contextOf(),
     { setTimer: () => null, clearTimer: () => undefined }
   )
-  expect(
-    session.state.gameData.rules?.presetId,
-    `${gameId} is scored under iPride C`
-  ).equals('ipride.C')
+  const scored = session.state.gameData.rules
+  expect(scored?.rules.set, `${gameId} is scored under iPride`).equals('ipride')
+  expect(scored?.homeRunLimit.home, `${gameId}: Hosts C's limit`).equals(1)
   for (const [index, action] of actions.entries()) {
     const problems = session.apply(action).problems
     if (problems.length > 0)
@@ -279,10 +290,9 @@ const fielders = (
  * `cGame` to final. Top 1: Visitors C's first batter homers over the fence
  * against P-H, the limit's one, and the second's is over the limit, an
  * inning-ending out. Bottom 1: Hosts C's leadoff reaches on the shortstop's
- * error; the second batter takes an illegal pitch (a ball under
- * `ballUnlessSwung`, the runner held), fouls to two strikes, fouls the
- * courtesy foul and fouls out, a strikeout under iPride; the third and
- * fourth fly out, the runner left on first.
+ * error; the second batter takes an illegal pitch (a ball, the runner held),
+ * fouls to two strikes, fouls the one free foul and fouls out, a strikeout;
+ * the third and fourth fly out, the runner left on first.
  */
 export function cGameActions(world: StatsWorld): ScoringAction[] {
   const visitors = fielders(world.gumbos.visitorsC)

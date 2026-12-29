@@ -8,10 +8,8 @@ import {
   type GameRulesForGame,
   rulesForGame
 } from '../../common/gameRules/forGame'
-import type { DivisionPair } from '../../common/gameRules/pairs'
-import { PRESETS } from '../../common/gameRules/presets'
+import type { HomeRunAnswer } from '../../common/gameRules/stored'
 import { rulesSummary } from '../../common/gameRules/summary'
-import type { GameRules } from '../../common/gameRules/types'
 import {
   ScoringSession as GameSession,
   type SessionContext
@@ -19,6 +17,7 @@ import {
 import type { GameRulesAnswer } from '../../common/servedGameRules'
 import { fadeDone } from '../../test/drawnFade'
 import { scoringRoster } from '../../test/scoringSession'
+import { ipride } from '../../test/softballRules'
 import { testCachingClient } from '../../test/testCachingClient'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { startingSetup, teamsOf } from './developmentSession'
@@ -29,51 +28,23 @@ import { memoryStore } from './scoringSource'
 
 const TEAMS = { home: 'Bees', away: 'Visitors A' }
 
-/** A pair between divisions C (home) and A, with what it leaves to game start. */
-function pending(
+/** A game between divisions with these limits, whose league asks at game start. */
+const pending = (
   homeLimit: number | null,
   awayLimit: number | null,
-  pair: Partial<DivisionPair> = {},
-  change: Partial<GameRules> = {}
-): GameRulesForGame {
-  const side = (
-    id: 'ipride.C' | 'ipride.A',
-    limit: number | null
-  ): { presetId: typeof id; rules: GameRules } => ({
-    presetId: id,
-    rules: {
-      ...PRESETS[id].rules,
-      fielders: 9,
-      fullLineup: 9,
-      homeRunLimit: limit,
-      ...change
-    }
+  answer: HomeRunAnswer | null = null
+): GameRulesForGame =>
+  rulesForGame({
+    homeRules: ipride({ homeRunLimit: homeLimit, fielders: 9 }),
+    awayRules: ipride({ homeRunLimit: awayLimit, fielders: 9 }),
+    between: 'choose',
+    answer
   })
-  return rulesForGame({
-    homeRules: side('ipride.C', homeLimit),
-    awayRules: side('ipride.A', awayLimit),
-    pair: {
-      a: 'd1',
-      b: 'd2',
-      homeRuns: 'choose',
-      runLimit: 'off',
-      exhibition: false,
-      ...pair
-    },
-    divisions: {
-      home: { id: 'd1', class: 'C' },
-      away: { id: 'd2', class: 'A' }
-    }
-  })
-}
 
 const answerOf = (rules: GameRulesForGame): GameRulesAnswer => ({
   locked: false,
   rules,
-  summary: rulesSummary(rules.rules),
-  divisions: rules.divisions,
-  mayEdit: false,
-  own: null
+  summary: rulesSummary(rules.rules)
 })
 
 // eslint-disable-next-line @typescript-eslint/unbound-method
@@ -150,19 +121,13 @@ describe('the home-run rows', function () {
       { value: 'home', label: "Home team's limit — 3 each" },
       { value: 'higher', label: 'Higher limit — no limit each' }
     ])
-    expect(homeRunRows(pending(3, 3), TEAMS)).deep.equals([
-      { value: 'own', label: 'Both teams — 3' }
-    ])
-    expect(homeRunRows(pending(null, null), TEAMS)).deep.equals([
-      { value: 'own', label: 'Both teams — no limit' }
-    ])
   })
 })
 
 describe('the rule choices sheet', function () {
   async function sheet(
     rules: GameRulesForGame,
-    post: (choices: unknown) => Promise<GameRulesAnswer>
+    post: (answer: HomeRunAnswer) => Promise<GameRulesAnswer>
   ): Promise<{ answered: GameRulesAnswer[]; closed: () => number }> {
     const answered: GameRulesAnswer[] = []
     let closed = 0
@@ -171,8 +136,7 @@ describe('the rule choices sheet', function () {
         rules={rules}
         teams={TEAMS}
         client={{
-          setGameRuleChoices: async (_gameId: string, choices: unknown) =>
-            await post(choices)
+          answerHomeRunRule: async (_gameId, answer) => await post(answer)
         }}
         gameId="g1"
         onClose={() => {
@@ -184,25 +148,14 @@ describe('the rule choices sheet', function () {
     return { answered, closed: () => closed }
   }
 
-  it('heads the home-run question, marks a tap without posting, posts once every question is answered, and keeps the picks on a refusal', async function () {
-    const posts: unknown[] = []
+  it('heads the question, marks a tap without posting, posts the answer once, and keeps it on a refusal', async function () {
+    const posts: HomeRunAnswer[] = []
     let settleAnswer: (answer: GameRulesAnswer) => void = () => undefined
     let refuse: (error: Error) => void = () => undefined
-    const rules = pending(
-      5,
-      3,
-      { runLimit: 'choose' },
-      {
-        runsPerHalfInning: {
-          runs: 5,
-          innings: 'all',
-          exemptLastAndExtra: false
-        }
-      }
-    )
-    expect(rules.pending).deep.equals(['homeRuns', 'runLimit'])
-    const { answered } = await sheet(rules, async choices => {
-      posts.push(choices)
+    const rules = pending(5, 3)
+    expect(rules.pending).deep.equals(['homeRuns'])
+    const { answered } = await sheet(rules, async answer => {
+      posts.push(answer)
       return await new Promise((resolve, reject) => {
         settleAnswer = resolve
         refuse = reject
@@ -212,23 +165,18 @@ describe('the rule choices sheet', function () {
       each => each.textContent
     )
     expect(headers).includes('Home-run limit')
-    expect(headers).includes('Run limit')
     expect(radios().map(each => each.getAttribute('aria-label'))).deep.equals([
       'Each team its own — Bees 5, Visitors A 3',
       "Home team's limit — 5 each",
-      'Lower limit — 3 each',
-      'Run limit 5',
-      'No run limit'
+      'Lower limit — 3 each'
     ])
     expect(start().getAttribute('aria-disabled')).equals('true')
     await click('Lower limit — 3 each')
     expect(checked()).deep.equals(['Lower limit — 3 each'])
     expect(posts).deep.equals([])
-    expect(start().getAttribute('aria-disabled')).equals('true')
-    await click('Run limit 5')
     expect(start().getAttribute('aria-disabled')).not.equals('true')
     await click('Start with these rules')
-    expect(posts).deep.equals([{ homeRuns: 'lower', runLimit: true }])
+    expect(posts).deep.equals(['lower'])
     expect(start().getAttribute('aria-disabled')).equals('true')
     expect(
       radios().every(each => each.getAttribute('aria-disabled') === 'true')
@@ -242,12 +190,12 @@ describe('the rule choices sheet', function () {
     expect(document.querySelector('[role="alert"]')?.textContent).equals(
       'The game has begun'
     )
-    expect(checked()).deep.equals(['Lower limit — 3 each', 'Run limit 5'])
+    expect(checked()).deep.equals(['Lower limit — 3 each'])
     expect(start().getAttribute('aria-disabled')).not.equals('true')
-    await click('No run limit')
+    await click('Each team its own — Bees 5, Visitors A 3')
     await click('Start with these rules')
-    expect(posts.at(-1)).deep.equals({ homeRuns: 'lower', runLimit: false })
-    const done = answerOf(pending(3, 3))
+    expect(posts.at(-1)).equals('own')
+    const done = answerOf(pending(5, 3, 'own'))
     await act(async () => {
       settleAnswer(done)
     })
@@ -255,39 +203,17 @@ describe('the rule choices sheet', function () {
     expect(answered).deep.equals([done])
   })
 
-  it('posts a single pending question with the game’s other choices, and Cancel posts nothing', async function () {
-    const posts: unknown[] = []
-    const rules = {
-      ...pending(
-        5,
-        3,
-        { runLimit: 'choose' },
-        {
-          runsPerHalfInning: {
-            runs: 5,
-            innings: 'all',
-            exemptLastAndExtra: false
-          }
-        }
-      ),
-      pending: ['runLimit' as const],
-      choices: { homeRuns: 'home' as const }
-    }
-    const { closed } = await sheet(rules, async choices => {
-      posts.push(choices)
+  it('posts nothing on Cancel', async function () {
+    const posts: HomeRunAnswer[] = []
+    const rules = pending(5, 3)
+    const { closed } = await sheet(rules, async answer => {
+      posts.push(answer)
       return answerOf(rules)
     })
-    expect(
-      [...document.querySelectorAll('[role="heading"]')].map(
-        each => each.textContent
-      )
-    ).not.includes('Home-run limit')
-    await click('Run limit 5')
-    await click('Start with these rules')
-    expect(posts).deep.equals([{ homeRuns: 'home', runLimit: true }])
+    await click('Lower limit — 3 each')
     await click('Cancel')
     expect(closed()).equals(1)
-    expect(posts).has.length(1)
+    expect(posts).deep.equals([])
   })
 })
 
@@ -300,10 +226,7 @@ const json = (status: number, body: unknown): Response =>
 describe('the rule choices on the scoring screen', function () {
   it('asks before any card, and after Cancel the setup toast reads "Answer the game’s rule choices" with an Answer button that asks again; answered, the game takes the rules', async function () {
     const asked = pending(5, 3)
-    const chosen = pending(5, 3)
-    chosen.pending = []
-    chosen.choices = { homeRuns: 'home' }
-    chosen.homeRunLimit = { home: 5, away: 5 }
+    const chosen = pending(5, 3, 'home')
     const store = memoryStore()
     let served = asked
     const setup = startingSetup(
@@ -396,12 +319,10 @@ describe('the rule choices on the scoring screen', function () {
 
   it('asks the questions of a held answer the session has not taken yet', async function () {
     // The session holds rules with nothing left to choose; the game's rules
-    // read answers a preset changed since, which asks for the home runs, and
+    // read answers a league changed since, which asks for the home runs, and
     // the game's read again never brings it in (as when offline).
     const asked = pending(5, 3)
-    const taken = pending(5, 3)
-    taken.pending = []
-    taken.choices = { homeRuns: 'own' }
+    const taken = pending(5, 3, 'own')
     const store = memoryStore()
     const setup = startingSetup(
       gameFixture,
@@ -468,9 +389,7 @@ describe('the rule choices on the scoring screen', function () {
 
   it('stays closed on a game already begun', async function () {
     const asked = pending(5, 3)
-    const begun = pending(5, 3)
-    begun.pending = []
-    begun.choices = { homeRuns: 'own' }
+    const begun = pending(5, 3, 'own')
     const store = memoryStore()
     let served = begun
     const setup = startingSetup(

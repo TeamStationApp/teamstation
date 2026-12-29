@@ -9,6 +9,7 @@ import {
 import { applyAction } from '../../common/scoring/session'
 import { copyState, EMPTY_SPOT } from '../../common/scoring/state'
 import { scoringSession } from '../../test/scoringSession'
+import { softballGame } from '../../test/softballRules'
 import { gameFixture } from './isUnscoredGame.test'
 import { overrideHalf } from './overrideModel'
 import { initialScoringState, scoringReducer } from './scoringMachine'
@@ -53,10 +54,7 @@ describe('tiebreaker setup', () => {
 
   it('pitches and hits when the leadoff spot is empty, with the picture on', () => {
     const session = copyState(initial().session)
-    session.gameData.rules = {
-      ...session.gameData.rules,
-      rules: { ...session.gameData.rules.rules, shortLineup: 'automaticOut' }
-    }
+    session.gameData.rules = softballGame({ fielders: 9 })
     const { battingOrder } = session.liveData.boxscore.teams.away
     const [first, second] = battingOrder
     battingOrder[0] = EMPTY_SPOT

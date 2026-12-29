@@ -56,10 +56,9 @@ describe('a team’s stored default lineup', function () {
     expect(Object.keys(undefinedSF.defense).sort()).deep.equals(NINE)
     const softball = storedLineupOf({
       ...baseball,
-      defense: { ...baseball.defense, SF: person(2, 'Bo'), EF: null }
+      defense: { ...baseball.defense, SF: person(2, 'Bo') }
     })
     expect(softball.defense.SF).deep.equals({ gumboId: 2, jersey: '2' })
-    expect(softball.defense.EF).equals(null)
   })
   it('leaves a game’s empty spots out of the team’s default', function () {
     const stored = storedLineupOf({

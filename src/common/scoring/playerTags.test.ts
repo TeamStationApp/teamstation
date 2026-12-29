@@ -123,11 +123,10 @@ describe('player tags', function () {
     expect(fieldingIds('Fielders: P nobody, SS (tag SS5).').size).equals(0)
   })
 
-  it('finds a short fielder and an extra fielder a written game lists', function () {
-    const game = `Fielders: SS Noah D. #2 ${writtenTag(14)}, SF Lee, Jr. #5 ${writtenTag(19)}, EF Max S. #6 ${writtenTag(20)}.`
+  it('finds a short fielder a written game lists', function () {
+    const game = `Fielders: SS Noah D. #2 ${writtenTag(14)}, SF Lee, Jr. #5 ${writtenTag(19)}.`
     expect(fieldingIds(game).get('SS')).equals(14)
     expect(fieldingIds(game).get('SF')).equals(19)
-    expect(fieldingIds(game).get('EF')).equals(20)
   })
 
   it('finds a fielder whose name contains a comma', function () {
@@ -175,13 +174,11 @@ describe('player tags', function () {
       // Before his name, as the game writes it, with no tag.
       ['LF Max S.', 'LF'],
       ['1B  Ian K. #4', '1B'],
-      // Softball's short fielder and extra fielder.
+      // Softball's short fielder.
       ['SF', 'SF'],
       ['short fielder', 'SF'],
       ['the short-fielder', 'SF'],
       ['shortfielder', 'SF'],
-      ['extra fielder', 'EF'],
-      ['EF', 'EF'],
       ['SF Max S.', 'SF']
     ]
     for (const [said, position] of spoken)

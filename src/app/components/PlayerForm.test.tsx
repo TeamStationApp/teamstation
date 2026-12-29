@@ -9,6 +9,7 @@ import {
   playerPositionsFor
 } from '../../common/playerSettings'
 import { expectCrosses } from '../../test/easedIn'
+import { ipride } from '../../test/softballRules'
 import { steadily } from '../../test/steadyClock'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { PlayerForm, type PlayerFormFields } from './PlayerForm'
@@ -293,7 +294,7 @@ describe('PlayerForm', function () {
   )
 
   it('passes the offered positions to the picker: SF for a ten-fielder team, today’s ten without them', async () => {
-    await show(EVERYTHING, { offered: playerPositionsFor({ fielders: 10 }) })
+    await show(EVERYTHING, { offered: playerPositionsFor(ipride()) })
     expect(propsWith('Player position SF', 'offered').offered).includes('SF')
     await click('Player position SF')
     expect(latest?.positions).deep.equals(['SF'])

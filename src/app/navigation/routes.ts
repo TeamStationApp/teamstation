@@ -95,10 +95,10 @@ export type CreationRoute =
     } & SettingsContext)
   /** A division's or a team's Playing Time Rules, set from its settings. */
   | { name: 'playingTimeRules'; kind: 'division' | 'team'; id: string }
-  /** A league's, season's, division's or team's Game Rules, set from its settings. */
+  /** A league's, division's or team's Game Rules, set from its settings. */
   | {
       name: 'gameRules'
-      kind: 'league' | 'season' | 'division' | 'team'
+      kind: 'league' | 'division' | 'team'
       id: string
     }
   | { name: 'nodeAdministration' }
@@ -801,8 +801,6 @@ export function parseRoute(askedPath: string, askedSearch = ''): Route {
       if (!isSeasonId(seasonId)) return { name: 'home' }
       if (parts[2] === 'players') return { name: 'seasonPlayers', seasonId }
       if (parts[2] !== 'settings') return { name: 'season', seasonId }
-      if (parts[3] === 'game-rules')
-        return { name: 'gameRules', kind: 'season', id: seasonId }
       // `time-frame`, linked before its dates were a row there, is settings.
       return { name: 'seasonSettings', seasonId }
     }
@@ -1442,9 +1440,7 @@ export function routePath(route: Route): string {
         programSuffix(route)
       )
     case 'gameRules':
-      return route.kind === 'season'
-        ? `/seasons/${encodeURIComponent(route.id)}/settings/game-rules`
-        : settingsChildPath({ kind: route.kind, id: route.id }, 'game-rules')
+      return settingsChildPath({ kind: route.kind, id: route.id }, 'game-rules')
     case 'autoScheduler':
     case 'fieldManager':
     case 'schedulerLeagues':

@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { ipride } from '../test/softballRules'
 import {
   asExistingRosterPlayer,
   asJersey,
@@ -52,17 +53,13 @@ describe('a player’s settings', function () {
     ])
   })
 
-  it('offers a softball team’s SF and EF before the designated hitter', function () {
-    expect(playerPositionsFor({ fielders: 9 })).deep.equals(PLAYER_POSITIONS)
-    expect(playerPositionsFor({ fielders: 10 })).deep.equals([
+  it('offers a softball team’s SF before the designated hitter', function () {
+    expect(playerPositionsFor(ipride({ fielders: 9 }))).deep.equals(
+      PLAYER_POSITIONS
+    )
+    expect(playerPositionsFor(ipride())).deep.equals([
       ...PLAYER_POSITIONS.slice(0, 9),
       'SF',
-      'DH'
-    ])
-    expect(playerPositionsFor({ fielders: 11 })).deep.equals([
-      ...PLAYER_POSITIONS.slice(0, 9),
-      'SF',
-      'EF',
       'DH'
     ])
   })
@@ -82,11 +79,8 @@ describe('a player’s settings', function () {
       'DH'
     ])
     expect(asPlayerPositions(['SF', 'P'])).deep.equals(['P', 'SF'])
-    expect(asPlayerPositions(['DH', 'EF', 'SF'])).deep.equals([
-      'SF',
-      'EF',
-      'DH'
-    ])
+    expect(asPlayerPositions(['DH', 'SF'])).deep.equals(['SF', 'DH'])
+    expect(() => asPlayerPositions(['EF'])).throws('Not a position')
     expect(asPlayerPositions([])).deep.equals([])
     expect(() => asPlayerPositions(['OF'])).throws('Not a position')
     expect(() => asPlayerPositions('SS')).throws()

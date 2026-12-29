@@ -1,4 +1,10 @@
-import type { GameRules } from '../gameRules/types'
+import {
+  fieldersOf,
+  freeFoulOf,
+  startCountOf,
+  STRIKES_FOR_OUT
+} from '../gameRules/play'
+import { type GameRules, isSoftball } from '../gameRules/types'
 import type {
   PitchCall,
   RunnerReason,
@@ -122,7 +128,7 @@ export function currentSetupError(
     state.liveData.boxscore.teams[battingSide(state)].battingOrder.length
   if (count === 0) return 'No players in lineup'
   if (
-    count < rulesOf(state).rules.fullLineup &&
+    count < fieldersOf(rulesOf(state).rules) &&
     acceptedLineup !== undefined &&
     acceptedLineup !== battingLineupKey(state)
   )
@@ -274,7 +280,7 @@ export function reasonsUnder<T extends string>(
 ): readonly string[] {
   const off: readonly string[] = ruledOut(rules)
   const kept: string[] = reasons.filter(reason => !off.includes(reason))
-  if (out && rules.outReasons.includes('leftBaseEarly')) {
+  if (out && isSoftball(rules)) {
     const other = kept.indexOf('Other')
     kept.splice(other < 0 ? kept.length : other, 0, 'Left Base Early')
   }
@@ -469,14 +475,19 @@ export type RuledOutPlay =
  * dictation's tools and its prompt all read this one list.
  */
 export function ruledOut(rules: GameRules): RuledOutPlay[] {
-  const off: RuledOutPlay[] = []
-  if (!rules.stealing)
-    off.push('Steal', 'Caught Stealing', 'Defensive Indifference')
-  if (!rules.pickoffs) off.push('Picked Off', 'Safe from Pickoff')
-  if (!rules.wildPitchPassedBall) off.push('Wild Pitch', 'Passed Ball')
-  if (rules.infraction === 'illegalPitch') off.push('Balk')
-  if (!rules.droppedThirdStrike) off.push('Dropped Third Strike')
-  return off
+  return isSoftball(rules)
+    ? [
+        'Steal',
+        'Caught Stealing',
+        'Defensive Indifference',
+        'Picked Off',
+        'Safe from Pickoff',
+        'Wild Pitch',
+        'Passed Ball',
+        'Balk',
+        'Dropped Third Strike'
+      ]
+    : []
 }
 
 /**
@@ -492,7 +503,7 @@ export function moreEligibility(
   const rules = rulesOf(state).rules
   if (
     (ruledOut(rules) as string[]).includes(action) ||
-    (action === 'Illegal Pitch' && rules.infraction === 'balk')
+    (action === 'Illegal Pitch' && !isSoftball(rules))
   )
     return RULED_OUT
   return playEligibility(state, action)
@@ -518,8 +529,7 @@ export function playEligibility(
     return 'Choose the next batter first'
   if (
     action === 'Dropped Third Strike' &&
-    (state.liveData.linescore.strikes !==
-      rulesOf(state).rules.strikesForOut - 1 ||
+    (state.liveData.linescore.strikes !== STRIKES_FOR_OUT - 1 ||
       (baseIds(state)[0] != null && state.liveData.linescore.outs < 2))
   )
     return 'Requires two strikes and first empty or two outs'
@@ -541,10 +551,10 @@ export function tiebreakerSetupError(state: GameState): string | undefined {
   if (state.final) return 'The game is over'
   if (state.pending != null) return 'Finish the current play first'
   const { currentPlay, allPlays } = state.liveData.plays
-  const { startBalls, startStrikes } = rulesOf(state).rules
+  const start = startCountOf(rulesOf(state).rules)
   if (
-    line.balls !== startBalls ||
-    line.strikes !== startStrikes ||
+    line.balls !== start.balls ||
+    line.strikes !== start.strikes ||
     allPlays.some(
       play =>
         play.result.eventType !== 'ts_automatic_out' &&
@@ -895,11 +905,10 @@ export interface PitchCount {
  * What a pitch adds to the count under the game's rules: a ball, a strike,
  * or nothing, and what strikes the batter out on it. Below two strikes every
  * call but a ball is a strike. With two strikes a foul tip, a called or a
- * swinging strike is strike three; a foul bunt is strike three only where
- * the rules make it one. A foul follows the two-strike foul rule: it stays,
- * strikes the batter out, or uses a courtesy foul until he has none left. A
- * batter hit by his own ball is struck out where the rules say so, and
- * otherwise his pitch is a foul. Pure: the engine's `pitch()` applies it,
+ * swinging strike is strike three, and so is a foul bunt. Any other foul
+ * stays in baseball; in softball it strikes the batter out, after one free
+ * foul where the rules give one. A batter hit by his own ball is struck out
+ * in softball, and in baseball his pitch is a foul. Pure: the engine's `pitch()` applies it,
  * and anything else that counts pitches reads the count the same way.
  */
 export function countAfterPitch(
@@ -908,15 +917,13 @@ export function countAfterPitch(
   rules: GameRules
 ): PitchCount {
   if (call === 'B') return { add: 'ball' }
-  if (count.strikes < rules.strikesForOut - 1) return { add: 'strike' }
-  if (call === 'L') return { add: rules.foulBuntOut ? 'strike' : null }
-  if (call === 'U' && rules.ownBallStrikeWithTwoStrikes)
+  if (count.strikes < STRIKES_FOR_OUT - 1 || call === 'L')
+    return { add: 'strike' }
+  if (call === 'U' && isSoftball(rules))
     return { add: 'strike', detail: 'ownBall' }
   if (call !== 'F' && call !== 'U') return { add: 'strike' }
-  const foul = rules.twoStrikeFoul
-  if (foul === 'stays') return { add: null }
-  if (foul !== 'out' && (count.courtesyFoulsUsed ?? 0) < foul.courtesyFouls) {
+  if (!isSoftball(rules)) return { add: null }
+  if (freeFoulOf(rules) && (count.courtesyFoulsUsed ?? 0) === 0)
     return { add: null, courtesyFoulUsed: true }
-  }
   return { add: 'strike', detail: 'foulOut' }
 }

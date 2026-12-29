@@ -3,7 +3,6 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
-import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { expectEases, layOutAll, pass } from '../../test/easedIn'
 import {
   endModalAnimations,
@@ -236,27 +235,13 @@ describe('override settings editor', function () {
       outs: 2
     })
   })
-  it('bounds the count sliders by the game’s walk and strikeout: 3/2 for Baseball, 2/1 for 3 balls and 2 strikes', async function () {
-    const counts = (): number[] =>
+  it('offers up to three balls, two strikes and two outs', async function () {
+    await mount()
+    expect(
       ['Balls', 'Strikes', 'Outs'].map(
         label => node(label).querySelectorAll('[role="radio"]').length - 1
       )
-    await mount()
-    expect(counts()).deep.equals([3, 2, 2])
-    await act(async () => {
-      root?.unmount()
-    })
-    const session = scoringSession(gameFixture)
-    session.gameData.rules = {
-      ...BASEBALL_GAME_RULES,
-      rules: {
-        ...BASEBALL_GAME_RULES.rules,
-        ballsForWalk: 3,
-        strikesForOut: 2
-      }
-    }
-    await mount(initialScoringState(session))
-    expect(counts()).deep.equals([2, 1, 2])
+    ).deep.equals([3, 2, 2])
   })
   it('supports horizontal count drags, clamps endpoints and leaves vertical scroll alone', async function () {
     await mount()

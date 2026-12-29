@@ -1,7 +1,3 @@
-import {
-  BASEBALL_GAME_RULES,
-  type GameRulesForGame
-} from '../../common/gameRules/forGame'
 import { normalizeEventType } from '../../common/gumboEventTypes'
 import type { GumboPlay } from '../../common/gumboPlay'
 import {
@@ -22,7 +18,6 @@ import {
   gameStatLines,
   HR_OVER_LIMIT,
   type PlayerGameLine,
-  SAC_SLAPS,
   type TeamGameLine
 } from './gumboStats'
 
@@ -51,22 +46,15 @@ export function expandedGameStatLines(
   plays: GumboPlay[],
   teams: GameTeams,
   knownGumboIds: ReadonlySet<number>,
-  charged?: (play: ChargedPlay) => void,
-  rules: GameRulesForGame = BASEBALL_GAME_RULES
+  charged?: (play: ChargedPlay) => void
 ):
   | { kind: 'lines'; lines: ExpandedGameLine[]; teamLines?: TeamGameLine[] }
   | { kind: 'incomplete'; detail: string } {
   const charges = new Map<GumboPlay, ChargedPlay>()
-  const base = gameStatLines(
-    plays,
-    teams,
-    knownGumboIds,
-    entry => {
-      charges.set(plays[entry.playIndex], entry)
-      charged?.(entry)
-    },
-    rules
-  )
+  const base = gameStatLines(plays, teams, knownGumboIds, entry => {
+    charges.set(plays[entry.playIndex], entry)
+    charged?.(entry)
+  })
   if (base.kind === 'incomplete') return base
   const lines = new Map<number, ExpandedGameLine>(
     base.lines.map(line => [
@@ -213,7 +201,6 @@ export function expandedGameStatLines(
       if (outcome === 'field_error') batter.extra.roe!++
       if (choice) batter.extra.fc!++
       if (outcome === HR_OVER_LIMIT) batter.extra.hrx++
-      if (SAC_SLAPS.has(outcome)) batter.extra.sacSlap++
     }
     // A replaced batter can own the completed strikeout. Record their earlier
     // turn too, so that charged line does not fall to the end of the box score.
@@ -238,8 +225,6 @@ export function expandedGameStatLines(
       pitcher.pitches = null
       pitcher.strikes = null
     }
-    // A strikeout that is no K under the game's rules (a foul-out where it
-    // is not one) is no K-L either.
     if (charges.get(play)?.isK === true) {
       const looking = strikeoutLooking(
         doc(pitches[pitches.length - 1]?.details),

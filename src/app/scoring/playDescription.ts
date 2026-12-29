@@ -1,3 +1,9 @@
+import {
+  BALLS_FOR_WALK,
+  startCountOf,
+  STRIKES_FOR_OUT
+} from '../../common/gameRules/play'
+import { isSoftball } from '../../common/gameRules/types'
 import { chainOf, stateFingerprint } from '../../common/scoring/actionChain'
 import {
   type BallInPlayAction,
@@ -53,8 +59,7 @@ const DIRECTIONS: Record<Position, string> = {
   LF: 'left',
   CF: 'center',
   RF: 'right',
-  SF: 'the short fielder',
-  EF: 'the extra fielder'
+  SF: 'the short fielder'
 }
 const DIRECTION_WORDS: Record<Direction, string> = {
   left: 'left',
@@ -102,8 +107,7 @@ const STAND_IN_WORDS: Record<Position, string> = {
   LF: 'left fielder',
   CF: 'center fielder',
   RF: 'right fielder',
-  SF: 'short fielder',
-  EF: 'extra fielder'
+  SF: 'short fielder'
 }
 
 class Words {
@@ -153,16 +157,15 @@ type PitchAction = Extract<ScoringAction, { type: 'pitch' }>
 const HIT_BATTER = new WeakSet<PitchAction>()
 
 /**
- * The actions as the game counts them: where the rules make a hit batter a
- * ball or a strike (`hitBatter: 'ballOrStrike'`), his `hit_by_pitch` is the
+ * The actions as the game counts them: softball's `hit_by_pitch` is the
  * pitch the engine counts, a strike when it was in his zone, and he stays at
- * bat. Under any other rule the actions are returned as they are.
+ * bat. Baseball's actions are returned as they are.
  */
 function countedActions(
   game: GameState,
   actions: readonly ScoringAction[]
 ): readonly ScoringAction[] {
-  if (rulesOf(game).rules.hitBatter !== 'ballOrStrike') return actions
+  if (!isSoftball(rulesOf(game).rules)) return actions
   return actions.map(action => {
     if (action.type !== 'result' || action.eventType !== 'hit_by_pitch')
       return action
@@ -202,13 +205,12 @@ function countFor(
   current: number | undefined
 ): BatterCount {
   if (batter === current) return before.liveData.linescore
-  const { startBalls, startStrikes } = rulesOf(before).rules
-  return { balls: startBalls, strikes: startStrikes, courtesyFoulsUsed: 0 }
+  return { ...startCountOf(rulesOf(before).rules), courtesyFoulsUsed: 0 }
 }
 
 /**
- * The batter's own event, when the pitches alone end his turn: a walk at the
- * game's balls for a walk or a strikeout at its strikes for an out, counted
+ * The batter's own event, when the pitches alone end his turn: a walk at
+ * four balls or a strikeout at three strikes, counted
  * from the game before the edit by the game's own pitch rules. A foul-out,
  * a two-strike own ball or a foul after the courtesy fouls "strikes out".
  */
@@ -234,10 +236,10 @@ function pitchEnding(
     if (counted.courtesyFoulUsed === true) courtesyFoulsUsed++
     if (counted.add === 'ball') {
       balls++
-      if (balls >= rules.ballsForWalk) return 'walks'
+      if (balls >= BALLS_FOR_WALK) return 'walks'
     } else if (counted.add === 'strike') {
       strikes++
-      if (strikes >= rules.strikesForOut)
+      if (strikes >= STRIKES_FOR_OUT)
         return counted.detail != null || HIT_BATTER.has(pitch)
           ? 'strikes out'
           : pitch.call === 'C'

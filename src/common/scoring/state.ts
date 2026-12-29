@@ -17,6 +17,7 @@ import {
   BASEBALL_GAME_RULES,
   type GameRulesForGame
 } from '../gameRules/forGame'
+import { fieldersOf } from '../gameRules/play'
 import type { GameRules } from '../gameRules/types'
 import {
   asPlayerNamePrivacy,
@@ -43,24 +44,21 @@ export const POSITIONS = [
   'RF'
 ] as const
 /**
- * Every position a game can field: the nine, then softball's short fielder
- * and extra fielder, which a game fields only when its rules say ten or
- * eleven.
+ * Every position a game can field: the nine, then softball's short fielder,
+ * whom a game fields only when its rules say ten.
  */
-export const ALL_POSITIONS = [...POSITIONS, 'SF', 'EF'] as const
+export const ALL_POSITIONS = [...POSITIONS, 'SF'] as const
 export type Position = (typeof ALL_POSITIONS)[number]
 export function isPosition(raw: unknown): raw is Position {
   return ALL_POSITIONS.includes(raw as Position)
 }
 /** The positions a game (or a team) fields under its rules. */
-export function positionsFor(
-  rules: Pick<GameRules, 'fielders'>
-): readonly Position[] {
-  return ALL_POSITIONS.slice(0, rules.fielders)
+export function positionsFor(rules: GameRules): readonly Position[] {
+  return ALL_POSITIONS.slice(0, fieldersOf(rules))
 }
 /**
- * The positions a record holds: the nine, then SF and EF where it has a key
- * for them. A copy made through it keeps a baseball record's nine keys.
+ * The positions a record holds: the nine, then SF where it has a key for
+ * it. A copy made through it keeps a baseball record's nine keys.
  */
 export function positionsIn(defense: object): readonly Position[] {
   return ALL_POSITIONS.filter(
@@ -332,8 +330,8 @@ const asPlayEvent = exactly(
 ) as Cleaner<PlayEvent>
 
 /**
- * A defence keyed by position: the nine required, SF and EF optional. An SF
- * or EF cleaned to `undefined` is left out (this level only), so a baseball
+ * A defence keyed by position: the nine required, SF optional. An SF
+ * cleaned to `undefined` is left out (this level only), so a baseball
  * record comes back with exactly its nine keys whether or not `exactly`
  * wraps it.
  */
@@ -347,14 +345,12 @@ export function asDefenseOf<T>(
     ...(Object.fromEntries(
       POSITIONS.map(position => [position, asHolder])
     ) as Record<(typeof POSITIONS)[number], Cleaner<T>>),
-    SF: asExtra,
-    EF: asExtra
+    SF: asExtra
   })
   return raw => {
-    const { SF, EF, ...nine } = asHolders(raw)
+    const { SF, ...nine } = asHolders(raw)
     const defense: Partial<Record<Position, T>> = nine
     if (SF !== undefined) defense.SF = SF
-    if (EF !== undefined) defense.EF = EF
     return defense
   }
 }
@@ -839,8 +835,8 @@ export interface GameState {
       /** Absent until the engine first sees the half. */
       errorlessOuts?: ErrorlessOuts
       /**
-       * Courtesy fouls the batter at the plate has used; present only in a
-       * game whose two-strike foul gives courtesy fouls (`{courtesyFouls}`).
+       * Free fouls with two strikes the batter at the plate has used; present
+       * only in a game whose rules give one.
        */
       courtesyFoulsUsed?: number
     }

@@ -1,7 +1,15 @@
 import { DEFAULT_FENCE_DISTANCE_FT } from '../fenceDistance'
+import {
+  BALLS_FOR_WALK,
+  emptySpotIsOut,
+  fieldersOf,
+  freeFoulOf,
+  startCountOf,
+  STRIKES_FOR_OUT
+} from '../gameRules/play'
 import type { GameRules } from '../gameRules/types'
+import { isSoftball } from '../gameRules/types'
 import type { PlayerNamePrivacy } from '../playerNamePrivacy'
-import { foldsLikeBaseball } from '../servedGameRules'
 import { asGumboId } from '../userId'
 import { SETUP_CODES } from './gameLength'
 import {
@@ -88,9 +96,9 @@ export function ordinal(number: number): string {
  * start count (0-0 in baseball), with no courtesy foul used.
  */
 export function resetCount(state: GameState): void {
-  const { startBalls, startStrikes } = rulesOf(state).rules
-  state.liveData.linescore.balls = startBalls
-  state.liveData.linescore.strikes = startStrikes
+  const { balls, strikes } = startCountOf(rulesOf(state).rules)
+  state.liveData.linescore.balls = balls
+  state.liveData.linescore.strikes = strikes
   resetCourtesyFouls(state)
 }
 
@@ -100,8 +108,7 @@ export function resetCount(state: GameState): void {
  */
 export function resetCourtesyFouls(state: GameState): void {
   const line = state.liveData.linescore
-  if (typeof rulesOf(state).rules.twoStrikeFoul === 'object')
-    line.courtesyFoulsUsed = 0
+  if (freeFoulOf(rulesOf(state).rules)) line.courtesyFoulsUsed = 0
   else delete line.courtesyFoulsUsed
 }
 
@@ -246,11 +253,11 @@ function noNewDuplicates(ids: number[], previous: number[] = []): boolean {
  */
 export function withEmptySpots(
   order: readonly number[],
-  rules: Pick<GameRules, 'fullLineup' | 'shortLineup'>
+  rules: GameRules
 ): number[] {
   const short =
-    rules.shortLineup === 'automaticOut' && order.length > 0
-      ? Math.max(0, rules.fullLineup - order.length)
+    emptySpotIsOut(rules) && order.length > 0
+      ? Math.max(0, fieldersOf(rules) - order.length)
       : 0
   return [...order, ...Array<number>(short).fill(EMPTY_SPOT)]
 }
@@ -261,7 +268,7 @@ export function emptySpotRefusal(
   teams: Record<Side, Pick<GameTeam, 'name'>>,
   rules: GameRulesForGame
 ): string | undefined {
-  if (rules.rules.shortLineup === 'automaticOut') return
+  if (emptySpotIsOut(rules.rules)) return
   for (const side of ['away', 'home'] as const)
     if (sides[side].battingOrder.some(isEmptySpot))
       return `${teams[side].name} cannot leave a spot empty under this game's rules.`
@@ -288,7 +295,7 @@ export function withAllowedSpots(
     const order = battingOrder.filter(id => !isEmptySpot(id))
     const empty = battingOrder.length - order.length
     const played =
-      rules.rules.shortLineup === 'automaticOut' &&
+      emptySpotIsOut(rules.rules) &&
       order.length > 0 &&
       empty <= MAX_EMPTY_SPOTS
     if (empty === 0 || played) return side
@@ -382,7 +389,7 @@ export function selfPitchRefusal(
   teams: Record<Side, Pick<GameTeam, 'name'>>,
   rules: GameRulesForGame
 ): string | undefined {
-  if (!foldsLikeBaseball(rules)) return
+  if (isSoftball(rules.rules)) return
   for (const side of ['away', 'home'] as const)
     if (sides[side].defense.P === SELF_PITCH_ID)
       return `${teams[side].name} has an invalid or duplicate defender.`
@@ -897,8 +904,7 @@ const POSITION_WORDS: Record<Position, { place: string; fielder: string }> = {
   LF: { place: 'left field', fielder: 'left fielder' },
   CF: { place: 'center field', fielder: 'center fielder' },
   RF: { place: 'right field', fielder: 'right fielder' },
-  SF: { place: 'short field', fielder: 'short fielder' },
-  EF: { place: 'extra field', fielder: 'extra fielder' }
+  SF: { place: 'short field', fielder: 'short fielder' }
 }
 
 /**
@@ -1562,17 +1568,16 @@ export function applyOverride(
     min: number,
     max = Number.MAX_SAFE_INTEGER
   ): boolean => Number.isSafeInteger(n) && n >= min && n <= max
-  const { ballsForWalk, strikesForOut } = rulesOf(state).rules
   if (
     !bounded(draft.inning, 1) ||
     !bounded(draft.awayScore, 0) ||
     !bounded(draft.homeScore, 0) ||
-    !bounded(draft.balls, 0, ballsForWalk - 1) ||
-    !bounded(draft.strikes, 0, strikesForOut - 1) ||
+    !bounded(draft.balls, 0, BALLS_FOR_WALK - 1) ||
+    !bounded(draft.strikes, 0, STRIKES_FOR_OUT - 1) ||
     !bounded(draft.outs, 0, 2)
   )
     return {
-      error: `Use whole numbers: inning 1 or higher, scores 0 or higher, balls 0–${ballsForWalk - 1}, strikes 0–${strikesForOut - 1}, outs 0–2.`
+      error: `Use whole numbers: inning 1 or higher, scores 0 or higher, balls 0–3, strikes 0–2, outs 0–2.`
     }
   const next = copyGameState(state)
   const side: Side = draft.top ? 'away' : 'home'
@@ -1628,7 +1633,7 @@ export function applyOverride(
       : !defense.players.includes(draft.pitcher) &&
         // The self-pitch stand-in, where the rules let a team pitch to
         // itself.
-        !(draft.pitcher === SELF_PITCH_ID && !foldsLikeBaseball(rulesOf(state)))
+        !(draft.pitcher === SELF_PITCH_ID && isSoftball(rulesOf(state).rules))
   )
     return { error: 'Choose a pitcher from the fielding team.' }
   const line = next.liveData.linescore
@@ -1723,7 +1728,7 @@ export function addPlayer(
   return id
 }
 
-function emptySide(rules: Pick<GameRules, 'fielders'>): GameSide {
+function emptySide(rules: GameRules): GameSide {
   return {
     players: [],
     battingOrder: [],
@@ -1807,7 +1812,7 @@ export function newSetup(
   teams: Record<Side, GameTeam>,
   rosters: Record<Side, RosterPlayer[]>,
   _fillRoster = false,
-  rules: Pick<GameRules, 'fielders'> = BASEBALL_GAME_RULES.rules
+  rules: GameRules = BASEBALL_GAME_RULES.rules
 ): GameSetup {
   const players: Record<number, GamePlayer> = {}
   const positions = positionsFor(rules)

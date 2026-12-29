@@ -335,14 +335,6 @@ describe('team records, read from the games', function () {
 
   describe('official results', function () {
     const summer = makeId('division')
-    const noResult: GameRulesForGame = {
-      ...BASEBALL_GAME_RULES,
-      rules: { ...BASEBALL_GAME_RULES.rules, doubleForfeit: 'noResult' }
-    }
-    const exhibitionRules: GameRulesForGame = {
-      ...BASEBALL_GAME_RULES,
-      exhibition: true
-    }
     /** Two new teams of the summer division, which play only each other. */
     const pair = async (name: string): Promise<[string, string]> => {
       const teams: [string, string] = [makeId('team'), makeId('team')]
@@ -464,53 +456,32 @@ describe('team records, read from the games', function () {
       expect(await recordOf(away)).deep.equals(record(1, 0, 0, 7, 0))
     })
 
-    it('counts a lossForBoth double forfeit as one loss each with no runs, a noResult one for nobody, and a tie still as a tie', async function () {
+    it('counts a double forfeit as one loss each with no runs, and a tie still as a tie', async function () {
       const [home, away] = await pair('Double')
       await final(home, away, { double: true, rules: BASEBALL_GAME_RULES })
       expect(await recordOf(home)).deep.equals(record(0, 1, 0, 0, 0))
       expect(await recordOf(away)).deep.equals(record(0, 1, 0, 0, 0))
 
-      const [first, second] = await pair('Nobody')
-      await final(first, second, { double: true, rules: noResult })
-      expect(await recordOf(first)).equals(undefined)
-      expect(await recordOf(second)).equals(undefined)
-      await final(first, second, { homeScore: 3, awayScore: 3 })
-      expect(await recordOf(first)).deep.equals(record(0, 0, 1, 3, 3))
-      expect(await recordOf(second)).deep.equals(record(0, 0, 1, 3, 3))
+      await final(home, away, { homeScore: 3, awayScore: 3 })
+      expect(await recordOf(home)).deep.equals(record(0, 1, 1, 3, 3))
+      expect(await recordOf(away)).deep.equals(record(0, 1, 1, 3, 3))
     })
 
-    it('leaves out a game whose locked rules say exhibition, like a flagged one, without exhibitions, and still counts a played game with no lock', async function () {
+    it('leaves out an exhibition without exhibitions, and still counts a played game with no lock', async function () {
       const [home, away] = await pair('Exhibition')
-      await final(home, away, {
-        homeScore: 4,
-        awayScore: 1,
-        rules: exhibitionRules
-      })
       await final(home, away, {
         homeScore: 6,
         awayScore: 2,
         exhibition: true
       })
       await final(home, away, { homeScore: 1, awayScore: 2, rules: null })
-      expect(await recordOf(home)).deep.equals(record(2, 1, 0, 11, 5))
+      expect(await recordOf(home)).deep.equals(record(1, 1, 0, 7, 4))
       expect(await recordOf(home, { includeExhibitions: false })).deep.equals(
         record(0, 1, 0, 1, 2)
       )
       expect(await recordOf(away, { includeExhibitions: false })).deep.equals(
         record(1, 0, 0, 2, 1)
       )
-    })
-
-    it('counts the played result of a final game with no official result locked under noResult rules, in every call', async function () {
-      const [home, away] = await pair('Locked')
-      await final(home, away, { homeScore: 5, awayScore: 2, rules: noResult })
-      for (const includeExhibitions of [undefined, true, false]) {
-        const options = includeExhibitions == null ? {} : { includeExhibitions }
-        expect(await recordOf(home, options)).deep.equals(record(1, 0, 0, 5, 2))
-        expect(await recordOf(away, options)).deep.equals(record(0, 1, 0, 2, 5))
-      }
-      const all = await teamRecords(db!, { divisionId: summer })
-      expect(all.find(row => row.teamId === home)).deep.include({ w: 1 })
     })
   })
 

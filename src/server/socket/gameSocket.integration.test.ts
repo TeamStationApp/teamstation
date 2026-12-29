@@ -1232,17 +1232,23 @@ describe('the game socket (U14)', function () {
           .execute()
       })
 
-      /** A new game between the two teams, with these rules stored on it. */
+      /** A new game between the two teams, in no league, with these rules as their own. */
       async function gameWith(gameRules: unknown): Promise<string> {
         const id = makeId('game')
+        await db!
+          .updateTable('teams')
+          .set({
+            game_rules: gameRules == null ? null : JSON.stringify(gameRules)
+          })
+          .where('id', 'in', [RULES_TEAMS.home.id, RULES_TEAMS.away.id])
+          .execute()
         await db!
           .insertInto('games')
           .values({
             id,
             home_team_id: RULES_TEAMS.home.id,
             away_team_id: RULES_TEAMS.away.id,
-            start_at: new Date(),
-            game_rules: gameRules == null ? null : JSON.stringify(gameRules)
+            start_at: new Date()
           })
           .execute()
         return id
@@ -1332,7 +1338,7 @@ describe('the game socket (U14)', function () {
       }
 
       it('sends a person’s app below 9 only the re-read frame of its play edits, in order, and 9 and a key the edits', async function () {
-        const ruled = await gameWith({ preset: 'ipride.C' })
+        const ruled = await gameWith({ set: 'ipride', homeRunLimit: 1 })
         const current = await listen(VIEWER)
         const older = await listen(VIEWER)
         const key = await listen(RULES_KEY)

@@ -4,6 +4,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { after, TEAMS } from '../../test/scoringGames'
+import { softballGame } from '../../test/softballRules'
 import { BASEBALL_GAME_RULES } from '../gameRules/forGame'
 import type { GumboPlay } from '../gumboPlay'
 import type { ScoringAction } from '../scoring/actions'
@@ -196,13 +197,10 @@ describe('the reference validator (U22)', function () {
     expect(gumboViolations(finalDocumentOf(state, stamp))).deep.equals([])
   })
 
-  it('passes a softball game’s plays with SF and EF credits and a substitution into SF', function () {
-    const eleven = {
-      ...BASEBALL_GAME_RULES,
-      rules: { ...BASEBALL_GAME_RULES.rules, fielders: 11 as const }
-    }
-    // The hosts' 210 plays SF, 211 EF, and 212 waits on the bench.
-    const home = [...HOME, 210, 211, 212]
+  it('passes a softball game’s plays with SF’s credits and a substitution into SF', function () {
+    const ten = softballGame({ startCount: '0-0', missingBatter: 'skipped' })
+    // The hosts' 210 plays SF, and 211 waits on the bench.
+    const home = [...HOME, 210, 211]
     const setup = newSetup(
       TEAMS,
       {
@@ -218,9 +216,9 @@ describe('the reference validator (U22)', function () {
         }))
       },
       false,
-      eleven.rules
+      ten.rules
     )
-    setup.sides.home.battingOrder = home.slice(0, 11)
+    setup.sides.home.battingOrder = home.slice(0, 10)
     const actions: ScoringAction[] = [
       { type: 'ballInPlay', contact: 'swing', fielder: 210 },
       { type: 'result', eventType: 'field_out', outBy: 'throw' },
@@ -237,7 +235,7 @@ describe('the reference validator (U22)', function () {
         type: 'lineup',
         kind: 'substitute',
         side: 'home',
-        player: 212,
+        player: 211,
         replaces: 210
       },
       { type: 'ballInPlay', contact: 'swing', fielder: 211 },
@@ -245,7 +243,7 @@ describe('the reference validator (U22)', function () {
       close
     ]
     const state = after(
-      freshGame('g1', TEAMS, setup, undefined, eleven),
+      freshGame('g1', TEAMS, setup, undefined, ten),
       ...actions
     )
     const stamp = { setupBefore: setup, actions }
@@ -259,7 +257,6 @@ describe('the reference validator (U22)', function () {
       )
     const json = JSON.stringify(plays)
     expect(json).include('"code":"14"')
-    expect(json).include('"code":"15"')
   })
 
   it('names one violation for each departure from the lists', function () {

@@ -351,11 +351,9 @@ describe("Tess's deny list", function () {
     expect(refused('PUT', '/games/gam_1/field')).equals(false)
   })
 
-  it("may propose a game's own rules, their choices and a re-apply, as an API key may", function () {
+  it('may read a game’s rules and answer what the league leaves to game start, as an API key may', function () {
     expect(refused('GET', '/games/gam_1/rules')).equals(false)
-    expect(refused('PUT', '/games/gam_1/rules')).equals(false)
     expect(refused('PUT', '/games/gam_1/rules/choices')).equals(false)
-    expect(refused('POST', '/games/gam_1/rules/reapply')).equals(false)
   })
 
   it('may propose a forfeit and taking it back, as an API key may', function () {

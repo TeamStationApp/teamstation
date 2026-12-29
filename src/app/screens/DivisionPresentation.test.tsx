@@ -185,7 +185,6 @@ describe('a division’s stats tables by the games’ rules', function () {
     wildPitch: false,
     illegalPitch: true,
     homeRunLimit: true,
-    sacrificeSlap: true,
     mba: true
   }
   const batting = asBattingRow({
@@ -402,8 +401,7 @@ describe('U34 a division’s sponsored rows', function () {
         kind: 'forfeit',
         forfeitingTeamId: kept.awayTeamId,
         homeScore: 7,
-        awayScore: 0,
-        doubleForfeit: null
+        awayScore: 0
       }
     }
     try {

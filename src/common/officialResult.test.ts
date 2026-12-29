@@ -14,25 +14,19 @@ const forfeit: OfficialResult = {
   kind: 'forfeit',
   forfeitingTeamId: 'tem_away',
   homeScore: 7,
-  awayScore: 0,
-  doubleForfeit: null
+  awayScore: 0
 }
-const double = (doubleForfeit: 'lossForBoth' | 'noResult'): OfficialResult => ({
+const double: OfficialResult = {
   kind: 'doubleForfeit',
   forfeitingTeamId: null,
   homeScore: 0,
-  awayScore: 0,
-  doubleForfeit
-})
+  awayScore: 0
+}
 
 describe('an official result', function () {
   it('reads a forfeit and a double forfeit, and nothing it cannot read', function () {
     expect(asOfficialResult(forfeit)).deep.equals(forfeit)
-    expect(asOfficialResult(double('noResult'))).deep.equals(double('noResult'))
-    // A double forfeit whose way of counting is unknown counts as Baseball's.
-    expect(
-      asOfficialResult({ ...double('noResult'), doubleForfeit: undefined })
-    ).deep.equals(double('lossForBoth'))
+    expect(asOfficialResult(double)).deep.equals(double)
     for (const raw of [
       null,
       undefined,
@@ -81,12 +75,11 @@ describe('an official result', function () {
     ).to.throw(TypeError)
   })
 
-  it('gives the forfeiter a loss and the other team a win, both a loss under lossForBoth, and nobody anything under noResult', function () {
+  it('gives the forfeiter a loss and the other team a win, and both a loss for a double forfeit', function () {
     expect(officialOutcome(forfeit, 'tem_away')).equals('l')
     expect(officialOutcome(forfeit, 'tem_home')).equals('w')
-    expect(officialOutcome(double('lossForBoth'), 'tem_away')).equals('l')
-    expect(officialOutcome(double('lossForBoth'), 'tem_home')).equals('l')
-    expect(officialOutcome(double('noResult'), 'tem_home')).equals(null)
+    expect(officialOutcome(double, 'tem_away')).equals('l')
+    expect(officialOutcome(double, 'tem_home')).equals('l')
   })
 
   it('is read by a public game, and is null when a server sends none', function () {

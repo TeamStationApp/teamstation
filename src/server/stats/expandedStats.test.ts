@@ -1,12 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import {
-  BASEBALL_GAME_RULES,
-  type GameRulesForGame,
-  rulesForGame
-} from '../../common/gameRules/forGame'
-import { PRESETS } from '../../common/gameRules/presets'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import type { GumboPlay } from '../../common/gumboPlay'
 import { mapPlayers, type ScoringAction } from '../../common/scoring/actions'
 import { foldPlay } from '../../common/scoring/gumbo'
@@ -880,16 +875,9 @@ describe('expanded game statistics', function () {
   })
 })
 
-describe('expanded game statistics by the game’s rules', function () {
-  const IPRIDE_C = rulesForGame({
-    homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
-    awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
-  })
-  function ruled(
-    plays: GumboPlay[],
-    rules: GameRulesForGame = IPRIDE_C
-  ): Map<number, ExpandedGameLine> {
-    const result = expandedGameStatLines(plays, teams, known, undefined, rules)
+describe('expanded game statistics softball’s rules make', function () {
+  function ruled(plays: GumboPlay[]): Map<number, ExpandedGameLine> {
+    const result = expandedGameStatLines(plays, teams, known)
     if (result.kind !== 'lines') throw new Error(result.detail)
     return new Map(result.lines.map(line => [line.gumboId, line]))
   }
@@ -934,30 +922,22 @@ describe('expanded game statistics by the game’s rules', function () {
     expect(changed.get(11)?.extra.ilp ?? 0).equals(0)
   })
 
-  it('counts a home run over the limit and a sacrifice slap on the batter', function () {
+  it('counts a home run over the limit on the batter', function () {
     const over = ruled([play('ts_hr_over_limit', { count: { outs: 1 } })])
-    expect(over.get(1)!.extra).includes({ hrx: 1, sacSlap: 0 })
+    expect(over.get(1)!.extra).includes({ hrx: 1 })
     expect(over.get(1)!).includes({ ab: 1, h: 0, hr: 0 })
-    const slap = ruled([play('sac_slap', { count: { outs: 1 } })])
-    expect(slap.get(1)!.extra).includes({ sacSlap: 1, hrx: 0 })
-    expect(slap.get(1)!).includes({ pa: 1, ab: 0, sh: 0 })
   })
 
-  it('gives no K-L to a foul-out that is no strikeout', function () {
-    const foulOut = play('strikeout', {
-      count: { outs: 1 },
-      playEvents: [pitch(0, 'C')],
-      teamStation: { detail: { foulOut: true } }
-    })
-    const off = ruled([foulOut], {
-      ...IPRIDE_C,
-      rules: { ...IPRIDE_C.rules, foulOutIsStrikeout: false }
-    })
-    expect(off.get(1)!.extra.battingKl).equals(0)
-    expect(off.get(11)!.extra.kl).equals(0)
-    const on = ruled([foulOut])
-    expect(on.get(1)!.k).equals(1)
-    expect(on.get(11)!.extra.kl).equals(1)
+  it('counts a called foul-out as a strikeout looking', function () {
+    const line = ruled([
+      play('strikeout', {
+        count: { outs: 1 },
+        playEvents: [pitch(0, 'C')],
+        teamStation: { detail: { foulOut: true } }
+      })
+    ])
+    expect(line.get(1)!.k).equals(1)
+    expect(line.get(11)!.extra.kl).equals(1)
   })
 
   it('leaves runners on base when a limit adds the half’s last outs', function () {
@@ -979,12 +959,5 @@ describe('expanded game statistics by the game’s rules', function () {
     expect(result.get(11)!.extra.lob).equals(1)
     expect(result.get(11)!.pitch_outs).equals(1)
     expect(result.get(2)!.extra.hrx).equals(1)
-  })
-
-  it('counts as Baseball without rules', function () {
-    const plays = [play('strikeout', { count: { outs: 1 } })]
-    expect(expandedGameStatLines(plays, teams, known)).deep.equals(
-      expandedGameStatLines(plays, teams, known, undefined, BASEBALL_GAME_RULES)
-    )
   })
 })

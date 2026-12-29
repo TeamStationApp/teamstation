@@ -181,7 +181,6 @@ describe('statistics columns by the games’ rules', function () {
     wildPitch: false,
     illegalPitch: true,
     homeRunLimit: true,
-    sacrificeSlap: true,
     mba: true
   }
   const labels = <T>(columns: Array<StatColumn<T>>): string =>
@@ -192,9 +191,9 @@ describe('statistics columns by the games’ rules', function () {
     expect(pitchingColumnsFor(BASEBALL_STAT_FLAGS)).deep.equals(pitchingColumns)
   })
 
-  it('draws iPride’s columns: MBA, HRX, SAC-SL and ILP, without the rules it lacks', function () {
+  it('draws iPride’s columns: MBA, HRX and ILP, without the rules it lacks', function () {
     expect(labels(battingColumnsFor(IPRIDE))).equals(
-      'GP PA AB AVG MBA OBP OPS SLG H 1B 2B 3B HR HRX RBI R BB SO K-L SF SAC-SL ROE FC'
+      'GP PA AB AVG MBA OBP OPS SLG H 1B 2B 3B HR HRX RBI R BB SO K-L SF ROE FC'
     )
     expect(labels(pitchingColumnsFor(IPRIDE))).equals(
       'IP GP GS BF #P S W L SV SVO BS SV% H R ER BB SO K-L ERA WHIP LOB ILP BAA'
@@ -205,17 +204,12 @@ describe('statistics columns by the games’ rules', function () {
     const row = asBattingRow({
       ...battingFixture,
       hrx: 2,
-      sacSlap: 1,
       rates: { ...battingFixture.rates, mba: 0.75 }
     })
     const batting = formatted(row, battingColumnsFor(IPRIDE))
     const value = (label: string): string | undefined =>
       batting.find(c => c.label === label)?.value
-    expect([value('MBA'), value('HRX'), value('SAC-SL')]).deep.equals([
-      '.750',
-      '2',
-      '1'
-    ])
+    expect([value('MBA'), value('HRX')]).deep.equals(['.750', '2'])
     expect(
       formatted(asBattingRow(battingFixture), battingColumnsFor(IPRIDE)).find(
         c => c.label === 'MBA'
@@ -239,7 +233,6 @@ describe('statistics columns by the games’ rules', function () {
     expect(only({ wildPitch: false })).not.includes(' WP ')
     expect(only({ bunting: false }).split(' / ')[0]).not.includes(' SAC ')
     expect(only({ hitBatter: false })).not.includes('HBP')
-    expect(only({ sacrificeSlap: true })).includes(' SF SAC-SL ')
     expect(only({ homeRunLimit: true })).includes(' HR HRX ')
   })
 })

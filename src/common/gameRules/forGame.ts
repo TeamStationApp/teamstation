@@ -1,159 +1,145 @@
 import {
-  type DivisionPair,
-  higherHomeRunLimit,
-  lowerHomeRunLimit
-} from './pairs'
-import { isPresetId, type PresetId, PRESETS } from './presets'
-import { asGameChoices, type GameChoices } from './stored'
+  type BetweenDivisions,
+  type HomeRunAnswer,
+  isHomeRunAnswer
+} from './stored'
 import {
   cleanGameRules,
-  cleanRule,
+  cleanSetting,
   deepFreeze,
   type GameRules,
-  isPlainObject
+  isPlainObject,
+  isSoftball
 } from './types'
 
-export interface GameDivision {
-  id: string
-  class: string
-}
+/** A choice the league leaves to game start. */
+export type PendingChoice = 'homeRuns'
 
-/** A choice a division pair leaves to game start. */
-export type PendingChoice = 'homeRuns' | 'runLimit'
+/** Each team's home run limit; null is no limit. */
+export interface HomeRunLimits {
+  home: number | null
+  away: number | null
+}
 
 /**
- * The rules one game is played under: the home team's division chain for
- * the shared switches, each team's home-run limit after the pair rule, and
- * the choices still to answer. A game locks this in when it first stores
- * anything scored, the first pitch included.
+ * The rules one game is played under: the home team's, each team's home run
+ * limit, and the choice still to answer. A game locks this in when it first
+ * stores anything scored, the first pitch included.
  */
 export interface GameRulesForGame {
-  presetId: PresetId
   /**
-   * Shared switches, from the home team's division chain, with the game's
-   * own home-run limit for the home team and its run limit, so a summary of
-   * it describes the game from the home side. The away team's limit is
-   * `homeRunLimit.away`: read the limits from the top-level fields.
+   * The home team's rules, with the home run limit it has in this game. The
+   * visitors' limit is `homeRunLimit.away`: read the limits from there.
    */
   rules: GameRules
-  homeRunLimit: { home: number | null; away: number | null }
-  runsPerHalfInning: GameRules['runsPerHalfInning']
-  exhibition: boolean
+  homeRunLimit: HomeRunLimits
   pending: PendingChoice[]
-  choices: GameChoices
-  divisions: { home: GameDivision | null; away: GameDivision | null }
-}
-
-/** A chain's rules: a `ResolvedGameRules` passes as it is. */
-export interface ChainRules {
-  presetId: PresetId
-  rules: GameRules
+  /** The answer the limits were worked out with; null in a game that asks nothing. */
+  answer: HomeRunAnswer | null
 }
 
 export interface RulesForGameInput {
-  homeRules: ChainRules
-  awayRules: ChainRules
-  pair?: DivisionPair | null
-  choices?: GameChoices
-  divisions?: GameRulesForGame['divisions']
+  homeRules: GameRules
+  awayRules: GameRules
+  /**
+   * The league's setting, where it applies: the teams play for two
+   * divisions of a league whose own set is a softball one. Else null, and
+   * each team has its own limit.
+   */
+  between?: BetweenDivisions | null
+  /** The answer given at game start. */
+  answer?: HomeRunAnswer | null
 }
 
-const homeRunLimits = (
-  mode: NonNullable<GameChoices['homeRuns']>,
-  home: number | null,
-  away: number | null
-): GameRulesForGame['homeRunLimit'] => {
-  switch (mode) {
-    case 'own':
-      return { home, away }
-    case 'home':
-      return { home, away: home }
-    case 'lower': {
-      const limit = lowerHomeRunLimit(home, away)
-      return { home: limit, away: limit }
-    }
-    case 'higher': {
-      const limit = higherHomeRunLimit(home, away)
-      return { home: limit, away: limit }
-    }
-  }
+/** The lower of two home run limits, where null is no limit. */
+export const lowerHomeRunLimit = (
+  x: number | null,
+  y: number | null
+): number | null => (x == null ? y : y == null ? x : Math.min(x, y))
+
+/** The higher of two home run limits, where null is no limit. */
+export const higherHomeRunLimit = (
+  x: number | null,
+  y: number | null
+): number | null => (x == null || y == null ? null : Math.max(x, y))
+
+/** What each team's own limit comes to under `mode`. */
+export function homeRunLimits(
+  mode: HomeRunAnswer,
+  { home, away }: HomeRunLimits
+): HomeRunLimits {
+  if (mode === 'own') return { home, away }
+  const limit =
+    mode === 'home'
+      ? home
+      : mode === 'lower'
+        ? lowerHomeRunLimit(home, away)
+        : higherHomeRunLimit(home, away)
+  return { home: limit, away: limit }
 }
+
+const limitOf = (rules: GameRules): number | null =>
+  isSoftball(rules) ? rules.homeRunLimit : null
+
+const withLimits = (
+  rules: GameRules,
+  homeRunLimit: HomeRunLimits
+): Pick<GameRulesForGame, 'rules' | 'homeRunLimit'> => ({
+  rules: isSoftball(rules)
+    ? { ...rules, homeRunLimit: homeRunLimit.home }
+    : { set: 'baseball' },
+  homeRunLimit
+})
 
 /**
- * The rules a game is played under. Shared switches come from the home
- * chain. The pair decides the home-run limits (each team's own with no
- * pair), a run limit and whether the game is an exhibition; what it leaves
- * to game start is pending until `choices` answers it.
+ * The rules a game is played under. All but the visitors' limit are the home
+ * team's, and under Baseball neither team has one. A league that leaves the
+ * limit to game start is asked about only where the two limits differ, since
+ * every answer is the same otherwise; until then each team has its own.
  */
 export function rulesForGame({
   homeRules,
   awayRules,
-  pair = null,
-  choices = {},
-  divisions = { home: null, away: null }
+  between = null,
+  answer = null
 }: RulesForGameInput): GameRulesForGame {
-  const given = asGameChoices(choices)
-  const answered: GameChoices = {}
-  const pending: PendingChoice[] = []
-
-  let homeRuns: NonNullable<GameChoices['homeRuns']> = 'own'
-  if (pair?.homeRuns === 'choose') {
-    if (given.homeRuns == null) pending.push('homeRuns')
-    else {
-      homeRuns = given.homeRuns
-      answered.homeRuns = given.homeRuns
-    }
-  } else if (pair != null) homeRuns = pair.homeRuns
-
-  let runsPerHalfInning = homeRules.rules.runsPerHalfInning
-  const chainLimit =
-    homeRules.rules.runsPerHalfInning ?? awayRules.rules.runsPerHalfInning
-  // With no run limit on either chain, a choice would change nothing.
-  const runLimit =
-    pair?.runLimit === 'choose' && chainLimit == null
-      ? 'off'
-      : (pair?.runLimit ?? 'off')
-  if (runLimit === 'choose') {
-    if (given.runLimit == null) pending.push('runLimit')
-    else {
-      answered.runLimit = given.runLimit
-      runsPerHalfInning = given.runLimit ? chainLimit : null
-    }
-  } else if (runLimit !== 'off') {
-    runsPerHalfInning = {
-      runs: runLimit.runs,
-      innings: 'all',
-      exemptLastAndExtra: false
-    }
+  const own: HomeRunLimits = isSoftball(homeRules)
+    ? { home: limitOf(homeRules), away: limitOf(awayRules) }
+    : { home: null, away: null }
+  const asks = between === 'choose' && own.home !== own.away
+  const open: GameRulesForGame = {
+    ...withLimits(
+      homeRules,
+      homeRunLimits(
+        between == null || between === 'choose' ? 'own' : between,
+        own
+      )
+    ),
+    pending: asks ? ['homeRuns'] : [],
+    answer: null
   }
+  return answer == null ? open : answeredRules(open, answer)
+}
 
-  const homeRunLimit = homeRunLimits(
-    homeRuns,
-    homeRules.rules.homeRunLimit,
-    awayRules.rules.homeRunLimit
-  )
-  return checkGameRulesForGame({
-    presetId: homeRules.presetId,
-    rules: {
-      ...homeRules.rules,
-      homeRunLimit: homeRunLimit.home,
-      runsPerHalfInning
-    },
-    homeRunLimit,
-    runsPerHalfInning,
-    exhibition: pair?.exhibition ?? false,
-    pending,
-    choices: answered,
-    divisions
-  })
+/**
+ * A game's rules once its question is answered: the server's and the phone's
+ * alike. A game that asks nothing, or was answered already, stays as it is.
+ */
+export function answeredRules(
+  game: GameRulesForGame,
+  answer: HomeRunAnswer
+): GameRulesForGame {
+  if (!game.pending.includes('homeRuns')) return game
+  return {
+    ...withLimits(game.rules, homeRunLimits(answer, game.homeRunLimit)),
+    pending: [],
+    answer
+  }
 }
 
 const fail = (path: string, problem = 'is not valid'): never => {
   throw new TypeError(`${path} ${problem}`)
 }
-
-const objectAt = (raw: unknown, path: string): Record<string, unknown> =>
-  isPlainObject(raw) ? raw : fail(path, 'must be an object')
 
 const required = (
   raw: Record<string, unknown>,
@@ -161,98 +147,43 @@ const required = (
   path: string
 ): unknown => (Object.hasOwn(raw, key) ? raw[key] : fail(path, 'is missing'))
 
-const homeRunLimitAt = (raw: unknown, path: string): number | null => {
-  const limit = cleanRule('homeRunLimit', raw)
+const limitAt = (raw: unknown, path: string): number | null => {
+  const limit = cleanSetting('homeRunLimit', raw)
   return limit === undefined ? fail(path) : limit
-}
-
-const divisionAt = (raw: unknown, path: string): GameDivision | null => {
-  if (raw === null) return null
-  const division = objectAt(raw, path)
-  const id = required(division, 'id', `${path}.id`)
-  if (typeof id !== 'string' || id === '') fail(`${path}.id`)
-  const cls = required(division, 'class', `${path}.class`)
-  if (typeof cls !== 'string') fail(`${path}.class`)
-  return { id: id as string, class: cls as string }
-}
-
-const choicesAt = (raw: unknown): GameChoices => {
-  const given = objectAt(raw, 'choices')
-  const choices = asGameChoices(given)
-  for (const key of ['homeRuns', 'runLimit'] as const) {
-    if (Object.hasOwn(given, key) && choices[key] === undefined) {
-      fail(`choices.${key}`)
-    }
-  }
-  return choices
-}
-
-const pendingAt = (raw: unknown): PendingChoice[] => {
-  if (!Array.isArray(raw)) return fail('pending', 'must be an array')
-  const pending: PendingChoice[] = []
-  for (const item of raw) {
-    if (
-      (item !== 'homeRuns' && item !== 'runLimit') ||
-      pending.includes(item)
-    ) {
-      fail('pending')
-    }
-    pending.push(item as PendingChoice)
-  }
-  return pending
 }
 
 /**
  * A game's rules, strictly: every key is required, and a bad value is a
- * `TypeError` naming its path (`rules.stealing`, `homeRunLimit.away`,
- * `divisions.home.id`). The result shares nothing with `raw`.
+ * `TypeError` naming its path (`rules.fielders`, `homeRunLimit.away`). The
+ * result shares nothing with `raw`.
  */
 export function checkGameRulesForGame(raw: unknown): GameRulesForGame {
-  const game = objectAt(raw, 'Game rules')
-  const presetId = required(game, 'presetId', 'presetId')
-  if (!isPresetId(presetId)) fail('presetId')
-  const limits = objectAt(
-    required(game, 'homeRunLimit', 'homeRunLimit'),
-    'homeRunLimit'
+  if (!isPlainObject(raw)) return fail('Game rules', 'must be an object')
+  const limits = required(raw, 'homeRunLimit', 'homeRunLimit')
+  if (!isPlainObject(limits)) return fail('homeRunLimit', 'must be an object')
+  const pending = required(raw, 'pending', 'pending')
+  if (
+    !Array.isArray(pending) ||
+    pending.length > 1 ||
+    pending.some(choice => choice !== 'homeRuns')
   )
-  const runsPerHalfInning = cleanRule(
-    'runsPerHalfInning',
-    required(game, 'runsPerHalfInning', 'runsPerHalfInning')
-  )
-  if (runsPerHalfInning === undefined) fail('runsPerHalfInning')
-  const exhibition = required(game, 'exhibition', 'exhibition')
-  if (typeof exhibition !== 'boolean') fail('exhibition')
-  const divisions = objectAt(
-    required(game, 'divisions', 'divisions'),
-    'divisions'
-  )
+    return fail('pending')
+  const answer = required(raw, 'answer', 'answer')
+  if (answer !== null && !isHomeRunAnswer(answer)) return fail('answer')
   return {
-    presetId: presetId as PresetId,
-    rules: cleanGameRules(required(game, 'rules', 'rules'), 'rules.'),
+    rules: cleanGameRules(required(raw, 'rules', 'rules'), 'rules.'),
     homeRunLimit: {
-      home: homeRunLimitAt(
+      home: limitAt(
         required(limits, 'home', 'homeRunLimit.home'),
         'homeRunLimit.home'
       ),
-      away: homeRunLimitAt(
+      away: limitAt(
         required(limits, 'away', 'homeRunLimit.away'),
         'homeRunLimit.away'
       )
     },
-    runsPerHalfInning: runsPerHalfInning as GameRules['runsPerHalfInning'],
-    exhibition: exhibition as boolean,
-    pending: pendingAt(required(game, 'pending', 'pending')),
-    choices: choicesAt(required(game, 'choices', 'choices')),
-    divisions: {
-      home: divisionAt(
-        required(divisions, 'home', 'divisions.home'),
-        'divisions.home'
-      ),
-      away: divisionAt(
-        required(divisions, 'away', 'divisions.away'),
-        'divisions.away'
-      )
-    }
+    pending: [...(pending as PendingChoice[])],
+    answer
   }
 }
 
@@ -270,10 +201,10 @@ export function asGameRulesForGame(raw: unknown): GameRulesForGame | null {
   }
 }
 
-/** Baseball on both sides with no pair, choices or divisions: a fold's rules when it has no others. */
+/** Baseball: a fold's rules when it has no others. */
 export const BASEBALL_GAME_RULES: GameRulesForGame = deepFreeze(
   rulesForGame({
-    homeRules: { presetId: 'baseball', rules: PRESETS.baseball.rules },
-    awayRules: { presetId: 'baseball', rules: PRESETS.baseball.rules }
+    homeRules: { set: 'baseball' },
+    awayRules: { set: 'baseball' }
   })
 )

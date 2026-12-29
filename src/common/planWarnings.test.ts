@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { ipride } from '../test/softballRules'
 import type { LineupPlayer } from './api'
 import type { PlanCell } from './gamePlan'
 import {
@@ -677,7 +678,7 @@ describe('plan warnings', function () {
   })
 
   describe('a softball team’s SF', function () {
-    const TEN = { gameRules: { fielders: 10 as const } }
+    const TEN = { gameRules: ipride() }
 
     it('counts SF innings at a position for a team that fields ten', function () {
       const limit = { limitInningsAtPosition: true }
@@ -727,10 +728,9 @@ describe('plan warnings', function () {
         enforceSittingLimits: true,
         noConsecutiveSits: true
       }
-      for (const extra of [
-        {},
-        { gameRules: { fielders: 9 as const } }
-      ] as Array<Partial<PlanWarningsInput>>)
+      for (const extra of [{}, { gameRules: ipride({ fielders: 9 }) }] as Array<
+        Partial<PlanWarningsInput>
+      >)
         expect(warnings(rows, every, extra)).deep.equals(
           warnings(blank, every, extra)
         )

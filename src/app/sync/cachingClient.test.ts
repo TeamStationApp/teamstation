@@ -10,15 +10,11 @@ import {
   type RosterCandidate,
   TeamStationClient
 } from '../../common/api'
-import {
-  type GameRulesForGame,
-  rulesForGame
-} from '../../common/gameRules/forGame'
-import { type PresetId, PRESETS } from '../../common/gameRules/presets'
 import type { SessionLog } from '../../common/scoring/session'
 import { userIdOfGumbo } from '../../common/userId'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
 import { pageOf } from '../../test/pageOf'
+import { softballGame } from '../../test/softballRules'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
 import { cacheFileName, type DocumentStore, openCacheStore } from './cacheStore'
 import {
@@ -2390,11 +2386,6 @@ describe('CachingClient', function () {
   })
 
   describe('the outbox’s rebuild of a queued save', function () {
-    const rulesOf = (presetId: PresetId): GameRulesForGame =>
-      rulesForGame({
-        homeRules: { presetId, rules: PRESETS[presetId].rules },
-        awayRules: { presetId, rules: PRESETS[presetId].rules }
-      })
     const log: SessionLog = {
       actions: [{ type: 'pitch', call: 'B' }],
       times: [null]
@@ -2439,8 +2430,8 @@ describe('CachingClient', function () {
     }
 
     it('folds with the rules it is given, else the phone’s copy’s, and posts none when neither has any', async function () {
-      const iprideC = rulesOf('ipride.C')
-      const iprideA = rulesOf('ipride.A')
+      const iprideC = softballGame({ homeRunLimit: 1 })
+      const iprideA = softballGame({ homeRunLimit: 5 })
       const ruled = await served({ ...gameFixture, rules: iprideC })
       const given = await rebuildOf(ruled)('g1', log, undefined, iprideA)
       expect(given?.rules).deep.equals(iprideA)

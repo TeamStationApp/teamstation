@@ -75,14 +75,12 @@ export const DICTATION_TERMS: readonly string[] = [
   'curveball',
   'slider',
   'changeup',
-  // Softball's rules: the words a scorer says under a softball preset.
+  // Softball's rules: the words a scorer says in softball.
   'courtesy foul',
   'illegal pitch',
-  'slap',
   'over the limit',
   'short fielder',
-  'left early',
-  'look-back'
+  'left early'
 ]
 
 /** What a phrase comes to, in the library's own vocabulary. */

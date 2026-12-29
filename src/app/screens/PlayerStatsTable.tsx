@@ -15,7 +15,7 @@ import { HeldThroughSwap } from '../components/HeldThroughSwap'
 import { FADE_IN } from '../components/presenceMotion'
 import { useFadeOut } from '../components/ReducedCrossFade'
 import { Reveal } from '../components/Reveal'
-import { lstrings, sprintf } from '../locales/strings'
+import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { shortDateNoWeekday } from './format'
 import {
@@ -209,7 +209,7 @@ export function PlayerStatsTable(props: {
 }
 
 /**
- * The player's batting split by the opponent's division class, where his
+ * The player's batting split by the opponent's division, where his softball
  * games span more than one: a row each, with no total, since the batting
  * table above holds it. Drawn only with the split, so a player without one
  * gets no gap either. A filter that gains or drops the split grows it in or
@@ -256,17 +256,13 @@ function OpponentDivisionTable({
           <FrozenNameTable<OpponentDivisionSplit>
             compact
             nameWidth={9.25}
-            // Only a label with a division's name may wrap to a second
-            // line, as only a game's does in the table above.
-            rowHeight={
-              entries.some(entry => namesDivision(entry, entries))
-                ? 2.75
-                : undefined
-            }
+            // A division's name may wrap to a second line, as a game's
+            // opponent does in the table above.
+            rowHeight={2.75}
             heading={lstrings.player_stats_opponent_division}
             rows={entries}
             columns={columns}
-            rowKey={entry => `${entry.class}:${entry.divisionId ?? ''}`}
+            rowKey={entry => entry.divisionId}
             name={(entry, index) => <SplitLabel text={labels[index]} />}
             rowLabel={(entry, index) => labels[index]}
           />
@@ -277,48 +273,20 @@ function OpponentDivisionTable({
 }
 
 /**
- * Whether an entry's label carries its division's name: another entry has
- * the same class in another division.
- */
-function namesDivision(
-  entry: OpponentDivisionSplit,
-  entries: OpponentDivisionSplit[]
-): boolean {
-  return (
-    entry.divisionName != null &&
-    entries.some(
-      other =>
-        other !== entry &&
-        other.class === entry.class &&
-        other.divisionId !== entry.divisionId
-    )
-  )
-}
-
-/**
- * Each entry's label: "vs C", with the division's name where another entry
- * has the same class, then numbered in the order they were played where
- * labels still read the same, as `splitLabels` tells rows apart.
+ * Each entry's label: its division's name, numbered in the order they were
+ * played where two read the same, as `splitLabels` tells rows apart.
  */
 function opponentDivisionLabels(entries: OpponentDivisionSplit[]): string[] {
-  const label = (entry: OpponentDivisionSplit, mark: string): string => {
-    const base = `${sprintf(lstrings.player_stats_vs_class, entry.class)}${mark}`
-    return namesDivision(entry, entries)
-      ? `${base} · ${entry.divisionName ?? ''}`
-      : base
-  }
+  const nameOf = (entry: OpponentDivisionSplit): string =>
+    entry.divisionName ?? lstrings.player_stats_unnamed_division
   const played = [...entries].sort((a, b) =>
     (a.startAt ?? '').localeCompare(b.startAt ?? '')
   )
-  const alike = new Map<string, OpponentDivisionSplit[]>()
-  for (const entry of played) {
-    const same = alike.get(label(entry, '')) ?? []
-    same.push(entry)
-    alike.set(label(entry, ''), same)
-  }
   return entries.map(entry => {
-    const same = alike.get(label(entry, '')) ?? []
-    return label(entry, same.length > 1 ? ` (${same.indexOf(entry) + 1})` : '')
+    const alike = played.filter(other => nameOf(other) === nameOf(entry))
+    return alike.length > 1
+      ? `${nameOf(entry)} (${alike.indexOf(entry) + 1})`
+      : nameOf(entry)
   })
 }
 

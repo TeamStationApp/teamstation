@@ -1,6 +1,9 @@
 import React from 'react'
 
+import { isSoftball } from '../../common/gameRules/types'
+import { rulesOf } from '../../common/scoring/gameRules'
 import { DisabledFade } from '../components/DisabledFade'
+import { lstrings } from '../locales/strings'
 import { useDropMenu } from './dropMenu'
 import { DropMenuView } from './DropMenuView'
 import {
@@ -31,8 +34,8 @@ export function MoreMenu({
   onChoose
 }: MoreMenuProps): React.ReactElement {
   const rules = rulesOf(state.session).rules
-  // A hit batter the rules count a ball or a strike opens Ball / Strike.
-  const hitSubmenu = rules.hitBatter === 'ballOrStrike'
+  // Softball's hit batter opens Ball / Strike.
+  const hitSubmenu = isSoftball(rules)
   const menu = useDropMenu({
     disabled,
     childKeys: hitSubmenu ? [BASE, HIT_BATTER] : [BASE],

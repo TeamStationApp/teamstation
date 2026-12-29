@@ -1,4 +1,5 @@
 import type { GameDetail, RosterEntry } from '../api'
+import { emptySpotIsOut } from '../gameRules/play'
 import type { GameRules } from '../gameRules/types'
 import type { Unrostered } from '../unroster'
 import { asGumboId } from '../userId'
@@ -89,8 +90,7 @@ export function startingSetup(
   home: RosterEntry[],
   defaults: DefaultLineups = {},
   fillRoster = true,
-  rules: Pick<GameRules, 'fielders'> &
-    Partial<Pick<GameRules, 'shortLineup'>> = BASEBALL_GAME_RULES.rules
+  rules: GameRules = BASEBALL_GAME_RULES.rules
 ): GameSetup {
   const guests = game.guestPlayers ?? { away: [], home: [] }
   const unrostered = game.unrostered ?? { away: [], home: [] }
@@ -137,7 +137,7 @@ function arrangeFromDefault(
   teams: Record<Side, GameTeam>,
   side: Side,
   lineup: Lineup,
-  rules: Pick<GameRules, 'fielders'> & Partial<Pick<GameRules, 'shortLineup'>>
+  rules: GameRules
 ): void {
   const team = setup.sides[side]
   const available = new Set(team.players)
@@ -148,7 +148,7 @@ function arrangeFromDefault(
   const order: number[] = []
   for (const person of lineup.batters) {
     if (person.empty === true) {
-      if (rules.shortLineup === 'automaticOut') order.push(EMPTY_SPOT)
+      if (emptySpotIsOut(rules)) order.push(EMPTY_SPOT)
       continue
     }
     const id = idOf(person)

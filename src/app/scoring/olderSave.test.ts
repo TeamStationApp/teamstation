@@ -3,7 +3,6 @@ import { describe, it } from 'mocha'
 
 import { asGameDetail, asRosterEntry, type RosterEntry } from '../../common/api'
 import { rulesForGame } from '../../common/gameRules/forGame'
-import { PRESETS } from '../../common/gameRules/presets'
 import type { GumboPlay } from '../../common/gumboPlay'
 import { FOLD_VERSION, type ScoringAction } from '../../common/scoring/actions'
 import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
@@ -14,6 +13,7 @@ import {
   type StoredGame
 } from '../../common/scoring/session'
 import { userIdOfGumbo } from '../../common/userId'
+import { ipride } from '../../test/softballRules'
 import { startingSetup, teamsOf } from './developmentSession'
 import { overrideActions, overrideDraftOf } from './overrideModel'
 import {
@@ -662,10 +662,7 @@ describe('a save of plays an older build queued', function () {
     applied(scorer, [ball])
     await scorer.flush()
     const plain = copied(store.games.get(game.id)!)
-    const chain = {
-      presetId: 'ipride.C' as const,
-      rules: PRESETS['ipride.C'].rules
-    }
+    const chain = ipride({ homeRunLimit: 1 })
     const softball = asGameDetail({
       ...game,
       rules: rulesForGame({ homeRules: chain, awayRules: chain })

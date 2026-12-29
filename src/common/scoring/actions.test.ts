@@ -1,8 +1,8 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { gameOf, ipride, softballGame } from '../../test/softballRules'
 import { rulesForGame } from '../gameRules/forGame'
-import { type PresetId, PRESETS } from '../gameRules/presets'
 import { GUMBO_EVENT_TYPES } from '../gumboEventTypes'
 import {
   ACTION_TYPES,
@@ -51,7 +51,7 @@ import {
   withoutBlankPlayers
 } from './actions'
 import { storedEventType } from './document'
-import { BASEBALL_GAME_RULES, type GameRulesForGame } from './gameRules'
+import { BASEBALL_GAME_RULES } from './gameRules'
 import { PITCH_HEIGHTS, PITCH_SIDES } from './pitchLocation'
 import { isPitchTypeCode, PITCH_TYPE_NAMES, pitchTypeOf } from './pitchType'
 import { fieldingIds, taggedIds, tagOf } from './playerTags'
@@ -220,12 +220,8 @@ const examples: ScoringAction[] = [
 ]
 
 /** One preset's rules for the home side and another's for the away side. */
-function rulesOf(home: PresetId, away: PresetId = home): GameRulesForGame {
-  return rulesForGame({
-    homeRules: { presetId: home, rules: PRESETS[home].rules },
-    awayRules: { presetId: away, rules: PRESETS[away].rules }
-  })
-}
+const HOME = ipride({ homeRunLimit: 1 })
+const SOFTBALL = gameOf(HOME)
 
 describe('scoring actions', function () {
   it('files the batter on a third-out fielder’s choice from fold 7, and keeps the runners on an override without bases from fold 8', () => {
@@ -468,10 +464,7 @@ describe('scoring actions', function () {
             'Ground Out',
             'Out at First',
             'Tag Out',
-            'Left Base Early',
-            'Look-Back Violation',
-            'Pitch Out of Play',
-            'Passed Commitment Line'
+            'Left Base Early'
           ].includes(reason)
       )
     )
@@ -491,16 +484,14 @@ describe('scoring actions', function () {
     )
     expect(props('lineup').position.enum).deep.equals(POSITIONS)
     // The lineup tool offers the positions the game fields.
-    const tenFielders = toolSchema({
-      ...BASEBALL_GAME_RULES,
-      rules: { ...BASEBALL_GAME_RULES.rules, fielders: 10 }
-    }).find(tool => tool.name === 'lineup')!
+    const tenFielders = toolSchema(softballGame()).find(
+      tool => tool.name === 'lineup'
+    )!
     expect(tenFielders.input_schema.properties!.position.enum).deep.equals([
       ...POSITIONS,
       'SF'
     ])
     expect(props('lineup').base.enum).deep.equals(BASES)
-    // Playing on past the run-ahead rule is asked on the screen, never spoken.
     expect(props('gameFlow').kind.enum).deep.equals(GAME_FLOW_KINDS)
     // A player is his tag, never a number: not the jersey said, which is
     // how the roster tools beside these take him, and not a base.
@@ -587,7 +578,6 @@ describe('scoring actions', function () {
         properties: {
           kind: {
             type: 'string',
-            // Playing on past the run-ahead rule is asked on the screen.
             enum: GAME_FLOW_KINDS,
             description: 'What to do'
           },
@@ -639,7 +629,7 @@ describe('scoring actions', function () {
     expect(nobody).to.have.nested.property('problem.code', 'unknownPlayer')
   })
 
-  it('offers a batter hit by his own ball only where the rules count it', function () {
+  it('offers a batter hit by his own ball only in softball', function () {
     const callOf = (tools: ReturnType<typeof toolSchema>): JsonSchema =>
       tools.find(tool => tool.name === 'pitch')!.input_schema.properties!.call
     const baseball = callOf(toolSchema(BASEBALL_GAME_RULES))
@@ -647,22 +637,14 @@ describe('scoring actions', function () {
     expect(baseball.description).equals(
       'B ball, C called strike, S swinging strike, F foul, T foul tip, L foul bunt'
     )
-    const ownBall = callOf(
-      toolSchema({
-        ...BASEBALL_GAME_RULES,
-        rules: {
-          ...BASEBALL_GAME_RULES.rules,
-          ownBallStrikeWithTwoStrikes: true
-        }
-      })
-    )
+    const ownBall = callOf(toolSchema(SOFTBALL))
     expect(ownBall.enum).deep.equals(PITCH_CALLS)
     expect(ownBall.enum).includes('U')
     expect(ownBall.description).match(/, U batter hit by his own batted ball$/)
   })
 
   it('offers only what a game’s rules allow', function () {
-    const tools = toolSchema(rulesOf('ipride.C'))
+    const tools = toolSchema(SOFTBALL)
     const toolOf = (name: string): (typeof tools)[number] | undefined =>
       tools.find(tool => tool.name === name)
     const props = (name: string): Record<string, JsonSchema> =>
@@ -721,29 +703,6 @@ describe('scoring actions', function () {
       'A wild pitch, a passed ball or a balk, and where each runner went.'
     )
     expect(baseballBattery.input_schema.properties).have.property('advances')
-
-    const noStealing = toolSchema({
-      ...BASEBALL_GAME_RULES,
-      rules: { ...BASEBALL_GAME_RULES.rules, stealing: false }
-    })
-    const running = noStealing.find(tool => tool.name === 'baseRunning')!
-    expect(running.input_schema.properties!.kind.enum).deep.equals([
-      'pickoff',
-      'pickoff_safe'
-    ])
-    // A wild pitch with the illegal pitch: both, and where each runner went.
-    const both = toolSchema({
-      ...BASEBALL_GAME_RULES,
-      rules: { ...BASEBALL_GAME_RULES.rules, infraction: 'illegalPitch' }
-    }).find(tool => tool.name === 'batteryEvent')!
-    expect(both.input_schema.properties!.kind.enum).deep.equals([
-      'wild_pitch',
-      'passed_ball',
-      'illegal_pitch'
-    ])
-    expect(both.description).equals(
-      'A wild pitch, a passed ball or an illegal pitch, and where each runner went. On an illegal pitch the game adds the ball and moves the runners as the rules say.'
-    )
   })
 
   it('tells a model a game’s rules and the plays they turn off', function () {
@@ -751,20 +710,26 @@ describe('scoring actions', function () {
     expect(baseball.split('\n')).length(6)
     expect(baseball).not.match(/Rules:|Not in this game/)
     const softball = sampleGame()
-    softball.gameData.rules = rulesOf('ipride.C')
+    softball.gameData.rules = SOFTBALL
     const lines = promptContext(softball).split('\n')
     expect(lines.slice(-2)).deep.equals([
-      'Rules: Count starts 1-1 · 1 courtesy foul · No stealing · HR limit 1, extra HR ends the inning · 10 fielders.',
+      'Rules: iPride · Count starts 1-1 · One free foul with two strikes · HR limit 1, extra HR ends the inning · 10 fielders · Missing batter is an out.',
       'Not in this game: Steal, Caught Stealing, Defensive Indifference, Picked Off, Safe from Pickoff, Wild Pitch, Passed Ball, Balk, Dropped Third Strike.'
     ])
     expect(lines.slice(0, 5)).deep.equals(baseball.split('\n').slice(0, 5))
-    softball.gameData.rules = rulesOf('ipride.C', 'ipride.A')
+    softball.gameData.rules = rulesForGame({
+      homeRules: HOME,
+      awayRules: ipride({ homeRunLimit: 5 })
+    })
     expect(promptContext(softball).split('\n').at(-2)).equals(
-      'Rules: Count starts 1-1 · 1 courtesy foul · No stealing · HR limit 1 home, 5 away, extra HR ends the inning · 10 fielders.'
+      'Rules: iPride · Count starts 1-1 · One free foul with two strikes · HR limit 1 home, 5 away, extra HR ends the inning · 10 fielders · Missing batter is an out.'
     )
-    softball.gameData.rules = rulesOf('ipride.C', 'baseball')
+    softball.gameData.rules = rulesForGame({
+      homeRules: HOME,
+      awayRules: ipride()
+    })
     expect(promptContext(softball).split('\n').at(-2)).equals(
-      'Rules: Count starts 1-1 · 1 courtesy foul · No stealing · HR limit 1 home, none away, extra HR ends the inning · 10 fielders.'
+      'Rules: iPride · Count starts 1-1 · One free foul with two strikes · HR limit 1 home, none away, extra HR ends the inning · 10 fielders · Missing batter is an out.'
     )
   })
 

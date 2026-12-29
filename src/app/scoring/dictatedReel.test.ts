@@ -1,8 +1,6 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { rulesForGame } from '../../common/gameRules/forGame'
-import { PRESETS } from '../../common/gameRules/presets'
 import type {
   DictatedAction as ScoringAction,
   DictatedBallInPlay as BallInPlayAction,
@@ -11,6 +9,7 @@ import type {
 } from '../../common/scoring/actions'
 import { applyAction } from '../../common/scoring/session'
 import { scoringSession } from '../../test/scoringSession'
+import { softballGame } from '../../test/softballRules'
 import { BASES } from '../field/fieldModel'
 import { sampleThrow } from '../field/playAnimationModel'
 import { hitGeometry, outcomeOf } from './dictatedReel'
@@ -197,13 +196,9 @@ const single: ScoringAction[] = [
 /** The game with empty spots in the visitors' order, each an automatic out. */
 function short(...order: number[]): ScoringState {
   const state = game()
-  const chain = {
-    presetId: 'baseball' as const,
-    rules: { ...PRESETS.baseball.rules, shortLineup: 'automaticOut' as const }
-  }
-  state.session.gameData.rules = rulesForGame({
-    homeRules: chain,
-    awayRules: chain
+  state.session.gameData.rules = softballGame({
+    startCount: '0-0',
+    fielders: 9
   })
   const applied = applyAction(state.session, {
     type: 'lineup',

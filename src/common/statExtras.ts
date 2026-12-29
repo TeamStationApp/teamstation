@@ -39,9 +39,7 @@ export const asStatExtras = asObject({
   /** Illegal pitches, the pitcher's where the rules call them so. */
   ilp: asOptional(asAddedCount, 0),
   /** Home runs over the limit: each an at-bat and an out. */
-  hrx: asOptional(asAddedCount, 0),
-  /** Sacrifice slaps: plate appearances that are no at-bat. */
-  sacSlap: asOptional(asAddedCount, 0)
+  hrx: asOptional(asAddedCount, 0)
 })
 export type StatExtras = ReturnType<typeof asStatExtras>
 
@@ -65,8 +63,7 @@ export function emptyStatExtras(): StatExtras {
     pitchSb: 0,
     wp: 0,
     ilp: 0,
-    hrx: 0,
-    sacSlap: 0
+    hrx: 0
   }
 }
 

@@ -19,8 +19,7 @@ import {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import type { GamePlan, PlanCell } from '../../common/gamePlan'
-import { rulesForGame } from '../../common/gameRules/forGame'
-import { resolveGameRules } from '../../common/gameRules/resolve'
+import { fieldersOf } from '../../common/gameRules/play'
 import type { GameSocketEvent } from '../../common/gameSocket'
 import { EMPTY_PLAN_SAME_DAY } from '../../common/planWarnings'
 import { DEFAULT_PLAYING_TIME_RULES } from '../../common/playingTimeRules'
@@ -48,6 +47,7 @@ import { preferMotion } from '../../test/gameFormDom'
 import { endModalAnimations } from '../../test/heldSheets'
 import { measureBoxes } from '../../test/measureBoxes'
 import { completeMotions } from '../../test/scoringHelpers'
+import { softballGame } from '../../test/softballRules'
 import { onSteadyClock, steadily } from '../../test/steadyClock'
 import { App } from '../App'
 import {
@@ -4159,20 +4159,16 @@ describe('the Plan tab’s context', function () {
       roster('away'),
       roster('home')
     )
-    expect(planContextOf(HOME_PLAN, session).fielders).equals(9)
-    const ipride = resolveGameRules([
-      { level: 'division', stored: { preset: 'ipride.C' } }
-    ])
+    expect(fieldersOf(planContextOf(HOME_PLAN, session).gameRules)).equals(9)
     const softball: GameState = {
       ...session,
       gameData: {
         ...session.gameData,
-        rules: rulesForGame({ homeRules: ipride, awayRules: ipride })
+        rules: softballGame()
       }
     }
-    expect(planContextOf(HOME_PLAN, softball)).deep.include({
-      fielders: 10,
-      status: 'scheduled'
-    })
+    const context = planContextOf(HOME_PLAN, softball)
+    expect(fieldersOf(context.gameRules)).equals(10)
+    expect(context.status).equals('scheduled')
   })
 })

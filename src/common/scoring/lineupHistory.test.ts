@@ -528,7 +528,7 @@ describe('lineup history (U9)', function () {
     expect(Object.keys(read.defense).sort()).deep.equals([...POSITIONS].sort())
     const softball = {
       ...nine,
-      defense: { ...nine.defense, SF: person(2, 'Bo'), EF: null }
+      defense: { ...nine.defense, SF: person(2, 'Bo') }
     }
     expect(asLineup(JSON.parse(JSON.stringify(softball)))).deep.equals(softball)
 

@@ -31,7 +31,6 @@ import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks, TestChatAge } from '../../test/chatAgeTesting'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
-import { drawnFade } from '../../test/drawnFade'
 import { expectSpacedRows } from '../../test/listGaps'
 import { reachEnd } from '../../test/PagedListStandIn'
 import { endFades, growing, leaving, pageSays } from '../../test/revealTesting'
@@ -3949,17 +3948,15 @@ describe('a player’s stats tables', function () {
       wildPitch: false,
       illegalPitch: true,
       homeRunLimit: true,
-      sacrificeSlap: true,
       mba: true
     }
     const entry = (
-      cls: string,
       divisionId: string,
+      divisionName: string | null,
       fields: Partial<OpponentDivisionSplit> = {}
     ): OpponentDivisionSplit => ({
-      class: cls,
       divisionId,
-      divisionName: `Division ${cls}`,
+      divisionName,
       startAt: '2026-05-16T18:00:00.000Z',
       ab: 4,
       h: 2,
@@ -3989,15 +3986,19 @@ describe('a player’s stats tables', function () {
       )!.parentElement!
     const gap = `${tsBallpark.rem(tsBallpark.spaceMdRem)}px`
 
-    it('draws a row per class after the batting table, before the key', async function () {
+    it('draws a row per division after the batting table, before the key', async function () {
       await showStats(
         split([
-          entry('A', 'div_a', { ab: 3, h: 1, roe: 0, mba: 1 / 3 }),
-          entry('C', 'div_c')
+          entry('div_a', 'Division A', { ab: 3, h: 1, roe: 0, mba: 1 / 3 }),
+          entry('div_c', 'Division C')
         ])
       )
       const opponents = table(1)
-      expect(opponents.names).deep.equals(['Opponent division', 'vs A', 'vs C'])
+      expect(opponents.names).deep.equals([
+        'Opponent division',
+        'Division A',
+        'Division C'
+      ])
       expect(opponents.figures).deep.equals(['ABHROEMBA', '310.333', '421.750'])
       // The batting table, then this one in a gap of its own, then the key.
       const names = document.querySelectorAll('[data-testid="frozen-names"]')
@@ -4022,75 +4023,44 @@ describe('a player’s stats tables', function () {
       ).not.equals(null)
     })
 
-    it('names the division where two of one class differ, and numbers alike names by date', async function () {
+    it('numbers divisions of one name in the order they were played, and names one with none', async function () {
       await showStats(
         split([
-          entry('C', 'div_c1', { divisionName: 'Spring' }),
-          entry('C', 'div_c2')
+          entry('div_c26', 'Division C', {
+            startAt: '2026-05-16T18:00:00.000Z'
+          }),
+          entry('div_c25', 'Division C', {
+            startAt: '2025-05-16T18:00:00.000Z'
+          }),
+          entry('div_x', null)
         ])
       )
       expect(table(1).names.slice(1)).deep.equals([
-        'vs C · Spring',
-        'vs C · Division C'
-      ])
-      await act(async () => {
-        root?.unmount()
-      })
-      await showStats(
-        split([
-          entry('C', 'div_c26', { startAt: '2026-05-16T18:00:00.000Z' }),
-          entry('C', 'div_c25', { startAt: '2025-05-16T18:00:00.000Z' })
-        ])
-      )
-      expect(table(1).names.slice(1)).deep.equals([
-        'vs C (2) · Division C',
-        'vs C (1) · Division C'
+        'Division C (2)',
+        'Division C (1)',
+        lstrings.player_stats_unnamed_division
       ])
     })
 
-    it('draws its rows as tall as the split table’s, taller only for a label with a division’s name', async function () {
-      /** The height of the `index`th table's first row under its head. */
-      const rowHeight = (index: number): string =>
+    it('draws its rows tall enough for a division’s name on two lines', async function () {
+      await showStats(
+        split([entry('div_a', 'Division A'), entry('div_c', 'Division C')])
+      )
+      expect(
         getComputedStyle(
           document.querySelectorAll<HTMLElement>(
             '[data-testid="frozen-names"]'
-          )[index].children[1]
+          )[1].children[1]
         ).height
-      await showStats(split([entry('A', 'div_a'), entry('C', 'div_c')]))
-      expect(rowHeight(1)).equals(rowHeight(0))
-      await act(async () => {
-        root?.unmount()
-      })
-      await showStats(
-        split([
-          entry('C', 'div_c1', { divisionName: 'Spring' }),
-          entry('C', 'div_c2')
-        ])
-      )
-      expect(rowHeight(1)).equals(`${tsBallpark.rem(2.75)}px`)
-    })
-
-    it('keys one division under two classes apart', async function () {
-      const warnings: unknown[] = []
-      const error = console.error
-      console.error = (...args: unknown[]) => {
-        warnings.push(args)
-      }
-      try {
-        await showStats(split([entry('C', 'div_x'), entry('B', 'div_x')]))
-      } finally {
-        console.error = error
-      }
-      expect(table(1).names.slice(1)).deep.equals(['vs C', 'vs B'])
-      expect(JSON.stringify(warnings)).not.includes('same key')
+      ).equals(`${tsBallpark.rem(2.75)}px`)
     })
 
     it('draws no MBA column when the games have none', async function () {
       await showStats(
         split(
           [
-            entry('C', 'div_c', { mba: null }),
-            entry('A', 'div_a', { mba: null })
+            entry('div_c', 'Division C', { mba: null }),
+            entry('div_a', 'Division A', { mba: null })
           ],
           { ...IPRIDE, mba: false }
         )
@@ -4120,10 +4090,13 @@ describe('a player’s stats tables', function () {
       await prefer(false)
       // A career over Baseball and iPride games draws the union of their
       // columns; Division C, iPride's alone, draws no steals and no split.
-      const career = split([entry('A', 'div_a'), entry('C', 'div_c')], {
-        ...IPRIDE,
-        stealing: true
-      })
+      const career = split(
+        [entry('div_a', 'Division A'), entry('div_c', 'Division C')],
+        {
+          ...IPRIDE,
+          stealing: true
+        }
+      )
       const divisionC: PlayerStats = {
         ...split(undefined),
         filter: { divisionId: 's1', teamId: null, year: null }
@@ -4204,7 +4177,11 @@ describe('a player’s stats tables', function () {
           .paddingTop
       ).equals(gap)
       await settle()
-      expect(table(1).names).deep.equals(['Opponent division', 'vs A', 'vs C'])
+      expect(table(1).names).deep.equals([
+        'Opponent division',
+        'Division A',
+        'Division C'
+      ])
       expect(columnsView().textContent).includes('SB')
       expect(key()).equals(keyed)
     })
@@ -4234,7 +4211,10 @@ describe('a player’s stats tables', function () {
         }
       })
       try {
-        const career = split([entry('A', 'div_a'), entry('C', 'div_c')])
+        const career = split([
+          entry('div_a', 'Division A'),
+          entry('div_c', 'Division C')
+        ])
         const divisionC: PlayerStats = {
           ...split(undefined),
           filter: { divisionId: 's1', teamId: null, year: null }
@@ -4282,12 +4262,18 @@ describe('a player’s stats tables', function () {
 
     it('fades the split’s new rows in over the old on a filter change that keeps it, the key standing', async function () {
       await prefer(false)
-      const career = split([entry('A', 'div_a'), entry('C', 'div_c')])
+      const career = split([
+        entry('div_a', 'Division A'),
+        entry('div_c', 'Division C')
+      ])
       const spring: PlayerStats = {
         ...split([
-          entry('A', 'div_a'),
-          entry('C', 'div_c', { divisionName: 'Spring 2026 West' }),
-          entry('C', 'div_c2', { divisionName: 'Spring 2026 East', ab: 7 })
+          entry('div_a', 'Division A'),
+          entry('div_c', 'Division C', { divisionName: 'Spring 2026 West' }),
+          entry('div_c2', 'Division C', {
+            divisionName: 'Spring 2026 East',
+            ab: 7
+          })
         ]),
         filter: { divisionId: 's1', teamId: null, year: null }
       }
@@ -4330,9 +4316,9 @@ describe('a player’s stats tables', function () {
       expect(rows.isConnected).equals(false)
       expect(fadesIn(shownIn(opponents()))).equals(true)
       expect(table(1).names.slice(1)).deep.equals([
-        'vs A',
-        'vs C · Spring 2026 West',
-        'vs C · Spring 2026 East'
+        'Division A',
+        'Spring 2026 West',
+        'Spring 2026 East'
       ])
       // The same flags: the key says the same, so nothing of it fades.
       expect(keyReveal()).equals(keyed)
@@ -4498,73 +4484,6 @@ describe('a player’s stats tables', function () {
       expect(cards()).equals(standing)
       expect(opacityOf(cards())).equals(1)
       expect(key()).equals(keyed)
-    })
-
-    it('with Reduce Motion on, fades the cards out where they stood as the new ones fade in, so nothing below a table moves at full opacity', async function () {
-      await prefer(true)
-      await showCareer()
-      const [standing, keyed] = [cards(), key()]
-      // First drawn, they stand there at once.
-      expect(opacityOf(standing)).equals(1)
-      // The view both drawings stand in, laid out as tall as the career's.
-      const holder = standing.parentElement as HTMLElement & {
-        __reactLayoutHandler: (event: object) => void
-      }
-      await act(async () => {
-        holder.__reactLayoutHandler({
-          nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 900 } }
-        })
-      })
-      expect(holder.style.minHeight).equals('')
-
-      await chooseSpring()
-      // The new cards, with the key and the pitching card below them, fade
-      // in where they stand.
-      const coming = cards()
-      expect(coming).not.equals(standing)
-      expect(coming.textContent).includes('Game')
-      const comingKey = coming.querySelector(
-        '[data-testid="batting-stats-key-reveal"]'
-      )
-      expect(comingKey).not.equals(null)
-      expect(comingKey).not.equals(keyed)
-      expect(
-        coming.querySelector('[data-testid="pitching-stats-table"]')
-      ).not.equals(null)
-      // The old ones fade out where they stood, over the page, hidden from a
-      // screen reader, their key with them.
-      expect(standing.getAttribute('aria-hidden')).equals('true')
-      expect(getComputedStyle(standing).position).equals('absolute')
-      expect(standing.contains(keyed)).equals(true)
-      // The old fade out a little faster than the new fade in, each in CSS
-      // keyframes the platform starts with the first frame it draws.
-      expect(drawnFade(standing)).deep.include({
-        from: 1,
-        to: 0,
-        duration: 120
-      })
-      expect(drawnFade(coming)).deep.include({
-        from: 0,
-        to: 1,
-        duration: 160
-      })
-      // The page stays as tall as the old ones until they have gone, so
-      // shorter new ones never cut them short at full opacity.
-      expect(holder.style.minHeight).equals('900px')
-      await act(async () => {
-        await delay(100)
-      })
-      expect(standing.isConnected).equals(true)
-      await drawnFade(standing)!.end()
-      expect(standing.isConnected).equals(false)
-      expect(cards()).equals(coming)
-      expect(opacityOf(coming)).equals(1)
-      expect(table(0).names[0]).equals('Game')
-      // Gone, they hold the page no longer, and leave no copy behind.
-      expect(holder.style.minHeight).equals('')
-      expect(
-        document.querySelectorAll('[data-testid="batting-stats-table"]')
-      ).has.length(1)
     })
   })
 })

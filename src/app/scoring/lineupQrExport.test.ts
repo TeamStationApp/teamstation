@@ -4,6 +4,7 @@ import { describe, it } from 'mocha'
 import { asRosterEntry, type RosterEntry } from '../../common/api'
 import { EMPTY_SPOT } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
+import { softballGame } from '../../test/softballRules'
 import { createDevelopmentSession } from './developmentSession'
 import { gameFixture } from './isUnscoredGame.test'
 import { decodeLineupQr, encodeLineupQr } from './lineupQrCodec'
@@ -232,17 +233,13 @@ describe('lineup QR export', function () {
 })
 
 describe('an empty spot in a lineup QR code', function () {
-  const short = (rules: 'automaticOut' | 'batPresent'): ScoringSessionState => {
+  const short = (missingBatter: 'out' | 'skipped'): ScoringSessionState => {
     const state = session()
-    const held = state.gameData.rules
-    state.gameData.rules = {
-      ...held,
-      rules: { ...held.rules, shortLineup: rules }
-    }
+    state.gameData.rules = softballGame({ missingBatter, fielders: 9 })
     return state
   }
   it('comes back as one where the rules take an automatic out, and closes up elsewhere', async function () {
-    const state = short('automaticOut')
+    const state = short('out')
     const team = state.liveData.boxscore.teams.away
     const [first, , third] = team.battingOrder
     team.battingOrder = [first, EMPTY_SPOT, third, EMPTY_SPOT]
@@ -260,7 +257,7 @@ describe('an empty spot in a lineup QR code', function () {
     expect(back.added).deep.equals([])
     // A lineup it is read over keeps nobody in an empty spot.
     const over = await applyLineupQr(
-      short('automaticOut'),
+      short('out'),
       'away',
       lineup,
       ROSTER,
@@ -270,7 +267,7 @@ describe('an empty spot in a lineup QR code', function () {
       over.draft.liveData.boxscore.teams.away.battingOrder.slice(0, 4)
     ).deep.equals(team.battingOrder)
     const closed = await applyLineupQr(
-      short('batPresent'),
+      short('skipped'),
       'away',
       lineup,
       ROSTER,

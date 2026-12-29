@@ -21,7 +21,10 @@ import { HttpError } from '../../common/errors'
 import type { GameRulesForGame } from '../../common/gameRules/forGame'
 import type { GameSocket } from '../../common/gameSocket'
 import type { StoredGame } from '../../common/scoring/session'
-import type { SwapDocumentsEffect } from '../../common/scoring/swapDocuments'
+import {
+  exchanged,
+  type SwapDocumentsEffect
+} from '../../common/scoring/swapDocuments'
 import {
   defaultsOf,
   olderSaveFoldsAlike,
@@ -460,8 +463,15 @@ export class CachingClient extends TeamStationClient {
       // The game and its rosters from the phone's copy; its plays from the
       // server, past this client, which answers the phone's copy while a save
       // of them is queued. Folded with `rules` when the queue names them (the
-      // rules a game locked), else the copy's.
-      rebuildEvents: async (gameId, log, signal, rules?: GameRulesForGame) => {
+      // rules a game locked), else the copy's; on the copy turned back to
+      // `homeTeamId` at home when a queued swap has turned it round.
+      rebuildEvents: async (
+        gameId,
+        log,
+        signal,
+        rules?: GameRulesForGame,
+        homeTeamId?: string
+      ) => {
         const kept = async <T>(
           path: string,
           cleaner: Cleaner<T>
@@ -474,7 +484,14 @@ export class CachingClient extends TeamStationClient {
           gameId,
           log,
           {
-            game: async () => await kept(`/games/${id}`, asGameDetail),
+            game: async () => {
+              const game = await kept(`/games/${id}`, asGameDetail)
+              return game == null ||
+                homeTeamId == null ||
+                game.homeTeamId === homeTeamId
+                ? game
+                : asGameDetail(exchanged({ ...game }))
+            },
             roster: async teamId => {
               const path = `/teams/${encodeURIComponent(teamId)}/roster`
               return (
@@ -679,6 +696,12 @@ export class CachingClient extends TeamStationClient {
     side: 'away' | 'home'
   ): Promise<ReadonlyMap<number, number | null> | undefined> {
     return await this.outbox.heldLineup(gameId, side)
+  }
+
+  override async scoredRules(
+    gameId: string
+  ): Promise<GameRulesForGame | undefined> {
+    return await this.outbox.scoredRules(gameId)
   }
 
   /** Sends a game's held edits again, as they are, from the one refused. */

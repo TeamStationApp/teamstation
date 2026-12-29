@@ -1,4 +1,5 @@
 import type { RosterEntry } from '../../common/api'
+import { emptySpotIsOut } from '../../common/gameRules/play'
 import type { PlayerNamePrivacy } from '../../common/playerNamePrivacy'
 import { JERSEY_MAX_LENGTH } from '../../common/playerSettings'
 import { rulesOf } from '../../common/scoring/gameRules'
@@ -283,7 +284,7 @@ export async function applyLineupQr(
   const order = team.battingOrder
   // The code's empty spots keep their places where the game's rules take an
   // automatic out for one; elsewhere the order closes up.
-  const takesEmpty = rulesOf(state).rules.shortLineup === 'automaticOut'
+  const takesEmpty = emptySpotIsOut(rulesOf(state).rules)
   const named = batters.map(batter => batter.id)
   const read = lineup.h.flatMap(player =>
     player.i !== EMPTY_SPOT_ID

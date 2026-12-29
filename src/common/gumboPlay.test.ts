@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { softballGame } from '../test/softballRules'
 import { liveEventsBody } from './api'
 import { BASEBALL_GAME_RULES } from './gameRules/forGame'
 import { MLB_EVENT_TYPES, STORED_EVENT_TYPES } from './gumbo/reference'
@@ -51,20 +52,16 @@ describe('a Gumbo play', function () {
     ).to.throw()
   })
   it('keeps the rules a post was folded with, and drops rules that do not read', function () {
-    const rules = {
-      ...BASEBALL_GAME_RULES,
-      presetId: 'ipride.C',
-      divisions: { home: { id: 'div_a', class: 'C' }, away: null }
-    }
+    const rules = softballGame({ homeRunLimit: 1 })
     expect(asPostEventsBody({ plays: [], rules }).rules).deep.equals(rules)
     expect(asPostEventsBody({ plays: [] }).rules).equals(undefined)
     expect(
-      asPostEventsBody({ plays: [], rules: { presetId: 'ipride.C' } }).rules
+      asPostEventsBody({ plays: [], rules: { rules: { set: 'ipride' } } }).rules
     ).equals(undefined)
     expect(
       asPostEventsBody({
         plays: [],
-        rules: { ...BASEBALL_GAME_RULES, presetId: 'nonsense' }
+        rules: { ...BASEBALL_GAME_RULES, rules: { set: 'nonsense' } }
       }).rules
     ).equals(undefined)
   })
@@ -260,7 +257,6 @@ describe("MLB's event types", function () {
     expect([...GUMBO_EXTENSION_EVENT_TYPES].sort()).deep.equals([
       'final_score',
       'illegal_pitch',
-      'sac_slap',
       'score_correction',
       'ts_at_bat_ended',
       'ts_automatic_out',

@@ -10,8 +10,8 @@ import { addDevelopmentPlayer } from './developmentSession'
 import type { ScoringPlayer, ScoringSessionState, Side } from './scoringTypes'
 
 /**
- * Every position a game player can hold: the stored list (the eleven a game
- * can field, SF and EF among them, and DH) and EH. Only an ordering: the
+ * Every position a game player can hold: the stored list (the ten a game
+ * can field, SF among them, and DH) and EH. Only an ordering: the
  * entry sheet offers what the game's rules field.
  */
 export const PLAYER_POSITIONS = [...STORED_POSITIONS, 'EH'] as const

@@ -1,178 +1,69 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { PRESET_IDS, PRESETS } from '../../common/gameRules/presets'
-import { GAME_RULE_KEYS, type GameRules } from '../../common/gameRules/types'
+import { RULE_SETS, SETTING_KEYS } from '../../common/gameRules/types'
+import { ipride } from '../../test/softballRules'
 import {
-  formatRunAhead,
+  controlValue,
   GAME_RULE_ROWS,
-  GAME_RULE_SECTIONS,
-  type GameRuleRow,
-  ordinal,
-  stepsWith
+  optionsFor,
+  RULE_SET_NAMES,
+  ruleSetName,
+  settingOf,
+  settingText
 } from './gameRuleRows'
 
-const rowOf = (key: keyof GameRules): GameRuleRow =>
-  GAME_RULE_ROWS.find(row => row.key === key)!
+const row = (key: string): (typeof GAME_RULE_ROWS)[number] =>
+  GAME_RULE_ROWS.find(each => each.key === key)!
 
 describe('Game Rules rows', () => {
-  it('has exactly one row for every switch, and rows in every section', () => {
-    for (const key of GAME_RULE_KEYS)
-      expect(GAME_RULE_ROWS.filter(row => row.key === key).length, key).equals(
-        1
-      )
-    expect(GAME_RULE_ROWS.length).equals(GAME_RULE_KEYS.length)
-    for (const section of GAME_RULE_SECTIONS)
-      expect(
-        GAME_RULE_ROWS.some(row => row.section === section),
-        section
-      ).equals(true)
+  it('has one row for each setting, and a name for each set', () => {
+    expect(GAME_RULE_ROWS.map(({ key }) => key).sort()).deep.equals(
+      [...SETTING_KEYS].sort()
+    )
+    expect(RULE_SETS.map(set => RULE_SET_NAMES[set])).deep.equals([
+      'Baseball',
+      'USA Softball',
+      'iPride'
+    ])
+    expect(ruleSetName({ set: 'baseball' })).equals('Baseball')
   })
 
-  it('maps each nullable and union value to its control and back', () => {
-    const cases: Array<[keyof GameRules, unknown]> = [
-      ['homeRunLimit', null],
-      ['homeRunLimit', 0],
-      ['homeRunLimit', 7],
-      ['extraInningRunner', null],
-      ['extraInningRunner', { fromInning: 8 }],
-      ['twoStrikeFoul', 'stays'],
-      ['twoStrikeFoul', 'out'],
-      ['twoStrikeFoul', { courtesyFouls: 1 }],
-      ['twoStrikeFoul', { courtesyFouls: 3 }],
-      ['eraInnings', null],
-      ['eraInnings', 7],
-      ['scheduledInnings', null],
-      ['stealing', true],
-      ['stealing', false],
-      ['fielders', 10],
-      ['runAhead', [{ afterInning: 3, lead: 20 }]]
-    ]
-    for (const [key, value] of cases) {
-      const row = rowOf(key)
-      expect(row.fromControl(row.toControl(value)), key).deep.equals(value)
-    }
+  it('holds no limit as a value of its own, and gives it back as null', () => {
+    const unlimited = controlValue(ipride(), 'homeRunLimit')
+    expect(unlimited).not.equals(null)
+    expect(settingOf(unlimited)).equals(null)
+    const limited = controlValue(ipride({ homeRunLimit: 3 }), 'homeRunLimit')
+    expect(settingOf(limited)).equals(3)
+    expect(settingOf(controlValue(ipride(), 'overLimit'))).equals('endsInning')
   })
 
-  it('formats every value', () => {
-    const shows = (key: keyof GameRules, value: unknown): string =>
-      rowOf(key).format(value)
+  it('says each value in words', () => {
+    const rules = ipride({ homeRunLimit: 3 })
     expect(
-      formatRunAhead([
-        { afterInning: 3, lead: 20 },
-        { afterInning: 4, lead: 15 },
-        { afterInning: 5, lead: 10 }
-      ])
-    ).equals('20 after 3, 15 after 4, 10 after 5')
-    expect(shows('runAhead', [])).equals('Off')
-    expect(shows('forfeitScore', { winner: 7, loser: 0 })).equals('7–0')
-    expect(shows('runsPerHalfInning', null)).equals('Off')
-    expect(
-      shows('runsPerHalfInning', {
-        runs: 5,
-        innings: [1, 2],
-        exemptLastAndExtra: true
-      })
-    ).equals('5 runs, innings 1, 2, not the last or extra innings')
-    expect(
-      shows('runsPerHalfInning', {
-        runs: 4,
-        innings: 'all',
-        exemptLastAndExtra: false
-      })
-    ).equals('4 runs')
-    expect(shows('winStarterInnings', null)).equals('Off')
-    expect(shows('winStarterInnings', { full: 4, shortGame: 3 })).equals(
-      '4 innings, 3 in a short game'
-    )
-    expect(shows('outReasons', [])).equals('None')
-    expect(
-      shows('outReasons', ['leftBaseEarly', 'lookBack', 'secondPlate'])
-    ).equals('Left base early, Look-back, Second plate')
-    expect(shows('homeRunLimit', null)).equals('Unlimited')
-    expect(shows('homeRunLimit', 0)).equals('0')
-    expect(shows('extraInningRunner', { fromInning: 8 })).equals('From the 8th')
-    expect(shows('extraInningRunner', null)).equals('Off')
-    expect(rowOf('extraInningRunner').formatControl!('off')).equals('Off')
-    expect(rowOf('extraInningRunner').formatControl!(9)).equals('From the 9th')
-    expect(shows('twoStrikeFoul', { courtesyFouls: 1 })).equals(
-      '1 courtesy foul'
-    )
-    expect(shows('twoStrikeFoul', { courtesyFouls: 2 })).equals(
-      '2 courtesy fouls'
-    )
-    expect(shows('twoStrikeFoul', 'stays')).equals('Count stays')
-    expect(shows('stealing', true)).equals('On')
-    expect(shows('stealing', false)).equals('Off')
-    expect(shows('fielders', 10)).equals('10')
-    expect(shows('startBalls', 1)).equals('1')
-    expect(shows('overLimit', 'inningEndingOut')).equals('Ends inning')
-    expect(shows('eraInnings', null)).equals('Default')
-    expect(shows('eraInnings', 7)).equals('7')
-    expect(
-      rowOf('twoStrikeFoul').options!('courtesy3').map(o => o.label)
+      GAME_RULE_ROWS.map(each => `${each.label}: ${settingText(each, rules)}`)
     ).deep.equals([
-      'Count stays',
-      'Out',
-      '1 courtesy foul',
-      '2 courtesy fouls',
-      '3 courtesy fouls'
+      'Home run limit: 3',
+      'Home run over the limit: Ends inning',
+      'Foul with two strikes: One free foul',
+      'Starting count: 1-1',
+      'Fielders: 10',
+      'Missing batter: Out'
     ])
-    expect(rowOf('fielders').options!(9).map(o => o.id)).deep.equals([
-      9, 10, 11
-    ])
-    expect([
-      '1st',
-      '2nd',
-      '3rd',
-      '4th',
-      '11th',
-      '12th',
-      '13th',
-      '21st'
-    ]).deep.equals([1, 2, 3, 4, 11, 12, 13, 21].map(ordinal))
+    expect(settingText(row('homeRunLimit'), ipride())).equals('Unlimited')
   })
 
-  it('steps through every preset’s value, and a served value outside the range in order', () => {
-    for (const row of GAME_RULE_ROWS.filter(row => row.control === 'stepper'))
-      for (const id of PRESET_IDS) {
-        const control = row.toControl(PRESETS[id].rules[row.key])
-        expect(row.steps!(control), `${row.key} ${id}`).includes(control)
-      }
-    expect(rowOf('ballsForWalk').steps!(6)).deep.equals([1, 2, 3, 4, 6])
-    expect(stepsWith([3, 4], 1, ['off'], ['end'])).deep.equals([
-      'off',
-      1,
-      3,
-      4,
-      'end'
-    ])
-    const homeRuns = rowOf('homeRunLimit')
-    expect(homeRuns.steps!('unlimited')).deep.equals([
-      0,
-      1,
-      2,
-      3,
-      4,
-      5,
-      6,
-      7,
-      8,
-      9,
-      10,
-      11,
-      12,
-      'unlimited'
-    ])
-    expect(homeRuns.formatControl!('unlimited')).equals('Unlimited')
-    for (const key of [
-      'scheduledInnings',
-      'regulationAfter',
-      'eraInnings'
-    ] as const) {
-      const row = rowOf(key)
-      expect(row.steps!('default')[0], key).equals('default')
-      expect(row.formatControl!('default'), key).equals('Default')
-    }
+  it('steps past the highest limit offered only where one is stored, before Unlimited', () => {
+    const limits = row('homeRunLimit')
+    expect(optionsFor(limits, ipride({ homeRunLimit: 12 }))).equals(
+      limits.options
+    )
+    const stored = ipride({ homeRunLimit: 20 })
+    expect(
+      optionsFor(limits, stored)
+        .slice(-3)
+        .map(({ label }) => label)
+    ).deep.equals(['12', '20', 'Unlimited'])
+    expect(settingText(limits, stored)).equals('20')
   })
 })

@@ -1,9 +1,7 @@
 import {
   BASEBALL_GAME_RULES,
-  type GameRulesForGame,
-  rulesForGame
+  type GameRulesForGame
 } from '../common/gameRules/forGame'
-import { PRESETS } from '../common/gameRules/presets'
 import type { GameRules } from '../common/gameRules/types'
 import type { CurrentPlay, GumboPlay } from '../common/gumboPlay'
 import type { ScoringAction } from '../common/scoring/actions'
@@ -23,6 +21,7 @@ import type {
   Side
 } from '../common/scoring/state'
 import { withNames } from '../common/scoring/storedNames'
+import { softballGame } from './softballRules'
 
 /**
  * A three-inning game scored in TeamStation, for the replay's tests and its
@@ -80,7 +79,7 @@ export const HOME_PLAYERS: Player[] = [
  */
 export function replaySetup(
   gumboIdOf: (player: Player) => number = player => player.gumboId,
-  rules: Pick<GameRules, 'fielders'> = BASEBALL_GAME_RULES.rules
+  rules: GameRules = BASEBALL_GAME_RULES.rules
 ): GameSetup {
   const roster = (
     players: Player[]
@@ -505,11 +504,8 @@ export async function scored(
   return store.stored()
 }
 
-/** iPride C on both sides: ten fielders, the tenth at SF. */
-export const TEN_FIELDER_RULES: GameRulesForGame = rulesForGame({
-  homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
-  awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
-})
+/** iPride on both sides: ten fielders, the tenth at SF. */
+export const TEN_FIELDER_RULES: GameRulesForGame = softballGame()
 
 /** The home side's bench player, who bats tenth and plays SF under ten fielders. */
 export const SHORT_FIELDER = HOME_PLAYERS[9]

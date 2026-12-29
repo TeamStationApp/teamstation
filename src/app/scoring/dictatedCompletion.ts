@@ -1,3 +1,4 @@
+import { startCountOf, STRIKES_FOR_OUT } from '../../common/gameRules/play'
 import type {
   Destination,
   DictatedAction as ScoringAction,
@@ -2517,14 +2518,14 @@ function afterStrikeThree(
       )
       if (counted.courtesyFoulUsed === true) courtesyFoulsUsed++
       if (counted.add === 'strike') strikes++
-      struckOut = strikes >= rules.strikesForOut
+      struckOut = strikes >= STRIKES_FOR_OUT
       kept.push(action)
       continue
     }
     const after = struckOut && action.type === 'result'
     struckOut = false
     if (action.type === 'result' || action.type === 'ballInPlay') {
-      strikes = rules.startStrikes
+      strikes = startCountOf(rules).strikes
       courtesyFoulsUsed = 0
     }
     if (after && action.eventType === 'strikeout') {

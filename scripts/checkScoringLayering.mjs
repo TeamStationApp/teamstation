@@ -29,8 +29,6 @@ import ts from 'typescript'
  * server does for `games.linescore`, so the Plays tab's half summaries agree
  * with it; it reads copies and changes nothing.
  * `gameRules` reads the rules a game is played under; it changes nothing.
- * `gameLength` says how long a game lasts under them (a run-ahead lead, a
- * regulation game); it reads a game and changes nothing.
  */
 export const APP_MAY_IMPORT = [
   'state',
@@ -52,8 +50,7 @@ export const APP_MAY_IMPORT = [
   'dictatedDepth',
   'caughtFoul',
   'linescore',
-  'gameRules',
-  'gameLength'
+  'gameRules'
 ]
 const LIBRARY = 'src/common/scoring'
 
@@ -84,6 +81,8 @@ function sources(dir) {
 // `lineupHistory`'s `undoLength` says how far back a log's Undo reaches, and
 // its `reconciledRostersIn` which of a stored play's rosters nobody scored.
 // `lineup`'s `withEmptySpots` answers a short order's full one, a new list.
+// `sideSwap`'s `pregameRecord` tells whether a stored record is still before
+// the first pitch.
 const READ_ONLY_EXPORTS = {
   // The cache inspects a stored play and compares accepted identities; it
   // never constructs a stored scoring record or applies scoring actions.
@@ -99,7 +98,8 @@ const READ_ONLY_EXPORTS = {
     'reconciledRostersIn'
   ],
   storedNames: ['namesIn', 'withNames'],
-  importedRecord: ['isTurnAtBat']
+  importedRecord: ['isTurnAtBat'],
+  sideSwap: ['pregameRecord']
 }
 
 function imports(text) {

@@ -334,9 +334,9 @@ describe('local player entry', function () {
     ])
     editLocalPlayerDraft(session, 'home', local, {
       ...draft,
-      positions: ['EF', 'SF']
+      positions: ['EH', 'SF']
     })
-    expect(session.gameData.players[local].positions).deep.equals(['SF', 'EF'])
+    expect(session.gameData.players[local].positions).deep.equals(['SF', 'EH'])
     // What a Baseball game's bodies held before is unchanged.
     expect(
       rosterPlayerBody({ ...draft, positions: ['SS', 'DH', 'EH'] }).positions

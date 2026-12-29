@@ -2,31 +2,33 @@ import type { Kysely } from 'kysely'
 
 import { notFound } from '../../common/errors'
 import {
-  type GameDivision,
   type GameRulesForGame,
   rulesForGame
 } from '../../common/gameRules/forGame'
-import { asDivisionPairs, pairFor } from '../../common/gameRules/pairs'
-import type { PresetId } from '../../common/gameRules/presets'
 import {
   resolveGameRules,
   type StoredAtLevel
 } from '../../common/gameRules/resolve'
-import { asStoredGameRules } from '../../common/gameRules/stored'
+import {
+  type BetweenDivisions,
+  isHomeRunAnswer
+} from '../../common/gameRules/stored'
+import { isSoftball } from '../../common/gameRules/types'
 import type { Database } from '../db/database'
 import { teamDivisionForGame } from '../seasons/teamDivision'
-import { atLevel, divisionChain, divisionClass, teamLevels } from './chain'
+import { divisionChain, teamLevels } from './chain'
 import { lockedRulesOf } from './lockedRules'
+
+/** What a game resolves to today, and the division each side plays it for. */
+export interface ResolvedGame {
+  rules: GameRulesForGame
+  divisions: { home: string | null; away: string | null }
+}
 
 interface Side {
   levels: StoredAtLevel[]
-  division: {
-    id: string
-    name: string
-    seasonId: string | null
-    /** What the division's own chain resolves to, for its class. */
-    presetId: PresetId
-  } | null
+  divisionId: string | null
+  leagueId: string | null
 }
 
 /**
@@ -34,14 +36,12 @@ interface Side {
  * division when it has one (a guest team, a team not active in the game's
  * season), else none, and then the team's own levels. A crossover's visitor
  * plays under its own division (`cross_division_id`) whether or not the game
- * counts there; where a game counts is `crossFor`'s, not this. `teamRules` is
- * the team's stored rules, read with the other side's.
+ * counts there; where a game counts is `crossFor`'s, not this.
  */
 async function sideOf(
   db: Kysely<Database>,
   game: GameRow,
-  teamId: string,
-  teamRules: unknown
+  teamId: string
 ): Promise<Side> {
   const gameDivisionId = game.division_id
   const divisionId =
@@ -51,27 +51,27 @@ async function sideOf(
         : gameDivisionId
       : await teamDivisionForGame(db, gameDivisionId, teamId)) ?? gameDivisionId
   const chain = divisionId == null ? null : await divisionChain(db, divisionId)
-  if (divisionId == null || chain == null) {
-    return { levels: await teamLevels(db, teamId), division: null }
-  }
-  return {
-    levels: [...chain.levels, atLevel('team', teamRules)],
-    division: {
-      id: divisionId,
-      name: chain.name,
-      seasonId: chain.seasonId,
-      presetId: resolveGameRules(chain.levels).presetId
-    }
-  }
+  return chain == null
+    ? { levels: await teamLevels(db, teamId), divisionId: null, leagueId: null }
+    : { levels: chain.levels, divisionId, leagueId: chain.leagueId }
 }
 
-const gameDivision = (side: Side): GameDivision | null =>
-  side.division == null
-    ? null
-    : {
-        id: side.division.id,
-        class: divisionClass(side.division.presetId, side.division.name)
-      }
+/**
+ * Whose limit applies between these two sides: their league's setting, when
+ * they play for two of its divisions and the league's own set is a softball
+ * one. Else null, and each team has its own.
+ */
+function betweenOf(home: Side, away: Side): BetweenDivisions | null {
+  if (
+    home.leagueId == null ||
+    home.leagueId !== away.leagueId ||
+    home.divisionId === away.divisionId
+  )
+    return null
+  const league = home.levels.filter(({ level }) => level === 'league')
+  if (!isSoftball(resolveGameRules(league).rules)) return null
+  return league[0]?.stored?.betweenDivisions ?? 'own'
+}
 
 /** The columns of a game's row its resolution reads. */
 const GAME_COLUMNS = [
@@ -79,7 +79,7 @@ const GAME_COLUMNS = [
   'away_team_id',
   'division_id',
   'cross_division_id',
-  'game_rules'
+  'home_run_rule'
 ] as const
 
 interface GameRow {
@@ -87,73 +87,48 @@ interface GameRow {
   away_team_id: string
   division_id: string | null
   cross_division_id: string | null
-  game_rules: unknown
+  home_run_rule: string | null
 }
 
-/**
- * What the game with this row resolves to: each side's chain (game → team →
- * that team's division for the game → season → league), the season's pair
- * when both sides' divisions are in one season, and the game's stored
- * choices.
- */
+/** A game's two sides, each through the division its team plays it for. */
+const sidesOf = async (
+  db: Kysely<Database>,
+  game: GameRow
+): Promise<{ home: Side; away: Side }> => ({
+  home: await sideOf(db, game, game.home_team_id),
+  away: await sideOf(db, game, game.away_team_id)
+})
+
+/** What a game between these two sides resolves to, under its stored answer. */
+const rulesBetween = (
+  home: Side,
+  away: Side,
+  { home_run_rule: answer }: GameRow
+): GameRulesForGame =>
+  rulesForGame({
+    homeRules: resolveGameRules(home.levels).rules,
+    awayRules: resolveGameRules(away.levels).rules,
+    between: betweenOf(home, away),
+    answer: isHomeRunAnswer(answer) ? answer : null
+  })
+
+/** What the game with this row resolves to, by the levels of its two sides. */
 async function resolveRow(
   db: Kysely<Database>,
   game: GameRow
-): Promise<GameRulesForGame> {
-  const teams = await db
-    .selectFrom('teams')
-    .select(['id', 'game_rules'])
-    .where('id', 'in', [game.home_team_id, game.away_team_id])
-    .execute()
-  const rulesOf = (teamId: string): unknown =>
-    teams.find(team => team.id === teamId)?.game_rules ?? null
-  const home = await sideOf(
-    db,
-    game,
-    game.home_team_id,
-    rulesOf(game.home_team_id)
-  )
-  const away = await sideOf(
-    db,
-    game,
-    game.away_team_id,
-    rulesOf(game.away_team_id)
-  )
-  const gameLevel = atLevel('game', game.game_rules)
-  const seasonId = home.division?.seasonId
-  const sameSeason = seasonId != null && away.division?.seasonId === seasonId
-  const season = sameSeason
-    ? await db
-        .selectFrom('seasons')
-        .select('division_pairs')
-        .where('id', '=', seasonId)
-        .executeTakeFirst()
-    : undefined
-  const pair =
-    season == null
-      ? null
-      : pairFor(
-          asDivisionPairs(season.division_pairs),
-          home.division?.id,
-          away.division?.id
-        )
-  return rulesForGame({
-    homeRules: resolveGameRules([...home.levels, gameLevel]),
-    awayRules: resolveGameRules([...away.levels, gameLevel]),
-    pair,
-    choices: asStoredGameRules(game.game_rules).choices ?? {},
-    divisions: { home: gameDivision(home), away: gameDivision(away) }
-  })
+): Promise<ResolvedGame> {
+  const { home, away } = await sidesOf(db, game)
+  return {
+    rules: rulesBetween(home, away, game),
+    divisions: { home: home.divisionId, away: away.divisionId }
+  }
 }
 
-/**
- * The rules a game resolves to today, whether or not it is locked
- * (`resolveRow`).
- */
-export async function resolvedRulesForGame(
+/** What a game resolves to today, whether or not it is locked (`resolveRow`). */
+export async function resolvedGame(
   db: Kysely<Database>,
   gameId: string
-): Promise<GameRulesForGame> {
+): Promise<ResolvedGame> {
   const game = await db
     .selectFrom('games')
     .select(GAME_COLUMNS)
@@ -182,7 +157,34 @@ export async function gameRulesState(
   const locked = lockedRulesOf(gameId, game)
   return locked != null
     ? { locked: true, rules: locked }
-    : { locked: false, rules: await resolveRow(db, game) }
+    : { locked: false, rules: (await resolveRow(db, game)).rules }
+}
+
+/**
+ * The rules a game folds with, and, for a reader who `scores` it, those it
+ * would take with home and away swapped, for a phone that swaps them with no
+ * connection: each team keeps its division, so its side's levels are the same
+ * either way round. A locked game's are what it would take after the reset
+ * such a swap needs. Left out where neither order is a softball game.
+ */
+export async function gameRulesBothWays(
+  db: Kysely<Database>,
+  gameId: string,
+  scores: boolean
+): Promise<{ rules: GameRulesForGame; swappedRules?: GameRulesForGame }> {
+  if (!scores) return { rules: await loadGameRules(db, gameId) }
+  const game = await db
+    .selectFrom('games')
+    .select([...GAME_COLUMNS, 'locked_rules', 'locked_at'])
+    .where('id', '=', gameId)
+    .executeTakeFirst()
+  if (game == null) throw notFound('Game not found')
+  const { home, away } = await sidesOf(db, game)
+  const rules = lockedRulesOf(gameId, game) ?? rulesBetween(home, away, game)
+  const swappedRules = rulesBetween(away, home, game)
+  return isSoftball(rules.rules) || isSoftball(swappedRules.rules)
+    ? { rules, swappedRules }
+    : { rules }
 }
 
 /** The rules a game folds with (`gameRulesState`). */

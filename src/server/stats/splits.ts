@@ -194,8 +194,7 @@ export function splitRates(c: SplitCounts): SplitRates {
     cs: 0,
     sf: c.sf,
     sh: c.sh,
-    hrx: 0,
-    sacSlap: 0
+    hrx: 0
   })
   const pitching = pitchingRates({
     gs: null,

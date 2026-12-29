@@ -109,8 +109,8 @@ const AnimatedText = Animated.createAnimatedComponent(Text)
  */
 export interface PlanContext {
   rules: PlayingTimeRules | null
-  /** How many the team fields in this game: its positions and the picker's. */
-  fielders: GameRules['fielders']
+  /** The game's rules: they say which positions the team fields. */
+  gameRules: GameRules
   sameDay: PlanSameDay
   status: 'scheduled' | 'inProgress' | 'final'
   playedInnings?: number
@@ -469,7 +469,7 @@ function PlanSheet({
       planWarnings({
         plan: aligned,
         rules: context.rules,
-        gameRules: { fielders: context.fielders },
+        gameRules: context.gameRules,
         playedInnings: context.playedInnings,
         final: context.status === 'final',
         sameDay: context.sameDay
@@ -482,10 +482,10 @@ function PlanSheet({
     context.status === 'final' && context.playedInnings != null
       ? context.playedInnings
       : aligned.innings
-  const fielders = context.fielders
+  const { gameRules } = context
   const positionErrors = useMemo(
-    () => planPositionErrors(aligned, reached, { fielders }),
-    [aligned, reached, fielders]
+    () => planPositionErrors(aligned, reached, gameRules),
+    [aligned, reached, gameRules]
   )
   const doubled = useMemo(
     () => duplicatedCells(aligned, positionErrors),
@@ -494,7 +494,7 @@ function PlanSheet({
   // Every change says whether the plan is now on: whether it holds a
   // position the team fields.
   const emit = (next: GamePlan): void => {
-    onChange({ ...next, enabled: planHasPositions(next, { fielders }) })
+    onChange({ ...next, enabled: planHasPositions(next, gameRules) })
   }
   const current = useRef({ aligned, onChange: emit })
   current.current = { aligned, onChange: emit }
@@ -1668,7 +1668,7 @@ function PlanSheet({
                 left: pickerLeft,
                 props: {
                   // The positions the team fields in this game.
-                  positions: positionsFor({ fielders: context.fielders }),
+                  positions: positionsFor(gameRules),
                   title: sprintf(
                     lstrings.plan_assign_title,
                     planBatterLabel(batters[picking.row]),

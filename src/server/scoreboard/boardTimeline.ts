@@ -13,10 +13,7 @@ import {
   type ScoreboardState,
   type SourceState
 } from '../../common/scoreboard'
-import {
-  finishedPlateLine,
-  type PlateRules
-} from '../../common/scoring/credits'
+import { finishedPlateLine } from '../../common/scoring/credits'
 import { replayPlays, storedRecordOf } from '../../common/scoring/gumbo'
 import { forPlayback } from '../../common/scoring/playbackTimes'
 import { radarPacket } from '../../common/scoring/radarSpeeds'
@@ -166,14 +163,10 @@ export async function computeBoardTimeline(
   const scoring: Array<{ at: number; state: GameScoreboard }> = []
   // The plays imported before TeamStation scored any, at each of their
   // events' times.
-  // A pinch hitter's strikeout is charged by the game's rules (strikes for
-  // an out, whether a foul-out is a K), as the stats builder charges it; a
-  // game with nothing scored is Baseball's.
   const imported = importedBoards(
     plays,
     names,
-    stored.currentPlay?.about.atBatIndex,
-    context?.rules.rules
+    stored.currentPlay?.about.atBatIndex
   )
   if (context == null && imported.length > 0)
     scoring.push(...inOrder(imported, msOf(game.start_at) ?? 0))
@@ -520,8 +513,7 @@ type PlateSource = Parameters<typeof finishedPlateLine>[0]['source']
 /** Adds one finished play to the running hits and at-bats. */
 function noteFinishedPlay(
   lines: Map<number, { hits: number; atBats: number }>,
-  play: GumboPlay,
-  rules: PlateRules | undefined
+  play: GumboPlay
 ): void {
   const eventType = play.result?.eventType
   const batterId = play.matchup?.batter?.id
@@ -529,15 +521,12 @@ function noteFinishedPlay(
   const source = (play as { source?: PlateSource }).source
   const playEvents = (play as { playEvents?: GamePlay['playEvents'] })
     .playEvents
-  const tallied = finishedPlateLine(
-    {
-      result: { eventType },
-      source,
-      matchup: { batter: { id: batterId } },
-      playEvents
-    },
-    rules
-  )
+  const tallied = finishedPlateLine({
+    result: { eventType },
+    source,
+    matchup: { batter: { id: batterId } },
+    playEvents
+  })
   if (tallied == null) return
   const line = lines.get(tallied.id) ?? { hits: 0, atBats: 0 }
   line.hits += tallied.hits
@@ -571,10 +560,8 @@ function eventsOf(play: unknown): ImportedEvent[] {
  * side last had. The game's last play keeps its own half, and a play in no
  * inning, such as a score correction, moves only the score.
  *
- * A batter's hits and at-bats count a pinch hitter's strikeout by the
- * game's `rules` (Baseball's when not given) as the box score does: one
- * strike short of `strikesForOut`, and only when it counts as a K, so a
- * foul-out the rules count as no strikeout stays the pinch hitter's.
+ * A batter's hits and at-bats charge a pinch hitter's strikeout as the box
+ * score does: to whoever was up with two strikes.
  */
 export function importedBoards(
   plays: Array<{
@@ -584,8 +571,7 @@ export function importedBoards(
     endTime: unknown
   }>,
   names: NameOf | ReadonlyMap<number, string>,
-  reopened: number | undefined,
-  rules?: PlateRules
+  reopened: number | undefined
 ): Array<{ at: number | undefined; state: GameScoreboard }> {
   const boards: Array<{ at: number | undefined; state: GameScoreboard }> = []
   /** Completed hits and at-bats in this game, by batter. */
@@ -655,7 +641,7 @@ export function importedBoards(
       // carries on to the next board that has one. A finished plate
       // appearance counts before that, so the board after the last event
       // shows it.
-      if (ended) noteFinishedPlay(lines, play, rules)
+      if (ended) noteFinishedPlay(lines, play)
       if (at == null) return
       if (next != null && ((ended && turns) || situation.outs >= 3)) {
         const nextHalf = halfOf(next)

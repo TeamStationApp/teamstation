@@ -3,7 +3,10 @@ import { sql } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Client } from 'pg'
 
-import { asGameRulesForGame } from '../../common/gameRules/forGame'
+import { asGameDetail, type GameDetail } from '../../common/api'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
+import type { StoredGameRules } from '../../common/gameRules/stored'
+import { rulesSummary } from '../../common/gameRules/summary'
 import { asPostEventsBody } from '../../common/gumboPlay'
 import { makeId } from '../../common/ids'
 import {
@@ -12,28 +15,31 @@ import {
 } from '../../common/servedGameRules'
 import { userIdOfGumbo } from '../../common/userId'
 import { testDatabaseUrlOf } from '../../migrate/testDatabase'
-import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
+import {
+  type GroupFixture,
+  groupFixture,
+  seasonOfLeagueA
+} from '../../test/groupFixtures'
+import { ipride, softballGame } from '../../test/softballRules'
 import { postGamePlays } from '../events/postPlays'
-import { resolvedRulesForGame } from '../gameRules/loadGameRules'
 import { lockGameRules } from '../gameRules/lock'
 import { gameRulesRoutes } from './gameRules'
 
 /**
  * A game's rules routes on `groupFixture`: Babe Ruth (101) administers Demo
- * League A and its Demo Regular, which shares its season with Demo Minors;
+ * League A and its divisions Demo Regular and Demo Minors;
  * Tim Raines (106) administers Demo Regular alone; Mike Trout (103) keeps
  * the Hawks' score; Ichiro (104) is a member of the Hawks and nothing more;
  * 102 sees none of it.
  */
+
 /** The columns of a game the rules routes write. */
 interface GameRow {
-  game_rules: unknown
+  home_run_rule: string | null
   locked_rules: unknown
   locked_at: Date | null
   home_division_id: string | null
   away_division_id: string | null
-  home_division_class: string | null
-  away_division_class: string | null
   updated_at: Date
 }
 
@@ -41,7 +47,6 @@ describe('a game’s rules routes', function () {
   this.timeout(120000)
   let f: GroupFixture
   let databaseUrl = ''
-  let season = ''
   let minors = ''
   let regularTeam = ''
   let minorsTeam = ''
@@ -65,26 +70,28 @@ describe('a game’s rules routes', function () {
     await f.h.db
       .selectFrom('games')
       .select([
-        'game_rules',
+        'home_run_rule',
         'locked_rules',
         'locked_at',
         'home_division_id',
         'away_division_id',
-        'home_division_class',
-        'away_division_class',
         'updated_at'
       ])
       .where('id', '=', gameId)
       .executeTakeFirstOrThrow()
-  const setLeague = async (preset: string | null): Promise<void> => {
+  const setLeague = async (rules: StoredGameRules | null): Promise<void> => {
     await f.h.db
       .updateTable('leagues')
-      .set({
-        game_rules: preset == null ? null : JSON.stringify({ preset })
-      })
+      .set({ game_rules: rules == null ? null : JSON.stringify(rules) })
       .where('id', '=', f.leagueA)
       .execute()
   }
+  const answer = async (
+    gameId: string,
+    body: unknown,
+    user = 101
+  ): Promise<Response> =>
+    await call('PUT', `/games/${gameId}/rules/choices`, body, user)
   /** An unscored game in Demo Regular, the Hawks at home. */
   const makeGame = async (away = regularTeam): Promise<string> => {
     const id = makeId('game')
@@ -176,30 +183,8 @@ describe('a game’s rules routes', function () {
       name: string
     }>`select current_database() as name`.execute(f.h.db)
     databaseUrl = testDatabaseUrlOf(rows[0].name)
-    // A league division is in no season until an admin adds it to one: Demo
-    // Regular is put in one of its own, on its own dates.
-    const regular = await f.h.db
-      .selectFrom('divisions')
-      .select(['name', 'starts_on', 'ends_on', 'timezone'])
-      .where('id', '=', f.divisionA)
-      .executeTakeFirstOrThrow()
-    season = makeId('season')
-    await f.h.db
-      .insertInto('seasons')
-      .values({
-        id: season,
-        league_id: f.leagueA,
-        name: `${regular.name} season`,
-        starts_on: regular.starts_on,
-        ends_on: regular.ends_on,
-        timezone: regular.timezone
-      })
-      .execute()
-    await f.h.db
-      .updateTable('divisions')
-      .set({ season_id: season })
-      .where('id', '=', f.divisionA)
-      .execute()
+    // Two divisions of one season: each team plays the other for its own.
+    const season = await seasonOfLeagueA(f)
     minors = makeId('division')
     await f.h.db
       .insertInto('divisions')
@@ -210,13 +195,11 @@ describe('a game’s rules routes', function () {
         name: 'Demo Minors',
         year: 2027,
         starts_on: '2027-03-01',
-        ends_on: '2027-05-31'
+        ends_on: '2027-05-31',
+        game_rules: JSON.stringify({ homeRunLimit: 3 })
       })
       .execute()
-    await f.h.db
-      .insertInto('division_teams')
-      .values({ division_id: f.divisionA, team_id: f.teamA, active: true })
-      .execute()
+    // The Hawks play for Demo Regular already, which manages them.
     regularTeam = await teamIn(f.divisionA, 'Demo Robins')
     minorsTeam = await teamIn(minors, 'Demo Wrens')
     await grant(106, 'division', f.divisionA, 'admin')
@@ -237,29 +220,30 @@ describe('a game’s rules routes', function () {
     await f.h.close()
   })
 
+  /** An iPride league that asks whose limit applies: 5 at home, 3 away. */
+  const ASKING: StoredGameRules = {
+    set: 'ipride',
+    homeRunLimit: 5,
+    betweenDivisions: 'choose'
+  }
+
   it('answers an unlocked game’s resolved rules and a locked game’s locked ones', async function () {
-    await setLeague('ipride.C')
+    await setLeague({ set: 'ipride', homeRunLimit: 1 })
     const game = await makeGame()
     const open = await rulesOf(game, 104)
-    expect(open.locked).equals(false)
-    expect(open.rules.presetId).equals('ipride.C')
-    expect(open.rules.homeRunLimit).deep.equals({ home: 1, away: 1 })
-    expect(open.summary).contains('HR limit 1')
-    expect(open.divisions).deep.equals({
-      home: { id: f.divisionA, class: 'C' },
-      away: { id: f.divisionA, class: 'C' }
+    expect(open).deep.equals({
+      locked: false,
+      rules: softballGame({ homeRunLimit: 1 }),
+      summary: rulesSummary(ipride({ homeRunLimit: 1 }))
     })
 
     await lockGameRules(f.h.db, game, null)
-    await setLeague('ipride.A')
-    const locked = await rulesOf(game, 104)
-    expect(locked.locked).equals(true)
-    expect(locked.rules.presetId).equals('ipride.C')
-    // Under Baseball a division's class is its name.
     await setLeague(null)
-    expect((await rulesOf(await makeGame())).divisions.home).deep.equals({
-      id: f.divisionA,
-      class: 'Demo Regular'
+    expect(await rulesOf(game, 104)).deep.equals({ ...open, locked: true })
+    expect(await rulesOf(await makeGame())).deep.equals({
+      locked: false,
+      rules: BASEBALL_GAME_RULES,
+      summary: 'Baseball rules'
     })
 
     expect(
@@ -270,446 +254,146 @@ describe('a game’s rules routes', function () {
     )
   })
 
-  it('takes the pair’s choices before the first pitch from a scorer or a schedule admin', async function () {
+  it('serves the other order’s rules on the game to who may score it, and to nobody else', async function () {
+    await setLeague(ASKING)
+    const game = await makeGame(minorsTeam)
+    const detail = async (user: number): Promise<GameDetail> =>
+      asGameDetail(
+        await (await call('GET', `/games/${game}`, undefined, user)).json()
+      )
+    const scorer = await detail(103)
+    expect(scorer.canScore).equals(true)
+    expect(scorer.rules?.homeRunLimit).deep.equals({ home: 5, away: 3 })
+    expect(scorer.swappedRules?.homeRunLimit).deep.equals({ home: 3, away: 5 })
+    expect(scorer.swappedRules?.pending).deep.equals(['homeRuns'])
+    const member = await detail(104)
+    expect(member.canScore).equals(false)
+    expect(member.rules).deep.equals(scorer.rules)
+    expect(member).not.to.have.property('swappedRules')
     await setLeague(null)
     await f.h.db
-      .updateTable('seasons')
-      .set({
-        division_pairs: JSON.stringify([
-          {
-            a: f.divisionA,
-            b: minors,
-            homeRuns: 'choose',
-            runLimit: 'off',
-            exhibition: false
-          }
-        ])
-      })
-      .where('id', '=', season)
+      .updateTable('divisions')
+      .set({ game_rules: null })
+      .where('id', '=', minors)
       .execute()
-    try {
-      const game = await makeGame(minorsTeam)
-      await f.h.db
-        .updateTable('games')
-        .set({ game_rules: JSON.stringify({ preset: 'ipride.A' }) })
-        .where('id', '=', game)
-        .execute()
-      expect((await rulesOf(game)).rules.pending).deep.equals(['homeRuns'])
-
-      // An answer that does not clean exactly is refused, and stores nothing.
-      for (const body of [
-        { homeRuns: 'Lower' },
-        { homeRuns: 'lower', runLimit: 'maybe' },
-        { homeRuns: 'lower', innings: 3 }
-      ]) {
-        const refused = await call(
-          'PUT',
-          `/games/${game}/rules/choices`,
-          body,
-          103
-        )
-        expect(refused.status, JSON.stringify(body)).equals(400)
-        expect((await row(game)).game_rules).deep.equals({
-          preset: 'ipride.A'
-        })
-      }
-      const byScorer = await answerOf(
-        await call(
-          'PUT',
-          `/games/${game}/rules/choices`,
-          { homeRuns: 'lower' },
-          103
-        )
-      )
-      expect(byScorer.locked).equals(false)
-      expect(byScorer.rules.pending).deep.equals([])
-      expect(byScorer.rules.choices).deep.equals({ homeRuns: 'lower' })
-      // The game's own preset stays beside its choices.
-      expect((await row(game)).game_rules).deep.equals({
-        preset: 'ipride.A',
-        choices: { homeRuns: 'lower' }
-      })
-
-      const byAdmin = await answerOf(
-        await call('PUT', `/games/${game}/rules/choices`, { homeRuns: 'home' })
-      )
-      expect(byAdmin.rules.choices).deep.equals({ homeRuns: 'home' })
-
-      // A member who neither scores nor schedules may not.
-      const before = await row(game)
-      expect(
-        (
-          await call(
-            'PUT',
-            `/games/${game}/rules/choices`,
-            { homeRuns: 'own' },
-            104
-          )
-        ).status
-      ).equals(403)
-      expect(await row(game)).deep.equals(before)
-
-      // Once the first pitch locks the rules, the choices are fixed.
-      await lockGameRules(f.h.db, game, null)
-      const locked = await row(game)
-      expect(
-        (
-          await call(
-            'PUT',
-            `/games/${game}/rules/choices`,
-            { homeRuns: 'own' },
-            103
-          )
-        ).status
-      ).equals(409)
-      expect(await row(game)).deep.equals(locked)
-      // An empty answer clears the choices.
-      const other = await makeGame(minorsTeam)
-      await call('PUT', `/games/${other}/rules/choices`, { homeRuns: 'lower' })
-      await call('PUT', `/games/${other}/rules/choices`, {})
-      expect((await row(other)).game_rules).equals(null)
-    } finally {
-      await f.h.db
-        .updateTable('seasons')
-        .set({ division_pairs: null })
-        .where('id', '=', season)
-        .execute()
-    }
+    expect(await detail(103)).not.to.have.property('swappedRules')
+    await f.h.db
+      .updateTable('divisions')
+      .set({ game_rules: JSON.stringify({ homeRunLimit: 3 }) })
+      .where('id', '=', minors)
+      .execute()
   })
 
-  it('sets a game’s own rules for both sides, by a schedule admin, before the first pitch', async function () {
-    await setLeague(null)
-    const game = await makeGame()
-    await f.h.db
-      .updateTable('games')
-      .set({ game_rules: JSON.stringify({ choices: { runLimit: true } }) })
-      .where('id', '=', game)
-      .execute()
-    // Rules that do not clean exactly are refused, and store nothing.
-    for (const gameRules of [
-      { preset: 'ipride.c' },
-      { preset: 'ipride.C', overrides: { fielders: 11, bunting: 'no' } },
-      { overrides: { innings: 7 } },
-      { preset: 'ipride.C', choices: { runLimit: false } },
-      'ipride.C'
+  it('takes the answer before the first pitch from a scorer or a schedule admin, and keeps the first', async function () {
+    await setLeague(ASKING)
+    const game = await makeGame(minorsTeam)
+    const asked = await rulesOf(game)
+    expect(asked.rules.pending).deep.equals(['homeRuns'])
+    expect(asked.summary).contains('HR limit 5 home, 3 away')
+
+    // An answer that does not clean exactly is refused, and stores nothing.
+    for (const body of [
+      {},
+      { homeRuns: 'Lower' },
+      { homeRuns: 'choose' },
+      { homeRuns: 'lower', innings: 3 }
     ]) {
-      const refused = await call('PUT', `/games/${game}/rules`, { gameRules })
-      expect(refused.status, JSON.stringify(gameRules)).equals(400)
-      expect((await row(game)).game_rules).deep.equals({
-        choices: { runLimit: true }
-      })
+      expect(
+        (await answer(game, body, 103)).status,
+        JSON.stringify(body)
+      ).equals(400)
+      expect((await row(game)).home_run_rule).equals(null)
     }
-    const set = await answerOf(
-      await call('PUT', `/games/${game}/rules`, {
-        gameRules: { preset: 'ipride.C', overrides: { fielders: 11 } }
-      })
-    )
-    expect(set.rules.presetId).equals('ipride.C')
-    expect(set.rules.homeRunLimit).deep.equals({ home: 1, away: 1 })
-    expect(set.rules.rules.fielders).equals(11)
-    // Its choices stay.
-    expect((await row(game)).game_rules).deep.equals({
-      preset: 'ipride.C',
-      overrides: { fielders: 11 },
-      choices: { runLimit: true }
-    })
-    expect(
-      (
-        await call(
-          'PUT',
-          `/games/${game}/rules`,
-          { gameRules: { preset: 'ipride.A' } },
-          103
-        )
-      ).status
-    ).equals(403)
-    expect(
-      (await call('PUT', `/games/${game}/rules`, { preset: 'ipride.A' })).status
-    ).equals(400)
-    expect(
-      (await call('PUT', `/games/${game}/rules`, { gameRules: null })).status
-    ).equals(200)
-    expect((await row(game)).game_rules).deep.equals({
-      choices: { runLimit: true }
-    })
+    // A member who neither scores nor schedules may not, and 102 sees no game.
+    const before = await row(game)
+    expect((await answer(game, { homeRuns: 'own' }, 104)).status).equals(403)
+    expect((await answer(game, { homeRuns: 'own' }, 102)).status).equals(404)
+    expect(await row(game)).deep.equals(before)
 
-    await lockGameRules(f.h.db, game, null)
-    expect(
-      (
-        await call('PUT', `/games/${game}/rules`, {
-          gameRules: { preset: 'ipride.A' }
-        })
-      ).status
-    ).equals(409)
-    expect((await row(game)).game_rules).deep.equals({
-      choices: { runLimit: true }
+    const byScorer = await answerOf(
+      await answer(game, { homeRuns: 'lower' }, 103)
+    )
+    expect(byScorer).deep.include({ locked: false })
+    expect(byScorer.rules).deep.include({
+      homeRunLimit: { home: 3, away: 3 },
+      pending: [],
+      answer: 'lower'
     })
-  })
-
-  it('re-applies a locked game’s rules for an administrator of its division, and asks for its stats', async function () {
-    await setLeague('ipride.C')
-    const game = await makeGame()
-    expect(
-      (await call('POST', `/games/${game}/rules/reapply`, undefined, 106))
-        .status
-    ).equals(409)
-    await lockGameRules(f.h.db, game, null)
-    await setLeague('ipride.A')
-    await f.h.db
-      .deleteFrom('game_stats_state')
-      .where('game_id', '=', game)
-      .execute()
-    expect(
-      (await call('POST', `/games/${game}/rules/reapply`, undefined, 103))
-        .status
-    ).equals(403)
-    expect(asGameRulesForGame((await row(game)).locked_rules)?.presetId).equals(
-      'ipride.C'
-    )
-
-    const reapplied = await answerOf(
-      await call('POST', `/games/${game}/rules/reapply`, undefined, 106)
-    )
-    expect(reapplied.locked).equals(true)
-    expect(reapplied.rules.presetId).equals('ipride.A')
     const stored = await row(game)
-    expect(asGameRulesForGame(stored.locked_rules)?.presetId).equals('ipride.A')
-    expect(stored).deep.include({
-      home_division_id: f.divisionA,
-      away_division_id: f.divisionA,
-      home_division_class: 'A',
-      away_division_class: 'A'
-    })
-    const stats = await f.h.db
-      .selectFrom('game_stats_state')
-      .select('status')
-      .where('game_id', '=', game)
-      .executeTakeFirst()
-    expect(stats?.status).equals('pending')
+    expect(stored.home_run_rule).equals('lower')
+    expect(stored.updated_at).not.deep.equals(before.updated_at)
+
+    // The first answer stands: a later one is told what the game plays by.
+    expect(
+      await answerOf(await answer(game, { homeRuns: 'home' }))
+    ).deep.equals(byScorer)
+    expect(await row(game)).deep.equals(stored)
+
+    const byAdmin = await makeGame(minorsTeam)
+    expect(
+      (await answerOf(await answer(byAdmin, { homeRuns: 'home' }))).rules
+        .homeRunLimit
+    ).deep.equals({ home: 5, away: 5 })
   })
 
-  it('re-applies a game with no division for an admin of a side’s own division or league', async function () {
-    const reapply = async (gameId: string, user: number): Promise<number> =>
-      (await call('POST', `/games/${gameId}/rules/reapply`, undefined, user))
-        .status
-    /** An unscored game filed in no division, locked under the league's ipride.C. */
-    const lockedUndivided = async (
-      home: string,
-      away: string
-    ): Promise<string> => {
-      const id = makeId('game')
-      await f.h.db
-        .insertInto('games')
-        .values({
-          id,
-          home_team_id: home,
-          away_team_id: away,
-          division_id: null,
-          start_at: new Date('2027-04-01T18:00:00Z'),
-          updated_at: new Date('2027-01-01T00:00:00Z')
-        })
-        .execute()
-      await setLeague('ipride.C')
-      await lockGameRules(f.h.db, id, null)
-      await setLeague('ipride.A')
-      return id
+  it('leaves a locked game, and one nothing asks about, as they are', async function () {
+    await setLeague(ASKING)
+    const locked = await makeGame(minorsTeam)
+    await lockGameRules(f.h.db, locked, null)
+    const same = await makeGame()
+    for (const game of [locked, same]) {
+      const before = await row(game)
+      const rules = await rulesOf(game)
+      expect(
+        await answerOf(await answer(game, { homeRuns: 'lower' }))
+      ).deep.equals(rules)
+      expect(await row(game)).deep.equals(before)
     }
-    // The Hawks and the Robins, both of Demo Regular, in a game filed in no
-    // division: each side resolves its team's own rules and locks no snapshot.
-    const game = await lockedUndivided(f.teamA, regularTeam)
-    expect(await row(game)).deep.include({
-      home_division_id: null,
-      away_division_id: null
-    })
-    expect(asGameRulesForGame((await row(game)).locked_rules)?.presetId).equals(
-      'ipride.C'
-    )
-    expect(await reapply(game, 103)).equals(403)
-    const reapplied = await answerOf(
-      await call('POST', `/games/${game}/rules/reapply`, undefined, 106)
-    )
-    expect(reapplied.rules.presetId).equals('ipride.A')
-    expect(asGameRulesForGame((await row(game)).locked_rules)?.presetId).equals(
-      'ipride.A'
-    )
-
-    // Two teams in no division, of Demo League A: its admin may re-apply,
-    // Demo Regular's may not.
-    const leagueTeam = async (name: string): Promise<string> => {
-      const id = makeId('team')
-      await f.h.db
-        .insertInto('teams')
-        .values({ id, name, league_id: f.leagueA })
-        .execute()
-      return id
-    }
-    const larks = await leagueTeam('Demo Larks')
-    const finches = await leagueTeam('Demo Finches')
-    await f.h.db
-      .insertInto('memberships')
-      .values({
-        id: makeId('membership'),
-        user_id: userIdOfGumbo(106),
-        team_id: larks,
-        role: 'member',
-        joined_at: new Date()
-      })
-      .execute()
-    const undivided = await lockedUndivided(larks, finches)
-    expect(await reapply(undivided, 106)).equals(403)
-    expect(
-      asGameRulesForGame((await row(undivided)).locked_rules)?.presetId
-    ).equals('ipride.C')
-    expect(await reapply(undivided, 101)).equals(200)
-    expect(
-      asGameRulesForGame((await row(undivided)).locked_rules)?.presetId
-    ).equals('ipride.A')
   })
 
-  it('moves the game’s updated_at with each write, and leaves it on a refusal', async function () {
-    await setLeague(null)
-    const game = await makeGame()
-    const moved = async (
-      write: () => Promise<Response>,
-      status: number
-    ): Promise<boolean> => {
-      const before = (await row(game)).updated_at
-      expect((await write()).status).equals(status)
-      return (await row(game)).updated_at.getTime() !== before.getTime()
-    }
-    expect(
-      await moved(
-        async () =>
-          await call('PUT', `/games/${game}/rules/choices`, {
-            homeRuns: 'own'
-          }),
-        200
-      )
-    ).equals(true)
-    expect(
-      await moved(
-        async () =>
-          await call(
-            'PUT',
-            `/games/${game}/rules`,
-            { gameRules: { preset: 'ipride.B' } },
-            103
-          ),
-        403
-      )
-    ).equals(false)
-    expect(
-      await moved(
-        async () =>
-          await call('PUT', `/games/${game}/rules`, {
-            gameRules: { preset: 'ipride.B' }
-          }),
-        200
-      )
-    ).equals(true)
-    await lockGameRules(f.h.db, game, null)
-    expect(
-      await moved(
-        async () =>
-          await call('PUT', `/games/${game}/rules/choices`, {
-            homeRuns: 'own'
-          }),
-        409
-      )
-    ).equals(false)
-    expect(
-      await moved(
-        async () => await call('POST', `/games/${game}/rules/reapply`),
-        200
-      )
-    ).equals(true)
-  })
-
-  it('keeps a lock that no longer checks locked: answered as read, never resolved again or overwritten', async function () {
-    await setLeague('ipride.C')
+  it('keeps a lock that no longer checks locked: answered as read, and never overwritten', async function () {
+    await setLeague({ set: 'ipride', homeRunLimit: 1 })
     const game = await makeGame()
     const locked = await lockGameRules(f.h.db, game, null)
-    // As a lock written before a switch was added reads after it.
-    const { fielders: _fielders, ...older } = locked.rules
+    // As a lock written before a setting was added reads after it.
+    const { fielders: _fielders, ...older } = ipride({ homeRunLimit: 1 })
     await f.h.db
       .updateTable('games')
       .set({ locked_rules: JSON.stringify({ ...locked, rules: older }) })
       .where('id', '=', game)
       .execute()
-    await setLeague('ipride.A')
-    const answer = await rulesOf(game, 104)
-    expect(answer.locked).equals(true)
-    expect(answer.rules.presetId).equals('ipride.C')
-    expect(answer.rules.homeRunLimit).deep.equals({ home: 1, away: 1 })
-    expect(answer.rules.rules.fielders).equals(9)
+    await setLeague(null)
     const stored = await row(game)
-    expect(
-      (
-        await call('PUT', `/games/${game}/rules/choices`, {
-          homeRuns: 'lower'
-        })
-      ).status
-    ).equals(409)
-    expect(
-      (
-        await call('PUT', `/games/${game}/rules`, {
-          gameRules: { preset: 'ipride.A' }
-        })
-      ).status
-    ).equals(409)
-    // Locking again keeps it.
-    expect((await lockGameRules(f.h.db, game, null)).presetId).equals(
-      'ipride.C'
-    )
+    expect(await rulesOf(game, 104)).deep.include({
+      locked: true,
+      rules: locked
+    })
+    expect(await lockGameRules(f.h.db, game, null)).deep.equals(locked)
     expect(await row(game)).deep.equals(stored)
-    // An administrator may still re-apply what it resolves to now.
-    const reapplied = await answerOf(
-      await call('POST', `/games/${game}/rules/reapply`, undefined, 106)
-    )
-    expect(reapplied.rules.presetId).equals('ipride.A')
-    expect(asGameRulesForGame((await row(game)).locked_rules)?.presetId).equals(
-      'ipride.A'
-    )
   })
 
-  it('reads its guard under the game row’s lock', async function () {
-    await setLeague(null)
-    // A first pitch commits while a choice waits for the row: the choice is refused.
-    const pitched = await makeGame()
+  it('reads whether the game still asks under its row’s lock', async function () {
+    await setLeague(ASKING)
+    // A first pitch commits while an answer waits for the row.
+    const game = await makeGame(minorsTeam)
     const pitch = await holdRow(
-      pitched,
-      `update games set locked_rules = '{"presetId":"baseball"}'::jsonb, locked_at = now() where id = $1`
+      game,
+      `update games set locked_rules = '${JSON.stringify(BASEBALL_GAME_RULES)}'::jsonb, locked_at = now() where id = $1`
     )
-    const choice = call('PUT', `/games/${pitched}/rules/choices`, {
-      homeRuns: 'lower'
-    })
+    const waiting = answer(game, { homeRuns: 'lower' })
     await somebodyWaits()
     await pitch.commit()
-    expect((await choice).status).equals(409)
-    expect((await row(pitched)).game_rules).equals(null)
-
-    // A reset commits while a re-apply waits: the game is no longer locked.
-    const reset = await makeGame()
-    await lockGameRules(f.h.db, reset, null)
-    const clearing = await holdRow(
-      reset,
-      'update games set locked_rules = null, locked_at = null, home_division_id = null, away_division_id = null, home_division_class = null, away_division_class = null where id = $1'
-    )
-    const reapply = call('POST', `/games/${reset}/rules/reapply`)
-    await somebodyWaits()
-    await clearing.commit()
-    expect((await reapply).status).equals(409)
-    expect((await row(reset)).locked_rules).equals(null)
+    expect(await answerOf(await waiting)).deep.include({
+      locked: true,
+      rules: BASEBALL_GAME_RULES
+    })
+    expect((await row(game)).home_run_rule).equals(null)
   })
 
-  it('locks the divisions the game resolves to at a first pitch, never the post’s, so a foreign division’s admin may not re-apply', async function () {
-    // Ichiro, a member of the Hawks, administers Demo Tournament, a division
-    // of another league that has no part in the game.
-    await grant(104, 'division', f.divisionB, 'admin')
-    await setLeague('ipride.C')
-    const game = await makeGame()
-    const opened = await resolvedRulesForGame(f.h.db, game)
-    const foreign = { id: f.divisionB, class: 'C' }
+  it('locks the rules a first save was scored under, with the divisions the game resolves to', async function () {
+    await setLeague({ set: 'ipride', homeRunLimit: 1 })
+    const game = await makeGame(minorsTeam)
+    const opened = (await rulesOf(game)).rules
     const body = asPostEventsBody({
       source: { system: 'manual' },
       plays: [
@@ -718,36 +402,21 @@ describe('a game’s rules routes', function () {
           result: { eventType: 'stolen_base', awayScore: null, homeScore: null }
         }
       ],
-      rules: { ...opened, divisions: { home: foreign, away: foreign } }
+      rules: opened
     })
-    expect(body.rules?.divisions).deep.equals({ home: foreign, away: foreign })
     // The league moves on after the scorer opened the game.
-    await setLeague('ipride.A')
+    await setLeague(null)
     await postGamePlays(f.h.db, game, body)
-
-    // What folds is the scorer's; the divisions are what the game resolves
-    // to as it locks.
     const stored = await row(game)
-    const locked = asGameRulesForGame(stored.locked_rules)
-    expect(locked?.presetId).equals('ipride.C')
-    expect(locked?.homeRunLimit).deep.equals(opened.homeRunLimit)
-    const own = { id: f.divisionA, class: 'A' }
-    expect(locked?.divisions).deep.equals({ home: own, away: own })
+    expect(stored.locked_rules).deep.equals(opened)
     expect(stored).deep.include({
       home_division_id: f.divisionA,
-      away_division_id: f.divisionA,
-      home_division_class: 'A',
-      away_division_class: 'A'
+      away_division_id: minors
     })
-    expect(
-      (await call('POST', `/games/${game}/rules/reapply`, undefined, 104))
-        .status
-    ).equals(403)
-    expect(await row(game)).deep.equals(stored)
   })
 
-  it('GET /teams/:teamId/rules: 200 { presetId, rules } to a member and to a schedule admin of its division, 404 to a signed-in non-member and for an unknown team, 401 signed out', async function () {
-    await setLeague('ipride.C')
+  it('GET /teams/:teamId/rules: 200 rules to a member and to a schedule admin of its division, 404 to a signed-in non-member and for an unknown team, 401 signed out', async function () {
+    await setLeague({ set: 'ipride', homeRunLimit: 1 })
     const path = `/teams/${f.teamA}/rules`
     // Ichiro (104) is a member of the Hawks; Tim Raines (106) administers
     // their division and is no member.
@@ -755,9 +424,7 @@ describe('a game’s rules routes', function () {
       const answer = await f.h.request('GET', path, undefined, user)
       expect(answer.status, String(user)).equals(200)
       const body = (await answer.json()) as Record<string, unknown>
-      expect(Object.keys(body).sort()).deep.equals(['presetId', 'rules'])
-      expect(body.presetId).equals('ipride.C')
-      expect((body.rules as { fielders: number }).fielders).equals(10)
+      expect(body).deep.equals({ rules: ipride({ homeRunLimit: 1 }) })
     }
     expect((await f.h.request('GET', path, undefined, 102)).status).equals(404)
     expect(
@@ -771,62 +438,5 @@ describe('a game’s rules routes', function () {
       ).status
     ).equals(404)
     expect((await f.h.request('GET', path, undefined, null)).status).equals(401)
-  })
-
-  it('every rules answer (GET, both PUTs, reapply) carries the caller’s own mayEdit — true for a schedule admin, false for a scorekeeper — and own as stored', async function () {
-    await setLeague('ipride.C')
-    const game = await makeGame()
-    const fresh = await rulesOf(game, 101)
-    expect(fresh).deep.include({ mayEdit: true, own: null })
-    // Mike Trout (103) keeps the Hawks' score: he answers choices, never edits.
-    expect(await rulesOf(game, 103)).deep.include({ mayEdit: false, own: null })
-    const chosen = await answerOf(
-      await call('PUT', `/games/${game}/rules/choices`, { runLimit: true }, 103)
-    )
-    expect(chosen.mayEdit).equals(false)
-    expect(chosen.own).deep.equals({ choices: { runLimit: true } })
-    const set = await answerOf(
-      await call('PUT', `/games/${game}/rules`, {
-        gameRules: { preset: 'ipride.A', overrides: { ballsForWalk: 3 } }
-      })
-    )
-    expect(set.mayEdit).equals(true)
-    expect(set.own).deep.equals({
-      preset: 'ipride.A',
-      overrides: { ballsForWalk: 3 },
-      choices: { runLimit: true }
-    })
-    expect((await rulesOf(game, 106)).mayEdit).equals(true)
-    await lockGameRules(f.h.db, game, null)
-    const reapplied = await answerOf(
-      await call('POST', `/games/${game}/rules/reapply`, undefined, 101)
-    )
-    expect(reapplied.mayEdit).equals(true)
-    expect(reapplied.own).deep.equals(set.own)
-  })
-
-  it('a PUT /games/:gameId/rules with the kept overrides leaves them stored and changes only the preset', async function () {
-    await setLeague(null)
-    const game = await makeGame()
-    await answerOf(
-      await call('PUT', `/games/${game}/rules`, {
-        gameRules: { preset: 'ipride.C', overrides: { ballsForWalk: 3 } }
-      })
-    )
-    const first = await rulesOf(game)
-    const changed = await answerOf(
-      await call('PUT', `/games/${game}/rules`, {
-        gameRules: { preset: 'ipride.A', overrides: first.own?.overrides }
-      })
-    )
-    expect(changed.own).deep.equals({
-      preset: 'ipride.A',
-      overrides: { ballsForWalk: 3 }
-    })
-    expect((await row(game)).game_rules).deep.equals({
-      preset: 'ipride.A',
-      overrides: { ballsForWalk: 3 }
-    })
-    expect(changed.rules.rules.ballsForWalk).equals(3)
   })
 })

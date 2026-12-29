@@ -9,6 +9,7 @@ import {
 } from '../../common/gameRules/forGame'
 import type { Database } from '../../server/db/database'
 import { loadGameRules } from '../../server/gameRules/loadGameRules'
+import { softballGame } from '../../test/softballRules'
 import { migrateDown, migrateUp } from '../runner'
 import {
   createMigratedDatabase,
@@ -16,13 +17,14 @@ import {
   testDatabaseUrl,
   testDatabaseUrlOf
 } from '../testDatabase'
-import { migration165GameRules as migration } from './165gameRules'
+import { migration166GameRules as columnsStep } from './166gameRules'
+import { migration167LockScoredGames as lockStep } from './167lockScoredGames'
 import { migrations as all } from './index'
 
-const through165 = all.slice(
-  0,
-  all.findIndex(m => m.name === migration.name) + 1
-)
+const through = (name: string): typeof all =>
+  all.slice(0, all.findIndex(m => m.name === name) + 1)
+const through165 = through(columnsStep.name)
+const through166 = through(lockStep.name)
 
 const LEAGUE = 'lea_rules_league'
 const DIVISION = 'div_rules_division'
@@ -35,19 +37,14 @@ const UNSCORED = 'gam_rules_unscored'
 
 const COLUMNS = [
   ['divisions', 'game_rules', 'jsonb'],
-  ['games', 'away_division_class', 'text'],
   ['games', 'away_division_id', 'text'],
-  ['games', 'game_rules', 'jsonb'],
-  ['games', 'home_division_class', 'text'],
   ['games', 'home_division_id', 'text'],
+  ['games', 'home_run_rule', 'text'],
   ['games', 'locked_at', 'timestamp with time zone'],
   ['games', 'locked_rules', 'jsonb'],
   ['leagues', 'game_rules', 'jsonb'],
-  ['seasons', 'division_pairs', 'jsonb'],
-  ['seasons', 'game_rules', 'jsonb'],
   ['teams', 'game_rules', 'jsonb']
 ]
-const INDEXES = ['games_away_division_id_idx', 'games_home_division_id_idx']
 
 interface Lock {
   id: string
@@ -55,11 +52,9 @@ interface Lock {
   locked: boolean
   home_division_id: string | null
   away_division_id: string | null
-  home_division_class: string | null
-  away_division_class: string | null
 }
 
-describe('165: Game Rules are stored, and games already scored lock Baseball', function () {
+describe('165 and 166: Game Rules are stored, and games already scored lock Baseball', function () {
   this.timeout(120000)
   const name = `teamstation_game_rules_${process.pid}_${Date.now()}`
   let admin: Pool | undefined
@@ -81,27 +76,18 @@ describe('165: Game Rules are stored, and games already scored lock Baseball', f
       }>(
         `select table_name, column_name, data_type from information_schema.columns
         where table_schema = 'public'
-          and (column_name in ('game_rules', 'division_pairs', 'locked_rules', 'locked_at')
-            or column_name like '%\\_division\\_id' or column_name like '%\\_division\\_class')
+          and (column_name in ('game_rules', 'home_run_rule', 'locked_rules', 'locked_at')
+            or column_name like '%\\_division\\_id')
           and column_name <> 'cross_division_id'
           and table_name in ('leagues', 'seasons', 'divisions', 'teams', 'games')
         order by table_name, column_name`
       )
     ).map(row => [row.table_name, row.column_name, row.data_type])
-  const indexes = async (): Promise<string[]> =>
-    (
-      await rows<{ indexname: string }>(
-        `select indexname from pg_indexes
-        where tablename = 'games' and indexname = any($1::text[])
-        order by indexname`,
-        [INDEXES]
-      )
-    ).map(row => row.indexname)
   const lock = async (id: string): Promise<Lock> =>
     (
       await rows<Lock>(
         `select id, locked_rules, locked_at is not null as locked,
-          home_division_id, away_division_id, home_division_class, away_division_class
+          home_division_id, away_division_id
         from games where id = $1`,
         [id]
       )
@@ -170,16 +156,20 @@ describe('165: Game Rules are stored, and games already scored lock Baseball', f
     }
   })
 
-  it('applies only 165, and nothing on a second run', async function () {
+  it('adds every rules column with 165, locking nothing', async function () {
     expect((await migrateUp(live(), through165)).applied).deep.equals([
-      migration.name
+      columnsStep.name
     ])
-    expect((await migrateUp(live(), through165)).applied).deep.equals([])
+    expect(await columns()).deep.equals(COLUMNS)
+    for (const id of [PLAYED, PITCHED, UNSCORED])
+      expect((await lock(id)).locked, id).equals(false)
   })
 
-  it('adds every rules column and both snapshot indexes', async function () {
-    expect(await columns()).deep.equals(COLUMNS)
-    expect(await indexes()).deep.equals(INDEXES)
+  it('applies only 166 next, and nothing on a second run', async function () {
+    expect((await migrateUp(live(), through166)).applied).deep.equals([
+      lockStep.name
+    ])
+    expect((await migrateUp(live(), through166)).applied).deep.equals([])
   })
 
   it('locks a game with a stored play, and one with only an at-bat, as Baseball with no snapshot', async function () {
@@ -191,9 +181,7 @@ describe('165: Game Rules are stored, and games already scored lock Baseball', f
       expect(row, id).to.include({
         locked: true,
         home_division_id: null,
-        away_division_id: null,
-        home_division_class: null,
-        away_division_class: null
+        away_division_id: null
       })
     }
   })
@@ -208,18 +196,36 @@ describe('165: Game Rules are stored, and games already scored lock Baseball', f
   it('keeps a scored game Baseball once its league sets iPride, and gives an unscored one the league’s rules', async function () {
     await live().query('update leagues set game_rules = $2 where id = $1', [
       LEAGUE,
-      JSON.stringify({ preset: 'ipride.C' })
+      JSON.stringify({ set: 'ipride', homeRunLimit: 1 })
     ])
     expect(await loadGameRules(db!, PLAYED)).deep.equals(BASEBALL_GAME_RULES)
     expect(await loadGameRules(db!, PITCHED)).deep.equals(BASEBALL_GAME_RULES)
     const unscored = await loadGameRules(db!, UNSCORED)
-    expect(unscored.presetId).equals('ipride.C')
-    expect(unscored.homeRunLimit).deep.equals({ home: 1, away: 1 })
+    expect(unscored).deep.equals(softballGame({ homeRunLimit: 1 }))
   })
 
-  it('drops every column and index it added on the way down', async function () {
-    expect(await migrateDown(live(), through165)).deep.equals([migration.name])
+  it('releases the locks with 166 on the way down, then drops every column with 165', async function () {
+    expect(await migrateDown(live(), through166)).deep.equals([lockStep.name])
+    expect((await lock(PLAYED)).locked).equals(false)
+    expect(await migrateDown(live(), through165)).deep.equals([
+      columnsStep.name
+    ])
     expect(await columns()).deep.equals([])
-    expect(await indexes()).deep.equals([])
+  })
+
+  it('goes up again on the same scored games, which lock as Baseball once more', async function () {
+    expect((await migrateUp(live(), through166)).applied).deep.equals([
+      columnsStep.name,
+      lockStep.name
+    ])
+    expect(await columns()).deep.equals(COLUMNS)
+    for (const id of [PLAYED, PITCHED]) {
+      const row = await lock(id)
+      expect(row.locked, id).equals(true)
+      expect(asGameRulesForGame(row.locked_rules), id).deep.equals(
+        BASEBALL_GAME_RULES
+      )
+    }
+    expect((await lock(UNSCORED)).locked).equals(false)
   })
 })
