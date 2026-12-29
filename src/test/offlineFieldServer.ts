@@ -1,5 +1,6 @@
 import { gameFixture } from '../app/scoring/isUnscoredGame.test'
 import type { PreferenceStorage } from '../app/scoring/scoringPreferenceStore'
+import type { GamePlan } from '../common/gamePlan'
 import type { GumboPlay } from '../common/gumboPlay'
 import { EMPTY_PLAN_SAME_DAY } from '../common/planWarnings'
 import { playForWire, playFromWire } from '../common/scoring/wireRecord'
@@ -57,7 +58,11 @@ export function fieldServer(stored: {
   hold?: Promise<void>
   /** A request held by `hold` is lost once it is let go, never delivered. */
   dropHeld: boolean
+  /** While set, a roster player's create waits on it before it is taken. */
+  holdCreates?: Promise<void>
   posts: Post[]
+  /** The Hawks' plans, each as it was saved: the last is the one read. */
+  plans: GamePlan[]
   /** Each write as it reached the server: method and path. */
   writes: string[]
   /** Each read's path as it set out, before any hold or drop. */
@@ -93,6 +98,13 @@ export function fieldServer(stored: {
    * who the server told of it.
    */
   playerAddNotice?: { requestId: string; told?: string }
+  /** While set, the players made here have left their teams again. */
+  playersLeft: boolean
+  /**
+   * While set, a player switched off for the game or on again is taken, and
+   * the game lists who is off. Otherwise a switch is not found.
+   */
+  takeSwitches: boolean
 } {
   const plays = new Map(stored.plays.map(play => [play.about.atBatIndex, play]))
   let currentPlay = stored.currentPlay
@@ -108,12 +120,15 @@ export function fieldServer(stored: {
     return swapped ? { away: home, home: away } : { away, home }
   }
   const tags = new Map<string, string>()
-  const made: Array<{ teamId: string; entry: unknown }> = []
+  const made: Array<{ teamId: string; entry: Record<string, unknown> }> = []
+  let unrostered: Record<'away' | 'home', number[]> = { away: [], home: [] }
   const roster = (teamId: string): unknown[] => [
     ...JSON.parse(
       JSON.stringify(scoringRoster(teamId === gameFixture.awayTeamId ? 1 : 10))
     ),
-    ...made.filter(entry => entry.teamId === teamId).map(entry => entry.entry)
+    ...made
+      .filter(entry => entry.teamId === teamId && !state.playersLeft)
+      .map(entry => entry.entry)
   ]
   const side = (teamId: string, teamName: string): unknown => ({
     teamId,
@@ -191,6 +206,7 @@ export function fieldServer(stored: {
           }
         : {}),
       generation,
+      ...(state.takeSwitches ? { unrostered } : {}),
       coachSides: ['home']
     }),
     '/games/g1/events': eventsBody,
@@ -235,7 +251,7 @@ export function fieldServer(stored: {
       away: null,
       home: {
         teamId: 'home',
-        plan: null,
+        plan: state.plans.at(-1) ?? null,
         rules: null,
         sameDay: EMPTY_PLAN_SAME_DAY
       },
@@ -269,7 +285,9 @@ export function fieldServer(stored: {
     holdPlays: undefined as Promise<void> | undefined,
     hold: undefined as Promise<void> | undefined,
     dropHeld: false,
+    holdCreates: undefined as Promise<void> | undefined,
     posts: [] as Post[],
+    plans: [] as GamePlan[],
     writes: [] as string[],
     requested: [] as string[],
     reads: [] as Read[],
@@ -282,6 +300,8 @@ export function fieldServer(stored: {
     external: false,
     playerAddNotice: undefined as
       { requestId: string; told?: string } | undefined,
+    playersLeft: false,
+    takeSwitches: false,
     fetch: (async (url: unknown, init?: RequestInit) => {
       const read: Read | undefined =
         init?.method == null || init.method === 'GET'
@@ -356,6 +376,51 @@ export function fieldServer(stored: {
           reset: { atBats: lost, innings: lost > 0 ? 1 : 0 }
         })
       }
+      if (init?.method === 'PUT' && path === '/games/g1/plans/home') {
+        const plan = JSON.parse(init.body as string) as GamePlan
+        state.plans.push(plan)
+        return json(200, {
+          teamId: 'home',
+          plan,
+          rules: null,
+          sameDay: EMPTY_PLAN_SAME_DAY
+        })
+      }
+      const settings = /^\/teams\/([^/]+)\/players\/([^/]+)\/settings$/.exec(
+        path
+      )
+      if (init?.method === 'PUT' && settings != null) {
+        const player = made.find(
+          ({ teamId, entry }) =>
+            teamId === settings[1] && entry.userId === settings[2]
+        )
+        if (player == null)
+          return json(404, { code: 'notFound', message: 'Not found' })
+        Object.assign(player.entry, JSON.parse(init.body as string))
+        return json(200, player.entry)
+      }
+      if (
+        init?.method === 'PUT' &&
+        path === '/games/g1/unroster' &&
+        state.takeSwitches
+      ) {
+        const { side, userId, rostered } = JSON.parse(init.body as string) as {
+          side: 'away' | 'home'
+          userId: string
+          rostered: boolean
+        }
+        const row = roster(side).find(
+          each => (each as { userId: string }).userId === userId
+        ) as { gumboId: number } | undefined
+        if (row == null)
+          return json(404, { code: 'notFound', message: 'Not found' })
+        const others = unrostered[side].filter(id => id !== row.gumboId)
+        unrostered = {
+          ...unrostered,
+          [side]: rostered ? others : [...others, row.gumboId]
+        }
+        return json(200, unrostered)
+      }
       if (
         init?.method === 'PUT' &&
         path.startsWith('/games/g1/guest-players/')
@@ -371,6 +436,7 @@ export function fieldServer(stored: {
         revision++
         const team = /^\/teams\/([^/]+)\/roster-players$/.exec(path)?.[1]
         if (team != null) {
+          await state.holdCreates
           const entry = {
             userId: userIdOfGumbo(SERVER_GUMBO),
             gumboId: SERVER_GUMBO,
@@ -473,7 +539,10 @@ export function fieldServer(stored: {
       }
       if (state.external && path.startsWith('/teams/away/'))
         return json(404, { code: 'notFound', message: 'Not found' })
-      const route = routes[path]
+      const about = made.find(({ entry }) =>
+        path.startsWith(`/teams/home/players/${String(entry.userId)}/guardians`)
+      )
+      const route = about == null ? routes[path] : () => []
       const answer =
         route == null
           ? json(404, { code: 'notFound', message: 'Not found' })
