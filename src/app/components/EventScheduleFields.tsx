@@ -1,4 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
@@ -10,6 +16,7 @@ import {
 import { nearestFiveMinutes, viewerTimezone } from '../../common/eventTime'
 import timezones from '../../common/eventTimezones.json'
 import type { CitySuggestion } from '../../common/locality'
+import { useStableCallback } from '../hooks/useStableCallback'
 import { useInsets } from '../platform/safeArea'
 import { HeldSheet } from '../scoring/useHeldSheet'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -19,7 +26,7 @@ import { blanksBefore, WEEKDAY_LETTERS } from './calendarWeek'
 import { CancelAction } from './CancelAction'
 import { Expanding } from './Expanding'
 import { browserNavigator, isIosWebKit } from './iosWebKit'
-import { Modal } from './Modal'
+import { Modal, useModalShown } from './Modal'
 import { PickerDialog } from './PickerDialog'
 import { RadioMark } from './RadioMark'
 import { StateCrossFade } from './StateCrossFade'
@@ -43,7 +50,18 @@ export function EventScheduleFields({
   disabled?: boolean
 }): React.ReactElement {
   const styles = getStyles(useTheme())
-  const [picker, setPicker] = useState<Picker>()
+  // An object for each opening, and the one that can still be answered: a
+  // picker is drawn while it leaves, and what it says then is for nothing.
+  const [asked, setAsked] = useState<{ picker: Picker }>()
+  const up = useRef(asked)
+  const picker = asked?.picker
+  /** Closes the picker this was drawn for; false once that one is leaving. */
+  const close = (): boolean => {
+    if (up.current !== asked) return false
+    up.current = undefined
+    setAsked(undefined)
+    return true
+  }
   const reduced = useMotionPreference(true)
   const update = (change: Parameters<typeof changeEventSchedule>[1]): void => {
     onChange(changeEventSchedule(value, change))
@@ -61,7 +79,8 @@ export function EventScheduleFields({
         accessibilityLabel={`${label}: ${text}`}
         disabled={disabled}
         onPress={() => {
-          setPicker(key)
+          up.current = { picker: key }
+          setAsked(up.current)
         }}
         style={styles.fieldButton}
       >
@@ -132,7 +151,7 @@ export function EventScheduleFields({
             animationType={reduced ? 'fade' : 'slide'}
             presentationStyle="fullScreen"
             onRequestClose={() => {
-              setPicker(undefined)
+              close()
             }}
           >
             <TimezonePicker
@@ -140,35 +159,26 @@ export function EventScheduleFields({
               value={value.timezone}
               savedTimezone={value.savedTimezone}
               onChoose={timezone => {
-                update({ timezone })
-                setPicker(undefined)
+                if (close()) update({ timezone })
               }}
-              onCancel={() => {
-                setPicker(undefined)
-              }}
+              onCancel={close}
             />
           </Modal>
         ) : picker != null ? (
-          <PickerDialog
-            onClose={() => {
-              setPicker(undefined)
-            }}
-          >
+          <PickerDialog onClose={close}>
             {picker === 'date' || picker === 'endDate' ? (
               <CalendarPicker
                 value={value[picker]}
                 onChoose={date => {
-                  update({ [picker]: date })
-                  setPicker(undefined)
+                  if (close()) update({ [picker]: date })
                 }}
-                onCancel={() => {
-                  setPicker(undefined)
-                }}
+                onCancel={close}
               />
             ) : (
               <TimePicker
                 value={value[picker]}
                 onChoose={(time, dayOffset) => {
+                  if (!close()) return
                   if (dayOffset === 0) update({ [picker]: time })
                   else {
                     const key = picker === 'time' ? 'date' : 'endDate'
@@ -180,11 +190,8 @@ export function EventScheduleFields({
                       ...(picker === 'endTime' ? { hasEndDate: true } : {})
                     })
                   }
-                  setPicker(undefined)
                 }}
-                onCancel={() => {
-                  setPicker(undefined)
-                }}
+                onCancel={close}
               />
             )}
           </PickerDialog>
@@ -679,6 +686,19 @@ export function zoneDetail(zone: string, now = new Date()): string {
   return `${offset} · ${formatters.time.format(now)} now`
 }
 
+/**
+ * Calls `onLeave` as the modal it is in starts to leave, whatever closed it.
+ * Draws nothing, so that its host is not drawn again for that.
+ */
+function WhenLeaving({ onLeave }: { onLeave: () => void }): null {
+  const shown = useModalShown()
+  const leave = useStableCallback(onLeave)
+  useLayoutEffect(() => {
+    if (!shown) leave()
+  }, [shown, leave])
+  return null
+}
+
 export function TimezonePicker({
   client,
   value,
@@ -702,6 +722,7 @@ export function TimezonePicker({
   const [attribution, setAttribution] = useState('')
   const [retry, setRetry] = useState(0)
   const request = useRef(0)
+  const search = useRef<ReturnType<typeof setTimeout>>(undefined)
   const selecting = useRef(false)
   const [session] = useState(() =>
     'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
@@ -709,7 +730,9 @@ export function TimezonePicker({
       return (c === 'x' ? n : (n & 3) | 8).toString(16)
     })
   )
+  /** Drops what is asked or about to be: no answer to it is wanted. */
   const invalidate = (): void => {
+    clearTimeout(search.current)
     request.current++
     selecting.current = false
   }
@@ -742,6 +765,7 @@ export function TimezonePicker({
           if (request.current === id) setLoading(false)
         })
     }, 250)
+    search.current = timer
     return () => {
       clearTimeout(timer)
       request.current++
@@ -811,6 +835,7 @@ export function TimezonePicker({
       ]}
       testID="timezone-picker"
     >
+      <WhenLeaving onLeave={invalidate} />
       <View style={styles.sceneHeader}>
         <Text accessibilityRole="header" style={styles.sceneTitle}>
           Choose time zone
