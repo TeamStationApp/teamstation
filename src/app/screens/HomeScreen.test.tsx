@@ -25,6 +25,7 @@ import { copyOf } from '../../test/fadingCopy'
 import { playedFromStart } from '../../test/liveJoin'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
+import { eventually } from '../../test/testTime'
 import { App } from '../App'
 import { Reveal } from '../components/Reveal'
 import { SceneShownProvider } from '../components/sceneShown'
@@ -93,6 +94,19 @@ async function storedHomePhone(
 
 const delay = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
+}
+/** Until `check` holds, with React's updates let through; fails after 20 s. */
+async function until(what: string, check: () => boolean): Promise<void> {
+  await eventually(
+    what,
+    async () => {
+      await act(async () => {
+        await delay(10)
+      })
+      return check()
+    },
+    held => held
+  )
 }
 /** Until the page's loading words, drawn over it, have faded out. */
 const pageFaded = async (): Promise<void> => {
@@ -2123,15 +2137,14 @@ describe('a player opened from Home, through the app', function () {
     root = createRoot(host)
     await act(async () => {
       root!.render(<App />)
-      await delay(50)
+      await delay(0)
     })
-    expect(text()).includes('YOUR PLAYERS')
+    // Signing in and reading Home take as long as the machine needs.
+    await until('Home’s players', () => text().includes('YOUR PLAYERS'))
     await press(labelled('Jorge P'))
-    await act(async () => {
-      await delay(50)
-    })
-    expect(routePath(currentRoute())).equals(
-      '/players/usr_1111111111111111111118'
+    await until(
+      'the player’s page',
+      () => routePath(currentRoute()) === '/players/usr_1111111111111111111118'
     )
   })
 })

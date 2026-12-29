@@ -26,6 +26,7 @@
 - fixed: Tests: the rating wheel's tests turn its frames by hand, instead of failing on a busy test machine
 - fixed: Tests: the test of how long the change feed's calls wait for Valkey moves its own clock, instead of failing when the connection opens slowly
 - fixed: Tests: the tests of the app's screen moves run on a steady clock, instead of failing on a busy test machine
+- fixed: Tests: the tests of going back from a chat to the Search page it was opened from have the time they need, instead of failing on a busy test machine
 - fixed: Tests: the test of a venue dialog's scroll to why it was refused reads its times off the clock, instead of failing on a busy test machine
 - fixed: Tests: the scoring help's fade and the reason a swap could not be queued are checked on a steady clock, instead of failing on a busy test machine
 - fixed: Tests: the messages and fades of the week of schedule blocks are checked on a steady clock, instead of failing on a busy test machine
@@ -33,6 +34,7 @@
 - fixed: Tests: the check that an opponent's full names stay hidden on the scoring roster waits for the roles to be read and for the scorer's own list to fade out, instead of failing on a busy test machine
 - fixed: Tests: the tests of Cancel in Game roster have as long as the rest of their run, instead of failing on a busy test machine
 - fixed: Tests: the test of the offline banner counts only the edits sent, not the app's usage events, instead of failing on a busy test machine
+- fixed: Tests: the test of opening a player from Home waits for each page, instead of a fixed time that a busy test machine could outlast
 - fixed: In a chat, the count of new mentions below and the messages marked as read come right on a slow or busy device, instead of staying wrong until the next scroll
 - fixed: Tests: the tests' steady clock draws a frame that falls due just as a wait ends, instead of putting it off, for good when each wait is as long as a frame
 - fixed: Tests: the chat spotlight's fades, eases and deferred actions, and its slow inbox read, are checked on the tests' own clock, instead of failing on a busy test machine

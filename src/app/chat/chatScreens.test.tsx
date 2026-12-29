@@ -2354,6 +2354,9 @@ describe('chat devices in the app', function () {
     [1200, false, true]
   ] as const) {
     it(`entity chat workspace returns to its Search origin at width ${width}${retained ? ' with another retained workspace' : ''}${nested ? ' through a nested division workspace' : ''}`, async function () {
+      // Each draws the whole app several times over, which on a busy machine
+      // takes longer than the suite's limit.
+      this.timeout(45000)
       const wide = await windowSize(width)
       const group = {
         kind: 'league',
