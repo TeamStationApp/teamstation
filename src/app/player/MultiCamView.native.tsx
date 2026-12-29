@@ -55,6 +55,7 @@ import {
   type NativeOrientation
 } from './multiCam/orientationLock'
 import { ParkedNotice } from './multiCam/ParkedNotice'
+import { probe, probeText } from './multiCam/scrubProbe'
 import {
   type PlayerLayout,
   playerLayout,
@@ -452,8 +453,11 @@ function MultiCamGrid(
   // let go of it (`pressYields`).
   const swipe = useRef(
     PanResponder.create({
-      onMoveShouldSetPanResponderCapture: (_event, gesture) =>
-        !closing.current && claimsSwipe(gesture.dx, gesture.dy),
+      onMoveShouldSetPanResponderCapture: (_event, gesture) => {
+        const claims = !closing.current && claimsSwipe(gesture.dx, gesture.dy)
+        if (claims) probe('sheet capture')
+        return claims
+      },
       onPanResponderTerminationRequest: () => false,
       onPanResponderMove: (_event, gesture) => {
         translateY.value = followOf(gesture.dy)
@@ -598,6 +602,9 @@ function MultiCamGrid(
   const onGrant = (event: GestureResponderEvent): void => {
     const { identifier, locationX, locationY, pageX, pageY } = event.nativeEvent
     const id = Number(identifier)
+    probe(
+      `grant id=${id} ts=${Math.round(Number(event.nativeEvent.timestamp)) % 10_000_000} y=${Math.round(locationY)}`
+    )
     const tile = tileAt(mc.rects, locationX, locationY)
     if (!pressStart(id, locationX, locationY, tile)) return
     release.contact(
@@ -636,6 +643,9 @@ function MultiCamGrid(
   }
 
   const onRelease = (event: GestureResponderEvent): void => {
+    probe(
+      `release ts=${Math.round(Number(event.nativeEvent.timestamp)) % 10_000_000} held=${touch.current == null ? 0 : 1}`
+    )
     const held = touch.current
     if (held == null) return
     touch.current = null
@@ -652,6 +662,7 @@ function MultiCamGrid(
   }
 
   const onTerminate = (): void => {
+    probe(`terminate held=${touch.current == null ? 0 : 1}`)
     const held = touch.current
     if (held == null) return
     touch.current = null
@@ -683,6 +694,23 @@ function MultiCamGrid(
         ]}
         pointerEvents="none"
       />
+      <Text
+        testID="scrubProbe"
+        accessible
+        accessibilityLabel={`scrubProbe ${probeText()}`}
+        pointerEvents="none"
+        style={{
+          position: 'absolute',
+          left: 0,
+          top: 0,
+          width: 2,
+          height: 2,
+          opacity: 0.05,
+          fontSize: 1
+        }}
+      >
+        .
+      </Text>
       <GestureDetector gesture={watcher}>
         <View style={[styles.box, { left: 0, top: 0, width, height }]}>
           {mc.chosen.map((video, index) => (

@@ -106,6 +106,7 @@ import {
   swap,
   tileRects
 } from './layout'
+import { probe, probeRender, probeWatchdog } from './scrubProbe'
 import { scrubSeeks } from './scrubSeeks'
 import { angleLabels, soundAngle } from './takes'
 import type { TileHandle } from './tileHandle'
@@ -580,6 +581,7 @@ export function useMultiCam(
   props: MultiCamProps,
   options: MultiCamOptions
 ): MultiCam {
+  probeRender()
   const { client, videos, order, audioId, zoomedId, atMs, onChange, onMoment } =
     props
   const {
@@ -1445,6 +1447,7 @@ export function useMultiCam(
   /** The end the cursor was started to stop at: the window's, then. */
   const cursorUntil = useRef<number | null>(null)
   const stopCursor = (): void => {
+    if (cursor.current.at() != null) probe('cur-')
     cursor.current.stop()
     cursorUntil.current = null
     if (cursorTimer.current != null) clearTimeout(cursorTimer.current)
@@ -1491,6 +1494,7 @@ export function useMultiCam(
     if (at == null || until !== cursorUntil.current) {
       const paused = at != null && !held.running() && !held.ended()
       held.start(at ?? fromMs, until)
+      probe(`cur+ ${Math.round((at ?? fromMs) / 1000) % 100000}`)
       cursorUntil.current = until
       if (paused || !playingRef.current) held.pause()
     }
@@ -2986,7 +2990,9 @@ export function useMultiCam(
     const look = (): void => {
       clearTimeout(edgeTimer)
       edgeTimer = undefined
+      const lookFrom = performance.now()
       watchdog.current()
+      probeWatchdog(performance.now() - lookFrom)
       const edge = nextHoleEdge.current()
       if (edge != null)
         edgeTimer = setTimeout(look, Math.max(0, edge) + HOLE_EDGE_MARGIN_MS)
@@ -3080,6 +3086,7 @@ export function useMultiCam(
    */
   const goTo = useCallback(
     (asked: number): void => {
+      probe(`goto ${Math.round(asked / 1000) % 100000}`)
       openedEarly.current = null
       // A drag or a tap at the end of a live bar lands at the live point:
       // the newest pictures are still arriving, and asked for, every angle
@@ -3442,6 +3449,7 @@ export function useMultiCam(
     ) {
       // A consumed reveal keeps ownership until its pointer ends. Showing
       // controls must not let a second finger turn that reveal into an action.
+      probe(`ps REFUSED p=${pointerId} cur=${current.mode}:${current.pointerId}`)
       return false
     }
     if (current != null) {
@@ -3470,6 +3478,9 @@ export function useMultiCam(
       scrubTo: null,
       frame: 0
     }
+    probe(
+      `ps p=${pointerId} x=${Math.round(x)} y=${Math.round(y)} z=${state.zone} c=${controlsShownRef.current ? 1 : 0} prev=${current?.mode ?? '-'}`
+    )
     // A revealing touch owns no action, including a later drag or hold.
     if (!controlsShownRef.current && !worksWhileHidden(state.zone)) {
       state.mode = 'dead'
@@ -3524,10 +3535,12 @@ export function useMultiCam(
         if (!beyondSlop(dx, dy)) return
         settlePress(state)
         state.mode = Math.abs(dx) > Math.abs(dy) ? 'scrub' : 'dead'
+        probe(`pm ${state.mode} dx=${Math.round(dx)}`)
       } else {
         if (Math.hypot(dx, dy) < STILL_FRACTION * width) return
         settlePress(state)
         state.mode = 'dead'
+        probe(`pm dead dx=${Math.round(dx)}`)
       }
     }
     if (state.mode !== 'scrub') return
@@ -3552,6 +3565,7 @@ export function useMultiCam(
     y: number
   ): PressMode | null => {
     const state = pressOf(pointerId)
+    probe(`pe p=${pointerId} ${state?.mode ?? 'none'} x=${Math.round(x)}`)
     if (state == null) return null
     // Inside the touch, which is the one moment iOS lets the sound back on:
     // unmuted any other time, a playing video is paused instead.
@@ -3584,6 +3598,7 @@ export function useMultiCam(
 
   const pressCancel = (pointerId: number): void => {
     const state = pressOf(pointerId)
+    probe(`pc p=${pointerId} ${state?.mode ?? 'none'}`)
     if (state == null) return
     press.current = null
     settlePress(state)
@@ -4045,12 +4060,14 @@ export function useAutoHide(ms: number): {
     setShown(next)
   }
   const show = useCallback((): void => {
+    if (!shownRef.current) probe('show')
     set(true)
     if (timer.current != null) clearTimeout(timer.current)
     timer.current = null
     if (pressed.current) return
     timer.current = setTimeout(() => {
       timer.current = null
+      probe('hide')
       set(false)
     }, ms)
   }, [ms])
