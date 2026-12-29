@@ -156,12 +156,22 @@ export function ListRow(props: ListRowProps): React.ReactElement {
     />
   )
 
+  const badgeWraps =
+    props.person != null &&
+    badgeLabel != null &&
+    subtitle == null &&
+    props.detail == null &&
+    props.detailContent == null
   const name = (
     <MutedText
       muted={muted}
       fades={fades}
       color={theme.primaryTextColor}
-      style={[styles.title, props.keepTitle === true && styles.keptTitle]}
+      style={[
+        styles.title,
+        props.keepTitle === true && styles.keptTitle,
+        badgeWraps && styles.nameColumn
+      ]}
       numberOfLines={props.titleNumberOfLines ?? 1}
     >
       {title}
@@ -176,12 +186,37 @@ export function ListRow(props: ListRowProps): React.ReactElement {
   const badge = badgeLabel != null && (
     <Badge label={badgeLabel} tone={badgeTone} />
   )
-  const badgeWraps =
-    props.person != null &&
-    badgeLabel != null &&
-    subtitle == null &&
-    props.detail == null &&
-    props.detailContent == null
+  const words = (
+    <>
+      {name}
+      {subtitle != null && (
+        <MutedText
+          muted={muted}
+          fades={fades}
+          color={theme.secondaryTextColor}
+          id={subtitleID}
+          style={styles.subtitle}
+          numberOfLines={subtitleNumberOfLines}
+        >
+          {subtitle}
+        </MutedText>
+      )}
+      {props.detail != null && (
+        <MutedText
+          muted={muted}
+          fades={fades}
+          color={theme.secondaryTextColor}
+          style={styles.subtitle}
+          numberOfLines={1}
+          testID={props.detailTestID}
+        >
+          {props.detail}
+        </MutedText>
+      )}
+      {props.detailContent}
+      {badgeWraps && number}
+    </>
+  )
 
   const content = (
     <>
@@ -200,50 +235,28 @@ export function ListRow(props: ListRowProps): React.ReactElement {
             />
           )
         ))}
-      {badgeWraps ? (
-        <View style={styles.wrapping}>
-          <View style={styles.nameLine}>
-            <View style={styles.nameColumn}>{name}</View>
-            {number}
+      <View
+        style={
+          badgeWraps
+            ? styles.wrapping
+            : props.keepTitle === true
+              ? styles.keptText
+              : styles.text
+        }
+      >
+        {/* A person's name keeps this one place whatever else the row says:
+            a name drawn anew under a finger loses the press on it. */}
+        {props.person == null ? (
+          words
+        ) : (
+          <View style={badgeWraps ? styles.nameLine : styles.lines}>
+            {words}
           </View>
-          {badge}
-        </View>
-      ) : (
-        <>
-          <View
-            style={props.keepTitle === true ? styles.keptText : styles.text}
-          >
-            {name}
-            {subtitle != null && (
-              <MutedText
-                muted={muted}
-                fades={fades}
-                color={theme.secondaryTextColor}
-                id={subtitleID}
-                style={styles.subtitle}
-                numberOfLines={subtitleNumberOfLines}
-              >
-                {subtitle}
-              </MutedText>
-            )}
-            {props.detail != null && (
-              <MutedText
-                muted={muted}
-                fades={fades}
-                color={theme.secondaryTextColor}
-                style={styles.subtitle}
-                numberOfLines={1}
-                testID={props.detailTestID}
-              >
-                {props.detail}
-              </MutedText>
-            )}
-            {props.detailContent}
-          </View>
-          {number}
-          {badge}
-        </>
-      )}
+        )}
+        {badgeWraps && badge}
+      </View>
+      {!badgeWraps && number}
+      {!badgeWraps && badge}
       {toggle ? (
         <View
           style={styles.passive}
@@ -360,6 +373,8 @@ export const getListRowStyles = cacheStyles((theme: Theme) => ({
     minWidth: 0,
     gap: theme.rem(0.125)
   },
+  // A person's name over what is under it, spaced as in `text`.
+  lines: { gap: theme.rem(0.125) },
   // A person's name and badge, as tall as the row's content: the badge goes to
   // a second line exactly when the two and the gap are wider than the box.
   wrapping: {

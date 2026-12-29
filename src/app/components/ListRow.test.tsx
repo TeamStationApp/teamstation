@@ -310,9 +310,9 @@ describe('ListRow', () => {
       expect(getComputedStyle(badge!).alignSelf).equals('flex-start')
 
       const name = saying(NAME)
-      const line = name.parentElement!.parentElement!
+      const line = name.parentElement!
       expect([...box.children]).deep.equals([line, badge])
-      for (const node of [line, name.parentElement!]) {
+      for (const node of [line, name]) {
         const style = getComputedStyle(node)
         expect(style.flexBasis).equals('auto')
         expect(style.minWidth).equals('0px')
@@ -323,11 +323,10 @@ describe('ListRow', () => {
       const lineStyle = getComputedStyle(line)
       expect([lineStyle.flexGrow, lineStyle.flexShrink]).deep.equals(['1', '0'])
       expect(lineStyle.justifyContent).equals('space-between')
-      const column = getComputedStyle(name.parentElement!)
-      expect([column.flexGrow, column.flexShrink]).deep.equals(['0', '1'])
+      const words = getComputedStyle(name)
+      expect([words.flexGrow, words.flexShrink]).deep.equals(['0', '1'])
       expect(getComputedStyle(line).maxWidth).equals('100%')
       // One line, cut with an ellipsis.
-      const words = getComputedStyle(name)
       expect(words.whiteSpace).equals('nowrap')
       expect(words.textOverflow).equals('ellipsis')
       await unmount()
@@ -339,10 +338,7 @@ describe('ListRow', () => {
     const number = { badgeLabel: 'League admin', trailing: '#12' }
     const wrapped = await drawn({ person: PERSON, ...number })
     const line = wrapped.badge!.previousElementSibling!
-    expect([...line.children]).deep.equals([
-      saying(NAME).parentElement,
-      saying('#12')
-    ])
+    expect([...line.children]).deep.equals([saying(NAME), saying('#12')])
     await unmount()
     document.body.replaceChildren()
 
@@ -360,6 +356,50 @@ describe('ListRow', () => {
     expect(badge).equals(null)
     // The picture and the name's column.
     expect(row.childElementCount).equals(2)
-    expect(saying(NAME).parentElement!.parentElement).equals(row)
+    const line = saying(NAME).parentElement!
+    expect(line.parentElement!.parentElement).equals(row)
+    expect(getComputedStyle(line.parentElement!).flexWrap).equals('nowrap')
   })
+
+  // A browser drops a press whose target is gone by the time it ends.
+  const BADGED = { badgeLabel: 'League admin' }
+  const CHANGES: ReadonlyArray<
+    [string, Partial<ListRowProps>, Partial<ListRowProps>]
+  > = [
+    ['a badge comes', {}, BADGED],
+    ['a badge goes', BADGED, {}],
+    ['a subtitle comes under a badge', BADGED, { ...BADGED, subtitle: 'SS' }],
+    ['a subtitle goes from a badge', { ...BADGED, subtitle: 'SS' }, BADGED],
+    ['a second line comes', {}, { detail: 'Two teams' }],
+    ['a second line goes', { detail: 'Two teams' }, {}],
+    [
+      'an affiliation line comes under a badge',
+      BADGED,
+      { ...BADGED, detailContent: <Text>Guardian of Mookie</Text> }
+    ],
+    ['a number comes beside a badge', BADGED, { ...BADGED, trailing: '#12' }],
+    [
+      'a badge goes from beside a number',
+      { ...BADGED, trailing: '#12' },
+      { trailing: '#12' }
+    ]
+  ]
+  for (const [change, before, after] of CHANGES)
+    for (const fadeMuted of [false, true])
+      it(`keeps a person’s name mounted when ${change}${fadeMuted ? ', in a row that fades' : ''}`, async () => {
+        const row = (props: Partial<ListRowProps>): React.ReactElement => (
+          <ListRow
+            title={NAME}
+            person={PERSON}
+            fadeMuted={fadeMuted}
+            onPress={() => undefined}
+            {...props}
+          />
+        )
+        await render(row(before))
+        const name = saying(NAME)
+        await rerender(row(after))
+        expect(name.isConnected).equals(true)
+        expect(saying(NAME)).equals(name)
+      })
 })
