@@ -1,5 +1,5 @@
-import React from 'react'
-import { Pressable, Text, View } from 'react-native'
+import React, { useEffect, useRef } from 'react'
+import { Platform, Pressable, Text, View } from 'react-native'
 import Animated from 'react-native-reanimated'
 
 import type { ParentPreview } from '../../common/groupLinks'
@@ -53,6 +53,18 @@ export function BreakParentSheet(
   const styles = getStyles(theme)
   const reduced = useMotionPreference(true)
   const refused = error !== ''
+  // The button now on show: one replaces the other as the write starts and ends.
+  const button = useRef<React.ComponentRef<typeof Pressable>>(null)
+  const hadFocus = useRef(false)
+  // In a browser the one pressed took the keyboard's focus with it. Once the
+  // write is refused, the one that asks again has it, if nothing else took it.
+  useEffect(() => {
+    if (busy || !hadFocus.current) return
+    hadFocus.current = false
+    const { activeElement, body } = document
+    if (activeElement == null || activeElement === body)
+      (button.current as unknown as HTMLElement).focus({ preventScroll: true })
+  }, [busy])
   // With Reduce Motion on, a refusal under them fades them to their new place.
   const words = useMovedTransition(String(refused))
   const changes = preview.explanation.slice(0, preview.effects.length)
@@ -106,7 +118,19 @@ export function BreakParentSheet(
                 label={confirmLabel}
                 color={danger ? theme.dangerColor : undefined}
                 busy={busy}
-                onPress={onBreak}
+                pressRef={node => {
+                  // Null comes from the one that has faded out.
+                  if (node != null) button.current = node
+                }}
+                onPress={() => {
+                  if (
+                    Platform.OS === 'web' &&
+                    document.activeElement ===
+                      (button.current as unknown as Element)
+                  )
+                    hadFocus.current = true
+                  onBreak()
+                }}
               />
             </InPlaceFade>
             {cancelLabel == null ? (

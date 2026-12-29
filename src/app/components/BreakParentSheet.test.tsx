@@ -132,6 +132,53 @@ describe('parent review cancellation', () => {
       putBack()
     }
   })
+  it('gives a refused button the focus the pressed one had, without a scroll, and takes none otherwise', async () => {
+    const draw = async (busy: boolean, error = ''): Promise<void> => {
+      await redraw(
+        <BreakParentSheet
+          preview={preview}
+          busy={busy}
+          error={error}
+          onKeep={() => {}}
+          onBreak={() => {}}
+        />
+      )
+    }
+    const given: unknown[] = []
+    const { prototype } = window.HTMLElement
+    const own = Object.getOwnPropertyDescriptor(prototype, 'focus')!
+    Object.defineProperty(prototype, 'focus', {
+      ...own,
+      value: function (this: HTMLElement, options?: FocusOptions) {
+        given.push(options)
+        own.value.call(this, options)
+      }
+    })
+    try {
+      for (const focused of [true, false]) {
+        await draw(false)
+        await settle(500)
+        const pressed = find('Break relationship')!
+        if (focused) pressed.focus()
+        else (document.activeElement as HTMLElement).blur()
+        expect(document.activeElement === pressed).equals(focused)
+        await press('Break relationship')
+        await draw(true)
+        await settle(500)
+        // The one pressed has faded out, and the focus went with it.
+        expect(document.contains(pressed)).equals(false)
+        expect(document.activeElement).equals(document.body)
+        given.length = 0
+        await draw(false, 'Relationship changed. Retry.')
+        const again = find('Break relationship')!
+        expect(again).not.equals(pressed)
+        expect(document.activeElement === again).equals(focused)
+        expect(given).deep.equals(focused ? [{ preventScroll: true }] : [])
+      }
+    } finally {
+      Object.defineProperty(prototype, 'focus', own)
+    }
+  })
   it('with Reduce Motion, fades its words to their new place and its panel to its new height', async () => {
     const putBack = preferMotion(true)
     try {
