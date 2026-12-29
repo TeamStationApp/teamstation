@@ -48,6 +48,7 @@
 - fixed: Tests: some of the chat's tests of keeping a reader's place and of holding a message no longer fail on a busy test machine
 - fixed: Tests: the check of how screens move reads what each frame drew, so it no longer reports a place nobody saw
 - fixed: Tests: the check of how screens move no longer takes a text that stays for one that vanished, when the same words stand elsewhere on the page
+- fixed: Undoing a draft pick no longer pushes the pick history down before it moves up: the pick's row and the player's row in the pool now start gently and move together
 - fixed: In the phone apps, buttons draw their icons whole, instead of losing a sliver off the bottom of icons such as Share and the settings gear
 - changed: On the web, what fades in place of something else, such as an icon, a label or a message, slows to a stop instead of fading at a constant rate
 - changed: Test infrastructure: a test can set reduced motion and a phone's safe-area insets on a shared mesh browser through Mason's own emulation

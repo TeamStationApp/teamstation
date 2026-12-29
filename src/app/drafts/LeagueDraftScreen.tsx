@@ -1433,12 +1433,16 @@ export function LeagueDraftScreen({
               }
             />
           </View>
+          {/* Undoing the only pick closes it as the player's row opens in the
+              pool above, on that row's clock. */}
           <Expanding
             ref={historyBlock}
             testID="draft-pick-history"
             open={accepted.length > 0}
             gap={columnGap}
             solid
+            gentleClose
+            closesAsItOpens
             onLayout={historyPlace.handleLayout}
           >
             <PickHistory
