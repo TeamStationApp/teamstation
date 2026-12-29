@@ -1,0 +1,152 @@
+import { Platform } from 'react-native'
+import Animated, { type BaseAnimationBuilder } from 'react-native-reanimated'
+
+import { standing, standingText } from './fadingCopy'
+import { propsAbove, propsOf } from './fiberProps'
+
+/** What the suites that draw a `PeopleCard` read of its rows. */
+
+/** The name `name` as its row shows it now, but for one that is leaving. */
+export function nameNode(name: string): HTMLElement {
+  const found = standing('[dir="auto"]').find(
+    node =>
+      node.textContent === name && node.closest('[aria-hidden="true"]') == null
+  )
+  if (found == null) throw new Error(`no row shows "${name}"`)
+  return found
+}
+
+const BOX = '[data-testid="person-row"]'
+
+/** The box of the row named: the view that eases, slides and is cut. */
+export const boxOf = (name: string): HTMLElement =>
+  nameNode(name).closest<HTMLElement>(BOX)!
+
+/** The view in a row's box that holds what the row shows now. */
+export const contentOf = (box: Element): HTMLElement =>
+  box.children[0] as HTMLElement
+
+/** The copies of old looks drawn over a row. */
+export const copiesOf = (box: Element): HTMLElement[] =>
+  [...box.children].slice(1) as HTMLElement[]
+
+/** How strong a view is drawn, 1 where nothing says. */
+export const strengthOf = (view: HTMLElement): number =>
+  view.style.opacity === '' ? 1 : Number(view.style.opacity)
+
+interface ViewProps {
+  testID?: string
+  layout?: BaseAnimationBuilder
+  exiting?: unknown
+  entering?: unknown
+  style?: unknown
+}
+
+/** What the box of the row named was last drawn with. */
+export const boxProps = (name: string): ViewProps =>
+  propsAbove<ViewProps>(nameNode(name), Animated.View).find(
+    props => props.testID === 'person-row'
+  )!
+
+/** Whether each row named slides, or fades, to a new place in this render. */
+export const moves = (names: readonly string[]): boolean[] =>
+  names.map(name => boxProps(name).layout != null)
+
+/** The same for each line between two rows, in order. */
+export const linesMove = (): boolean[] =>
+  propsOf<ViewProps>(Animated.View)
+    .filter(props => props.testID === 'person-line')
+    .map(props => props.layout != null)
+
+/** A row of one line, one with its badge under a long name, and a line. */
+export const [LINE, UNDER, DIVIDER] = [72, 83, 1]
+
+/** The height of what a row shows now. */
+const natural = (box: Element): number => {
+  const words = standingText(contentOf(box))
+  return words.includes('League admin') &&
+    words.length > 'BRBabe RuthLeague admin'.length
+    ? UNDER
+    : LINE
+}
+
+/** What a row's box is drawn at: the height given to it, or its content's. */
+const drawnAt = (box: HTMLElement): number => {
+  const given = Number.parseFloat(box.style.height)
+  return Number.isNaN(given) ? natural(box) : given
+}
+
+/** A row's box as Reanimated measures it for a slide. */
+export interface Measured {
+  name: string
+  top: number
+  height: number
+}
+
+/**
+ * Has the page lay out the rows of every `PeopleCard` as a browser does, in
+ * the commit that draws them; jsdom lays out nothing. `measured` hears each
+ * box whose place is read. The function returned puts jsdom's own back.
+ */
+export function layOutRows(
+  measured: (row: Measured) => void = () => undefined
+): () => void {
+  const proto = window.HTMLElement.prototype
+  const parent = Object.getOwnPropertyDescriptor(proto, 'offsetParent')!
+  const height = Object.getOwnPropertyDescriptor(proto, 'offsetHeight')!
+  const heightOf = (node: HTMLElement): number | undefined => {
+    if (node.matches(BOX)) return drawnAt(node)
+    const box = node.parentElement
+    if (box?.matches(BOX) !== true || box.children[0] !== node) return undefined
+    // On the phones a text in a box of a set height is laid out no taller
+    // than the box, unless the box scrolls (Yoga's own rule).
+    return Platform.OS === 'web' || box.style.overflowY === 'scroll'
+      ? natural(box)
+      : Math.min(natural(box), drawnAt(box))
+  }
+  Object.defineProperty(proto, 'offsetParent', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return heightOf(this) == null ? null : document.body
+    }
+  })
+  Object.defineProperty(proto, 'offsetHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return Math.round(heightOf(this) ?? 0)
+    }
+  })
+  Object.defineProperty(proto, 'getBoundingClientRect', {
+    configurable: true,
+    value(this: HTMLElement) {
+      const rect = (top: number, size: number): object => ({
+        x: 0,
+        y: top,
+        top,
+        left: 0,
+        width: 300,
+        height: size
+      })
+      const size = heightOf(this)
+      if (!this.matches(BOX)) return rect(0, size ?? 0)
+      const before = [...this.parentElement!.children] as HTMLElement[]
+      const top = before
+        .slice(0, before.indexOf(this))
+        .reduce(
+          (sum, each) => sum + (each.matches(BOX) ? drawnAt(each) : DIVIDER),
+          0
+        )
+      const name =
+        [...contentOf(this).querySelectorAll('[dir="auto"]')].find(
+          node => node.closest('[data-testid="emblem"]') == null
+        )?.textContent ?? ''
+      measured({ name, top, height: size! })
+      return rect(top, size!)
+    }
+  })
+  return () => {
+    Object.defineProperty(proto, 'offsetParent', parent)
+    Object.defineProperty(proto, 'offsetHeight', height)
+    Reflect.deleteProperty(proto, 'getBoundingClientRect')
+  }
+}
