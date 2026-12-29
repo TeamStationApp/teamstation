@@ -7,6 +7,7 @@ import {
   MAX_INTERPOLATION_MS,
   NativeVideoHandle,
   RETURN_REPORT_MS,
+  ROUTE_REPORT_MS,
   RUN_ON_MS,
   SEEKABLE_QUIET_MS
 } from './nativeVideoHandle'
@@ -1700,6 +1701,197 @@ describe('NativeVideoHandle when the app leaves and comes back', function () {
     handle.handleBuffer({ isBuffering: true })
     expect(handle.props.paused).equals(false)
     expect(heard).deep.equals(['pause', 'play'])
+  })
+
+  describe('U44 the audio route is lost with the picture in sight', function () {
+    it('stays paused, whichever is said first, and through a later absence', async function () {
+      for (const routeFirst of [true, false]) {
+        const { handle, heard, turn, says } = await playing()
+        handle.appLeft(false)
+        turn(2000)
+        if (routeFirst) handle.handleAudioBecomingNoisy()
+        else says(false)
+        turn(ROUTE_REPORT_MS)
+        if (routeFirst) says(false)
+        else handle.handleAudioBecomingNoisy()
+        expect(heard).deep.equals(['pause'])
+        expect(handle.interrupted).equals(false)
+        turn(100)
+        handle.appReturned()
+        expect(handle.paused).equals(true)
+        handle.appLeft(true)
+        turn(10_000)
+        handle.appReturned()
+        expect(handle.paused).equals(true)
+        expect(heard).deep.equals(['pause'])
+      }
+    })
+
+    it('stays paused when the stop is said just after Control Center closes', async function () {
+      const { handle, heard, turn, says } = await playing()
+      handle.appLeft(false)
+      handle.handleAudioBecomingNoisy()
+      handle.appReturned()
+      turn(50)
+      says(false)
+      expect(handle.paused).equals(true)
+      expect(heard).deep.equals(['pause'])
+    })
+
+    it('plays on after a stop with the route kept, as for music started there, or lost long before', async function () {
+      for (const lost of [false, true]) {
+        const { handle, turn, says } = await playing()
+        handle.appLeft(false)
+        if (lost) handle.handleAudioBecomingNoisy()
+        turn(ROUTE_REPORT_MS + 1)
+        says(false)
+        expect(handle.interrupted).equals(true)
+        handle.appReturned()
+        expect(handle.paused).equals(false)
+      }
+    })
+
+    it('changes nothing out of sight, on another screen or on Android', async function () {
+      const away = await playing()
+      away.handle.appLeft(false)
+      away.handle.handleAudioBecomingNoisy()
+      away.leave()
+      away.handle.handleAudioBecomingNoisy()
+      expect(away.handle.interrupted).equals(true)
+      away.handle.appReturned()
+      expect(away.handle.paused).equals(false)
+
+      const screen = await playing()
+      screen.handle.external = true
+      screen.handle.appLeft(false)
+      screen.handle.handleAudioBecomingNoisy()
+      expect(screen.handle.paused).equals(false)
+
+      const android = await playing()
+      android.handle.engine = 'exoplayer'
+      android.handle.handleAudioBecomingNoisy()
+      android.says(false)
+      android.handle.handleBuffer({ isBuffering: true })
+      expect(android.handle.paused, 'a stall').equals(false)
+    })
+
+    it('plays on when it went with the other screen in Control Center, whichever is said first', async function () {
+      const said = {
+        route: ({ handle }: Away) => {
+          handle.handleAudioBecomingNoisy()
+        },
+        screen: ({ handle }: Away) => {
+          handle.external = false
+        },
+        stop: ({ says }: Away) => {
+          says(false)
+        }
+      }
+      const orders: Array<Array<keyof typeof said>> = [
+        ['route', 'screen', 'stop'],
+        ['screen', 'route', 'stop'],
+        ['screen', 'stop', 'route'],
+        ['route', 'stop', 'screen'],
+        ['stop', 'screen', 'route']
+      ]
+      for (const order of orders) {
+        const away = await playing()
+        away.handle.external = true
+        away.handle.appLeft(false)
+        away.turn(2000)
+        for (const event of order) {
+          said[event](away)
+          away.turn(100)
+        }
+        expect(away.handle.interrupted, order.join()).equals(true)
+        away.handle.appReturned()
+        expect(away.handle.paused, order.join()).equals(false)
+      }
+    })
+
+    it('stays paused when headphones are lost after the other screen had gone', async function () {
+      const { handle, turn, says } = await playing()
+      handle.external = true
+      handle.appLeft(false)
+      handle.external = false
+      turn(ROUTE_REPORT_MS + 1)
+      handle.handleAudioBecomingNoisy()
+      says(false)
+      expect(handle.interrupted).equals(false)
+      handle.appReturned()
+      expect(handle.paused).equals(true)
+    })
+
+    it('stays paused when it is lost in front just before the app is left', async function () {
+      const orders: Array<(away: Away) => void> = [
+        ({ handle, says }) => {
+          handle.handleAudioBecomingNoisy()
+          says(false)
+          handle.appLeft(false)
+        },
+        ({ handle, says }) => {
+          handle.handleAudioBecomingNoisy()
+          handle.appLeft(false)
+          says(false)
+        },
+        ({ handle, says }) => {
+          says(false)
+          handle.appLeft(false)
+          handle.handleAudioBecomingNoisy()
+        }
+      ]
+      for (const order of orders) {
+        const away = await playing()
+        order(away)
+        expect(away.handle.interrupted).equals(false)
+        away.handle.appLeft(true)
+        away.turn(4000)
+        away.handle.appReturned()
+        expect(away.handle.paused).equals(true)
+        expect(away.heard).deep.equals(['pause'])
+      }
+    })
+
+    it('stays paused when it is said after the return has played the stop on', async function () {
+      for (const stopFirst of [true, false]) {
+        const { handle, heard, turn, says } = await playing()
+        handle.appLeft(false)
+        turn(2000)
+        if (stopFirst) says(false)
+        handle.appReturned()
+        turn(50)
+        if (!stopFirst) says(false)
+        expect(handle.paused, 'played on').equals(false)
+        turn(50)
+        handle.handleAudioBecomingNoisy()
+        expect(handle.paused).equals(true)
+        expect(heard.at(-1)).equals('pause')
+        // The return's own start, said late, starts nothing.
+        says(true)
+        expect(handle.paused).equals(true)
+      }
+    })
+
+    it('stays paused when the picture was stalled or in mid-seek, and is not given back as a stall', async function () {
+      for (const routeFirst of [true, false]) {
+        for (const seeking of [true, false]) {
+          const { handle, calls, heard, turn, says } = await playing()
+          handle.appLeft(false)
+          if (!seeking) handle.handleBuffer({ isBuffering: true })
+          turn(1000)
+          if (routeFirst) handle.handleAudioBecomingNoisy()
+          says(false, seeking)
+          if (!routeFirst) handle.handleAudioBecomingNoisy()
+          handle.handleBuffer({ isBuffering: true })
+          expect(handle.paused).equals(true)
+          expect(handle.interrupted).equals(false)
+          handle.appReturned()
+          expect(handle.paused).equals(true)
+          expect(heard).deep.equals(['pause'])
+          expect(calls).deep.equals([])
+        }
+      }
+    })
   })
 
   it('U22 takes nothing from a picture on another screen', async function () {

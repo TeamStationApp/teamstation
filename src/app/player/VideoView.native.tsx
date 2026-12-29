@@ -250,6 +250,7 @@ export function VideoViewNative(props: VideoViewProps): React.ReactElement {
       // iOS's half of `buffer`; AVPlayer decides for itself when to start.
       preferredForwardBufferDuration={forwardBufferSec(buffer)}
       onReadyForDisplay={handle.handleReadyForDisplay}
+      onAudioBecomingNoisy={handle.handleAudioBecomingNoisy}
       onVideoTracks={handle.handleVideoTracks}
       onAspectRatio={handle.handleAspectRatio}
       onEnd={handle.handleEnd}

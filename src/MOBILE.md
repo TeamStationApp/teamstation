@@ -393,11 +393,14 @@ four times a second. When the app comes back to the front the handle plays on,
 from where it stopped, a picture that was playing when the app left, and leaves
 one the viewer or the app had paused as it was; a full-screen tile waits for the
 grid to start it with the others. A stop under Control Center is played on too.
-AVPlayer says when it has a picture to show and when that goes; the app's patch
-of react-native-video passes on which of the two it was. `ios/patches/` holds
-one patch for this and one for the grid, and `pod install` puts on whichever is
-missing: change neither once it has landed, or a checkout that has the old one
-no longer installs, but add another.
+On an iPhone a stop because the audio route was lost (headphones disconnected)
+with the picture in sight is a pause, unless it went with the other screen
+(AirPlay ended from Control Center): the return then plays the game on, on the
+phone. AVPlayer says when it has a picture to show and when that goes; the app's
+patch of react-native-video passes on which of the two it was. `ios/patches/`
+holds one patch for this and one for the grid, and `pod install` puts on
+whichever is missing: change neither once it has landed, or a checkout that has
+the old one no longer installs, but add another.
 
 Two things about that are worth knowing before changing it:
 

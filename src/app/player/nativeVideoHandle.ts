@@ -116,6 +116,12 @@ export const RETURN_REPORT_MS = 1000
  */
 export const RUN_ON_MS = 3000
 
+/**
+ * How far apart the audio route's loss and the player's stop it caused, or the
+ * other screen's going that caused it, may be said, in either order.
+ */
+export const ROUTE_REPORT_MS = 1000
+
 /** How far past what it could have played a report still carries on. */
 const RUN_SLACK_SEC = 1
 
@@ -332,6 +338,15 @@ export class NativeVideoHandle implements VideoHandle {
   /** The picture is on another screen (AirPlay), which plays on without us. */
   private onOtherScreen = false
 
+  /** When the audio route was lost, the picture in sight. */
+  private routeLostAt: number | null = null
+
+  /** When the other screen last went. */
+  private screenGoneAt: number | null = null
+
+  /** When the player last said that it stopped, whatever became of it. */
+  private saidStoppedAt: number | null = null
+
   /**
    * Whether the app's return plays a picture its absence stopped. Set by the
    * view: false for a grid's tile, which the grid starts with the others.
@@ -407,6 +422,7 @@ export class NativeVideoHandle implements VideoHandle {
     if (this.onOtherScreen === value) return
     this.onOtherScreen = value
     if (value) return
+    this.screenGoneAt = this.clock()
     if (this.leftAt != null) this.markIfPlaying()
   }
 
@@ -416,7 +432,10 @@ export class NativeVideoHandle implements VideoHandle {
    */
   appLeft(background: boolean): void {
     this.leftAt ??= this.clock()
-    if (background) this.outOfSight = true
+    if (background && !this.outOfSight) {
+      this.outOfSight = true
+      this.routeLostAt = null
+    }
     if (this.onOtherScreen) return
     this.markIfPlaying()
   }
@@ -910,6 +929,14 @@ export class NativeVideoHandle implements VideoHandle {
       this.restartRunOn()
     }
     this.reportedPlaying = data.isPlaying
+    // In mid-seek too: iOS says so only of a player that stands still.
+    if (!data.isPlaying) {
+      this.saidStoppedAt = this.clock()
+      if (this.lately(this.routeLostAt)) {
+        this.pause()
+        return
+      }
+    }
     // Android starts its player by itself on the way back, whatever it was
     // told while the app was away. Nobody asked for that.
     if (data.isPlaying && this.props.paused && this.aroundAbsence()) {
@@ -985,6 +1012,28 @@ export class NativeVideoHandle implements VideoHandle {
     this.advance('picture')
     this.emit('canplay')
     this.emit('loadeddata')
+  }
+
+  /**
+   * The audio route went, as when headphones are unplugged or disconnected:
+   * iOS stops the player for it. With the picture in sight that stop is a
+   * pause, as the viewer's own is: whichever of the two is said first, stalled
+   * or not, and though the return has just played it on. Music started from
+   * Control Center takes no route away, so the game plays on after it. Nor is
+   * a route lost as the other screen goes a pause: it is that screen's, and iOS
+   * can say either first.
+   */
+  handleAudioBecomingNoisy = (): void => {
+    if (this.engine !== 'avplayer' || this.outOfSight || this.onOtherScreen)
+      return
+    if (this.lately(this.screenGoneAt)) return
+    this.routeLostAt = this.clock()
+    if (this.lately(this.saidStoppedAt)) this.pause()
+  }
+
+  /** So lately that it and what is said now are one and the same event. */
+  private lately(at: number | null): boolean {
+    return at != null && this.clock() - at <= ROUTE_REPORT_MS
   }
 
   /**
@@ -1207,6 +1256,8 @@ export class NativeVideoHandle implements VideoHandle {
 
   /** A new source: everything known about the last one is now wrong. */
   reset(): void {
+    this.routeLostAt = null
+    this.saidStoppedAt = null
     this.reportedPlaying = false
     this.actuallyPlaying = false
     this.emit('emptied')

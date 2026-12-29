@@ -346,6 +346,23 @@ describe("the phone's picture and the app's absence (U13)", function () {
     change({ isExternalPlaybackActive: false })
     expect(handle!.external).equals(false)
   })
+
+  it('tells the handle of a lost audio route', async function () {
+    await show({ onHandle })
+    await act(async () => {
+      await handle!.play()
+    })
+    const player = drawnVideos.at(-1)!.props as {
+      onAudioBecomingNoisy: () => void
+    }
+    await becomes('inactive')
+    await act(async () => {
+      player.onAudioBecomingNoisy()
+      handle!.handlePlaybackState({ isPlaying: false, isSeeking: false })
+    })
+    await becomes('active')
+    expect(handle!.paused).equals(true)
+  })
 })
 
 describe("the phone tile's start, restart and refill", function () {
