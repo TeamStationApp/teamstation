@@ -62,6 +62,24 @@ const closeRoster = async (): Promise<void> => {
   })
   await waitFor(() => back() == null)
 }
+/**
+ * The page's words, those hidden or fading included: its text, and the labels
+ * a screen reader speaks. `except` leaves out what is under one node.
+ */
+const wordsOnPage = (except?: Element | null): string => {
+  let text = ''
+  const walk = document.createTreeWalker(
+    document.body,
+    window.NodeFilter.SHOW_TEXT
+  )
+  while (walk.nextNode() != null)
+    if (except?.contains(walk.currentNode) !== true)
+      text += walk.currentNode.textContent ?? ''
+  const labels = [...document.querySelectorAll('[aria-label]')]
+    .filter(node => except?.contains(node) !== true)
+    .map(node => node.getAttribute('aria-label'))
+  return [text, ...labels].join('\n')
+}
 /** The lineup slot a batter's row stands in, as its drop target names it. */
 const slotOf = (name: string): string | null =>
   document
@@ -258,6 +276,58 @@ const settingsDrawn = async (
         .join(' | ')}`
     ].join('; ')
   )
+}
+
+/** The roster lists on the page: the one on show, and any still fading out. */
+const rosterLists = (): Element[] => [
+  ...document.querySelectorAll('[data-testid="Edit roster players"]')
+]
+
+/**
+ * Opens the rosters on `side` until `shown` holds, closing and opening them
+ * again as a person would when a busy server refused a read: each opening
+ * reads the roles and both rosters. When it never holds, it says what the
+ * server answered.
+ */
+const openRostersUntil = async (
+  fixture: Fixture,
+  side: 'Away' | 'Home',
+  shown: () => boolean
+): Promise<void> => {
+  const from = fixture.trace.length
+  const deadline = performance.now() + 45_000
+  for (;;) {
+    await press('Open scoring menu')
+    await press('Set Team Rosters')
+    await press('Roster')
+    await press(side)
+    // Opened again too soon, it would drop reads that are only slow.
+    const until = Math.min(performance.now() + 15_000, deadline)
+    while (!shown() && performance.now() < until) await settle()
+    if (shown()) return
+    if (performance.now() >= deadline)
+      throw new Error(
+        `ROSTERS NOT SHOWN on ${side}; trace ${fixture.trace
+          .slice(from)
+          .map(line => line.slice(0, 160))
+          .join(' | ')}`
+      )
+    await closeRoster()
+  }
+}
+
+/** The server's own answer to a read, asked again while it is busy. */
+const serverAnswer = async (
+  fixture: Fixture,
+  path: string
+): Promise<string> => {
+  const deadline = performance.now() + 20_000
+  for (;;) {
+    const response = await fetch(fixture.url + path)
+    const answer = `${response.status} ${await response.text()}`
+    if (response.status !== 503 || performance.now() > deadline) return answer
+    await settle()
+  }
 }
 
 type CountedRead = 'roster' | 'myRoles' | 'player'
@@ -689,33 +759,89 @@ describe('actual App scoring player Settings return', function () {
     )
   })
   it('keeps own-team editing when the opponent roster is read without private names', async function () {
+    this.timeout(SETTINGS_TEST_MS)
+    const endsAt = performance.now() + SETTINGS_TEST_MS
     await withScoringApp(async fixture => {
-      await fixture.roles(['scorekeeper'], 'team', ['away'])
-      await openEditor()
-      // Anybody signed in reads another team's roster, short names only, so
-      // the opponent's is there without the right to manage it. The sheet
-      // reads it behind the rosters it shows, with no loading view.
-      await waitFor(() =>
-        fixture.trace.some(
-          line =>
-            line.includes('/teams/home/roster ') && line.includes('-> 200')
+      // While the scorer manages both teams the opponent's full names are on
+      // the page, so there is something to take away.
+      await openRostersUntil(fixture, 'Home', () => {
+        const [list, ...leaving] = rosterLists()
+        return (
+          leaving.length === 0 &&
+          list?.textContent?.includes('Bryce Harper') === true &&
+          list.querySelector('[aria-label^="Mookie Betts,"]') != null
         )
+      })
+      await closeRoster()
+      await fixture.roles(['scorekeeper'], 'team', ['away'])
+      const from = fixture.trace.length
+      // The sheet reads the roles, and then the rosters by them, behind the
+      // rosters it shows, with no loading view. Full names are asked for only
+      // once the roles are known, so that read of the scorer's own team,
+      // whatever its answer, after roles with none at home, says they have
+      // landed.
+      const rolesLanded = (): boolean => {
+        const since = fixture.trace.slice(from)
+        const roles = since.findIndex(
+          line =>
+            line.startsWith('GET /api/v1/me/roles -> 200 ') &&
+            !line.includes('"home":')
+        )
+        return (
+          roles >= 0 &&
+          since
+            .slice(roles)
+            .some(line =>
+              line.startsWith(
+                'GET /api/v1/teams/away/roster?includeFullNames=true -> '
+              )
+            )
+        )
+      }
+      await openRostersUntil(
+        fixture,
+        'Away',
+        () =>
+          rolesLanded() &&
+          rosterLists().length === 1 &&
+          document.querySelector(
+            '[aria-label^="Mookie Betts,"]:not([aria-disabled="true"])'
+          ) != null
       )
-      expect(
-        document
-          .querySelector('[aria-label^="Mookie Betts,"]')
-          ?.getAttribute('aria-disabled')
-      ).not.equals('true')
+      // The scorer's own team has a Bryce Harper too, and its list fades out
+      // once Home is pressed: that list alone may still hold the name, and only
+      // until it has gone. The opponent's name is nowhere else, hidden or not,
+      // at any look.
+      const [own] = rosterLists()
+      expect(own.textContent).includes('Bryce Harper')
       await press('Home')
-      expect(document.body.textContent).includes(
-        'Player settings are unavailable for this team.'
+      await waitFor(() => {
+        expect(wordsOnPage(own)).not.includes('Bryce Harper')
+        const words = wordsOnPage()
+        return (
+          !words.includes('Bryce Harper') &&
+          words.includes('Bryce H') &&
+          words.includes('Player settings are unavailable for this team.')
+        )
+      })
+      // Anybody signed in reads another team's roster, short names only. The
+      // server is asked itself, now that the role is gone.
+      const plain = await serverAnswer(fixture, '/api/v1/teams/home/roster')
+      expect(plain).matches(/^200 /)
+      expect(plain).includes('Bryce H')
+      expect(plain).not.includes('Harper')
+      const full = await serverAnswer(
+        fixture,
+        '/api/v1/teams/home/roster?includeFullNames=true'
       )
-      expect(document.body.textContent).not.includes('Bryce Harper')
+      expect(full).matches(/^404 /)
+      expect(full).not.includes('Harper')
+      expect(wordsOnPage()).not.includes('Bryce Harper')
       await press('Away')
+      await rosterReady()
+      const pressedAt = performance.now()
       await press('Mookie Betts,')
-      await waitFor(
-        () => document.body.textContent?.includes('JERSEY NUMBER') === true
-      )
+      await settingsDrawn(fixture, pressedAt, endsAt)
     })
   })
   it('returns browser Back across player tabs to the roster and Forward reopens the last tab', async function () {
