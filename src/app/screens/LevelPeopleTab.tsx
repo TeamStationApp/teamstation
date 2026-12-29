@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react'
-import { Text } from 'react-native'
+import React, { useEffect, useMemo, useState } from 'react'
+import { Text, View } from 'react-native'
+import { LayoutAnimationConfig } from 'react-native-reanimated'
 
 import type {
   LevelPeople,
@@ -74,46 +75,56 @@ export function LevelPeopleTab(props: LevelPeopleTabProps): React.ReactElement {
     }
   }, [client, id, kind, reveals])
 
-  if (answer == null)
+  // A league lists its admins and staff only: no family or spectators.
+  const people = useMemo(
+    () =>
+      kind === 'league'
+        ? answer?.people.filter(person => LEAGUE_KEPT.includes(person.section))
+        : answer?.people,
+    [answer, kind]
+  )
+
+  if (answer == null || people == null)
     return (
       <Card>
         <Text style={styles.muted}>{error ?? lstrings.common_loading}</Text>
       </Card>
     )
   return (
-    <PeopleList
-      // A league lists its admins and staff only: no family or spectators.
-      people={
-        kind === 'league'
-          ? answer.people.filter(person => LEAGUE_KEPT.includes(person.section))
-          : answer.people
-      }
-      kept={kind === 'league' ? LEAGUE_KEPT : KEPT}
-      adds={
-        answer.admin && onAddPeople != null
-          ? leagueAdds(kind, peopleAdds(props.name ?? '', onAddPeople))
-          : undefined
-      }
-      onOpen={person => {
-        if (person.self && onOpenPerson != null)
-          return () => {
-            onOpenPerson(person.userId, person.shortName)
+    // Leaving the tab, or losing the right to see it, takes the list whole:
+    // none of its rows fades for that.
+    <LayoutAnimationConfig skipExiting>
+      <View style={styles.list}>
+        <PeopleList
+          people={people}
+          kept={kind === 'league' ? LEAGUE_KEPT : KEPT}
+          adds={
+            answer.admin && onAddPeople != null
+              ? leagueAdds(kind, peopleAdds(props.name ?? '', onAddPeople))
+              : undefined
           }
-        if (person.isPlayer && onOpenPlayer != null)
-          return () => {
-            onOpenPlayer(
-              person.userId,
-              person.shortName,
-              kind === 'division' ? { divisionId: id } : undefined
-            )
-          }
-        if (answer.manages && onOpenPerson != null)
-          return () => {
-            onOpenPerson(person.userId, person.shortName)
-          }
-        return undefined
-      }}
-    />
+          onOpen={person => {
+            if (person.self && onOpenPerson != null)
+              return () => {
+                onOpenPerson(person.userId, person.shortName)
+              }
+            if (person.isPlayer && onOpenPlayer != null)
+              return () => {
+                onOpenPlayer(
+                  person.userId,
+                  person.shortName,
+                  kind === 'division' ? { divisionId: id } : undefined
+                )
+              }
+            if (answer.manages && onOpenPerson != null)
+              return () => {
+                onOpenPerson(person.userId, person.shortName)
+              }
+            return undefined
+          }}
+        />
+      </View>
+    </LayoutAnimationConfig>
   )
 }
 
@@ -130,6 +141,8 @@ function leagueAdds(
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
+  // The page's own gap, between the list's sections.
+  list: { gap: theme.rem(theme.spaceLgRem) },
   muted: {
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.9375),
