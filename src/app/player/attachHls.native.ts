@@ -138,6 +138,8 @@ export function attachHls(
   let resumeAtSec: number | null = null
   const putBack = (): void => {
     opening = false
+    // The stream has opened again: a play from here on is played, not loaded.
+    failed = false
     const at = resumeAtSec
     resumeAtSec = null
     if (at == null || at <= 0) return
@@ -313,6 +315,9 @@ export function attachHls(
       : undefined
 
   session?.sourceSet()
+  // It failed while nobody was attached, or before the last one's reload was
+  // due: it would raise no second error, and playing it shows nothing.
+  if (handle.standingError != null) handle.onError(handle.standingError)
   return () => {
     session?.detach()
     stopJoining?.()

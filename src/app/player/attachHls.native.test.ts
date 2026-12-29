@@ -67,6 +67,11 @@ const serverDown = {
   }
 } as unknown as OnVideoErrorData
 
+/** The server refuses the address itself. */
+const refused: OnVideoErrorData = {
+  error: { errorString: 'HTTP 403 Forbidden' }
+}
+
 describe('a phone watching a live game whose camera is away', function () {
   const realSetTimeout = globalThis.setTimeout
   const realClearTimeout = globalThis.clearTimeout
@@ -103,6 +108,10 @@ describe('a phone watching a live game whose camera is away', function () {
     handle: NativeVideoHandle
     player: ReturnType<typeof androidPlayer>
     gaveUp: () => boolean
+    /** Another screen covers the page, which lets go of its player. */
+    cover: () => void
+    /** The page is shown again. */
+    show: () => void
   }> {
     const handle = new NativeVideoHandle(() => undefined, clock, clock)
     handle.clearBeforeReload = true
@@ -117,18 +126,30 @@ describe('a phone watching a live game whose camera is away', function () {
       viewerWants = false
     })
     let gaveUp = false
-    attachHls(
-      handle,
-      URL,
-      () => {
-        gaveUp = true
-      },
-      { wantsToPlay: () => viewerWants, isLive: () => true }
-    )
+    const show = (): (() => void) =>
+      attachHls(
+        handle,
+        URL,
+        () => {
+          gaveUp = true
+        },
+        { wantsToPlay: () => viewerWants, isLive: () => true }
+      )
+    let detach = show()
     await handle.play()
     handle.handleReadyForDisplay()
     handle.handlePlaybackState({ isPlaying: true, isSeeking: false })
-    return { handle, player, gaveUp: () => gaveUp }
+    return {
+      handle,
+      player,
+      gaveUp: () => gaveUp,
+      cover: () => {
+        detach()
+      },
+      show: () => {
+        detach = show()
+      }
+    }
   }
 
   it('waits at the end of what was written and plays on when the camera is back', async function () {
@@ -340,9 +361,7 @@ describe('a phone watching a live game whose camera is away', function () {
     Date.now = () => now
     try {
       const { handle, player, gaveUp } = await watching()
-      handle.handleError({
-        error: { errorString: 'HTTP 403 Forbidden' }
-      })
+      handle.handleError(refused)
       expect(gaveUp()).equals(true)
       for (let second = 0; second < 200; second++) {
         now += 1000
@@ -619,6 +638,106 @@ describe('a phone watching a live game whose camera is away', function () {
       handle.appReturned()
       expect(handle.paused).equals(false)
       expect(sought(player)).deep.equals([15])
+    })
+
+    describe('and another screen covers it before its player says it failed (U47)', function () {
+      it('is loaded again once and played from its place when it is shown', async function () {
+        const { handle, player, cover, show } = await playingAt15()
+        leave(handle)
+        handle.appReturned()
+        cover()
+        handle.handleError(serverDown)
+        handle.pause()
+        expect(player.loads(), 'nothing loads while covered').equals(0)
+        show()
+        await handle.play()
+        expect(player.loads(), 'the play loads it at once').equals(1)
+        second()
+        expect(player.loads(), 'and only once').equals(1)
+        opened(handle)
+        expect(sought(player)).deep.equals([15])
+        expect(handle.paused).equals(false)
+      })
+
+      it('is loaded again where it was paused, and stays paused', async function () {
+        const { handle, player, cover, show } = await playingAt15()
+        handle.pause()
+        handle.appLeft(true)
+        handle.appReturned()
+        cover()
+        handle.handleError(serverDown)
+        show()
+        second()
+        expect(player.loads()).equals(1)
+        load(handle, 40)
+        handle.handleReadyForDisplay()
+        expect(sought(player)).deep.equals([15])
+        expect(handle.paused).equals(true)
+      })
+
+      it('is loaded again when the cover came between the error and its reload', async function () {
+        const { handle, player, cover, show } = await playingAt15()
+        handle.handleError(serverDown)
+        cover()
+        second()
+        expect(player.loads(), 'the reload went with the page').equals(0)
+        show()
+        second()
+        expect(player.loads()).equals(1)
+      })
+
+      it('is loaded once when it failed before it had opened, and is played as it opens', async function () {
+        const { handle, player, cover, show } = await playingAt15()
+        handle.handleError(serverDown)
+        second()
+        expect(player.loads()).equals(1)
+        handle.handleError(serverDown)
+        cover()
+        show()
+        // The page waits for the metadata before it plays.
+        handle.addEventListener(
+          'loadedmetadata',
+          () => {
+            handle.play().catch(() => undefined)
+          },
+          { once: true }
+        )
+        second()
+        expect(player.loads()).equals(2)
+        load(handle, 40)
+        expect(player.loads(), 'the stream that opened is kept').equals(2)
+        handle.handleReadyForDisplay()
+        expect(handle.paused).equals(false)
+        expect(sought(player)).deep.equals([15])
+      })
+
+      it('is not loaded again once it plays, or once it has been', async function () {
+        const { handle, player, cover, show } = await playingAt15()
+        cover()
+        handle.handleError(serverDown)
+        handle.handlePlaybackState({ isPlaying: true, isSeeking: false })
+        show()
+        second()
+        expect(player.loads(), 'it plays again by itself').equals(0)
+        handle.handleError(serverDown)
+        second()
+        expect(player.loads()).equals(1)
+        cover()
+        show()
+        second()
+        expect(player.loads(), 'the load answered that error').equals(1)
+      })
+
+      it('asks for a new address when that is what failed', async function () {
+        const { handle, player, gaveUp, cover, show } = await playingAt15()
+        cover()
+        handle.handleError(refused)
+        expect(gaveUp()).equals(false)
+        show()
+        expect(gaveUp()).equals(true)
+        second()
+        expect(player.loads()).equals(0)
+      })
     })
 
     it('keeps the place through a reload that fails too, and takes the viewer’s own seek for it', async function () {

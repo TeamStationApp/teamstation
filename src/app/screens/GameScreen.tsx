@@ -186,6 +186,8 @@ export interface GameScreenProps {
   onScoreGame?: (resume?: GamePlaybackReturn) => void
   /** An embedded recording controller; otherwise use this device's camera. */
   recording?: GameRecording
+  /** What hands its player the stream; a test gives its own. */
+  attach?: typeof attachHls
   /**
    * Opens Coach Game on a team the viewer coaches or assists. A coach of both
    * teams picks one first.
@@ -444,6 +446,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     gameId,
     initialTab,
     autoPlay = false,
+    attach = attachHls,
     onTitle,
     initialVideoId,
     startAtSec,
@@ -1767,10 +1770,26 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       landRef.current?.()
     }
     const datesTimer = setTimeout(noDates, MAPPING_WAIT_MS)
-    const detach = attachHls(
+    let attaching = true
+    let refused = false
+    const detach = attach(
       element,
       playbackUrl,
       () => {
+        // The address failed while the page was covered. What waits for this
+        // attachment, a place or a play, waits for the next address instead,
+        // and is written back as below, for a cover or a give-up before then.
+        if (attaching) {
+          refused = true
+          const waiting = resumeAtRef.current
+          if (waiting != null && waiting.videoId === placeFor.current.videoId) {
+            viewerWants.current = waiting.playing || playOnEntry
+            lastTime.current = waiting.sec ?? lastTime.current
+          } else if (playAgain) viewerWants.current = true
+          playAfterAddress.current = playAgain || playOnEntry
+          setAddressAttempt(attempt => attempt + 1)
+          return
+        }
         const gaveUp = gaveUpOn.current
         // Stopped by the app's absence, it is still wanted. Written back, as
         // the new address's player starts with no absence and says `play`
@@ -1813,6 +1832,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           !(startAtSecRef.current != null && startAtSecRef.current > 0)
       }
     )
+    attaching = false
 
     const resume = resumeAtRef.current
     const { videoId, playbackFor: forId } = placeFor.current
@@ -1832,6 +1852,10 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       recovering.current = false
       if (playAttached.current === play) playAttached.current = null
       detach()
+    }
+    if (refused) {
+      stop()
+      return stand
     }
 
     // Picking up where the other angle was, once the new source is attached.
@@ -1979,7 +2003,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       }
     }
     return stand
-  }, [playbackUrl, playerNode, standDown, gameId])
+  }, [playbackUrl, playerNode, standDown, gameId, attach])
 
   /**
    * The other recording, from the same moment, still playing.

@@ -70,6 +70,7 @@
 - fixed: On an iPhone, a live game you paused before leaving the app is still at the moment you paused it when you come back, instead of moving on by up to half a minute or staying black
 - fixed: On the phone apps, a live game you paused before or while you were away from the app keeps that moment when its video address has run out by the time you come back, instead of going to the live moment
 - fixed: On the phone apps, a live game loaded again after a lost connection plays on by itself, instead of sometimes standing paused until you tap it
+- fixed: On the phone apps, a live game whose player failed while you were away from the app loads itself again when you go back to its page from another one, instead of staying black
 - fixed: In the phone apps, with Reduce Motion turned on while a screen is open, a message or panel that comes again on it stays, instead of fading in and then vanishing
 - fixed: In the iPhone app, a schedule block's edge held and dragged in a week of hours stays under the finger, instead of ending up to an hour short of it
 - changed: In a chat, deleting your own message removes it at once instead of after the server answers; if the delete fails, the message comes back and the chat says it did not go through

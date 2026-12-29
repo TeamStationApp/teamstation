@@ -242,6 +242,13 @@ export class NativeVideoHandle implements VideoHandle {
   onUnseen: ((stands: boolean) => void) | null = null
   /** Which phone player this is, for the playback telemetry. */
   engine: 'avplayer' | 'exoplayer' = 'avplayer'
+  /**
+   * The error the player still stands on, until its stream is loaded again or
+   * it says that it plays. A page that is covered lets go of its player, and
+   * the app's return covers it before the player has said what became of it
+   * meanwhile: whoever attaches next asks here, as nobody was listening.
+   */
+  standingError: OnVideoErrorData | null = null
   /** The player's last error, for the playback telemetry to bucket. */
   lastError: OnVideoErrorData | null = null
   /** Where the player's loaded footage ends, in seconds into the stream. */
@@ -1304,7 +1311,10 @@ export class NativeVideoHandle implements VideoHandle {
     // believe a viewer paused something they did not.
     const paused = !data.isPlaying
     // Playing is a picture again, whatever came before it.
-    if (!paused) this.failed = false
+    if (!paused) {
+      this.failed = false
+      this.standingError = null
+    }
     if (paused === this.props.paused) return
     // A player that has run dry is waiting, not paused, as a browser's
     // element is. Android says "not playing" for both, and taking a stall for
@@ -1526,6 +1536,7 @@ export class NativeVideoHandle implements VideoHandle {
 
   handleError = (error: OnVideoErrorData): void => {
     this.lastError = error
+    this.standingError = error
     this.expectPicture(null)
     this.actuallyPlaying = false
     this.reportedPlaying = false
@@ -1607,6 +1618,7 @@ export class NativeVideoHandle implements VideoHandle {
    */
   private handOver(): void {
     if (this.source == null) return
+    this.standingError = null
     if (this.clearBeforeReload) this.player?.setSource(undefined)
     this.player?.setSource(fromStart(this.sourceConfig) ?? { uri: this.source })
   }
@@ -1645,6 +1657,7 @@ export class NativeVideoHandle implements VideoHandle {
     this.bandwidthEstimate = null
     this.streamBitrate = null
     this.lastError = null
+    this.standingError = null
   }
 
   /**
