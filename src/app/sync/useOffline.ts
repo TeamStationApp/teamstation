@@ -6,9 +6,18 @@ import {
   useSyncExternalStore
 } from 'react'
 
-import type { TeamStationClient } from '../../common/api'
+import type { RosterEntry, TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import type { GameState, Side } from '../../common/scoring/state'
+import type { Unrostered } from '../../common/unroster'
 import type { NoticeCovers } from '../components/noticeCovers'
+import { lstrings } from '../locales/strings'
+import {
+  madeByUserId,
+  madeIdsOf,
+  NO_PLAYERS_MADE,
+  type PlayersMade
+} from './cacheStore'
 import { CachingClient, OFFLINE_CREATE_MESSAGE } from './cachingClient'
 import { EDITS_PLACE } from './editsPlace'
 import type { HeldChain, OutboxNotice, OutboxSummary } from './outbox'
@@ -165,6 +174,209 @@ export function useOutboxSummary(
     }
   }, [client, owner])
   return summary
+}
+
+/** The players this phone made, as they stand now; none for a plain client. */
+export function playersMadeBy(
+  client: TeamStationClient | undefined
+): PlayersMade {
+  return client instanceof CachingClient
+    ? client.playersMade()
+    : NO_PLAYERS_MADE
+}
+
+/**
+ * The players this phone made, by the ids it gave them, kept up to date: a
+ * draw has them as they stand then, its first included.
+ */
+export function usePlayersMade(
+  client: TeamStationClient | undefined
+): PlayersMade {
+  const subscribe = useCallback(
+    (changed: () => void) =>
+      client instanceof CachingClient
+        ? client.subscribeOutbox(changed)
+        : () => undefined,
+    [client]
+  )
+  return useSyncExternalStore(
+    subscribe,
+    useCallback(() => playersMadeBy(client), [client])
+  )
+}
+
+/**
+ * The server's user id for the player this phone gave `userId`, once he has
+ * landed; any other id, and his until then, as it is.
+ */
+export function serverUserId(made: PlayersMade, userId: string): string {
+  return madeByUserId(made, userId)?.userId ?? userId
+}
+
+/**
+ * Whether the player this phone gave `userId` still waits to be made on the
+ * server, which knows nobody by it: a read of them fails until it has.
+ */
+export function isUnmade(client: TeamStationClient, userId: string): boolean {
+  return madeByUserId(playersMadeBy(client), userId)?.userId === null
+}
+
+/**
+ * The row of the player `userId` in a roster read from `client`: under the
+ * server's id where the phone made him and he has landed. One who has not
+ * landed is not on the server's roster yet, which says nothing about him: it
+ * fails as something to try again.
+ */
+export function rosterRowOf<Row extends { userId: string }>(
+  client: TeamStationClient,
+  rows: readonly Row[],
+  userId: string
+): Row | undefined {
+  const named = (id: string): Row | undefined =>
+    rows.find(row => String(row.userId) === id)
+  const row = named(userId)
+  if (row != null) return row
+  const player = madeByUserId(playersMadeBy(client), userId)
+  if (player == null) return undefined
+  if (player.userId == null)
+    throw new HttpError('unavailable', lstrings.player_cannot_load)
+  return named(player.userId)
+}
+
+/** Both teams' rosters, by team. */
+type TeamRosters = Readonly<Record<string, readonly RosterEntry[]>>
+
+/** Which of a player's `ids` `side` lists them by, or has them off by. */
+function idOnSide(
+  ids: readonly number[],
+  side: Side | undefined,
+  game: GameState | undefined,
+  off: Unrostered | undefined
+): number | undefined {
+  if (side == null) return undefined
+  const theirs = (id: number): boolean => ids.includes(id)
+  return (
+    game?.liveData.boxscore.teams[side].players.find(theirs) ??
+    off?.[side].find(theirs)
+  )
+}
+
+/**
+ * The gumbo id a player the phone made has in `game`, on `side`: the one his
+ * side lists him by, else the one he is switched off by (`off`), else the
+ * phone's the game holds, else the server's if it holds that, else the
+ * phone's. A switch moves him between the first two under one id, so it never
+ * changes it. `localIds` are the phone's for him (`madeIdsOf`).
+ */
+function madeIdIn(
+  made: PlayersMade,
+  localIds: readonly number[],
+  side: Side | undefined,
+  game: GameState | undefined,
+  off: Unrostered | undefined
+): number {
+  const serverId = made.get(localIds[0])?.serverId
+  if (serverId == null) return localIds[0]
+  const listed = idOnSide([...localIds, serverId], side, game, off)
+  if (listed != null) return listed
+  const players = game?.gameData.players
+  return (
+    localIds.find(id => players?.[id] != null) ??
+    (players?.[serverId] != null ? serverId : localIds[0])
+  )
+}
+
+/**
+ * `rosters`, with who was `created` here since they were read, and one row
+ * for each player the phone made, whichever of his ids a list has him by: its
+ * details as read, its gumbo id the one `game` holds him by (`madeIdIn`,
+ * where `off` is who is switched off) and its user id the server's once he has
+ * landed. Somebody read whose add here still waits has one row too, by the
+ * phone's id where the game has them by it. Everybody else's rows are the same
+ * objects, and with nobody made or created so are the rosters.
+ */
+export function rostersFor(
+  rosters: TeamRosters | undefined,
+  created: TeamRosters,
+  made: PlayersMade,
+  game?: GameState,
+  off?: Unrostered
+): TeamRosters | undefined {
+  const added = Object.keys(created)
+  if (made.size === 0 && added.length === 0) return rosters
+  const teams = game?.gameData.teams
+  const joined = (teamId: string): readonly RosterEntry[] => {
+    const read = rosters?.[teamId] ?? []
+    const here = created[teamId] ?? []
+    const idsHere = new Map(here.map(entry => [entry.userId, entry.gumboId]))
+    const side =
+      teams?.away.id === teamId
+        ? 'away'
+        : teams?.home.id === teamId
+          ? 'home'
+          : undefined
+    const seen = new Set<number | string>()
+    const rows: RosterEntry[] = []
+    const add = (entry: RosterEntry, created: boolean): void => {
+      const localIds =
+        entry.gumboId == null ? [] : madeIdsOf(made, entry.gumboId)
+      const who = localIds[0] ?? entry.userId
+      if (seen.has(who) && (created || localIds.length > 0)) return
+      // Read already, as the person they are, while their add here waits.
+      if (created && seen.has(entry.userId)) return
+      seen.add(who).add(entry.userId)
+      const waiting = created ? undefined : idsHere.get(entry.userId)
+      const gumboId =
+        (waiting == null ? undefined : idOnSide([waiting], side, game, off)) ??
+        (localIds.length === 0
+          ? entry.gumboId
+          : madeIdIn(made, localIds, side, game, off))
+      const userId = made.get(localIds[0])?.userId ?? entry.userId
+      rows.push(
+        gumboId === entry.gumboId && userId === entry.userId
+          ? entry
+          : { ...entry, gumboId, userId }
+      )
+    }
+    // What was read stands for what was created.
+    for (const entry of read) add(entry, false)
+    for (const entry of here) add(entry, true)
+    return rows.length === read.length &&
+      rows.every((row, i) => row === read[i])
+      ? read
+      : rows
+  }
+  return Object.fromEntries(
+    [...new Set([...Object.keys(rosters ?? {}), ...added])].map(teamId => [
+      teamId,
+      joined(teamId)
+    ])
+  )
+}
+
+/**
+ * Who is switched off, each player the phone made once, by the id his row has
+ * in `game` (`rostersFor`): an answer names him by the server's. `off` is the
+ * lists held until now; none as a game is opened.
+ */
+export function switchedOffFor(
+  lists: Unrostered,
+  made: PlayersMade,
+  game: GameState,
+  off?: Unrostered
+): Unrostered {
+  if (made.size === 0) return lists
+  const held = (side: Side): number[] => [
+    ...new Set(
+      lists[side].map(id => {
+        const localIds = madeIdsOf(made, id)
+        return localIds.length === 0
+          ? id
+          : madeIdIn(made, localIds, side, game, off)
+      })
+    )
+  ]
+  return { away: held('away'), home: held('home') }
 }
 
 /**

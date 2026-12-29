@@ -53,6 +53,12 @@ import { usePagedList } from '../hooks/usePagedList'
 import { edgeMarginRem } from '../layout/margins'
 import { lstrings, sprintf } from '../locales/strings'
 import { readWithRetry } from '../retryRead'
+import {
+  isUnmade,
+  rosterRowOf,
+  serverUserId,
+  usePlayersMade
+} from '../sync/useOffline'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import webMusic, { type WalkUpMusic } from '../walkup/walkUpMusic'
 import { WalkUpTab } from '../walkup/WalkUpTab'
@@ -235,6 +241,10 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
   const styles = getStyles(theme)
   const gap = theme.rem(cardGapRem(theme))
 
+  const made = usePlayersMade(client)
+  // Theirs on the server, once a player this phone made has landed. Its stats
+  // and highlights answer an id nobody has with none, not with a refusal.
+  const serverId = serverUserId(made, userId)
   const savedPlayer = useRef<
     { userId: string; entry: RosterEntry; profileName: string } | undefined
   >(undefined)
@@ -257,9 +267,20 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
   const [privateName, setPrivateName] = useState<string>()
   const [privateNameDenied, setPrivateNameDenied] = useState(false)
   const privateNameGeneration = useRef(0)
+  // That name could not be read while the player waited to be made, which
+  // denies nothing: it is read again once they have landed.
+  const [nameWaits, setNameWaits] = useState(false)
+  const [nameReads, setNameReads] = useState(0)
+  useEffect(() => {
+    if (!nameWaits || serverId === userId) return
+    setNameWaits(false)
+    setNameReads(count => count + 1)
+  }, [nameWaits, serverId, userId])
   useEffect(() => {
     let live = true
     const generation = ++privateNameGeneration.current
+    const unmade = isUnmade(client, userId)
+    setNameWaits(false)
     setPrivateName(undefined)
     setPrivateNameDenied(false)
     if (rosterManager === true && forTeam != null) {
@@ -267,8 +288,10 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
         .roster(forTeam, { includeFullNames: true })
         .then(rows => {
           if (!live || privateNameGeneration.current !== generation) return
-          const entry = rows.find(
-            row => String(row.userId) === userId && row.isPlayer
+          const entry = rosterRowOf(
+            client,
+            rows.filter(row => row.isPlayer),
+            userId
           )
           if (entry == null) setPrivateNameDenied(true)
           setPrivateName(
@@ -280,14 +303,15 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
         .catch(() => {
           if (live && privateNameGeneration.current === generation) {
             setPrivateName(undefined)
-            setPrivateNameDenied(true)
+            if (unmade) setNameWaits(true)
+            else setPrivateNameDenied(true)
           }
         })
     }
     return () => {
       live = false
     }
-  }, [client, userId, forTeam, rosterManager])
+  }, [client, userId, forTeam, rosterManager, nameReads])
   const [tab, setTab] = useState<PlayerTab>(initialTab ?? 'videos')
   /**
    * The address is allowed to change this, not only to start it.
@@ -407,9 +431,10 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
       ? 'videos'
       : tab
 
-  // The page's own read of the player failed: one object for each failure.
+  // The page's own read of the player failed: one object for each failure,
+  // with whether the player still waited to be made on the server then.
   const [error, setError] = useState<
-    { message: string; refused: boolean } | undefined
+    { message: string; refused: boolean; unmade: boolean } | undefined
   >(undefined)
   // A profile the viewer may not see, or that is gone: the server answers
   // 404 for both, so that it never says which.
@@ -434,14 +459,14 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
   // Their highlights, a page at a time: every play they are credited on in
   // the games the Videos filter is on. Held here, so that they outlast a turn
   // on another tab; a new filter or player is a new list.
-  const highlightsKey = JSON.stringify([userId, videoFilter])
+  const highlightsKey = JSON.stringify([serverId, videoFilter])
   const showingHighlights = useRef(highlightsKey)
   showingHighlights.current = highlightsKey
   const highlights = usePagedList<PlayerHighlight>({
     listKey: highlightsKey,
     keyOf: highlightKey,
     read: async cursor => {
-      const page = await client.playerHighlights(userId, {
+      const page = await client.playerHighlights(serverId, {
         before: cursor ?? undefined,
         ...videoFilter
       })
@@ -596,7 +621,8 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
                   caught instanceof Error
                     ? caught.message
                     : lstrings.player_cannot_load,
-                refused: isRefusal(caught)
+                refused: isRefusal(caught),
+                unmade: isUnmade(client, userId)
               })
           }
         },
@@ -612,7 +638,7 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
     let cancelled = false
     setLoadingStats(true)
     client
-      .playerStats(userId, filter)
+      .playerStats(serverId, filter)
       .then(loaded => {
         if (!cancelled) setStats(loaded)
       })
@@ -625,7 +651,7 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
     return () => {
       cancelled = true
     }
-  }, [client, userId, filter])
+  }, [client, serverId, filter])
 
   const handedness = player == null ? undefined : battingLine(player)
   const applyVideoFilter = (next: StatFilter): void => {
@@ -666,12 +692,17 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
   const onFailing = useCallback((failing: boolean) => {
     settingsFailing.current = failing
   }, [])
-  const tellFailure = useRef<(message: string) => void>(undefined)
-  tellFailure.current = message => {
+  // Nor on Settings for a player still waiting to be made: that read was
+  // bound to fail, and Settings draws them from the phone's own roster, or
+  // says itself that it cannot. With no signal, the offline line says so.
+  const tellFailure =
+    useRef<(failure: NonNullable<typeof error>) => void>(undefined)
+  tellFailure.current = ({ message, refused, unmade }) => {
+    if (refused || (unmade && shownTab === 'settings')) return
     if (sceneShown && !settingsFailing.current) onNotice?.(message, 'error')
   }
   useEffect(() => {
-    if (error != null && !error.refused) tellFailure.current?.(error.message)
+    if (error != null) tellFailure.current?.(error)
   }, [error])
   const aboveInvite = `${canManage} ${access} ${arranged}`
   const movedInvite = useMovedTransition(aboveInvite)
@@ -861,7 +892,7 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
               <WalkUpTab
                 client={client}
                 teamId={forTeam}
-                userId={userId}
+                userId={serverId}
                 music={music}
                 resolve={walkUp?.resolve}
                 onPick={
@@ -966,6 +997,7 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
                     props.onSettingsSaved?.(entry)
                     if (entry.nameDetails != null) {
                       privateNameGeneration.current++
+                      setNameWaits(false)
                       setPrivateNameDenied(false)
                       setPrivateName(
                         rosterFullName({
