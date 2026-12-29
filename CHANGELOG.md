@@ -377,6 +377,9 @@
 - fixed: A list read again after its first row was deleted elsewhere no longer keeps that row at the top
 - fixed: A game page whose live connection gets no answer tries again after about 6 seconds, instead of showing an old score for half a minute or more
 - fixed: On iPhone and Android, a conversation's message field moves with the keyboard and the attachment drawer as they open and close, instead of jumping ahead of them
+- fixed: On Android, the keyboard no longer covers the field being typed in on a page that scrolls as a whole: the page makes room for the keyboard and scrolls the field above it
+- fixed: On Android, opening a note in the umpire schedule no longer sends the table sideways and leaves the note cut off
+- fixed: On Android, Create Player and Add Another always puts the cursor and keyboard back in First name, and choosing a player to add no longer sometimes leaves the keyboard up over Add to Roster
 
 ## 1.6.2 (2026-12-18)
 

@@ -49,13 +49,15 @@ export function CreatePlayerScreen({
   const first = useRef<React.ComponentRef<typeof TextInput>>(null)
   const problem = playerFormError(value, { nameRequired: true })
   // First name takes focus again once the form can be typed in: a phone refuses
-  // focus to a field that is still disabled. A frame after the commit that
-  // enables it, as Android runs a focus sent in that commit's own turn before
-  // the field is enabled. Not once the coach has gone on: the screen stays
-  // mounted under the next one, Tess, a table she opened at full size, a menu
-  // or a dialog, and its keyboard would rise over them. Nor when they have gone
-  // to another field since the press, as in Tess's column on a wide iPad; a
-  // field that had the focus before it gives way.
+  // focus to a field that is still disabled. The second frame after the commit
+  // that enables it: Android runs a focus ahead of the changes that wait with
+  // it, and the first frame can be asked for before that commit's changes are
+  // queued, so a focus sent in it can find the field disabled and be lost. Not
+  // once the coach has gone on: the screen stays mounted under the next one,
+  // Tess, a table she opened at full size, a menu or a dialog, and its keyboard
+  // would rise over them. Nor when they have gone to another field since the
+  // press, as in Tess's column on a wide iPad; a field that had the focus
+  // before it gives way.
   const refocus = useRef(false)
   const top = useSceneTop()
   const modals = useModalPresence()
@@ -66,7 +68,7 @@ export function CreatePlayerScreen({
   useEffect(() => {
     if (busy || !refocus.current) return
     refocus.current = false
-    const frame = requestAnimationFrame(() => {
+    const move = (): void => {
       if (!onShow.current || modals.open() > 0 || modals.claimed()) return
       if (overlay?.isOpen() === true) return
       const typing = TextInput.State.currentlyFocusedInput()
@@ -75,6 +77,9 @@ export function CreatePlayerScreen({
       // and React Native sends no focus to a field it thinks has it.
       first.current?.blur()
       first.current?.focus()
+    }
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(move)
     })
     return () => {
       cancelAnimationFrame(frame)

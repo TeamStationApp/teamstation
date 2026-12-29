@@ -55,15 +55,13 @@ import {
 import { CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { FieldRowsCard } from '../components/FieldRowsCard'
-import {
-  type NumberColumn,
-  scrollPageToKeyboard
-} from '../components/GridNumberCell'
+import type { NumberColumn } from '../components/GridNumberCell'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { Moved, MoveScope } from '../components/Moved'
 import { MovedReveal } from '../components/MovedReveal'
 import { ControlsBusy } from '../components/RemoveText'
 import { Reveal, useLeaving } from '../components/Reveal'
+import { scrollPageToKeyboard } from '../components/revealAboveKeyboard'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { useScheduleBuild } from '../components/ScheduleBuildModal'
 import type { SpreadsheetHandle } from '../components/SpreadsheetTable'

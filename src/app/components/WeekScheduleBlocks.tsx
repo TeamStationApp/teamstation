@@ -1,4 +1,5 @@
 import React, {
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -22,7 +23,7 @@ import { pillPadding, pillShadow } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { cardThemeOf } from './ActionRow'
 import { startFrames } from './drawnStart'
-import { revealAboveKeyboard, selectAllAfterFocus } from './GridNumberCell'
+import { selectAllAfterFocus } from './GridNumberCell'
 import { useHeaderSlot } from './headerSlot'
 import { FIELD_HEIGHT_REM } from './keyboardGap'
 import {
@@ -32,10 +33,12 @@ import {
   useLockedInk
 } from './LockableInput'
 import { useEasedValue } from './presenceMotion'
+import { revealAboveKeyboard } from './revealAboveKeyboard'
 import {
   SharedMotionPreference,
   useMotionPreference
 } from './useMotionPreference'
+import { ShowWithField } from './usePageKeyboard'
 import { WeekDayDim } from './WeekDayDim'
 import {
   WEEK_COLUMNS,
@@ -380,17 +383,26 @@ export const WeekScheduleBlocks = React.memo(function WeekScheduleBlocks({
     },
     []
   )
-  // A phone's keyboard covers the bottom of the screen; a focused field there
-  // scrolls up above it once the keyboard is up, and so does the message
-  // under it, which must not leave the field behind the header either.
+  // An iPhone's keyboard covers the bottom of the screen; a focused field
+  // there scrolls up above it once the keyboard is up, and so does the message
+  // under it, which must not leave the field behind the header either. On
+  // Android the page does it for every field (`usePageKeyboard`), and is told
+  // here of the message.
+  const showWith = useContext(ShowWithField)
   useEffect(() => {
     if (focusedId == null || Platform.OS === 'web') return
+    const message = (): MessageBox | undefined =>
+      messageName == null ? undefined : messageBoxes.get(messageName)
+    if (Platform.OS === 'android') {
+      const input = inputs.get(focusedId)
+      if (input == null || messageName == null) return
+      return showWith?.(input, message)
+    }
     const reveal = (): void => {
       const scroll = latest.current.scrollToKeyboard
       const input = inputs.get(focusedId)
       if (scroll == null || input == null) return
-      const box =
-        messageName == null ? undefined : messageBoxes.get(messageName)
+      const box = message()
       if (box == null) {
         revealAboveKeyboard(input, scroll)
         return
@@ -410,7 +422,7 @@ export const WeekScheduleBlocks = React.memo(function WeekScheduleBlocks({
     return () => {
       shown.remove()
     }
-  }, [focusedId, messageName, refusals, inputs, messageBoxes])
+  }, [focusedId, messageName, refusals, inputs, messageBoxes, showWith])
 
   const focusField = (key: FieldKey): void => {
     // Held as focused at once: on a phone the old field's blur can reach

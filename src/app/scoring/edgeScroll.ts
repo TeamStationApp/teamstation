@@ -33,7 +33,8 @@ export function edgeScrollVelocity(
 
 /**
  * The page's offset `dtMs` after `offset` at `velocity` px a second, kept
- * between the top and `max`, the furthest the content scrolls.
+ * between the top and `max`, the furthest the content scrolls. A page already
+ * past it, scrolled into the room it makes for a keyboard, is not pulled back.
  */
 export function advanceEdgeScroll(
   offset: number,
@@ -43,5 +44,8 @@ export function advanceEdgeScroll(
 ): number {
   'worklet'
   if (velocity === 0) return offset
-  return Math.max(0, Math.min(max, offset + (velocity * dtMs) / 1000))
+  return Math.max(
+    0,
+    Math.min(Math.max(max, offset), offset + (velocity * dtMs) / 1000)
+  )
 }

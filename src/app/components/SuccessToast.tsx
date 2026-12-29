@@ -203,7 +203,7 @@ export function SuccessToast({
           shown={entry.shown}
           reduced={reduced}
           bottom={bottom}
-          gap={noticeKeyboardGap(theme)}
+          gap={noticeKeyboardGap(theme, Platform.OS)}
           keyboard={keyboard}
           onGone={() => {
             gone(entry.key)

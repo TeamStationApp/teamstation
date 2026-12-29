@@ -21,6 +21,7 @@ describe('the Search dock on a phone', function () {
     setEnabled: (value: boolean) => enabled.push(value)
   }
   const dismissed: unknown[] = []
+  let blurred = 0
   let views: Record<string, Record<string, any>> = {}
   let keyboardVisible = false
   const hideListeners: Array<() => void> = []
@@ -41,7 +42,14 @@ describe('the Search dock on a phone', function () {
   }
 
   before(async function () {
-    stand('react-native', { Platform: platform })
+    stand('react-native', {
+      Platform: platform,
+      Keyboard: {
+        dismiss: () => {
+          blurred += 1
+        }
+      }
+    })
     stand('react-native-keyboard-controller', {
       // One setter for the provider's life, as keyboard-controller's is.
       useKeyboardController: () => controller,
@@ -95,6 +103,7 @@ describe('the Search dock on a phone', function () {
     document.body.replaceChildren()
     enabled.length = 0
     dismissed.length = 0
+    blurred = 0
     views = {}
     keyboardVisible = false
     hideListeners.length = 0
@@ -168,9 +177,15 @@ describe('the Search dock on a phone', function () {
     ).equals(undefined)
   })
 
-  it('puts the keyboard away with its own animation', async function () {
+  it('puts the keyboard away with its own animation, on Android by a blur too', async function () {
     dock.dismissKeyboard()
     await act(async () => undefined)
+    expect(blurred, 'the field that has the focus').equals(1)
     expect(dismissed).deep.equals(['animated'])
+    platform.OS = 'ios'
+    dock.dismissKeyboard()
+    await act(async () => undefined)
+    expect(blurred, 'iOS needs none').equals(1)
+    expect(dismissed).deep.equals(['animated', 'animated'])
   })
 })

@@ -21,7 +21,6 @@ import {
 import { CardThemeScope } from '../components/ActionRow'
 import { BlackoutDatesEditor } from '../components/BlackoutDatesEditor'
 import { DateWindowsEditor } from '../components/DateWindowsEditor'
-import { scrollPageToKeyboard } from '../components/GridNumberCell'
 import { dateArrangement, Moved, MoveScope } from '../components/Moved'
 import {
   FADE_IN,
@@ -29,6 +28,7 @@ import {
   useMovedTransition
 } from '../components/presenceMotion'
 import { Reveal } from '../components/Reveal'
+import { scrollPageToKeyboard } from '../components/revealAboveKeyboard'
 import { SettingToggleRow } from '../components/settings/SettingToggleRow'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
