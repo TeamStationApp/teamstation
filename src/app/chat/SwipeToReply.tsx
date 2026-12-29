@@ -33,8 +33,13 @@ export interface SwipeToReplyProps {
  * list's, so scrolling never replies to anything.
  */
 export function SwipeToReply(props: SwipeToReplyProps): React.ReactElement {
-  return useStill() ? <Stepped {...props} /> : <Eased {...props} />
+  const still = useStill()
+  // In a browser it never is: a long history would pay for a gesture a row.
+  if (!props.enabled && props.swipes !== true) return <>{props.children}</>
+  return still ? <Stepped {...props} /> : <Eased {...props} />
 }
+
+type SwipedProps = Omit<SwipeToReplyProps, 'swipes'>
 
 /** How long it takes back to its place. */
 const back = (reduced: boolean): number => (reduced ? 80 : 200)
@@ -43,7 +48,7 @@ const back = (reduced: boolean): number => (reduced ? 80 : 200)
  * For a row a phone only scrolls past, most often: the drag comes through JS
  * as it is, so its way back can too, and the row draws no animated view.
  */
-function Stepped(props: SwipeToReplyProps): React.ReactElement {
+function Stepped(props: SwipedProps): React.ReactElement {
   const reduced = useMotionPreference(true)
   const [dx, setDx] = useState(0)
   const now = useRef(0)
@@ -86,7 +91,7 @@ function Stepped(props: SwipeToReplyProps): React.ReactElement {
   )
 }
 
-function Eased(props: SwipeToReplyProps): React.ReactElement {
+function Eased(props: SwipedProps): React.ReactElement {
   const reduced = useMotionPreference(true)
   const dx = useSharedValue(0)
   const style = useAnimatedStyle(() => ({
@@ -112,7 +117,7 @@ function Eased(props: SwipeToReplyProps): React.ReactElement {
 }
 
 function Swiped(
-  props: SwipeToReplyProps & {
+  props: SwipedProps & {
     move: (by: number) => void
     goBack: () => void
     /** The message in the view that moves. */
@@ -139,7 +144,6 @@ function Swiped(
       swipe.onFinalize()
     }
   })
-  if (!enabled && props.swipes !== true) return <>{children.props.children}</>
   return <GestureDetector gesture={pan}>{children}</GestureDetector>
 }
 
