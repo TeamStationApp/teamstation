@@ -571,6 +571,13 @@ describe('a play in two lines', function () {
     expect(
       describePlay(
         state.session,
+        [{ type: 'gameFlow', kind: 'closePlay' }],
+        state.session
+      )?.primary
+    ).equals('Play closed')
+    expect(
+      describePlay(
+        state.session,
         [{ type: 'fieldingPlay', fielders: [14], error: 14 }],
         state.session
       )?.primary

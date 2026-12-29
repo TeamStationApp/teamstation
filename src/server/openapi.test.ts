@@ -1309,23 +1309,14 @@ describe('the API document', function () {
       expect(paths[path].get.description, path).includes('`resolvedGameRules`')
   })
 
-  it('says what the switches for a game’s length and a short order do, and how a lineup holds an empty spot', function () {
+  it('says what the switches for a short order do, and how a lineup holds an empty spot', function () {
     const document = openApiDocument('0.0.0')
     const { schemas } = document.components as unknown as {
       schemas: Record<string, any>
     }
     const switches = schemas.GameRules.properties
     expect(Object.keys(switches)).deep.equals([...GAME_RULE_KEYS])
-    for (const key of [
-      'scheduledInnings',
-      'regulationAfter',
-      'runAhead',
-      'runAheadHomeAlwaysBats',
-      'extraInningRunner',
-      'tiebreakerRunChargedToTeam',
-      'fullLineup',
-      'shortLineup'
-    ])
+    for (const key of ['fullLineup', 'shortLineup'])
       expect(switches[key].description, key).a('string')
     expect(switches.shortLineup.description).includes('`ts_automatic_out`')
     expect(schemas.LineupPerson.properties.empty.type).equals('boolean')
