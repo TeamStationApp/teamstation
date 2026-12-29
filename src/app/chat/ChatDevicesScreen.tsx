@@ -15,16 +15,17 @@ import { useUserTopic } from '../hooks/useUserTopic'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import {
+  ApprovalCode,
   DeviceApprovalActions,
-  useDeviceApprovals
+  useDeviceApprovals,
+  useUnseen
 } from './DeviceApprovalPrompt'
 import {
   approveLink,
   type ChatKeysClient,
   ensureEnrolled,
   pendingLinkCode,
-  revokeOtherDevice,
-  spacedCode
+  revokeOtherDevice
 } from './engine/links'
 import type { ChatKeyRecord, ChatKeyStore } from './keyRecord'
 import { keyStore } from './keyStore'
@@ -129,6 +130,13 @@ function ChatDevices(props: ChatDevicesScreenProps): React.ReactElement {
     setRung(value => value + 1)
   }, [])
   useUserTopic('badge', ring, undefined, { readNow: false })
+  // The list is read again for a request that has other digits by now.
+  const { error: refusal, errorFor } = approvals.state
+  const changed =
+    refusal === lstrings.chat_approval_code_changed ? errorFor : undefined
+  useEffect(() => {
+    if (changed != null) setRung(value => value + 1)
+  }, [changed])
   useEffect(() => {
     if (record == null) return
     let live = true
@@ -202,38 +210,21 @@ function ChatDevices(props: ChatDevicesScreenProps): React.ReactElement {
   const devices = listing.devices.filter(device => device.revokedAt == null)
   const links = listing.links.filter(link => link.newDevice.id !== own)
   const holder = record.identity != null
-  const localDecision = (link: (typeof links)[number]): React.ReactElement => (
-    <View style={styles.actions}>
-      <Button
-        label={lstrings.chat_devices_approve}
-        accessibilityLabel={sprintf(
-          lstrings.chat_devices_approve_label,
-          link.newDevice.name
-        )}
-        kind="primary"
-        busy={busy === link.id}
-        disabled={busy != null}
-        onPress={() => {
-          act(link.id, async () => {
-            await approveLink(setup, record, link)
-          })
-        }}
-      />
-      <Button
-        label={lstrings.chat_devices_decline}
-        accessibilityLabel={sprintf(
-          lstrings.chat_devices_decline_label,
-          link.newDevice.name
-        )}
-        kind="text"
-        disabled={busy != null}
-        onPress={() => {
-          act(link.id, async () => {
-            await client.declineChatLink(link.id)
-          })
-        }}
-      />
-    </View>
+  const localDecision = (link: ChatPendingLink): React.ReactElement => (
+    <LocalDecision
+      link={link}
+      busy={busy}
+      onApprove={() => {
+        act(link.id, async () => {
+          await approveLink(setup, record, link)
+        })
+      }}
+      onDecline={() => {
+        act(link.id, async () => {
+          await client.declineChatLink(link.id)
+        })
+      }}
+    />
   )
   const decisionFor = (link: (typeof links)[number]): React.ReactElement => {
     const controller = approvals.controller
@@ -241,7 +232,8 @@ function ChatDevices(props: ChatDevicesScreenProps): React.ReactElement {
     const shared =
       controller != null &&
       (state.ready || (state.settled && state.readError == null && !holder))
-    if (shared) return <DeviceApprovalActions id={link.id} showCode={false} />
+    if (shared)
+      return <DeviceApprovalActions id={link.id} link={link} showCode={false} />
     if (controller != null && !state.settled && !holder)
       return <Text style={styles.muted}>{lstrings.common_loading}</Text>
     return (
@@ -273,7 +265,6 @@ function ChatDevices(props: ChatDevicesScreenProps): React.ReactElement {
         <View style={styles.section}>
           <SectionHeader title={lstrings.chat_devices_requests} />
           {links.map(link => {
-            const code = pendingLinkCode(link)
             return (
               <Card key={link.id} style={styles.request}>
                 <Text style={styles.heading}>
@@ -283,15 +274,10 @@ function ChatDevices(props: ChatDevicesScreenProps): React.ReactElement {
                   {platformName(link.newDevice)} ·{' '}
                   {new Date(link.createdAt).toLocaleString()}
                 </Text>
-                <Text
+                <ApprovalCode
+                  code={pendingLinkCode(link)}
                   style={styles.code}
-                  accessibilityLabel={sprintf(
-                    lstrings.chat_devices_code_label,
-                    code
-                  )}
-                >
-                  {spacedCode(code)}
-                </Text>
+                />
                 <Text style={styles.muted}>
                   {sprintf(
                     lstrings.chat_devices_request_detail,
@@ -359,6 +345,44 @@ function ChatDevices(props: ChatDevicesScreenProps): React.ReactElement {
         </Card>
       </View>
     </Screen>
+  )
+}
+
+/** The buttons of a request that this screen answers itself. */
+function LocalDecision(props: {
+  link: ChatPendingLink
+  /** What the screen is working on: a request's or a device's id. */
+  busy: string | undefined
+  onApprove: () => void
+  onDecline: () => void
+}): React.ReactElement {
+  const { link, busy, onApprove, onDecline } = props
+  const { boxPublicKey, name } = link.newDevice
+  const styles = getStyles(useTheme())
+  const held = useUnseen(boxPublicKey)
+  return (
+    // The buttons belong to the digits above them, and are drawn with them.
+    <View key={`${boxPublicKey} ${held}`} style={styles.actions}>
+      <Button
+        label={lstrings.chat_devices_approve}
+        accessibilityLabel={sprintf(lstrings.chat_devices_approve_label, name)}
+        kind="primary"
+        busy={busy === link.id}
+        disabled={busy != null}
+        onPress={() => {
+          if (!held) onApprove()
+        }}
+      />
+      <Button
+        label={lstrings.chat_devices_decline}
+        accessibilityLabel={sprintf(lstrings.chat_devices_decline_label, name)}
+        kind="text"
+        disabled={busy != null}
+        onPress={() => {
+          if (!held) onDecline()
+        }}
+      />
+    </View>
   )
 }
 

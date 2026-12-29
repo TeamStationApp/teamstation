@@ -796,6 +796,8 @@ export const enUs = {
   chat_approval_on_linked_device:
     'Open this request on a device already approved for chat.',
   chat_approval_later: 'Later',
+  chat_approval_code_changed:
+    'The six digits for this device have changed. Compare the new ones, then approve again.',
   chat_link_again: 'Ask again',
   chat_link_cant_reach: 'I can’t reach my other devices',
   chat_link_done: 'This device is linked.',

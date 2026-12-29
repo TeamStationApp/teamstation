@@ -70,7 +70,11 @@
 - fixed: Notifications stays where it is scrolled to when Pending, Sent or History is pressed, and eases to its place when the new list is too short for it, instead of jumping to the top
 - fixed: Notifications keeps saying why an answer was refused until another answer is taken or the list is asked for again, instead of losing it a moment later
 - fixed: In a browser, the last card of Notifications shows its whole shadow, instead of having it cut off along the bottom
+- changed: The device approval dialog opens with no button focused, with its heading first
 - fixed: Notifications stops saying why an earlier answer was refused once a chat device is approved or declined on its card
+- fixed: Approve and Decline on a chat device's request no longer jump when pressed or when an error shows, and the request no longer turns into "Loading…" as it closes
+- fixed: with two chat devices waiting for approval, the prompt fades from the first to the second instead of switching at once
+- fixed: On Android, a screen reader starts on the device approval dialog's heading and reads each of its lines in turn
 - fixed: Notifications says a list is empty below the reason its last request could not be answered
 - fixed: Notifications and a single notice draw all their text in the app's font, and so does the line a long list shows when its next page cannot load
 - fixed: Team, League and Division management in settings have a line between their rows

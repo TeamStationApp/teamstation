@@ -45,6 +45,11 @@ export function useScreenReaderWatch(): void {
   }, [])
 }
 
+/** Whether one is on, as last heard while `useScreenReaderWatch` is mounted. */
+export function screenReaderOn(): boolean {
+  return reader.on
+}
+
 /** On a phone, moves a screen reader that is on to `node`. */
 export function moveScreenReader(
   node: Parameters<typeof AccessibilityInfo.sendAccessibilityEvent>[0]
