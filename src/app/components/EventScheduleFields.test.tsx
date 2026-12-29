@@ -16,6 +16,7 @@ import {
 } from '../../test/eventScheduleDom'
 import { propsOf } from '../../test/fiberProps'
 import { preferMotion } from '../../test/gameFormDom'
+import { endModalAnimations } from '../../test/heldSheets'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
   EventScheduleFields,
@@ -45,6 +46,24 @@ async function render(): Promise<void> {
     )
   })
 }
+/** Rendered under a shell whose modals take `ms` to go. */
+async function renderLeaving(ms: number): Promise<void> {
+  const host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  await act(async () => {
+    root!.render(
+      <ThemeProvider>
+        <ModalPresenceProvider presence={createModalPresence(ms)}>
+          <Harness />
+        </ModalPresenceProvider>
+      </ThemeProvider>
+    )
+  })
+}
+/** Whether each modal drawn is up, or on its way out. */
+const shown = (): unknown[] =>
+  propsOf<{ visible?: boolean }>(NativeModal).map(({ visible }) => visible)
 
 describe('shared calendar, five-minute wheels and timezone autocomplete', () => {
   for (const picker of ['time', 'endTime'] as const)
@@ -199,20 +218,7 @@ describe('shared calendar, five-minute wheels and timezone autocomplete', () => 
     expect(draft).includes({ date: '2027-04-10', time: '23:30' })
   })
   it('draws its dialogs and its time zones on their way out', async () => {
-    const host = document.createElement('div')
-    document.body.append(host)
-    root = createRoot(host)
-    await act(async () => {
-      root!.render(
-        <ThemeProvider>
-          <ModalPresenceProvider presence={createModalPresence(20)}>
-            <Harness />
-          </ModalPresenceProvider>
-        </ThemeProvider>
-      )
-    })
-    const shown = (): unknown[] =>
-      propsOf<{ visible?: boolean }>(NativeModal).map(({ visible }) => visible)
+    await renderLeaving(20)
     for (const [picker, cancel] of [
       ['date', 'Cancel date picker'],
       ['time', 'Cancel time picker'],
@@ -229,6 +235,43 @@ describe('shared calendar, five-minute wheels and timezone autocomplete', () => 
       expect(shown()).deep.equals([])
     }
   })
+  for (const picker of ['date', 'time', 'timezone'])
+    it(`closes its ${picker} picker on Back or Escape, the value as it was`, async () => {
+      await renderLeaving(20)
+      const before = { ...draft }
+      await pressSchedule(`[data-testid="event-schedule-${picker}"]`)
+      expect(shown()).deep.equals([true])
+      await act(async () => {
+        propsOf<{ onRequestClose: () => void }>(NativeModal)[0].onRequestClose()
+      })
+      expect(shown()).deep.equals([false])
+      expect(draft).deep.equals(before)
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 200))
+      })
+      expect(shown()).deep.equals([])
+    })
+  for (const [next, title] of [
+    ['time', 'Choose time'],
+    ['timezone', 'Choose time zone']
+  ])
+    it(`opens the ${next} picker asked for while the date's leaves once that has gone`, async () => {
+      // Far longer than the test: only the modal's own word ends its way out.
+      await renderLeaving(60_000)
+      await pressSchedule('[data-testid="event-schedule-date"]')
+      await pressSchedule('Cancel date picker')
+      await pressSchedule(`[data-testid="event-schedule-${next}"]`)
+      // Never two at once: iOS drops a modal asked for while another leaves.
+      expect(shown()).deep.equals([false])
+      expect(document.body.textContent).includes('Choose date')
+      expect(document.body.textContent).not.includes(title)
+      await act(async () => {
+        endModalAnimations()
+      })
+      expect(shown()).deep.equals([true])
+      expect(document.body.textContent).includes(title)
+      expect(document.body.textContent).not.includes('Choose date')
+    })
   for (const [reduced, way] of [
     [false, 'slide'],
     [true, 'fade']

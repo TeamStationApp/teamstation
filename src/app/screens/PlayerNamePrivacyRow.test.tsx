@@ -221,6 +221,35 @@ describe('the Player Name Privacy row', function () {
       expect(shown()).deep.equals([])
     })
 
+  it('closes on Back or Escape and saves nothing', async function () {
+    const chosen: unknown[] = []
+    await mount(
+      <ModalPresenceProvider presence={createModalPresence(20)}>
+        <PlayerNamePrivacyRow
+          detail={detailOf()}
+          onChoose={value => {
+            chosen.push(value)
+          }}
+        />
+      </ModalPresenceProvider>
+    )
+    await press('Player Name Privacy, Default, First name, last initial')
+    // Moved off the stored value: what it is on must not be saved.
+    await stop(2)
+    const modals = (): Array<{
+      visible: boolean
+      onRequestClose: () => void
+    }> => propsOf(NativeModal)
+    expect(modals().map(({ visible }) => visible)).deep.equals([true])
+    await act(async () => {
+      modals()[0].onRequestClose()
+    })
+    expect(modals().map(({ visible }) => visible)).deep.equals([false])
+    await settle(200)
+    expect(modals()).deep.equals([])
+    expect(chosen).deep.equals([])
+  })
+
   it('is not offered to anybody but an administrator', async function () {
     await screen(detailOf({ canManage: false }))
     expect(text()).not.include('Player Name Privacy')
