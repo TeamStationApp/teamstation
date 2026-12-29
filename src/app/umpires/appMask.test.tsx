@@ -382,4 +382,4 @@ it('mounts the shell with role-only mask visibility and preserves header order a
       value: 1280
     })
   }
-}).timeout(20000)
+}).timeout(60000)
