@@ -12,12 +12,25 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { signInByCookie } from '../../../rigs/cookieSignIn'
 import { accountOf, clientOf, scopeChat } from './chatNavigation'
 
 /** The app navigation tab with this id, in the floating bar, header or sidebar. */
 const navTab = (id: NavTabId): string => `[data-testid="${navTabId(id)}"]`
 
 const SIDEBAR = '[data-testid="navigation-sidebar"]'
+
+/** How long a page may take to show what a step waits for. */
+const WAIT_MS = 30000
+
+/** Waits until the page holds an element `css` names, seen or not. */
+async function inPage(web: WebSession, css: string): Promise<void> {
+  await web.web.waitFor(
+    (css: string) => document.querySelector(css) !== null,
+    { timeout: WAIT_MS },
+    css
+  )
+}
 
 interface Session {
   m: WebSession['m']
@@ -54,18 +67,10 @@ async function signedIn(
     )
   }
   const web = await ctx.browser({ width: 1440, height: 900 })
-  await web.page.browserContext().setCookie({
-    name: 'ts_session',
-    value: token,
-    domain: new URL(origin).hostname,
-    path: '/',
-    httpOnly: true,
-    secure: true,
-    sameSite: 'Lax'
-  })
   const m = web.m
+  await signInByCookie(ctx, m, observer, async () => token)
   const tap = async (css: string): Promise<void> => {
-    await web.page.waitForSelector(css, { visible: true })
+    await m.assertVisible({ css, timeout: WAIT_MS })
     await m.tapOn({ css, timeout: 15000 })
   }
   return {
@@ -85,13 +90,16 @@ async function messagesAgeConsent(ctx: HarnessContext): Promise<void> {
   await tap(`${SIDEBAR} ${navTab('chat')}`)
   // The age modal's close control, by id.
   await tap('[data-testid="chat-age-close"]')
-  await web.page.waitForFunction(() => location.pathname === '/')
-  assert.equal(await web.page.$('[data-testid="chat-workspace"]'), null)
+  await web.web.waitFor(() => location.pathname === '/', { timeout: WAIT_MS })
+  assert.equal(
+    await web.web.evaluate(
+      () => document.querySelector('[data-testid="chat-workspace"]') === null
+    ),
+    true
+  )
   await tap(`${SIDEBAR} ${navTab('chat')}`)
   await tap('[data-testid="chat-age-adult"]')
-  await web.page.waitForSelector('[data-testid="chat-workspace"]', {
-    timeout: 30000
-  })
+  await inPage(web, '[data-testid="chat-workspace"]')
   // Past the age sheet, messaging asks about notifications.
   await dismissNotificationAskOn(m)
 }
@@ -168,20 +176,20 @@ async function entityChatBackForward(ctx: HarnessContext): Promise<void> {
  */
 async function readyChatWidths(ctx: HarnessContext): Promise<void> {
   const { m, web, origin, source, tap } = await signedIn(ctx)
-  const { page } = web
   await m.openLink({ link: origin + source })
   await tap('[data-testid^="entity-chat-cnv"]')
-  await page.waitForSelector('[data-testid="chat-message-pane"]', {
-    visible: true
+  await m.assertVisible({
+    css: '[data-testid="chat-message-pane"]',
+    timeout: WAIT_MS
   })
   await dismissNotificationAskOn(m)
-  const conversation = new URL(page.url()).pathname
+  const conversation = new URL(await web.web.url()).pathname
   assert(conversation.startsWith('/chat/'))
   const check = async (width: number, tess: boolean): Promise<void> => {
     await web.resize({ width, height: 900 })
     const x = width >= 1216 ? 256 : 0
-    await page.waitForFunction(
-      (x, width, tess) => {
+    await web.web.waitFor(
+      (x: number, width: number, tess: boolean) => {
         const workspace = document.querySelector(
           '[data-testid="chat-workspace"]'
         )
@@ -203,7 +211,7 @@ async function readyChatWidths(ctx: HarnessContext): Promise<void> {
       width,
       tess
     )
-    assert.equal(new URL(page.url()).pathname, conversation)
+    assert.equal(new URL(await web.web.url()).pathname, conversation)
     writeFileSync(
       ctx.artifact(`ready-chat-${width}-tess-${tess ? 'open' : 'closed'}.png`),
       await m.screenshot()
@@ -211,14 +219,14 @@ async function readyChatWidths(ctx: HarnessContext): Promise<void> {
   }
   for (const width of [1215, 1216, 1440]) await check(width, false)
   await tap('[role="button"][aria-label="Ask Tess"]')
-  await page.waitForSelector('[data-testid="Tess column"]')
+  await inPage(web, '[data-testid="Tess column"]')
   for (const width of [1440, 1215, 1216]) await check(width, true)
   await tap('[aria-label="Close Tess"]')
   await check(1216, false)
   await tap('[aria-label="Back"]')
-  await page.waitForFunction(
-    source => location.pathname + location.search === source,
-    {},
+  await web.web.waitFor(
+    (source: string) => location.pathname + location.search === source,
+    { timeout: WAIT_MS },
     source
   )
 }
@@ -230,17 +238,16 @@ async function readyChatWidths(ctx: HarnessContext): Promise<void> {
  */
 async function sharedChromeReturnsToChat(ctx: HarnessContext): Promise<void> {
   const { m, web, origin, room, tap } = await signedIn(ctx)
-  const { page } = web
   const conversation = '/chat/' + room
   await m.openLink({ link: origin + '/' })
   for (const width of [1440, 1215]) {
     await web.resize({ width, height: 900 })
-    await page.waitForFunction(
-      wide =>
+    await web.web.waitFor(
+      (wide: boolean) =>
         (document.querySelector('[data-testid="navigation-sidebar"]') !=
           null) ===
         wide,
-      {},
+      { timeout: WAIT_MS },
       width >= 1216
     )
     await tap(navTab('home'))
@@ -257,16 +264,17 @@ async function sharedChromeReturnsToChat(ctx: HarnessContext): Promise<void> {
     // The Chat tab asks about notifications once per person per browser.
     await dismissNotificationAskOn(m)
     await m.openLink({ link: origin + conversation })
-    await page.waitForSelector('[data-testid="chat-message-history"]')
+    await inPage(web, '[data-testid="chat-message-history"]')
     for (const id of ['home', 'videos', 'schedule'] as const) {
       await tap(navTab(id))
       await tap(navTab('chat'))
-      await page.waitForSelector('[data-testid="chat-message-history"]', {
-        visible: true
+      await m.assertVisible({
+        css: '[data-testid="chat-message-history"]',
+        timeout: WAIT_MS
       })
       await dismissNotificationAskOn(m)
     }
-    assert.equal(new URL(page.url()).pathname, conversation)
+    assert.equal(new URL(await web.web.url()).pathname, conversation)
   }
 }
 

@@ -4,11 +4,8 @@ import { expect } from 'chai'
 
 import { PHONE_BOARD_RATIO } from '../../../../src/app/field/cameraModel'
 import { defineHarness } from '../../../core/spec'
-import {
-  FIELD_SCENE_PROBE,
-  maestroDriver,
-  measuredBoard
-} from '../../../rigs/fieldPointer'
+import { measuredBoard } from '../../../rigs/fieldPointer'
+import { fieldDriver } from '../../../rigs/scoring/scoringPage'
 
 /**
  * The scoring screen in the Mac's Chrome at six phone and tablet sizes: the
@@ -50,11 +47,8 @@ export default defineHarness({
   scenarios: {
     'web-sizes': async ctx => {
       const world = await ctx.fixture('coach-game')
-      const session = await ctx.browser(
-        { width: 375, height: 667 },
-        { beforeLoad: FIELD_SCENE_PROBE }
-      )
-      const { m, page } = session
+      const session = await ctx.browser({ width: 375, height: 667 })
+      const { m, web } = session
       try {
         await m.openLink({ link: ctx.stack.origin })
         await ctx.signIn('scorekeeper', m)
@@ -71,8 +65,8 @@ export default defineHarness({
           [1000, 742]
         ]) {
           await session.resize({ width, height })
-          await page.waitForFunction(
-            (width, height) => {
+          await web.waitFor(
+            (width: number, height: number) => {
               const canvas = document.querySelector(
                 'canvas[data-field-ready="true"]'
               )
@@ -85,13 +79,13 @@ export default defineHarness({
                 document.querySelector('[data-position="C"]') != null
               )
             },
-            {},
+            { timeout: 30000 },
             width,
             height
           )
-          const board = await measuredBoard(maestroDriver(m))
+          const board = await measuredBoard(fieldDriver(m))
           const { menu, card, face, firstControl, deckBottom, stripTop } =
-            await page.evaluate(() => {
+            await web.evaluate(() => {
               const el = (sel: string): Element => document.querySelector(sel)!
               const catcher = el('[data-position="C"]')
               const deck = el('[data-testid="scoring-deck"]')

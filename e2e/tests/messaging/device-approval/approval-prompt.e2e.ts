@@ -43,7 +43,7 @@ async function askFromNewBrowser(
   const { m: a } = await approvedChat(ctx, w, approver)
   await a.openLink({ link: w.f.origin + '/notifications' })
   const { m: b, web } = await unapprovedBrowser(ctx, w, approver)
-  const device = browserName(await web.page.evaluate(() => navigator.userAgent))
+  const device = browserName(await web.web.evaluate(() => navigator.userAgent))
   assert(device.startsWith('Chrome on '), device)
   await b.openLink({ link: w.f.origin + '/chat' })
   await visible(b, 'Waiting for approval…')
