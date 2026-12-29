@@ -7,7 +7,15 @@ import { TeamStationClient } from '../../common/api'
 import type { PlayerNamePrivacy } from '../../common/playerNamePrivacy'
 import { asGroupDetail, type GroupDetail } from '../../common/publicGroups'
 import { propsOf } from '../../test/fiberProps'
-import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
+import {
+  mount,
+  press,
+  redraw,
+  settle,
+  text,
+  unmount
+} from '../../test/gameFormDom'
+import { Expanding } from '../components/Expanding'
 import {
   createModalPresence,
   ModalPresenceProvider
@@ -113,6 +121,35 @@ describe('the Player Name Privacy row', function () {
         })
       )
     ).deep.equals({ subtitle: 'Full name' })
+  })
+
+  it('eases its second line out and in, so the page below moves with it', async function () {
+    const row = (
+      fields?: Parameters<typeof detailOf>[0]
+    ): React.ReactElement => (
+      <PlayerNamePrivacyRow detail={detailOf(fields)} onChoose={() => {}} />
+    )
+    const inherited = 'First name, last initial'
+    const line = (): { open: boolean; gap?: number; appear?: boolean } =>
+      propsOf<{ open: boolean; gap?: number; appear?: boolean }>(Expanding)[0]
+    await mount(row())
+    // Drawn with the screen, it does not grow in; the gap above it, the row's
+    // own between its lines, comes and goes with it.
+    expect(line()).include({ open: true, gap: 2 })
+    expect(line().appear).not.equals(true)
+    expect(text()).include(inherited)
+
+    await redraw(row({ playerNamePrivacy: 'full' }))
+    expect(text()).include('Full name')
+    expect(line().open).equals(false)
+    // Still drawn, with its own words, on its way out.
+    expect(text()).include(inherited)
+    await settle(600)
+    expect(text()).not.include(inherited)
+
+    await redraw(row())
+    expect(line().open).equals(true)
+    expect(text()).include(inherited)
   })
 
   const stop = async (index: number): Promise<void> => {

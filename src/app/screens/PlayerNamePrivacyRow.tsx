@@ -11,6 +11,7 @@ import {
 import type { GroupDetail } from '../../common/publicGroups'
 import { Button } from '../components/Button'
 import { CancelAction } from '../components/CancelAction'
+import { Expanding } from '../components/Expanding'
 import { ListRow } from '../components/ListRow'
 import { PickerDialog } from '../components/PickerDialog'
 import { Wheel } from '../components/Wheel'
@@ -59,7 +60,8 @@ export function PlayerNamePrivacyRow(props: {
   onChoose: (value: PlayerNamePrivacy | null) => void
 }): React.ReactElement {
   const { detail, disabled = false, onChoose } = props
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
   // Apart from the stop: a wheel still settling as the dialog fades out says
   // where it came to rest, and that must not open it again.
   const [open, setOpen] = useState(false)
@@ -75,10 +77,12 @@ export function PlayerNamePrivacyRow(props: {
         title={TITLE}
         subtitle={text.subtitle}
         // Two tied divisions can run long: this line wraps rather than cuts.
+        // It eases in and out, so the page below moves with it. `gap` is the
+        // row's own, between its lines.
         detailContent={
-          text.detail == null ? undefined : (
+          <Expanding open={text.detail != null} gap={theme.rem(0.125)}>
             <Text style={styles.detail}>{text.detail}</Text>
-          )
+          </Expanding>
         }
         accessibilityLabel={[TITLE, text.subtitle, text.detail]
           .filter(line => line != null)
