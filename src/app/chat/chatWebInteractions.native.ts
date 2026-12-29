@@ -44,6 +44,26 @@ export function bindPopupKeys(
 ): () => void {
   return () => {}
 }
+export function bindViewerKeys(
+  _view: unknown,
+  _on: { close: () => void; page: (by: 1 | -1) => void }
+): () => void {
+  return () => {}
+}
+export function bindPageTouches(
+  _view: unknown,
+  _enlarged: boolean
+): () => void {
+  return () => {}
+}
+export function drawView(view: unknown, drawn: boolean): void {
+  const node = view as { setNativeProps?: (props: object) => void } | null
+  node?.setNativeProps?.({ opacity: drawn ? 1 : 0 })
+}
+export function focusView(_view: unknown): void {}
+export function focusWithin(_view: unknown): boolean {
+  return false
+}
 export function isFinePointer(): boolean {
   return false
 }

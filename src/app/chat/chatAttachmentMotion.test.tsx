@@ -60,6 +60,7 @@ import {
 import type { ComposerProps } from './Composer'
 import { TestComposer } from './composer.test.helpers'
 import type { ConversationView } from './engine/engine'
+import { frameClock } from './frameClock.test.helpers'
 import { PinnedMessages } from './PinnedMessages'
 
 function Slid(props: {
@@ -501,8 +502,18 @@ describe('chat attachment motion', () => {
       lay()
       await render(<Slid at={1} />)
       height = 37
-      await render(<Slid at={2} />)
-      const seen = await watch(drawn, 350)
+      // Its two timings begin at one moment, whatever the runner's own clock
+      // has gone on by between them.
+      const clock = frameClock()
+      const seen: Array<ReturnType<typeof drawn>> = []
+      try {
+        await render(<Slid at={2} />)
+        seen.push(drawn())
+        for (const { value } of await clock.sample(drawn, 350, clock.now()))
+          seen.push(value)
+      } finally {
+        clock.stop()
+      }
       expect(seen[0].foot, 'not all of it at once').lessThan(137)
       for (const at of seen) expect(at.foot).at.most(at.below + 0.5)
       expect(seen.at(-1)).deep.equals({ foot: 137, below: 137, opacity: 1 })

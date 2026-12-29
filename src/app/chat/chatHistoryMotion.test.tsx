@@ -344,6 +344,126 @@ describe('chat history motion', () => {
       expect(at()).equals(end())
     })
 
+    for (const os of ['ios', 'android'] as const)
+      it(`rides to the newest row's changed words, and down as they are fewer (${os})`, async () => {
+        const page = await following(20)
+        platform(os)
+        await page.show({ active: true })
+        const told = async (): Promise<void> => {
+          await layOut(
+            page.history().firstElementChild as HTMLElement,
+            page.history().scrollHeight
+          )
+        }
+        const at = (): number => page.history().scrollTop
+        const end = (): number => page.history().scrollHeight - VIEWPORT
+        const rest = async (): Promise<void> => {
+          await settle(500)
+          await act(async () => {
+            page.history().dispatchEvent(new window.Event('scroll'))
+          })
+          await settle(150)
+        }
+        const says = async (id: number, body: string): Promise<void> => {
+          const messages = [...latest]
+          messages[id - 1] = { ...messages[id - 1], body, edited: true }
+          latest = messages
+          await page.update({ messages })
+        }
+        let latest = posts(20)
+        await told()
+        await rest()
+        const before = at()
+        expect(before).equals(end())
+        const row = get('chat-message-row-msg_20')
+        const box = row.parentElement!
+        // Three lines more: there whole, and one ride to them.
+        await says(20, 'Bring the green bases and water. '.repeat(3))
+        const boxes = [
+          ...get('chat-message-body-msg_20').querySelectorAll<HTMLElement>('*')
+        ]
+        expect(
+          boxes.filter(node => node.style.height.endsWith('px')),
+          'nothing in it eases'
+        ).deep.equals([])
+        page.heights.msg_20 = STEP + 60
+        await layOut(row, STEP + 60)
+        await told()
+        const rising = await watch(at)
+        expect(rising).deep.equals([...rising].sort((a, b) => a - b))
+        expect(new Set(rising).size, 'a step a frame').above(4)
+        expect(at()).equals(before + 60)
+        expect(box.style.minHeight, 'no room is held').equals('')
+        await rest()
+        // Fewer again: the row keeps its room until the rows have ridden down.
+        await says(20, 'Post 20')
+        expect(parseFloat(box.style.minHeight)).at.least(STEP + 60)
+        await layOut(row, STEP)
+        const falling = await watch(at)
+        expect(falling).deep.equals([...falling].sort((a, b) => b - a))
+        expect(new Set(falling).size, 'a step a frame').above(4)
+        expect(at()).equals(before)
+        expect(box.style.minHeight, 'and then gives it up').equals('')
+        page.heights.msg_20 = STEP
+        await told()
+        await settle(100)
+        expect(at()).equals(end())
+        // Words that go with a card, and a photo without words that is deleted:
+        // the row is told of at its old height, then a step at a time as the
+        // rest closes. One ride takes the rows all the way.
+        const becomes = async (post: Partial<MessageView>): Promise<void> => {
+          latest = [...latest.slice(0, -1), { ...latest.at(-1)!, ...post }]
+          await page.update({ messages: latest })
+        }
+        const goes: Array<[Partial<MessageView>, Partial<MessageView>]> = [
+          [
+            { body: 'Bring the green bases and water. '.repeat(3) },
+            { body: 'Post 20' }
+          ],
+          [{ body: '' }, { status: 'removed', removedBy: 'author' }]
+        ]
+        for (const [tall, less] of goes) {
+          await rest()
+          await becomes(tall)
+          page.heights.msg_20 = STEP + 160
+          await layOut(row, STEP + 160)
+          await told()
+          await rest()
+          expect(at()).equals(before + 160)
+          await becomes(less)
+          await layOut(row, STEP + 160)
+          expect(parseFloat(box.style.minHeight), 'it waits').above(STEP + 159)
+          const closing: number[] = []
+          for (const left of [140, 100, 50, 0]) {
+            await layOut(row, STEP + left)
+            await settle(30)
+            closing.push(at())
+          }
+          expect(parseFloat(box.style.minHeight), 'held').above(STEP + 159)
+          for (let n = 0; n < 60 && box.style.minHeight !== ''; n++) {
+            await settle(10)
+            closing.push(at())
+          }
+          expect(box.style.minHeight).equals('')
+          expect(at()).equals(before)
+          // The list tells of its shorter content a little later: until then
+          // nothing takes the rows back to the end it had.
+          await settle(100)
+          closing.push(at())
+          page.heights.msg_20 = STEP
+          await told()
+          closing.push(...(await watch(at)))
+          expect(closing).deep.equals([...closing].sort((a, b) => b - a))
+          expect(at(), 'nothing is left to jump').equals(before)
+        }
+        await rest()
+        // Further up, the rows below would go down and come back: at once.
+        await says(18, 'Bring the green bases and water. '.repeat(3))
+        page.heights.msg_18 = STEP + 60
+        await told()
+        expect(at()).equals(end())
+      })
+
     it('puts an iPhone’s follower at the end at once as the chat comes back from a hold', async () => {
       let doubt: number | undefined = 1
       const page = conversation({ messages: posts(20), doubt })
@@ -1495,46 +1615,6 @@ describe('chat history motion', () => {
       const line = saying(lstrings.chat_attachment_failed)[0]
       const coming = await watch(() => seen(line), 220)
       expect(coming.at(-1)).equals(1)
-    })
-
-    it('crossfades a video’s icon and size, and then its box into the player', async () => {
-      let fails = true
-      const clip = file('video/mp4', 'clip.mp4')
-      const opens = async (): Promise<Uint8Array> => {
-        await step(60)
-        if (fails) throw new Error('offline')
-        return new Uint8Array([1])
-      }
-      await render(shown(clip, opens))
-      const button = labelled(
-        sprintf(lstrings.chat_open_attachment, 'clip.mp4')
-      )
-      await press(button)
-      expect(document.querySelector('[role="progressbar"]')).not.equals(null)
-      await settle()
-      expect(document.querySelector('[role="progressbar"]')).equals(null)
-      expect(words()).contains(lstrings.chat_attachment_failed)
-      expect(document.querySelector('video')).equals(null)
-      fails = false
-      await press(labelled(lstrings.common_retry))
-      await settle()
-      expect(document.querySelector('video')).not.equals(null)
-    })
-
-    it('fades the player in over the box, which then goes', async () => {
-      await render(
-        shown(file('video/mp4', 'clip.mp4'), async () => new Uint8Array([1]))
-      )
-      const button = labelled(
-        sprintf(lstrings.chat_open_attachment, 'clip.mp4')
-      )
-      await press(button)
-      await step(20)
-      const video = document.querySelector('video')!
-      expect(button.isConnected, 'the player takes the presses').equals(false)
-      const coming = await watch(() => seen(video), 300)
-      expect(coming.some(at => at > 0 && at < 1)).equals(true)
-      expect(button.isConnected).equals(false)
     })
 
     it('crossfades a document’s icon and its size line, at one width', async () => {

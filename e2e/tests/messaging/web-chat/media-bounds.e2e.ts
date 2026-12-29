@@ -152,19 +152,22 @@ async function videoBounded(
     await m.evalBrowserScript({
       script: `const pane=document.querySelector('[data-testid="chat-message-pane"]'),scroll=[...pane.querySelectorAll('div')].find(n=>getComputedStyle(n).overflowY==='auto');scroll.dispatchEvent(new WheelEvent('wheel',{bubbles:true,deltaY:1}));document.querySelector(${scriptLiteral(bubble)}).scrollIntoView({block:'center'});return true`
     })
-    const verify = async (playing: boolean): Promise<void> => {
+    const verify = async (): Promise<void> => {
       await m.evalBrowserScript({
-        script: `const bubble=document.querySelector(${scriptLiteral(bubble)}),style=getComputedStyle(bubble),b=bubble.getBoundingClientRect();const media=bubble.querySelector(${scriptLiteral(playing ? 'video' : '[aria-label="Open ' + fixture.fileName + '"]')});if(!media)throw new Error('Actual media element missing');const m=media.getBoundingClientRect(),left=b.left+parseFloat(style.paddingLeft)+parseFloat(style.borderLeftWidth||0),right=b.right-parseFloat(style.paddingRight)-parseFloat(style.borderRightWidth||0),pane=document.querySelector('[data-testid="chat-message-pane"]').getBoundingClientRect();if(m.left<left-1||m.right>right+1||b.left<pane.left-1||b.right>pane.right+1)throw new Error('Rendered media exceeds bubble content or message pane');return JSON.stringify({viewport:innerWidth,playing:${playing},mediaContained:true,mediaWidth:m.width,bubbleWidth:b.width,contentWidth:right-left,roundingTolerance:1})`
+        script: `const bubble=document.querySelector(${scriptLiteral(bubble)}),style=getComputedStyle(bubble),b=bubble.getBoundingClientRect();const media=bubble.querySelector(${scriptLiteral('[aria-label="Open ' + fixture.fileName + '"]')});if(!media)throw new Error('Actual media element missing');const m=media.getBoundingClientRect(),left=b.left+parseFloat(style.paddingLeft)+parseFloat(style.borderLeftWidth||0),right=b.right-parseFloat(style.paddingRight)-parseFloat(style.borderRightWidth||0),pane=document.querySelector('[data-testid="chat-message-pane"]').getBoundingClientRect();if(m.left<left-1||m.right>right+1||b.left<pane.left-1||b.right>pane.right+1)throw new Error('Rendered media exceeds bubble content or message pane');return JSON.stringify({viewport:innerWidth,mediaContained:true,mediaWidth:m.width,bubbleWidth:b.width,contentWidth:right-left,roundingTolerance:1})`
       })
     }
-    await verify(false)
+    await verify()
     await m.tapOn({
       css: bubble + ` [aria-label="Open ${fixture.fileName}"]`
     })
     await m.evalBrowserScript({
-      script: `for(let n=0;n<150;n++){const v=document.querySelector(${scriptLiteral(bubble + ' video')});if(v&&v.readyState>=2)return true;await new Promise(r=>setTimeout(r,100))}throw new Error('Normal video playback did not load')`
+      script: `for(let n=0;n<150;n++){const v=document.querySelector(${scriptLiteral('[data-testid="chat-media-viewer"] video')});if(v&&v.readyState>=2)return true;await new Promise(r=>setTimeout(r,100))}throw new Error('Normal video playback did not load')`
     })
-    await verify(true)
+    // It plays full screen, over the bubble and inside the window.
+    await m.evalBrowserScript({
+      script: `const v=document.querySelector('[data-testid="chat-media-viewer"] video').getBoundingClientRect();if(v.left<-1||v.top<-1||v.right>innerWidth+1||v.bottom>innerHeight+1||v.width<innerWidth*0.4)throw new Error('The player exceeds the window: '+JSON.stringify(v));return JSON.stringify(v)`
+    })
     await picture(
       ctx,
       m,
@@ -178,7 +181,7 @@ async function videoBounded(
 export default defineHarness({
   id: 'messaging/web-chat/media-bounds',
   title:
-    'A chat video is sent once, and its thumbnail and player stay inside the bubble',
+    'A chat video is sent once, its thumbnail stays inside the bubble and its player inside the window',
   kind: 'e2e',
   covers: [
     ...CHAT_COVERS,
