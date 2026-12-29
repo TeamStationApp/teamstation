@@ -6,6 +6,7 @@ import type { ParentPreview } from '../../common/groupLinks'
 import type { BreakParentSheetProps } from '../components/BreakParentSheet'
 import { BreakParentSheet } from '../components/BreakParentSheet'
 import { useLatestRequest } from '../hooks/useLatestRequest'
+import { HeldSheet } from '../scoring/useHeldSheet'
 
 /**
  * Breaking a child's parent link from a league or division page: ask the
@@ -87,20 +88,24 @@ export function useBreakParent(
     review,
     error,
     busy: busy || reviewing,
-    sheet:
-      preview == null ? null : (
-        <BreakParentSheet
-          {...copy}
-          preview={preview}
-          busy={busy}
-          error={sheetError}
-          onBreak={apply}
-          onKeep={() => {
-            begin()
-            setPreview(undefined)
-            setSheetError('')
-          }}
-        />
-      )
+    // Held, it slides back down as it came, with what it last showed.
+    sheet: (
+      <HeldSheet>
+        {preview != null && (
+          <BreakParentSheet
+            {...copy}
+            preview={preview}
+            busy={busy}
+            error={sheetError}
+            onBreak={apply}
+            onKeep={() => {
+              begin()
+              setPreview(undefined)
+              setSheetError('')
+            }}
+          />
+        )}
+      </HeldSheet>
+    )
   }
 }

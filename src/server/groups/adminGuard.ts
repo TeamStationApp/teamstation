@@ -56,6 +56,11 @@ export async function effectiveAdminIds(
   ]
 }
 
+/** Why a change of a group's parents is refused when it takes its last administrator. */
+export function leftWithoutAdministrator(kind: GroupRef['kind']): string {
+  return `This change leaves the ${kind} with no administrator, because its parent link carried their authority. Add a direct administrator to the ${kind} first.`
+}
+
 export async function requireAdministrator(
   db: Kysely<Database>,
   ref: GroupRef,

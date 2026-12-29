@@ -4,7 +4,7 @@ import Animated from 'react-native-reanimated'
 
 import type { TeamStationClient } from '../../common/api'
 import type { GroupRef } from '../../common/groupCreation'
-import type { GroupDetail } from '../../common/publicGroups'
+import type { GroupDetail, PublicGroup } from '../../common/publicGroups'
 import { seasonPeriodLabel } from '../../common/seasonTimeFrames'
 import {
   Button,
@@ -87,6 +87,7 @@ export function GroupSettingsScreen({
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
+  const pageGap = theme.rem(PAGE_GAP_REM)
   const { kind, id } = groupRef
   const [read, setDetail] = useState<GroupDetail>()
   const [name, setName] = useState('')
@@ -97,13 +98,21 @@ export function GroupSettingsScreen({
   const [frameSaid, setFrameError] = useState('')
   // A refused move into or out of a season, said under the season row.
   const [seasonSaid, setSeasonError] = useState('')
-  // What brings and takes lines under the rows. With Reduce Motion the card
-  // and what is below it take them inside one fade, rather than jumping.
+  // A parent's review that could not be read, said under the parents.
+  const [parentSaid, setParentError] = useState('')
+  // What brings and takes lines under the rows, and the rows of the page's
+  // relationships. With Reduce Motion the card and what is below it take them
+  // inside one fade, rather than jumping.
   const {
-    drawn: { detail, seasonError, frameError },
+    drawn: { detail, seasonError, frameError, parentError },
     fade
   } = useReducedSwap(
-    { detail: read, seasonError: seasonSaid, frameError: frameSaid },
+    {
+      detail: read,
+      seasonError: seasonSaid,
+      frameError: frameSaid,
+      parentError: parentSaid
+    },
     read == null
       ? undefined
       : [
@@ -112,8 +121,14 @@ export function GroupSettingsScreen({
           read.group.datesOverridden,
           read.group.startsOn,
           read.group.endsOn,
+          ...[
+            read.participatingDivisions,
+            read.competingTeams,
+            read.parents
+          ].map(groups => groups.map(group => group.id).join()),
           seasonSaid,
-          frameSaid
+          frameSaid,
+          parentSaid
         ].join('\n')
   )
   /** Add to season's picker is up. */
@@ -519,7 +534,10 @@ export function GroupSettingsScreen({
                   key={detail.group.id}
                   client={client}
                   teamId={detail.group.id}
+                  teamName={detail.group.name}
                   divisions={detail.participatingDivisions}
+                  managedIds={idsOf(detail.parents)}
+                  gapBefore={pageGap}
                   disabled={busy}
                   onLeft={() => {
                     setRevision(value => value + 1)
@@ -528,22 +546,23 @@ export function GroupSettingsScreen({
                 />
               )}
               {detail.group.kind === 'division' && (
-                <View style={styles.section}>
-                  <ParticipationList
-                    client={client}
-                    owner={{
-                      kind: 'division',
-                      id: detail.group.id,
-                      name: detail.group.name
-                    }}
-                    groups={detail.competingTeams}
-                    disabled={busy}
-                    onLeft={() => {
-                      setRevision(value => value + 1)
-                      onChanged?.()
-                    }}
-                  />
-                </View>
+                <ParticipationList
+                  key={detail.group.id}
+                  client={client}
+                  owner={{
+                    kind: 'division',
+                    id: detail.group.id,
+                    name: detail.group.name
+                  }}
+                  groups={detail.competingTeams}
+                  managedIds={idsOf(detail.children)}
+                  gapBefore={pageGap}
+                  disabled={busy}
+                  onLeft={() => {
+                    setRevision(value => value + 1)
+                    onChanged?.()
+                  }}
+                />
               )}
               {detail.group.kind === 'team' && (
                 <ParentOrganizations
@@ -551,6 +570,9 @@ export function GroupSettingsScreen({
                   teamId={detail.group.id}
                   teamName={detail.group.name}
                   parents={detail.parents}
+                  gapBefore={pageGap}
+                  refused={parentError}
+                  onRefused={setParentError}
                   onLeft={() => {
                     setRevision(value => value + 1)
                     onChanged?.()
@@ -560,11 +582,7 @@ export function GroupSettingsScreen({
             </Animated.View>
           </>
         )}
-        <Reveal
-          shown={error !== ''}
-          gapBefore={theme.rem(PAGE_GAP_REM)}
-          style={styles.page}
-        >
+        <Reveal shown={error !== ''} gapBefore={pageGap} style={styles.page}>
           <Text accessibilityRole="alert" style={styles.error}>
             {error}
           </Text>
@@ -649,6 +667,10 @@ export function settingsTitle(kind: GroupRef['kind']): string {
       ? 'Division Settings'
       : 'Team Settings'
 }
+/** The groups on the other side of a relationship, by id. */
+const idsOf = (groups: PublicGroup[]): ReadonlySet<string> =>
+  new Set(groups.map(group => group.id))
+
 const getStyles = cacheStyles((theme: Theme) => ({
   page: { gap: theme.rem(PAGE_GAP_REM) },
   section: { gap: theme.rem(0.75) },
