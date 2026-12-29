@@ -287,6 +287,7 @@ export default defineHarness({
     'src/app/components/ActionRow.tsx',
     'src/app/components/BreakParentSheet.tsx',
     'src/app/components/FieldRowsCard.tsx',
+    'src/app/components/SheetPanel.tsx',
     'src/app/screens/ParticipationList.tsx',
     'src/app/screens/DivisionParticipations.tsx',
     'src/app/screens/ParentOrganizations.tsx',
