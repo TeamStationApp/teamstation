@@ -4,6 +4,7 @@
 
 - changed: Coach Game says what is unsent, changed elsewhere or offline over the team's name, and what failed in a notice, so the roster no longer moves down
 - changed: the team's name fades in as Coach Game opens, and stays while the game is read again
+- fixed: Coach Game's notice that a player was added waits while a sheet covers it
 - fixed: tapping a player just created on a game's rosters opens his settings, instead of saying his profile is not available
 - fixed: correcting the name of a game-only player made without a signal is saved
 - fixed: a notice on the scoring screen is no longer shrunk too small to read on Android, nor empty at the largest text sizes
