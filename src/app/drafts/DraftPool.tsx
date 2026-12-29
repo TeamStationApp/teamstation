@@ -27,6 +27,7 @@ import { useColumnSide, useRoomBesideColumn } from '../components/Screen'
 import { SegmentedPill } from '../components/SegmentedPill'
 import { FadeTogether, StateCrossFade } from '../components/StateCrossFade'
 import {
+  ENTER_MS,
   MOVE_MS,
   REDUCED_MS,
   useHeld,
@@ -548,11 +549,12 @@ export function DraftPool({
           </FadeTogether>
         </View>
       </PoolTable>
-      {/* Gently, so as the rows come back it does not pull what is below up
-          before they push it down. */}
+      {/* Gently, and in the time a row opens in, so as the rows come back it
+          does not pull what is below up before they push it down. */}
       <Expanding
         testID="draft-pool-none"
         open={rows.length === 0}
+        ms={motion.reducedMotion ? REDUCED_MS : ENTER_MS}
         gentle
         gap={6}
       >
@@ -785,7 +787,8 @@ const PoolRow = React.memo(function PoolRow({
   const shown = useRef(drawn)
   if (open || shown.current == null) shown.current = drawn
   return (
-    <EasingRow open={open} appear={appear}>
+    // Gently: as an undone pick brings a row back, the pick's own closes below.
+    <EasingRow open={open} appear={appear} gentle>
       {drawn == null || shown.current == null ? (
         <View style={{ height: blank }} />
       ) : (
