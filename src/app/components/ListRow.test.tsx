@@ -316,9 +316,12 @@ describe('ListRow', () => {
         const style = getComputedStyle(node)
         expect(style.flexBasis).equals('auto')
         expect(style.flexGrow).equals('1')
-        expect(style.flexShrink).equals('1')
         expect(style.minWidth).equals('0px')
       }
+      // The line must not shrink: Yoga would then take it as 0 wide, and the
+      // badge would never wrap in the apps. The name in it does.
+      expect(getComputedStyle(line).flexShrink).equals('0')
+      expect(getComputedStyle(name.parentElement!).flexShrink).equals('1')
       expect(getComputedStyle(line).maxWidth).equals('100%')
       // One line, cut with an ellipsis.
       const words = getComputedStyle(name)

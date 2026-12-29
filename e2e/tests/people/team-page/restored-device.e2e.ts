@@ -20,6 +20,7 @@ import {
   named,
   type Node,
   percentOf,
+  rowHeight,
   tapStep,
   viewportOf
 } from '../../../rigs/people/restoredDeviceLogic'
@@ -52,7 +53,10 @@ async function keyboardAway(
 }
 
 const WORLD = 'team-restoration'
-/** A badge at its row's top is above the row's middle by more than this, in the tree's own unit. */
+/**
+ * A badge at its row's top is above the row's middle by more than this, and
+ * one under the name makes its row taller by more, in the tree's own unit.
+ */
 const BADGE_OFF = 2
 const LONG_NAME = 'Christian Encarnacion-Strand'
 /** What a visitor's Stats says in place of its players' figures. */
@@ -487,17 +491,19 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
     timeout: 15000
   })
   await m.waitForAnimationToEnd()
+  // iOS reads a row as one button, with no node for its badge: there the row's
+  // height, below, tells a badge under the name from one beside it.
+  let besideHeight: number | undefined
+  await m.takeScreenshot({ path: ctx.artifact('badge-beside-name.png') })
   await ctx.checkpoint(
     'division-people',
     {
       expect: [{ text: '.*Ty Cobb.*' }],
       readBack: async () => {
-        const drawn = buttonAround(
-          (await m.hierarchy()) as Node,
-          'League admin'
-        )
-        // iOS reads a row as one button, with no node for its badge: there
-        // the checkpoint's picture alone shows where the badge sits.
+        const tree = (await m.hierarchy()) as Node
+        besideHeight = rowHeight(tree, 'Ty Cobb')
+        expect(besideHeight, "the short name's row").not.equals(undefined)
+        const drawn = buttonAround(tree, 'League admin')
         if (drawn == null && ctx.surface === 'ios-app') return
         expect(drawn, 'the League admin badge in its row').not.equals(undefined)
         const middle = ({ y, height }: Bounds): number => y + height / 2
@@ -519,14 +525,18 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
     timeout: 15000
   })
   await m.waitForAnimationToEnd()
+  await m.takeScreenshot({ path: ctx.artifact('badge-under-name.png') })
   await ctx.checkpoint(
     'badge-under-name',
     {
       expect: [{ text: `.*${LONG_NAME}.*` }],
       readBack: async () => {
         const tree = (await m.hierarchy()) as Node
+        expect(
+          rowHeight(tree, LONG_NAME),
+          "the long name's row, taller by its badge's line"
+        ).greaterThan(besideHeight! + BADGE_OFF)
         const drawn = buttonAround(tree, 'League admin')
-        // As above: on iOS the picture alone shows it.
         if (drawn == null && ctx.surface === 'ios-app') return
         expect(drawn, 'the League admin badge in its row').not.equals(undefined)
         const name = buttonAround(tree, LONG_NAME)?.text

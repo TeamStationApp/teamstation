@@ -374,15 +374,16 @@ export const getListRowStyles = cacheStyles((theme: Theme) => ({
   },
   // Asks for the name's whole width, so the box can tell whether both fit,
   // and grows, which keeps a badge beside it at the right edge. An `auto`
-  // basis, never `flex: 1`: from a basis of 0, Yoga in the apps would measure
-  // the name as 0 wide and the badge would never go under it.
+  // basis and no shrink: Yoga, in the apps, takes a box's one child that both
+  // grows and shrinks as 0 wide, whatever its basis, and the badge would never
+  // go under the name. `maxWidth` holds a longer name to the box.
   nameLine: {
     flexDirection: 'row',
     alignItems: 'center',
     alignSelf: 'center',
     gap: theme.rem(theme.spaceMdRem),
     flexGrow: 1,
-    flexShrink: 1,
+    flexShrink: 0,
     flexBasis: 'auto',
     minWidth: 0,
     maxWidth: '100%'

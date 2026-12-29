@@ -16,6 +16,7 @@ import {
   named,
   type Node,
   percentOf,
+  rowHeight,
   tapStep,
   viewportOf
 } from './restoredDeviceLogic'
@@ -78,6 +79,26 @@ describe('restored team page phone steps', () => {
         screen({ text: 'League admin', bounds: badge }),
         'League admin'
       )
+    ).equals(undefined)
+  })
+
+  it('measures the row of a name, not a smaller button that shares it', () => {
+    const button = (height: number): Node => ({
+      type: 'Button',
+      text: 'Babe Ruth',
+      bounds: { x: 0, y: 100, width: 300, height }
+    })
+    const words: Node = {
+      type: 'StaticText',
+      text: 'Babe Ruth',
+      bounds: { x: 0, y: 0, width: 300, height: 90 }
+    }
+    expect(
+      rowHeight(screen(button(32), button(72), words), 'Babe Ruth')
+    ).equals(72)
+    expect(rowHeight(screen(words), 'Babe Ruth')).equals(undefined)
+    expect(
+      rowHeight(screen({ type: 'Button', text: 'Babe Ruth' }), 'Babe Ruth')
     ).equals(undefined)
   })
 

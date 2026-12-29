@@ -287,6 +287,18 @@ export function boundsOf(tree: Node, text: string): Bounds | undefined {
 }
 
 /**
+ * The height of the row named `text`: the tallest button of that name. A
+ * badge under a name makes its row taller, which shows on iOS too, where the
+ * tree has no node for the badge.
+ */
+export function rowHeight(tree: Node, text: string): number | undefined {
+  const heights = flatten(tree)
+    .filter(n => isButton(n) && labelled(n, text))
+    .flatMap(n => (n.bounds == null ? [] : [n.bounds.height]))
+  return heights.length === 0 ? undefined : Math.max(...heights)
+}
+
+/**
  * The button drawn around the text `text`, and that text, as boxes: a row and
  * the badge in it. Undefined where the tree has no node of its own for the
  * text, as on iOS, which reads a row as one button.
