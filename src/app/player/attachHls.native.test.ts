@@ -662,6 +662,23 @@ describe('a phone watching a live game whose camera is away', function () {
       expect(handle.paused).equals(true)
     })
 
+    it('U38 still says where a paused picture stood when its player gives up on the address', async function () {
+      const { handle, player, gaveUp } = await playingAt15()
+      handle.pause()
+      handle.appLeft(true)
+      returnAndFail(handle)
+      for (let tries = 0; tries < 3; tries++) {
+        expect(gaveUp()).equals(false)
+        second()
+        at(handle, 28)
+        handle.handleError(lost)
+      }
+      expect(player.loads()).equals(3)
+      expect(gaveUp()).equals(true)
+      expect(handle.pausedPlaceSec).closeTo(15, 0.01)
+      expect(handle.paused).equals(true)
+    })
+
     it('U38 puts a picture paused just after the return back where it was left, though the player had jumped', async function () {
       const { handle, player } = await playingAt15()
       leave(handle)

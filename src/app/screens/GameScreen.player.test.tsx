@@ -1471,7 +1471,8 @@ describe('Videos tab autoplay', function () {
 
   /**
    * The app's absence, as the phone's handle tells the page: a browser's
-   * element has neither `interrupted` nor `leftOffSec`, so they are put on it.
+   * element has neither `interrupted`, `leftOffSec` nor `pausedPlaceSec`, so
+   * they are put on it.
    */
   describe('after the app’s absence', function () {
     this.timeout(20000)
@@ -1507,10 +1508,15 @@ describe('Videos tab autoplay', function () {
           }
         }
       )
-    const mark = (interrupted: boolean, leftOffSec: number | null): void => {
+    const mark = (
+      interrupted: boolean,
+      leftOffSec: number | null,
+      pausedPlaceSec: number | null = null
+    ): void => {
       Object.defineProperties(inline(), {
         interrupted: { configurable: true, value: interrupted },
-        leftOffSec: { configurable: true, value: leftOffSec }
+        leftOffSec: { configurable: true, value: leftOffSec },
+        pausedPlaceSec: { configurable: true, value: pausedPlaceSec }
       })
     }
     const says = async (name: string): Promise<void> => {
@@ -1619,7 +1625,62 @@ describe('Videos tab autoplay', function () {
           else if (then !== 'is covered')
             expect(inline().currentTime, 'no place kept').equals(0)
         })
+
+        it(`U19 opens a ${status} video paused around an absence at its paused place, paused, when its next address ${then}`, async function () {
+          const view = await open(status)
+          await plays()
+          await reaches(37.5)
+          await pauses()
+          mark(false, null, 37.5)
+          ready = 0
+          await givesUp()
+          await next(view)
+          expect(inline().currentTime).equals(37.5)
+          expect(inline().paused).equals(true)
+          await plays()
+          expect(inline().currentTime, 'and plays on from there').equals(37.5)
+        })
       }
+
+    it('U19 keeps no place for a live game paused in front, on a phone too', async function () {
+      await open('live')
+      await plays()
+      await reaches(37.5)
+      await pauses()
+      mark(false, null, null)
+      ready = 0
+      await givesUp()
+      await opens()
+      expect(inline().currentTime).equals(0)
+      expect(inline().paused).equals(true)
+    })
+
+    it('U19 keeps no place for a live game left while still opening', async function () {
+      ready = 0
+      await open('live')
+      await plays()
+      await pauses()
+      mark(false, null, null)
+      await givesUp()
+      inline().currentTime = 100
+      await opens()
+      expect(inline().currentTime, 'where it opens').equals(100)
+      expect(inline().paused).equals(true)
+    })
+
+    it('U19 rejoins a live game at its live point when a reload had stopped it, not the viewer', async function () {
+      await open('live')
+      await plays()
+      await reaches(37.5)
+      // Stopped for the reload, which tells nobody, and then left.
+      inline().pause()
+      mark(false, null, 37.5)
+      ready = 0
+      await givesUp()
+      await opens()
+      expect(inline().currentTime).equals(0)
+      expect(inline().paused).equals(false)
+    })
 
     it('U19 rejoins a live game no absence stopped at its live point', async function () {
       await open('live')

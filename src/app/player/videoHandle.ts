@@ -89,6 +89,12 @@ export interface VideoHandle {
    * lost; null with no absence, or when it was left before it had loaded.
    */
   readonly leftOffSec?: number | null
+  /**
+   * Where a picture paused before or during an absence of the phone app
+   * stands, in seconds, until it plays again; null for any other. A browser's
+   * element has none.
+   */
+  readonly pausedPlaceSec?: number | null
   muted: boolean
   /**
    * How loud, from 0 to 1, under `muted`. A sponsor's reel fades the game

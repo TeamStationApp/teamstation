@@ -1669,8 +1669,9 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
    * The video playing when its player gave up on the address, and whether the
    * viewer was watching it: the new address picks up as it was. A recording
    * resumes at its moment; a live game rejoins at its live point, which the
-   * first play gives, unless the app's absence stopped it: then it resumes
-   * where the viewer left, as a recording does.
+   * first play gives, unless the app's absence stopped it, or the viewer had
+   * paused it before or during one: then it resumes where the viewer left, as
+   * a recording does, and the paused one stays paused.
    */
   const gaveUpOn = useRef<{ videoId: string; live: boolean } | null>(null)
   gaveUpOn.current =
@@ -1777,9 +1778,12 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         // has only this to go by. The place likewise.
         const interrupted = element.interrupted === true
         if (interrupted) viewerWants.current = true
-        lastTime.current = element.leftOffSec ?? lastTime.current
+        // One still wanted is not the viewer's pause: a reload has stopped it.
+        const pausedAt = viewerWants.current ? null : element.pausedPlaceSec
+        lastTime.current = element.leftOffSec ?? pausedAt ?? lastTime.current
         const played = gaveUp != null && lastTimeFor.current === gaveUp.videoId
-        if (gaveUp?.live === true && !(interrupted && played))
+        const keepsPlace = interrupted || pausedAt != null
+        if (gaveUp?.live === true && !(keepsPlace && played))
           playAfterAddress.current = viewerWants.current
         // Only once it has played: before that, a link's moment or a resume
         // still pending is where the new address goes, not the start.

@@ -415,7 +415,8 @@ picture paused before or during the absence, or just after it, keeps its place
 until it plays: a position the player reports from somewhere else, as a live
 AVPlayer does when it fails on the return, is not believed, a reload puts the
 picture back at the place, and a player that moved without failing is sent back
-when it is played.
+when it is played. A new address for it opens there too, still paused
+(`pausedPlaceSec`).
 
 Two things about that are worth knowing before changing it:
 
