@@ -171,3 +171,49 @@ export function inChatWorkspace(
   if (!wide) return false
   return frame == null ? tab === 'chat' : frame.name === 'conversation'
 }
+
+/**
+ * How the chat scenes are keyed at a width, so that the chat on top is the
+ * same scene on both sides of `CHAT_WIDE_WIDTH`: a tablet that is turned keeps
+ * what is open in it, a video playing full screen too.
+ */
+export interface ChatSceneKeys {
+  wide: boolean
+  /**
+   * The chat that was on top as the width last crossed: the key it has as any
+   * other screen, and the one it had then. Wide, that is the workspace's key;
+   * narrower, this chat's.
+   */
+  kept?: { own: string; key: string }
+}
+
+/** A frame's scene key, given the one it has as any other screen (`own`). */
+export function chatSceneKey(
+  keys: ChatSceneKeys,
+  tab: string,
+  frame: Pushed | undefined,
+  own: string
+): string {
+  const { wide, kept } = keys
+  if (inChatWorkspace(tab, frame, wide)) return kept?.key ?? CHAT_WORKSPACE_KEY
+  if (kept == null || frame?.name !== 'conversation') return own
+  if (own === kept.own) return kept.key
+  // Another chat was picked while it was wide, and holds this one's key.
+  return own === kept.key ? `${own}+` : own
+}
+
+/** The keys from a render on in which the width has crossed. */
+export function crossedChatScenes(
+  before: ChatSceneKeys,
+  tab: string,
+  top: Pushed | undefined,
+  own: string
+): ChatSceneKeys {
+  return {
+    wide: !before.wide,
+    kept:
+      top?.name === 'conversation'
+        ? { own, key: chatSceneKey(before, tab, top, own) }
+        : undefined
+  }
+}
