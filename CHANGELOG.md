@@ -6,6 +6,8 @@
 - changed: Test infrastructure: the runner uses Mason's 2.15.0 client and resizes a shared browser's page, so tests that change the window's size run there instead of being skipped
 - changed: Test infrastructure: the tests of the sidebar's width, chat approval, the people picker, the roster and the scoring screen's framing run on shared browsers
 - changed: Test infrastructure: the runner uses Mason's 2.14.1 client, and a browser test reads what the page asked for, what it was answered and what its sockets carried from Mason's network log, so the tests that were waiting for that log run on the shared mesh browsers
+- changed: Coach Game says what is unsent, changed elsewhere or offline over the team's name, and what failed in a notice, so the roster no longer moves down
+- changed: the team's name fades in as Coach Game opens, and stays while the game is read again
 - changed: Add People eases what changes as you use it: the accounts found, those chosen, the messages, the roles Admin turns on and the buttons under them
 - changed: While scoring, the prompt over the field fades in and out, and eases to its new words and size
 - changed: While scoring, Done eases between dim and lit; on the phones so do the pitch, More and Ball in Play buttons
@@ -26,6 +28,8 @@
 - fixed: On a slow connection, a guardian just added or removed stays so in the guardians sheet and on Player Settings, instead of an older list or an error taking its place
 - fixed: correcting the name of a game-only player made without a signal is saved
 - fixed: Coach Game's plan counts a player just created on a game's rosters as the same player in the team's other games that day
+- fixed: a notice on the scoring screen is no longer shrunk too small to read on Android, and follows the phone's text size
+- fixed: on an iPhone, Coach Game's notice that a player was added no longer touches the line over the buttons
 - fixed: The rosters sheet leaves no empty gap above the players when there is no next batter to choose
 - fixed: In the Android app, the names on the field's nameplates draw whole, instead of losing the bottom of letters such as g and y
 - changed: Tests: the two unit test jobs share the test files by how long they take, and start the slowest first, so neither runs close to its time limit
