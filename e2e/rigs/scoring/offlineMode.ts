@@ -15,7 +15,8 @@ export interface OfflineDevice {
  * already open working, and the server goes on answering on it. So the API's
  * requests are blocked as well, and one is sent to see it refused.
  *
- * An open WebSocket stays uncut: what the server sends on it still arrives.
+ * An open WebSocket is not closed. It goes silent, and what was asked on it
+ * meanwhile is answered once the browser is online again.
  */
 export async function setOfflineMode(
   m: OfflineDevice,

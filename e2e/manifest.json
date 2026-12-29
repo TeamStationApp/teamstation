@@ -42731,6 +42731,37 @@
       "file": "e2e/tests/platform/browser/observation.integration.ts"
     },
     {
+      "id": "platform/browser/offline-socket#silent-or-not",
+      "title": "A Mason browser that is offline by emulation keeps its open WebSocket, which goes silent",
+      "kind": "integration",
+      "covers": [
+        "e2e/rigs/networkCut.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 1,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/browser/offline-socket",
+      "file": "e2e/tests/platform/browser/offline-socket.integration.ts"
+    },
+    {
       "id": "platform/browser/resize#keeps-touch",
       "title": "A Mason browser’s page takes another size, and taps, pictures and touch follow",
       "kind": "integration",
