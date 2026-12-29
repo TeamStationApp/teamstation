@@ -21,7 +21,11 @@ import { routePath } from './navigation/routes'
 import { showRoute } from './navigation/useAddressBar'
 import { RELEASE_TIMEOUT_MS } from './platform/pushState'
 import type { StoredUser } from './platform/storedUser'
-import type { DocumentStore, StoredDocument } from './sync/cacheStore'
+import {
+  type DocumentStore,
+  NO_PLAYERS_MADE,
+  type StoredDocument
+} from './sync/cacheStore'
 import { HOME_DIVISIONS, HOME_LISTS } from './sync/documentKeys'
 
 const ICHIRO: StoredUser = {
@@ -50,6 +54,7 @@ function memoryCaches(): {
       files.set(userId, file)
       return {
         read: async key => file.get(key),
+        playersMade: () => NO_PLAYERS_MADE,
         atomically: async () => {
           throw new Error('This file keeps no outbox')
         },
