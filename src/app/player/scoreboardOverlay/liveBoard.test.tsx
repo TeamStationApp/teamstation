@@ -28,6 +28,7 @@ import {
   usePlayheadStep
 } from './usePlayheadStep'
 import {
+  rereadWallTimeline,
   type TimelineWanted,
   useWallTimeline,
   useWallTimelines,
@@ -244,6 +245,74 @@ describe('the live wall timeline (U36)', function () {
     expect(server.asked.filter(one => one.path.includes('v1')).length).equals(
       before + 1
     )
+  })
+
+  it('reads a finished video whole again, and only that one, as the game clock settles it', async function () {
+    const { server, client, clock, out } = setup()
+    const asks = (id: string): number =>
+      server.asked.filter(one => one.path === `/videos/${id}/wall-timeline`)
+        .length
+    server.timelines.set('v1', wallTimelineOf([[0, OVERLAY_T0]], false))
+    server.timelines.set('v2', wallTimelineOf([[0, OVERLAY_T0 + 9]], false))
+    await render(
+      <Timelines
+        client={client}
+        videos={[
+          { id: 'v1', live: false },
+          { id: 'v2', live: false }
+        ]}
+        schedule={clock.schedule}
+        out={out}
+      />
+    )
+    await flush()
+    const final: Array<[number, number]> = [
+      [0, OVERLAY_T0],
+      [900, OVERLAY_T0 + 5000]
+    ]
+    server.timelines.set('v1', wallTimelineOf(final, false))
+    // An angle no longer held is asked for by nobody.
+    rereadWallTimeline('gone')
+    rereadWallTimeline('v1')
+    await flush()
+    expect(out.current.v1?.anchors).deep.equals(final)
+    expect(asks('v1')).equals(2)
+    expect(asks('v2')).equals(1)
+
+    // Settled again while that read is out: once more after it, not twice.
+    rereadWallTimeline('v1')
+    rereadWallTimeline('v1')
+    rereadWallTimeline('v1')
+    await flush()
+    await flush()
+    expect(asks('v1')).equals(4)
+    // Gone from the page: nothing holds it.
+    await render(<></>)
+    rereadWallTimeline('v1')
+    await flush()
+    expect(asks('v1')).equals(4)
+  })
+
+  it('leaves a video it still polls to its next poll', async function () {
+    const { server, client, clock, out } = setup()
+    let live = true
+    server.timelines.set('v1', () => wallTimelineOf([[0, OVERLAY_T0]], live))
+    await render(
+      <Timelines
+        client={client}
+        videos={[{ id: 'v1', live: true }]}
+        schedule={clock.schedule}
+        out={out}
+      />
+    )
+    await flush()
+    const asked = server.asked.length
+    live = false
+    rereadWallTimeline('v1')
+    await flush()
+    expect(server.asked.length).equals(asked)
+    await advance(clock, WALL_POLL_MS)
+    expect(out.current.v1?.live).equals(false)
   })
 
   it('has nothing for no video', async function () {

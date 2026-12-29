@@ -44,6 +44,7 @@ import type { Rect } from './multiCam/layout'
 import { ParkedNotice } from './multiCam/ParkedNotice'
 import { scrubSeeks } from './multiCam/scrubSeeks'
 import { tileNotice } from './multiCam/tileNotice'
+import type { ViewerMove } from './openAt'
 import { markSeek } from './playbackSession'
 import {
   type ControlGroup,
@@ -185,8 +186,12 @@ export interface PlayerSurfaceProps {
   mapping?: () => WallMapping | null
   /** Told the game's clock each time it changes. */
   onClock?: (clock: GameClock | null) => void
-  /** Told as the viewer moves the picture on this card: a scrub or a skip. */
-  onViewerSeek?: () => void
+  /**
+   * Told as the viewer moves the picture on this card, before it moves. True
+   * when the page takes the move itself: its picture is still on its way to
+   * a moment, and goes where the viewer went instead.
+   */
+  onViewerSeek?: (move: ViewerMove) => boolean
   /** Filled with the card's hold on the game clock (`CardHandle`). */
   handle?: React.RefObject<CardHandle | null>
   /**
@@ -366,7 +371,7 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
     const game = onGameRef.current
     const video = videoRef.current
     if (game == null || video == null) return
-    onViewerSeek?.()
+    if (onViewerSeek?.({ wallMs }) === true) return
     const held = parkedRef.current
     const plays = held != null ? held.playing : !video.paused
     const target = placeOnAngle(
@@ -763,7 +768,7 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
         }
         const video = videoRef.current
         if (video == null) return
-        onViewerSeekRef.current?.()
+        if (onViewerSeekRef.current?.({ sec: at / 1000 }) === true) return
         seekTo(video, at / 1000, 'scrub', false)
       }),
     [videoRef]
@@ -804,15 +809,18 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
     if (zone === 'seekBack' || zone === 'seekForward') {
       const step = zone === 'seekBack' ? -STEP_SECONDS : STEP_SECONDS
       const game = onGameRef.current
+      // A picture still on its way to a moment has nothing on screen to step
+      // from: the page steps the moment.
+      if (
+        onViewerSeek?.({ stepSec: step, window: game?.window ?? null }) === true
+      )
+        return
       const from = wallOnScreen()
       // On the game clock the step moves the moment, kept in the window,
       // which the angle may have no pictures for.
       if (game != null && from != null)
         goWall(stepWall(from, step, game.window), 'seek_by')
-      else {
-        onViewerSeek?.()
-        seekBy(video, step)
-      }
+      else seekBy(video, step)
       return
     }
     // Parked, the play button runs and holds the cursor; the player stays

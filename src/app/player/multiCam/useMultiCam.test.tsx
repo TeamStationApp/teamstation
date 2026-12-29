@@ -5735,6 +5735,194 @@ describe('useMultiCam on the game clock (M4)', function () {
     expect(mc().wallNow() ?? 0).within(held + 1000, held + 2750)
   })
 
+  /** Time passing on a page that is drawn as it goes. */
+  const run = async (ms: number, tiles: FakeTile[]): Promise<void> => {
+    for (let done = 0; done < ms; done += 250) await advance(250, tiles)
+  }
+  const press = async (mc: () => MultiCam): Promise<void> => {
+    await act(async () => {
+      mc().toggle()
+    })
+  }
+
+  /**
+   * A, whose recording covers everything, never gets a picture and is left
+   * out; B plays on alone, into its hole.
+   */
+  const givenUpOnA = async (): Promise<{
+    mc: () => MultiCam
+    tiles: Record<string, FakeTile>
+  }> => {
+    const { mc, tiles } = await grid(
+      {
+        client: clocked(
+          clockOf(angle('A', [[T0, T0 + 600_000]]), angle('B', holedSpans))
+        ),
+        gameId: 'clocked',
+        videos: [video('A', 0), video('B', 0)],
+        order: ['A', 'B'],
+        audioId: 'B',
+        atMs: T0 + 90_000
+      },
+      { fallbackMapping: id => (id === 'B' ? holed : null) },
+      given => {
+        given.A.readyState = 1
+      }
+    )
+    await run(LEAVE_OUT_MS + 3000, [tiles.B])
+    expect(tiles.B.paused, 'B plays without A').equals(false)
+    for (let i = 0; i < 80 && mc().tiles.B?.parked !== 'hole'; i++)
+      await advance(250, [tiles.B])
+    expect(mc().tiles.B?.parked).equals('hole')
+    // At the hole's edge the clock takes one look's step; past it, it runs.
+    await run(1000, [tiles.B])
+    return { mc, tiles }
+  }
+
+  it('runs the clock on past a camera it has left out, to the next one with a picture', async function () {
+    fakeTime()
+    const { mc, tiles } = await givenUpOnA()
+    const from = mc().wallNow() ?? 0
+    await run(2000, [tiles.B])
+    expect((mc().wallNow() ?? 0) - from).closeTo(2000, 300)
+    await run(8000, [tiles.B])
+    expect(tiles.B.paused).equals(false)
+    expect(mc().tiles.B?.parked ?? null).equals(null)
+    expect(mc().wallNow()).equals(holed.wallAt(tiles.B.currentTime))
+    expect(tiles.B.currentTime).within(100, 106)
+  })
+
+  it('stays paused over a left-out camera’s footage, and runs on from there when played', async function () {
+    fakeTime()
+    const { mc, tiles } = await givenUpOnA()
+    await press(mc)
+    const held = mc().wallNow() ?? 0
+    await run(3000, [tiles.B])
+    expect(mc().wallNow()).equals(held)
+    expect(tiles.B.paused).equals(true)
+    await press(mc)
+    await run(2000, [tiles.B])
+    expect((mc().wallNow() ?? 0) - held).closeTo(2000, 300)
+    await run(8000, [tiles.B])
+    expect(tiles.B.paused).equals(false)
+    expect(mc().wallNow()).equals(holed.wallAt(tiles.B.currentTime))
+  })
+
+  it('takes a left-out camera back when its picture comes, and reads the clock from it', async function () {
+    fakeTime()
+    const { mc, tiles } = await givenUpOnA()
+    tiles.A.readyState = 4
+    await run(5000, [tiles.A, tiles.B])
+    expect(tiles.A.paused).equals(false)
+    expect(mc().wallNow()).equals(T0 + tiles.A.currentTime * 1000)
+    expect(mc().tiles.B?.parked).equals('hole')
+  })
+
+  for (const paused of [false, true])
+    it(`runs on from a camera whose address is refused as the clock waits for it${paused ? ', the view paused until later' : ''}`, async function () {
+      fakeTime()
+      const client = clocked(
+        clockOf(
+          angle('A', holedSpans),
+          angle('B', [[T0 + 300_000, T0 + 900_000]])
+        )
+      )
+      const { mc, tiles } = await grid(
+        {
+          client,
+          gameId: 'clocked',
+          videos: [video('A', 0), video('B', 300)],
+          order: ['A', 'B'],
+          audioId: 'A',
+          atMs: T0 + 90_000
+        },
+        { fallbackMapping: id => (id === 'A' ? holed : null) }
+      )
+      await act(async () => {
+        mc().scrub(T0 + 106_000)
+      })
+      tiles.A.seeking = true
+      tiles.A.readyState = 1
+      await run(5000, [])
+      const held = mc().wallNow() ?? 0
+      expect(held).within(T0 + 108_000, T0 + 108_500)
+      if (paused) await press(mc)
+      const playback = client.playback.bind(client)
+      client.playback = async (id, ...rest) => ({
+        ...(await playback(id, ...rest)),
+        url: null,
+        unavailable: true
+      })
+      await act(async () => {
+        mc().askAgain('A')
+      })
+      await run(3000, [])
+      if (paused) {
+        expect(mc().wallNow()).equals(held)
+        await press(mc)
+        await run(3000, [])
+      }
+      expect(mc().wallNow() ?? 0).within(held + 1500, held + 3000)
+    })
+
+  it('waits, paused, for a camera whose recording ends there, and runs on when played', async function () {
+    fakeTime()
+    const { mc, tile } = await lone(clockOf(angle('A', holedSpans)))
+    await act(async () => {
+      mc().scrub(T0 + 106_000)
+    })
+    tile.seeking = true
+    tile.readyState = 1
+    await run(5000, [])
+    const held = mc().wallNow() ?? 0
+    await press(mc)
+    tile.ended = true
+    await run(3000, [])
+    expect(mc().wallNow()).equals(held)
+    await press(mc)
+    await run(3000, [])
+    expect(mc().wallNow() ?? 0).within(held + 1500, held + 3000)
+  })
+
+  it('waits for a live camera’s picture as for a recording’s, playing or paused', async function () {
+    fakeTime()
+    const clock = clockOf({ ...angle('A', holedSpans), live: true })
+    const { mc, tiles } = await grid(
+      {
+        client: clocked({ ...clock, live: true }),
+        gameId: 'clocked',
+        videos: [liveVideo('A', 0)],
+        order: ['A'],
+        audioId: 'A',
+        atMs: T0 + 90_000
+      },
+      { fallbackMapping: id => (id === 'A' ? holed : null) },
+      given => {
+        given.A.seekable = { length: 1, end: () => 600 }
+        delete (given as Partial<Record<string, FakeTile>>).B
+      }
+    )
+    await act(async () => {
+      mc().scrub(T0 + 106_000)
+    })
+    tiles.A.seeking = true
+    tiles.A.readyState = 1
+    await run(6000, [])
+    const held = mc().wallNow() ?? 0
+    expect(held).within(T0 + 108_000, T0 + 108_500)
+    await press(mc)
+    await run(2000, [])
+    expect(mc().wallNow()).equals(held)
+    await press(mc)
+    await run(2000, [])
+    expect(mc().wallNow()).equals(held)
+    tiles.A.seeking = false
+    tiles.A.readyState = 4
+    await run(3000, [tiles.A])
+    expect(tiles.A.paused).equals(false)
+    expect(mc().wallNow()).equals(holed.wallAt(tiles.A.currentTime))
+  })
+
   it('pauses the cursor with the view, and runs it on when it plays', async function () {
     fakeTime()
     const { mc, tile } = await lone(clockOf(angle('A', holedSpans)))

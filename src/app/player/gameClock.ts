@@ -30,7 +30,10 @@ import {
   type WallSpan
 } from '../../common/wallTimeline'
 import { realSchedule, type Schedule } from '../scoreboard/scoreboardSocket'
-import { WALL_POLL_MS } from './scoreboardOverlay/useWallTimeline'
+import {
+  rereadWallTimeline,
+  WALL_POLL_MS
+} from './scoreboardOverlay/useWallTimeline'
 import type { Window } from './wallClock'
 
 export type { GameClock, GameClockAngle, WallSpan }
@@ -450,6 +453,9 @@ function ask(gameId: string, entry: Entry): void {
           entry.reread.add(angle.videoId)
       }
       publish(entry, clock)
+      // Those just read whole have their recording's own points now: what
+      // places their pictures is read again with them.
+      for (const videoId of reread) rereadWallTimeline(videoId)
       if (owes(entry)) later(gameId, entry)
     })
     .catch((error: unknown) => {

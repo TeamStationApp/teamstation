@@ -689,16 +689,16 @@ describe("a video's wall-clock timeline (U20)", function () {
         return clock.angles[0].settling
       }
       expect(await settlingWith({})).equals(true)
+      // A camera renamed meanwhile, which writes its row, is not its finish.
       expect(await settlingWith({ updated_at: later })).equals(true)
+      expect(
+        await settlingWith({ storage: 'local', updated_at: later })
+      ).equals(true)
       expect(await settlingWith({ spaces_verified_at: later })).equals(
         undefined
       )
-      // Packed up here: done once its row is written again.
-      expect(await settlingWith({ storage: 'local' })).equals(true)
-      expect(
-        await settlingWith({ storage: 'local', updated_at: later })
-      ).equals(undefined)
-      // One whose finish failed for good is not waited for all day.
+      // One whose finish failed for good, or that stays on this machine, is
+      // not waited for all day.
       const old = new Date(ended.getTime() - SETTLE_LIMIT_MS - 60_000)
       expect(await settlingWith({ published_at: old, updated_at: old })).equals(
         undefined

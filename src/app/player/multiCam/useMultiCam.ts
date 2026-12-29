@@ -1489,6 +1489,16 @@ export function useMultiCam(
       if (at != null && cursor.current.running() && expectedAtRef.current(at)) {
         cursor.current.pause()
         cursorWaits.current = true
+      } else if (
+        at != null &&
+        cursorWaits.current &&
+        playingRef.current &&
+        !expectedAtRef.current(at)
+      ) {
+        // That picture will not come after all (left out, its address
+        // refused, its recording over): the game runs on.
+        cursorWaits.current = false
+        cursor.current.resume()
       }
       tickCursor()
     }, CRAWL_UPDATE_MS)
@@ -1825,14 +1835,16 @@ export function useMultiCam(
     })
 
   /**
-   * Whether an angle that can play has a picture of `wallMs` itself: not one
-   * that has finished, however long its recording is declared, nor one whose
+   * Whether an angle the game waits for has a picture of `wallMs` itself: not
+   * one left out or with no address, as `awaited`; nor one that has
+   * finished, however long its recording is declared; nor one whose
    * next picture is still ahead, however near (`holeOf` calls that no hole,
    * for a tile to start early). Its place first: a player is read only once
    * its footage is reached, not on every tick of an hour's wait.
    */
   const expectedAt = (wallMs: number): boolean =>
     chosenRef.current.some(video => {
+      if (urls[video.id] === null || leftOut.current.has(video.id)) return false
       const angle = angleOf(gameClockRef.current, video.id)
       const spanned =
         angle != null && !angle.unplaceable && angle.spans.length > 0
@@ -1843,7 +1855,7 @@ export function useMultiCam(
       )
         return false
       const element = elements.current.get(video.id)
-      if (element == null || urls[video.id] == null) return false
+      if (element == null) return false
       const finished = isFinished({
         ended: element.ended === true,
         atSec: element.currentTime,
@@ -2841,7 +2853,16 @@ export function useMultiCam(
       return correction.kind !== 'park'
     })
 
-    /** And of those, the ones actually putting pictures up right now. */
+    /**
+     * Those the game waits for: not one left out, nor one with no address
+     * (`awaited`). A camera given up on is no reason to stand still where
+     * nobody else has a picture: the clock runs on to the next one that has.
+     */
+    const waitedFor = covering.filter(
+      tile => !leftOut.current.has(tile.id) && urls[tile.id] !== null
+    )
+
+    /** And of those covering it, the ones putting pictures up right now. */
     const showing = covering.filter(tile => {
       if (restoring.current.has(tile.id)) return false
       const tileElement = elements.current.get(tile.id)
@@ -2892,7 +2913,7 @@ export function useMultiCam(
     let wallMs: number | null = null
     if (leaderVideo != null && leaderElement != null) {
       wallMs = wallAt(leaderVideo, leaderElement.currentTime)
-    } else if (playing && instant != null && covering.length === 0) {
+    } else if (playing && instant != null && waitedFor.length === 0) {
       // Nothing covers this moment — every camera is parked, or the take has
       // run past the last of them — so the clock keeps its own time rather
       // than being dragged back to whatever a stopped picture says, and the
@@ -2941,8 +2962,8 @@ export function useMultiCam(
     if (rejoined) showLeftOut()
 
     /**
-     * Waiting: a tile the grid waits for is short of pictures, or somebody's
-     * camera covers this moment and none of them is managing to draw it.
+     * Waiting: a tile the grid waits for is short of pictures, or a camera it
+     * waits for covers this moment and none is managing to draw it.
      *
      * Said out loud, because still pictures with no explanation is the state
      * a viewer cannot diagnose. And **held**, every tile where it is, until
@@ -2951,7 +2972,7 @@ export function useMultiCam(
      * hand, so the first to run dry stopped them all again a moment later:
      * a stutter that never settled.
      */
-    const waitingNow = playing && covering.length > 0 && showing.length === 0
+    const waitingNow = playing && waitedFor.length > 0 && showing.length === 0
     if (playing && instant != null) {
       const list = awaited(instant, finishedNow)
       const dry = list.filter(video =>

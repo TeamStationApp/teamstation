@@ -33,6 +33,7 @@ import { HttpError } from '../../common/errors'
 import { eventName } from '../../common/eventInfo'
 import { eventHeroLines, viewerTimezone } from '../../common/eventTime'
 import type { GameSocket } from '../../common/gameSocket'
+import type { SeekKind } from '../../common/observability/contract'
 import type { Side } from '../../common/scoring/state'
 import type { ScreenScopeNotice } from '../../common/screenScope'
 import type { WallTimeline } from '../../common/wallTimeline'
@@ -104,7 +105,12 @@ import { multiAngleSupported } from '../player/multiCam/support'
 import { angleLabels, defaultAngles } from '../player/multiCam/takes'
 import { notSupported } from '../player/multiCam/tileNotice'
 import { MultiCamView } from '../player/MultiCamView'
-import { cardOpenSec } from '../player/openAt'
+import {
+  cardOpenSec,
+  type CardResume,
+  movedTo,
+  type ViewerMove
+} from '../player/openAt'
 import { playableHere } from '../player/playable'
 import { playbackOutcome, startFetchLog } from '../player/playbackFetchLog'
 import { markSeek, playbackOf } from '../player/playbackSession'
@@ -328,6 +334,9 @@ export interface GameScreenProps {
 }
 
 type Tab = 'info' | 'boxScore' | 'watch' | 'plays'
+
+/** Where the card picks up once its source is attached, and playing or not. */
+type Resume = CardResume & { playing: boolean }
 
 /**
  * What each of a game's videos is called on the strip under the picture.
@@ -902,23 +911,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
    * playback URL is fetched a moment later — and cleared, so by the time the
    * new video loaded there was nothing left to restore and it started at zero.
    */
-  const [resumeAt, setResumeAt] = useState<
-    | {
-        videoId: string
-        /** Seconds into the video, or */
-        sec?: number
-        /** the wall time to put it at, from the full-screen player. */
-        wallMs?: number
-        /**
-         * Where a phone's player opens the new source (`cardOpenSec`): an
-         * angle switch's moment, unrounded, so the restore's seek to it is
-         * answered where the player already stands.
-         */
-        openSec?: number
-        playing: boolean
-      }
-    | undefined
-  >(undefined)
+  const [resumeAt, setResumeAt] = useState<Resume | undefined>(undefined)
   const [error, setError] = useState<string | undefined>(undefined)
   /** Open while saying the grid is not offered in this browser. */
   const [anglesUnavailable, setAnglesUnavailable] = useState(false)
@@ -1598,8 +1591,25 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const landRef = useRef<(() => void) | null>(null)
   /** Gives that resume up: the viewer has gone somewhere else since. */
   const dropLanding = useRef<(() => void) | null>(null)
-  const viewerMoved = useCallback((): void => {
-    dropLanding.current?.()
+  /**
+   * Takes that resume where the viewer has gone instead, playing as it was
+   * to: whether one was waiting to be taken.
+   */
+  const moveLanding = useRef<((move: ViewerMove) => boolean) | null>(null)
+  const viewerMoved = useCallback((move: ViewerMove): boolean => {
+    const aimed = aimedAt.current
+    if (aimed == null) return moveLanding.current?.(move) ?? false
+    // A highlight still waiting for the picture's metadata: it lands where
+    // the viewer went from it.
+    if ('wallMs' in move) {
+      const parks = cardRef.current?.parkAt(move.wallMs, true) === true
+      aimedAt.current = parks
+        ? null
+        : (selectedMapping.current()?.secAt(move.wallMs) ?? aimed)
+      return true
+    }
+    aimedAt.current = movedTo({ videoId: '', sec: aimed }, move).sec ?? aimed
+    return true
   }, [])
   /** Whether the game's clock is still on its way (`awaitingGameClock`). */
   const awaitingClock = useRef<() => boolean>(() => false)
@@ -1933,51 +1943,71 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       unlistenMiss()
       landRef.current = null
       dropLanding.current = null
+      moveLanding.current = null
     }
     const stand = (): void => {
+      stop()
       current = false
       recovering.current = false
       if (playAttached.current === play) playAttached.current = null
       detach()
     }
 
-    // Picking up where the other angle was, once the new source is attached.
-    if (resume != null && resume.videoId === videoId && forId === videoId) {
-      const placed = placeFor.current.video
-      const wallMs = resume.wallMs
-      if (wallMs != null && placed != null) {
-        // A wall time: where it falls in this source is known once the source
-        // says how it maps onto the wall clock — as `inlineMapping`, the
-        // server's wall timeline, or that it has none, then its stream's
-        // dates, then its start — and it is sought only once the footage
-        // there can be sought to. The angle it came from was placed by its
-        // timeline, and a live stream's dates run seconds behind its frames:
-        // landing by them put a switch 4.5 s before the moment.
-        const events = [
-          'loadedmetadata',
-          'progress',
-          'durationchange',
-          'timeupdate'
-        ] as const
-        const mapping = (): WallMapping | null => {
-          const end = (): number | null => seekableEndOf(element)
-          // As `inlineMapping`: no start, its own media time.
-          if (placed.startAt == null) return fromMedia(end)
-          const held = timelineRef.current
-          const anchors =
-            held?.videoId === placed.id ? (held.timeline?.anchors ?? []) : []
-          if (anchors.length > 0) return fromAnchors(anchors, end)
-          // A timeline that has answered with no anchors is not waited for.
-          const answered = held?.videoId === placed.id && held.timeline != null
-          if (!timelineDone && !answered) return null
-          if (mappingRef.current != null) return mappingRef.current
-          if (!datesDone) return null
-          return fromStart(placed, end)
-        }
-        // Its metadata is in once it says so, whatever `readyState` reads.
-        let metadata = element.readyState >= HAVE_METADATA
-        const land = (): void => {
-          if (!metadata) return
+    /**
+     * Lands the picture at `first`, once the source can say where that is.
+     * A scrub or a skip made while it waits is where it goes instead, playing
+     * as it was to: a seek made before the source is in can be dropped, and
+     * the player has no moment of its own to step from yet.
+     */
+    let unwait = (): void => undefined
+    const waitToLand = (
+      placed: VideoSummary,
+      first: Resume,
+      why: SeekKind = 'restore'
+    ): void => {
+      let goal = first
+      let kind = why
+      // A wall time: where it falls in this source is known once the source
+      // says how it maps onto the wall clock — as `inlineMapping`, the
+      // server's wall timeline, or that it has none, then its stream's
+      // dates, then its start — and it is sought only once the footage
+      // there can be sought to. The angle it came from was placed by its
+      // timeline, and a live stream's dates run seconds behind its frames:
+      // landing by them put a switch 4.5 s before the moment.
+      const events = [
+        'loadedmetadata',
+        'progress',
+        'durationchange',
+        'timeupdate'
+      ] as const
+      const mapping = (): WallMapping | null => {
+        const end = (): number | null => seekableEndOf(element)
+        // As `inlineMapping`: no start, its own media time.
+        if (placed.startAt == null) return fromMedia(end)
+        const held = timelineRef.current
+        const anchors =
+          held?.videoId === placed.id ? (held.timeline?.anchors ?? []) : []
+        if (anchors.length > 0) return fromAnchors(anchors, end)
+        // A timeline that has answered with no anchors is not waited for.
+        const answered = held?.videoId === placed.id && held.timeline != null
+        if (!timelineDone && !answered) return null
+        if (mappingRef.current != null) return mappingRef.current
+        if (!datesDone) return null
+        return fromStart(placed, end)
+      }
+      // Its metadata is in once it says so, whatever `readyState` reads.
+      let metadata = element.readyState >= HAVE_METADATA
+      const finish = (): void => {
+        unwait()
+        stop()
+        setResumeAt(undefined)
+      }
+      const land = (): void => {
+        if (!metadata) return
+        const { wallMs } = goal
+        const plays = goal.playing || playOnEntry
+        let target = goal.sec ?? 0
+        if (wallMs != null) {
           const by = mapping()
           if (by == null) return
           // Only the game's clock knows a moment with no pictures, so one
@@ -1985,77 +2015,106 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           if (!timelineDone && awaitingClock.current()) return
           // The angle has no pictures at that moment: the card parks under
           // its notice, its clock running on, and hands back at the next.
-          if (
-            cardRef.current?.parkAt(wallMs, resume.playing || playOnEntry) ===
-            true
-          ) {
-            for (const name of events) element.removeEventListener(name, land)
-            element.removeEventListener('loadedmetadata', loaded)
-            stop()
-            setResumeAt(undefined)
+          if (cardRef.current?.parkAt(wallMs, plays) === true) {
+            finish()
             return
           }
-          let target =
+          target =
             landingSec(placed, by, wallMs, placed.status === 'live') ??
             resumeSecondsAt(placed, wallMs, element.duration)
-          // A recording ends where its file does, whatever its row says: a
-          // moment past that lands on its last picture, rather than waiting
-          // for footage that is never coming with the picture held still.
-          if (
-            placed.status !== 'live' &&
-            Number.isFinite(element.duration) &&
-            target > element.duration
-          ) {
-            target = element.duration
-          }
-          const seekable = seekableEndOf(element)
-          if (seekable != null && target > seekable + SEEKABLE_SLACK_SEC) return
-          for (const name of events) element.removeEventListener(name, land)
-          element.removeEventListener('loadedmetadata', loaded)
-          stop()
-          // As the viewer's own seek, so nothing that joins a live stream at
-          // its edge takes it back; reported as the restore it is.
-          seekTo(element, target, 'restore')
-          if (resume.playing || playOnEntry) play()
-          setResumeAt(undefined)
         }
-        const loaded = (): void => {
-          metadata = true
-          land()
+        // A recording ends where its file does, whatever its row says: a
+        // moment past that lands on its last picture, rather than waiting
+        // for footage that is never coming with the picture held still.
+        if (
+          placed.status !== 'live' &&
+          Number.isFinite(element.duration) &&
+          target > element.duration
+        ) {
+          target = element.duration
         }
-        landRef.current = land
-        dropLanding.current = () => {
-          for (const name of events) element.removeEventListener(name, land)
-          element.removeEventListener('loadedmetadata', loaded)
-          stop()
-          setResumeAt(undefined)
-        }
-        for (const name of events) element.addEventListener(name, land)
-        element.addEventListener('loadedmetadata', loaded)
+        const seekable = seekableEndOf(element)
+        if (seekable != null && target > seekable + SEEKABLE_SLACK_SEC) return
+        finish()
+        // As the viewer's own seek, so nothing that joins a live stream at
+        // its edge takes it back; reported as what it is.
+        seekTo(element, target, kind)
+        if (plays) play()
+      }
+      const loaded = (): void => {
+        metadata = true
         land()
+      }
+      landRef.current = land
+      dropLanding.current = finish
+      moveLanding.current = move => {
+        goal = {
+          ...movedTo(goal, move),
+          playing: goal.playing || !element.paused
+        }
+        kind = 'stepSec' in move ? 'seek_by' : 'scrub'
+        // Into the ref as well: an address that fails over before it lands
+        // reads it before the state has rendered.
+        resumeAtRef.current = goal
+        setResumeAt(goal)
+        land()
+        return true
+      }
+      for (const name of events) element.addEventListener(name, land)
+      element.addEventListener('loadedmetadata', loaded)
+      unwait = () => {
+        for (const name of events) element.removeEventListener(name, land)
+        element.removeEventListener('loadedmetadata', loaded)
+      }
+      land()
+    }
+    /**
+     * For a source on its way to `first` once its metadata is in, `cancel`
+     * calling that off: a scrub or a skip before then goes where the viewer
+     * went.
+     */
+    const movable = (first: Resume, cancel: () => void): void => {
+      const placed = placeFor.current.video
+      if (placed == null) return
+      moveLanding.current = move => {
+        cancel()
+        startedFromLink.current = true
+        waitToLand(placed, first)
+        return moveLanding.current?.(move) ?? false
+      }
+    }
+
+    // Picking up where the other angle was, once the new source is attached.
+    if (resume != null && resume.videoId === videoId && forId === videoId) {
+      const placed = placeFor.current.video
+      if (resume.wallMs != null && placed != null) {
+        waitToLand(placed, resume)
         return () => {
-          for (const name of events) element.removeEventListener(name, land)
-          element.removeEventListener('loadedmetadata', loaded)
-          stop()
+          unwait()
           stand()
         }
       }
       const apply = (): void => {
+        stop()
         markSeek(element, 'restore')
         element.currentTime =
           resume.sec ?? resumeSecondsAt(placed, resume.wallMs, element.duration)
         if (resume.playing || playOnEntry) play()
         setResumeAt(undefined)
       }
-      stop()
       if (element.readyState >= HAVE_METADATA) apply()
-      else element.addEventListener('loadedmetadata', apply, { once: true })
+      else {
+        element.addEventListener('loadedmetadata', apply, { once: true })
+        movable(resume, () => {
+          element.removeEventListener('loadedmetadata', apply)
+        })
+      }
       return () => {
         element.removeEventListener('loadedmetadata', apply)
+        unwait()
         stand()
       }
     }
-    stop()
 
     // A link to a moment: start there, and start playing, because that is
     // what the person who sent the link meant by sending it. An explicit
@@ -2065,6 +2124,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       // Started once it has run: a source swapped before its metadata (an
       // address failing over) waits again for the next one's.
       const jump = (): void => {
+        stop()
         startedFromLink.current = true
         // A highlight chosen while it waited is where the viewer wants to
         // be, and lands there itself.
@@ -2076,9 +2136,22 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         rewriteLink.current(linkAt)
       }
       if (element.readyState >= HAVE_METADATA) jump()
-      else element.addEventListener('loadedmetadata', jump, { once: true })
+      else {
+        element.addEventListener('loadedmetadata', jump, { once: true })
+        movable(
+          {
+            videoId: videoId ?? '',
+            sec: linkAt,
+            playing: playOnEntry || autoPlayRef.current !== false
+          },
+          () => {
+            element.removeEventListener('loadedmetadata', jump)
+          }
+        )
+      }
       return () => {
         element.removeEventListener('loadedmetadata', jump)
+        unwait()
         stand()
       }
     }
@@ -2094,22 +2167,28 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       firstAttach &&
       (autoPlayRef.current === true ||
         (autoPlayRef.current === 'live' && playingLive.current))
-    if (playOnEntry || playAgain || asked) {
-      // Silent unless a highlight brought it here, which every browser lets
-      // start on its own; heard, it falls back to silent if refused. If it
-      // will not start at all, a tap opens the player, and saying so would
-      // be noise.
-      const start = (): void => {
-        play()
-      }
-      element.addEventListener('loadedmetadata', start, { once: true })
-      start()
-      return () => {
-        element.removeEventListener('loadedmetadata', start)
-        stand()
-      }
+    const plays = playOnEntry || playAgain || asked
+    // Silent unless a highlight brought it here, which every browser lets
+    // start on its own; heard, it falls back to silent if refused. If it
+    // will not start at all, a tap opens the player, and saying so would
+    // be noise.
+    const start = (): void => {
+      stop()
+      if (plays) play()
     }
-    return stand
+    if (element.readyState >= HAVE_METADATA) stop()
+    else {
+      movable({ videoId: videoId ?? '', sec: 0, playing: plays }, () => {
+        element.removeEventListener('loadedmetadata', start)
+      })
+    }
+    element.addEventListener('loadedmetadata', start, { once: true })
+    if (plays) play()
+    return () => {
+      element.removeEventListener('loadedmetadata', start)
+      unwait()
+      stand()
+    }
   }, [playbackUrl, playerNode, standDown, gameId])
 
   /**
@@ -2217,7 +2296,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     setActiveEventId(highlight.eventId)
     setChosen(highlight)
     // Where the viewer wants to be now, whatever the page was still landing.
-    viewerMoved()
+    dropLanding.current?.()
     // The play's own moment, the same on every angle, through the selected
     // angle's mapping where it follows the recording's own wall clocks (its
     // timeline or its stream's dates); where it has only its start, the
@@ -2273,10 +2352,10 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     // A seek made before the stream has said how long it is can be dropped:
     // made again, and played, once it has.
     if (player.readyState < HAVE_METADATA) {
-      const at = startSec
-      aimedAt.current = at
+      aimedAt.current = startSec
       const land = (): void => {
-        if (aimedAt.current !== at) return
+        const at = aimedAt.current
+        if (at == null) return
         aimedAt.current = null
         player.currentTime = at
         player.play().catch(() => undefined)

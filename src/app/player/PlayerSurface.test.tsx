@@ -41,6 +41,7 @@ import {
   type GameClock,
   type GameClockAngle
 } from './gameClock'
+import type { ViewerMove } from './openAt'
 import { type CardHandle, PARK_TICK_MS, PlayerSurface } from './PlayerSurface'
 import { WALL_POLL_MS } from './scoreboardOverlay/useWallTimeline'
 import { boardPlaceSpace, logoRect, reelRect } from './sponsors/overlayRects'
@@ -1664,6 +1665,8 @@ describe('the card on the game clock (M4)', function () {
     sponsors?: GameSponsors
     timeline?: Array<[number, number]>
     steps?: boolean
+    /** Whether the page takes a move of the viewer's itself. */
+    taken?: (move: ViewerMove) => boolean
   }): Promise<Card> {
     const server = overlayServer()
     if (options.timeline != null)
@@ -1707,8 +1710,9 @@ describe('the card on the game clock (M4)', function () {
               gameId="g1"
               mapping={() => selected.mapping}
               handle={handle}
-              onViewerSeek={() => {
+              onViewerSeek={move => {
                 moves += 1
+                return options.taken?.(move) ?? false
               }}
               holdWallMs={hold}
             >
@@ -2084,6 +2088,40 @@ describe('the card on the game clock (M4)', function () {
     expect(card.video.currentTime).equals(120)
     expect(card.video.paused).equals(false)
   })
+
+  for (const playing of [false, true])
+    it(`leaves the picture alone when the page takes a scrub or a skip, ${playing ? 'playing' : 'paused'}`, async function () {
+      clockHand = fakeTimers()
+      const taken: ViewerMove[] = []
+      const card = await gameCard({
+        clock: twoAngles,
+        videoId: 'a',
+        mapping: aClosed,
+        at: 100,
+        duration: 210,
+        taken: move => {
+          taken.push(move)
+          return true
+        }
+      })
+      if (playing) await card.press(W * 0.5, H * 0.5)
+      await card.scrubTo(along(Z + 75_000))
+      expect(taken.every(move => 'wallMs' in move)).equals(true)
+      const last = taken.at(-1)
+      expect(last != null && 'wallMs' in last ? last.wallMs : 0).closeTo(
+        Z + 75_000,
+        500
+      )
+      await card.press(W * 0.85, H * 0.5)
+      const step = taken.at(-1)
+      expect(step).deep.equals({
+        stepSec: 10,
+        window: { fromMs: Z - 60_000, toMs: Z + 240_000 }
+      })
+      expect(card.notice()).equals(null)
+      expect(card.video.currentTime).equals(100)
+      expect(card.video.paused).equals(!playing)
+    })
 
   it('hands back at the clock’s own moment when its timer comes late', async function () {
     clockHand = fakeTimers()

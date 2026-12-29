@@ -906,7 +906,8 @@ describe('a player’s highlights (U25)', function () {
               playWallMs: playAt + 2000,
               endWallMs: playAt + 8000
             },
-            highlight('e2')
+            highlight('e2'),
+            { ...highlight('e3'), startWallMs: playAt }
           ],
           nextBefore: null,
           withoutVideo: 0
@@ -954,6 +955,19 @@ describe('a player’s highlights (U25)', function () {
       'Single e2',
       undefined,
       undefined
+    ])
+    // One whose end nothing places says its start alone, not an empty end.
+    await act(async () => {
+      row('e3').click()
+      await delay(20)
+    })
+    expect(opened[2]).deep.equals([
+      'g1',
+      'v1',
+      60,
+      'Single e3',
+      undefined,
+      { startWallMs: playAt }
     ])
   })
 

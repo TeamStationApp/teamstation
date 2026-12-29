@@ -14,6 +14,19 @@ export interface TimelineWanted {
   live: boolean
 }
 
+/** Who holds a video's timeline, to read it again (`rereadWallTimeline`). */
+const holders = new Set<(videoId: string) => void>()
+
+/**
+ * Reads a video's timeline whole again, wherever one is held: the game clock
+ * has just read a finished stream's own points, which replace the live ones
+ * some time after the stream ends. Held on, the live points would place its
+ * pictures against spans they no longer agree with.
+ */
+export function rereadWallTimeline(videoId: string): void {
+  for (const holder of [...holders]) holder(videoId)
+}
+
 /**
  * The wall-clock timelines of a set of videos, by id: each fetched whole,
  * then, while the server says it is live, asked every `WALL_POLL_MS` for the
@@ -24,7 +37,9 @@ export interface TimelineWanted {
  * When a poll says the stream has ended, the whole timeline is fetched again:
  * the recording's own points replace the live ones (`finishVideo`). A video
  * whose `live` changes is fetched again whole as well, which is the other
- * way a player learns the stream ended.
+ * way a player learns the stream ended. The points may still be the live
+ * ones then: it is fetched once more as the game clock says they are the
+ * recording's own (`rereadWallTimeline`).
  *
  * A video's timeline is missing until it has been fetched, and stays missing
  * when it cannot be: no board is drawn over a picture nobody can place.
@@ -48,15 +63,31 @@ export function useWallTimelines(
       setTimelines(current => ({ ...current, [id]: timeline }))
     }
 
+    const rereads = new Map<string, () => void>()
     for (const { id, live } of wanted.current) {
+      /** A read is out or due: it sees whatever has changed by then. */
+      let due = false
+      /** The points changed while a whole read was out: read once more. */
+      let owed = false
+      let asking = false
       const later = (run: () => Promise<void>): void => {
+        due = true
         cancels.push(
           schedule(() => {
+            due = false
             run().catch(() => undefined)
           }, WALL_POLL_MS)
         )
       }
       const whole = async (): Promise<void> => {
+        asking = true
+        await readWhole()
+        asking = false
+        if (done || !owed) return
+        owed = false
+        if (!due) await whole()
+      }
+      const readWhole = async (): Promise<void> => {
         try {
           const timeline = await client.wallTimeline(id)
           if (done) return
@@ -69,11 +100,13 @@ export function useWallTimelines(
         }
       }
       const poll = async (): Promise<void> => {
+        due = true
         const before = held[id]
         try {
           const polled = await client.wallTimeline(id, pollAfter(before))
           if (done) return
           if (!polled.live) {
+            due = false
             await whole()
             return
           }
@@ -83,10 +116,19 @@ export function useWallTimelines(
         }
         if (!done) later(poll)
       }
+      rereads.set(id, () => {
+        if (asking) owed = true
+        else if (!due) whole().catch(() => undefined)
+      })
       whole().catch(() => undefined)
     }
+    const reread = (id: string): void => {
+      rereads.get(id)?.()
+    }
+    holders.add(reread)
     return () => {
       done = true
+      holders.delete(reread)
       for (const cancel of cancels) cancel()
     }
   }, [client, key, schedule])

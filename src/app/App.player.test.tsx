@@ -185,74 +185,88 @@ describe('the full-screen player in the shell (U12)', () => {
     expect(window.location.search).includes('gt=-60')
   })
 
+  const player = userIdOfGumbo(7)
+  /**
+   * Opens a member's player page and presses its one highlight, 142 s into
+   * the recording, with the wall times `walls` gives it.
+   */
+  async function openFromPlayerPage(walls: {
+    startWallMs?: number
+    playWallMs?: number
+    endWallMs?: number
+  }): Promise<void> {
+    const api = TeamStationClient.prototype
+    // Signed in: a player's page is for members.
+    api.whoAmI = async () =>
+      asSessionUser({
+        id: userIdOfGumbo(1),
+        displayName: 'Babe Ruth',
+        isAdmin: false
+      })
+    api.player = async () =>
+      asPlayerDetail({
+        userId: player,
+        name: 'Mookie B',
+        bats: 'right',
+        throws: 'right',
+        teams: [],
+        guardianInviteAs: null
+      })
+    api.playerHighlights = async () => ({
+      highlights: [
+        {
+          tag: null,
+          eventId: 'e1',
+          gameId: 'g1',
+          videoId: 'v1',
+          teamId: null,
+          teamName: 'Dodgers',
+          outcome: 'Double',
+          title: 'Double: Mookie B',
+          playAt: '2026-10-19T18:02:52Z',
+          startOffsetSec: 142,
+          playOffsetSec: 172,
+          endOffsetSec: 177,
+          ...walls,
+          stillUrl: ''
+        }
+      ],
+      nextBefore: null,
+      withoutVideo: 0
+    })
+    api.playerStats = async () => ({
+      userId: player,
+      filter: { divisionId: null, teamId: null, year: null },
+      games: 1,
+      batting: null,
+      pitching: null,
+      options: { divisions: [], teams: [], years: [] }
+    })
+    showRoute({ name: 'player', userId: player }, true)
+    await mount(<App />)
+    await settle(200)
+    const row = [
+      ...document.querySelectorAll<HTMLElement>('[role="button"]')
+    ].find(node => (node.textContent ?? '').includes('Double'))
+    expect(row, 'the highlight').not.equals(undefined)
+    await act(async () => {
+      row!.click()
+    })
+    await settle(400)
+  }
+
   for (const platform of ['ios', 'web'] as const)
     it(`${platform === 'ios' ? 'in the app, opens a highlight chosen on a player page straight into the player' : 'in a browser, opens a highlight chosen on a player page in the game page’s picture'}, and Back returns there`, async () => {
       const was = Platform.OS
       Platform.OS = platform
       try {
-        const api = TeamStationClient.prototype
-        const player = userIdOfGumbo(7)
-        // Signed in: a player's page is for members.
-        api.whoAmI = async () =>
-          asSessionUser({
-            id: userIdOfGumbo(1),
-            displayName: 'Babe Ruth',
-            isAdmin: false
-          })
-        api.player = async () =>
-          asPlayerDetail({
-            userId: player,
-            name: 'Mookie B',
-            bats: 'right',
-            throws: 'right',
-            teams: [],
-            guardianInviteAs: null
-          })
-        api.playerHighlights = async () => ({
-          highlights: [
-            {
-              tag: null,
-              eventId: 'e1',
-              gameId: 'g1',
-              videoId: 'v1',
-              teamId: null,
-              teamName: 'Dodgers',
-              outcome: 'Double',
-              title: 'Double: Mookie B',
-              playAt: '2026-10-19T18:02:52Z',
-              startOffsetSec: 142,
-              playOffsetSec: 172,
-              endOffsetSec: 177,
-              // The play's own moments on the wall (M3), which the game page
-              // opens and stops the highlight at.
-              startWallMs: Date.parse('2026-10-19T18:02:22Z'),
-              playWallMs: Date.parse('2026-10-19T18:02:52Z'),
-              endWallMs: Date.parse('2026-10-19T18:02:57Z'),
-              stillUrl: ''
-            }
-          ],
-          nextBefore: null,
-          withoutVideo: 0
+        await openFromPlayerPage({
+          // The play's own moments on the wall (M3), which the game page
+          // opens and stops the highlight at.
+          startWallMs: Date.parse('2026-10-19T18:02:22Z'),
+          playWallMs: Date.parse('2026-10-19T18:02:52Z'),
+          endWallMs: Date.parse('2026-10-19T18:02:57Z')
         })
-        api.playerStats = async () => ({
-          userId: player,
-          filter: { divisionId: null, teamId: null, year: null },
-          games: 1,
-          batting: null,
-          pitching: null,
-          options: { divisions: [], teams: [], years: [] }
-        })
-        showRoute({ name: 'player', userId: player }, true)
-        await mount(<App />)
-        await settle(200)
-        const row = [
-          ...document.querySelectorAll<HTMLElement>('[role="button"]')
-        ].find(node => (node.textContent ?? '').includes('Double'))
-        expect(row, 'the highlight').not.equals(undefined)
-        await act(async () => {
-          row!.click()
-        })
-        await settle(400)
         if (platform === 'ios') {
           // The game page, and over it the player already open on the highlight.
           expect(currentRoute()).deep.include({
@@ -299,5 +313,27 @@ describe('the full-screen player in the shell (U12)', () => {
       } finally {
         Platform.OS = was
       }
+    })
+
+  for (const [what, walls, landsAt] of [
+    // An older server's play: its seconds into the recording are all there is.
+    ['with no wall time, at its seconds into the recording', {}, 142],
+    // The end alone is unknown: it still opens where the play starts.
+    [
+      'with a wall start and no wall end, at that start',
+      { startWallMs: Date.parse('2026-10-19T18:02:22Z') },
+      142
+    ]
+  ] as const)
+    it(`opens a highlight chosen on a player page ${what}`, async () => {
+      await openFromPlayerPage(walls)
+      expect(currentRoute()).deep.include({ name: 'game', gameId: 'g1' })
+      const video = document.querySelector('video')!
+      video.play = async () => undefined
+      await act(async () => {
+        video.dispatchEvent(new window.Event('loadedmetadata'))
+      })
+      await settle(100)
+      expect(video.currentTime).equals(landsAt)
     })
 })

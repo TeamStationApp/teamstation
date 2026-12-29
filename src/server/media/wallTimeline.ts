@@ -266,29 +266,30 @@ export const SETTLE_LIMIT_MS = 60 * 60_000
 
 /**
  * Whether a finished stream's points are still to be replaced by the
- * recording's own, which happens behind `ready` (`queueOriginClose`). A
- * recording in the Space is done once verified there; one packed up here,
- * once its row is written again after the stream's end, which wrote
- * `published_at` and `updated_at` alike.
+ * recording's own, which happens behind `ready` (`queueOriginClose`).
+ *
+ * Done once the recording is verified in the Space: only that finish writes
+ * `spaces_verified_at`, and after the points. `updated_at` says nothing, as a
+ * camera's new name or start moves it too. A recording kept on this machine,
+ * its points replaced or not, is asked about until the limit and then read
+ * whole.
  */
 export function isSettling(
   video: {
     kind: string
     status: string
-    storage: string
     publishedAt: Date | string | null
-    updatedAt: Date | string
     verifiedAt: Date | string | null
   },
   nowMs: number
 ): boolean {
-  if (video.kind !== 'live' || video.status !== 'ready') return false
-  if (video.publishedAt == null) return false
-  const endedMs = new Date(video.publishedAt).getTime()
-  if (nowMs - endedMs > SETTLE_LIMIT_MS) return false
-  return video.storage === 'spaces'
-    ? video.verifiedAt == null
-    : new Date(video.updatedAt).getTime() <= endedMs
+  return (
+    video.kind === 'live' &&
+    video.status === 'ready' &&
+    video.verifiedAt == null &&
+    video.publishedAt != null &&
+    nowMs - new Date(video.publishedAt).getTime() <= SETTLE_LIMIT_MS
+  )
 }
 
 /**
@@ -326,9 +327,7 @@ export async function gameClockOf(
       'start_at_clock_offset_ms as clockOffsetMs',
       'duration_sec as durationSec',
       'kind',
-      'storage',
       'published_at as publishedAt',
-      'updated_at as updatedAt',
       'spaces_verified_at as verifiedAt'
     ])
     .where('game_id', '=', gameId)

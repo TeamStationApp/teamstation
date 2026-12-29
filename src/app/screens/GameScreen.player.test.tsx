@@ -117,7 +117,12 @@ async function page(
      * The game-clock route's answer: the clock, or refused as a guest's
      * (401) and a non-member's (404) are. Counted in `clockAsks`.
      */
-    clock?: GameClock | 401 | 404
+    clock?: GameClock | 401 | 404 | (() => GameClock)
+    /**
+     * Whether the client counts as online, its polls on time: calls this page
+     * leaves unanswered otherwise make it offline.
+     */
+    online?: boolean
     /** Holds the game-clock route's answer until it resolves. */
     clockAfter?: Promise<void>
   } = {}
@@ -133,7 +138,8 @@ async function page(
   client.gameClock = async () => {
     clockAsks += 1
     if (options.clockAfter != null) await options.clockAfter
-    const answer = options.clock
+    const given = options.clock
+    const answer = typeof given === 'function' ? given() : given
     if (answer == null || typeof answer === 'number')
       throw new HttpError(
         answer === 401 ? 'unauthorized' : 'notFound',
@@ -168,6 +174,8 @@ async function page(
       }))
     })
   client.teams = async () => []
+  if (options.online === true)
+    Object.defineProperty(client, 'offline', { get: () => false })
   client.gameScheduling = async () => {
     throw new Error('not a scheduler')
   }
@@ -2220,67 +2228,374 @@ describe('the videos page on the game clock (M4)', function () {
     expect(video.currentTime).closeTo(155, 0.01)
   })
 
-  it('stays where the viewer scrubbed or skipped while a link’s moment waits for the clock', async function () {
-    for (const [zone, fraction, height] of [
-      ['scrub', 0.5, 0.9],
-      ['skip', 0.85, 0.5]
-    ] as const) {
-      let answer = (): void => undefined
-      const clockAfter = new Promise<void>(resolve => {
-        answer = resolve
-      })
+  /** Presses the card at these fractions of it, its controls shown first. */
+  async function pressCard(x: number, y: number): Promise<void> {
+    const layer = document.querySelector<HTMLElement>(
+      '[data-testid="gameVideoZones"]'
+    )!
+    // The card's own size, which its layer covers.
+    const box = layer.parentElement!.style
+    const size = [box.width, box.height].map(Number.parseFloat)
+    for (const [atX, atY] of [
+      [0.5, 0.03],
+      [x, y]
+    ])
+      for (const type of ['mousedown', 'mouseup'])
+        await act(async () => {
+          layer.dispatchEvent(
+            new window.MouseEvent(type, {
+              bubbles: true,
+              clientX: size[0] * atX,
+              clientY: size[1] * atY,
+              button: 0,
+              buttons: type === 'mouseup' ? 0 : 1
+            })
+          )
+        })
+  }
+  /** To the middle of the line: 0:02:15 on the clock, 150 s off it. */
+  const scrub = async (): Promise<void> => {
+    await pressCard(0.5, 0.9)
+  }
+  const skip = async (): Promise<void> => {
+    await pressCard(0.85, 0.5)
+  }
+  const back = async (): Promise<void> => {
+    await pressCard(0.15, 0.5)
+  }
+  /** The page's player, 300 s long, at 0 and paused. */
+  const player = (seekableTo?: { end: number }): HTMLVideoElement => {
+    const video = inline()
+    drive(video, 0, seekableTo)
+    Object.defineProperty(video, 'duration', {
+      configurable: true,
+      get: () => 300
+    })
+    return video
+  }
+  const pause = async (ms: number): Promise<void> => {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
+  }
+  const covered = async (view: Page): Promise<void> => {
+    sceneShown = false
+    await view.rerender({})
+    sceneShown = true
+    await view.rerender({})
+  }
+
+  // A move made while the picture is still on its way to a moment: it goes
+  // where the viewer went, playing if it was to play and paused if not.
+  for (const plays of [true, false]) {
+    const as = plays ? 'playing' : 'paused'
+    const open = async (
+      props: Partial<React.ComponentProps<typeof GameScreen>>,
+      options: Parameters<typeof page>[2] = {}
+    ): Promise<Page> =>
       await page(
         [a, b],
-        { initialVideoId: 'a', gameAt: 75, autoPlay: false },
-        { startAt: START, clock, timelines, clockAfter }
+        { initialVideoId: 'a', autoPlay: plays, ...props },
+        { startAt: START, clock, timelines, ...options }
       )
-      const video = inline()
-      drive(video, 0)
-      Object.defineProperty(video, 'duration', {
-        configurable: true,
-        get: () => 300
-      })
-      await loaded(video)
-      expect(video.currentTime, zone).equals(0)
-      const layer = document.querySelector<HTMLElement>(
-        '[data-testid="gameVideoZones"]'
-      )!
-      // The card's own size, which its layer covers.
-      const box = layer.parentElement!.style
-      const size = [box.width, box.height].map(Number.parseFloat)
-      const press = async (x: number, y: number): Promise<void> => {
-        for (const type of ['mousedown', 'mouseup'])
-          await act(async () => {
-            layer.dispatchEvent(
-              new window.MouseEvent(type, {
-                bubbles: true,
-                clientX: size[0] * x,
-                clientY: size[1] * y,
-                button: 0,
-                buttons: type === 'mouseup' ? 0 : 1
-              })
-            )
-          })
-      }
-      // The first press brings the controls up, the second uses them.
-      await press(0.5, 0.03)
-      await press(fraction, height)
-      const chosen = video.currentTime
-      expect(chosen, zone).greaterThan(0)
-      await act(async () => {
-        answer()
-        await new Promise(resolve => setTimeout(resolve, 30))
-      })
-      await waitToLand()
-      expect(notice(), zone).equals(null)
-      expect(video.currentTime, zone).equals(chosen)
-      await act(async () => {
-        root?.unmount()
-      })
-      root = undefined
-      document.body.replaceChildren()
-      forgetGameClocks()
+    const at = (video: HTMLVideoElement, sec: number): void => {
+      expect(notice()).equals(null)
+      expect(video.currentTime).closeTo(sec, 0.6)
+      expect(video.paused).equals(!plays)
     }
+
+    it(`goes, ${as}, where the viewer moved before a link’s moment had loaded`, async function () {
+      await open({ gameAt: 100 })
+      const video = player()
+      await scrub()
+      expect(label()).equals('0:02:15')
+      await loaded(video)
+      at(video, 165)
+    })
+
+    it(`steps, ${as}, from a link’s moment that has not loaded, once for each press`, async function () {
+      await open({ gameAt: 100 })
+      const video = player()
+      await skip()
+      expect(label()).equals('0:01:50')
+      await skip()
+      expect(label()).equals('0:02:00')
+      await back()
+      await loaded(video)
+      at(video, 140)
+    })
+
+    it(`goes, ${as}, where the viewer moved while a link’s moment waits for the clock`, async function () {
+      for (const [move, sec] of [
+        [scrub, 150],
+        [skip, 140]
+      ] as const) {
+        let answer = (): void => undefined
+        const clockAfter = new Promise<void>(resolve => {
+          answer = resolve
+        })
+        await open({ gameAt: 100 }, { clockAfter })
+        const video = player()
+        await loaded(video)
+        expect(video.currentTime).equals(0)
+        await move()
+        answer()
+        await pause(30)
+        at(video, sec)
+        await pause(2200)
+        at(video, sec)
+        await act(async () => {
+          root?.unmount()
+        })
+        root = undefined
+        document.body.replaceChildren()
+        forgetGameClocks()
+      }
+    })
+
+    it(`goes, ${as}, where the viewer moved, not to the link, when the clock’s read fails`, async function () {
+      let fail = (_error: Error): void => undefined
+      const clockAfter = new Promise<void>((_resolve, reject) => {
+        fail = reject
+      })
+      await open({ gameAt: 100 }, { clockAfter })
+      const video = player()
+      await loaded(video)
+      await skip()
+      expect(video.currentTime).equals(0)
+      fail(new HttpError('offline', 'No signal'))
+      await pause(30)
+      at(video, 140)
+    })
+
+    it(`parks, ${as}, where the viewer stepped into a hole before the picture had loaded`, async function () {
+      await open({ gameAt: 98 })
+      const video = player()
+      await back()
+      await loaded(video)
+      expect(notice()).equals(lstrings.angles_hole)
+      expect(video.paused).equals(true)
+      await pause(2600)
+      if (plays) {
+        // Its clock ran on to the next picture, and it plays from there.
+        at(video, 120)
+        return
+      }
+      expect(notice()).equals(lstrings.angles_hole)
+      expect(label()).equals('0:01:28')
+    })
+
+    for (const [how, move, sec] of [
+      ['scrubbed', scrub, 105],
+      ['skipped', skip, 80]
+    ] as const)
+      it(`goes, ${as}, where the viewer ${how} while another angle loads`, async function () {
+        await open({ gameAt: 100 })
+        const first = player()
+        await loaded(first)
+        at(first, 130)
+        await pick(1)
+        const video = player()
+        await move()
+        await loaded(video)
+        at(video, sec)
+      })
+
+    it(`steps, ${as}, from an older link’s seconds that have not loaded`, async function () {
+      await open({ startAtSec: 140 })
+      const video = player()
+      await skip()
+      await loaded(video)
+      at(video, 150)
+    })
+
+    it(`goes, ${as}, where the viewer scrubbed before a picture with no moment of its own had loaded`, async function () {
+      await open({})
+      const video = player()
+      await scrub()
+      await loaded(video)
+      at(video, 165)
+    })
+
+    it(`goes, ${as}, where the viewer moved as a covered page’s picture loads again`, async function () {
+      for (const [move, sec] of [
+        [scrub, 165],
+        [skip, 140]
+      ] as const) {
+        const view = await open({ gameAt: 100 })
+        const before = player()
+        await loaded(before)
+        at(before, 130)
+        await covered(view)
+        const video = player()
+        await move()
+        await loaded(video)
+        at(video, sec)
+        await act(async () => {
+          root?.unmount()
+        })
+        root = undefined
+        document.body.replaceChildren()
+        forgetGameClocks()
+      }
+    })
+
+    for (const [how, move, sec] of [
+      ['scrubbed', scrub, 165],
+      ['skipped', skip, 140]
+    ] as const) {
+      it(`goes, ${as}, where the viewer ${how} before a live picture had loaded`, async function () {
+        const liveClock: GameClock = {
+          ...clock,
+          live: true,
+          angles: clock.angles.map(one => ({ ...one, live: true }))
+        }
+        await page(
+          [
+            { ...a, status: 'live', durationSec: null },
+            { ...b, status: 'live', durationSec: null }
+          ],
+          { initialVideoId: 'a', gameAt: 100, autoPlay: plays },
+          { startAt: START, clock: liveClock, timelines }
+        )
+        const video = player({ end: 300 })
+        await move()
+        await loaded(video)
+        at(video, sec)
+      })
+
+      it(`goes, ${as}, where the viewer ${how} before a picture that has just ended had loaded`, async function () {
+        const settling: GameClock = {
+          ...clock,
+          angles: clock.angles.map(one => ({ ...one, settling: true }))
+        }
+        await open({ gameAt: 100 }, { clock: settling })
+        const video = player()
+        await move()
+        await loaded(video)
+        at(video, sec)
+      })
+    }
+
+    it(`plays a highlight chosen before the picture has loaded, ${as} before, and goes where the viewer moves from it`, async function () {
+      for (const [move, sec] of [
+        [skip, 165],
+        [scrub, 165]
+      ] as const) {
+        await open(
+          { gameAt: 100 },
+          { highlight: true, highlightWalls: [Z + 125_000] }
+        )
+        const video = player()
+        await act(async () => {
+          document
+            .querySelector<HTMLElement>(
+              '[aria-label="Play highlight: Selected single"]'
+            )!
+            .click()
+        })
+        await move()
+        await loaded(video)
+        expect(notice()).equals(null)
+        expect(video.currentTime).closeTo(sec, 0.6)
+        expect(video.paused).equals(false)
+        await act(async () => {
+          root?.unmount()
+        })
+        root = undefined
+        document.body.replaceChildren()
+        forgetGameClocks()
+      }
+    })
+
+    it(`places a stream that has ended by its recording’s own points once they are in, ${as}`, async function () {
+      this.timeout(30_000)
+      // The recording kept two seconds less of the gap than the stream said.
+      const final: Array<[number, number]> = [
+        [0, Z - 60_000],
+        [118_000, Z + 90_000]
+      ]
+      const points = { ...timelines }
+      let settled = false
+      const answer = (): GameClock => ({
+        ...clock,
+        angles: clock.angles.map(one => ({ ...one, settling: !settled }))
+      })
+      await open(
+        { gameAt: 100 },
+        { clock: answer, timelines: points, online: true }
+      )
+      const video = player()
+      await loaded(video)
+      at(video, 130)
+      points.a = final
+      settled = true
+      // The poll that says so, and the whole read after it.
+      await pause(8800)
+      await scrub()
+      at(video, 163)
+    })
+
+    it(`stays parked as a stream settles, and comes back by the recording’s own points, ${as}`, async function () {
+      this.timeout(30_000)
+      const points = { ...timelines }
+      let settled = false
+      const answer = (): GameClock => ({
+        ...clock,
+        angles: clock.angles.map(one => ({ ...one, settling: !settled }))
+      })
+      await open(
+        { gameAt: 80 },
+        { clock: answer, timelines: points, online: true }
+      )
+      const video = player()
+      await loaded(video)
+      expect(notice()).equals(lstrings.angles_hole)
+      points.a = [
+        [0, Z - 60_000],
+        [118_000, Z + 90_000]
+      ]
+      settled = true
+      await pause(8800)
+      expect(notice()).equals(lstrings.angles_hole)
+      if (plays) {
+        await pause(1800)
+        at(video, 118)
+        return
+      }
+      expect(label()).equals('0:01:20')
+      expect(video.paused).equals(true)
+      // From there on it steps by the final points.
+      await skip()
+      at(video, 118)
+    })
+  }
+
+  it('goes where the viewer scrubs into a hole from a highlight still waiting for the picture', async function () {
+    await page(
+      [a, b],
+      { initialVideoId: 'a', gameAt: 100, autoPlay: false },
+      {
+        startAt: START,
+        clock,
+        timelines,
+        highlight: true,
+        highlightWalls: [Z + 125_000]
+      }
+    )
+    const video = player()
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>(
+          '[aria-label="Play highlight: Selected single"]'
+        )!
+        .click()
+    })
+    // 0:01:20 on the clock, of a line from -1:00 to 5:30.
+    await pressCard(140 / 390, 0.9)
+    await loaded(video)
+    expect(notice()).equals(lstrings.angles_hole)
+    expect(video.paused).equals(true)
   })
 
   it('reads the clock again when a camera starts while the viewer stays on a recording', async function () {
@@ -2593,6 +2908,21 @@ describe('the videos page on the game clock (M4)', function () {
     const writes = view.changes.length
     await view.rerender({ startAtSec: undefined, gameAt: 30 })
     expect(view.changes).length(writes)
+    await view.rerender({ angles: undefined, audioId: undefined })
+  })
+
+  it('says the grid’s moment on the game clock as it stays open', async function () {
+    const view = await page(
+      [a, b],
+      { angles: ['a', 'b'], audioId: 'a', gameAt: 40 },
+      { startAt: START, clock, timelines }
+    )
+    expect(view.changes, 'nothing to rewrite on opening').deep.equals([])
+    // The address follows the grid every five seconds.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 5200))
+    })
+    expect(view.changes).deep.equals([{ gameAt: 40, at: null }])
     await view.rerender({ angles: undefined, audioId: undefined })
   })
 })
