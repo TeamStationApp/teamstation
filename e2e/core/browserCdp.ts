@@ -202,8 +202,9 @@ export function browserWindowSize(
 /**
  * Sets a freshly opened page to the size its scenario asked for, inside the
  * larger window `browserWindowSize` opened for `Emulation.widest`
- * (Mason checks a `point` tap against the window it opened). Nothing to do without `widest`; a
- * touch session already has its size from `applyEmulation`.
+ * (a `mason` before 2.15.0 checks a `point` tap against the window it
+ * opened). Nothing to do without `widest`; a touch session already has its
+ * size from `applyEmulation`.
  */
 export async function openAtRequestedSize(
   page: ResizablePage,

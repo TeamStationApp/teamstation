@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { fakeMason } from '../fakeMason'
 import { type FakeNetwork, fakeNetwork, sessionOver } from '../fakeNetwork'
 import { enabled } from '../webScorer'
 import {
@@ -518,5 +519,38 @@ describe('rosters-and-defense', function () {
     await addPlaceholders(one, 1)
     expect(oneSteps).deep.include(['pressKey', { key: 'home' }])
     expect(oneSteps).not.deep.include(['pressKey', { key: 'escape' }])
+  })
+
+  it('signs in at a phone’s height, then sizes the page of a Mason browser to the short window', async function () {
+    const { session, steps, window } = fakeMason(
+      '<div aria-label="Open scoring menu"></div>'
+    )
+    const short = { width: 320, height: 400 }
+    const ctx: any = {
+      stack: {
+        origin: 'https://stack.example.test',
+        control: { rateLimits: async () => undefined }
+      },
+      fixture: async () => ({ ids: { game: 'g9' }, accounts: {} }),
+      browser: async (size: unknown) => {
+        steps.push(['browser', size])
+        return session
+      },
+      signIn: async () => {
+        steps.push(['signIn', undefined])
+      }
+    }
+    await openRosters(ctx, short)
+    const order = steps.filter(([name]) =>
+      ['browser', 'openLink', 'signIn', 'resize'].includes(name)
+    )
+    expect(order).deep.equals([
+      ['browser', signInSize(short)],
+      ['openLink', { link: 'https://stack.example.test/' }],
+      ['signIn', undefined],
+      ['resize', short],
+      ['openLink', { link: 'https://stack.example.test/games/g9/score' }]
+    ])
+    expect([window.innerWidth, window.innerHeight]).deep.equals([320, 400])
   })
 })

@@ -272,7 +272,7 @@ export default defineHarness({
       )
     },
     // The layout alone, each window opened at its size: for a browser with no
-    // touch screen, whose window cannot turn.
+    // touch screen.
     'layout-at-each-window': async ctx => {
       for (const [width, height] of [
         [390, 844],

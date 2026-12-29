@@ -23,8 +23,7 @@ import { calendarTo, DESKTOP, readerOf, tapUncovered } from './schedulerSteps'
 
 /**
  * Browser build actions and signed-in read-backs shared by the practices and
- * send scenarios. The browser opens at `size`: a screenshot is taken at the
- * size it opened with, whatever a later resize says. A scenario that parses an
+ * send scenarios. The browser opens at `size`. A scenario that parses an
  * answer the page got (`publishPracticeRun`, `clearPracticeCalendar`) asks for
  * `observeNetwork: 'bodies'`.
  */

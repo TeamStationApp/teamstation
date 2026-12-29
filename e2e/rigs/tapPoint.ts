@@ -1,8 +1,9 @@
 /**
  * A screen point as the device driver's `tapOnPoint` takes it: `{ point:
  * 'x,y' }` in whole pixels. Mason acts on this form and on `{ x, y }`, but
- * checks only this one against the screen (in a browser, the window the
- * session opened at), so a tap off the screen is refused, not sent nowhere.
+ * checks only this one against the screen (in a browser, the page as it is
+ * now; before Mason 2.15.0, the window the session opened at), so a tap off
+ * the screen is refused, not sent nowhere.
  */
 export function tapPoint(at: { x: number; y: number }): { point: string } {
   return { point: `${Math.round(at.x)},${Math.round(at.y)}` }

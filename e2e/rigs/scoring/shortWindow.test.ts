@@ -53,6 +53,7 @@ describe('a short window on the roster sheet', function () {
     expect(
       steps.filter(([name]) => name === 'openLink').map(([, step]) => step.link)
     ).deep.equals(['https://stack.example.test/games/g9/score'])
+    expect(steps.map(([name]) => name)).not.include('resize')
     // Nobody asked for the request log, so nobody can read an empty one.
     const error = await r.unexpected().then(
       () => undefined,

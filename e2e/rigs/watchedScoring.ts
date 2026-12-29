@@ -50,8 +50,7 @@ export async function savesAnswered(
  * The scorer's browser at `size` on the `scoring-field` world's scoring
  * screen, as `openRosters` opens it with `watchWrites`: reached from the
  * game page by taps and watched from there, for `r.scorer.game.settle`. It
- * signs in at `size` itself, as a Mason browser takes no new size once it is
- * open (mason#68).
+ * signs in at `size` itself.
  */
 export async function openWatchedRosters(
   ctx: HarnessContext,
