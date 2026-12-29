@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Platform, Text } from 'react-native'
+import { Dimensions, Platform, Text } from 'react-native'
 
 import { endModalAnimations } from '../../test/heldSheets'
 import { onSteadyClock } from '../../test/steadyClock'
@@ -10,6 +10,7 @@ import {
   createModalPresence,
   ModalPresenceProvider
 } from '../components/modalPresence'
+import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
@@ -33,11 +34,13 @@ describe('the scoring notice bar', function () {
   let root: Root
   let reduced: boolean
   let stands: boolean
+  let rereads: number
   let presence: ReturnType<typeof createModalPresence>
   const draw = async (
     notice: ScoringNotice | null,
     bottom = 0,
-    compact?: string
+    compact?: string,
+    centred?: boolean
   ): Promise<void> => {
     await act(async () => {
       root.render(
@@ -64,6 +67,10 @@ describe('the scoring notice bar', function () {
                   : undefined
               }
               onSettled={() => undefined}
+              onReread={() => {
+                rereads++
+              }}
+              centred={centred}
             />
           </ThemeProvider>
         </ModalPresenceProvider>
@@ -90,6 +97,7 @@ describe('the scoring notice bar', function () {
   beforeEach(() => {
     reduced = true
     stands = false
+    rereads = 0
     presence = createModalPresence(1000)
     host = document.createElement('div')
     document.body.append(host)
@@ -321,6 +329,297 @@ describe('the scoring notice bar', function () {
     } finally {
       Object.defineProperty(Platform, 'OS', { configurable: true, value: os })
     }
+  })
+  interface NativeText {
+    children?: React.ReactNode
+    style?: { fontSize?: number; lineHeight?: number }
+    numberOfLines?: number
+    adjustsFontSizeToFit?: boolean
+    allowFontScaling?: boolean
+    onTextLayout?: (event: {
+      nativeEvent: { lines: Array<{ width: number }> }
+    }) => void
+  }
+  /**
+   * The bar as a phone draws it: the copy that is measured, while there is
+   * one, and the words on show, by the props a phone's text gets.
+   */
+  const nativeWords = (): { measured?: NativeText; shown: NativeText } => {
+    interface Fiber {
+      memoizedProps?: NativeText
+      sibling?: Fiber
+      child?: Fiber
+      stateNode?: { current: Fiber }
+    }
+    const key = Object.keys(host).find(k => k.startsWith('__reactContainer$'))!
+    const texts: NativeText[] = []
+    const walk = (node?: Fiber): void => {
+      if (node == null) return
+      const props = node.memoizedProps
+      if (props?.onTextLayout != null || props?.numberOfLines != null)
+        texts.push(props)
+      walk(node.child)
+      walk(node.sibling)
+    }
+    walk((host as unknown as Record<string, Fiber>)[key].stateNode!.current)
+    return {
+      measured: texts.find(props => props.onTextLayout != null),
+      shown: texts.find(props => props.numberOfLines != null)!
+    }
+  }
+  /** Runs `work` as on a phone set to `fontScale`. */
+  const onPhone = async (
+    os: 'ios' | 'android',
+    fontScale: number,
+    work: () => Promise<void>
+  ): Promise<void> => {
+    const web = Platform.OS
+    const get = Dimensions.get.bind(Dimensions)
+    const window = { ...Dimensions.get('window'), fontScale }
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: os })
+    Dimensions.get = () => window
+    try {
+      await work()
+    } finally {
+      Dimensions.get = get
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: web })
+    }
+  }
+  /** Lays the measured copy out until it fits two lines at `fits` points. */
+  const layOut = async (fits: number): Promise<number[]> => {
+    const tried: number[] = []
+    for (;;) {
+      const { measured } = nativeWords()
+      const size = measured?.style?.fontSize
+      if (measured == null || size == null || tried.at(-1) === size)
+        return tried
+      tried.push(size)
+      await act(async () => {
+        measured.onTextLayout!({
+          nativeEvent: {
+            lines: Array.from({ length: size > fits ? 3 : 2 }, () => ({
+              width: 300
+            }))
+          }
+        })
+      })
+    }
+  }
+  it('U19: leaves the size to its own measure on Android, which shrinks past the least size it is given', async () => {
+    const text = 'Home and away were swapped. Tap to read the game again.'
+    await onPhone('android', 1, async () => {
+      await draw({ kind: 'reread', text }, 8, undefined, true)
+      expect(nativeWords().shown.adjustsFontSizeToFit).equals(false)
+      expect(await layOut(12)).deep.equals([13, 12])
+      const { shown } = nativeWords()
+      expect(shown.children).equals(text)
+      expect(shown.style!.fontSize).equals(12)
+      expect(shown.numberOfLines).equals(2)
+      // The two copies are drawn alike, so what was measured is what shows.
+      expect(nativeWords().measured!.style!.lineHeight).equals(
+        shown.style!.lineHeight
+      )
+      expect(await layOut(10)).deep.equals([12, 11])
+      expect(nativeWords().shown.children).equals(
+        'Tap to read the game again. Unsaved changes are dropped.'
+      )
+      expect(nativeWords().shown.style!.fontSize).equals(13)
+    })
+  })
+  for (const os of ['ios', 'android'] as const)
+    for (const [scale, first] of [
+      [0.8, 13],
+      [1, 13],
+      [1.12, 15],
+      [1.35, 16],
+      [1.64, 16],
+      [3.12, 16]
+    ])
+      it(`U20: holds two whole lines at text size ${scale} on ${os}, never smaller than at the ordinary size`, async () => {
+        await onPhone(os, scale, async () => {
+          for (const notice of [
+            report(lstrings.scoring_roster_conflict),
+            { kind: 'held', text: 'Not sent: Refused lineup' } as const
+          ]) {
+            await draw(notice, 8, undefined, true)
+            const { measured, shown } = nativeWords()
+            for (const words of [measured!, shown]) {
+              // The system would scale the words past the bar's one height.
+              expect(words.allowFontScaling).equals(false)
+              expect(words.style!.fontSize).equals(first)
+              expect(words.style!.lineHeight! * 2).at.most(40)
+              expect(words.style!.lineHeight!).at.least(first * 1.2)
+            }
+            // What fits at the ordinary size's 12 points shows at 12 here.
+            await layOut(12)
+            expect(nativeWords().shown.style!.fontSize).equals(12)
+            expect(nativeWords().shown.children).equals(notice.text)
+            // Its short words, which every size has room for.
+            await layOut(10)
+            expect(nativeWords().shown.style!.fontSize).equals(13)
+            expect(nativeWords().shown.children).equals(
+              notice.kind === 'held'
+                ? 'Edits not sent. Tap for details.'
+                : lstrings.scoring_roster_conflict_short
+            )
+            await draw(null)
+            await settle(250)
+          }
+        })
+      })
+  // The header's band and its room beside Back as an iPhone 15 draws them, and
+  // how wide the longest line's words are at 13 points.
+  for (const [scale, band, room] of [
+    [1, 48, 301],
+    [1.35, 61, 287],
+    [1.64, 79, 270],
+    [1.94, 94, 256],
+    [3.12, 100, 240]
+  ])
+    it(`U22: gives Coach Game’s words the band’s height at text size ${scale}, so its narrower band makes none smaller`, async () => {
+      const wide = 565
+      await onPhone('ios', scale, async () => {
+        await draw(
+          report(lstrings.scoring_roster_conflict),
+          band - 40,
+          undefined,
+          true
+        )
+        for (let size: number | undefined; ;) {
+          const { measured } = nativeWords()
+          const tried = measured?.style?.fontSize
+          if (measured == null || tried == null || tried === size) break
+          size = tried
+          await act(async () => {
+            measured.onTextLayout!({
+              nativeEvent: {
+                lines: Array.from(
+                  { length: Math.ceil((wide * tried) / 13 / room) },
+                  () => ({ width: room })
+                )
+              }
+            })
+          })
+        }
+        const { shown } = nativeWords()
+        expect(shown.children).equals(lstrings.scoring_roster_conflict)
+        const { fontSize, lineHeight } = shown.style!
+        expect(fontSize).at.least(scale === 1 ? 13 : 14)
+        expect(shown.numberOfLines! * lineHeight!).at.most(band - 8)
+        expect(shown.numberOfLines! * room).at.least((wide * fontSize!) / 13)
+      })
+    })
+  it('U22: keeps the scoring screen’s words to two lines, over the inset at its foot', async () => {
+    await onPhone('ios', 3.12, async () => {
+      await draw(report(lstrings.scoring_roster_conflict), 34)
+      expect(nativeWords().shown.numberOfLines).equals(2)
+    })
+  })
+  /** Draws `work` where no words fit two lines at the smallest size. */
+  const withoutRoom = async (work: () => Promise<void>): Promise<void> => {
+    const prototype = HTMLElement.prototype
+    const old = Object.getOwnPropertyDescriptor(prototype, 'scrollHeight')
+    Object.defineProperty(prototype, 'scrollHeight', {
+      configurable: true,
+      get: () => 48
+    })
+    try {
+      await work()
+    } finally {
+      if (old != null) Object.defineProperty(prototype, 'scrollHeight', old)
+      else Reflect.deleteProperty(prototype, 'scrollHeight')
+    }
+  }
+  const reread = (): HTMLElement | null =>
+    host.querySelector<HTMLElement>('[data-testid="gameReplacedMessage"]')
+  const press = async (button: HTMLElement): Promise<void> => {
+    await act(async () => {
+      button.click()
+    })
+  }
+  it('U9: reads the game again once for each press of that line, and for none as it leaves', async () => {
+    const text = 'This game was reset. Tap to read the game again.'
+    await draw({ kind: 'reread', text })
+    await settle(250)
+    const button = reread()!
+    expect(bar(), 'a button, not a report').equals(null)
+    expect(button.getAttribute('role')).equals('button')
+    expect(button.getAttribute('aria-label')).equals('Read the game again')
+    expect(button.textContent).equals(text)
+    expect(button.closest('[aria-live="polite"]')).equals(strip())
+    // The strip lets taps by, and what it holds takes them.
+    expect(
+      getComputedStyle(strip().firstElementChild!).pointerEvents
+    ).not.equals('none')
+    await press(button)
+    expect(rereads).equals(1)
+    await press(button)
+    expect(rereads).equals(2)
+    // New words keep the button.
+    await draw({ kind: 'reread', text: 'Swapped as well.' })
+    expect(reread()).equals(button)
+    // Another line takes its place: it fades out, and answers nothing.
+    await draw(report('Offline'))
+    expect(button.isConnected).equals(true)
+    await press(button)
+    expect(rereads).equals(2)
+    await settle(250)
+    expect(reread()).equals(null)
+    expect(host.textContent).equals('Offline')
+    // The bar leaves with it, and it answers nothing either.
+    await draw({ kind: 'reread', text })
+    await settle(250)
+    const leaving = reread()!
+    await draw(null)
+    expect(leaving.isConnected).equals(true)
+    expect(getComputedStyle(strip()).pointerEvents).equals('none')
+    await press(leaving)
+    expect(rereads).equals(2)
+    await settle(250)
+    expect(host.textContent).equals('')
+  })
+  it('U9: centres its words in a taller bar only when asked', async () => {
+    const words = (): CSSStyleDeclaration => label().parentElement!.style
+    await draw(report('First report'), 8)
+    expect(words().marginTop).equals('')
+    expect(words().height).equals('40px')
+    await draw(report('First report'), 8, undefined, true)
+    expect(words().marginTop).equals('4px')
+    expect(words().height).equals('40px')
+    expect(strip().style.height).equals('48px')
+  })
+  it('U9: says a read-again line and a conflict in their own short forms where they do not fit, read out whole', async () => {
+    await withoutRoom(async () => {
+      const text = 'Home and away were swapped. '.repeat(6)
+      await draw({ kind: 'reread', text })
+      expect(label().textContent).equals(
+        'Tap to read the game again. Unsaved changes are dropped.'
+      )
+      expect(label().getAttribute('aria-label')).equals(text)
+      for (const centred of [false, true]) {
+        await draw(null)
+        await settle(250)
+        await draw(
+          report(lstrings.scoring_roster_conflict),
+          8,
+          undefined,
+          centred
+        )
+        expect(label().textContent).equals(
+          'Someone else edited this roster. Cancel takes theirs.'
+        )
+        expect(label().getAttribute('aria-label')).equals(
+          'Someone else edited this roster. Saving may overwrite their changes. Cancel takes theirs.'
+        )
+      }
+      await draw(report('Another update'))
+      expect(label().textContent).equals('A queued game update was reported.')
+    })
+    // Where it fits, it is said whole.
+    await draw(null)
+    await settle(250)
+    await draw(report(lstrings.scoring_roster_conflict))
+    expect(label().textContent).equals(lstrings.scoring_roster_conflict)
   })
   it('displays concise counts while announcing the complete replacement report', async () => {
     for (const [lost, unsure, summary] of [

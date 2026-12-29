@@ -17,6 +17,7 @@ import { scheduleOnRN } from 'react-native-worklets'
 
 import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { tsBallpark } from '../theme/tsBallpark'
 import { GlassView } from './GlassView'
 import { noticeKeyboardGap } from './keyboardGap'
 import { type NoticeKeyboard, useNoticeKeyboard } from './noticeKeyboard'
@@ -347,8 +348,13 @@ const getStyles = cacheStyles((theme: Theme) => ({
     paddingVertical: theme.rem(0.8)
   },
   // A failure: the danger colour at the blue tint's opacity, rimmed in pale red.
+  // On a dark sheet that colour is pale, for words: the app's own red, as over
+  // any other screen, holds white ones.
   errorTint: {
-    backgroundColor: translucent(theme.dangerColor, 0.82),
+    backgroundColor: translucent(
+      theme.scoringSheet === true ? tsBallpark.dangerColor : theme.dangerColor,
+      0.82
+    ),
     borderColor: 'rgba(255, 218, 214, 0.65)'
   },
   text: {
