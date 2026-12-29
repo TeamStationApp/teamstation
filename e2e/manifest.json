@@ -45485,6 +45485,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/PeopleList.tsx",
+        "src/app/components/ListRow.tsx",
         "src/app/components/AffiliationList.tsx",
         "src/app/components/SectionHeader.tsx",
         "src/app/components/PersonAffiliationLine.tsx",
@@ -45523,6 +45524,46 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/PeopleList.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/components/AffiliationList.tsx",
+        "src/app/components/SectionHeader.tsx",
+        "src/app/components/PersonAffiliationLine.tsx",
+        "src/app/screens/AccountScreen.tsx",
+        "src/server/routes/me.ts",
+        "src/server/routes/teams.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "people-affiliations"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/people-affiliations/sections-and-affiliations",
+      "file": "e2e/tests/platform/people-affiliations/sections-and-affiliations.e2e.ts"
+    },
+    {
+      "id": "platform/people-affiliations/sections-and-affiliations#badge-under-name",
+      "title": "People sections list the right people with their adds beside the counts, and Affiliations list only direct places",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/PeopleList.tsx",
+        "src/app/components/ListRow.tsx",
         "src/app/components/AffiliationList.tsx",
         "src/app/components/SectionHeader.tsx",
         "src/app/components/PersonAffiliationLine.tsx",
@@ -45561,6 +45602,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/PeopleList.tsx",
+        "src/app/components/ListRow.tsx",
         "src/app/components/AffiliationList.tsx",
         "src/app/components/SectionHeader.tsx",
         "src/app/components/PersonAffiliationLine.tsx",
@@ -45599,6 +45641,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/PeopleList.tsx",
+        "src/app/components/ListRow.tsx",
         "src/app/components/AffiliationList.tsx",
         "src/app/components/SectionHeader.tsx",
         "src/app/components/PersonAffiliationLine.tsx",
@@ -45637,6 +45680,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/PeopleList.tsx",
+        "src/app/components/ListRow.tsx",
         "src/app/components/AffiliationList.tsx",
         "src/app/components/SectionHeader.tsx",
         "src/app/components/PersonAffiliationLine.tsx",
@@ -45675,6 +45719,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/PeopleList.tsx",
+        "src/app/components/ListRow.tsx",
         "src/app/components/AffiliationList.tsx",
         "src/app/components/SectionHeader.tsx",
         "src/app/components/PersonAffiliationLine.tsx",
@@ -45713,6 +45758,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/PeopleList.tsx",
+        "src/app/components/ListRow.tsx",
         "src/app/components/AffiliationList.tsx",
         "src/app/components/SectionHeader.tsx",
         "src/app/components/PersonAffiliationLine.tsx",
