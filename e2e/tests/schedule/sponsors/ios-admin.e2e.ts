@@ -8,7 +8,8 @@ import {
   LOGO_PREVIEW,
   phoneOf,
   phoneSettings,
-  pickNewest
+  pickNewest,
+  pressAccept
 } from './sponsorAdmin'
 import { picture, pngSize } from './sponsorMedia'
 
@@ -55,9 +56,10 @@ async function logosApp(ctx: HarnessContext): Promise<void> {
   await pickNewest(device, phone.platform)
   await device.assertVisible({ id: LOGO_PREVIEW, timeout: 60_000 })
   await device.tapOn({ text: 'Credits for this logo' })
-  await device.inputText({ text: '50' })
-  await device.hideKeyboard().catch(() => undefined)
-  await device.tapOn({ text: 'Accept' })
+  // A key at a time: typed whole, "50" arrived as "5" and the balance read
+  // 295 of 300 (run g4s3-20261223-201640).
+  for (const key of '50') await device.inputText({ text: key })
+  await pressAccept(device)
   // The balance is under the table, below the fold on a phone.
   await device.scrollUntilVisible({
     element: { text: 'Remaining game logo credits: 250 of 300' },

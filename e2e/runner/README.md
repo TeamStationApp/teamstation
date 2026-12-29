@@ -86,10 +86,11 @@ npm run e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
    browser row's browsers, leased from the Mason mesh through the same
    target (`meshBrowsers.mjs`): the free `platform web` browser carrying
    every feature the need names (`gpu`; `videoDecode` for video or a
-   codec; `hevc`), the fewest other features first, never an excluded
-   one. The runner requires a GPU browser for a row with features (a video
-   row never takes a decoding browser without `gpu`) and never gives a GPU
-   browser to a generic row (its pixels differ). The mesh is asked before
+   codec; `hevc`; `networkLog`, which none lists yet), the fewest other
+   features first, never an excluded one. The runner requires a GPU browser
+   for a row with features (a video row never takes a decoding browser
+   without `gpu`) and never gives a GPU browser to a generic row (its pixels
+   differ), which a row that needs only `networkLog` stays. The mesh is asked before
    the stack is made, and the first browser is leased before the scenario
    starts, so a row the mesh cannot serve is Blocked
    `runner:needs-mason-browser:<features>`, naming the mesh's browsers,

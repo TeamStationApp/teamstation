@@ -8,6 +8,9 @@ import { spawnSync } from 'node:child_process'
 // In tsconfig.app.json, though they sit under src/test.
 const appHelpers = [
   'src/test/chatWakeCases.ts',
+  'src/test/concurrentScoring/concurrentScoringSafari.test.ts',
+  'src/test/concurrentScoring/concurrentScoringSafari.ts',
+  'src/test/concurrentScoring/safariIdentity.test.ts',
   'src/test/fakeScoreboardSocket.ts',
   'src/test/gridDraws.ts',
   'src/test/PagedListStandIn.tsx',

@@ -47,6 +47,13 @@ describe('mesh browsers', () => {
       featuresFor({ role: 'browser', needs: [], codecs: ['hevc'] }),
       ['hevc', 'videoDecode']
     )
+    assert.deepEqual(
+      featuresFor({ role: 'browser', needs: ['gpu', 'network-log'] }),
+      ['gpu', 'networkLog']
+    )
+    assert.deepEqual(featuresFor({ role: 'browser', needs: ['network-log'] }), [
+      'networkLog'
+    ])
     assert.equal(featureText([]), 'generic')
     assert.equal(featureText(['gpu', 'hevc']), 'gpu+hevc')
   })
@@ -239,6 +246,31 @@ describe('mesh browsers', () => {
         needs: ['gpu']
       }),
       'runner:needs-mason-browser:gpu: no free Mason browser carries gpu (the mesh lists browser-generic-1@node-m)'
+    )
+    // A network log no browser lists is a gap at once, a free GPU browser or not.
+    assert.equal(
+      browserGap([meshBrowser('browser-gpu-1', { features: ['gpu'] })], {
+        role: 'browser',
+        needs: ['gpu', 'network-log']
+      }),
+      'runner:needs-mason-browser:gpu+networkLog: no free Mason browser carries gpu+networkLog (the mesh lists browser-gpu-1@node-m [gpu])'
+    )
+    // A network log alone draws nothing: a browser without a GPU serves it,
+    // and a GPU one, which draws other pixels, does not.
+    const logged = { role: 'browser', needs: ['network-log'] }
+    assert.equal(
+      browserGap(
+        [meshBrowser('browser-generic-1', { features: ['networkLog'] })],
+        logged
+      ),
+      undefined
+    )
+    assert.match(
+      browserGap(
+        [meshBrowser('browser-gpu-1', { features: ['gpu', 'networkLog'] })],
+        logged
+      ),
+      /^runner:needs-mason-browser:networkLog: /
     )
     assert.equal(
       browserGap(

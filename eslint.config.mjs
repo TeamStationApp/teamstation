@@ -32,7 +32,11 @@ export default [
       'src/test/gridDraws.ts',
       'src/test/PagedListStandIn.tsx',
       'src/test/responderDrag.ts',
-      'src/test/scoringHelpers.ts'
+      'src/test/scoringHelpers.ts',
+      // The two-phone Safari rig projects through the app's scoring frame.
+      'src/test/concurrentScoring/concurrentScoringSafari.ts',
+      'src/test/concurrentScoring/concurrentScoringSafari.test.ts',
+      'src/test/concurrentScoring/safariIdentity.test.ts'
     ],
     languageOptions: {
       parserOptions: { projectService: false, project: './tsconfig.app.json' }
@@ -71,7 +75,10 @@ export default [
       'src/test/scoringHelpers.ts',
       'src/test/scoringBrowser.e2e.ts',
       'src/test/nativeLocationFailure.ts',
-      'src/test/responderDrag.ts'
+      'src/test/responderDrag.ts',
+      'src/test/concurrentScoring/concurrentScoringSafari.ts',
+      'src/test/concurrentScoring/concurrentScoringSafari.test.ts',
+      'src/test/concurrentScoring/safariIdentity.test.ts'
     ],
     languageOptions: {
       parserOptions: {

@@ -9,6 +9,7 @@ import {
   phoneOf,
   phoneSettings,
   pickNewest,
+  pressAccept,
   REEL_PREVIEW
 } from './sponsorAdmin'
 import { clip, probe } from './sponsorMedia'
@@ -39,9 +40,10 @@ async function reelsApp(ctx: HarnessContext): Promise<void> {
   await pickNewest(device, phone.platform)
   await device.assertVisible({ id: REEL_PREVIEW, timeout: 180_000 })
   await device.tapOn({ text: 'Broadcasts for this reel' })
-  await device.inputText({ text: '100' })
-  await device.hideKeyboard().catch(() => undefined)
-  await device.tapOn({ text: 'Accept' })
+  // A key at a time, as on the iPhone (ios-admin), where a whole string lost
+  // keys.
+  for (const key of '100') await device.inputText({ text: key })
+  await pressAccept(device)
   // The balance is under the table, below the fold on a phone.
   await device.scrollUntilVisible({
     element: { text: 'Remaining reel broadcast credits: 900 of 1,000' },
