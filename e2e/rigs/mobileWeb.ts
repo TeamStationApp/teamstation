@@ -49,15 +49,40 @@ async function frontApp(m: any): Promise<string | undefined> {
  * document `TabDocument?…&IsPrivate=<bool>&…` in its tree.
  */
 export async function privateTabInFront(m: any): Promise<boolean> {
-  const walk = (node: any): boolean => {
-    if (node == null) return false
-    if (Array.isArray(node)) return node.some(walk)
+  return namesPrivate(await tabDocuments(m))
+}
+
+function namesPrivate(tabs: string[]): boolean {
+  return tabs.some(id => /[?&]IsPrivate=true(&|$)/.test(id))
+}
+
+/** The names of the tab documents Safari's tree lists. */
+async function tabDocuments(m: any): Promise<string[]> {
+  const walk = (node: any): string[] => {
+    if (node == null) return []
+    if (Array.isArray(node)) return node.flatMap(walk)
     const id = String(node.id ?? '')
-    if (id.startsWith('TabDocument?') && /[?&]IsPrivate=true(&|$)/.test(id))
-      return true
-    return walk(node.children)
+    return [
+      ...(id.startsWith('TabDocument?') ? [id] : []),
+      ...walk(node.children)
+    ]
   }
   return walk(await m.hierarchy())
+}
+
+/**
+ * `privateTabInFront`, looked for again, twice at most, while the tree cannot
+ * be read or names no tab at all: just after Safari starts, a slow page in
+ * front can keep the first look from being read, or it gives the home screen.
+ * The first look that names a tab answers.
+ */
+async function privateTabSeen(m: any, stepMs: number): Promise<boolean> {
+  for (let again = 2; again > 0; again--) {
+    const tabs = await tabDocuments(m).catch(() => [])
+    if (tabs.length > 0) return namesPrivate(tabs)
+    await sleep(stepMs)
+  }
+  return await privateTabInFront(m)
 }
 
 /** Taps Safari's address: the capsule at the window's foot (iOS 26 and later), else its address field. */
@@ -149,7 +174,9 @@ async function shownAddress(m: any): Promise<string | undefined> {
  * kept running from run to run reached a state where XCUITest read every
  * element of the page as not displayed and a tap on one did nothing, while
  * a tap at its point worked; a Safari started afresh was rid of it (an
- * iPhone on iOS 26.5, 2026-12-02).
+ * iPhone on iOS 26.5, 2026-12-02). Pages opened by link one after another
+ * bring that state on too (`signedOut` in `scorerSheets.ts`), so a page
+ * whose elements are tapped, as the sign-in form's are, is opened here.
  */
 export async function openInSafari(
   m: any,
@@ -160,7 +187,7 @@ export async function openInSafari(
   for (let attempt = 1; ; attempt++) {
     await m.launchApp({ appId: SAFARI, stopApp: true })
     await sleep(stepMs)
-    if (await privateTabInFront(m))
+    if (await privateTabSeen(m, stepMs))
       throw new Error(
         "Safari's front tab is private: a run keeps to a normal tab, so switch Safari out of Private browsing on this phone"
       )

@@ -5,12 +5,22 @@ import { afterEach, beforeEach } from 'mocha'
 
 import { markCloudPhone } from './cloudPhone'
 import { inRun } from './runScope'
-import { takeShortfalls } from './shortfalls'
+import {
+  CLOSE_BOX,
+  FILL_BOX,
+  flatTree,
+  PHONE,
+  SAVED_ACCOUNT,
+  savedPasswordSheetNode,
+  tapIn
+} from './savedPasswordSheetFakes'
+import { type Shortfall, takeShortfalls } from './shortfalls'
 import {
   CLOUD_READ_BACK_MS,
   coveredFrom,
   fieldHolds,
   fieldTap,
+  type FocusNode,
   keyboardTop,
   keysOf,
   pickField,
@@ -20,6 +30,7 @@ import {
   SLOW_TYPING_MS,
   textFieldState,
   textFieldValue,
+  toolbarFocus,
   typeInto,
   typeIntoField,
   typeKeys,
@@ -1588,6 +1599,873 @@ describe('typeIntoField with the keyboard over the field, a tap not refused', fu
   })
 })
 
+/**
+ * Safari's form toolbar as an iPhone lists it, its top edge at `top`: the
+ * container around it, the toolbar, and its buttons 5 points further down,
+ * but those `without` names, those `disabled` names listed so.
+ */
+function formToolbar(
+  top: number,
+  without: string[] = [],
+  disabled: string[] = []
+): FocusNode {
+  return {
+    bounds: { x: 0, y: top - 10, width: 390, height: 68 },
+    children: [
+      {
+        type: 'Toolbar',
+        bounds: { x: 0, y: top, width: 390, height: 48 },
+        children: [
+          { id: 'Previous', x: 16 },
+          { id: 'Next', x: 60 },
+          { id: 'Done', x: 320 }
+        ]
+          .filter(({ id }) => !without.includes(id))
+          .map(({ id, x }) => ({
+            id,
+            type: 'Button',
+            ...(disabled.includes(id) ? { enabled: false } : {}),
+            bounds: { x, y: top + 5, width: 38, height: 38 }
+          }))
+      }
+    ]
+  }
+}
+
+/** The keyboard under that toolbar. */
+const PHONE_KEYBOARD: FocusNode = {
+  type: 'Keyboard',
+  bounds: { x: 0, y: 568, width: 390, height: 226 }
+}
+
+/** Safari's address bar at the foot of the screen, lifted over the form toolbar while the keyboard is up. */
+function addressCapsule(top: number): FocusNode {
+  return {
+    id: 'CapsuleNavigationBar?isSelected=true',
+    type: 'Other',
+    bounds: { x: 115, y: top, width: 164, height: 32 }
+  }
+}
+
+describe("typeIntoField with Safari's form toolbar over the field", function () {
+  const PASSWORD = { id: 'login-password', name: 'Password' }
+
+  /** What is covered on an iPhone whose keyboard has `bars` above it. */
+  const covered = (...bars: FocusNode[]): number | undefined =>
+    coveredFrom(PHONE, flatTree([...bars, PHONE_KEYBOARD]))
+
+  it("counts the toolbar as covered from its own top edge, above its buttons'", function () {
+    expect(covered(formToolbar(493))).equals(493)
+    expect(covered(formToolbar(466))).equals(466)
+  })
+
+  it('counts the buttons where the tree lists no toolbar around them', function () {
+    const buttons = formToolbar(493).children?.[0].children ?? []
+    expect(buttons).has.length(3)
+    expect(covered(...buttons)).equals(498)
+  })
+
+  it('passes over a toolbar without the three buttons, one below the top of the keyboard, and one too far above it', function () {
+    expect(covered(formToolbar(493, ['Previous', 'Next', 'Done']))).equals(568)
+    expect(covered(formToolbar(493, ['Done']))).equals(498)
+    expect(covered(formToolbar(600))).equals(568)
+    expect(covered(formToolbar(440))).equals(568)
+  })
+
+  it("counts Safari's address capsule where it stands on the toolbar, listed before or after it", function () {
+    expect(covered(formToolbar(493), addressCapsule(451))).equals(451)
+    expect(covered(addressCapsule(451), formToolbar(493))).equals(451)
+    // The toolbar's higher place puts the capsule over 120 points above the keyboard.
+    expect(covered(formToolbar(466), addressCapsule(424))).equals(424)
+    expect(covered(addressCapsule(526))).equals(526)
+  })
+
+  it('passes over an address bar that stands on neither the toolbar nor the keyboard', function () {
+    expect(covered(formToolbar(493), addressCapsule(60))).equals(493)
+    expect(covered(formToolbar(493), addressCapsule(440))).equals(493)
+    expect(covered(formToolbar(493), addressCapsule(770))).equals(493)
+    expect(coveredFrom(PHONE, flatTree([addressCapsule(770)]))).equals(
+      undefined
+    )
+  })
+
+  it('reads a toolbar an iPad in landscape lists turned, and its shortcut bar as before', function () {
+    const app = { x: 0, y: 0, width: 1210, height: 834 }
+    const keyboard = {
+      type: 'Keyboard',
+      bounds: { x: 3, y: 0, width: 370, height: 1210 }
+    }
+    const shortcuts = {
+      type: 'Other',
+      bounds: { x: 373, y: 0, width: 58, height: 1210 }
+    }
+    const buttons = ['Previous', 'Next', 'Done'].map((id, at) => ({
+      id,
+      type: 'Button',
+      bounds: { x: 405, y: 20 + at * 44, width: 38, height: 38 }
+    }))
+    const toolbar = {
+      type: 'Toolbar',
+      bounds: { x: 400, y: 0, width: 48, height: 1210 },
+      children: buttons
+    }
+    expect(coveredFrom(app, [{ bounds: app }, keyboard, shortcuts])).equals(406)
+    expect(
+      coveredFrom(app, [
+        { bounds: app },
+        keyboard,
+        shortcuts,
+        toolbar,
+        ...buttons
+      ])
+    ).equals(389)
+  })
+
+  /**
+   * Safari's password form with the keyboard and the toolbar up, Password at
+   * `fieldY` until the form is dragged up or scrolled, and `bars` as well.
+   */
+  function safari(
+    fieldY: number,
+    ...bars: FocusNode[]
+  ): {
+    device: Record<string, any>
+    calls: unknown[]
+  } {
+    const calls: unknown[] = []
+    let y = fieldY
+    const device: Record<string, any> = {
+      platformInfo: async () => ({ platform: 'ios' }),
+      hierarchy: async () => ({
+        type: 'Application',
+        bounds: PHONE,
+        children: [
+          {
+            type: 'WebView',
+            children: [
+              {
+                id: 'Password',
+                type: 'SecureTextField',
+                bounds: { x: 32, y, width: 326, height: 48 }
+              }
+            ]
+          },
+          ...bars,
+          formToolbar(493),
+          PHONE_KEYBOARD
+        ]
+      }),
+      swipe: async (args: { startY: number; endY: number }) => {
+        calls.push('swipe')
+        y -= args.startY - args.endY
+      },
+      // As Mason does, it leaves a field that is on the screen where it is.
+      scrollUntilVisible: async () => {
+        calls.push('scroll')
+        if (y + 24 >= PHONE.height) y = 300
+      },
+      tapOn: async (selector: unknown) => {
+        calls.push(selector)
+      },
+      eraseText: async () => undefined,
+      inputText: async ({ text }: { text: string }) => {
+        calls.push(text)
+      }
+    }
+    return { device, calls }
+  }
+  const TIMING = { focusMs: 0, anyFocusMs: 0, stillMs: 0 }
+  const COVERED = 'Password lies off the screen or the keyboard is covering it'
+
+  it('never taps a field where the toolbar lies over its middle, above the buttons', async function () {
+    const { device, calls } = safari(472)
+    delete device.swipe
+    const failure = await failureFrom(
+      typeIntoField(device, PASSWORD, 'pw', TIMING)
+    )
+    expect(failure?.message).equals(COVERED)
+    expect(calls).deep.equals(['scroll'])
+  })
+
+  it('scrolls a field off the screen into view, and taps it there', async function () {
+    const { device, calls } = safari(900)
+    delete device.swipe
+    await typeIntoField(device, PASSWORD, 'pw', TIMING)
+    expect(calls).deep.equals(['scroll', { point: '195,324' }, 'pw'])
+  })
+
+  it('drags a field that ends just above the toolbar clear of it before the tap', async function () {
+    const { device, calls } = safari(440)
+    await typeIntoField(device, PASSWORD, 'pw', TIMING)
+    expect(calls).deep.equals(['swipe', { point: '195,373' }, 'pw'])
+  })
+
+  it("drags a field that runs under Safari's address capsule clear of it before the tap", async function () {
+    const { device, calls } = safari(412, addressCapsule(451))
+    await typeIntoField(device, PASSWORD, 'pw', TIMING)
+    expect(calls).deep.equals(['swipe', { point: '195,331' }, 'pw'])
+  })
+
+  it('never taps a field that runs under the capsule, its middle clear of it, where it cannot be dragged', async function () {
+    const { device, calls } = safari(412, addressCapsule(451))
+    delete device.swipe
+    const failure = await failureFrom(
+      typeIntoField(device, PASSWORD, 'pw', TIMING)
+    )
+    expect(failure?.message).equals(COVERED)
+    expect(calls).deep.equals(['scroll'])
+  })
+})
+
+/** A page's text field, as Safari lists it. */
+interface PageField {
+  name: string
+  y: number
+  secure?: boolean
+  enabled?: boolean
+  value?: string
+}
+
+const pageFieldNode = ({ name, y, secure, enabled }: PageField): FocusNode => ({
+  id: name,
+  type: secure === true ? 'SecureTextField' : 'TextField',
+  ...(enabled === false ? { enabled } : {}),
+  bounds: { x: 32, y, width: 326, height: 48 }
+})
+
+/** The password form of the sign-in page, clear of the toolbar. */
+const SIGN_IN: PageField[] = [
+  { name: 'E-mail address', y: 300, value: 'alex@example.com' },
+  { name: 'Password', y: 370, secure: true }
+]
+
+/** The player form with an earlier screen's First Name kept above the screen. */
+const PLAYER: PageField[] = [
+  { name: 'First Name', y: -500, value: 'Babe' },
+  { name: 'First Name', y: 200 },
+  { name: 'Last Name', y: 270 }
+]
+
+const named =
+  (name: string) =>
+  (node: FocusNode): boolean =>
+    node.id === name
+
+describe('toolbarFocus', function () {
+  /**
+   * What the toolbar, with the buttons `disabled`, says of the field `name`
+   * on a page of `fields`, below Safari's own address field.
+   */
+  function says(
+    name: string,
+    disabled: string[],
+    fields: PageField[] = SIGN_IN,
+    toolbar: FocusNode[] = flatTree([formToolbar(493, [], disabled)]).slice(1)
+  ): string | undefined {
+    return toolbarFocus(
+      [
+        { type: 'Application', bounds: PHONE },
+        {
+          id: 'Address',
+          type: 'TextField',
+          bounds: { x: 60, y: 50, width: 270, height: 40 }
+        },
+        ...fields.map(field => ({ ...pageFieldNode(field), inPage: true })),
+        ...toolbar,
+        PHONE_KEYBOARD
+      ],
+      named(name)
+    )
+  }
+
+  it("knows the page's first field by Previous being disabled", function () {
+    expect(says('E-mail address', ['Previous'])).equals('here')
+    expect(says('Password', ['Previous'])).equals('elsewhere')
+  })
+
+  it("knows the page's last field by Next being disabled", function () {
+    expect(says('Password', ['Next'])).equals('here')
+    expect(says('E-mail address', ['Next'])).equals('elsewhere')
+  })
+
+  it('knows the only field by both being disabled, and cannot tell which of two it is', function () {
+    const both = ['Previous', 'Next']
+    expect(says('E-mail address', both, [SIGN_IN[0]])).equals('here')
+    expect(says('E-mail address', both)).equals(undefined)
+    expect(says('Password', both)).equals(undefined)
+  })
+
+  it('cannot tell which field between the first and the last has the focus', function () {
+    expect(says('E-mail address', [])).equals(undefined)
+    expect(says('Password', [])).equals(undefined)
+  })
+
+  it('knows a lost tap on Password with E-mail scrolled off the screen', function () {
+    const [email, password] = SIGN_IN
+    const up = [{ ...email, y: -60 }, password]
+    expect(says('Password', ['Previous'], up)).equals('elsewhere')
+    expect(says('Password', ['Next'], up)).equals('here')
+    // One field below it too: either may be the first.
+    const between = [...up, { name: 'Code', y: 900 }]
+    expect(says('Password', ['Previous'], between)).equals(undefined)
+  })
+
+  it("says nothing of a plain field with an earlier screen's kept, which a menu may follow", function () {
+    const kept = [
+      { name: 'E-mail address', y: -400 },
+      { name: 'Name', y: 200 }
+    ]
+    expect(says('Name', ['Previous'], kept)).equals(undefined)
+  })
+
+  it('says nothing by a toolbar left listed below the screen', function () {
+    const parked = flatTree([formToolbar(900, [], ['Previous'])]).slice(1)
+    expect(says('Password', [], SIGN_IN, parked)).equals(undefined)
+  })
+
+  it("says nothing without all three of the browser's own buttons", function () {
+    const listed = flatTree([formToolbar(493, [], ['Previous'])]).slice(1)
+    for (const id of ['Previous', 'Next', 'Done'])
+      expect(
+        says(
+          'Password',
+          [],
+          SIGN_IN,
+          listed.filter(node => node.id !== id)
+        )
+      ).equals(undefined)
+    expect(
+      says(
+        'Password',
+        [],
+        SIGN_IN,
+        listed.map(node => ({ ...node, inPage: true }))
+      )
+    ).equals(undefined)
+  })
+
+  it('says nothing of a field the page does not list', function () {
+    expect(says('Address', ['Previous'])).equals(undefined)
+  })
+
+  it('passes over a disabled field, and takes the one on screen of two that share a label', function () {
+    const disabled = { name: 'Team', y: 230, enabled: false }
+    const last = { name: 'League', y: 440, enabled: false }
+    const fields = [disabled, ...SIGN_IN, last]
+    expect(says('E-mail address', ['Previous'], fields)).equals('here')
+    expect(says('Password', ['Next'], fields)).equals('here')
+    const kept = [{ name: 'Password', y: -400, secure: true }, ...SIGN_IN]
+    expect(says('Password', ['Next'], kept)).equals('here')
+    expect(says('Password', ['Previous'], kept)).equals('elsewhere')
+  })
+
+  it("answers past an earlier screen's field only where counting it changes nothing", function () {
+    expect(says('First Name', ['Previous'], PLAYER)).equals(undefined)
+    expect(says('Last Name', ['Previous'], PLAYER)).equals('elsewhere')
+    expect(says('Last Name', ['Next'], PLAYER)).equals('here')
+    expect(says('First Name', ['Next'], PLAYER)).equals('elsewhere')
+  })
+})
+
+describe("typeIntoField told the focus by Safari's form toolbar", function () {
+  const EMAIL = 0
+  const SECRET = 'pw-123456789'
+  // Each wait ends at its event; a lost tap is told at the second look.
+  const TIMING = {
+    focusMs: 20,
+    anyFocusMs: 0,
+    stillMs: 0,
+    keyboardMs: 15_000,
+    readBackMs: 0
+  }
+
+  /**
+   * A page's form in Safari. `focus` is the field that holds the keyboard at
+   * the start. `taps` is what each tap on a field does, the last kept: the
+   * focus goes to the field `tapped`, to the field of that index, or
+   * `nowhere` new. The toolbar shows a moved focus `lag` looks at the tree
+   * late; with `late`, neither it nor the keyboard is up before the keyboard
+   * was asked for once. No node reports focus, as in Safari, but for the
+   * field of index `marked()`. A look at the tree fails where `unread` says
+   * so, told the taps so far and the looks since the last. With `app` the
+   * fields are an app's own, under no web page.
+   */
+  function form(options: {
+    fields?: PageField[]
+    focus?: number
+    taps?: Array<'tapped' | 'nowhere' | number>
+    lag?: number
+    late?: boolean
+    marked?: (taps: number) => number
+    unread?: (taps: number, look: number) => boolean
+    app?: boolean
+  }): {
+    device: Record<string, any>
+    calls: string[]
+    held: string[]
+  } {
+    const fields = options.fields ?? SIGN_IN
+    const taps = options.taps ?? ['tapped']
+    const held = fields.map(field => field.value ?? '')
+    const calls: string[] = []
+    const showing = fields.flatMap(({ y }, at) => (y >= 0 ? [at] : []))
+    let focus = options.focus
+    let shown = focus
+    let looks = 0
+    let awaited = false
+    let tapped = 0
+    let look = 0
+    const device: Record<string, any> = {
+      platformInfo: async () => ({ platform: 'ios' }),
+      hierarchy: async () => {
+        if (options.unread?.(tapped, ++look) === true)
+          throw new Error('no tree')
+        if (looks-- <= 0) shown = focus
+        const disabled = [
+          ...(shown === showing[0] ? ['Previous'] : []),
+          ...(shown === showing.at(-1) ? ['Next'] : [])
+        ]
+        const marked = options.marked?.(tapped)
+        return {
+          type: 'Application',
+          bounds: PHONE,
+          children: [
+            {
+              type: options.app === true ? 'Other' : 'WebView',
+              children: fields.map((field, at) => ({
+                ...pageFieldNode(field),
+                ...(at === marked ? { focused: true } : {})
+              }))
+            },
+            ...(focus != null && !awaited
+              ? [formToolbar(493, [], disabled), PHONE_KEYBOARD]
+              : [])
+          ]
+        }
+      },
+      hierarchyRaw: async () =>
+        fields
+          .map(({ name, secure, y }, at) => {
+            const box = `x="32" y="${y}" width="326" height="48"`
+            return secure === true
+              ? `<XCUIElementTypeSecureTextField name="${name}" ${box}/>`
+              : `<XCUIElementTypeTextField name="${name}" value="${held[at]}" ${box}/>`
+          })
+          .join(''),
+      keyboardVisible: async () => {
+        const visible = focus != null && !awaited
+        if (focus != null) awaited = false
+        return { visible }
+      },
+      tapOn: async ({ point }: { point: string }) => {
+        calls.push('tap')
+        look = 0
+        const to = taps[Math.min(tapped++, taps.length - 1)]
+        if (to === 'nowhere') return
+        if (focus == null) awaited = options.late === true
+        focus =
+          to === 'tapped'
+            ? fields.findIndex(field =>
+                tapIn({ point }, pageFieldNode(field).bounds ?? PHONE)
+              )
+            : to
+        looks = options.lag ?? 0
+      },
+      eraseText: async () => {
+        calls.push('erase')
+        if (focus != null) held[focus] = ''
+      },
+      inputText: async ({ text }: { text: string }) => {
+        calls.push('type')
+        if (focus != null) held[focus] += text
+      }
+    }
+    return { device, calls, held }
+  }
+
+  /** Types `text` into `name`, and answers the failure and the run's shortfalls, neither naming the text. */
+  async function typed(
+    page: ReturnType<typeof form>,
+    timing: Partial<typeof TIMING> = {},
+    name = 'Password',
+    text = SECRET
+  ): Promise<{ failure: Error | undefined; rows: Shortfall[] }> {
+    return await inRun({}, async () => {
+      const failure = await failureFrom(
+        typeIntoField(page.device, { id: 'none', name }, text, {
+          ...TIMING,
+          ...timing
+        })
+      )
+      const rows = takeShortfalls()
+      const said = `${failure?.message ?? ''} ${JSON.stringify(rows)}`
+      for (const secret of [text, 'alex@example.com'])
+        expect(said).not.contains(secret)
+      return { failure, rows }
+    })
+  }
+
+  const LOST: Shortfall = {
+    step: 'typing Password',
+    tool: 'safari-field-tap',
+    why: 'Password: a tap in Safari left the focus on another field; tapped again',
+    issue: 'A tap on a field in iPhone Safari leaves the focus where it was'
+  }
+
+  it('fails when both taps on Password are lost, with nothing erased or typed and the address left in E-mail', async function () {
+    const page = form({ focus: EMAIL, taps: ['nowhere'] })
+    const { failure, rows } = await typed(page)
+    expect(failure?.message).equals(
+      'Password never took focus: another field kept it after two taps'
+    )
+    expect(page.calls).deep.equals(['tap', 'tap'])
+    expect(page.held).deep.equals(['alex@example.com', ''])
+    expect(rows).deep.equals([LOST])
+  })
+
+  it('taps Password again after a lost tap, types into it alone, and lists the lost tap', async function () {
+    const page = form({ focus: EMAIL, taps: ['nowhere', 'tapped'] })
+    const { failure, rows } = await typed(page)
+    expect(failure).equals(undefined)
+    expect(page.calls).deep.equals(['tap', 'tap', 'erase', 'type'])
+    expect(page.held).deep.equals(['alex@example.com', SECRET])
+    expect(rows).deep.equals([LOST])
+  })
+
+  it('waits for a toolbar that shows the new focus a few looks late, with one tap', async function () {
+    const page = form({ focus: EMAIL, lag: 4 })
+    const { failure, rows } = await typed(page, { focusMs: 15_000 })
+    expect(failure).equals(undefined)
+    expect(page.calls).deep.equals(['tap', 'erase', 'type'])
+    expect(page.held).deep.equals(['alex@example.com', SECRET])
+    expect(rows).deep.equals([])
+  })
+
+  it('fails before the first key when the keyboard comes up on another field, once the tap could tell nothing', async function () {
+    const page = form({ taps: [EMAIL], late: true })
+    const { failure, rows } = await typed(page)
+    expect(failure?.message).equals(
+      'Password never took focus: another field holds the keyboard'
+    )
+    expect(page.calls).deep.equals(['tap'])
+    expect(page.held).deep.equals(['alex@example.com', ''])
+    expect(rows).deep.equals([])
+  })
+
+  it('looks again where the tree could not be read after the tap, and types once it can', async function () {
+    const page = form({
+      focus: EMAIL,
+      unread: (taps, at) => taps > 0 && at < 3
+    })
+    const { failure, rows } = await typed(page, { focusMs: 15_000 })
+    expect(failure).equals(undefined)
+    expect(page.calls).deep.equals(['tap', 'erase', 'type'])
+    expect(page.held).deep.equals(['alex@example.com', SECRET])
+    expect(rows).deep.equals([])
+  })
+
+  it("takes an empty tree, and the home screen's while a page is in front, for one that could not be read", async function () {
+    const home = {
+      type: 'Application',
+      bounds: PHONE,
+      children: [{ type: 'Icon', id: 'Safari' }]
+    }
+    for (const answer of [{}, home]) {
+      const page = form({ focus: EMAIL, taps: ['nowhere'] })
+      const read = page.device.hierarchy
+      page.device.hierarchy = async () =>
+        page.calls.length > 0 ? answer : await read()
+      const { failure } = await typed(page)
+      expect(failure?.message).equals(
+        'Password was not typed: the screen could not be read to see which field holds the keyboard'
+      )
+      expect(page.calls).deep.equals(['tap'])
+      expect(page.held).deep.equals(['alex@example.com', ''])
+    }
+  })
+
+  it('takes a tree that lists only a text for one that was read', async function () {
+    const calls: string[] = []
+    const device = {
+      hierarchy: async () => ({ text: 'Hosts' }),
+      tapOn: async () => calls.push('tap'),
+      eraseText: async () => calls.push('erase'),
+      inputText: async () => calls.push('type')
+    }
+    await typeIntoField(device, { id: 'none', name: 'Password' }, SECRET, {
+      ...TIMING,
+      readBackMs: 0
+    })
+    expect(calls).deep.equals(['tap', 'erase', 'type'])
+  })
+
+  it('goes by the last look that was read when the ones after it fail, and taps the lost field again', async function () {
+    const page = form({
+      focus: EMAIL,
+      taps: ['nowhere', 'tapped'],
+      unread: (taps, at) => taps === 1 && (at === 2 || at === 3)
+    })
+    expect(await typed(page)).deep.equals({ failure: undefined, rows: [LOST] })
+    expect(page.calls).deep.equals(['tap', 'tap', 'erase', 'type'])
+    expect(page.held).deep.equals(['alex@example.com', SECRET])
+  })
+
+  it('looks once more after a look that took all the time to fail', async function () {
+    const page = form({ focus: EMAIL })
+    const read = page.device.hierarchy
+    let failed = 0
+    page.device.hierarchy = async () => {
+      // The first look before the tap, and the first after it.
+      if (failed === page.calls.length && failed < 2) {
+        failed++
+        await new Promise(resolve => setTimeout(resolve, 40))
+        throw new Error('source read timed out')
+      }
+      return await read()
+    }
+    expect(await typed(page)).deep.equals({ failure: undefined, rows: [] })
+    expect(failed).equals(2)
+    expect(page.calls).deep.equals(['tap', 'erase', 'type'])
+    expect(page.held).deep.equals(['alex@example.com', SECRET])
+  })
+
+  it('looks again where the tree fails just before the tap, and never taps by the name its label shares', async function () {
+    const page = form({
+      focus: EMAIL,
+      unread: (taps, at) => taps === 0 && at === 2
+    })
+    const { tapOn } = page.device
+    const selectors: unknown[] = []
+    page.device.tapOn = async (selector: { point: string }) => {
+      selectors.push(selector)
+      await tapOn(selector)
+    }
+    expect((await typed(page)).failure).equals(undefined)
+    expect(selectors).deep.equals([{ point: '195,394' }])
+    expect(page.held).deep.equals(['alex@example.com', SECRET])
+
+    const lost = form({
+      focus: EMAIL,
+      unread: (taps, at) => taps === 0 && at > 1
+    })
+    expect((await typed(lost)).failure?.message).equals(
+      'Password was not typed: the screen could not be read to see which field holds the keyboard'
+    )
+    expect(lost.calls).deep.equals([])
+  })
+
+  it("types on in an Android app whose tree cannot be read, as neither Safari's toolbar nor iOS's sheet is there", async function () {
+    const app = form({ focus: EMAIL, app: true, unread: () => true })
+    app.device.platformInfo = async () => ({ platform: 'android' })
+    // Its field is tapped by its label, and gives no value to read back.
+    app.device.hierarchyRaw = async () => '<hierarchy/>'
+    app.device.tapOn = async (selector: unknown) => {
+      expect(selector).deep.equals({ text: 'Password' })
+      app.calls.push('tap')
+    }
+    expect((await typed(app)).failure).equals(undefined)
+    expect(app.calls).deep.equals(['tap', 'erase', 'type'])
+  })
+
+  it('does not take one slow look at a toolbar still changing for a lost tap', async function () {
+    const page = form({ focus: EMAIL, lag: 1 })
+    const read = page.device.hierarchy
+    page.device.hierarchy = async () => {
+      const tree = await read()
+      if (page.calls.length === 1)
+        await new Promise(resolve => setTimeout(resolve, 40))
+      return tree
+    }
+    expect(await typed(page)).deep.equals({ failure: undefined, rows: [] })
+    expect(page.calls).deep.equals(['tap', 'erase', 'type'])
+    expect(page.held).deep.equals(['alex@example.com', SECRET])
+  })
+
+  it('goes by the tree read for the second tap where the first listed no field', async function () {
+    const page = form({ focus: EMAIL, taps: ['nowhere', 'tapped'] })
+    const { hierarchy, tapOn } = page.device
+    const selectors: unknown[] = []
+    page.device.hierarchy = async () =>
+      page.calls.length > 0
+        ? await hierarchy()
+        : { type: 'Application', bounds: PHONE, children: [] }
+    page.device.tapOn = async (selector: { point: string }) => {
+      selectors.push(selector)
+      await tapOn(selector)
+    }
+    expect((await typed(page)).failure).equals(undefined)
+    expect(selectors).deep.equals([{ text: 'Password' }, { point: '195,394' }])
+    expect(page.held).deep.equals(['alex@example.com', SECRET])
+  })
+
+  it('does not tap a page a second time once its tree cannot be read', async function () {
+    // The two looks after the tap say E-mail; none can be read from there.
+    const page = form({
+      focus: EMAIL,
+      taps: ['nowhere'],
+      unread: (taps, at) => taps > 0 && at > 2
+    })
+    const { failure } = await typed(page)
+    expect(failure?.message).equals(
+      'Password was not typed: the screen could not be read to see which field holds the keyboard'
+    )
+    expect(page.calls).deep.equals(['tap'])
+    expect(page.held).deep.equals(['alex@example.com', ''])
+  })
+
+  it("erases and types nothing in a page whose tree cannot be read after a lost tap, or at all, and types on in an app's own form", async function () {
+    for (const [unread, calls] of [
+      [(taps: number) => taps > 0, ['tap']],
+      [() => true, []]
+    ] as const) {
+      const page = form({ focus: EMAIL, taps: ['nowhere'], unread })
+      const { failure } = await typed(page)
+      expect(failure?.message).equals(
+        'Password was not typed: the screen could not be read to see which field holds the keyboard'
+      )
+      expect(page.calls).deep.equals(calls)
+      expect(page.held).deep.equals(['alex@example.com', ''])
+    }
+    const app = form({ focus: EMAIL, app: true, unread: taps => taps > 0 })
+    expect((await typed(app)).failure).equals(undefined)
+    expect(app.calls).deep.equals(['tap', 'erase', 'type'])
+    expect(app.held).deep.equals(['alex@example.com', SECRET])
+  })
+
+  it('types once when the keyboard comes up on the tapped field', async function () {
+    const page = form({ late: true })
+    const { failure, rows } = await typed(page)
+    expect(failure).equals(undefined)
+    expect(page.calls).deep.equals(['tap', 'erase', 'type'])
+    expect(page.held).deep.equals(['alex@example.com', SECRET])
+    expect(rows).deep.equals([])
+  })
+
+  it('believes a node that reports focus over the toolbar, and lists no lost tap for it', async function () {
+    // The toolbar goes on saying E-mail; the tree says Password at once.
+    const here = form({ focus: EMAIL, lag: 1000, marked: () => 1 })
+    expect(await typed(here)).deep.equals({ failure: undefined, rows: [] })
+    expect(here.calls).deep.equals(['tap', 'erase', 'type'])
+
+    // The toolbar says Password from the first tap; the tree only from the second.
+    const elsewhere = form({
+      focus: EMAIL,
+      marked: taps => (taps < 2 ? EMAIL : 1)
+    })
+    expect(await typed(elsewhere)).deep.equals({ failure: undefined, rows: [] })
+    expect(elsewhere.calls).deep.equals(['tap', 'tap', 'erase', 'type'])
+  })
+
+  it("types into the showing field once where an earlier screen's keeps the toolbar from telling", async function () {
+    const page = form({ fields: PLAYER, focus: 2 })
+    const { failure, rows } = await typed(page, {}, 'First Name', 'Ty')
+    expect(failure).equals(undefined)
+    expect(page.calls).deep.equals(['tap', 'erase', 'type'])
+    expect(page.held).deep.equals(['Babe', 'Ty', ''])
+    expect(rows).deep.equals([])
+  })
+})
+
+describe('typeIntoField where no form toolbar is up', function () {
+  const FIELD = { id: 'login-email', name: 'E-mail address' }
+
+  /**
+   * One field on a device of this `platform`, which takes a whole text or,
+   * with `drops`, only one key at a time.
+   */
+  function plain(
+    platform: Record<string, unknown>,
+    drops: boolean
+  ): {
+    device: Record<string, any>
+    reads: () => number
+    calls: string[]
+    held: () => string
+  } {
+    let reads = 0
+    let held = ''
+    const calls: string[] = []
+    const device: Record<string, any> = {
+      platformInfo: async () => platform,
+      hierarchy: async () => {
+        reads++
+        return {
+          type: 'Application',
+          bounds: PHONE,
+          children: [
+            {
+              id: FIELD.id,
+              type: 'TextField',
+              bounds: { x: 32, y: 300, width: 326, height: 48 }
+            },
+            ...(platform.isSimulator === true ? [] : [PHONE_KEYBOARD])
+          ]
+        }
+      },
+      hierarchyRaw: async () =>
+        `<XCUIElementTypeTextField name="login-email" value="${held}"/>`,
+      evalBrowserScript: async () => ({ data: JSON.stringify(held) }),
+      tapOn: async () => {
+        calls.push('tap')
+      },
+      eraseText: async () => {
+        calls.push('erase')
+        held = ''
+      },
+      inputText: async ({ text }: { text: string }) => {
+        calls.push(text)
+        if (!drops || text.length === 1) held += text
+      }
+    }
+    return { device, reads: () => reads, calls, held: () => held }
+  }
+
+  it('taps, erases and types as before, with one more look at the tree for each time the field is written and none for a key', async function () {
+    const devices = [
+      { platform: { platform: 'ios' }, web: false },
+      { platform: { platform: 'ios', isSimulator: true }, web: false },
+      { platform: { platform: 'web' }, web: true }
+    ]
+    for (const { platform, web } of devices) {
+      // A simulator's keyboard is taken as up, so its tree is not read for one.
+      const asked = platform.isSimulator === true ? 0 : 1
+      // For the tap, the focus, the hold; the keyboard; the focus once more.
+      const whole = 3 + asked + 1
+      // The same, tapped twice.
+      const slow = 6 + asked + 1
+      for (const text of ['abc', 'abcdef']) {
+        for (const drops of [false, true]) {
+          const { device, reads, calls, held } = plain(platform, drops)
+          await inRun({}, async () => {
+            await typeIntoField(device, FIELD, text, {
+              focusMs: 0,
+              anyFocusMs: 0,
+              stillMs: 0,
+              readBackMs: 0
+            })
+            expect(takeShortfalls()).deep.equals([])
+          })
+          const keys = ['tap', 'tap', 'erase', ...text.split('')]
+          expect(held()).equals(text)
+          expect(calls).deep.equals([
+            'tap',
+            'erase',
+            text,
+            ...(!drops
+              ? []
+              : web
+                ? keys
+                : ['tap', 'erase', 'a', text.slice(1), ...keys])
+          ])
+          expect(reads()).equals(
+            !drops ? whole : web ? whole + slow : 2 * whole + slow
+          )
+        }
+      }
+    }
+  })
+})
+
 describe('keysOf', function () {
   it('types a decomposed accent as one key, and ASCII a key a character', function () {
     expect(keysOf('Accent parity 9 e\u0301')).has.length(17)
@@ -1891,6 +2769,14 @@ describe('typeIntoField confirming the keyboard before the first key', function 
     expect(keys).deep.equals(['alex@example.com'])
   })
 
+  it('taps again on a device without a tree, which cannot tell what is on the screen', async function () {
+    const { device, taps, keys } = phone({ answers: [false, true] })
+    delete device.hierarchy
+    await typeIntoField(device, EMAIL, 'alex@example.com', TIMING)
+    expect(taps()).equals(2)
+    expect(keys).deep.equals(['alex@example.com'])
+  })
+
   it("types after one tap on a simulator whose hardware keyboard hides the software one's", async function () {
     const { device, taps, keys } = phone({ simulator: true, answers: [false] })
     await typeIntoField(device, EMAIL, 'alex@example.com', TIMING)
@@ -1933,6 +2819,443 @@ describe('typeIntoField confirming the keyboard before the first key', function 
     )
     expect(asked).equals(0)
     expect(keys).deep.equals(['pw-1', 'p', 'w-1'])
+  })
+})
+
+describe("typeIntoField under iOS's saved-password sheet", function () {
+  const PASSWORD = { id: 'login-password', name: 'Password' }
+  const SECRET = 'pw-123456789'
+  const FIELD_BOX = { x: 32, y: 404, width: 326, height: 48 }
+  // Each wait ends at its event, but the keyboard's, which runs out at once.
+  const TIMING = {
+    focusMs: 20,
+    anyFocusMs: 0,
+    keyboardMs: 0,
+    readBackMs: 0,
+    stillMs: 15_000
+  }
+
+  /** What Safari shows below the page: the keyboard, the sheet in its place, or neither. */
+  type Below = 'keyboard' | 'sheet' | 'none'
+
+  /**
+   * Safari's password form on a phone that holds a password for the site.
+   * `onTap` is what each tap on Password brings, the last kept, while no
+   * sheet is up: a tap at the page then changes nothing. `onClose` is what
+   * follows Close. The keyboard comes up at once, or over `rising` looks at
+   * the tree, during which only the first of the keys typed lands; with
+   * `late`, not before it has been asked for once. Password is listed
+   * without a value whatever it holds, as Safari does. With `toolbar` the
+   * page has E-mail too and Safari's form toolbar stays up with the sheet,
+   * saying E-mail has the focus until the keyboard is Password's. While the
+   * sheet is up the first `unread` looks at the tree fail.
+   */
+  function safari(options: {
+    start?: Below
+    onTap: Below[]
+    onClose?: Below
+    rising?: number
+    late?: boolean
+    toolbar?: boolean
+    unread?: number
+  }): {
+    device: Record<string, any>
+    calls: string[]
+    selectors: Array<{ point?: string; id?: string; text?: string }>
+    held: () => string
+    early: () => number
+  } {
+    const calls: string[] = []
+    const selectors: Array<{ point?: string; id?: string; text?: string }> = []
+    let held = ''
+    let early = 0
+    let fieldTaps = 0
+    let below: Below = options.start ?? 'none'
+    let rising = 0
+    let awaited = false
+    let unread = options.unread ?? 0
+    const show = (next: Below): void => {
+      awaited = next === 'keyboard' && options.late === true
+      below = awaited ? 'none' : next
+      rising = next === 'keyboard' ? (options.rising ?? 0) : 0
+    }
+    const device: Record<string, any> = {
+      platformInfo: async () => ({ platform: 'ios' }),
+      hierarchy: async () => {
+        if (below === 'sheet' && unread-- > 0) throw new Error('no tree')
+        const lower = rising * 60
+        if (below === 'keyboard' && rising > 0) rising--
+        return {
+          type: 'Application',
+          bounds: PHONE,
+          children: [
+            {
+              type: 'WebView',
+              children: [
+                ...(options.toolbar === true
+                  ? [
+                      {
+                        id: 'E-mail address',
+                        type: 'TextField',
+                        bounds: { ...FIELD_BOX, y: 320 }
+                      }
+                    ]
+                  : []),
+                { id: 'Password', type: 'SecureTextField', bounds: FIELD_BOX }
+              ]
+            },
+            ...(options.toolbar === true && below !== 'none'
+              ? [
+                  formToolbar(
+                    493,
+                    [],
+                    [below === 'sheet' ? 'Previous' : 'Next']
+                  )
+                ]
+              : []),
+            ...(below === 'sheet' ? [savedPasswordSheetNode()] : []),
+            ...(below === 'keyboard'
+              ? [
+                  {
+                    type: 'Keyboard',
+                    bounds: { x: 0, y: 568 + lower, width: 390, height: 226 }
+                  }
+                ]
+              : [])
+          ]
+        }
+      },
+      hierarchyRaw: async () =>
+        '<XCUIElementTypeTextField name="E-mail address" value="alex@example.com"/>' +
+        '<XCUIElementTypeSecureTextField name="Password"/>',
+      keyboardVisible: async () => {
+        const visible = below === 'keyboard'
+        if (awaited) {
+          awaited = false
+          below = 'keyboard'
+        }
+        return { visible }
+      },
+      tapOn: async (selector: { point?: string }) => {
+        selectors.push(selector)
+        if (below === 'sheet' && tapIn(selector, CLOSE_BOX)) {
+          calls.push('close')
+          show(options.onClose ?? 'none')
+          return
+        }
+        calls.push('tap')
+        if (rising > 0) early++
+        if (below === 'sheet' || !tapIn(selector, FIELD_BOX)) return
+        show(options.onTap[Math.min(fieldTaps++, options.onTap.length - 1)])
+      },
+      eraseText: async () => {
+        calls.push('erase')
+        if (rising > 0) early++
+        held = ''
+      },
+      inputText: async ({ text }: { text: string }) => {
+        calls.push('type')
+        if (rising > 0) early++
+        held += rising > 0 ? text.slice(0, 1) : text
+      }
+    }
+    return { device, calls, selectors, held: () => held, early: () => early }
+  }
+
+  /**
+   * Types the password on `phone`, and checks what holds however it goes: no
+   * tap reaches the button that fills the saved password, and neither the
+   * failure nor the run's result names the saved account or its site.
+   */
+  async function typed(
+    phone: ReturnType<typeof safari>,
+    keyboardMs = TIMING.keyboardMs,
+    stillMs = TIMING.stillMs
+  ): Promise<{ failure: Error | undefined; rows: Shortfall[] }> {
+    return await inRun({}, async () => {
+      const failure = await failureFrom(
+        typeIntoField(phone.device, PASSWORD, SECRET, {
+          ...TIMING,
+          keyboardMs,
+          stillMs
+        })
+      )
+      const rows = takeShortfalls()
+      for (const selector of phone.selectors) {
+        expect(tapIn(selector, FILL_BOX)).equals(false)
+        expect(selector).has.all.keys('point')
+      }
+      const said = `${failure?.message ?? ''} ${JSON.stringify(rows)}`
+      for (const secret of [SAVED_ACCOUNT, 'example.test', SECRET])
+        expect(said).not.contains(secret)
+      return { failure, rows }
+    })
+  }
+
+  const row = (why: string): Shortfall => ({
+    step: 'typing Password',
+    tool: 'ios-saved-password-sheet',
+    why: `iOS's saved-password sheet ${why}`,
+    issue: "Mason clears the saved passwords of a test phone's browser"
+  })
+
+  it('closes a sheet that came up for the tap, and types once the keyboard follows, with no other tap', async function () {
+    const phone = safari({ onTap: ['sheet'], onClose: 'keyboard' })
+    const { failure, rows } = await typed(phone)
+    expect(failure).equals(undefined)
+    expect(phone.calls).deep.equals(['tap', 'close', 'erase', 'type'])
+    expect(phone.held()).equals(SECRET)
+    expect(rows).deep.equals([
+      row('came up in place of the keyboard; closed, and the keyboard came up')
+    ])
+  })
+
+  it('taps the field again where no keyboard follows the closed sheet', async function () {
+    const phone = safari({ onTap: ['sheet', 'keyboard'] })
+    const { failure, rows } = await typed(phone)
+    expect(failure).equals(undefined)
+    expect(phone.calls).deep.equals(['tap', 'close', 'tap', 'erase', 'type'])
+    expect(phone.held()).equals(SECRET)
+    expect(rows).deep.equals([
+      row('came up in place of the keyboard; closed, and no keyboard came up')
+    ])
+  })
+
+  it('fails naming the sheet when it comes back at each of three taps, erasing and typing nothing', async function () {
+    const phone = safari({ onTap: ['sheet'] })
+    const { failure, rows } = await typed(phone)
+    expect(failure?.message).equals(
+      "Password never took focus: iOS's saved-password sheet came up in place of the keyboard after three taps"
+    )
+    expect(phone.calls).deep.equals([
+      'tap',
+      'close',
+      'tap',
+      'close',
+      'tap',
+      'close'
+    ])
+    expect(rows).has.length(1)
+  })
+
+  it('closes a sheet already up before it taps the field', async function () {
+    const phone = safari({ start: 'sheet', onTap: ['keyboard'] })
+    const { failure, rows } = await typed(phone)
+    expect(failure).equals(undefined)
+    expect(phone.calls).deep.equals(['close', 'tap', 'erase', 'type'])
+    expect(phone.held()).equals(SECRET)
+    expect(rows).deep.equals([row('was up before the tap; closed')])
+  })
+
+  it('closes a sheet that came up while the focus stayed on another field, before the second tap', async function () {
+    const phone = safari({ onTap: ['sheet', 'keyboard'], toolbar: true })
+    const { failure, rows } = await typed(phone)
+    expect(failure).equals(undefined)
+    expect(phone.calls).deep.equals(['tap', 'close', 'tap', 'erase', 'type'])
+    expect(phone.held()).equals(SECRET)
+    expect(rows.map(({ tool }) => tool)).deep.equals([
+      'safari-field-tap',
+      'ios-saved-password-sheet'
+    ])
+    expect(rows[1]).deep.equals(row('was up before the second tap; closed'))
+  })
+
+  it('looks again for the sheet where the tree could not be read, and closes it before any tap', async function () {
+    const inPlace = safari({ onTap: ['sheet'], onClose: 'keyboard', unread: 4 })
+    expect((await typed(inPlace)).failure).equals(undefined)
+    expect(inPlace.calls).deep.equals(['tap', 'close', 'erase', 'type'])
+
+    const before = safari({ start: 'sheet', onTap: ['keyboard'], unread: 3 })
+    expect((await typed(before)).failure).equals(undefined)
+    expect(before.calls).deep.equals(['close', 'tap', 'erase', 'type'])
+  })
+
+  it('taps the field at its place, once the form holds still, after closing a sheet that was up', async function () {
+    const rises = safari({
+      start: 'sheet',
+      onTap: ['keyboard'],
+      onClose: 'keyboard',
+      rising: 3
+    })
+    // The first two looks after Close fail.
+    const read = rises.device.hierarchy
+    let failed = 0
+    rises.device.hierarchy = async () => {
+      const nodes = await read()
+      if (rises.calls.length === 1 && ++failed > 1 && failed < 4)
+        throw new Error('no tree')
+      return nodes
+    }
+    expect((await typed(rises)).failure).equals(undefined)
+    expect(rises.calls).deep.equals(['close', 'tap', 'erase', 'type'])
+    expect(rises.held()).equals(SECRET)
+    expect(rises.early()).equals(0)
+  })
+
+  it('waits for the keyboard to be still before the first key though looks at it fail', async function () {
+    const rises = safari({ onTap: ['sheet'], onClose: 'keyboard', rising: 4 })
+    const read = rises.device.hierarchy
+    let since = 0
+    rises.device.hierarchy = async () => {
+      // The first look after Close sees the sheet gone; the next two fail.
+      if (rises.calls.includes('close') && [2, 3].includes(++since))
+        throw new Error('no tree')
+      return await read()
+    }
+    expect((await typed(rises)).failure).equals(undefined)
+    expect(rises.calls).deep.equals(['tap', 'close', 'erase', 'type'])
+    expect(rises.early()).equals(0)
+    expect(rises.held()).equals(SECRET)
+  })
+
+  it("looks again where the first trees are the home screen's, and closes the sheet they hide", async function () {
+    const phone = safari({ start: 'sheet', onTap: ['keyboard'] })
+    const read = phone.device.hierarchy
+    let looks = 0
+    phone.device.hierarchy = async () =>
+      ++looks > 2
+        ? await read()
+        : {
+            type: 'Application',
+            bounds: PHONE,
+            children: [{ type: 'Icon', id: 'Safari' }]
+          }
+    expect((await typed(phone)).failure).equals(undefined)
+    expect(phone.calls).deep.equals(['close', 'tap', 'erase', 'type'])
+  })
+
+  it('does not tap a page again while the tree cannot be read, as the sheet may be over it', async function () {
+    const phone = safari({ onTap: ['sheet'], unread: Infinity })
+    const { failure } = await typed(phone, 0, 200)
+    expect(failure?.message).equals(
+      'Password was not typed: the screen could not be read to see which field holds the keyboard'
+    )
+    expect(phone.calls).deep.equals(['tap'])
+
+    // Nor at all where no look could be read: it may be a page's.
+    let taps = 0
+    const never = {
+      platformInfo: async () => ({ platform: 'ios' }),
+      hierarchy: async () => {
+        throw new Error('no tree')
+      },
+      keyboardVisible: async () => ({ visible: false }),
+      tapOn: async () => {
+        taps++
+      }
+    }
+    const blind = await failureFrom(
+      typeIntoField(never, PASSWORD, SECRET, { ...TIMING, stillMs: 200 })
+    )
+    expect(blind?.message).equals(failure?.message)
+    expect(taps).equals(0)
+  })
+
+  it('types nothing while the keyboard rises after a closed sheet, so no key is lost', async function () {
+    const inPlace = safari({ onTap: ['sheet'], onClose: 'keyboard', rising: 3 })
+    expect((await typed(inPlace)).failure).equals(undefined)
+    expect(inPlace.calls).deep.equals(['tap', 'close', 'erase', 'type'])
+
+    // Closed before the tap, whose own wait is over before the keyboard rises.
+    const before = safari({
+      start: 'sheet',
+      onTap: ['keyboard'],
+      rising: 3,
+      late: true
+    })
+    expect((await typed(before, 15_000)).failure).equals(undefined)
+    expect(before.calls).deep.equals(['close', 'tap', 'erase', 'type'])
+
+    for (const phone of [inPlace, before]) {
+      expect(phone.early()).equals(0)
+      expect(phone.held()).equals(SECRET)
+    }
+  })
+})
+
+describe('typeIntoField without a saved-password sheet', function () {
+  const EMAIL = { id: 'login-email', name: 'E-mail address' }
+
+  /** The iPhone app's form, its keyboard up once it has been asked for `after` times. */
+  function app(after: number): {
+    device: Record<string, any>
+    reads: () => number
+    taps: () => number
+    keys: string[]
+  } {
+    let reads = 0
+    let taps = 0
+    let asked = 0
+    let held = ''
+    const keys: string[] = []
+    const device: Record<string, any> = {
+      platformInfo: async () => ({ platform: 'ios' }),
+      hierarchy: async () => {
+        reads++
+        return {
+          type: 'Application',
+          bounds: PHONE,
+          children: [
+            {
+              id: EMAIL.id,
+              type: 'TextField',
+              bounds: { x: 32, y: 300, width: 326, height: 48 }
+            },
+            ...(taps > 0 && asked >= after
+              ? [
+                  {
+                    type: 'Keyboard',
+                    bounds: { x: 0, y: 568, width: 390, height: 276 }
+                  }
+                ]
+              : [])
+          ]
+        }
+      },
+      hierarchyRaw: async () => {
+        reads++
+        return `<XCUIElementTypeTextField name="login-email" value="${held}"/>`
+      },
+      keyboardVisible: async () => {
+        asked++
+        return { visible: false }
+      },
+      swipe: async () => undefined,
+      tapOn: async () => {
+        taps++
+      },
+      eraseText: async () => {
+        held = ''
+      },
+      inputText: async ({ text }: { text: string }) => {
+        keys.push(text)
+        held += text
+      }
+    }
+    return { device, reads: () => reads, taps: () => taps, keys }
+  }
+
+  it('reads the tree no more often than the keyboard and the focus need, whether the keyboard is up at the first look or the second', async function () {
+    for (const [after, reads] of [
+      // The field's values; for the tap, the drag, the focus and the hold; the
+      // keyboard; the focus before the first key; the read-back.
+      [0, 8],
+      // The keyboard, asked for once more.
+      [1, 9]
+    ]) {
+      const phone = app(after)
+      await inRun({}, async () => {
+        await typeIntoField(phone.device, EMAIL, 'alex@example.com', {
+          anyFocusMs: 0,
+          stillMs: 0,
+          keyboardMs: 15_000
+        })
+        expect(takeShortfalls()).deep.equals([])
+      })
+      expect(phone.reads()).equals(reads)
+      expect(phone.taps()).equals(1)
+      expect(phone.keys).deep.equals(['alex@example.com'])
+    }
   })
 })
 

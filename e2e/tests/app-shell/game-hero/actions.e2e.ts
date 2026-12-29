@@ -24,6 +24,7 @@ import {
   type TreeNode,
   WEB_DEVICE
 } from '../../../rigs/app-shell/gameHeroLogic'
+import { openInSafari } from '../../../rigs/mobileWeb'
 
 /**
  * The hero's actions on the real game page, one account per role: which
@@ -72,7 +73,8 @@ async function openAs(
   const game = `${origin}/games/${world.ids.scheduledGame}`
   if (phone != null) {
     await clearSignInLimits(ctx)
-    await phone.openLink({ link: `${origin}/sign-in`, browser: true })
+    // Afresh: a page opened by link can lose every tap on it (`openInSafari`).
+    await openInSafari(phone, `${origin}/sign-in`)
     await ctx.signIn(role, phone)
     await phone.openLink({ link: game, browser: true })
     await phone.assertVisible({ text: 'Box score', timeout: 20000 })
