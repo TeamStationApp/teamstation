@@ -5015,6 +5015,199 @@ describe('the phone outbox', function () {
       ).equals(555)
     })
 
+    describe('naming players the phone made only by the server’s ids', function () {
+      const ROSTERED = 555
+      const GUEST = 556
+
+      /** A phone that read the game and its roster, and has lost its signal. */
+      async function away(
+        refuse?: (sent: Sent) => Answer | undefined
+      ): Promise<{
+        p: ReturnType<typeof phone>
+        /** The signal back, and the queue sent as far as it goes. */
+        reconnect: () => Promise<void>
+      }> {
+        let online = false
+        const p = phone(
+          server(
+            {
+              '/games/g1': gameDoc,
+              '/games/g1/events': eventsDoc('g1', 'D0'),
+              '/games/g1/lineups': lineupsDoc('D0'),
+              '/teams/home/roster': homeRoster,
+              '/teams/home/roster?includeFullNames=true': homeRoster
+            },
+            sent => {
+              if (!online) return 'offline'
+              const refused = refuse?.(sent)
+              if (refused != null) return refused
+              if (sent.path === '/teams/home/roster-players')
+                return { status: 201, body: serverEntry(ROSTERED, 'Mookie') }
+              if (sent.path === '/games/g1/guest-players')
+                return { status: 201, body: serverEntry(GUEST, 'Babe') }
+              if (sent.path.startsWith('/games/g1/guest-players/'))
+                return { body: serverEntry(GUEST, 'George') }
+              if (sent.path === '/games/g1/unroster')
+                return { body: { away: [], home: [ROSTERED] } }
+              if (sent.path === '/games/g1/lineups')
+                return { body: lineupsDoc('D1') }
+              return { body: eventsDoc('g1', 'D1') }
+            }
+          )
+        )
+        await p.client.game('g1')
+        await p.client.gameEvents('g1')
+        await p.client.gameLineups('g1')
+        await p.client.roster('home')
+        await p.client.roster('home', { includeFullNames: true })
+        return {
+          p,
+          reconnect: async () => {
+            // The tries made with no signal end before it comes back.
+            await p.client.drainOutbox()
+            online = true
+            p.clock.now += 60_000
+            p.client.wakeOutbox(true)
+            for (let round = 0; round < 6; round++) {
+              await p.client.drainOutbox()
+              p.clock.now += 60_000
+            }
+          }
+        }
+      }
+
+      it('sends no request after the creates that holds an id the phone gave, in its body or its path (U1)', async function () {
+        const { p, reconnect } = await away()
+        const rostered = await p.client.createRosterPlayer(
+          'home',
+          newPlayer('Mookie'),
+          { background: true }
+        )
+        const guest = await p.client.createGuestPlayer(
+          'g1',
+          'home',
+          newPlayer('Babe'),
+          'home',
+          { background: true }
+        )
+        const ids = [rostered.gumboId!, guest.gumboId!]
+        await p.client.saveLineups('g1', lineupSave('D0', ids), {
+          background: true
+        })
+        await p.client.saveGameEvents('g1', {
+          plays: ids.map((id, index) => play(index + 1, id)),
+          remove: []
+        })
+        await p.client.setRostered(
+          'g1',
+          { side: 'home', userId: rostered.userId, rostered: false },
+          { background: true }
+        )
+        await p.client.drainOutbox()
+        const before = p.sent.length
+        await reconnect()
+        expect(p.rows()).deep.equals([])
+        const sent = p.sent.slice(before).filter(call => call.method !== 'GET')
+        const writes = sent.map(call => call.path)
+        for (const path of [
+          '/teams/home/roster-players',
+          '/games/g1/guest-players',
+          '/games/g1/lineups',
+          '/games/g1/events',
+          '/games/g1/unroster'
+        ])
+          expect(writes).includes(path)
+        for (const call of sent) {
+          const said = `${decodeURIComponent(call.path)} ${JSON.stringify(call.body)}`
+          for (const { gumboId, userId } of [rostered, guest]) {
+            expect(said).not.includes(String(gumboId))
+            expect(said).not.includes(userId)
+          }
+        }
+        const lineup = sent.find(call => call.path === '/games/g1/lineups')!
+        expect(
+          (lineup.body as SaveLineupsBody).players.map(each => each.gumboId)
+        ).deep.equals([ROSTERED, GUEST])
+        const off = sent.find(call => call.path === '/games/g1/unroster')!
+        expect(off.body).deep.include({ userId: userIdOfGumbo(ROSTERED) })
+      })
+
+      it('sends a game-only player’s corrected name to the server’s id for him, made while he waited and once he had landed (U2)', async function () {
+        const { p, reconnect } = await away()
+        const guest = await p.client.createGuestPlayer(
+          'g1',
+          'home',
+          newPlayer('Babe'),
+          'home',
+          { background: true }
+        )
+        const rename = async (firstName: string): Promise<void> => {
+          await p.client.renameGuestPlayer(
+            'g1',
+            guest.userId,
+            { firstName, lastName: 'Ruth' },
+            guest.gumboId
+          )
+        }
+        await rename('George')
+        expect(p.rows()).has.length(2)
+        await reconnect()
+        expect(p.rows()).deep.equals([])
+        // The screen still knows him by the phone's id.
+        await rename('Herman')
+        for (let round = 0; round < 3; round++) await p.client.drainOutbox()
+        expect(p.rows()).deep.equals([])
+        const renames = p.sent.filter(
+          call =>
+            call.path.startsWith('/games/g1/guest-players/') && call.key != null
+        )
+        const landed = `/games/g1/guest-players/${userIdOfGumbo(GUEST)}`
+        const names = renames.map(call => [
+          call.path,
+          (call.body as { firstName: string }).firstName
+        ])
+        // Those made with no signal never left the phone.
+        expect(names.slice(-2)).deep.equals([
+          [landed, 'George'],
+          [landed, 'Herman']
+        ])
+      })
+
+      it('keeps a corrected name waiting behind the create it names while the server cannot take that', async function () {
+        let down = true
+        const { p, reconnect } = await away(sent =>
+          down && sent.path === '/games/g1/guest-players'
+            ? refusal(503, 'unavailable', 'Restarting')
+            : undefined
+        )
+        const guest = await p.client.createGuestPlayer(
+          'g1',
+          'home',
+          newPlayer('Babe'),
+          'home',
+          { background: true }
+        )
+        await p.client.renameGuestPlayer(
+          'g1',
+          guest.userId,
+          { firstName: 'George', lastName: 'Ruth' },
+          guest.gumboId
+        )
+        const from = p.sent.length
+        await reconnect()
+        expect(p.rows()).has.length(2)
+        down = false
+        await reconnect()
+        expect(p.rows()).deep.equals([])
+        expect(
+          p.sent
+            .slice(from)
+            .filter(call => call.method === 'PUT')
+            .map(call => call.path)
+        ).deep.equals([`/games/g1/guest-players/${userIdOfGumbo(GUEST)}`])
+      })
+    })
+
     it('adds somebody who exists with the name the search gave, and lands him after the store is opened again', async function () {
       const p = phone(
         server(
