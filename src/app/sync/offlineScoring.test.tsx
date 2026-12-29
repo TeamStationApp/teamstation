@@ -30,7 +30,7 @@ import {
 } from '../../test/offlineFieldServer'
 import { prepareOffline } from '../../test/offlineSetTesting'
 import { scoringRoster, scoringSession } from '../../test/scoringSession'
-import { installSteadyClock } from '../../test/steadyClock'
+import { installSteadyClock, steadily } from '../../test/steadyClock'
 import {
   sql,
   testSqliteExecutor,
@@ -1516,77 +1516,85 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
         expect(shown.given()).equals('Refused')
       })
 
-      it('waits for what the screen says itself to have stood three seconds', async function () {
-        this.timeout(10000)
-        const shown = await show(['away', 'home'])
-        await shown.draw({ place: {} })
-        await settle(500)
-        await shown.say(NOTE)
-        expect(shown.given()).equals(undefined)
-        await settle(1500)
-        expect(shown.given()).equals(undefined)
-        await settle(1300)
-        expect(shown.given()).equals(NOTE.message)
-      })
-
-      it('gives an add’s again when it is replaced before it has stood that long', async function () {
-        this.timeout(15000)
-        const shown = await show(['away', 'home'])
-        await shown.say(NOTE)
-        await shown.say(AGAIN)
-        await shown.take()
-        await shown.draw({ place: {} })
-        expect(shown.given()).equals(undefined)
-        await settle(3200)
-        expect(shown.given()).equals(NOTE.message)
-        await shown.take()
-        await settle(3200)
-        expect(shown.given()).equals(AGAIN.message)
-        // This one stood its while, so nothing gives it again.
-        await shown.take()
-        await settle(3200)
-        await shown.draw({ place: {} })
-        await settle(3200)
-        expect(shown.given()).equals(undefined)
-      })
-
-      it('counts only the time the place could be seen', async function () {
-        this.timeout(15000)
-        const shown = await show(['away', 'home'])
-        const close = shown.presence.show()
-        await shown.draw({ place: {} })
-        await shown.say(NOTE)
-        await settle(3200)
-        await act(async () => {
-          close()
+      it(
+        'waits for what the screen says itself to have stood three seconds',
+        steadily(async function () {
+          const shown = await show(['away', 'home'])
+          await shown.draw({ place: {} })
+          await settle(500)
+          await shown.say(NOTE)
+          expect(shown.given()).equals(undefined)
+          await settle(1500)
+          expect(shown.given()).equals(undefined)
+          await settle(1300)
+          expect(shown.given()).equals(NOTE.message)
         })
-        expect(shown.given(), 'just uncovered').equals(undefined)
-        await settle(1000)
-        const again = shown.presence.show()
-        await settle(2500)
-        await act(async () => {
-          again()
-        })
-        expect(shown.given(), 'seen one second').equals(undefined)
-        await settle(1500)
-        expect(shown.given(), 'seen under three').equals(undefined)
-        await settle(700)
-        expect(shown.given()).equals(NOTE.message)
-      })
+      )
 
-      it('gives an add’s again when it is replaced before it was drawn', async function () {
-        this.timeout(15000)
-        const shown = await show(['away', 'home'])
-        await shown.draw({ place: {} })
-        await settle(3200)
-        await shown.say(NOTE)
-        await settle(50)
-        expect(shown.given()).equals(NOTE.message)
-        await shown.take({})
-        expect(shown.given()).equals(undefined)
-        await settle(3200)
-        expect(shown.given()).equals(NOTE.message)
-      })
+      it(
+        'gives an add’s again when it is replaced before it has stood that long',
+        steadily(async function () {
+          const shown = await show(['away', 'home'])
+          await shown.say(NOTE)
+          await shown.say(AGAIN)
+          await shown.take()
+          await shown.draw({ place: {} })
+          expect(shown.given()).equals(undefined)
+          await settle(3200)
+          expect(shown.given()).equals(NOTE.message)
+          await shown.take()
+          await settle(3200)
+          expect(shown.given()).equals(AGAIN.message)
+          // This one stood its while, so nothing gives it again.
+          await shown.take()
+          await settle(3200)
+          await shown.draw({ place: {} })
+          await settle(3200)
+          expect(shown.given()).equals(undefined)
+        })
+      )
+
+      it(
+        'counts only the time the place could be seen',
+        steadily(async function () {
+          const shown = await show(['away', 'home'])
+          const close = shown.presence.show()
+          await shown.draw({ place: {} })
+          await shown.say(NOTE)
+          await settle(3200)
+          await act(async () => {
+            close()
+          })
+          expect(shown.given(), 'just uncovered').equals(undefined)
+          await settle(1000)
+          const again = shown.presence.show()
+          await settle(2500)
+          await act(async () => {
+            again()
+          })
+          expect(shown.given(), 'seen one second').equals(undefined)
+          await settle(1500)
+          expect(shown.given(), 'seen under three').equals(undefined)
+          await settle(700)
+          expect(shown.given()).equals(NOTE.message)
+        })
+      )
+
+      it(
+        'gives an add’s again when it is replaced before it was drawn',
+        steadily(async function () {
+          const shown = await show(['away', 'home'])
+          await shown.draw({ place: {} })
+          await settle(3200)
+          await shown.say(NOTE)
+          await settle(50)
+          expect(shown.given()).equals(NOTE.message)
+          await shown.take({})
+          expect(shown.given()).equals(undefined)
+          await settle(3200)
+          expect(shown.given()).equals(NOTE.message)
+        })
+      )
 
       it('waits for a modal that claims the screen, and for a hidden tab', async function () {
         const shown = await show(['away', 'home'])
@@ -1615,21 +1623,23 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
         }
       })
 
-      it('draws nothing again when no add waits', async function () {
-        this.timeout(10000)
-        const shown = await show(null)
-        expect(shown.draws()).equals(1)
-        await shown.draw({ teams: ['away', 'home'] })
-        expect(shown.draws()).equals(2)
-        await shown.say(NOTE)
-        await shown.take()
-        const after = shown.draws()
-        await act(async () => {
-          shown.presence.show()()
+      it(
+        'draws nothing again when no add waits',
+        steadily(async function () {
+          const shown = await show(null)
+          expect(shown.draws()).equals(1)
+          await shown.draw({ teams: ['away', 'home'] })
+          expect(shown.draws()).equals(2)
+          await shown.say(NOTE)
+          await shown.take()
+          const after = shown.draws()
+          await act(async () => {
+            shown.presence.show()()
+          })
+          await settle(3200)
+          expect(shown.draws()).equals(after)
         })
-        await settle(3200)
-        expect(shown.draws()).equals(after)
-      })
+      )
     })
 
     it('has no sideways phone to wait for in the apps, which hold it upright', async function () {
@@ -3028,15 +3038,16 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
       })
       document.body.replaceChildren()
       const release = holdAll(net)
-      const started = Date.now()
-      await open(client)
-      // What has nothing stored is waited for a moment at most
-      // (DEFAULT_LINEUP_WAIT_MS), never for the deadlines.
-      await boardWithin(3000)
+      const took = await msOfItsTimers(async () => {
+        await open(client)
+        // What has nothing stored is waited for a moment at most
+        // (DEFAULT_LINEUP_WAIT_MS), never for the deadlines.
+        await boardWithin(3000)
+      })
       expect(text(), 'opened from the phone, not after the deadlines').includes(
         '1 balls'
       )
-      expect(Date.now() - started).lessThan(3000)
+      expect(took, 'ms to open').lessThan(3000)
       release()
     })
 
@@ -3075,11 +3086,12 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
       )
       expect(await stored(fullRosterKey('away'))).equals(undefined)
       const release = holdAll(net)
-      const started = Date.now()
-      await reopen()
-      await boardWithin(3000)
+      const took = await msOfItsTimers(async () => {
+        await reopen()
+        await boardWithin(3000)
+      })
       expect(text()).includes('1 balls')
-      expect(Date.now() - started).lessThan(3000)
+      expect(took, 'ms to open').lessThan(3000)
       expect(awayOrder(), 'the lineup its records hold').deep.equals(order)
       release()
     })

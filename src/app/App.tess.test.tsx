@@ -19,6 +19,7 @@ import { fakeSockets } from '../test/fakeScoreboardSocket'
 import { FakeSearchServer } from '../test/fakeSearchSocket'
 import { fill, mount, press, settle, unmount } from '../test/gameFormDom'
 import { pageOf, pageOfGames } from '../test/pageOf'
+import { steadily } from '../test/steadyClock'
 import { windowSize } from '../test/tessTestKit'
 import { App, screenTitle } from './App'
 import { ChatListNavigationCapture } from './chat/chatWorkspaceModel'
@@ -628,51 +629,60 @@ describe("Tess in the app's shell", () => {
       expect(byTestId('Tess chat')).not.equals(null)
     })
 
-    it('closes a chart open over the pane when a link goes somewhere', async () => {
-      TeamStationClient.prototype.tess = async () => ({
-        available: true,
-        messages: [
-          { ...answer(LINKS), id: 'm1' },
-          { ...answer('<svg viewBox="0 0 10 10"><rect width="4" /></svg>') }
-        ],
-        contextTokens: 0
-      })
-      /**
-       * Follows a link: the viewer takes no touches from then on, and is gone
-       * once it has moved away.
-       */
-      const leavesFor = async (node: HTMLElement): Promise<void> => {
-        const frame = byTestId('Tess overlay frame')!
-        expect(frame.style.pointerEvents).equals('auto')
-        await act(async () => {
-          node.click()
+    it(
+      'closes a chart open over the pane when a link goes somewhere',
+      steadily(async () => {
+        TeamStationClient.prototype.tess = async () => ({
+          available: true,
+          messages: [
+            { ...answer(LINKS), id: 'm1' },
+            { ...answer('<svg viewBox="0 0 10 10"><rect width="4" /></svg>') }
+          ],
+          contextTokens: 0
         })
-        expect(document.contains(frame), 'it moves away').equals(true)
-        expect(frame.style.pointerEvents).equals('none')
-        expect(frame.getAttribute('aria-hidden')).equals('true')
-        await settleUntil(() => byTestId('Tess overlay') == null)
-        expect(byTestId('Tess overlay'), 'the viewer gave way').equals(null)
-        expect(byTestId('Tess rich viewer')).equals(null)
-      }
-      await open(1280)
-      await openTess()
-      await tap(button('Open full screen')!)
-      const overlay = byTestId('Tess overlay')!
-      expect(
-        overlay.querySelector('[data-testid="Tess rich viewer"]')
-      ).not.equals(null)
-      await leavesFor(link('Your account'))
-      expect(currentRoute().name).equals('account')
-      expect(byTestId('Tess chat')).not.equals(null)
-      // The chart opens again from its card, and a way bubble closes it too.
-      await tap(button('Open full screen')!)
-      expect(byTestId('Tess overlay')).not.equals(null)
-      await leavesFor(
-        document.querySelector<HTMLElement>(
-          '[role="link"][aria-label="Go to Settings"]'
-        )!
-      )
-    })
+        /**
+         * Follows a link: the viewer takes no touches from then on, and is gone
+         * once it has moved away.
+         */
+        const leavesFor = async (node: HTMLElement): Promise<void> => {
+          const frame = byTestId('Tess overlay frame')!
+          expect(frame.style.pointerEvents).equals('auto')
+          await act(async () => {
+            node.click()
+          })
+          expect(document.contains(frame), 'it moves away').equals(true)
+          expect(frame.style.pointerEvents).equals('none')
+          expect(frame.getAttribute('aria-hidden')).equals('true')
+          // Half of the 120 ms it takes to fade: this page asks for less motion.
+          await settle(60)
+          expect(document.contains(frame), 'on its way').equals(true)
+          expect(Number(frame.style.opacity), 'on its way')
+            .greaterThan(0)
+            .and.lessThan(1)
+          await settleUntil(() => byTestId('Tess overlay') == null)
+          expect(byTestId('Tess overlay'), 'the viewer gave way').equals(null)
+          expect(byTestId('Tess rich viewer')).equals(null)
+        }
+        await open(1280)
+        await openTess()
+        await tap(button('Open full screen')!)
+        const overlay = byTestId('Tess overlay')!
+        expect(
+          overlay.querySelector('[data-testid="Tess rich viewer"]')
+        ).not.equals(null)
+        await leavesFor(link('Your account'))
+        expect(currentRoute().name).equals('account')
+        expect(byTestId('Tess chat')).not.equals(null)
+        // The chart opens again from its card, and a way bubble closes it too.
+        await tap(button('Open full screen')!)
+        expect(byTestId('Tess overlay')).not.equals(null)
+        await leavesFor(
+          document.querySelector<HTMLElement>(
+            '[role="link"][aria-label="Go to Settings"]'
+          )!
+        )
+      })
+    )
 
     it("sends the pane's screen and the steps that led there", async () => {
       await openOver({ name: 'account' })

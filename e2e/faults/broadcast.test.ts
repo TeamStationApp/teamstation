@@ -100,10 +100,18 @@ function fake(
       logged.push(line)
     },
     vcpus: () => 8,
-    makeId: () => `bc${++n}`,
-    plannedMs: 200
+    makeId: () => `bc${++n}`
   }
   return { deps, children, spawned, logged }
+}
+
+/**
+ * Until what a broadcaster has just printed, or its end, has been taken in: a
+ * `FakeChild` ends on the event loop's next turn, and this one's comes after
+ * it. A timer could come first on a machine that stalls.
+ */
+async function takenIn(): Promise<void> {
+  await new Promise(resolve => setImmediate(resolve))
 }
 
 async function refused(
@@ -331,7 +339,7 @@ describe('the broadcast queue', function () {
     expect(f.children).has.length(2)
     // An encode that fails frees its slot as well: the one after starts.
     f.children[1].end(1)
-    await new Promise(resolve => setTimeout(resolve, 5))
+    await takenIn()
     expect(f.children).has.length(3)
     expect(
       ((await actions['broadcast-status']({ id: later.id })) as any).queued
@@ -484,7 +492,7 @@ describe('a broadcast group', function () {
     expect(why.status).equals(502)
     expect(why.message).contains('exited 1').and.contains('no ffmpeg')
     expect(f.children[0].killed).deep.equals(['SIGTERM'])
-    await new Promise(resolve => setTimeout(resolve, 5))
+    await takenIn()
     // The second's slot went to the third, which is stopped with the rest,
     // and none of the three is kept.
     expect(f.children).has.length(3)
@@ -666,9 +674,6 @@ describe('the slack before T0', function () {
 })
 
 describe('the encode queue’s margin', function () {
-  const settle = async (): Promise<void> => {
-    await new Promise(resolve => setTimeout(resolve, 5))
-  }
   const flag = (args: string[], name: string): string =>
     args[args.indexOf(name) + 1]
 
@@ -679,21 +684,21 @@ describe('the encode queue’s margin', function () {
     const actions = broadcastActions(f.deps)
     const estimate = encodeSeconds(60, 8) * 1000
     const first = actions.broadcast({ url: URL, duration: 60, lead: 0 })
-    await settle()
+    await takenIn()
     f.children[0].print({ event: 'planned', t0: 1 })
     expect(((await first) as any).margin).equals(MIN_MARGIN)
     // It took a whole estimate more than the floor allows to encode.
     const slow = MIN_MARGIN + 1
     clock += slow * estimate
     f.children[0].print({ event: 'encoded' })
-    await settle()
+    await takenIn()
     // The fault log says how slow it was, and the margin it leaves.
     expect(f.logged).includes(
       `broadcast bc1: encoded in ${(slow * estimate) / 1000} s, ` +
         `${slow.toFixed(2)}× the ${estimate / 1000} s fit; margin now ${slow.toFixed(2)}`
     )
     const second = actions.broadcast({ url: URL, duration: 60, lead: 0 })
-    await settle()
+    await takenIn()
     f.children[1].print({ event: 'planned', t0: 1 })
     const answer = (await second) as any
     expect(answer.margin).equals(slow)
@@ -703,9 +708,9 @@ describe('the encode queue’s margin', function () {
     // Ten times: planned at four, no more.
     clock += 10 * estimate
     f.children[1].print({ event: 'encoded' })
-    await settle()
+    await takenIn()
     const third = actions.broadcast({ url: URL, duration: 60, lead: 0 })
-    await settle()
+    await takenIn()
     f.children[2].print({ event: 'planned', t0: 1 })
     expect(((await third) as any).margin).equals(MAX_MARGIN)
     // Once the slow ones are out of the window, fast encodes bring it
@@ -713,14 +718,14 @@ describe('the encode queue’s margin', function () {
     for (let i = 0; i < MARGIN_WINDOW; i++) {
       clock += estimate / 4
       f.children[f.children.length - 1].print({ event: 'encoded' })
-      await settle()
+      await takenIn()
       const made = actions.broadcast({ url: URL, duration: 60, lead: 0 })
-      await settle()
+      await takenIn()
       f.children[f.children.length - 1].print({ event: 'planned', t0: 1 })
       await made
     }
     const last = actions.broadcast({ url: URL, duration: 60, lead: 0 })
-    await settle()
+    await takenIn()
     f.children[f.children.length - 1].print({ event: 'planned', t0: 1 })
     expect(((await last) as any).margin).equals(MIN_MARGIN)
   })
@@ -733,7 +738,7 @@ describe('the encode queue’s margin', function () {
     const actions = broadcastActions(f.deps)
     const length = plannedEncodeMs(60, 4, MIN_MARGIN)
     const first = actions.broadcast({ url: URL, duration: 60, lead: 0 })
-    await settle()
+    await takenIn()
     f.children[0].print({ event: 'planned', t0: 1 })
     await first
     const queued = (await actions.broadcast({
@@ -745,7 +750,7 @@ describe('the encode queue’s margin', function () {
     // The first ends its encode a whole planned length late.
     clock += 2 * length
     f.children[0].print({ event: 'encoded' })
-    await settle()
+    await takenIn()
     expect(f.children).has.length(2)
     f.children[1].print({ event: 'planned', t0: 1 })
     // The next is planned after the queued one as it really started, with
@@ -776,7 +781,7 @@ describe('the encode queue’s margin', function () {
     f.deps.now = () => clock
     const actions = broadcastActions(f.deps)
     const warm = actions.broadcast({ url: URL, duration: 300, lead: 0 })
-    await settle()
+    await takenIn()
     f.children[0].print({ event: 'planned', t0: 1 })
     await warm
     const estimate = encodeSeconds(300, 8) * 1000
@@ -784,11 +789,11 @@ describe('the encode queue’s margin', function () {
     clock += slow * estimate
     f.children[0].print({ event: 'encoded' })
     f.children[0].end(0)
-    await settle()
+    await takenIn()
     const made = actions['broadcast-group']({
       broadcasts: [1, 2, 3, 4].map(() => ({ url: URL, duration: 300 }))
     })
-    await settle()
+    await takenIn()
     for (const child of f.children.slice(1))
       child.print({ event: 'planned', t0: 1 })
     const group = (await made) as any
@@ -800,7 +805,7 @@ describe('the encode queue’s margin', function () {
     clock += slow * estimate
     f.children[1].print({ event: 'encoded' })
     f.children[2].print({ event: 'encoded' })
-    await settle()
+    await takenIn()
     expect(f.children).has.length(5)
     expect(clock + slow * estimate).most(group.t0)
     for (const one of f.spawned.slice(1)) {
@@ -817,18 +822,18 @@ describe('the encode queue’s margin', function () {
     const made = actions['broadcast-group']({
       broadcasts: [1, 2].map(() => ({ url: URL, duration: 60 }))
     })
-    await settle()
+    await takenIn()
     f.children[0].print({ event: 'planned', t0: 1 })
     const group = (await made) as any
     // The first's encode runs past T0: its broadcaster fails, the second
     // is never started.
     clock = group.t0 + 1000
     f.children[0].print({ event: 'encoded' })
-    await settle()
+    await takenIn()
     f.children[0].stderr.write('Error: the encode ran past T0\n')
-    await settle()
+    await takenIn()
     f.children[0].emit('exit', 1)
-    await settle()
+    await takenIn()
     expect(f.children).has.length(1)
     const second = (await actions['broadcast-status']({ id: 'bc2' })) as any
     expect(second).include({ exit: 1, queued: false })
@@ -854,14 +859,14 @@ describe('the encode queue’s margin', function () {
     const made = actions['broadcast-group']({
       broadcasts: [1, 2].map(() => ({ url: URL, duration: 60 }))
     })
-    await settle()
+    await takenIn()
     for (const child of f.children) child.print({ event: 'planned', t0: 1 })
     await made
     await actions['broadcast-stop']({ id: 'bc1' })
     f.children[1].stderr.write('publish failed\n')
-    await settle()
+    await takenIn()
     f.children[1].emit('exit', 1)
-    await settle()
+    await takenIn()
     for (const id of ['bc1', 'bc2']) {
       const status = (await actions['broadcast-status']({ id })) as any
       expect(status.stderr.join('\n')).does.not.contain('broadcast group')
@@ -890,7 +895,7 @@ describe('the broadcast actions', function () {
     child.print({ event: 'publish', fromSec: 0 })
     child.print({ event: 'done', failed: false })
     child.end(0)
-    await new Promise(resolve => setTimeout(resolve, 10))
+    await takenIn()
     const status = (await actions['broadcast-status']({ id: 'bc1' })) as any
     expect(status.exit).equals(0)
     expect(status.events.map((one: any) => one.event)).deep.equals([
@@ -940,6 +945,9 @@ describe('the broadcast actions', function () {
       (await refused(actions['broadcast-status']({ id: 'bc1' }))).status
     ).equals(404)
 
+    // Only this one is given a short time to plan: any other would lose to it
+    // on a machine that stalls.
+    f.deps.plannedMs = 200
     const silent = actions.broadcast({ url: URL, duration: 30 })
     const late = await refused(silent)
     expect(late.message).contains('planned nothing in time')
