@@ -39,6 +39,9 @@ const WIDTH = 402
 const HEIGHT = 874
 const BANNER =
   'Someone else edited this roster. Saving may overwrite their changes. Cancel takes theirs.'
+/** Coach Game's one line of notice, over the team's name. */
+const LINE = '[data-testid="scoringNotice"]'
+const OFFLINE_LINE = "Offline. Edits will send when you're back online."
 
 type Person =
   | 'scorekeeper'
@@ -624,7 +627,7 @@ type Step = (label: string, act: () => Promise<void>) => Promise<void>
 
 /**
  * The other scorekeeper saves under a coach's edit, and Cancel takes theirs:
- * the message grows in over his lineup, and shrinks away.
+ * the message slides in over his team's name, and out.
  */
 async function conflictWalk(
   ctx: HarnessContext,
@@ -646,28 +649,21 @@ async function conflictWalk(
   // The scorekeeper's session moves his leadoff to third and saves it.
   const theirs = [before[1], before[2], before[0], ...before.slice(3)]
   await begin()
-  await step('the message grows in', async () => {
+  await step('the message slides in', async () => {
     await score(ctx, fixture, game => {
       const order = [...game.liveData.boxscore.teams.home.battingOrder]
       order.splice(2, 0, order.shift())
       return [{ type: 'lineup', kind: 'battingOrder', side: 'home', order }]
     })
-    await coach.page.waitForSelector('[data-testid="Roster conflict"]', {
+    await coach.page.waitForSelector(`${LINE} [aria-label="${BANNER}"]`, {
       timeout: 15000
     })
   })
-  expect(
-    await coach.page.$eval('[data-testid="Roster conflict"]', node =>
-      String(node.textContent)
-    )
-  ).equals(BANNER)
   expect(await coach.lineup()).deep.equals(mine)
-  await step('Cancel takes theirs and the message shrinks away', async () => {
+  await step('Cancel takes theirs and the message slides out', async () => {
     await coach.tap('Cancel')
     await coach.waitLineup(theirs)
-    await coach.page.waitForSelector('[data-testid="Roster conflict"]', {
-      hidden: true
-    })
+    await coach.page.waitForSelector(LINE, { hidden: true })
   })
   expect(await coach.saveDisabled()).equals(true)
 }
@@ -799,8 +795,8 @@ async function questionAsked(coach: Web): Promise<void> {
 
 /**
  * E13: a plan refused for want of a network, saved from the question. The
- * screen stays with the cell staged, and the reason grows in above the
- * editor, which it pushes down, then shrinks away on Cancel.
+ * screen stays with the cell staged, and the reason rises in the error
+ * toast, then leaves on Cancel. The editor's top never moves.
  */
 async function refusalWalk(
   { fixture, coach }: { fixture: Lineup; coach: Web },
@@ -842,7 +838,7 @@ async function refusalWalk(
   await coach.m.waitForAnimationToEnd()
   const resting = await top()
   await begin()
-  await step('Save is refused, and the reason grows in', async () => {
+  await step('Save is refused, and the reason rises in the toast', async () => {
     await coach.tap('Save')
     await reasonShown(true)
   })
@@ -852,16 +848,15 @@ async function refusalWalk(
   expect(await cell()).equals('LF')
   expect(await coach.saveDisabled()).equals(false)
   // The failed request brings the line saying he is offline, which stays.
-  const line = await coach.box('[data-testid="coachOffline"]')
-  const lowered = resting + line.height + 8
-  expect(await top()).greaterThan(lowered + 8)
-  await step('Cancel shrinks the reason away', async () => {
+  await coach.page.waitForSelector(`${LINE} [aria-label="${OFFLINE_LINE}"]`)
+  expect(await top()).closeTo(resting, 0.5)
+  await step('Cancel takes the reason away', async () => {
     await coach.tap('Cancel')
     await reasonShown(false)
     await coach.waitSave(true)
   })
   expect(await cell()).equals(before)
-  expect(await top()).closeTo(lowered, 0.5)
+  expect(await top()).closeTo(resting, 0.5)
 }
 
 /** C11's walk, each change judged frame by frame, in a browser of its own. */
