@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 
 import type { TeamStationClient } from '../../common/api'
 import type { GroupRef } from '../../common/groupCreation'
@@ -33,7 +33,13 @@ export function useBreakParent(
   const [sheetError, setSheetError] = useState('')
   const [reviewing, setReviewing] = useState(false)
   const begin = useLatestRequest()
+  // Both are read at the press: the button crossing to its busy look still
+  // takes one, and calls the `apply` it was last drawn with.
+  const writing = useRef(false)
+  // The preview that can still be answered: its sheet is drawn as it leaves.
+  const up = useRef<ParentPreview>(undefined)
   const review = (child: GroupRef, parent: GroupRef): void => {
+    if (writing.current) return
     setError('')
     setSheetError('')
     setReviewing(true)
@@ -42,7 +48,9 @@ export function useBreakParent(
       .parentPreview([{ operation: 'detach', child, parent }])
       .then(
         value => {
-          if (current()) setPreview(value)
+          if (!current()) return
+          up.current = value
+          setPreview(value)
         },
         (caught: unknown) => {
           if (current())
@@ -58,7 +66,8 @@ export function useBreakParent(
       })
   }
   const apply = (): void => {
-    if (preview == null || busy) return
+    if (preview == null || writing.current || up.current !== preview) return
+    writing.current = true
     const current = begin()
     setBusy(true)
     setSheetError('')
@@ -67,6 +76,7 @@ export function useBreakParent(
       .then(
         () => {
           if (!current()) return
+          up.current = undefined
           setPreview(undefined)
           onBroken()
         },
@@ -80,6 +90,7 @@ export function useBreakParent(
         }
       )
       .finally(() => {
+        writing.current = false
         if (current()) setBusy(false)
       })
   }
@@ -96,7 +107,9 @@ export function useBreakParent(
           error={sheetError}
           onBreak={apply}
           onKeep={() => {
+            if (writing.current || up.current !== preview) return
             begin()
+            up.current = undefined
             setPreview(undefined)
             setSheetError('')
           }}

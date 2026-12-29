@@ -707,6 +707,115 @@ describe('the parents a team leaves', () => {
     }
   })
 
+  it('sends one change for two presses of the confirmation, and ends as a success', async () => {
+    const putBack = preferMotion(false)
+    try {
+      const api = reviewed()
+      const answers: Array<(failure?: Error) => void> = []
+      api.changeParents = async () => {
+        await new Promise<void>((resolve, reject) => {
+          answers.push(failure => {
+            if (failure == null) resolve()
+            else reject(failure)
+          })
+        })
+      }
+      let left = 0
+      await page(api, () => {
+        left++
+        return both.slice(1)
+      })
+      await press('Leave Harbor league')
+      await settle()
+      const ready = [
+        ...document.querySelectorAll<HTMLElement>('[role="button"]')
+      ].findLast(node => node.textContent === 'Leave Harbor league')!
+      const again = async (): Promise<void> => {
+        await act(async () => {
+          ready.click()
+        })
+      }
+      await again()
+      // It fades out, still drawn, as the busy one takes its place.
+      expect(document.contains(ready)).equals(true)
+      const [behind] = document.querySelectorAll(
+        '[aria-label="Keep relationship"]'
+      )
+      expect(behind.getAttribute('aria-disabled')).equals('true')
+      await again()
+      expect(answers).lengthOf(1)
+      // Nor does closing the sheet meanwhile lose the answer.
+      await act(async () => {
+        propsOf<{ onKeep: () => void }>(BreakParentSheet)[0].onKeep()
+      })
+      await act(async () => {
+        answers[0]()
+      })
+      expect(left).equals(1)
+      expect(alert()).equals(null)
+      // Answered, its sheet is on its way out and takes no other.
+      await act(async () => {
+        propsOf<{ onBreak: () => void }>(BreakParentSheet)[0].onBreak()
+      })
+      expect(answers).lengthOf(1)
+      await animationsEnd()
+      await settle(500)
+      expect(propsOf(BreakParentSheet)).lengthOf(0)
+    } finally {
+      putBack()
+    }
+  })
+
+  it('reviews the next parent, though the last sheet is cancelled again on its way out', async () => {
+    const api = reviewed()
+    await page(api)
+    await press('Leave Harbor league')
+    await settle()
+    const [last] = propsOf<{ onKeep: () => void }>(BreakParentSheet)
+    await press('Cancel')
+    let answer: () => void = () => undefined
+    const answers = reviewed()
+    api.parentPreview = async actions => {
+      await new Promise<void>(resolve => {
+        answer = resolve
+      })
+      return await answers.parentPreview(actions)
+    }
+    await press('Leave Harbor division')
+    await act(async () => {
+      last.onKeep()
+    })
+    await act(async () => {
+      answer()
+    })
+    await animationsEnd()
+    expect(
+      propsOf<{ title?: string }>(BreakParentSheet).map(({ title }) => title)
+    ).deep.equals(['Leave Harbor division?'])
+  })
+
+  it('takes another press once the change was refused', async () => {
+    const api = reviewed()
+    let asked = 0
+    api.changeParents = async () => {
+      if (++asked === 1) throw new Error('Relationship changed. Retry.')
+    }
+    let left = 0
+    await page(api, () => {
+      left++
+      return both.slice(1)
+    })
+    await press('Leave Harbor league')
+    await settle()
+    await confirm('Leave Harbor league')
+    await settle(500)
+    expect(alert()?.textContent).equals('Relationship changed. Retry.')
+    expect(left).equals(0)
+    await confirm('Leave Harbor league')
+    expect(asked).equals(2)
+    expect(left).equals(1)
+  })
+
   it('eases every Leave to faint and back while a review is read', async () => {
     const api = reviewed()
     let refuse: (failure: Error) => void = () => undefined
