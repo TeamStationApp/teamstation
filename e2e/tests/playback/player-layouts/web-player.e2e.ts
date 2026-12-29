@@ -13,6 +13,7 @@ import { mediaAt, wallAt } from '../../../../src/common/wallTimeline'
 import { masonCommand } from '../../../core/masonGap'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { uncaughtErrors } from '../../../rigs/scoring/scoringPage'
 import { tapPoint } from '../../../rigs/tapPoint'
 import {
   GRID_VIDEOS,
@@ -138,8 +139,12 @@ async function videosPage(ctx: HarnessContext): Promise<void> {
       const shown = await web.page.evaluate(
         `location.href + ' :: ' + document.body.innerText.slice(0, 400)`
       )
+      // A console log Mason cannot give is said, and hides none of the rest.
+      const thrown = await uncaughtErrors(web.m).catch((gap: unknown) => [
+        String(gap)
+      ])
       throw new Error(
-        `${String(error)}; videos ${String(videos)}; page ${String(shown)}; ${web.errors.join(' | ')}`
+        `${String(error)}; videos ${String(videos)}; page ${String(shown)}; ${thrown.join(' | ')}`
       )
     })
   expect(
@@ -414,6 +419,14 @@ async function oneAnglePlayer(ctx: HarnessContext): Promise<void> {
     (await page.evaluate(
       `(() => ${GRID_VIDEOS}.map(v => ({ t: v.currentTime, paused: v.paused, ready: v.readyState >= 2 })))()`
     )) as Array<{ t: number; paused: boolean; ready: boolean }>
+  const inWindow = async (): Promise<{
+    fullScreen: boolean
+    width: number
+    height: number
+  }> =>
+    (await page.evaluate(
+      `(() => ({ fullScreen: document.fullscreenElement != null, width: window.innerWidth, height: window.innerHeight }))()`
+    )) as { fullScreen: boolean; width: number; height: number }
   const inlineReady = async (): Promise<void> => {
     try {
       await page.waitForFunction(
@@ -457,7 +470,7 @@ async function oneAnglePlayer(ctx: HarnessContext): Promise<void> {
     await web.m.pressKey({ key: 'tab' })
     const close = `[aria-label="${lstrings.angles_close}"][tabindex="0"]`
     try {
-      await page.waitForFunction(`document.querySelector('${close}')`, {
+      await page.waitForFunction(`document.querySelector('${close}') != null`, {
         timeout: 30_000
       })
     } catch (error) {
@@ -507,6 +520,8 @@ async function oneAnglePlayer(ctx: HarnessContext): Promise<void> {
     if (game === S) expect(inline.board, 'the board inline').equals(1)
     await setPlaying(web, false, false)
     const before = await inlineTime()
+    const { width, height } = await inWindow()
+    const windowed = { width, height }
     const opened = await openPlayer()
     expect(opened.t, `${game.id} opens at the inline time`).closeTo(
       before.t,
@@ -515,6 +530,12 @@ async function oneAnglePlayer(ctx: HarnessContext): Promise<void> {
     await pause(3000)
     const [playingTile] = await tiles()
     expect(playingTile.paused, `${game.id} playing`).equals(false)
+    // The tap that opened it asked for full screen, which `playerScript`
+    // keeps in the window: the layouts here are the window's own.
+    expect(await inWindow(), `${game.id} stays in the window`).deep.equals({
+      fullScreen: false,
+      ...windowed
+    })
     if (game === U) {
       const bar = (await page.evaluate(
         `(() => document.querySelectorAll('[role="slider"], [aria-valuenow]').length)()`
@@ -642,7 +663,7 @@ async function settle(web: PlayerWeb): Promise<TileTime[]> {
  * A drag along the bottom row scrubs, a drag above it does nothing, a hold
  * crawls, a hold on a tile picks it up, and (with a mouse) Right tapped
  * skips ten seconds. The touch run's pointer reads as a finger's
- * (`playerBeforeLoad`'s `touchPointer`): maestro-d's web driver sends a
+ * (`playerScript`'s `touchPointer`): maestro-d's web driver sends a
  * mouse's.
  */
 function gestures(touch: boolean) {
