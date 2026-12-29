@@ -347,8 +347,14 @@ const getStyles = cacheStyles((theme: Theme) => ({
     paddingVertical: theme.rem(0.8)
   },
   // A failure: the danger colour at the blue tint's opacity, rimmed in pale red.
+  // On a dark sheet that colour is pale, for words: its fill holds white ones.
   errorTint: {
-    backgroundColor: translucent(theme.dangerColor, 0.82),
+    backgroundColor: translucent(
+      theme.scoringSheet === true
+        ? theme.scoringSurface.dangerFill
+        : theme.dangerColor,
+      0.82
+    ),
     borderColor: 'rgba(255, 218, 214, 0.65)'
   },
   text: {
