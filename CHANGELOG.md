@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- fixed: tapping a player just created on a game's rosters opens his settings, instead of saying his profile is not available
+- fixed: correcting the name of a game-only player made without a signal is saved
+- fixed: Coach Game's plan counts a player just created on a game's rosters as the same player in the team's other games that day
 - changed: On the Roster tab of a game's rosters, the players' cards stand as far apart as on the Lineup tab beside it, with the same margins at the sides
 - changed: A notice over the open rosters sheet lies over its bottom and moves nothing under it; Back, Cancel, the microphone and Save Rosters stand clear above it
 - fixed: The rosters sheet leaves no empty gap above the players when there is no next batter to choose
