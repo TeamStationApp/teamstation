@@ -13,6 +13,12 @@ const IDLE_TURNS = 6
 /** Above any id Node gives its own timers, so neither clears the other's. */
 const FIRST_ID = 1_000_000_000
 
+/**
+ * The next timer's or frame's id, one count for every clock: with one laid
+ * over another, an id the first gave out names nothing of the other's.
+ */
+let nextId = FIRST_ID
+
 interface Timer {
   id: number
   at: number
@@ -35,31 +41,29 @@ export function installSteadyClock(): () => void {
   const began = Math.ceil(performance.now())
   const beganWall = wall()
   let now = began
-  let nextId = FIRST_ID
   let on = true
   let turning = false
   let idle = 0
   const timers = new Map<number, Timer>()
   let frames = new Map<number, (time: number) => void>()
+  /** When the next frame is drawn, once one was asked for; past once it is. */
+  let frameAt = -Infinity
 
   /** The next thing due, a frame after the timers due with it. */
   const step = (): void => {
     let next: Timer | undefined
     for (const timer of timers.values())
       if (next == null || timer.at < next.at) next = timer
-    const frameAt =
-      frames.size === 0
-        ? Infinity
-        : began + (Math.floor((now - began) / FRAME_MS) + 1) * FRAME_MS
-    if (next != null && next.at <= frameAt) {
+    if (next != null && (frames.size === 0 || next.at <= frameAt)) {
       now = Math.max(now, next.at)
       if (next.every == null) timers.delete(next.id)
       else next.at = now + next.every
       next.run(now)
       return
     }
-    if (frameAt === Infinity) return
+    if (frames.size === 0) return
     now = frameAt
+    frameAt = -Infinity
     const due = frames
     frames = new Map()
     for (const run of due.values()) run(now)
@@ -124,22 +128,29 @@ export function installSteadyClock(): () => void {
     request: view.requestAnimationFrame,
     cancel: view.cancelAnimationFrame
   }
+  const savedNow = Object.getOwnPropertyDescriptor(performance, 'now')
   const clearOf =
     (name: string) =>
     (id: unknown): void => {
-      // One made before the clock was put in is the machine's.
-      if (typeof id === 'number' && id >= FIRST_ID) timers.delete(id)
-      else (saved.get(name) as (id: unknown) => void)(id)
+      // One made before the clock was put in is the machine's, or that of a
+      // clock it was put in over.
+      if (!timers.delete(id as number))
+        (saved.get(name) as (id: unknown) => void)(id)
     }
   const request = (run: (time: number) => void): number => {
     const id = nextId++
+    // Kept until it is drawn or its time has passed: a wait that ends on that
+    // very frame does not put it off, though it cancels all that was asked
+    // for and asks again.
+    if (now > frameAt)
+      frameAt = began + (Math.floor((now - began) / FRAME_MS) + 1) * FRAME_MS
     frames.set(id, run)
     wake()
     return id
   }
   const cancel = (id: number): void => {
-    if (id >= FIRST_ID) frames.delete(id)
-    else (saved.get('cancelAnimationFrame') as (id: number) => void)(id)
+    if (!frames.delete(id))
+      (saved.get('cancelAnimationFrame') as (id: number) => void)(id)
   }
   scope.setTimeout = (
     run: (...args: unknown[]) => void,
@@ -162,13 +173,19 @@ export function installSteadyClock(): () => void {
     for (const [name, own] of saved) scope[name] = own
     view.requestAnimationFrame = savedView.request
     view.cancelAnimationFrame = savedView.cancel
-    // The clock's own `now` shadowed the prototype's; this uncovers it.
-    delete (performance as { now?: () => number }).now
+    // The clock's own `now` shadowed the prototype's, or that of a clock it
+    // was put in over; this gives back whichever it was.
+    if (savedNow == null) delete (performance as { now?: () => number }).now
+    else Object.defineProperty(performance, 'now', savedNow)
     Date.now = wall
   }
 }
 
-/** Runs the whole suite it is called in on a steady clock, hooks included. */
+/**
+ * Runs the whole suite it is called in on a steady clock, hooks included. For
+ * a test whose `afterEach` puts back a timer, a frame function or a clock it
+ * saved as it ran: this clock is still on then, and comes off after it.
+ */
 export function onSteadyClock(): void {
   let restore: () => void
   before(function () {
@@ -179,7 +196,14 @@ export function onSteadyClock(): void {
   })
 }
 
-/** One test's body, run on a steady clock. */
+/**
+ * One test's body, run on a steady clock, which comes off as the body ends,
+ * before any `afterEach`. The last clock put on must come off first: a frame
+ * clock put in inside the body is restored inside it, and so is any timer,
+ * frame function, `performance.now` or `Date.now` the body saved. Put back in
+ * `afterEach` it would be this clock's, which has stopped, and time would
+ * stand still for every test after. Such a test takes `onSteadyClock`.
+ */
 export function steadily(
   body: () => Promise<void>
 ): (this: Mocha.Context) => Promise<void> {

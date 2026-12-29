@@ -4,6 +4,7 @@ import React, { act, useLayoutEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import Animated from 'react-native-reanimated'
 
+import { onSteadyClock } from '../../test/steadyClock'
 import { usePageTailFollow } from '../scoring/tailFollow'
 import { usePinned } from './pinnedGlass'
 import type { PinnedHead } from './pinnedHead'
@@ -11,6 +12,7 @@ import { SceneTopProvider, useSceneTop } from './sceneTop'
 import { usePinnedHead } from './usePinnedHead.native'
 
 describe('native pinned schedule anchoring', () => {
+  onSteadyClock()
   it('does not recursively correct clamped scroll events and lands when content mounts', async () => {
     let head!: PinnedHead
     function Harness(): React.ReactElement {

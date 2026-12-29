@@ -11,6 +11,7 @@ import { preferMotion, restoreMotion } from '../../test/heldSheets'
 import { allOnShow, onShow } from '../../test/onShow'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
+import { steadily } from '../../test/steadyClock'
 import { projectBases } from '../field/baseProjection'
 import { applyFieldCamera } from '../field/cameraModel'
 import type { BaseProjection } from '../field/fieldTypes'
@@ -1093,90 +1094,97 @@ describe('runner decisions', function () {
     expect(document.querySelector('[aria-label="Cancel"]')).equals(null)
   })
   for (const reduced of [false, true])
-    it(`takes Safe and Out away under who put him out and back on Cancel, with Reduce Motion ${reduced ? 'on' : 'off'}`, async function () {
-      preferMotion(reduced)
-      try {
-        const asked = (choosingPutout?: number): ScoringState => {
-          const state = initial()
-          state.phase = 'fieldersChoice'
-          state.pendingPlay = {
-            outcome: "Fielder's Choice",
-            trajectoryAccepted: true,
-            fieldersChoice: {
-              route: [{ id: 15, point: { x: 0, z: -25 } }],
-              runners: [
-                { playerId: 6, from: 1, to: 2 },
-                { playerId: 7, from: 2, to: 3 }
-              ],
-              calls: [],
-              choosingPutout
+    it(
+      `takes Safe and Out away under who put him out and back on Cancel, with Reduce Motion ${reduced ? 'on' : 'off'}`,
+      steadily(async function () {
+        preferMotion(reduced)
+        try {
+          const asked = (choosingPutout?: number): ScoringState => {
+            const state = initial()
+            state.phase = 'fieldersChoice'
+            state.pendingPlay = {
+              outcome: "Fielder's Choice",
+              trajectoryAccepted: true,
+              fieldersChoice: {
+                route: [{ id: 15, point: { x: 0, z: -25 } }],
+                runners: [
+                  { playerId: 6, from: 1, to: 2 },
+                  { playerId: 7, from: 2, to: 3 }
+                ],
+                calls: [],
+                choosingPutout
+              }
             }
+            return state
           }
-          return state
-        }
-        const group = (): HTMLElement | null =>
-          document.querySelector('[aria-label$="decision for Player 6"]')
-        const look = (): CSSStyleDeclaration =>
-          (group()!.firstElementChild as HTMLElement).style
-        const onLeaving = (label: string): HTMLElement =>
-          document.querySelector(`[aria-label="${label}"]`)!
-        const seen = (): number =>
-          look().opacity === '' ? 1 : Number(look().opacity)
-        const size = (): number =>
-          Number(/scale\(([\d.e-]+)\)/.exec(look().transform)?.[1] ?? 1)
-        await render(asked(), null, field)
-        await pass(400)
-        expect(seen(), 'on show').equals(1)
-        expect(size(), 'at full size').equals(1)
-        const { left, top } = group()!.style
-        const from = origin(group()!)
-        expect(from.x, 'grows from second').closeTo(field.bases[2].x, 0.01)
-        expect(from.y, 'grows from second').closeTo(field.bases[2].y, 0.01)
+          const group = (): HTMLElement | null =>
+            document.querySelector('[aria-label$="decision for Player 6"]')
+          const look = (): CSSStyleDeclaration =>
+            (group()!.firstElementChild as HTMLElement).style
+          const onLeaving = (label: string): HTMLElement =>
+            document.querySelector(`[aria-label="${label}"]`)!
+          const seen = (): number =>
+            look().opacity === '' ? 1 : Number(look().opacity)
+          const size = (): number =>
+            Number(/scale\(([\d.e-]+)\)/.exec(look().transform)?.[1] ?? 1)
+          await render(asked(), null, field)
+          await pass(400)
+          expect(seen(), 'on show').equals(1)
+          expect(size(), 'at full size').equals(1)
+          const { left, top } = group()!.style
+          const from = origin(group()!)
+          expect(from.x, 'grows from second').closeTo(field.bases[2].x, 0.01)
+          expect(from.y, 'grows from second').closeTo(field.bases[2].y, 0.01)
 
-        await render(asked(6), null, field)
-        expect(group()!.getAttribute('aria-hidden')).equals('true')
-        expect(getComputedStyle(group()!).pointerEvents).equals('none')
-        const going: Array<{ opacity: number; scale: number }> = []
-        for (let frame = 0; frame < 200 && group() != null; frame++) {
-          going.push({ opacity: seen(), scale: size() })
-          expect(group()!.style.left, 'its place').equals(left)
-          expect(group()!.style.top, 'its place').equals(top)
-          expect(origin(group()!)).deep.equals(from)
-          if (going.length === 1) {
-            await act(async () => {
-              onLeaving('Out Player 6').click()
-            })
-            expect(received, 'a press chooses nothing').deep.equals([])
+          await render(asked(6), null, field)
+          expect(group()!.getAttribute('aria-hidden')).equals('true')
+          expect(getComputedStyle(group()!).pointerEvents).equals('none')
+          const going: Array<{ opacity: number; scale: number }> = []
+          for (let frame = 0; frame < 200 && group() != null; frame++) {
+            going.push({ opacity: seen(), scale: size() })
+            expect(group()!.style.left, 'its place').equals(left)
+            expect(group()!.style.top, 'its place').equals(top)
+            expect(origin(group()!)).deep.equals(from)
+            if (going.length === 1) {
+              await act(async () => {
+                onLeaving('Out Player 6').click()
+              })
+              expect(received, 'a press chooses nothing').deep.equals([])
+            }
+            await pass(8)
           }
-          await pass(8)
+          const partWay = going.filter(
+            ({ opacity }) => opacity > 0 && opacity < 1
+          )
+          expect(partWay, JSON.stringify(going)).not.deep.equals([])
+          for (const { scale } of partWay)
+            if (reduced) expect(scale, 'only fades').equals(1)
+            else expect(scale, 'shrinks to its base').lessThan(1)
+          expect(group(), 'away under the sheet').equals(null)
+
+          await render(asked(), null, field)
+          expect(seen(), 'as it starts to come').lessThan(1)
+          await pass(40)
+          expect(seen(), 'on its way in').within(0.01, 0.99)
+          if (reduced) expect(size(), 'only fades').equals(1)
+          else expect(size(), 'grows from its base').lessThan(1)
+          await pass(400)
+          expect(seen()).equals(1)
+          expect(group()!.getAttribute('aria-hidden')).not.equals('true')
+          await click('Out Player 6')
+          expect(received.at(-1)).includes({ id: 6, decision: 'out' })
+
+          // Decided, he has none to come back; the other runner's do.
+          await render(asked(6), null, field)
+          await pass(400)
+          const decided = asked()
+          decided.pendingPlay!.fieldersChoice!.runners[0].decision = 'out'
+          await render(decided, null, field)
+          expect(group()).equals(null)
+          expect(onShow('[aria-label="Out Player 7"]')).not.equals(null)
+        } finally {
+          restoreMotion()
         }
-        const partWay = going.filter(
-          ({ opacity }) => opacity > 0 && opacity < 1
-        )
-        expect(partWay, JSON.stringify(going)).not.deep.equals([])
-        for (const { scale } of partWay)
-          if (reduced) expect(scale, 'only fades').equals(1)
-          else expect(scale, 'shrinks to its base').lessThan(1)
-        expect(group(), 'away under the sheet').equals(null)
-
-        await render(asked(), null, field)
-        expect(seen(), 'on its way in').lessThan(1)
-        await pass(400)
-        expect(seen()).equals(1)
-        expect(group()!.getAttribute('aria-hidden')).not.equals('true')
-        await click('Out Player 6')
-        expect(received.at(-1)).includes({ id: 6, decision: 'out' })
-
-        // Decided, he has none to come back; the other runner's do.
-        await render(asked(6), null, field)
-        await pass(400)
-        const decided = asked()
-        decided.pendingPlay!.fieldersChoice!.runners[0].decision = 'out'
-        await render(decided, null, field)
-        expect(group()).equals(null)
-        expect(onShow('[aria-label="Out Player 7"]')).not.equals(null)
-      } finally {
-        restoreMotion()
-      }
-    })
+      })
+    )
 })

@@ -5,6 +5,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo, Text } from 'react-native'
 
+import { onSteadyClock } from '../../test/steadyClock'
 import { SlideSlot } from './SlideSlot'
 
 const query = AccessibilityInfo.isReduceMotionEnabled
@@ -67,6 +68,7 @@ afterEach(async () => {
 })
 
 describe('SlideSlot', function () {
+  onSteadyClock()
   it('stands where it is first drawn, with no timing', async function () {
     await prefer(false)
     await render(slot(true))
@@ -111,6 +113,8 @@ describe('SlideSlot', function () {
     await wait(60)
     expect(width()).greaterThan(0)
     expect(width()).lessThan(48)
+    expect(margin()).greaterThan(-14)
+    expect(margin()).lessThan(0)
     await wait(300)
     expect(width()).equals(48)
     expect(margin()).equals(0)

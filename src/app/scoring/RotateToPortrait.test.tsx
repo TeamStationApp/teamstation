@@ -4,6 +4,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Pressable, Text, TextInput } from 'react-native'
 
+import { onSteadyClock } from '../../test/steadyClock'
 import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
@@ -474,6 +475,7 @@ describe('a phone browser held sideways while scoring', function () {
   })
 
   describe('the way it comes and goes', function () {
+    onSteadyClock()
     const media = Object.getOwnPropertyDescriptor(window, 'matchMedia')
     let orientation: FakeOrientation
     /** Answers Reduce Motion as asked, until the test ends. */
@@ -536,6 +538,9 @@ describe('a phone browser held sideways while scoring', function () {
       expect(first.opacity).lessThan(1)
       expect(first.scale).within(0.94, 0.9999)
       const looks = [first, ...(await watch(400))]
+      expect(looks.some(({ opacity }) => opacity > 0 && opacity < 1)).equals(
+        true
+      )
       for (const [at, { opacity, scale, transform }] of looks.entries()) {
         // Never past its end, never back, and the blur itself never moves.
         expect(opacity).at.most(1)
@@ -618,10 +623,16 @@ describe('a phone browser held sideways while scoring', function () {
       await turn('landscape')
       expect(look().opacity).lessThan(1)
       const coming = await watch(300)
+      // Seen on its way: the first look is before any frame is drawn.
+      expect(coming.some(({ opacity }) => opacity > 0 && opacity < 1)).equals(
+        true
+      )
       expect(coming.at(-1)?.opacity).equals(1)
       await turn('portrait')
       const going = await watch(400)
-      expect(going.some(({ opacity }) => opacity < 1)).equals(true)
+      expect(going.some(({ opacity }) => opacity > 0 && opacity < 1)).equals(
+        true
+      )
       for (const { scale } of [...coming, ...going]) expect(scale).equals(1)
       expect(cover()).equals(null)
     })
@@ -636,6 +647,9 @@ describe('a phone browser held sideways while scoring', function () {
       await turn('landscape')
       expect(look().opacity).lessThan(1)
       expect(look().scale).equals(1)
+      const coming = await partWay()
+      expect(coming.opacity).within(0.0001, 0.9999)
+      expect(coming.scale).equals(1)
     })
   })
 })

@@ -5,6 +5,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo, Text } from 'react-native'
 
+import { steadily } from '../../test/steadyClock'
 import { GrowPresence } from './GrowPresence'
 import { GROW_FROM } from './presenceMotion'
 
@@ -60,7 +61,7 @@ const opacity = (): number =>
   look().opacity === '' ? 1 : Number(look().opacity)
 const scale = (): number =>
   Number(/scale\(([\d.e-]+)\)/.exec(look().transform)?.[1] ?? Number.NaN)
-/** Waits until it is part-way out: a busy machine draws its first frames late. */
+/** Waits until it is part-way out: it stands for the first frames of its going. */
 async function going(): Promise<void> {
   for (let turn = 0; turn < 1000 && opacity() === 1; turn++) await wait(2)
 }
@@ -92,23 +93,26 @@ describe('GrowPresence', () => {
     expect(outer()!.getAttribute('aria-hidden')).not.equals('true')
   })
 
-  it('shrinks back drawn as it last was, takes no touch meanwhile, and then is gone', async () => {
-    await prefer(false)
-    await render(view(true))
-    await wait(400)
-    await render(view(false, 'Other'))
-    expect(host.textContent).equals('Safe')
-    expect(outer()!.getAttribute('aria-hidden')).equals('true')
-    expect(getComputedStyle(outer()!).pointerEvents).equals('none')
-    await going()
-    expect(outer()).not.equals(null)
-    expect(scale()).lessThan(1)
-    expect(opacity()).lessThan(1)
-    expect(gone).equals(0)
-    await wait(400)
-    expect(outer()).equals(null)
-    expect(gone).equals(1)
-  })
+  it(
+    'shrinks back drawn as it last was, takes no touch meanwhile, and then is gone',
+    steadily(async () => {
+      await prefer(false)
+      await render(view(true))
+      await wait(400)
+      await render(view(false, 'Other'))
+      expect(host.textContent).equals('Safe')
+      expect(outer()!.getAttribute('aria-hidden')).equals('true')
+      expect(getComputedStyle(outer()!).pointerEvents).equals('none')
+      await going()
+      expect(outer()).not.equals(null)
+      expect(scale()).lessThan(1)
+      expect(opacity()).lessThan(1)
+      expect(gone).equals(0)
+      await wait(400)
+      expect(outer()).equals(null)
+      expect(gone).equals(1)
+    })
+  )
 
   it('turns back when it is on again while going', async () => {
     await prefer(false)
@@ -151,24 +155,27 @@ describe('GrowPresence', () => {
     expect(gone).equals(1)
   })
 
-  it('can still be seen once most of the shrink is done', async () => {
-    await prefer(false)
-    await render(view(true))
-    await wait(400)
-    await render(view(false))
-    const seen: Array<{ scale: number; opacity: number }> = []
-    while (outer() != null && seen.length < 200) {
-      seen.push({ scale: scale(), opacity: opacity() })
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 2))
-      })
-    }
-    // How far along the shrink is, 1 before it and 0 at its end.
-    const left = ({ scale }: { scale: number }): number => (scale - 0.3) / 0.7
-    const late = seen.filter(at => left(at) > 0.02 && left(at) < 0.5)
-    expect(late).not.deep.equals([])
-    for (const at of late) expect(at.opacity).greaterThan(left(at))
-  })
+  it(
+    'can still be seen once most of the shrink is done',
+    steadily(async () => {
+      await prefer(false)
+      await render(view(true))
+      await wait(400)
+      await render(view(false))
+      const seen: Array<{ scale: number; opacity: number }> = []
+      while (outer() != null && seen.length < 200) {
+        seen.push({ scale: scale(), opacity: opacity() })
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 2))
+        })
+      }
+      // How far along the shrink is, 1 before it and 0 at its end.
+      const left = ({ scale }: { scale: number }): number => (scale - 0.3) / 0.7
+      const late = seen.filter(at => left(at) > 0.02 && left(at) < 0.5)
+      expect(late).not.deep.equals([])
+      for (const at of late) expect(at.opacity).greaterThan(left(at))
+    })
+  )
 
   it('stays when it is on again before it began to shrink', async () => {
     await prefer(false)
@@ -182,19 +189,26 @@ describe('GrowPresence', () => {
     expect(gone).equals(0)
   })
 
-  it('only fades with Reduce Motion on', async () => {
-    await prefer(true)
-    await render(view(true))
-    expect(opacity()).lessThan(0.5)
-    expect(scale()).equals(1)
-    await wait(400)
-    expect(opacity()).equals(1)
-    await render(view(false))
-    await going()
-    expect(outer()).not.equals(null)
-    expect(scale()).equals(1)
-    expect(opacity()).lessThan(1)
-    await wait(400)
-    expect(outer()).equals(null)
-  })
+  it(
+    'only fades with Reduce Motion on',
+    steadily(async () => {
+      await prefer(true)
+      await render(view(true))
+      expect(opacity()).lessThan(0.5)
+      expect(scale()).equals(1)
+      // Seen on its way: the first look is before any frame is drawn.
+      await wait(40)
+      expect(opacity()).within(0.01, 0.99)
+      expect(scale()).equals(1)
+      await wait(400)
+      expect(opacity()).equals(1)
+      await render(view(false))
+      await going()
+      expect(outer()).not.equals(null)
+      expect(scale()).equals(1)
+      expect(opacity()).within(0.01, 0.99)
+      await wait(400)
+      expect(outer()).equals(null)
+    })
+  )
 })

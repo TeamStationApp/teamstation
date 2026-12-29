@@ -84,6 +84,15 @@ async function pass(ms: number): Promise<void> {
     mock.timers.tick(ms)
   })
 }
+/** Passes `ms` with no frame drawn, as a render that holds the page up does. */
+function holdUp(ms: number): void {
+  frames!.stall(ms)
+  mock.timers.tick(ms)
+}
+/** Draws `count` frames, each before the next. */
+async function passFrames(count: number): Promise<void> {
+  for (let n = 0; n < count; n++) await pass(FRAME_MS)
+}
 
 /** Answers Reduce Motion as asked, and lets every view hear it. */
 async function prefer(reduced: boolean): Promise<void> {
@@ -229,7 +238,8 @@ afterEach(async () => {
   AccessibilityInfo.addEventListener = subscribe
 })
 
-describe('Reveal, moving', () => {
+describe('Reveal, moving', function () {
+  onSteadyClock()
   it('grows from nothing as it fades in, then stands at its children’s height', async () => {
     await prefer(false)
     const view = (shown: boolean): React.ReactElement => (
@@ -252,7 +262,7 @@ describe('Reveal, moving', () => {
     const midway = parseFloat(heightOf())
     expect(midway).greaterThan(0)
     expect(midway).lessThan(52)
-    expect(opacityOf()).greaterThan(0)
+    expect(opacityOf()).within(0.01, 0.99)
     await wait(300)
     expect(heightOf()).equals('auto')
     expect(opacityOf()).equals(1)
@@ -323,7 +333,7 @@ describe('Reveal, moving', () => {
     const midway = parseFloat(heightOf())
     expect(midway).greaterThan(0)
     expect(midway).lessThan(40)
-    expect(opacityOf()).lessThan(1)
+    expect(opacityOf()).within(0.01, 0.99)
     expect(gone).equals(0)
     await wait(300)
     expect(outer()).equals(null)
@@ -419,8 +429,11 @@ describe('Reveal, moving', () => {
     await render(view(false))
     await wait(60)
     expect(parseFloat(heightOf())).lessThan(40)
+    const turned = parseFloat(heightOf())
     await render(view(true))
     expect(outer()!.getAttribute('aria-hidden')).equals(null)
+    await wait(60)
+    expect(parseFloat(heightOf())).greaterThan(turned).and.lessThan(40)
     await wait(320)
     expect(heightOf()).equals('auto')
     expect(opacityOf()).equals(1)
@@ -465,7 +478,7 @@ describe('Reveal, moving', () => {
     await wait(60)
     await layOut(60)
     await wait(80)
-    expect(parseFloat(heightOf())).greaterThan(30)
+    expect(parseFloat(heightOf())).within(30.01, 59.99)
     await wait(300)
     expect(heightOf()).equals('auto')
   })
@@ -477,24 +490,21 @@ describe('Reveal, moving', () => {
         <Text>Field 1</Text>
       </Reveal>
     )
-    // Longer than nearly all of the motion, before the page's next frame.
-    const holdUp = (): void => {
-      const until = Date.now() + 170
-      while (Date.now() < until);
-    }
+    holdTime()
     await render(view(false))
     await render(view(true))
     await layOut(52)
-    holdUp()
-    await wait(20)
+    // Longer than nearly all of the motion, before the page's next frame.
+    holdUp(170)
+    await passFrames(2)
     expect(parseFloat(heightOf())).within(0, 46)
-    await wait(320)
+    await passFrames(20)
     expect(heightOf()).equals('auto')
     await render(view(false))
-    holdUp()
-    await wait(20)
+    holdUp(170)
+    await passFrames(2)
     expect(parseFloat(heightOf())).within(6, 52)
-    await wait(320)
+    await passFrames(20)
     expect(outer()).equals(null)
   })
 
@@ -797,6 +807,8 @@ describe('Reveal, on a page laid out as it is drawn', function () {
     await render(view('Game rejected.'))
     expect(heightOf()).equals('60px')
     expect(top).equals(560)
+    await wait(60)
+    expect(parseFloat(heightOf())).within(22.01, 59.99)
     await wait(400)
     expect(heightOf()).equals('auto')
     expect(page.scrollTop).equals(522)
@@ -929,7 +941,8 @@ describe('Reveal, on a page laid out as it is drawn, each frame turned by hand',
   })
 })
 
-describe('Reveal, holding one that is still', () => {
+describe('Reveal, holding one that is still', function () {
+  onSteadyClock()
   let restore: () => void = () => undefined
   afterEach(() => {
     restore()
@@ -956,7 +969,8 @@ describe('Reveal, holding one that is still', () => {
   })
 })
 
-describe('Reveal, on the phones', () => {
+describe('Reveal, on the phones', function () {
+  onSteadyClock()
   let restore: () => void = () => undefined
   afterEach(() => {
     restore()
@@ -998,6 +1012,8 @@ describe('Reveal, on the phones', () => {
           resizes ? '16px' : '0.1px',
           '0'
         ])
+        await wait(60)
+        expect(opacityOf(), `the ${time} time, coming`).within(0.01, 0.99)
         await wait(400)
         expect(heightOf()).equals(resizes ? '40px' : 'auto')
         expect(opacityOf()).equals(1)
@@ -1369,6 +1385,8 @@ describe('Reveal, on the phones', () => {
     await wait(60)
     await render(view(true))
     expect(seen).deep.equals([['0.1px', '0']])
+    await wait(60)
+    expect(opacityOf()).within(0.01, 0.99)
     await wait(400)
     expect(heightOf()).equals('auto')
     expect(opacityOf()).equals(1)
@@ -1493,6 +1511,8 @@ describe('Reveal, on the phones', () => {
     // Never whole for a frame first.
     expect(commits).deep.equals([[0, '0']])
     await layOut(53)
+    await wait(60)
+    expect(opacityOf()).within(0.01, 0.99)
     await wait(400)
     expect(heightOf()).equals('53px')
     expect(opacityOf()).equals(1)
@@ -1503,6 +1523,7 @@ describe('Reveal, on the phones', () => {
       await wait(8)
     }
     expect(outer()).equals(null)
+    expect(going.some(room => room > 4 && room < 53)).equals(true)
     expect(Math.min(...going)).within(0, 4)
   })
 
@@ -1649,6 +1670,8 @@ describe('Reveal, on the phones', () => {
         heights.r = from
         await render(view('Three lines'))
         expect(parseFloat(heightOf())).lessThan(from - 10)
+        await wait(60)
+        expect(parseFloat(heightOf())).within(60.01, from - 0.01)
         await wait(400)
       }
       expect(heightOf()).equals(`${from}px`)
@@ -2515,7 +2538,8 @@ describe('Reveal, still', () => {
   })
 })
 
-describe('Reveal, with Reduce Motion on', () => {
+describe('Reveal, with Reduce Motion on', function () {
+  onSteadyClock()
   it('goes without what had faded in inside it fading in again', async () => {
     await prefer(true)
     const view = (shown: boolean): React.ReactElement => (
@@ -2964,6 +2988,8 @@ describe('Reveal, with Reduce Motion on', () => {
       heights.r = 42
       await render(view('Two lines'))
       expect(parseFloat(heightOf())).within(21, 36)
+      await wait(60)
+      expect(parseFloat(heightOf()), 'on its way').within(21.01, 41.99)
       await wait(400)
       expect(heightOf()).equals('auto')
     } finally {
@@ -3323,7 +3349,8 @@ describe('useLeaving', () => {
   })
 })
 
-describe('useMovedTransition', () => {
+describe('useMovedTransition', function () {
+  onSteadyClock()
   function Moved({
     arrangement,
     seen,
@@ -3695,6 +3722,9 @@ describe('FieldRowsCard', () => {
       />
     )
     await render(view(['Field 1']))
+    // Its frames come only as the test draws them, so the machine cannot hold
+    // the page up more than the test does.
+    holdTime()
     await render(view(['Field 1', 'Field 2']))
     const words = Array.from(host.querySelectorAll<HTMLElement>('*')).find(
       node => node.childElementCount === 0 && node.textContent === 'Field 2'
@@ -3708,23 +3738,16 @@ describe('FieldRowsCard', () => {
         nativeEvent: { layout: { x: 0, y: 0, width: 300, height: 80 } }
       })
     })
-    const frames = async (count: number): Promise<void> => {
-      await act(async () => {
-        for (let i = 0; i < count; i++)
-          await new Promise(resolve => requestAnimationFrame(resolve))
-      })
-    }
     // Past the first few steps, which every ease takes short.
-    await frames(5)
+    await passFrames(5)
     const before = parseFloat(row.style.height)
     expect(before).within(1, 72)
-    const until = Date.now() + 200
-    while (Date.now() < until);
-    await frames(1)
+    holdUp(200)
+    await passFrames(1)
     expect(row.style.height).not.equals('auto')
     expect(parseFloat(row.style.height)).within(before, before + 24)
     expect(Number(row.style.opacity)).lessThan(0.95)
-    await wait(500)
+    await passFrames(32)
     expect(row.style.height).equals('auto')
   })
 })
@@ -3787,7 +3810,8 @@ describe('withPacedTiming', () => {
   })
 })
 
-describe('Reveal, with glass in it', () => {
+describe('Reveal, with glass in it', function () {
+  onSteadyClock()
   let restore: () => void = () => undefined
   afterEach(() => {
     restore()
@@ -3856,12 +3880,16 @@ describe('Reveal, with glass in it', () => {
         // It takes its room from nothing all the same.
         expect(parseFloat(heightOf()), `the ${time} time`).lessThan(20)
         expect(opacityOf() === 1).equals(stands)
+        await wait(60)
+        expect(parseFloat(heightOf()), `the ${time} time`).within(0.01, 39.99)
+        if (stands) expect(opacityOf(), `the ${time} time`).equals(1)
+        else expect(opacityOf(), `the ${time} time`).within(0.01, 0.99)
         await wait(400)
         expect(heightOf()).equals('auto')
         expect(opacityOf()).equals(1)
         await render(view(false))
         await wait(80)
-        expect(opacityOf()).lessThan(1)
+        expect(opacityOf()).within(0.01, 0.99)
         await wait(400)
         expect(outer()).equals(null)
       }

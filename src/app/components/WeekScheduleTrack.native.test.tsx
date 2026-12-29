@@ -7,6 +7,7 @@ import Animated from 'react-native-reanimated'
 
 import { eachFrame } from '../../test/easedColors'
 import { installFrameClock } from '../../test/frameClock'
+import { onSteadyClock } from '../../test/steadyClock'
 import { byTestId, render, rerender, unmount } from '../../test/tessTestKit'
 import { SharedMotionPreference } from './useMotionPreference'
 import { WeekDayDim } from './WeekDayDim'
@@ -586,6 +587,7 @@ describe('the week’s track on a phone', () => {
   })
 
   describe('changes that no drag makes', () => {
+    onSteadyClock()
     const column = (
       start: string,
       { off = false, reduced = false } = {}
@@ -629,6 +631,15 @@ describe('the week’s track on a phone', () => {
       return drawn
     }
 
+    /** Whether the block, standing at `top`, is seen part-way through a fade. */
+    const fadesAt = (
+      drawn: Array<{ top: number; opacity: number }>,
+      top: number
+    ): boolean =>
+      drawn.some(
+        each => each.top === top && each.opacity > 0.01 && each.opacity < 0.99
+      )
+
     it('eases the edge to a typed time, the other staying put, with no overshoot', async () => {
       await render(column('09:00'))
       await rerender(column('12:00'))
@@ -649,10 +660,16 @@ describe('the week’s track on a phone', () => {
     it('goes on from where the block is when its times change again', async () => {
       await render(column('09:00'))
       await rerender(column('12:00'))
-      const before = (await frames(60)).at(-1)!.top
+      // Past the four frames it waits, and on its way.
+      const before = (await frames(130)).at(-1)!.top
+      expect(before).greaterThan(at('09:00')).and.lessThan(at('12:00'))
       await rerender(column('09:00'))
       const after = await frames(400)
       expect(after[0].top).at.most(before + 24)
+      expect(
+        after.some(({ top }) => top > at('09:00') && top < after[0].top),
+        'eases back'
+      ).equals(true)
       expect(Math.max(...after.map(({ top }) => top))).lessThan(at('12:00'))
       expect(after.at(-1)!.top).equals(at('09:00'))
     })
@@ -664,6 +681,8 @@ describe('the week’s track on a phone', () => {
       for (const { top } of drawn)
         expect(top).to.be.oneOf([at('09:00'), at('12:00')])
       expect(Math.min(...drawn.map(({ opacity }) => opacity))).lessThan(0.5)
+      expect(fadesAt(drawn, at('09:00')), 'fades out').equals(true)
+      expect(fadesAt(drawn, at('12:00')), 'fades in').equals(true)
       expect(drawn.at(-1)).deep.equals({
         top: at('12:00'),
         bottom: at('17:00'),
@@ -679,10 +698,14 @@ describe('the week’s track on a phone', () => {
       await rerender(column('09:00', { off: true }))
       // Not in the frame that turned it off.
       expect(shade()).greaterThan(0.5)
+      await frames(96)
+      expect(shade(), 'dimming').within(0.501, 0.999)
       await frames(600)
       expect(shade()).equals(0.5)
       await rerender(column('09:00'))
       expect(shade()).lessThan(1)
+      await frames(96)
+      expect(shade(), 'brightening').within(0.501, 0.999)
       await frames(600)
       expect(shade()).equals(1)
     })
@@ -769,7 +792,9 @@ describe('the week’s track on a phone', () => {
         await rerender(shown(64, false))
         for (let frame = 0; frame < 4; frame++) expect(await round()).equals(16)
         await round()
-        expect(await round()).greaterThan(16)
+        expect(await round())
+          .greaterThan(16)
+          .and.lessThan(64)
         for (let frame = 0; frame < 8; frame++) await round()
         expect(parseFloat(block().top)).equals(64)
       } finally {
@@ -788,6 +813,7 @@ describe('the week’s track on a phone', () => {
       await rerender(shown(96, false))
       await rerender(shown(48, false))
       const eased = (await frames(400)).map(({ top }) => top)
+      expect(eased.some(top => top > 32 && top < 48)).equals(true)
       expect(Math.max(...eased)).equals(48)
       // A render that changes no time leaves the start waiting.
       await rerender(shown(80, false))
@@ -899,6 +925,7 @@ describe('the week’s track on a phone', () => {
       expect(stood).greaterThan(16)
       expect(stood).lessThan(160)
       const back = (await frames(500)).map(({ top }) => top)
+      expect(back.some(top => top > 16 && top < stood)).equals(true)
       expect(Math.max(...back)).equals(stood)
       expect(back.at(-1)).equals(16)
     })
@@ -921,6 +948,8 @@ describe('the week’s track on a phone', () => {
         const drawn = await frames(500)
         for (const { top } of drawn) expect([stood, 160]).includes(top)
         expect(Math.min(...drawn.map(({ opacity }) => opacity))).lessThan(0.5)
+        expect(fadesAt(drawn, stood), 'fades out').equals(true)
+        expect(fadesAt(drawn, 160), 'fades in').equals(true)
         expect(drawn.at(-1)).deep.include({ top: 160, bottom: 200, opacity: 1 })
         await unmount()
       }

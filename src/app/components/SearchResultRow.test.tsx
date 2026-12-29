@@ -9,6 +9,7 @@ import type {
   SearchPersonResult
 } from '../../common/search/types'
 import { userIdOfGumbo } from '../../common/userId'
+import { steadily } from '../../test/steadyClock'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
 import {
   clearOf,
@@ -548,48 +549,53 @@ describe('a search result row', function () {
     expect(calls).deep.equals(['add', 'add', 'remove'])
   })
 
-  it('SR4: draws a keyboard pick in the pressed fill, fading in and out, marked selected', async function () {
-    const draw = async (selected: boolean): Promise<void> => {
-      await act(async () => {
-        root!.render(
-          <ThemeProvider>
-            <SearchResultRow
-              result={person}
-              accessibilityLabel="Mike Trout, Demo Hawks"
-              onAdd={() => undefined}
-              selected={selected}
-            />
-          </ThemeProvider>
-        )
-      })
-    }
-    await mount(<SearchResultRow result={person} accessibilityLabel="Open" />)
-    await draw(false)
-    const target = (): HTMLElement => control('Mike Trout, Demo Hawks')!
-    expect(target().getAttribute('aria-selected')).equals(null)
-    const fill = (): string => getComputedStyle(target()).backgroundColor
-    const lit = getTheme().highlightRowActiveBackground
-    const wait = async (ms: number): Promise<void> => {
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, ms))
-      })
-    }
-    // At rest the fill is the pick's colour with no alpha, so it fades in
-    // as its own hue.
-    expect(fill()).equals('rgba(237, 242, 231, 0)')
-    expect(lit).equals('#EDF2E7')
-    await draw(true)
-    expect(target().getAttribute('aria-selected')).equals('true')
-    // A few frames in it is part way, not swapped at once.
-    await wait(40)
-    expect(fill()).matches(/^rgba\(237, 242, 231, 0\.\d+\)$/)
-    await wait(REDUCED_MS + 80)
-    expect(fill()).equals('rgb(237, 242, 231)')
-    // And it fades out again when the pick moves on.
-    await draw(false)
-    await wait(REDUCED_MS + 80)
-    expect(fill()).equals('rgba(237, 242, 231, 0)')
-  })
+  it(
+    'SR4: draws a keyboard pick in the pressed fill, fading in and out, marked selected',
+    steadily(async function () {
+      const draw = async (selected: boolean): Promise<void> => {
+        await act(async () => {
+          root!.render(
+            <ThemeProvider>
+              <SearchResultRow
+                result={person}
+                accessibilityLabel="Mike Trout, Demo Hawks"
+                onAdd={() => undefined}
+                selected={selected}
+              />
+            </ThemeProvider>
+          )
+        })
+      }
+      await mount(<SearchResultRow result={person} accessibilityLabel="Open" />)
+      await draw(false)
+      const target = (): HTMLElement => control('Mike Trout, Demo Hawks')!
+      expect(target().getAttribute('aria-selected')).equals(null)
+      const fill = (): string => getComputedStyle(target()).backgroundColor
+      const lit = getTheme().highlightRowActiveBackground
+      const wait = async (ms: number): Promise<void> => {
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, ms))
+        })
+      }
+      // At rest the fill is the pick's colour with no alpha, so it fades in
+      // as its own hue.
+      expect(fill()).equals('rgba(237, 242, 231, 0)')
+      expect(lit).equals('#EDF2E7')
+      await draw(true)
+      expect(target().getAttribute('aria-selected')).equals('true')
+      // A few frames in it is part way, not swapped at once.
+      await wait(40)
+      expect(fill()).matches(/^rgba\(237, 242, 231, 0\.\d+\)$/)
+      await wait(REDUCED_MS + 80)
+      expect(fill()).equals('rgb(237, 242, 231)')
+      // And it fades out again when the pick moves on.
+      await draw(false)
+      await wait(40)
+      expect(fill()).matches(/^rgba\(237, 242, 231, 0\.\d+\)$/)
+      await wait(REDUCED_MS + 80)
+      expect(fill()).equals('rgba(237, 242, 231, 0)')
+    })
+  )
 
   it('reads a colour with no alpha for the fill to fade from', function () {
     expect(clearOf('#EDF2E7')).equals('rgba(237, 242, 231, 0)')

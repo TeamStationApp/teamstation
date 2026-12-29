@@ -4,6 +4,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import Animated from 'react-native-reanimated'
 
+import { onSteadyClock } from '../../test/steadyClock'
 import { type HeldPage, useHeldPage } from './useHeldPage'
 
 let root: Root | undefined
@@ -57,6 +58,7 @@ async function heights(): Promise<number[]> {
 }
 
 describe('a page held while its list is swapped', function () {
+  onSteadyClock()
   beforeEach(async function () {
     const host = document.createElement('div')
     document.body.append(host)

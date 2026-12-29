@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo, Platform, StyleSheet } from 'react-native'
 
 import { installFrameClock } from '../../test/frameClock'
+import { onSteadyClock } from '../../test/steadyClock'
 import { pillPadding } from '../theme/pill'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
@@ -1367,101 +1368,111 @@ describe('the glass tab strip', function () {
     expect(opacity(face('Past', 'active'))).equals(0)
   })
 
-  it('turns the selected label to the tab bar’s clear-glass colour while the iOS pill is lifted, and back as it settles', async function () {
-    freshStrips()
-    const white = hexToRgb(tsBallpark.pillActiveTextColor)
-    const forest = hexToRgb(tsBallpark.navTabActiveColor)
-    const lifted = `${tsBallpark.pillActiveBackground}33`
-    const resting = `${tsBallpark.pillActiveBackground}8C`
-    const activeColor = (label: string): string =>
-      rgbOf(
-        getComputedStyle(face(label, 'active').querySelector('div[dir]')!).color
-      )
-    const tint = (): unknown => glassOf(pill())?.tint
-    const press = (key: 'onPressIn' | 'onPressOut', label: string): void => {
-      ;(propsWith(tab(label), key)[key] as () => void)()
-    }
-    /** The colours a label passes through until `done`, a frame apart. */
-    const until = async (
-      label: string,
-      done: () => boolean
-    ): Promise<string[]> => {
-      const seen = [activeColor(label)]
-      for (let i = 0; i < 120 && !done(); i++) {
-        await settle(16)
-        seen.push(activeColor(label))
+  describe('on the steady clock', function () {
+    // A suite, not `steadily`: `freshStrips` keeps the `Date.now` it finds, and
+    // `afterEach` must put it back while the clock is still on.
+    onSteadyClock()
+
+    it('turns the selected label to the tab bar’s clear-glass colour while the iOS pill is lifted, and back as it settles', async function () {
+      freshStrips()
+      const white = hexToRgb(tsBallpark.pillActiveTextColor)
+      const forest = hexToRgb(tsBallpark.navTabActiveColor)
+      const lifted = `${tsBallpark.pillActiveBackground}33`
+      const resting = `${tsBallpark.pillActiveBackground}8C`
+      const activeColor = (label: string): string =>
+        rgbOf(
+          getComputedStyle(face(label, 'active').querySelector('div[dir]')!)
+            .color
+        )
+      const tint = (): unknown => glassOf(pill())?.tint
+      const press = (key: 'onPressIn' | 'onPressOut', label: string): void => {
+        ;(propsWith(tab(label), key)[key] as () => void)()
       }
-      return seen
-    }
-    // A filled pill never clears: its label keeps the filled pill's colour.
-    await render(<Harness />)
-    await layOut()
-    await act(async () => {
-      press('onPressIn', 'Past')
+      /** The colours a label passes through until `done`, a frame apart. */
+      const until = async (
+        label: string,
+        done: () => boolean
+      ): Promise<string[]> => {
+        const seen = [activeColor(label)]
+        for (let i = 0; i < 120 && !done(); i++) {
+          await settle(16)
+          seen.push(activeColor(label))
+        }
+        return seen
+      }
+      // A filled pill never clears: its label keeps the filled pill's colour.
+      await render(<Harness />)
+      await layOut()
+      await act(async () => {
+        press('onPressIn', 'Past')
+      })
+      await settle(400)
+      expect(activeColor('Past'), 'filled, held').equals(white)
+      await act(async () => {
+        root?.unmount()
+      })
+      // Before iOS 26 the glass is washed green at a fixed strength and never
+      // clears either.
+      onIos('18.6')
+      await render(<Harness />)
+      await layOut()
+      await act(async () => {
+        press('onPressIn', 'Past')
+      })
+      await settle(400)
+      expect(activeColor('Past'), 'iOS 18, held').equals(white)
+      await act(async () => {
+        press('onPressOut', 'Past')
+      })
+      await act(async () => {
+        root?.unmount()
+      })
+      onIos()
+      await render(<Harness />)
+      await layOut()
+      expect(activeColor('Past'), 'glass, at rest').equals(white)
+      // Held: it eases across to the clear-glass colour with the glass's tint.
+      await act(async () => {
+        press('onPressIn', 'Past')
+      })
+      const holding = await until(
+        'Past',
+        () => tint() === lifted && activeColor('Past') === forest
+      )
+      expect(activeColor('Past'), 'glass, held').equals(forest)
+      expect(
+        holding.some(color => color !== white && color !== forest),
+        'held: a colour between the two'
+      ).equals(true)
+      // Let go: back to the filled pill's colour as the tint returns.
+      await act(async () => {
+        press('onPressOut', 'Past')
+      })
+      const letting = await until(
+        'Past',
+        () => tint() === resting && activeColor('Past') === white
+      )
+      expect(tint()).equals(resting)
+      expect(activeColor('Past'), 'glass, let go').equals(white)
+      expect(
+        letting.some(color => color !== white && color !== forest),
+        'let go: a colour between the two'
+      ).equals(true)
+      // Travelling, lifted: the arriving label is the clear-glass colour too,
+      // and the filled pill's once the pill settles.
+      await act(async () => {
+        tab('All').click()
+      })
+      await until('All', () => activeColor('All') === forest)
+      expect(tint()).equals(lifted)
+      expect(activeColor('All'), 'glass, travelling').equals(forest)
+      await until(
+        'All',
+        () => tint() === resting && activeColor('All') === white
+      )
+      expect(tint()).equals(resting)
+      expect(activeColor('All'), 'glass, arrived').equals(white)
     })
-    await settle(400)
-    expect(activeColor('Past'), 'filled, held').equals(white)
-    await act(async () => {
-      root?.unmount()
-    })
-    // Before iOS 26 the glass is washed green at a fixed strength and never
-    // clears either.
-    onIos('18.6')
-    await render(<Harness />)
-    await layOut()
-    await act(async () => {
-      press('onPressIn', 'Past')
-    })
-    await settle(400)
-    expect(activeColor('Past'), 'iOS 18, held').equals(white)
-    await act(async () => {
-      press('onPressOut', 'Past')
-    })
-    await act(async () => {
-      root?.unmount()
-    })
-    onIos()
-    await render(<Harness />)
-    await layOut()
-    expect(activeColor('Past'), 'glass, at rest').equals(white)
-    // Held: it eases across to the clear-glass colour with the glass's tint.
-    await act(async () => {
-      press('onPressIn', 'Past')
-    })
-    const holding = await until(
-      'Past',
-      () => tint() === lifted && activeColor('Past') === forest
-    )
-    expect(activeColor('Past'), 'glass, held').equals(forest)
-    expect(
-      holding.some(color => color !== white && color !== forest),
-      'held: a colour between the two'
-    ).equals(true)
-    // Let go: back to the filled pill's colour as the tint returns.
-    await act(async () => {
-      press('onPressOut', 'Past')
-    })
-    const letting = await until(
-      'Past',
-      () => tint() === resting && activeColor('Past') === white
-    )
-    expect(tint()).equals(resting)
-    expect(activeColor('Past'), 'glass, let go').equals(white)
-    expect(
-      letting.some(color => color !== white && color !== forest),
-      'let go: a colour between the two'
-    ).equals(true)
-    // Travelling, lifted: the arriving label is the clear-glass colour too,
-    // and the filled pill's once the pill settles.
-    await act(async () => {
-      tab('All').click()
-    })
-    await until('All', () => activeColor('All') === forest)
-    expect(tint()).equals(lifted)
-    expect(activeColor('All'), 'glass, travelling').equals(forest)
-    await until('All', () => tint() === resting && activeColor('All') === white)
-    expect(tint()).equals(resting)
-    expect(activeColor('All'), 'glass, arrived').equals(white)
   })
 
   it('eases a label the pill already covers into its active face when a second tap retargets the pill onto it', async function () {

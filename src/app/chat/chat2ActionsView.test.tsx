@@ -14,7 +14,8 @@ import {
 } from 'react-native'
 
 import { userIdOfGumbo } from '../../common/userId'
-import { steadily } from '../../test/steadyClock'
+import { FRAME_MS, installFrameClock, runFrames } from '../../test/frameClock'
+import { onSteadyClock } from '../../test/steadyClock'
 import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
 import { Reveal } from '../components/Reveal'
 import {
@@ -149,85 +150,6 @@ async function sample<T>(
   }
   return samples
 }
-/**
- * A frame clock the test advances: Reanimated reads its start times from
- * `performance.now` and its frames' times from `requestAnimationFrame`, so
- * both stand still until the test steps them, 16 ms a frame. An animation's
- * length is then counted in frames, whatever else the runner is doing. It
- * starts on a whole millisecond, so that ten frames are 160 ms exactly: from
- * a fraction they can add up to 159.99999999999818.
- */
-function frameClock(): {
-  now: () => number
-  sample: <T>(
-    read: () => T,
-    ms: number,
-    from: number
-  ) => Promise<Array<{ at: number; value: T }>>
-  stop: () => void
-} {
-  let time = Math.ceil(performance.now())
-  let frames = new Map<number, FrameRequestCallback>()
-  let next = 1
-  const nowWas = Object.getOwnPropertyDescriptor(performance, 'now')
-  const requestWas = Object.getOwnPropertyDescriptor(
-    globalThis,
-    'requestAnimationFrame'
-  )
-  const cancelWas = Object.getOwnPropertyDescriptor(
-    globalThis,
-    'cancelAnimationFrame'
-  )
-  Object.defineProperty(performance, 'now', {
-    configurable: true,
-    writable: true,
-    value: () => time
-  })
-  Object.defineProperty(globalThis, 'requestAnimationFrame', {
-    configurable: true,
-    writable: true,
-    value: (callback: FrameRequestCallback) => {
-      frames.set(next, callback)
-      return next++
-    }
-  })
-  Object.defineProperty(globalThis, 'cancelAnimationFrame', {
-    configurable: true,
-    writable: true,
-    value: (id: number) => {
-      frames.delete(id)
-    }
-  })
-  return {
-    now: () => time,
-    sample: async (read, ms, from) => {
-      const samples: Array<{ at: number; value: ReturnType<typeof read> }> = []
-      while (time - from < ms) {
-        time += 16
-        const due = [...frames.values()]
-        frames = new Map()
-        await act(async () => {
-          for (const callback of due) callback(time)
-          // React, Reanimated's mappers and its callbacks to React run on
-          // the runner's own timers.
-          await new Promise(resolve => setTimeout(resolve, 4))
-        })
-        samples.push({ at: time - from, value: read() })
-      }
-      return samples
-    },
-    stop: () => {
-      if (nowWas == null) Reflect.deleteProperty(performance, 'now')
-      else Object.defineProperty(performance, 'now', nowWas)
-      for (const [key, was] of [
-        ['requestAnimationFrame', requestWas],
-        ['cancelAnimationFrame', cancelWas]
-      ] as const)
-        if (was == null) Reflect.deleteProperty(globalThis, key)
-        else Object.defineProperty(globalThis, key, was)
-    }
-  }
-}
 /** Every sample moves from `from` toward `to`, never past it, and ends there. */
 function monotonic(
   values: number[],
@@ -304,6 +226,9 @@ function laidOutAsDrawn(heights: Record<string, number>): () => void {
 let reduced = false
 
 describe('chat message presentation', function () {
+  // Its tests read fades, eases and exits part-way, and wait them out.
+  onSteadyClock()
+
   beforeEach(function () {
     reduced = false
     Object.defineProperty(globalThis, 'matchMedia', {
@@ -839,8 +764,10 @@ describe('chat message presentation', function () {
       await finish()
       await render(<MessageActionOverlay {...props} closing />)
       expect(moved(preview)).equals(false)
-      // Still fading out where it stands.
-      expect(opacityOf(layerOf(preview))).greaterThan(0)
+      // Fading out where it stands: 42 ms into the exit, as `render` waits 25,
+      // so that a frame has moved it whichever moment it began at.
+      await wait(17)
+      expect(opacityOf(layerOf(preview))).within(0.01, 0.99)
       await finish()
       expect(getComputedStyle(layerOf(preview)).opacity).equals('0')
       expect(closed).equals(1)
@@ -1134,6 +1061,8 @@ describe('chat message presentation', function () {
           expect(opacityOf(thumb), `${dark} fits`).equals(0)
           // Taller than the band: the bar fades in, shorter than the panel.
           await measurePanel(node, 584)
+          await wait(48)
+          expect(opacityOf(thumb), `${dark} fades in`).within(0.01, 0.99)
           await settle()
           const panel = px(panelBox(node), 'height')
           expect(opacityOf(thumb), `${dark} overflows`).equals(1)
@@ -1156,6 +1085,8 @@ describe('chat message presentation', function () {
           )
           // Fitting again, it fades out.
           await measurePanel(node, fiveRows)
+          await wait(48)
+          expect(opacityOf(thumb), `${dark} fades out`).within(0.01, 0.99)
           await settle()
           expect(opacityOf(thumb), `${dark} fits again`).equals(0)
           await act(async () => {
@@ -1375,6 +1306,8 @@ describe('chat message presentation', function () {
           y != null &&
           Math.abs(x.top - y.top) < 0.5 &&
           Math.abs(x.height - y.height) < 0.5
+        const partWay = (now: { opacity: number } | undefined): boolean =>
+          now != null && now.opacity > 0.01 && now.opacity < 0.99
         for (const id of ['reactions', 'preview', 'panel']) {
           const from = before[id]
           const seen = frames.map(frame => frame[id])
@@ -1394,6 +1327,11 @@ describe('chat message presentation', function () {
             ).at.most(0.3)
           else if (from != null)
             expect.fail(`${label} ${id} left its place in the change's render`)
+          if (from != null)
+            expect(
+              seen.slice(0, at).some(partWay),
+              `${label} ${id} seen fading out`
+            ).equals(true)
           const arrived = seen[at]
           if (arrived != null)
             expect(
@@ -1409,8 +1347,13 @@ describe('chat message presentation', function () {
                 ? undefined
                 : { top: arrived.top, height: arrived.height }
             )
-          if (arrived != null)
+          if (arrived != null) {
+            expect(
+              seen.slice(at).some(partWay),
+              `${label} ${id} seen fading in`
+            ).equals(true)
             expect(seen.at(-1)!.opacity, `${label} ${id} faded in`).equals(1)
+          }
         }
         return changed
       }
@@ -1554,8 +1497,10 @@ describe('chat message presentation', function () {
             closed += 1
           }
         })
-        const clock = frameClock()
-        stops.push(clock.stop)
+        // From a whole millisecond, so that ten frames are 160 ms exactly: from
+        // a fraction they can add up to 159.99999999999818.
+        const clock = installFrameClock(Math.ceil(performance.now()))
+        stops.push(clock.restore)
         const opened = clock.now()
         const node = await render(<MessageActionOverlay {...props} />)
         const nativeAnimated = new Set<unknown>([
@@ -1571,12 +1516,25 @@ describe('chat message presentation', function () {
             fiber = fiber.return
           )
             expect(nativeAnimated.has(fiber.elementType)).equals(false)
-        const panel = (): number => opacityOf(layerOf(panelBox(node)))
-        const entrance = await clock.sample(panel, 320, opened)
+        const fade = async (
+          ms: number,
+          from: number
+        ): Promise<Array<{ at: number; value: number }>> => {
+          const samples: Array<{ at: number; value: number }> = []
+          while (clock.now() - from < ms) {
+            await runFrames(clock, FRAME_MS)
+            samples.push({
+              at: clock.now() - from,
+              value: opacityOf(layerOf(panelBox(node)))
+            })
+          }
+          return samples
+        }
+        const entrance = await fade(320, opened)
         const closing = clock.now()
         await render(<MessageActionOverlay {...props} closing />)
-        const exit = await clock.sample(panel, 280, closing)
-        // On the test's own frame clock: each animation's length in frames,
+        const exit = await fade(280, closing)
+        // On a frame clock the test turns: each animation's length in frames,
         // to the frame (16 ms), whatever else the runner did meanwhile.
         const opensAt = entrance.find(({ value }) => value === 1)!.at
         const closesAt = exit.find(({ value }) => value === 0)!.at
@@ -2157,7 +2115,8 @@ describe('chat message presentation', function () {
           fade: opacityOf(layerOf(panelBox(node)))
         })
         const before = read()
-        expect(before.fade, 'the panel is part-way through its fade').lessThan(
+        expect(before.fade, 'the panel is part-way through its fade').within(
+          0.01,
           0.99
         )
         // Tap the backdrop.
@@ -2248,17 +2207,16 @@ describe('chat message presentation', function () {
       const fitted = px(panel, 'height')
       await layOut(160)
       expect(px(panel, 'height')).equals(fitted)
+      await wait(48)
+      const midway = px(panel, 'height')
+      expect(midway).greaterThan(fitted)
       await settle()
-      expect(px(panel, 'height')).greaterThan(fitted)
+      expect(px(panel, 'height')).greaterThan(midway)
     })
     it('keeps every faded layer on one frame however its part is measured', async function () {
       // iOS re-applies a view's own opacity when its frame changes and then
       // ignores the native driver's value; a part re-measured after the fade
       // stayed invisible. Only constant-frame layers may carry the fade.
-      // On the test's own frame clock, so "partway" holds however slow the
-      // runner is.
-      const clock = frameClock()
-      stops.push(clock.stop)
       for (const variant of ['short', 'tall', 'compact'] as const) {
         const windowHeight = variant === 'compact' ? 120 : 844
         Object.defineProperty(document.documentElement, 'clientHeight', {
@@ -2282,8 +2240,9 @@ describe('chat message presentation', function () {
             />
           </ChatOverlayHost>
         )
-        // Partway into the entrance: three frames of it.
-        await clock.sample(() => undefined, 48, clock.now())
+        // Partway into the 200 ms entrance: three frames after the 25 ms that
+        // `render` waits.
+        await wait(48)
         const parts = (): HTMLElement[] =>
           [
             'chat-message-spotlight-reactions',
@@ -2475,74 +2434,71 @@ describe('chat message presentation', function () {
       expect(history.scrollTop).equals(137)
     })
 
-    it(
-      'uses a short fade for reduced motion and fades safely when the original is gone',
-      steadily(async () => {
-        reduced = true
-        let closed = 0
-        const props = overlay({
-          onClosed: () => {
-            closed += 1
-          }
-        })
-        const opened = performance.now()
-        let node = await render(<MessageActionOverlay {...props} />)
-        const layer = (): number =>
-          opacityOf(
-            layerOf(
-              node.querySelector<HTMLElement>(
-                '[data-testid="chat-message-spotlight-preview"]'
-              )!
-            )
-          )
-        const entrance = await sample(layer, 240, opened)
-        // An 80 ms fade, with no move and no lift: done well before a 200 ms
-        // one could be, and not at once.
-        expect(entrance.find(({ value }) => value === 1)!.at).within(80, 144)
-        for (const id of ['preview', 'panel'])
-          expect(
-            moved(
-              node.querySelector<HTMLElement>(
-                `[data-testid="chat-message-spotlight-${id}"]`
-              )!
-            ),
-            id
-          ).equals(false)
-        expect(
-          node.querySelector<HTMLElement>(
-            '[data-testid="chat-message-spotlight-preview"]'
-          )!.style.transform
-        ).equals('')
-        const closing = performance.now()
-        await render(<MessageActionOverlay {...props} closing />)
-        const exit = await sample(layer, 200, closing)
-        // A 60 ms fade back, done before a 160 ms one could be.
-        expect(exit.find(({ value }) => value === 0)!.at).within(60, 108)
-        expect(closed).equals(1)
-        reduced = false
-        await act(async () => {
-          root?.unmount()
-        })
-        root = undefined
-        const missing: MessageSource = {
-          bounds,
-          measure: accept => {
-            accept(undefined)
-            return () => {}
-          }
+    it('uses a short fade for reduced motion and fades safely when the original is gone', async function () {
+      reduced = true
+      let closed = 0
+      const props = overlay({
+        onClosed: () => {
+          closed += 1
         }
-        node = await render(
-          <MessageActionOverlay
-            {...overlay({ closing: true, source: missing })}
-          />
-        )
-        expect(
-          node.querySelector<HTMLElement>(
-            '[data-testid="chat-message-spotlight-preview"]'
-          )!.style.transform
-        ).equals('')
       })
-    )
+      const opened = performance.now()
+      let node = await render(<MessageActionOverlay {...props} />)
+      const layer = (): number =>
+        opacityOf(
+          layerOf(
+            node.querySelector<HTMLElement>(
+              '[data-testid="chat-message-spotlight-preview"]'
+            )!
+          )
+        )
+      const entrance = await sample(layer, 240, opened)
+      // An 80 ms fade, with no move and no lift: done well before a 200 ms
+      // one could be, and not at once.
+      expect(entrance.find(({ value }) => value === 1)!.at).within(80, 144)
+      for (const id of ['preview', 'panel'])
+        expect(
+          moved(
+            node.querySelector<HTMLElement>(
+              `[data-testid="chat-message-spotlight-${id}"]`
+            )!
+          ),
+          id
+        ).equals(false)
+      expect(
+        node.querySelector<HTMLElement>(
+          '[data-testid="chat-message-spotlight-preview"]'
+        )!.style.transform
+      ).equals('')
+      const closing = performance.now()
+      await render(<MessageActionOverlay {...props} closing />)
+      const exit = await sample(layer, 200, closing)
+      // A 60 ms fade back, done before a 160 ms one could be.
+      expect(exit.find(({ value }) => value === 0)!.at).within(60, 108)
+      expect(closed).equals(1)
+      reduced = false
+      await act(async () => {
+        root?.unmount()
+      })
+      root = undefined
+      const missing: MessageSource = {
+        bounds,
+        measure: accept => {
+          accept(undefined)
+          return () => {}
+        }
+      }
+      node = await render(
+        <MessageActionOverlay
+          {...overlay({ closing: true, source: missing })}
+        />
+      )
+      expect(
+        node.querySelector<HTMLElement>(
+          '[data-testid="chat-message-spotlight-preview"]'
+        )!.style.transform
+      ).equals('')
+    })
 
     it('cancels an in-flight entrance, source callback and final callback after unmount', async function () {
       let closed = 0
@@ -2687,6 +2643,20 @@ describe('chat message presentation', function () {
     })
 
   describe('chat message action ownership', function () {
+    /**
+     * Early in the 200 ms entrance: 42 ms after it is drawn, as `render` has
+     * waited 25 ms of them. A tap this early counts too. The entrance's clock
+     * starts at the first of its frames, and one more is drawn in any 17 ms;
+     * in 16 the next may fall due as the wait ends, and a close before it has
+     * nothing to fade out.
+     */
+    async function startEntrance(): Promise<void> {
+      await wait(17)
+    }
+    /** Three frames into the 160 ms exit: one that ends at once has ended. */
+    async function startExit(): Promise<void> {
+      await wait(48)
+    }
     for (const platform of ['web', 'ios', 'android'] as const)
       it(`refuses touches beneath the ${platform} host modal without re-parenting or disabling a focused composer`, async function () {
         Object.defineProperty(Platform, 'OS', {
@@ -2756,15 +2726,18 @@ describe('chat message presentation', function () {
         '[aria-label="Native composer"]'
       )!
       expect(composer.closest('[aria-hidden="true"]')).not.equals(null)
+      await startEntrance()
       const reply = button('Reply')
       await act(async () => {
         reply.click()
         reply.click()
       })
+      // From the press itself, not from some frame of the exit.
+      expect(composer.closest('[aria-hidden="true"]')).equals(null)
+      await startExit()
       expect(calls, 'Native focus must wait for the host handoff').deep.equals(
         []
       )
-      expect(composer.closest('[aria-hidden="true"]')).equals(null)
       expect(closed).equals(0)
       await finish()
       expect(calls).deep.equals([{ hidden: false }])
@@ -2819,24 +2792,14 @@ describe('chat message presentation', function () {
             </ChatOverlayHost>
           )
         }
-        // On the test's own frame clock, so "during the exit" holds however
-        // slow the runner is: the exit moves only when the test steps it.
-        const clock = frameClock()
-        stops.push(clock.stop)
-        const opened = clock.now()
         await render(<Scene />)
-        await clock.sample(() => undefined, 320, opened)
-        const closing = clock.now()
+        await finish()
         await press(label)
-        // Three frames into the 160 ms exit.
-        await clock.sample(() => undefined, 48, closing)
+        await startExit()
         expect(closed, 'the exit is still playing').equals(0)
         await render(<Scene changed />)
         expect(closed, 'the exit is not cut short').equals(0)
-        await clock.sample(() => undefined, 280, closing)
-        await act(async () => {
-          await Promise.resolve()
-        })
+        await finish()
         expect(safety).deep.equals([])
         expect(moreEmoji).equals(0)
         expect(closed).equals(1)
@@ -2861,6 +2824,7 @@ describe('chat message presentation', function () {
       )
       await finish()
       await press('Report')
+      await startExit()
       expect(safety).deep.equals([])
       await finish()
       expect(safety).deep.equals(['report'])
@@ -2916,7 +2880,9 @@ describe('chat message presentation', function () {
             )
           }
           await render(<Scene />)
+          await startEntrance()
           await press('Reply')
+          await startExit()
           expect(replies).equals(0)
           await render(<Scene changed />)
           await finish()
@@ -2953,8 +2919,10 @@ describe('chat message presentation', function () {
           )
         }
         await render(<Scene revision="before" />)
+        await startEntrance()
         const reply = button('Reply')
         await press('Reply')
+        await startExit()
         await render(<Scene revision="current" />)
         await act(async () => {
           reply.click()
@@ -3005,6 +2973,7 @@ describe('chat message presentation', function () {
             value => value.textContent === excluded
           )
         ).equals(false)
+      await startEntrance()
       const reply = button('Reply')
       await act(async () => {
         reply.click()
@@ -3012,12 +2981,14 @@ describe('chat message presentation', function () {
           'Composer'
         )
       })
-      expect(closed).equals(0)
+      // From the press itself, not from some frame of the exit.
       expect(
         node
           .querySelector('[aria-label="Composer"]')!
           .closest('[aria-hidden="true"]')
       ).equals(null)
+      await startExit()
+      expect(closed).equals(0)
       await finish()
       expect(closed).equals(1)
       expect(document.activeElement?.getAttribute('aria-label')).equals(
@@ -3216,7 +3187,9 @@ describe('chat message presentation', function () {
         await render(<MessageMenu key={++instance} {...props} />)
       }
       await fresh()
+      await startEntrance()
       await press('More emoji')
+      await startExit()
       expect(calls).deep.equals([])
       await finish()
       expect(calls).deep.equals(['more'])

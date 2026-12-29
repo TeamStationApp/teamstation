@@ -23,6 +23,7 @@ import {
   SHOWN_OVERLAY,
   wallTimelineOf
 } from '../../test/overlayFixtures'
+import { steadily } from '../../test/steadyClock'
 import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { PHONE_START_SEC, TILE_BUFFER } from './multiCam/buffering'
@@ -714,31 +715,34 @@ describe("the phone's full screen is a sheet that a downward swipe closes (U9)",
     await mouse('mouseup', 202, 390, 0)
   })
 
-  it('closes on a pull a quarter of the screen down, from the pictures, easing off the bottom edge', async function () {
-    this.timeout(8000)
-    const { closed, playing, drag } = await sheet()
-    await drag([200, 300], [205, 600])
-    // The release's own value may still show before the first eased frame.
-    // Followed from the first move it took, 50 px down.
-    const released = drawn().y
-    expect(released).at.least(250)
-    const seen = await sample(300, () => ({
-      y: drawn().y,
-      closed: closed.length
-    }))
-    expect(seen[0].y).greaterThan(released)
-    expect(seen[0].y).lessThan(874)
-    for (const [index, one] of seen.entries()) {
-      expect(one.y).at.most(874)
-      if (index > 0) expect(one.y).at.least(seen[index - 1].y)
-      // The screen hears of it only once the sheet has gone.
-      if (one.closed > 0) expect(one.y).closeTo(874, 0.5)
-    }
-    expect(closed).length(1)
-    expect(playing).length(1)
-    const reached = seen.findIndex(one => one.y >= 873.5)
-    expect(reached).within(0, 12)
-  })
+  it(
+    'closes on a pull a quarter of the screen down, from the pictures, easing off the bottom edge',
+    steadily(async function (this: Mocha.Context) {
+      this.timeout(8000)
+      const { closed, playing, drag } = await sheet()
+      await drag([200, 300], [205, 600])
+      // The release's own value may still show before the first eased frame.
+      // Followed from the first move it took, 50 px down.
+      const released = drawn().y
+      expect(released).at.least(250)
+      const seen = await sample(300, () => ({
+        y: drawn().y,
+        closed: closed.length
+      }))
+      expect(seen[0].y).greaterThan(released)
+      expect(seen[0].y).lessThan(874)
+      for (const [index, one] of seen.entries()) {
+        expect(one.y).at.most(874)
+        if (index > 0) expect(one.y).at.least(seen[index - 1].y)
+        // The screen hears of it only once the sheet has gone.
+        if (one.closed > 0) expect(one.y).closeTo(874, 0.5)
+      }
+      expect(closed).length(1)
+      expect(playing).length(1)
+      const reached = seen.findIndex(one => one.y >= 873.5)
+      expect(reached).within(0, 12)
+    })
+  )
 
   it("slides away at a highlight's end, saying it stopped there", async function () {
     this.timeout(8000)
@@ -749,23 +753,28 @@ describe("the phone's full screen is a sheet that a downward swipe closes (U9)",
     expect(playing).deep.equals([false])
   })
 
-  it('eases back on a short slow pull, and stays up', async function () {
-    this.timeout(8000)
-    const { closed, drag } = await sheet()
-    await drag([200, 300], [200, 360])
-    expect(drawn().y).at.most(60)
-    const seen = await sample(260, () => drawn().y)
-    expect(seen[0]).greaterThan(0)
-    expect(seen[0]).lessThan(60)
-    for (const [index, y] of seen.entries()) {
-      // Never above its place: no bounce.
-      expect(y).at.least(0)
-      if (index > 0) expect(y).at.most(seen[index - 1])
-    }
-    expect(seen.at(-1)).equals(0)
-    await settle(200)
-    expect(closed).deep.equals([])
-  })
+  it(
+    'eases back on a short slow pull, and stays up',
+    steadily(async function (this: Mocha.Context) {
+      this.timeout(8000)
+      const { closed, drag } = await sheet()
+      await drag([200, 300], [200, 360])
+      const released = drawn().y
+      expect(released).at.most(60)
+      const seen = await sample(260, () => drawn().y)
+      expect(seen.some(y => y > 0 && y < released)).equals(true)
+      expect(seen[0]).greaterThan(0)
+      expect(seen[0]).lessThan(60)
+      for (const [index, y] of seen.entries()) {
+        // Never above its place: no bounce.
+        expect(y).at.least(0)
+        if (index > 0) expect(y).at.most(seen[index - 1])
+      }
+      expect(seen.at(-1)).equals(0)
+      await settle(200)
+      expect(closed).deep.equals([])
+    })
+  )
 
   it('with Reduce Motion, fades out where a committed pull let go, and dips back on a short one', async function () {
     this.timeout(8000)

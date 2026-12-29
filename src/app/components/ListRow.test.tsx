@@ -4,7 +4,9 @@ import React, { act } from 'react'
 import { Switch } from 'react-native'
 import Animated from 'react-native-reanimated'
 
+import { copyOf } from '../../test/fadingCopy'
 import { propsOf } from '../../test/fiberProps'
+import { steadily } from '../../test/steadyClock'
 import {
   byLabel,
   click,
@@ -75,54 +77,81 @@ describe('ListRow', () => {
     expect(opened).equals(1)
   })
 
-  it('fades its words and chevron between muted and full colour when asked to', async () => {
-    const row = (muted: boolean, fadeMuted: boolean): React.ReactElement => (
-      <ListRow
-        title="Umpires"
-        subtitle="Everyone"
-        detail="Two of them"
-        muted={muted}
-        fadeMuted={fadeMuted}
-        onPress={() => undefined}
-      />
-    )
-    const words = (): string[] =>
-      ['Umpires', 'Everyone', 'Two of them'].map(
-        said =>
-          getComputedStyle(
-            [...document.querySelectorAll('*')].find(
-              node => node.children.length === 0 && node.textContent === said
-            )!
-          ).color
+  it(
+    'fades its words and chevron between muted and full colour when asked to',
+    steadily(async () => {
+      const row = (muted: boolean, fadeMuted: boolean): React.ReactElement => (
+        <ListRow
+          title="Umpires"
+          subtitle="Everyone"
+          detail="Two of them"
+          muted={muted}
+          fadeMuted={fadeMuted}
+          onPress={() => undefined}
+        />
       )
-    // Plain, it takes each colour at once, and has one chevron.
-    await render(row(true, false))
-    const muted = words()
-    expect(new Set(muted).size).equals(1)
-    expect(chevrons()).equals(1)
-    await rerender(row(false, false))
-    const full = words()
-    expect(full).not.deep.equals(muted)
-    await unmount()
-    document.body.replaceChildren()
+      const words = (): string[] =>
+        ['Umpires', 'Everyone', 'Two of them'].map(
+          said =>
+            getComputedStyle(
+              [...document.querySelectorAll('*')].find(
+                node => node.children.length === 0 && node.textContent === said
+              )!
+            ).color
+        )
+      // Plain, it takes each colour at once, and has one chevron.
+      await render(row(true, false))
+      const muted = words()
+      expect(new Set(muted).size).equals(1)
+      expect(chevrons()).equals(1)
+      await rerender(row(false, false))
+      const full = words()
+      expect(full).not.deep.equals(muted)
+      await unmount()
+      document.body.replaceChildren()
 
-    await render(row(true, true))
-    expect(words()).deep.equals(muted)
-    // One chevron over the other: one fades as the other comes.
-    expect(chevrons()).equals(2)
-    const seen = new Set<string>()
-    await rerender(row(false, true))
-    for (let at = 0; at < 30; at++) {
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 10))
-      })
-      seen.add(words()[0])
-    }
-    expect(words()).deep.equals(full)
-    seen.delete(muted[0])
-    seen.delete(full[0])
-    expect(seen.size, 'colours between the two').greaterThan(0)
-  })
+      await render(row(true, true))
+      expect(words()).deep.equals(muted)
+      // One chevron over the other: one fades as the other comes.
+      expect(chevrons()).equals(2)
+      /** How solid the chevron in full colour is, then the muted one. */
+      const marks = (): number[] =>
+        [...document.querySelectorAll('*')]
+          .filter(
+            node =>
+              node.children.length === 0 && node.textContent === 'chevron_right'
+          )
+          .map(node => copyOf(node).opacity)
+      expect(marks()).deep.equals([0, 1])
+      for (const [on, colors, solid] of [
+        [false, full, [1, 0]],
+        [true, muted, [0, 1]]
+      ] as const) {
+        const seen: Array<{ colors: string[]; solid: number[] }> = []
+        await rerender(row(on, true))
+        for (let at = 0; at < 30; at++) {
+          await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 10))
+          })
+          seen.push({ colors: words(), solid: marks() })
+        }
+        expect(words()).deep.equals(colors)
+        expect(marks()).deep.equals(solid)
+        for (const word of [0, 1, 2])
+          expect(
+            seen.some(
+              each => ![muted[word], full[word]].includes(each.colors[word])
+            ),
+            `word ${word} between its two colours`
+          ).equals(true)
+        for (const mark of [0, 1])
+          expect(
+            seen.some(({ solid }) => solid[mark] > 0.01 && solid[mark] < 0.99),
+            `chevron ${mark} part-way`
+          ).equals(true)
+      }
+    })
+  )
 
   it('gives its chevron a view of its own only for a host that moves it', async () => {
     const views = (): unknown[] => propsOf(Animated.View)

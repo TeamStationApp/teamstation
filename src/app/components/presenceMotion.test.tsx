@@ -12,6 +12,7 @@ import Animated, {
   useAnimatedStyle
 } from 'react-native-reanimated'
 
+import { steadily } from '../../test/steadyClock'
 import { byTestId, render, rerender, unmount } from '../../test/tessTestKit'
 import { MoveScope } from './Moved'
 import {
@@ -54,20 +55,24 @@ describe('a shade that eases where it stands', () => {
   })
 
   for (const frames of [0, 4])
-    it(`tells the end once it has reached it, and none it turned back from, after ${frames} frames’ wait`, async () => {
-      await render(<Shade to={1} frames={frames} />)
-      await rerender(<Shade to={0} frames={frames} />)
-      await wait(frames * 17 + 60)
-      expect(shade()).greaterThan(0)
-      expect(reached).deep.equals([])
-      await rerender(<Shade to={1} frames={frames} />)
-      await wait(800)
-      expect(reached.map(([end]) => end)).deep.equals([1])
-      await rerender(<Shade to={0} frames={frames} />)
-      await wait(800)
-      expect(reached.map(([end]) => end)).deep.equals([1, 0])
-      expect(reached[1][1]).lessThan(0.05)
-    })
+    it(
+      `tells the end once it has reached it, and none it turned back from, after ${frames} frames’ wait`,
+      steadily(async () => {
+        await render(<Shade to={1} frames={frames} />)
+        await rerender(<Shade to={0} frames={frames} />)
+        await wait(frames * 17 + 60)
+        // On its way, neither where it was nor where it goes.
+        expect(shade()).within(0.01, 0.99)
+        expect(reached).deep.equals([])
+        await rerender(<Shade to={1} frames={frames} />)
+        await wait(800)
+        expect(reached.map(([end]) => end)).deep.equals([1])
+        await rerender(<Shade to={0} frames={frames} />)
+        await wait(800)
+        expect(reached.map(([end]) => end)).deep.equals([1, 0])
+        expect(reached[1][1]).lessThan(0.05)
+      })
+    )
 
   it('stops where it is turned back, near its end too, and tells only the other', async () => {
     await render(<Shade to={1} frames={4} />)

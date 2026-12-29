@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo } from 'react-native'
 
 import { type FrameClock, installFrameClock } from '../../test/frameClock'
+import { onSteadyClock } from '../../test/steadyClock'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { FLOATING_BOTTOM_REM, FLOATING_HEIGHT_REM } from './AppNav'
@@ -184,6 +185,7 @@ describe('where a notice is drawn', () => {
 })
 
 describe('success confirmation toast', () => {
+  onSteadyClock()
   /** A notice on show, then the offline banner under it, `height` tall. */
   async function overBanner(): Promise<(height: number) => Promise<void>> {
     controlledDismissals()
@@ -240,7 +242,13 @@ describe('success confirmation toast', () => {
     }
     expect(new Set(seen.map(({ drop }) => drop))).deep.equals(new Set([0, -40]))
     // Fading in both places, and moved only while all but unseen.
-    expect(seen.some(at => at.drop === 0 && at.opacity < 1)).equals(true)
+    for (const place of [0, -40])
+      expect(
+        seen.some(
+          at => at.drop === place && at.opacity > 0.01 && at.opacity < 0.99
+        ),
+        `fades at ${place}`
+      ).equals(true)
     expect(seen.find(at => at.drop === -40)!.opacity).lessThan(0.6)
     expect(seen.at(-1)).deep.equals({ opacity: 1, drop: -40 })
   })
@@ -258,11 +266,20 @@ describe('success confirmation toast', () => {
         </ThemeProvider>
       )
     })
-    const [rising] = pills()
-    expect(rising.text).equals('Game changes saved')
-    expect(rising.read).equals(true)
-    expect(rising.opacity).lessThan(1)
-    expect(rising.drop).greaterThan(0)
+    // As it is first drawn, and part-way up: the first draw alone would not
+    // show that it rises.
+    const drops: number[] = []
+    for (const ms of [0, 40]) {
+      if (ms > 0) await waitFor(ms)
+      const [rising] = pills()
+      expect(rising.text).equals('Game changes saved')
+      expect(rising.read).equals(true)
+      expect(rising.opacity).lessThan(1)
+      expect(rising.drop).greaterThan(0)
+      if (ms > 0) expect(rising.opacity).greaterThan(0)
+      drops.push(rising.drop)
+    }
+    expect(drops[1]).lessThan(drops[0])
     await waitFor(320)
     expect(pills()).deep.equals([
       { text: 'Game changes saved', read: true, opacity: 1, drop: 0 }
@@ -274,8 +291,8 @@ describe('success confirmation toast', () => {
     const [sinking] = pills()
     // Going, it is no longer read out.
     expect(sinking.read).equals(false)
-    expect(sinking.opacity).lessThan(1)
-    expect(sinking.drop).greaterThan(0)
+    expect(sinking.opacity).within(0.01, 0.99)
+    expect(sinking.drop).greaterThan(0).and.lessThan(drops[0])
     await waitFor(300)
     expect(pills()).deep.equals([])
   })
@@ -304,7 +321,7 @@ describe('success confirmation toast', () => {
       clock.stall(400)
       await pass(16)
       const [rising] = pills()
-      expect(rising.opacity).lessThan(1)
+      expect(rising.opacity).within(0.01, 0.99)
       expect(rising.drop).greaterThan(0)
       await pass(320)
       expect(pills()).deep.equals([
@@ -340,7 +357,8 @@ describe('success confirmation toast', () => {
       'Game changes saved',
       false
     ])
-    expect(before.opacity).lessThan(1)
+    expect(next.opacity).within(0.01, 0.99)
+    expect(before.opacity).within(0.01, 0.99)
     await waitFor(320)
     expect(pills()).deep.equals([
       { text: 'Game proposal sent', read: true, opacity: 1, drop: 0 }
@@ -387,7 +405,7 @@ describe('success confirmation toast', () => {
     })
     await waitFor(60)
     const [coming] = pills()
-    expect(coming.opacity).lessThan(1)
+    expect(coming.opacity).within(0.01, 0.99)
     expect(coming.drop).equals(0)
     await waitFor(300)
     await act(async () => {
@@ -395,7 +413,7 @@ describe('success confirmation toast', () => {
     })
     await waitFor(60)
     const [going] = pills()
-    expect(going.opacity).lessThan(1)
+    expect(going.opacity).within(0.01, 0.99)
     expect(going.drop).equals(0)
   })
 

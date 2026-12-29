@@ -163,6 +163,9 @@ globalThis.HTMLElement.prototype.releasePointerCapture = function () {}
 globalThis.HTMLElement.prototype.hasPointerCapture = function () {
   return false
 }
+// A test that runs out of time must not fail the tests after it: its body ends
+// before mocha goes on to them.
+require('./timedOutBody.cjs')
 exports.mochaHooks = {
   beforeAll() {
     // Worklets installs a zero-delay timeout rAF while importing in test mode,

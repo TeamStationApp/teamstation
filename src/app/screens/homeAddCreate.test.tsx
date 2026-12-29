@@ -12,6 +12,7 @@ import { copyOf } from '../../test/fadingCopy'
 import { FakeSearchServer } from '../../test/fakeSearchSocket'
 import { propsOf } from '../../test/fiberProps'
 import { preferMotion } from '../../test/gameFormDom'
+import { steadily } from '../../test/steadyClock'
 import { Reveal } from '../components/Reveal'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { type CreatedGroup, CreateGroupScreen } from './CreateGroupScreen'
@@ -241,58 +242,72 @@ describe('Home Add and Create, following, and choosing a new team’s parents', 
       'b1'
     ])
   })
-  it('dims a division as a league rules it out, its line fading to why, and back', async () => {
-    const leagues = [group('league', 'league_a', 'Demo League A')]
-    const divisions = [
-      group('division', 'a1', 'Demo A Spring', 'league_a'),
-      group('division', 'b1', 'Demo B Spring', 'league_b')
-    ]
-    function Host(): React.ReactElement {
-      const [choice, setChoice] = React.useState<ParentChoice>({
-        divisionIds: []
+  it(
+    'dims a division as a league rules it out, its line fading to why, and back',
+    steadily(async () => {
+      const leagues = [group('league', 'league_a', 'Demo League A')]
+      const divisions = [
+        group('division', 'a1', 'Demo A Spring', 'league_a'),
+        group('division', 'b1', 'Demo B Spring', 'league_b')
+      ]
+      function Host(): React.ReactElement {
+        const [choice, setChoice] = React.useState<ParentChoice>({
+          divisionIds: []
+        })
+        return (
+          <ParentChooser
+            kind="team"
+            leagues={leagues}
+            divisions={divisions}
+            choice={choice}
+            onChange={setChoice}
+          />
+        )
+      }
+      await mount(<Host />)
+      const strength = (label: string): number => {
+        const row = control(label)!.parentElement!
+        return row.style.opacity === '' ? 1 : Number(row.style.opacity)
+      }
+      const why = 'In a different league from your other choices'
+      const line = (): Element | undefined =>
+        [...document.querySelectorAll('[dir="auto"]')].find(
+          node => node.textContent === why
+        )
+      expect(strength('Demo B Spring')).equals(1)
+      await act(async () => {
+        control('Demo League A')!.click()
       })
-      return (
-        <ParentChooser
-          kind="team"
-          leagues={leagues}
-          divisions={divisions}
-          choice={choice}
-          onChange={setChoice}
-        />
-      )
-    }
-    await mount(<Host />)
-    const strength = (label: string): number => {
-      const row = control(label)!.parentElement!
-      return row.style.opacity === '' ? 1 : Number(row.style.opacity)
-    }
-    const why = 'In a different league from your other choices'
-    const line = (): Element | undefined =>
-      [...document.querySelectorAll('[dir="auto"]')].find(
-        node => node.textContent === why
-      )
-    expect(strength('Demo B Spring')).equals(1)
-    await act(async () => {
-      control('Demo League A')!.click()
+      const seen: number[] = []
+      const words: number[] = []
+      for (let at = 0; at < 26; at++) {
+        await settle(10)
+        seen.push(strength('Demo B Spring'))
+        words.push(copyOf(line()!).opacity)
+      }
+      expect(seen.some(at => at > 0.52 && at < 0.98)).equals(true)
+      expect(seen.at(-1)).equals(0.5)
+      expect(words.some(at => at > 0.01 && at < 0.99)).equals(true)
+      expect(words.at(-1)).equals(1)
+      expect(strength('Demo A Spring')).equals(1)
+      // Unchosen, the league rules nothing out.
+      await press('Demo League A')
+      const back: number[] = []
+      const dates: number[] = []
+      for (let at = 0; at < 26; at++) {
+        await settle(10)
+        back.push(strength('Demo B Spring'))
+        const date = [
+          ...control('Demo B Spring')!.querySelectorAll('[dir="auto"]')
+        ].find(node => node.textContent === 'Spring 2026')
+        dates.push(copyOf(date!).opacity)
+      }
+      expect(dates.some(at => at > 0.01 && at < 0.99)).equals(true)
+      expect(back.some(at => at > 0.52 && at < 0.98)).equals(true)
+      expect(strength('Demo B Spring')).equals(1)
+      expect(line()).equals(undefined)
     })
-    const seen: number[] = []
-    const words: number[] = []
-    for (let at = 0; at < 26; at++) {
-      await settle(10)
-      seen.push(strength('Demo B Spring'))
-      words.push(copyOf(line()!).opacity)
-    }
-    expect(seen.some(at => at > 0.52 && at < 0.98)).equals(true)
-    expect(seen.at(-1)).equals(0.5)
-    expect(words.some(at => at < 1)).equals(true)
-    expect(words.at(-1)).equals(1)
-    expect(strength('Demo A Spring')).equals(1)
-    // Unchosen, the league rules nothing out.
-    await press('Demo League A')
-    await settle(260)
-    expect(strength('Demo B Spring')).equals(1)
-    expect(line()).equals(undefined)
-  })
+  )
   it('eases the lines of up to thirty divisions, and only dims the rows of more', async () => {
     const why = 'In a different league from your other choices'
     for (const [count, eased] of [

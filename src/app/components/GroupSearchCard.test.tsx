@@ -11,6 +11,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { steadily } from '../../test/steadyClock'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
 import { getGroupSearchCardStyles, GroupSearchCard } from './GroupSearchCard'
@@ -82,37 +83,42 @@ describe('a group search card', () => {
     expect(text()).not.includes('Parents')
   })
 
-  it('fades a ring in round the highlighted one, and out', async () => {
-    let highlight: (on: boolean) => void = () => undefined
-    const Host = (): React.ReactElement => {
-      const [on, setOn] = useState(false)
-      highlight = setOn
-      return (
-        <GroupSearchCard
-          group={LEAGUE}
-          accessibilityLabel="Add Eastside"
-          highlighted={on}
-          onPress={() => undefined}
-        />
-      )
-    }
-    await mount(<Host />)
-    expect(ring()!.style.opacity).equals('0')
-    await act(async () => {
-      highlight(true)
+  it(
+    'fades a ring in round the highlighted one, and out',
+    steadily(async () => {
+      let highlight: (on: boolean) => void = () => undefined
+      const Host = (): React.ReactElement => {
+        const [on, setOn] = useState(false)
+        highlight = setOn
+        return (
+          <GroupSearchCard
+            group={LEAGUE}
+            accessibilityLabel="Add Eastside"
+            highlighted={on}
+            onPress={() => undefined}
+          />
+        )
+      }
+      await mount(<Host />)
+      expect(ring()!.style.opacity).equals('0')
+      await act(async () => {
+        highlight(true)
+      })
+      // Under way, neither in nor out: it fades rather than snapping.
+      await settle(40)
+      expect(Number(ring()!.style.opacity)).within(0.01, 0.999)
+      await settle(300)
+      expect(ring()!.style.opacity).equals('1')
+      expect(find('Add Eastside')!.getAttribute('aria-selected')).equals('true')
+      await act(async () => {
+        highlight(false)
+      })
+      await settle(40)
+      expect(Number(ring()!.style.opacity)).within(0.01, 0.999)
+      await settle(300)
+      expect(ring()!.style.opacity).equals('0')
     })
-    // Under way, neither in nor out: it fades rather than snapping.
-    await settle(40)
-    expect(Number(ring()!.style.opacity)).within(0.01, 0.999)
-    await settle(300)
-    expect(ring()!.style.opacity).equals('1')
-    expect(find('Add Eastside')!.getAttribute('aria-selected')).equals('true')
-    await act(async () => {
-      highlight(false)
-    })
-    await settle(300)
-    expect(ring()!.style.opacity).equals('0')
-  })
+  )
 
   for (const theme of [tsBallpark, tsDark])
     it(`stands its ring 3:1 or more off the card in the ${theme.isDark ? 'dark' : 'light'} theme`, () => {
