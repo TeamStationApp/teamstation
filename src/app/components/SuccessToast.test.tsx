@@ -15,10 +15,12 @@ import {
   KEYBOARD_GAP,
   noticeKeyboardGap
 } from './keyboardGap'
+import type { NoticeCovers } from './noticeCovers'
 import {
   ChannelToast,
   noticeChannel,
   noticeShift,
+  type SuccessNotice,
   SuccessToast
 } from './SuccessToast'
 
@@ -642,5 +644,185 @@ describe('success confirmation toast', () => {
     await act(async () => root?.unmount())
     root = undefined
     channel.show({ id: 3, message: 'After' })
+  })
+})
+
+describe('a notice that something can cover', () => {
+  let restoreClock: (() => void) | undefined
+  afterEach(() => {
+    restoreClock?.()
+    restoreClock = undefined
+  })
+
+  /**
+   * The time of day as a test moves it, and every timer of a second or more
+   * run by it. What eases keeps its own clock.
+   */
+  function heldClock(): {
+    pass: (ms: number) => Promise<void>
+    waiting: () => number
+  } {
+    const { setTimeout: set, clearTimeout: clear } = globalThis
+    const now = Date.now
+    let time = now()
+    const timers = new Map<unknown, { at: number; run: () => void }>()
+    Date.now = () => time
+    globalThis.setTimeout = ((run: () => void, ms = 0, ...args: unknown[]) => {
+      if (ms < 1000) return set(run, ms, ...args)
+      const handle = {}
+      timers.set(handle, { at: time + ms, run })
+      return handle
+    }) as unknown as typeof setTimeout
+    globalThis.clearTimeout = ((handle: ReturnType<typeof set>) => {
+      if (!timers.delete(handle)) clear(handle)
+    }) as typeof clearTimeout
+    restoreClock = () => {
+      Date.now = now
+      globalThis.setTimeout = set
+      globalThis.clearTimeout = clear
+    }
+    return {
+      pass: async ms => {
+        await act(async () => {
+          time += ms
+          for (const [handle, timer] of [...timers])
+            if (timer.at <= time) {
+              timers.delete(handle)
+              timer.run()
+            }
+        })
+      },
+      waiting: () => timers.size
+    }
+  }
+  /** A cover a test puts over the notices and takes off. */
+  function cover(on = false): NoticeCovers & {
+    set: (on: boolean) => Promise<void>
+    listeners: Set<() => void>
+  } {
+    const listeners = new Set<() => void>()
+    let covered = on
+    return {
+      covered: () => covered,
+      subscribe: listener => {
+        listeners.add(listener)
+        return () => {
+          listeners.delete(listener)
+        }
+      },
+      set: async next => {
+        covered = next
+        await act(async () => {
+          for (const listener of [...listeners]) listener()
+        })
+      },
+      listeners
+    }
+  }
+  async function show(
+    notice: SuccessNotice | undefined,
+    covers?: NoticeCovers
+  ): Promise<void> {
+    if (root == null) {
+      const host = document.createElement('div')
+      document.body.append(host)
+      root = createRoot(host)
+    }
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <SuccessToast notice={notice} covers={covers} />
+        </ThemeProvider>
+      )
+    })
+  }
+  /** The notices still read out, not those sinking away. */
+  const standing = (): string[] =>
+    pills()
+      .filter(({ read }) => read)
+      .map(({ text }) => text)
+  const ADDED = { id: 1, message: 'Mookie B was added.' }
+
+  it('U16: has the rest of its five seconds once it is uncovered', async () => {
+    const clock = heldClock()
+    const covers = cover()
+    await show(ADDED, covers)
+    await clock.pass(2000)
+    await covers.set(true)
+    await clock.pass(20000)
+    expect(standing(), 'covered').deep.equals([ADDED.message])
+    await covers.set(false)
+    await clock.pass(2999)
+    expect(standing(), 'seen just under five').deep.equals([ADDED.message])
+    await clock.pass(1)
+    expect(standing()).deep.equals([])
+  })
+
+  it('U16: adds up the times it is seen, however often it is told the same', async () => {
+    const clock = heldClock()
+    const covers = cover()
+    await show(ADDED, covers)
+    for (const seen of [1000, 2000]) {
+      await clock.pass(seen / 2)
+      await covers.set(false)
+      await clock.pass(seen / 2)
+      await covers.set(true)
+      await clock.pass(6000)
+      await covers.set(true)
+      await covers.set(false)
+    }
+    await clock.pass(1999)
+    expect(standing()).deep.equals([ADDED.message])
+    await clock.pass(1)
+    expect(standing()).deep.equals([])
+  })
+
+  it('U16: has all five seconds left when it comes covered', async () => {
+    const clock = heldClock()
+    const covers = cover(true)
+    await show(ADDED, covers)
+    await clock.pass(20000)
+    await covers.set(false)
+    await clock.pass(4999)
+    expect(standing()).deep.equals([ADDED.message])
+    await clock.pass(1)
+    expect(standing()).deep.equals([])
+  })
+
+  it('U16: starts a count of its own for the next notice', async () => {
+    const clock = heldClock()
+    const covers = cover()
+    await show(ADDED, covers)
+    await clock.pass(4000)
+    const next = { id: 2, message: 'Not saved', tone: 'error' as const }
+    await show(next, covers)
+    await clock.pass(4999)
+    expect(standing()).deep.equals([next.message])
+    await clock.pass(1)
+    expect(standing()).deep.equals([])
+  })
+
+  it('U16: leaves no timer and hears nothing once it is unmounted', async () => {
+    const clock = heldClock()
+    const covers = cover()
+    await show(ADDED, covers)
+    expect([clock.waiting(), covers.listeners.size]).deep.equals([1, 1])
+    await act(async () => {
+      root!.unmount()
+    })
+    root = undefined
+    expect([clock.waiting(), covers.listeners.size]).deep.equals([0, 0])
+  })
+
+  it('U17: leaves after five seconds whatever is open where nothing is said to cover it', async () => {
+    const clock = heldClock()
+    const sheet = document.createElement('div')
+    sheet.setAttribute('aria-modal', 'true')
+    document.body.append(sheet)
+    await show(ADDED)
+    await clock.pass(4999)
+    expect(standing()).deep.equals([ADDED.message])
+    await clock.pass(1)
+    expect(standing()).deep.equals([])
   })
 })
