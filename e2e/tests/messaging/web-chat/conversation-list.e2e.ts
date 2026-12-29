@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import {
   CHAT_KINDS_HEADER,
   NEWER_CHAT_KINDS
 } from '../../../../src/common/chatKinds'
-import { defineHarness, type HarnessContext } from '../../../core/spec'
+import {
+  defineHarness,
+  type HarnessContext,
+  type WebSession
+} from '../../../core/spec'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { atRowTop, type Box } from '../../../rigs/platform/geometry'
+import { signedInBrowser } from '../../../rigs/platform/nodeActivity'
 import {
   assertFixtureBody,
   CHAT_COVERS,
@@ -18,8 +25,10 @@ import {
   membersFixture,
   openWeb,
   picture,
+  providerSend,
   rowMenu,
   WEB_SURFACE,
+  type WebChat,
   webChat
 } from './webChat'
 
@@ -146,7 +155,8 @@ async function scopePillsAndRowMenu(
 /**
  * The list's four bands, pinned and then unpinned, direct conversations
  * before groups, each by its latest post and never by unread, at the
- * width given; at 320 a scope pill stays readable beside its title.
+ * width given; at 320 a scope pill stays beside its title, never under it,
+ * and leaves the title at least 60 px.
  */
 async function fourBands(ctx: HarnessContext, width: number): Promise<void> {
   const narrow = width < 960
@@ -238,7 +248,7 @@ async function fourBands(ctx: HarnessContext, width: number): Promise<void> {
     await m.evalBrowserScript({ script: orderingScript })
     if (width === 320)
       await m.evalBrowserScript({
-        script: `const pill=[...document.querySelector('[data-testid="chat-list-pane"]').querySelectorAll('*')].find(x=>x.children.length===0&&x.textContent==='Division Announcements');if(!pill)throw new Error('Constrained scope row missing');const title=pill.parentElement.parentElement.children[0];const a=title.getBoundingClientRect(),b=pill.getBoundingClientRect();if(a.width<60)throw new Error('Organization title reduced to a sliver');if(a.top<b.bottom&&b.top<a.bottom&&a.left<b.right&&b.left<a.right)throw new Error('Title and scope pill overlap');return JSON.stringify({width:innerWidth,organizationTitleWidth:a.width,readableTitleAndScope:true,pillWraps:b.top>=a.bottom})`
+        script: `const pill=[...document.querySelector('[data-testid="chat-list-pane"]').querySelectorAll('*')].find(x=>x.children.length===0&&x.textContent==='Division Announcements');if(!pill)throw new Error('Constrained scope row missing');const title=pill.parentElement.parentElement.children[0];const a=title.getBoundingClientRect(),b=pill.getBoundingClientRect();if(a.width<60)throw new Error('Organization title reduced to a sliver');if(a.top<b.bottom&&b.top<a.bottom&&a.left<b.right&&b.left<a.right)throw new Error('Title and scope pill overlap');if(b.top>=a.bottom)throw new Error('Scope pill is under its title');return JSON.stringify({width:innerWidth,organizationTitleWidth:a.width,readableTitleAndScope:true})`
       })
     if (!narrow) {
       await m.tapOn({
@@ -365,6 +375,238 @@ async function coarseTouch(ctx: HarnessContext): Promise<void> {
   }
 }
 
+/**
+ * Signs `role` in through the form and opens the chat list on a Mason
+ * browser, which has no puppeteer page for `openWeb`: a chat device it shows
+ * a code for is approved by the person's provider, and what chat asks is
+ * answered. It returns once the list has stood for a second and a half.
+ */
+async function openList(
+  ctx: HarnessContext,
+  chat: WebChat,
+  key: Key,
+  role: string,
+  size: { width: number; height: number }
+): Promise<WebSession> {
+  const web = await signedInBrowser(ctx, role, size)
+  const { m } = web
+  const provider = await chat.provider(key)
+  await m.openLink({ link: chat.origin + '/chat' })
+  let approved = false
+  let readySince: number | undefined
+  const deadline = Date.now() + 90_000
+  while (Date.now() < deadline) {
+    const seen = await web.web.evaluate(() => {
+      const has = (css: string): boolean => document.querySelector(css) !== null
+      const code = document.querySelector('[aria-label^="Six-digit code "]')
+      return {
+        later: [
+          ...document.querySelectorAll('[role="dialog"],[aria-modal="true"]')
+        ].some(
+          dialog =>
+            String(dialog.textContent).includes('asks to read your chats') &&
+            String(dialog.textContent).includes('Later')
+        ),
+        age: has('[data-testid="chat-age-adult"]'),
+        ask: has('[data-testid="notification-ask-not-now"]'),
+        code: code === null ? '' : String(code.getAttribute('aria-label')),
+        ready: has('[data-testid="chat-conversation-list"]')
+      }
+    })
+    const digits = seen.code.replace(/\D/g, '')
+    if (seen.later) await m.tapOn({ text: '^Later$', timeout: 5000 })
+    else if (seen.age) await m.tapOn({ id: 'chat-age-adult' })
+    else if (seen.ask) await dismissNotificationAskOn(m, 2000)
+    else if (!approved && digits.length === 6) {
+      await provider.approve(digits)
+      approved = true
+    } else if (seen.ready) {
+      readySince ??= Date.now()
+      if (Date.now() - readySince > 1500) return web
+      await delay(300)
+      continue
+    }
+    readySince = undefined
+    await delay(300)
+  }
+  throw new Error('The chat list did not open')
+}
+
+/** A row of the chat list as drawn: its parts' words and boxes. */
+interface PillRow {
+  /** The pill's words. */
+  kind: string
+  /** The row's content: its button less the padding. */
+  content: Box
+  avatar: Box
+  column: Box
+  name: Box
+  /** Whether the name is cut short, with an ellipsis. */
+  nameCut: boolean
+  pill: Box
+  previewLines: number
+  time: string
+  count: string
+  badges: string[]
+  /** What the pill may not lie on, by what it is. */
+  others: Array<{ what: string; box: Box }>
+}
+
+/** Every row the chat list draws. A row with no pill has its kind empty. */
+async function pillRows(web: WebSession): Promise<PillRow[]> {
+  return await web.web.evaluate(() => {
+    const box = (node: Element): Box => {
+      const { left, top, width, height } = node.getBoundingClientRect()
+      return { left, top, width, height }
+    }
+    const nothing: Box = { left: 0, top: 0, width: 0, height: 0 }
+    return [
+      ...document.querySelectorAll(
+        '[data-testid="chat-list-pane"] [data-testid^="chat-conversation-"]:not([data-testid="chat-conversation-list"])'
+      )
+    ].map(row => {
+      const [avatar, column] = [...row.children]
+      const [line, latest, below] = [...column.children]
+      const name = line.children[0]
+      const pill = row.querySelector('[data-testid="chat-kind-pill"]')
+      const [preview, trailing] = [...latest.children]
+      const [time, count] = [...trailing.children]
+      const badges = [...below.children]
+      const beside = [...row.parentElement!.children].filter(
+        node =>
+          node !== row &&
+          node.getAttribute('data-testid') !== 'chat-row-separator'
+      )
+      const pad = getComputedStyle(row)
+      const outer = box(row)
+      const padTop = parseFloat(pad.paddingTop)
+      const words = document.createRange()
+      words.selectNodeContents(preview)
+      // The lines a clamp hides still have boxes, under the preview's own.
+      const end = preview.getBoundingClientRect().bottom
+      const tops = [...words.getClientRects()]
+        .filter(line => line.top < end - 1)
+        .map(line => Math.round(line.top))
+      return {
+        kind: pill === null ? '' : String(pill.textContent),
+        content: {
+          ...outer,
+          top: outer.top + padTop,
+          height: outer.height - padTop - parseFloat(pad.paddingBottom)
+        },
+        avatar: box(avatar),
+        column: box(column),
+        name: box(name),
+        nameCut:
+          name.scrollWidth > name.clientWidth &&
+          getComputedStyle(name).textOverflow === 'ellipsis',
+        pill: pill === null ? nothing : box(pill),
+        previewLines: new Set(tops).size,
+        time: String(time.textContent),
+        count: count === undefined ? '' : String(count.textContent),
+        badges: badges.map(badge => String(badge.textContent)),
+        others: [
+          { what: 'name', box: box(name) },
+          { what: 'preview', box: box(preview) },
+          { what: 'time', box: box(time) },
+          ...(count === undefined ? [] : [{ what: 'count', box: box(count) }]),
+          ...badges.map(badge => ({ what: 'badge', box: box(badge) })),
+          ...beside.map(node => ({ what: 'row button', box: box(node) }))
+        ]
+      }
+    })
+  })
+}
+
+/** Whether two boxes share any area; one with no size shares none. */
+const meets = (a: Box, b: Box): boolean =>
+  Math.min(a.left + a.width, b.left + b.width) - Math.max(a.left, b.left) > 0 &&
+  Math.min(a.top + a.height, b.top + b.height) - Math.max(a.top, b.top) > 0
+
+/** The checks of one width's rows, after its picture is taken. */
+function checkPills(rows: PillRow[], width: number): void {
+  const at = (row: PillRow): string => `${row.kind} at ${width} px`
+  for (const row of rows) {
+    assert(row.kind !== '', `every group chat has its pill at ${width} px`)
+    assert.equal(
+      atRowTop(row.content, row.pill, { inset: 0, label: 'the pill' }),
+      undefined,
+      at(row)
+    )
+    const right = (box: Box): number => box.left + box.width
+    assert(
+      Math.abs(right(row.pill) - right(row.column)) <= 1,
+      `${at(row)}: the pill ends at the text column's right edge`
+    )
+    for (const { what, box } of row.others)
+      assert(!meets(row.pill, box), `${at(row)}: the pill lies on the ${what}`)
+    assert(
+      row.pill.top < row.name.top + row.name.height,
+      `${at(row)}: the pill is under the name`
+    )
+    assert(
+      row.others.some(
+        ({ what, box }) => what === 'row button' && box.width > 0
+      ),
+      `${at(row)}: the three dots are there`
+    )
+  }
+  const quiet = rows.filter(row => row.time === '' && row.count === '')
+  assert(quiet.length > 0, `a chat with no messages at ${width} px`)
+  for (const row of quiet)
+    assert(
+      Math.abs(row.pill.top - row.avatar.top) <= 1,
+      `${at(row)}: the pill is level with the picture's top`
+    )
+  const tall = rows.find(row => row.kind === 'Team Members')
+  assert(tall != null, `Hawks Members at ${width} px`)
+  assert.equal(tall.previewLines, 2, `${at(tall)}: two lines of preview`)
+  assert(tall.time !== '' && tall.count !== '', `${at(tall)}: time and count`)
+  assert.deepEqual(tall.badges, ['Muted'], at(tall))
+  if (width === 320) {
+    const longest = rows.find(row => row.kind === 'Division Announcements')
+    assert(longest != null, 'Division Announcements at 320 px')
+    assert(longest.name.width >= 60, `its name is ${longest.name.width} px`)
+    assert(longest.nameCut, 'its name ends in an ellipsis')
+  }
+}
+
+/**
+ * The songkeeper's list at 390 and 320 px: each kind pill at its row's upper
+ * right and on nothing else, on the rows of chats with no messages and on the
+ * Hawks Members row, tall with two lines of preview, a time, an unread count
+ * and Muted; at 320 a long name is cut beside the longest pill.
+ */
+async function pillUpperRight(ctx: HarnessContext): Promise<void> {
+  const chat = await webChat(ctx)
+  try {
+    const { conversationId } = await membersFixture(chat)
+    await providerSend(
+      await chat.provider('Hc'),
+      chat.members,
+      'Saturday’s practice starts at nine at the upper field: bring gloves, water and both jerseys, please.'
+    )
+    for (const width of [390, 320]) {
+      const web = await openList(ctx, chat, 'Hs', 'hawksSongs', {
+        width,
+        height: 844
+      })
+      const { m } = web
+      await m.assertVisible({ text: 'Team Members', timeout: 60000 })
+      if (width === 390) {
+        await m.tapOn({ css: conversationActions(conversationId) })
+        await m.tapOn({ text: 'Mute' })
+      }
+      await m.assertVisible({ text: 'Muted', timeout: 30000 })
+      await m.waitForAnimationToEnd()
+      await m.takeScreenshot({ path: ctx.artifact(`chat-list-${width}.png`) })
+      checkPills(await pillRows(web), width)
+    }
+  } finally {
+    await chat.stop()
+  }
+}
+
 export default defineHarness({
   id: 'messaging/web-chat/conversation-list',
   title:
@@ -406,6 +648,7 @@ export default defineHarness({
     'four-bands-320': async ctx => {
       await fourBands(ctx, 320)
     },
+    'pill-upper-right': pillUpperRight,
     'coarse-touch-row-and-hold': coarseTouch
   }
 })
