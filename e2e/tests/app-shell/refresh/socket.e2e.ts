@@ -3,11 +3,8 @@ import { writeFileSync } from 'node:fs'
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../../src/server/dev/fixtures/accounts'
-import {
-  NETWORK_LOG_GAP,
-  pageFor,
-  REQUEST_HOLD_GAP
-} from '../../../core/masonGap'
+import { pageFor, REQUEST_HOLD_GAP } from '../../../core/masonGap'
+import { frameJson } from '../../../core/networkLog'
 import { readJson } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import {
@@ -32,61 +29,64 @@ import {
  */
 
 interface Read {
-  at: number
   path: string
 }
 
-/** Every API read the page makes, from the moment it opens. */
+/** The API reads the page has made, from its browser's network log. */
 interface Recorder {
-  reads: Read[]
-  sockets: number
-  /** The socket's topic and scope frames, each way, as sent. */
-  frames: string[]
-  since: (at: number) => Read[]
-  mark: () => number
+  /** Every read since the page opened, or since a mark. */
+  reads: (since?: number) => Promise<Read[]>
+  /** How many game sockets it has opened. */
+  sockets: () => Promise<number>
+  /** The socket's topic and scope frames, each way: their type, topics and scope. */
+  frames: () => Promise<string[]>
+  mark: () => Promise<number>
 }
+
+/** Where the app opens its game socket. */
+const SOCKET = '/socket'
 
 const sleep = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
 }
 
-async function record(session: WebSession): Promise<Recorder> {
-  const reads: Read[] = []
-  const recorder: Recorder = {
-    reads,
-    sockets: 0,
-    frames: [],
-    since: at => reads.filter(read => read.at >= at),
-    mark: () => Date.now()
+function record({ network }: WebSession): Recorder {
+  return {
+    reads: async since => {
+      const sent = await network.exchanges(
+        {
+          url: '/api/v1/',
+          method: 'GET',
+          where: request => new URL(request.url).pathname.startsWith('/api/v1/')
+        },
+        { since, need: 'sent' }
+      )
+      return sent.map(({ path }) => ({ path }))
+    },
+    sockets: async () =>
+      (
+        await network.frames({
+          url: SOCKET,
+          where: ({ event }) => event === 'created'
+        })
+      ).length,
+    frames: async () => {
+      const lines: string[] = []
+      for (const frame of await network.frames({ url: SOCKET })) {
+        const { event, direction, payload } = frame
+        if (event === 'closed') lines.push('closed')
+        if (direction == null || payload == null) continue
+        if (!/"(topic|topics|scope)"|userChanged|userResync/.test(payload))
+          continue
+        const { type, topic, topics, scope } = frameJson(frame)
+        lines.push(
+          `${direction} ${JSON.stringify({ type, topic, topics, scope })}`
+        )
+      }
+      return lines
+    },
+    mark: network.mark
   }
-  const cdp = await pageFor(session, NETWORK_LOG_GAP).createCDPSession()
-  await cdp.send('Network.enable')
-  // Through CDP: the page's own request events miss the app's reads here.
-  cdp.on(
-    'Network.requestWillBeSent',
-    (event: { request: { url: string; method: string } }) => {
-      const url = new URL(event.request.url)
-      if (!url.pathname.startsWith('/api/v1/')) return
-      if (event.request.method !== 'GET') return
-      reads.push({ at: Date.now(), path: url.pathname })
-    }
-  )
-  cdp.on('Network.webSocketCreated', () => {
-    recorder.sockets++
-  })
-  const frame =
-    (way: string) =>
-    (event: { response: { payloadData: string } }): void => {
-      const data = event.response.payloadData
-      if (/"(topic|topics|scope)"|userChanged|userResync/.test(data))
-        recorder.frames.push(`${way} ${data}`)
-    }
-  cdp.on('Network.webSocketFrameSent', frame('sent'))
-  cdp.on('Network.webSocketFrameReceived', frame('received'))
-  cdp.on('Network.webSocketClosed', () => {
-    recorder.frames.push('closed')
-  })
-  return recorder
 }
 
 /** Holds the bell's summary read for `ms` before it leaves the browser. */
@@ -185,8 +185,8 @@ async function openAs(
 }> {
   const world = await ctx.fixture('refresh-notices')
   await clearSignInLimits(ctx)
-  const session = await ctx.browser(PHONE_WINDOW)
-  const reads = await record(session)
+  const session = await ctx.browser(PHONE_WINDOW, { observeNetwork: true })
+  const reads = record(session)
   await session.m.openLink({ link: `${ctx.stack.origin}/` })
   await ctx.signIn(role, session.m)
   await sleep(3000)
@@ -263,12 +263,13 @@ export default defineHarness({
           await go(ctx, session, path)
         await go(ctx, session, '/schedule')
         await go(ctx, session, '/')
-        const settled = reads.mark()
+        const settled = await reads.mark()
+        const opened = await reads.reads()
         lines.push(
-          `$ opened Home, Schedule, Account, a game: ${reads.reads.length} reads`
+          `$ opened Home, Schedule, Account, a game: ${opened.length} reads`
         )
-        lines.push(JSON.stringify(byPath(reads.reads)))
-        const offlineScoring = reads.reads.filter(
+        lines.push(JSON.stringify(byPath(opened)))
+        const offlineScoring = opened.filter(
           read => read.path === '/api/v1/me/offline-scoring'
         )
         checks.push(() => {
@@ -284,11 +285,12 @@ export default defineHarness({
         await sleep(2000)
         await setHidden(session, false)
         await sleep(3000)
-        const shown = reads
-          .since(settled)
-          .filter(read => read.path !== '/api/v1/me/account/age')
+        const afterShow = await reads.reads(settled)
+        const shown = afterShow.filter(
+          read => read.path !== '/api/v1/me/account/age'
+        )
         lines.push(
-          `$ hid and showed the tab: ${JSON.stringify(byPath(reads.since(settled)))}`
+          `$ hid and showed the tab: ${JSON.stringify(byPath(afterShow))}`
         )
         checks.push(() => {
           expect(shown, 'a return to the tab reads nothing').to.deep.equal([])
@@ -296,10 +298,10 @@ export default defineHarness({
 
         // One game on the Schedule changes: only the Schedule reads again.
         await go(ctx, session, '/schedule')
-        const moved = reads.mark()
+        const moved = await reads.mark()
         await reschedule(ctx, ids.soon.split(',')[0])
         await sleep(15_000)
-        const afterMove = reads.since(moved)
+        const afterMove = await reads.reads(moved)
         lines.push(
           `$ a game on the Schedule rescheduled: ${JSON.stringify(byPath(afterMove))}`
         )
@@ -318,7 +320,7 @@ export default defineHarness({
 
         // A slow bell is the bell's alone.
         await slowBell(session, 11_000)
-        const rung = reads.mark()
+        const rung = await reads.mark()
         await sql(
           ctx,
           `insert into notification_events
@@ -331,7 +333,7 @@ export default defineHarness({
           session,
           '[data-testid="offlineBannerText"]'
         )
-        const afterBell = reads.since(rung)
+        const afterBell = await reads.reads(rung)
         lines.push(
           `$ the bell rung with its summary held 11 s: offline banner ${offline}, ${JSON.stringify(byPath(afterBell))}`
         )
@@ -346,16 +348,17 @@ export default defineHarness({
         })
 
         // Idle: nothing at all.
-        const idle = reads.mark()
+        const idle = await reads.mark()
         await sleep(IDLE_MS)
-        const idleReads = reads.since(idle)
+        const idleReads = await reads.reads(idle)
         lines.push(
           `$ idle ${IDLE_MS / 60_000} min: ${idleReads.length} reads ${JSON.stringify(byPath(idleReads))}`
         )
-        lines.push(`sockets opened: ${reads.sockets}`)
+        const sockets = await reads.sockets()
+        lines.push(`sockets opened: ${sockets}`)
         checks.push(() => {
           expect(idleReads, 'no read on a timer').to.deep.equal([])
-          expect(reads.sockets, 'one socket for the session').to.equal(1)
+          expect(sockets, 'one socket for the session').to.equal(1)
         })
       } finally {
         log(ctx, 'idle-and-outage-after.spectator-idle.log', lines)
@@ -376,7 +379,9 @@ export default defineHarness({
           `${ctx.stack.origin}/api/v1`,
           spectator
         )
-        lines.push(`$ opened Account: ${JSON.stringify(byPath(reads.reads))}`)
+        lines.push(
+          `$ opened Account: ${JSON.stringify(byPath(await reads.reads()))}`
+        )
         const event = `e2e-${world.nonce}-removed`
         const teams = ids.teams.split(',')
         /** One step: the writer's change, then the dot, the reads and the inbox. */
@@ -385,12 +390,12 @@ export default defineHarness({
           change: () => Promise<void>,
           dot: boolean
         ): Promise<void> => {
-          const at = reads.mark()
+          const at = await reads.mark()
           await change()
           await sleep(5000)
-          const summaries = reads
-            .since(at)
-            .filter(read => read.path === SUMMARY).length
+          const summaries = (await reads.reads(at)).filter(
+            read => read.path === SUMMARY
+          ).length
           const shown = await dotShown(session)
           const inbox = await inboxOf(ctx, token)
           lines.push(
@@ -466,10 +471,14 @@ export default defineHarness({
           false
         )
       } finally {
+        // Evidence only: what cannot be read is said in its place.
+        const frames = await reads
+          .frames()
+          .catch((error: unknown) => [`not read: ${String(error)}`])
         log(ctx, 'idle-and-outage-after.badge-parity.log', [
           ...lines,
           'socket frames:',
-          ...reads.frames
+          ...frames
         ])
         await session.close()
       }
@@ -485,10 +494,10 @@ export default defineHarness({
       try {
         await go(ctx, session, '/schedule')
         await go(ctx, session, '/')
-        const opened = reads.reads.length
+        const opened = (await reads.reads()).length
         lines.push(`$ opened Home and Schedule: ${opened} reads`)
         await slowBell(session, 11_000)
-        const rung = reads.mark()
+        const rung = await reads.mark()
         await sql(
           ctx,
           `insert into notification_events
@@ -497,9 +506,12 @@ export default defineHarness({
           [`e2e-${world.nonce}-incident`, world.accounts.spectator.userId]
         )
         await sleep(3000)
-        const during = reads.since(rung)
+        const during = await reads.reads(rung)
         lines.push(
           `$ the bell rung, its summary held: ${JSON.stringify(byPath(during))}`
+        )
+        const offlineScoring = (await reads.reads()).filter(
+          read => read.path === '/api/v1/me/offline-scoring'
         )
         // The person goes while the summary is still on its way.
         await session.close()
@@ -513,19 +525,14 @@ export default defineHarness({
         )
         const n = Number(running[0]?.n ?? -1)
         lines.push(`$ 5 s after they went: ${n} app queries running`)
-        lines.push(
-          `offline-scoring reads: ${reads.reads.filter(read => read.path === '/api/v1/me/offline-scoring').length}`
-        )
+        lines.push(`offline-scoring reads: ${offlineScoring.length}`)
         expect(
           during.map(read => read.path),
           'the bell reads its summary, once, and nothing else'
         ).to.deep.equal([SUMMARY])
-        expect(
-          reads.reads.filter(
-            read => read.path === '/api/v1/me/offline-scoring'
-          ),
-          'the web keeps no games to score'
-        ).to.deep.equal([])
+        expect(offlineScoring, 'the web keeps no games to score').to.deep.equal(
+          []
+        )
         expect(n, 'nothing left running for them').to.equal(0)
       } finally {
         log(ctx, 'incident-320.log', lines)
@@ -541,12 +548,12 @@ export default defineHarness({
       const lines: string[] = []
       try {
         await go(ctx, session, '/schedule')
-        const before = reads.mark()
+        const before = await reads.mark()
         await setFault('socket-drop')
         await sleep(20_000)
         await reschedule(ctx, ids.soon.split(',')[0])
         await sleep(OUTAGE_MS)
-        const outage = byPath(reads.since(before))
+        const outage = byPath(await reads.reads(before))
         lines.push(
           `$ socket refused ${OUTAGE_MS / 60_000} min: ${JSON.stringify(outage)}`
         )
@@ -556,10 +563,10 @@ export default defineHarness({
             `one fallback read of ${path} for the outage`
           ).to.be.at.most(1)
 
-        const restored = reads.mark()
+        const restored = await reads.mark()
         await setFault(null)
         await sleep(60_000)
-        const catchUp = byPath(reads.since(restored))
+        const catchUp = byPath(await reads.reads(restored))
         lines.push(`$ socket back: ${JSON.stringify(catchUp)}`)
         for (const [path, count] of Object.entries(catchUp))
           expect(count, `one catch-up read of ${path}`).to.be.at.most(1)
@@ -567,14 +574,14 @@ export default defineHarness({
         // A scope the person lost reads nothing more.
         const teams = ids.teams.split(',')
         await go(ctx, session, `/teams/${teams[3]}`)
-        const revoked = reads.mark()
+        const revoked = await reads.mark()
         await sql(
           ctx,
           'delete from memberships where team_id = $1 and role = $2',
           [teams[3], 'member']
         )
         await sleep(20_000)
-        const denied = reads.since(revoked)
+        const denied = await reads.reads(revoked)
         lines.push(`$ membership revoked: ${JSON.stringify(byPath(denied))}`)
         expect(
           denied.length,

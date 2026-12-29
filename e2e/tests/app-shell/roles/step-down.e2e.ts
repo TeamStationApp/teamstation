@@ -4,6 +4,7 @@ import { writeFileSync } from 'node:fs'
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
+import { exchangeLine } from '../../../core/networkLog'
 import { BlockedError } from '../../../core/result'
 import {
   defineHarness,
@@ -189,18 +190,13 @@ function personPage(session: WebSession, origin: string): PersonPage {
     confirmStepDown: async () => {
       await waitForCss(session, CONFIRM, { timeout: 30000 })
       await m.waitForAnimationToEnd()
-      const sent = session.page.waitForResponse(
-        response =>
-          response.url().includes('/me/groups/') &&
-          response.request().method() === 'DELETE',
-        { timeout: 30000 }
-      )
+      const since = await session.network.mark()
       await m.tapOn({ css: CONFIRM, timeout: 15000 })
-      const response = await sent
-      expect(
-        response.status(),
-        `${response.request().method()} ${response.url()} ${response.status()} ${await response.text()}`
-      ).lessThan(400)
+      const sent = await session.network.waitForResponse(
+        { url: '/me/groups/', method: 'DELETE' },
+        { since }
+      )
+      expect(sent.response.status, exchangeLine(sent)).lessThan(400)
     },
     rowSettled: async testId => {
       await web.waitFor(
@@ -279,8 +275,7 @@ async function withStepDown(
     },
     as: async role => {
       await clearSignInLimits(ctx)
-      // Response events reach puppeteer only from a window that observes
-      // the network; `confirmStepDown` and the coach's switch wait on them.
+      // `confirmStepDown` and the coach's switch read the answer's status.
       const session = await ctx.browser(WINDOW, { observeNetwork: true })
       sessions.push(session)
       await session.m.openLink({ link: `${origin}/sign-in` })
@@ -588,17 +583,14 @@ async function coachSwitch(ctx: HarnessContext): Promise<void> {
       timeout: 30000
     })
     await web.m.waitForAnimationToEnd()
-    const removed = session.page.waitForResponse(
-      response =>
-        response.url().includes('/roles/coach') &&
-        response.request().method() === 'DELETE',
-      { timeout: 30000 }
-    )
+    const since = await session.network.mark()
     await web.m.tapOn({ css: '[aria-label="Confirm removal"]', timeout: 15000 })
-    const removal = await removed
-    const removalBody = await removal.text()
-    sd.log(`DELETE coach ${removal.status()} ${removalBody}`)
-    expect(removal.status()).equals(200)
+    const { response: removal } = await session.network.waitForResponse(
+      { url: '/roles/coach', method: 'DELETE' },
+      { since }
+    )
+    sd.log(`DELETE coach ${removal.status}`)
+    expect(removal.status).equals(200)
     await session.web.waitFor(
       () =>
         document.querySelector('[data-testid="role-team-coach-switch"]') ==

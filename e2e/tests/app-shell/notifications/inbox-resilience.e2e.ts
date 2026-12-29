@@ -1,7 +1,6 @@
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
-import { NETWORK_LOG_GAP, pageFor } from '../../../core/masonGap'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   answer,
@@ -181,25 +180,26 @@ async function secondPage(ctx: HarnessContext): Promise<void> {
   )
   const titled = listed.items.filter(item => item.title === title)
   expect(titled.length).greaterThan(25)
-  const owner = await openPage(ctx, 'standaloneAdmin', CLOCK)
-  const cdp = await pageFor(owner.web, NETWORK_LOG_GAP).createCDPSession()
+  const owner = await openPage(ctx, 'standaloneAdmin', {
+    ...CLOCK,
+    observeNetwork: true
+  })
   try {
-    const cursorReads: string[] = []
-    await cdp.send('Network.enable')
-    cdp.on('Network.responseReceived', event => {
-      const { url } = event.response
-      if (url.includes('/me/notifications?') && url.includes('cursor='))
-        cursorReads.push(url)
-    })
+    const cursorReads = async (): Promise<number> => {
+      const sent = await owner.web.network.exchanges({
+        url: '/me/notifications?*cursor='
+      })
+      return sent.filter(({ response }) => response != null).length
+    }
     await owner.go('/notifications')
     await owner.text(title)
     const loadedCount = await rowsSeen(owner, title)
     expect(loadedCount).greaterThan(25)
-    const readsBefore = cursorReads.length
+    const readsBefore = await cursorReads()
     await showInboxAgain(owner)
     // Shown again, it reads its second page again.
     await until('the second page to be read again', async () =>
-      cursorReads.length > readsBefore ? true : undefined
+      (await cursorReads()) > readsBefore ? true : undefined
     )
     expect(await rowsSeen(owner, title)).equals(loadedCount)
     await ctx.checkpoint(
@@ -219,7 +219,6 @@ async function secondPage(ctx: HarnessContext): Promise<void> {
       owner.m
     )
   } finally {
-    await cdp.detach().catch(() => undefined)
     await owner.close()
   }
 }

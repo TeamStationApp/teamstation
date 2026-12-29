@@ -3,8 +3,8 @@ import { writeFile } from 'node:fs/promises'
 
 import { expect } from 'chai'
 
+import { exchangeLine } from '../../../core/networkLog'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import type { HTTPRequest } from '../../../core/web'
 import {
   clearLimits,
   contains,
@@ -35,27 +35,36 @@ function secret(): string {
 }
 
 /**
- * Opens Account for the admin with every API request watched: none may
- * carry a password or a `currentPassword` field.
+ * Opens Account for the admin. `leaks` names the API requests so far that
+ * carried a password or a `currentPassword` field: none may.
  */
 async function openWatched(
   ctx: HarnessContext,
   secrets: string[]
-): Promise<{ opened: Opened; leaks: string[] }> {
+): Promise<{ opened: Opened; leaks: () => Promise<string[]> }> {
   const opened = await openSettings(ctx, {
     size: SIZE,
     emulation: { observeNetwork: true }
   })
-  const leaks: string[] = []
-  opened.web.page.on('request', (request: HTTPRequest) => {
-    // Read as the request leaves; fetchPostData would ask the browser later.
-    // eslint-disable-next-line @typescript-eslint/no-deprecated
-    const body = request.postData()
-    if (!request.url().includes('/api/v1/') || body == null) return
-    for (const value of [...secrets, 'currentPassword'])
-      if (body.includes(value))
-        leaks.push(`${request.method()} ${new URL(request.url()).pathname}`)
-  })
+  const leaks = async (): Promise<string[]> => {
+    const sent = await opened.web.network.exchanges(
+      { url: '/api/v1/' },
+      { need: 'sent' }
+    )
+    expect(
+      sent.filter(({ request }) => request.postData != null).length,
+      'requests with a body were seen'
+    ).greaterThan(0)
+    return sent
+      .filter(({ request }) => {
+        // Cut short, a body cannot be said to hold no password.
+        expect(request.postDataTruncated, 'a whole body').not.equals(true)
+        return [...secrets, 'currentPassword'].some(
+          value => request.postData?.includes(value) === true
+        )
+      })
+      .map(exchangeLine)
+  }
   await opened.web.m.openLink({ link: `${opened.origin}/account` })
   await contains(opened.web, 'EMAIL ADDRESSES')
   return { opened, leaks }
@@ -181,7 +190,7 @@ export default defineHarness({
       await ctx.checkpoint('code-sign-in-kept', {
         expect: [{ text: 'EMAIL ADDRESSES' }]
       })
-      expect(leaks, 'requests carrying a password').deep.equals([])
+      expect(await leaks(), 'requests carrying a password').deep.equals([])
     },
     'legacy-upgrade-and-reset': async ctx => {
       const next = secret()
@@ -265,7 +274,7 @@ export default defineHarness({
           )
         }
       })
-      expect(leaks, 'requests carrying a password').deep.equals([])
+      expect(await leaks(), 'requests carrying a password').deep.equals([])
     }
   }
 })

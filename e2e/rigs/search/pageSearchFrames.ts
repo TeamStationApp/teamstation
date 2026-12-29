@@ -35,28 +35,26 @@ export const KEEP_SEARCH_FRAMES = `(() => {
 })()`
 
 /**
- * The search sockets' messages of the page now open, told by the page itself
- * where the browser has no network record to read (mason#77): begin before the
- * page opens a search socket, and `read` before each look at `frames`. The
- * sockets are held for `cutNetwork` too. A page that loads anew loses both.
+ * The search sockets' messages of the page now open, told by the page itself,
+ * whose sockets are held for `cutNetwork` too: begin before the page opens a
+ * search socket, and `read` before each look at `frames`. A page that loads
+ * anew loses both.
  */
 export async function keepSearchFrames(
   m: CutDevice
 ): Promise<{ frames: SearchFrames; read: () => Promise<void> }> {
   await holdSearchSockets(m)
   await m.evalBrowserScript({ script: `return ${KEEP_SEARCH_FRAMES}` })
-  const log = searchFrameLog()
-  return {
-    frames: log.frames,
-    read: async () => {
-      await m.evalBrowserScript({
-        script: `return JSON.stringify(window.__searchFrames.splice(0))`,
-        output: 'searchFrames'
-      })
-      const kept = JSON.parse((await m.vars()).searchFrames) as Array<
-        [string, 'sent' | 'received', string]
-      >
-      for (const [socket, way, text] of kept) log[way](socket, text)
-    }
+  const read = async (): Promise<void> => {
+    await m.evalBrowserScript({
+      script: `return JSON.stringify(window.__searchFrames.splice(0))`,
+      output: 'searchFrames'
+    })
+    const kept = JSON.parse((await m.vars()).searchFrames) as Array<
+      [string, 'sent' | 'received', string]
+    >
+    for (const [socket, way, text] of kept) log[way](socket, text)
   }
+  const log = searchFrameLog(read)
+  return { frames: log.frames, read }
 }

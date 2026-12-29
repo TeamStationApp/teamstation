@@ -13,6 +13,7 @@ import {
   fillField,
   holding,
   location,
+  loginsRead,
   maskNodeWide,
   openPath,
   scrollUntil,
@@ -25,7 +26,6 @@ import {
   waitForLocation,
   waitForRows,
   waitForText,
-  watchLogins,
   worldGolden
 } from '../../../rigs/platform/nodeActivity'
 
@@ -78,7 +78,7 @@ async function openLogins(
     ctx,
     'nodeAdmin',
     size,
-    observe ? { observeNetwork: true } : undefined
+    observe ? { observeNetwork: 'bodies' } : undefined
   )
 }
 
@@ -208,7 +208,6 @@ export default defineHarness({
       const admin = await apiSignIn(ctx, world.accounts.nodeAdmin)
       const member = await apiSignIn(ctx, world.accounts.leagueAdmin)
       const web = await openLogins(ctx, DESKTOP, true)
-      const seen = watchLogins(web)
       await openPath(ctx, web, '/node/users')
       const first = await waitForRows(web, 'Login time')
       await ctx.checkpoint('recent-logins', {
@@ -219,7 +218,11 @@ export default defineHarness({
         }
       })
       // 50, then 50 more: the title hands up into the header.
-      await scrollUntil(web, async () => seen.length >= 100, 'a second page')
+      await scrollUntil(
+        web,
+        async () => (await loginsRead(web)).length >= 100,
+        'a second page'
+      )
       await ctx.checkpoint('recent-logins-pinned', {
         readBack: async () => {
           expect(
@@ -238,6 +241,7 @@ export default defineHarness({
       await ctx.checkpoint('recent-logins-end', {
         expect: [{ text: exactly('No older activity.') }],
         readBack: async () => {
+          const seen = await loginsRead(web)
           expect(new Set(seen).size, 'no login read twice').equals(seen.length)
           expect(seen.length, 'every login on the node').equals(
             await loginsOnNode(ctx)

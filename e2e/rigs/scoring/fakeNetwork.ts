@@ -13,7 +13,18 @@ export interface FakeNetwork {
   send: (
     method: string,
     url: string
-  ) => { answer: (status?: number) => void; fail: () => void }
+  ) => {
+    answer: (status?: number, body?: string) => void
+    fail: () => void
+  }
+  /** A socket of the page's sends or hears `payload`, at `time` ms of the log's clock. */
+  frame: (
+    socket: string,
+    direction: 'sent' | 'received',
+    url: string,
+    payload: string,
+    time?: number
+  ) => void
 }
 
 /** Whether `url` holds the parts of Mason's `pattern`, joined by `*`, in order. */
@@ -39,15 +50,20 @@ export function fakeNetwork(): FakeNetwork {
       ...entry
     })
   }
-  const network = networkLog({
-    getNetworkLog: async ({ since = 0, url = '', types, entries: list }) => {
+  const device = {
+    getNetworkLog: async ({
+      since = 0,
+      url = '',
+      types,
+      entries: list
+    }: any) => {
       const found =
         list === false
           ? []
           : entries.filter(
-              entry =>
-                entry.seq >= since &&
-                (types == null || types.includes(entry.type)) &&
+              (entry): boolean =>
+                Number(entry.seq) >= since &&
+                (types == null || Boolean(types.includes(entry.type))) &&
                 holds(entry.url, url)
             )
       reads.push(found.length)
@@ -61,7 +77,8 @@ export function fakeNetwork(): FakeNetwork {
       }
     },
     waitForNetworkIdle: async () => undefined
-  })
+  }
+  const network = networkLog(device, { bodies: true })
   return {
     network,
     reads,
@@ -69,13 +86,29 @@ export function fakeNetwork(): FakeNetwork {
       const request = { requestId: `r${entries.length + 1}`, method, url }
       add({ ...request, type: 'request', resourceType: 'Fetch' })
       return {
-        answer: (status = 200) => {
-          add({ ...request, type: 'response', status, finished: true })
+        answer: (status = 200, body) => {
+          add({
+            ...request,
+            type: 'response',
+            status,
+            finished: true,
+            ...(body == null ? {} : { body })
+          })
         },
         fail: () => {
           add({ ...request, type: 'failed', errorText: 'net::ERR_FAILED' })
         }
       }
+    },
+    frame: (socket, direction, url, payload, time = 0) => {
+      add({
+        requestId: socket,
+        url,
+        type: 'webSocket',
+        event: direction === 'sent' ? 'frameSent' : 'frameReceived',
+        payload,
+        time: new Date(time).toISOString()
+      })
     }
   }
 }

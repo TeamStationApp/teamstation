@@ -2,9 +2,10 @@ import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
+import { SEARCH_SOCKET_PATH } from '../../../src/common/search/types'
 import type { FixtureAccount, FixtureManifest } from '../../core/fixtures'
 import type { JevControl, JevView } from '../../core/jevStub'
-import { NETWORK_LOG_GAP, pageFor } from '../../core/masonGap'
+import { frameJson, NETWORK_POLL_MS } from '../../core/networkLog'
 import { BlockedError, HarnessError } from '../../core/result'
 import {
   defineHarness,
@@ -23,8 +24,7 @@ import { nodePasswordKdf } from '../passwordKdfStub'
  * result rows as the page shows them, the Jev stand-in, and the after
  * screenshots the plan's proving artifacts name. maestro-d does every tap
  * and keystroke; the page is only read, through the session's `web`. The
- * search socket's frames are read through CDP, which is Blocked on mason#77
- * on a mesh browser.
+ * search socket's frames are read from the browser's network log.
  */
 
 /** The size the proving screenshots are taken at. */
@@ -222,7 +222,7 @@ export async function openSignedIn(
   ctx: E2eContext,
   role: string | null
 ): Promise<WebSession> {
-  const web = await ctx.browser(PHONE)
+  const web = await ctx.browser(PHONE, { observeNetwork: true })
   if (role == null) return web
   await web.m.openLink({ link: `${ctx.stack.origin}/sign-in` })
   await ctx.signIn(role, web.m)
@@ -451,29 +451,37 @@ export interface SentSearch {
   socket: string
   seq: number
   text: string
-  /** When the frame was seen leaving the page, by this process's clock. */
+  /** When it left the page, in ms by its log's clock: compare it only with another frame's. */
   at: number
 }
 
-/** The search socket's frames, as the page sent and received them. */
+/**
+ * The search socket's frames, as the page sent and received them. They are
+ * what the last `read` found: read again before each look.
+ */
 export interface SearchFrames {
+  /** Takes in the frames sent and received since the last read. */
+  read: () => Promise<void>
   /** The stage of every `results` frame received, in order. */
   stages: () => string[]
   /** The last `search` frame sent, on whichever socket. */
   lastSent: () => SentSearch | undefined
   /** The stages of the `results` frames received for one sent frame. */
   answers: (sent: Pick<SentSearch, 'socket' | 'seq'>) => string[]
+  /** How long after a sent frame its first answer of `stage` came, in ms, by the log's clock. */
+  delay: (sent: SentSearch, stage: string) => number | undefined
   /** How many sockets have sent a `search` frame: more than one is a reconnect. */
   sockets: () => number
 }
 
 /**
  * Keeps the search socket's frames by socket: `sent` and `received` take
- * a socket's id and a frame's JSON text, and ignore any other frame.
+ * a socket's id and a frame's JSON text, and ignore any other frame. `read`
+ * is what brings them new ones.
  */
-export function searchFrameLog(): {
+export function searchFrameLog(read: () => Promise<void> = async () => {}): {
   sent: (socket: string, payload: string, at?: number) => void
-  received: (socket: string, payload: string) => void
+  received: (socket: string, payload: string, at?: number) => void
   frames: SearchFrames
 } {
   const parse = (payload: string): any => {
@@ -486,7 +494,7 @@ export function searchFrameLog(): {
   let last: SentSearch | undefined
   const sockets = new Set<string>()
   const stages: string[] = []
-  const answered = new Map<string, string[]>()
+  const answered = new Map<string, Array<{ stage: string; at: number }>>()
   const keyOf = (socket: string, seq: number): string => `${socket} ${seq}`
   return {
     sent: (socket, payload, at = Date.now()) => {
@@ -500,7 +508,7 @@ export function searchFrameLog(): {
       last = { socket, seq: frame.seq, text: frame.text, at }
       sockets.add(socket)
     },
-    received: (socket, payload) => {
+    received: (socket, payload, at = Date.now()) => {
       const frame = parse(payload)
       if (
         frame?.type !== 'results' ||
@@ -510,34 +518,63 @@ export function searchFrameLog(): {
         return
       stages.push(frame.stage)
       const key = keyOf(socket, frame.seq)
-      answered.set(key, [...(answered.get(key) ?? []), frame.stage])
+      answered.set(key, [
+        ...(answered.get(key) ?? []),
+        { stage: frame.stage, at }
+      ])
     },
     frames: {
+      read,
       stages: () => [...stages],
       lastSent: () => (last == null ? undefined : { ...last }),
-      answers: sent => [...(answered.get(keyOf(sent.socket, sent.seq)) ?? [])],
+      answers: sent =>
+        (answered.get(keyOf(sent.socket, sent.seq)) ?? []).map(
+          ({ stage }) => stage
+        ),
+      delay: (sent, stage) => {
+        const first = answered
+          .get(keyOf(sent.socket, sent.seq))
+          ?.find(answer => answer.stage === stage)
+        return first == null ? undefined : first.at - sent.at
+      },
       sockets: () => sockets.size
     }
   }
 }
 
 /**
- * The search socket's frames as the browser sends and receives them, from
- * Chrome's own network record: reading, not acting. Start it before the
- * page opens its search socket. A mesh browser has no such record, so the
- * row is Blocked on mason#77 here.
+ * The search socket's frames as the browser sends and receives them, from its
+ * network log: those from here on, so start it before the page opens its
+ * search socket.
  */
 export async function watchSearchFrames(
-  web: WebSession
+  web: Pick<WebSession, 'network'>
 ): Promise<SearchFrames> {
-  const cdp = await pageFor(web, NETWORK_LOG_GAP).createCDPSession()
-  await cdp.send('Network.enable')
-  const log = searchFrameLog()
-  cdp.on('Network.webSocketFrameSent', event => {
-    log.sent(event.requestId, event.response.payloadData)
-  })
-  cdp.on('Network.webSocketFrameReceived', event => {
-    log.received(event.requestId, event.response.payloadData)
+  let since = await web.network.mark()
+  // A frame that cannot be read fails this read and every later one: a wait
+  // that asks again would otherwise go on without it.
+  let unread: Error | undefined
+  const log = searchFrameLog(async () => {
+    if (unread != null) throw unread
+    const frames = await web.network.frames(
+      {
+        url: SEARCH_SOCKET_PATH,
+        where: ({ direction }) => direction != null
+      },
+      { since }
+    )
+    for (const frame of frames) {
+      // Each frame is taken in once, and one Mason cut short fails here.
+      since = frame.seq + 1
+      let payload: string
+      try {
+        payload = JSON.stringify(frameJson(frame))
+      } catch (error) {
+        unread = error as Error
+        throw error
+      }
+      log[frame.direction!](frame.socket, payload, Date.parse(frame.time))
+    }
   })
   return log.frames
 }
@@ -552,10 +589,11 @@ export const SETTLE_MS = 300
  * agree. `ready` may ask more of the rows; it throws while they fall short.
  * Rows read sooner can be the answer to a prefix of `typed`, which another
  * world's names can match. `seenAt` is when the first of the two reads
- * began.
+ * began. The frames are read once a try.
  *
  * With `stage: 'lexicographic'`, the rows are that answer only if no `jev`
- * frame for the same seq had arrived by the end of the second read: one
+ * frame for the same seq had arrived by the end of the second read, for
+ * which the frames are read once more: one
  * that had may already be on screen. That throws `Overtaken`, since
  * waiting longer cannot help; the caller types again.
  */
@@ -574,7 +612,8 @@ export async function answered<T = SearchRow[]>(
   const read =
     options.read ?? (readRows as unknown as (web: WebSession) => Promise<T>)
   const settleMs = options.settleMs ?? SETTLE_MS
-  return await within(options.timeoutMs ?? 10000, async () => {
+  const attempt = async (): Promise<{ rows: T; seenAt: number }> => {
+    await frames.read()
     const sent = frames.lastSent()
     if (sent?.text !== typed)
       throw new Error(
@@ -593,16 +632,17 @@ export async function answered<T = SearchRow[]>(
     const first = await read(web)
     await new Promise(resolve => setTimeout(resolve, settleMs))
     const rows = await read(web)
-    if (
-      options.stage === 'lexicographic' &&
-      frames.answers(sent).includes('jev')
-    )
-      throw new Overtaken(
-        `Jev answered ${JSON.stringify(typed)} before its lexicographic rows were read`
-      )
+    if (options.stage === 'lexicographic') {
+      await frames.read()
+      if (frames.answers(sent).includes('jev'))
+        throw new Overtaken(
+          `Jev answered ${JSON.stringify(typed)} before its lexicographic rows were read`
+        )
+    }
     if (JSON.stringify(rows) !== JSON.stringify(first))
       throw new Error('not yet: the rows are still changing')
     await options.ready?.(rows)
     return { rows, seenAt }
-  })
+  }
+  return await within(options.timeoutMs ?? 10000, attempt, NETWORK_POLL_MS)
 }

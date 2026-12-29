@@ -5,9 +5,9 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { NETWORK_LOG_GAP } from '../../core/masonGap'
 import { BlockedError, HarnessError } from '../../core/result'
 import type { E2eContext, WebSession } from '../../core/spec'
+import { type FakeNetwork, fakeNetwork } from '../scoring/fakeNetwork'
 import { fakeWeb, here, meshSession } from '../umpires/web.test'
 import {
   alerts,
@@ -71,6 +71,40 @@ const showing = (next: () => SearchRow[]): WebSession => {
     return await evaluate(value)
   }
   return meshSession(web)
+}
+
+const SOCKET = 'wss://stack.example.test/api/v1/search'
+
+/** A search of the page's, or an answer to one, in its browser's network log. */
+const asks = (
+  net: FakeNetwork,
+  socket: string,
+  seq: number,
+  text: string,
+  time = 0
+): void => {
+  net.frame(
+    socket,
+    'sent',
+    SOCKET,
+    JSON.stringify({ type: 'search', seq, text }),
+    time
+  )
+}
+const hears = (
+  net: FakeNetwork,
+  socket: string,
+  seq: number,
+  stage: string,
+  time = 0
+): void => {
+  net.frame(
+    socket,
+    'received',
+    SOCKET,
+    JSON.stringify({ type: 'results', seq, stage }),
+    time
+  )
 }
 
 describe('the search rig', function () {
@@ -325,39 +359,87 @@ describe('the search rig', function () {
     )
   })
 
-  it('watches the search socket’s frames over CDP, and is Blocked on mason#77 on a mesh browser', async function () {
-    const heard = new Map<string, (event: unknown) => void>()
-    const sent: string[] = []
-    const cdp = {
-      send: async (method: string) => {
-        sent.push(method)
-      },
-      on: (name: string, listener: (event: unknown) => void) => {
-        heard.set(name, listener)
-      }
-    }
-    const frames = await watchSearchFrames({
-      page: { createCDPSession: async () => cdp }
-    } as unknown as WebSession)
-    expect(sent).deep.equals(['Network.enable'])
-    const event = (payload: unknown): unknown => ({
-      requestId: 'a',
-      response: { payloadData: JSON.stringify(payload) }
-    })
-    heard.get('Network.webSocketFrameSent')!(
-      event({ type: 'search', seq: 1, text: 'hawk' })
-    )
-    heard.get('Network.webSocketFrameReceived')!(
-      event({ type: 'results', seq: 1, stage: 'jev' })
-    )
-    expect(frames.lastSent()).to.include({ socket: 'a', seq: 1, text: 'hawk' })
-    expect(frames.stages()).deep.equals(['jev'])
+  it('watches the search socket’s frames in the network log, from when it began', async function () {
+    const net = fakeNetwork()
+    asks(net, 'old', 1, 'before')
+    const frames = await watchSearchFrames(net)
+    asks(net, 'a', 1, 'h', 1000)
+    net.frame('game', 'sent', 'wss://stack.example.test/socket', 'not json')
+    hears(net, 'a', 1, 'lexicographic', 1100)
+    asks(net, 'b', 1, 'hawk', 2000)
+    expect(frames.lastSent(), 'nothing before a read').equals(undefined)
+    await frames.read()
+    const sent = frames.lastSent()!
+    expect(sent).deep.equals({ socket: 'b', seq: 1, text: 'hawk', at: 2000 })
+    expect(frames.sockets()).equals(2)
+    // The other socket's answer to its own first search is not this one's.
+    expect(frames.answers(sent)).deep.equals([])
+    expect(frames.delay(sent, 'jev')).equals(undefined)
+    hears(net, 'b', 1, 'lexicographic', 2050)
+    hears(net, 'b', 1, 'jev', 3300)
+    await frames.read()
+    expect(frames.answers(sent)).deep.equals(['lexicographic', 'jev'])
+    expect(frames.delay(sent, 'jev')).equals(1300)
+    // What was read once is not taken in again.
+    await frames.read()
+    expect(frames.stages()).deep.equals([
+      'lexicographic',
+      'lexicographic',
+      'jev'
+    ])
+  })
 
-    const error = await watchSearchFrames(meshSession(fakeWeb(''))).catch(
-      (caught: unknown) => caught
+  it('fails every read after a search frame it could not read', async function () {
+    const net = fakeNetwork()
+    const frames = await watchSearchFrames(net)
+    asks(net, 'a', 1, 'hawks', 1000)
+    net.frame('a', 'received', SOCKET, '{"type":"results","se')
+    hears(net, 'a', 1, 'lexicographic', 1100)
+    const failure = async (): Promise<string> =>
+      await frames.read().then(
+        () => 'read',
+        (error: unknown) => String(error)
+      )
+    expect(await failure()).includes('the payload is no JSON')
+    expect(await failure(), 'asked again').includes('the payload is no JSON')
+    expect(frames.stages(), 'nothing after it is taken in').deep.equals([])
+  })
+
+  it('reads the frames once a try, and once more after rows Jev may have overtaken', async function () {
+    const net = fakeNetwork()
+    const frames = await watchSearchFrames(net)
+    const whole = [row('Demo Hawks 8cd6', 'Team')]
+    let reads = 0
+    let overtaken = true
+    const web = showing(() => {
+      // Jev's frame reaches the log between the rows' two reads.
+      if (++reads === 2 && overtaken) hears(net, 'a', 1, 'jev')
+      return whole
+    })
+    asks(net, 'a', 1, '8cd6')
+    hears(net, 'a', 1, 'lexicographic')
+    net.reads.length = 0
+    const asked = { stage: 'lexicographic', settleMs: 1 } as const
+    const failure = await answered(web, frames, '8cd6', asked).catch(
+      (error: unknown) => error
     )
-    expect(error).instanceOf(BlockedError)
-    expect((error as Error).message).equals(NETWORK_LOG_GAP)
+    expect(failure).instanceOf(Overtaken)
+    expect(net.reads, 'before the rows, and after them').deep.equals([2, 1])
+    // Typed again: the frames already read do not answer the second search.
+    overtaken = false
+    asks(net, 'a', 2, '8cd6')
+    const early = await answered(web, frames, '8cd6', {
+      settleMs: 1,
+      timeoutMs: 0
+    }).catch((error: unknown) => error)
+    expect(String(early)).includes('no results answer')
+    hears(net, 'a', 2, 'lexicographic')
+    net.reads.length = 0
+    expect((await answered(web, frames, '8cd6', asked)).rows).deep.equals(whole)
+    expect(net.reads).deep.equals([1, 0])
+    net.reads.length = 0
+    await answered(web, frames, '8cd6', { settleMs: 1 })
+    expect(net.reads, 'one read a try').length(1)
   })
 
   it('reads the rows only once they answer the whole typed text and hold still', async function () {

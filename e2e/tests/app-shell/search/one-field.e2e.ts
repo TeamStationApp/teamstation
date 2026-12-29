@@ -190,28 +190,30 @@ export default searchSpec({
         at(first, blue),
         'the lexicographic answer shows first: Hawks Blue above Hawks Gold'
       ).lessThan(at(first, gold))
-      const reordered = (
-        await answered(web, frames, query, {
-          stage: 'jev',
-          read: own,
-          ready: rows => {
-            both(rows)
-            if (!(at(rows, gold) < at(rows, blue))) throw new Error('not yet')
-          },
-          timeoutMs: 6000
-        })
-      ).seenAt
-      // Jev's own time: from the last keystroke, less the stand-in's wait.
-      const jevMs = reordered - asked.at - JEV_WAIT_MS
+      const { seenAt: reordered } = await answered(web, frames, query, {
+        stage: 'jev',
+        read: own,
+        ready: rows => {
+          both(rows)
+          if (!(at(rows, gold) < at(rows, blue))) throw new Error('not yet')
+        },
+        timeoutMs: 6000
+      })
+      // Jev's own time: from the last keystroke's frame until his order was
+      // on the page, both by the browser's clock, less the stand-in's wait.
+      // The clock is read once two reads agreed, so this is a little long.
+      const shownBy = await web.web.evaluate(() => Date.now())
+      const jevMs = shownBy - asked.at - JEV_WAIT_MS
       proveLog(
         ctx,
         'jev-reorders.log',
-        `the page sent its last search frame ${asked.at - typed} ms after the driver typed (${frames.sockets()} socket${frames.sockets() === 1 ? '' : 's'}); ` +
-          `lexicographic order read ${lexicographic.seenAt - asked.at} ms after that frame; ` +
-          `Jev's order shown ${reordered - asked.at} ms after it (${reordered - typed} ms after typing), ` +
-          `${jevMs} ms less the stand-in's ${JEV_WAIT_MS} ms wait\n`
+        `the page asked over ${frames.sockets()} socket${frames.sockets() === 1 ? '' : 's'}; ` +
+          `lexicographic order read ${lexicographic.seenAt - typed} ms after typing, ` +
+          `Jev's order shown ${reordered - typed} ms after it; ` +
+          `after the last search frame, less the stand-in's ${JEV_WAIT_MS} ms wait, ` +
+          `Jev's answer came in ${frames.delay(asked, 'jev')! - JEV_WAIT_MS} ms and his order was on the page within ${jevMs} ms\n`
       )
-      // About 1.2 s: the one-second pause and the answer's trip.
+      // About 2 s: the one-second pause, the answer's trip and the two reads.
       expect(jevMs, 'ms until Jev’s order, less the stand-in’s wait').lessThan(
         3500
       )

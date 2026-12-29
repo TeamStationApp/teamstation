@@ -144,12 +144,16 @@ async function standaloneParentConflict(ctx: HarnessContext): Promise<void> {
     // The extra division is the owner's own, so the list of their groups shows
     // it before the search for its name answers; that answer clears the
     // page's error, so the division is chosen only once it has come.
-    const searched = owner.web.page.waitForResponse(
-      response => searchedFor(response.url(), '/divisions', extraName),
-      { timeout: 20000 }
-    )
+    const { network } = owner.web
+    const since = await network.mark()
     await owner.fill('Search by name or city', extraName)
-    await (await searched).text()
+    await network.waitForResponse(
+      {
+        url: '/divisions',
+        where: request => searchedFor(request.url, '/divisions', extraName)
+      },
+      { since, timeout: 20000, need: 'finished' }
+    )
     await owner.press(`Choose ${extraName}`)
     await owner.text('Two or more parent divisions must share a league')
     for (const name of [ids.standaloneDivisionName, extraName]) {
