@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  A switch's knob: AppCompat's own colour while it is on, and its light
+  theme's greys while it is off or disabled, in dark mode too.
+-->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_enabled="false" android:color="#BDBDBD" />
+    <item android:state_checked="true" android:color="?attr/colorControlActivated" />
+    <item android:color="#F1F1F1" />
+</selector>
