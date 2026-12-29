@@ -3,11 +3,15 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act, Profiler } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { AccessibilityInfo, Animated } from 'react-native'
+import { AccessibilityInfo, Animated, ScrollView } from 'react-native'
 
+import { propsOf, stateAbove } from '../../test/fiberProps'
 import { type HeldClock, holdClock } from '../../test/heldClock'
 import { windowSize } from '../../test/tessTestKit'
-import { SceneShownProvider } from '../components/sceneShown'
+import {
+  SceneCoveredProvider,
+  SceneShownProvider
+} from '../components/sceneShown'
 import { resetMotionPreference } from '../components/useMotionPreference'
 import { inWindow, UndoTicker, WordTicker } from './UndoTicker'
 
@@ -34,7 +38,11 @@ async function settle(ms = 5): Promise<void> {
   })
 }
 
-async function draw(ticker: React.ReactElement, shown: boolean): Promise<void> {
+async function draw(
+  ticker: React.ReactElement,
+  shown: boolean,
+  covered = false
+): Promise<void> {
   if (root == null) {
     host = document.createElement('div')
     document.body.appendChild(host)
@@ -43,14 +51,16 @@ async function draw(ticker: React.ReactElement, shown: boolean): Promise<void> {
   await act(async () => {
     root!.render(
       <SceneShownProvider value={shown}>
-        <Profiler
-          id="ticker"
-          onRender={() => {
-            commits++
-          }}
-        >
-          {ticker}
-        </Profiler>
+        <SceneCoveredProvider value={covered}>
+          <Profiler
+            id="ticker"
+            onRender={() => {
+              commits++
+            }}
+          >
+            {ticker}
+          </Profiler>
+        </SceneCoveredProvider>
       </SceneShownProvider>
     )
   })
@@ -60,7 +70,8 @@ async function draw(ticker: React.ReactElement, shown: boolean): Promise<void> {
 async function render(
   text = WORDS,
   enabled = true,
-  shown = true
+  shown = true,
+  covered = false
 ): Promise<void> {
   await draw(
     <UndoTicker
@@ -69,8 +80,22 @@ async function render(
       style={{ fontSize: 12 }}
       testID="ticker"
     />,
-    shown
+    shown,
+    covered
   )
+}
+
+/** The screen is on its way out, or drawn beneath a drag back: in view still. */
+const leave = async (): Promise<void> => {
+  await render(WORDS, true, false)
+}
+/** The screen is out of sight beneath the top. */
+const cover = async (): Promise<void> => {
+  await render(WORDS, true, false, true)
+}
+/** The screen is the one on show again. */
+const comeBack = async (): Promise<void> => {
+  await render()
 }
 
 const part = (testID: string): HTMLElement =>
@@ -119,6 +144,47 @@ async function travel(): Promise<void> {
   expect(await after(1000)).closeTo(-24, 0.5)
 }
 
+/**
+ * Counts how often a move of the words is started from a read of where they
+ * are, which on a phone holds up the app until the UI thread answers. The
+ * reads that draw each frame are the UI thread's own, and are not counted.
+ */
+function countReads(): { count: number } {
+  const reads = { count: 0 }
+  const shared = stateAbove<{ value: unknown }>(
+    part('ticker-motion'),
+    held =>
+      (held as { _isReanimatedSharedValue?: true } | null)
+        ?._isReanimatedSharedValue === true
+  )
+  const { get, set } = Object.getOwnPropertyDescriptor(shared, 'value')!
+  // A read counts once the same turn goes on to start a move.
+  let read = false
+  Object.defineProperty(shared, 'value', {
+    configurable: true,
+    get: () => {
+      read = true
+      queueMicrotask(() => {
+        read = false
+      })
+      return get!.call(shared)
+    },
+    set: (next: unknown) => {
+      if (read) reads.count++
+      set!.call(shared, next)
+    }
+  })
+  return reads
+}
+
+/** The same words a second into their way back, 96 px from their start. */
+async function travelBack(): Promise<void> {
+  await travel()
+  expect(await after(4000)).equals(-120)
+  await after(2000)
+  expect(await after(1000)).closeTo(-96, 0.5)
+}
+
 describe('undo ticker', () => {
   beforeEach(async () => {
     // A phone's window: the viewport is on screen until a test moves it.
@@ -158,7 +224,7 @@ describe('undo ticker', () => {
     expect(inWindow({ ...box, x: 10, y: 800 }, window)).equals(false)
   })
 
-  it('waits, travels at one speed to the end of the words, waits there, starts over and measures again', async () => {
+  it('waits, travels at one speed to the end of the words, waits there, travels back and measures again', async () => {
     await render()
     await measure(100, 220)
     expect(measures).equals(1)
@@ -168,7 +234,16 @@ describe('undo ticker', () => {
     expect(await after(1000)).closeTo(-48, 0.5)
     expect(await after(3000), 'the end').equals(-120)
     expect(await after(1900), 'the pause at the end').equals(-120)
-    expect(measures).equals(1)
+    expect(await after(100), 'the way back starts at the end').equals(-120)
+    // Back at the pace it left at, never turning.
+    let last = -120
+    for (let step = 1; step <= 49; step++) {
+      const now = await after(100)
+      expect(now - last, `step ${step} of the way back`).closeTo(2.4, 0.1)
+      last = now
+      if (step === 10) expect(now, 'a second on').closeTo(-96, 0.5)
+    }
+    expect(measures, 'one look for the whole pass').equals(1)
     expect(await after(100)).equals(0)
     expect(measures).equals(2)
     expect(await after(900), 'the next pause').equals(0)
@@ -217,9 +292,21 @@ describe('undo ticker', () => {
     await travel()
     place = { x: 0, y: -500 }
     expect(await after(4000)).equals(-120)
-    expect(await after(2000)).equals(0)
+    expect(await after(2000)).equals(-120)
+    expect(measures).equals(1)
+    expect(await after(5000), 'its way back is part of it').equals(0)
     expect(measures).equals(2)
     await after(1000)
+    expect(await after(2000)).equals(0)
+  })
+
+  it('finishes its way back when moved off screen during it, and starts no other pass', async () => {
+    await travelBack()
+    place = { x: 0, y: -500 }
+    expect(await after(4000)).equals(0)
+    expect(measures).equals(2)
+    await after(1000)
+    expect(measures, 'it looks again each start pause').equals(3)
     expect(await after(2000)).equals(0)
   })
 
@@ -248,7 +335,58 @@ describe('undo ticker', () => {
     // At the same speed, to the same end.
     expect(await after(1000)).closeTo(held - 24, 0.5)
     expect(await after(3000)).equals(-120)
-    expect(await after(2000)).equals(0)
+    expect(await after(2000)).equals(-120)
+    expect(await after(5000)).equals(0)
+  })
+
+  it('goes on towards its start when it was held on the way back', async () => {
+    await travelBack()
+    const held = at()
+    await render(WORDS, false)
+    expect(await after(5000)).equals(held)
+    await render(WORDS, true)
+    expect(await after(900), 'a pause first').equals(held)
+    await after(100)
+    expect(await after(1000)).closeTo(held + 24, 0.5)
+    expect(await after(3000)).equals(0)
+    // The next pass goes out.
+    await after(1000)
+    expect(await after(1000)).closeTo(-24, 0.5)
+  })
+
+  it('reads where its words are only to go on from where they were held', async () => {
+    await travel()
+    const reads = countReads()
+    expect(await after(4000)).equals(-120)
+    await after(2000)
+    expect(await after(1000)).closeTo(-96, 0.5)
+    expect(await after(4000)).equals(0)
+    await after(1000)
+    expect(await after(1000)).closeTo(-24, 0.5)
+    expect(reads.count, 'a round left alone').equals(0)
+
+    const held = at()
+    await render(WORDS, false)
+    await render(WORDS, true)
+    // Reanimated stops the words where they are with a read of its own.
+    reads.count = 0
+    await after(1000)
+    expect(await after(1000)).closeTo(held - 24, 0.5)
+    expect(reads.count, 'going on').equals(1)
+  })
+
+  it('waits at the end again when it was held there, and then travels back', async () => {
+    await travel()
+    expect(await after(4000)).equals(-120)
+    await after(1000)
+    await render(WORDS, false)
+    expect(await after(5000)).equals(-120)
+    await render(WORDS, true)
+    expect(await after(1000)).equals(-120)
+    expect(await after(1900), 'the pause at the end').equals(-120)
+    await after(100)
+    expect(await after(1000)).closeTo(-96, 0.5)
+    expect(await after(4000)).equals(0)
   })
 
   it('goes on from its place only once, when it is held again before it does', async () => {
@@ -289,6 +427,43 @@ describe('undo ticker', () => {
     await measure(300, 240)
     await after(16)
     expect(await after(3000), 'words that fit').equals(0)
+  })
+
+  /** What sends the words to their start at once, and back on show after. */
+  const restarts: Array<[string, () => Promise<void>, () => Promise<void>]> = [
+    [
+      'other words',
+      async () => {
+        await render('Another scoring description')
+      },
+      async () => undefined
+    ],
+    [
+      'other room',
+      async () => {
+        await measure(90, 240)
+      },
+      async () => undefined
+    ],
+    ['a covered screen', cover, comeBack]
+  ]
+  for (const [what, change, showAgain] of restarts)
+    it(`starts over from part way back with ${what}, and goes out next`, async () => {
+      await travelBack()
+      await change()
+      expect(await after(16)).equals(0)
+      await showAgain()
+      await after(1000)
+      expect(await after(1000)).closeTo(-24, 0.5)
+    })
+
+  it('leaves a tap on the words to the row around them, with the keyboard up too', async () => {
+    await render()
+    expect(
+      propsOf<{ keyboardShouldPersistTaps?: string }>(ScrollView).map(
+        props => props.keyboardShouldPersistTaps
+      )
+    ).deep.equals(['always'])
   })
 
   it('takes Reduce Motion from whoever draws it, and asks nothing itself', async () => {
@@ -334,6 +509,7 @@ describe('undo ticker', () => {
       expect(await framesIn(1900), 'the pause at the end').equals(0)
       expect(at()).equals(-120)
       await after(100)
+      expect(await after(5000)).equals(0)
       expect(await framesIn(900), 'the next pause').equals(0)
       await render(WORDS, false)
       expect(await framesIn(5000), 'not enabled').equals(0)
@@ -361,30 +537,89 @@ describe('undo ticker', () => {
   it('stands down on a screen not shown, and looks again when it shows', async () => {
     await travel()
     // Covered by a page pushed over it: back at its start, and no more checks.
-    await render(undefined, true, false)
+    await cover()
     expect(await after(16)).equals(0)
     const before = measures
     expect(await after(4000)).equals(0)
     expect(measures).equals(before)
     // Shown again, it measures at once and pans after the start pause.
-    await render(undefined, true, true)
+    await comeBack()
     expect(measures).equals(before + 1)
     await after(1000)
     expect(await after(1000)).lessThan(0)
   })
 
-  it('stops, and looks no more, when its control unmounts', async () => {
-    await travel()
-    const motion = part('ticker-motion')
-    const held = motion.style.transform
-    const before = measures
-    await act(async () => {
-      root!.unmount()
-      root = undefined
+  for (const [way, start] of [
+    ['out', travel],
+    ['back', travelBack]
+  ] as const) {
+    it(`holds its place on the way ${way} while its screen slides out, and starts over once that is covered`, async () => {
+      await start()
+      const held = at()
+      const before = measures
+      await leave()
+      expect(at(), 'the first frame').equals(held)
+      for (let ms = 0; ms < 500; ms += 50)
+        expect(await after(50), `${ms} ms on`).equals(held)
+      await cover()
+      expect(await after(16), 'covered').equals(0)
+      expect(await after(5000)).equals(0)
+      expect(measures, 'no look while it is not shown').equals(before)
+      // Beneath a drag back, let go, and beneath the one that ends in a pop.
+      await leave()
+      expect(at(), 'beneath a drag').equals(0)
+      expect(await after(2000)).equals(0)
+      await cover()
+      await leave()
+      expect(await after(500)).equals(0)
+      await comeBack()
+      expect(at()).equals(0)
+      expect(await after(900), 'a pause first').equals(0)
+      await after(100)
+      expect(await after(1000), 'a round from its start').closeTo(-24, 0.5)
     })
-    await clock.frame(10000)
-    await settle()
-    expect(motion.style.transform).equals(held)
-    expect(measures).equals(before)
+
+    it(`goes on ${way} from its place when its screen turns round before it is covered`, async () => {
+      await start()
+      const held = at()
+      await leave()
+      await after(100)
+      await comeBack()
+      expect(at()).equals(held)
+      expect(await after(900), 'a pause first').equals(held)
+      await after(100)
+      expect(await after(1000)).closeTo(
+        way === 'out' ? held - 24 : held + 24,
+        0.5
+      )
+    })
+  }
+
+  it('holds the end of its words while its screen slides out during the pause there', async () => {
+    await travel()
+    expect(await after(4000)).equals(-120)
+    await leave()
+    expect(await after(3000)).equals(-120)
+    await cover()
+    expect(await after(16)).equals(0)
   })
+
+  for (const [way, start] of [
+    ['out', travel],
+    ['back', travelBack]
+  ] as const)
+    it(`stops, and looks no more, when its control unmounts on the way ${way}`, async () => {
+      await start()
+      const motion = part('ticker-motion')
+      const held = motion.style.transform
+      const before = measures
+      await act(async () => {
+        root!.unmount()
+        root = undefined
+      })
+      await clock.frame(10000)
+      await settle()
+      expect(motion.style.transform).equals(held)
+      expect(measures).equals(before)
+    })
 })

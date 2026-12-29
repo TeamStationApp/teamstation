@@ -2,6 +2,7 @@
 interface Fiber {
   elementType: unknown
   memoizedProps: unknown
+  memoizedState: unknown
   stateNode: unknown
   key: string | null
   child: Fiber | null
@@ -110,4 +111,24 @@ export function motionAbove(node: Element): {
     if (at.key != null) return { key: at.key, props }
   }
   return first ?? { key: null, props: {} }
+}
+
+/**
+ * The first value `wanted` picks among what the components above `node` keep
+ * in their hooks, from the nearest one up.
+ */
+export function stateAbove<S>(
+  node: Element,
+  wanted: (held: unknown) => boolean
+): S {
+  interface Hook {
+    memoizedState: unknown
+    next?: Hook | null
+  }
+  for (const at of pathOf(node)) {
+    let hook = at.memoizedState as Hook | null
+    for (; hook != null; hook = hook.next ?? null)
+      if (wanted(hook.memoizedState)) return hook.memoizedState as S
+  }
+  throw new Error('no component above the node keeps such a value')
 }

@@ -8,6 +8,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { recordPage } from '../../../core/video'
 import { assessmentDay } from '../../../rigs/league/assessmentDay'
 import {
   addedIs,
@@ -240,22 +241,209 @@ async function tickerAndPills(ctx: HarnessContext): Promise<void> {
   writeFileSync(ctx.artifact('result-lines.log'), log.join('\n') + '\n')
 }
 
+/** The size the line's return is read at: a phone's. */
+const PHONE = { width: 402, height: 874 }
+/** The pace a line moves at, out and back, in CSS pixels a second. */
+const PACE = 24
+/** One frame: its time in milliseconds, and the line's place, 0 at its start. */
+type Frame = [number, number]
+
+/** The page's own notes of the line's frames, kept on its window. */
+interface FramePage {
+  lineFrames: Frame[]
+}
+
+/**
+ * In the page: brings `wanted`'s row to the middle of the window, and notes
+ * the place of its associations line in every frame from now on.
+ */
+function noteFrames(wanted: string): boolean {
+  const card = [
+    ...document.querySelectorAll('[data-testid="search-result-row"]')
+  ].find(row => {
+    const open = row.querySelector('[aria-label^="Open "]')
+    return (
+      open !== null &&
+      String(open.getAttribute('aria-label')).startsWith('Open ' + wanted)
+    )
+  })
+  if (card === undefined) return false
+  const line = card.querySelector(
+    '[data-testid="search-result-associations-motion"]'
+  )
+  if (line === null) return false
+  card.scrollIntoView({ block: 'center' })
+  const frames: Frame[] = []
+  const page = window as unknown as FramePage
+  page.lineFrames = frames
+  const note = (at: number): void => {
+    frames.push([at, new DOMMatrix(getComputedStyle(line).transform).m41])
+    requestAnimationFrame(note)
+  }
+  requestAnimationFrame(note)
+  return true
+}
+
+/** Opens Search at a phone's size and starts noting Quorra Longline's line. */
+async function watchLine(
+  ctx: HarnessContext,
+  world: FixtureManifest
+): Promise<WebSession> {
+  const web = await signedIn(ctx, world, 'ada', PHONE, {
+    clock: false
+  })
+  await searchTerm(ctx, web)
+  expect(
+    await web.web.evaluate(noteFrames, 'Quorra Longline'),
+    'the long line is on the page'
+  ).equals(true)
+  return web
+}
+
+/** Every frame noted so far. */
+async function framesOf(web: WebSession): Promise<Frame[]> {
+  return await web.web.evaluate(
+    () => (window as unknown as FramePage).lineFrames
+  )
+}
+
+/**
+ * A long line goes out to its end, holds, comes back to its start at the
+ * pace it left at, frame by frame, and goes out again.
+ */
+async function lineReturns(ctx: HarnessContext): Promise<void> {
+  const world = await ctx.fixture('umpire-league')
+  await seedResultLines(ctx, world, { crowd: 0, members: 0 })
+  const web = await watchLine(ctx, world)
+  const distance = await web.web.evaluate(() => {
+    const line = [
+      ...document.querySelectorAll<HTMLElement>(
+        '[data-testid="search-result-associations"]'
+      )
+    ].find(node => String(node.textContent).startsWith('Guardian'))
+    if (line === undefined) return 0
+    const clip = line.closest(
+      '[data-testid="search-result-associations-viewport"]'
+    )
+    if (clip === null) return 0
+    return line.scrollWidth - clip.getBoundingClientRect().width
+  })
+  expect(distance, 'the line overflows its row').greaterThan(PACE)
+  // The line is some 80 seconds long each way.
+  const oneWay = (distance / PACE) * 1000
+  const patience = Math.ceil(oneWay + 30000)
+  await web.web.waitFor(
+    (near: number) => {
+      const { lineFrames } = window as unknown as FramePage
+      return lineFrames[lineFrames.length - 1][1] <= near
+    },
+    { timeout: patience, pollMs: 250 },
+    -(distance - 3 * PACE)
+  )
+  const film = await recordPage(
+    web,
+    ctx.artifact('second-line-return-after.mp4')
+  )
+  let frames: Frame[]
+  try {
+    // Back at its start, and three seconds into the pass after.
+    await web.web.waitFor(
+      (gone: number) => {
+        const { lineFrames } = window as unknown as FramePage
+        let end = 0
+        for (let i = 1; i < lineFrames.length; i++)
+          if (lineFrames[i][1] < lineFrames[end][1]) end = i
+        let home = end
+        while (home < lineFrames.length && lineFrames[home][1] < -0.5) home++
+        return (
+          home < lineFrames.length &&
+          lineFrames[lineFrames.length - 1][1] <= -gone
+        )
+      },
+      { timeout: patience, pollMs: 500 },
+      2 * PACE
+    )
+    frames = await framesOf(web)
+  } catch (error) {
+    await film.stopAfterFailure()
+    throw error
+  }
+  await film.stop()
+
+  const end = Math.min(...frames.map(([, x]) => x))
+  const atEnd = frames.findIndex(([, x]) => x < end + 0.5)
+  const leaves = frames.findIndex(([, x], i) => i > atEnd && x > end + 0.5)
+  const home = frames.findIndex(([, x], i) => i >= leaves && x > -0.5)
+  const back = frames.slice(leaves - 1, home + 1)
+  const held = frames[leaves - 1][0] - frames[atEnd][0]
+  const took = frames[home][0] - frames[leaves - 1][0]
+  const near = (from: number, to: number): string =>
+    frames
+      .slice(Math.max(0, from), to)
+      .map(
+        ([at, x]) =>
+          `${(at - frames[atEnd][0]).toFixed(1).padStart(10)} ms ${x.toFixed(1).padStart(10)} px`
+      )
+      .join('\n')
+  writeFileSync(
+    ctx.artifact('line-return.txt'),
+    [
+      `end ${end.toFixed(1)} px; held there ${Math.round(held)} ms; frames between the end and the start: ${back.length - 2}, over ${Math.round(took)} ms`,
+      '',
+      'Leaving the end:',
+      near(leaves - 5, leaves + 10),
+      'Reaching the start:',
+      near(home - 10, home + 5),
+      ''
+    ].join('\n')
+  )
+  writeFileSync(ctx.artifact('line-frames.json'), JSON.stringify(frames))
+  await ctx.checkpoint(
+    'line-returned',
+    {
+      readBack: async () => {
+        expect(end, 'it reached its end').closeTo(-distance, 1.5)
+        expect(held, 'it held there').within(1800, 2600)
+        expect(
+          back.length - 2,
+          'frames between the end and the start'
+        ).at.least(4)
+        for (let i = 1; i < back.length; i++) {
+          const step = back[i][1] - back[i - 1][1]
+          const most = ((back[i][0] - back[i - 1][0]) / 1000) * PACE + 1
+          const where = `the frame at ${back[i][1].toFixed(1)} px`
+          expect(step, `${where} moves toward the start`).at.least(-0.01)
+          expect(step, `${where} keeps the pace`).at.most(most)
+        }
+        expect(took, 'as long as the way out').closeTo(oneWay, oneWay * 0.05)
+        expect(frames[frames.length - 1][1], 'the next pass goes out').lessThan(
+          -PACE
+        )
+      }
+    },
+    web.m
+  )
+  await web.close()
+}
+
 /**
  * Search's rows with a long associations line (E9): each with its kind
  * pill, the line on one panning line that leaves the row one height, still
  * under reduced motion, at desktop and phone width; and the same person in
- * Add players with no kind pill and the same line.
+ * Add players with no kind pill and the same line. `line-returns` reads one
+ * whole pass of the long line, frame by frame.
  */
 export default defineHarness({
   id: 'app-shell/search/result-lines',
   title:
-    'Search rows keep their kind pill and draw long associations on one panning line; Add players draws the same line with no pill',
+    'Search rows keep their kind pill and draw long associations on one line that pans to its end and back; Add players draws the same line with no pill',
   kind: 'e2e',
   covers: [
     'src/app/components/SearchResultRow.tsx',
     'src/app/components/PersonAffiliationLine.tsx',
     'src/app/screens/SearchScreen.tsx',
-    'src/app/assessments/PoolSearch.tsx'
+    'src/app/assessments/PoolSearch.tsx',
+    'src/app/scoring/UndoTicker.tsx'
   ],
   stack: 'isolated',
   fixtures: ['umpire-league'],
@@ -267,9 +455,12 @@ export default defineHarness({
   apps: [],
   secrets: [],
   costUsd: 0,
-  minutes: 6,
+  minutes: 8,
   guards: [],
   faults: ['wrong-data'],
   manual: false,
-  scenarios: { 'ticker-and-pills': tickerAndPills }
+  scenarios: {
+    'ticker-and-pills': tickerAndPills,
+    'line-returns': lineReturns
+  }
 })

@@ -51,6 +51,19 @@ export function centre(bounds: Bounds): { x: number; y: number } {
   }
 }
 
+/**
+ * Where to touch a person's second line, in their row: the middle of the
+ * line's height, a little left of the row's middle, where a short line has
+ * words too. The row is an avatar beside a name and, right under it, the
+ * line, the two centred together; an iPhone's tree shows none of them apart.
+ */
+export function secondLinePoint(row: Bounds): { x: number; y: number } {
+  return {
+    x: Math.round(row.x + row.width * 0.42),
+    y: Math.round(row.y + row.height * 0.66)
+  }
+}
+
 /** The result rows inside `panel`, top to bottom: its boxed nodes labelled `Select …`. */
 export function resultRows(panel: ViewNode | undefined): ViewNode[] {
   return flatten(panel)

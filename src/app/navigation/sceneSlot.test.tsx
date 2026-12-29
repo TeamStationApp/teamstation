@@ -6,7 +6,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import type { ScreenScope } from '../../common/gameSocket'
 import type { ScreenScopeSocket } from '../../common/screenScope'
 import { useBackOverride, useHeaderHandoff } from '../components/headerSlot'
-import { useSceneShown } from '../components/sceneShown'
+import { useSceneCovered, useSceneShown } from '../components/sceneShown'
 import { useSceneTop } from '../components/sceneTop'
 import { useNoticedRead } from '../hooks/useNoticedRead'
 import {
@@ -218,11 +218,13 @@ describe('scene slot', function () {
   describe('scene slot on show', function () {
     const shown = new Map<string, boolean>()
     const tops = new Map<string, boolean>()
+    const hidden = new Map<string, boolean>()
     const mounts = new Map<string, number>()
     const reads = new Map<string, number>()
     function Showing(props: { name: string }): React.ReactElement {
       shown.set(props.name, useSceneShown())
       tops.set(props.name, useSceneTop())
+      hidden.set(props.name, useSceneCovered())
       React.useEffect(() => {
         mounts.set(props.name, (mounts.get(props.name) ?? 0) + 1)
       }, [props.name])
@@ -290,6 +292,84 @@ describe('scene slot', function () {
         beneath: false,
         scorer: false
       })
+    })
+
+    it('is covered only for the covered: no scene on top, leaving, beneath a drag or retained', async function () {
+      await place([
+        { name: 'top', role: 'top' },
+        { name: 'covered', role: 'covered' },
+        { name: 'outgoing', role: 'outgoing' },
+        { name: 'beneath', role: 'beneath' },
+        { name: 'scorer', role: 'retained' }
+      ])
+      expect(Object.fromEntries(hidden)).deep.equals({
+        top: false,
+        covered: true,
+        outgoing: false,
+        beneath: false,
+        scorer: false
+      })
+    })
+
+    it('draws a reader of whether it is covered once for a change of role, and no other screen', async function () {
+      let readers = 0
+      let others = 0
+      function Reader(): null {
+        useSceneCovered()
+        readers++
+        return null
+      }
+      function Other(): null {
+        useSceneShown()
+        useSceneTop()
+        others++
+        return null
+      }
+      // The same elements each time: only a context they read draws them again.
+      const content = (
+        <>
+          <Reader />
+          <Other />
+        </>
+      )
+      const noop = (): void => undefined
+      host = document.createElement('div')
+      document.body.append(host)
+      root = createRoot(host)
+      const drawn: Array<[SceneRole, number, number]> = []
+      for (const role of [
+        'top',
+        'outgoing',
+        'covered',
+        'beneath',
+        'covered',
+        'top'
+      ] as const) {
+        readers = 0
+        others = 0
+        await act(async () => {
+          root!.render(
+            <SceneSlot
+              role={role}
+              headerHeight={0}
+              onHandoff={noop}
+              onBackOverride={noop}
+            >
+              {content}
+            </SceneSlot>
+          )
+        })
+        drawn.push([role, readers, others])
+      }
+      expect(drawn).deep.equals([
+        ['top', 1, 1],
+        // Not covered yet; no longer shown, nor the top.
+        ['outgoing', 0, 1],
+        ['covered', 1, 0],
+        ['beneath', 1, 0],
+        ['covered', 1, 0],
+        ['top', 1, 1]
+      ])
     })
 
     it('says so as the scene is covered and shown again, without remounting it', async function () {

@@ -2,6 +2,8 @@ import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
+import type { FixtureManifest } from '../../../core/fixtures'
+import { keyboardShowing } from '../../../core/keyboard'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
 import { personApi } from '../../../rigs/app-shell/personApi'
@@ -13,6 +15,7 @@ import {
   missingPeople,
   resultRows,
   rowInside,
+  secondLinePoint,
   swipeUpFromRow,
   textFields,
   type ViewNode
@@ -24,9 +27,10 @@ import {
  * sit between the field and the keyboard, scroll to their fifth row and
  * take a tap there; selections, removal, the empty answer and Close behave
  * as on the web, and the accounts chosen are added, read back through the
- * API as him. The app comes from the runner pointed at the stack; the
- * scenario signs in over whoever it holds and opens the team's Add People
- * by the develop build's own link.
+ * API as him. A tap on the second line of a result, the person's guardians,
+ * family and teams, chooses them as a tap on their name does. The app comes
+ * from the runner pointed at the stack; the scenario signs in over whoever it
+ * holds and opens the team's Add People by the develop build's own link.
  *
  * This file and what it imports call no step a cloud phone refuses, so
  * that it may run on one.
@@ -100,15 +104,124 @@ async function results(phone: Phone): Promise<ViewNode | undefined> {
   return findById((await phone.m.hierarchy()) as ViewNode, RESULTS)
 }
 
+/** Whether the results have left the tree, read afresh until they have. */
+async function resultsGone(phone: Phone): Promise<boolean> {
+  // The Android driver can keep a removed portal node in one read.
+  const until = Date.now() + 15000
+  let left = await results(phone)
+  while (left != null && Date.now() < until) {
+    await pause(250)
+    left = await results(phone)
+  }
+  return left == null
+}
+
+/** Signs in as Demo Hawks' administrator and opens the team's Add People. */
+async function openAddPeople(
+  ctx: HarnessContext,
+  world: FixtureManifest
+): Promise<Phone> {
+  const phone = await openPhone(ctx)
+  await ctx.signIn('leagueAdmin', phone.m)
+  await openInApp(
+    phone.m,
+    phone.appId,
+    appLink(`groups/team/${world.ids.teamA}/settings/people`)
+  )
+  await phone.m.assertVisible({ text: 'Add People', timeout: 30000 })
+  return phone
+}
+
+/** Adds the two people chosen, `member0` and `member1`, and reads them back. */
+async function addBoth(
+  ctx: HarnessContext,
+  world: FixtureManifest,
+  { m }: Phone
+): Promise<void> {
+  await m.scrollUntilVisible({
+    element: { id: 'add-people-submit' },
+    centerElement: true,
+    timeout: 15000
+  })
+  await m.tapOn({ id: 'add-people-submit' })
+  await m.assertVisible({ text: addedNotice(2, 0), timeout: 20000 })
+  // The notice leaves by itself after five seconds, which a checkpoint's
+  // own reads of a phone can outlast, so it is asserted above and not
+  // again here.
+  await ctx.checkpoint('accounts-added', {
+    expect: [{ id: 'add-people-submit', absent: true }],
+    readBack: async () => {
+      const api = await personApi(
+        ctx.stack.origin.replace(/\/+$/, ''),
+        world.accounts.leagueAdmin
+      )
+      const answer = await api.get(
+        `/manage/team/${encodeURIComponent(world.ids.teamA)}`
+      )
+      expect(answer.status).equals(200)
+      expect(
+        missingPeople(JSON.parse(answer.text), [
+          world.accounts.member0.userId,
+          world.accounts.member1.userId
+        ]),
+        'added to Demo Hawks'
+      ).deep.equals([])
+    }
+  })
+}
+
+/**
+ * With the keyboard up, a tap on the second line of `member1`, Cal Ripken's
+ * guardian, chooses them; so does one on the name of `member0`.
+ */
+async function secondLineTap(ctx: HarnessContext): Promise<void> {
+  const world = await ctx.fixture('add-people')
+  const phone = await openAddPeople(ctx, world)
+  const { m } = phone
+  const name = (n: number): string => world.ids[`member${n}Name`]
+  expect(world.ids.member1Line, 'the line to touch').equals(
+    'Guardian of Cal Ripken · Demo Owls'
+  )
+  await search(phone, `${world.ids.memberSearch}1`)
+  await m.assertVisible({ text: `Select ${name(1)}`, timeout: 15000 })
+  // The panel eases in: the row is read once it stands still.
+  await pause(1500)
+  const row = resultRows(await results(phone))[0]?.bounds
+  if (row == null) throw new Error('No result row on screen')
+  expect(await keyboardShowing(m), 'the keyboard is up').equals(true)
+  writeFileSync(ctx.artifact('second-line-before.png'), await m.screenshot())
+  const point = secondLinePoint(row)
+  await m.tapOn({ point: `${point.x},${point.y}` })
+  await m.assertVisible({ text: `Remove ${name(1)}`, timeout: 10000 })
+  expect(await resultsGone(phone), 'the results leave').equals(true)
+  await pause(1000)
+  writeFileSync(ctx.artifact('second-line-after.png'), await m.screenshot())
+
+  // A tap on a name does the same.
+  await search(phone, `${world.ids.memberSearch}0`)
+  await m.tapOn({ text: `Select ${name(0)}`, timeout: 15000 })
+  await m.hideKeyboard()
+  await m.waitForAnimationToEnd()
+  await ctx.checkpoint('selections', {
+    expect: [
+      { text: `Remove ${name(0)}` },
+      { text: `Remove ${name(1)}` },
+      { id: RESULTS, absent: true }
+    ]
+  })
+  await addBoth(ctx, world, phone)
+}
+
 export default defineHarness({
   id: 'people/add-people/sheet-device',
   title:
-    'Add People’s account results stay above the keyboard on a phone, scroll to their fifth row, and add the accounts chosen',
+    'Add People’s account results stay above the keyboard on a phone, scroll to their fifth row, take a tap on either of a person’s lines, and add the accounts chosen',
   kind: 'e2e',
   covers: [
     'src/app/screens/AddPeopleScreen.tsx',
     'src/app/screens/PeopleAccountSearch.tsx',
     'src/app/chat/ChatOverlayHost.tsx',
+    'src/app/scoring/UndoTicker.tsx',
     'src/server/users/peopleCandidates.ts'
   ],
   stack: 'isolated',
@@ -138,15 +251,8 @@ export default defineHarness({
       const world = await ctx.fixture('add-people')
       const prefix = world.ids.memberSearch
       const name = (n: number): string => world.ids[`member${n}Name`]
-      const phone = await openPhone(ctx)
+      const phone = await openAddPeople(ctx, world)
       const { m } = phone
-      await ctx.signIn('leagueAdmin', m)
-      await openInApp(
-        m,
-        phone.appId,
-        appLink(`groups/team/${world.ids.teamA}/settings/people`)
-      )
-      await m.assertVisible({ text: 'Add People', timeout: 30000 })
 
       // Five results between the field and the keyboard; the fifth is
       // reached by scrolling the panel itself.
@@ -235,15 +341,10 @@ export default defineHarness({
       await search(phone, 'Nobody')
       await m.assertVisible({ text: 'No accounts match', timeout: 15000 })
       await m.tapOn({ text: 'Close account results' })
-      // The Android driver can keep a removed portal node in one read:
-      // fresh reads, until it has really left.
-      const until = Date.now() + 15000
-      let left = await results(phone)
-      while (left != null && Date.now() < until) {
-        await pause(250)
-        left = await results(phone)
-      }
-      expect(left, 'dismissed results leave the tree').equals(undefined)
+      expect(
+        await resultsGone(phone),
+        'dismissed results leave the tree'
+      ).equals(true)
       await m.tapOn({ text: 'Clear Search users' })
       await m.hideKeyboard()
       await m.tapOn({ text: `Remove ${name(0)}` })
@@ -260,36 +361,8 @@ export default defineHarness({
         ]
       })
 
-      await m.scrollUntilVisible({
-        element: { id: 'add-people-submit' },
-        centerElement: true,
-        timeout: 15000
-      })
-      await m.tapOn({ id: 'add-people-submit' })
-      await m.assertVisible({ text: addedNotice(2, 0), timeout: 20000 })
-      // The notice leaves by itself after five seconds, which a checkpoint's
-      // own reads of a phone can outlast, so it is asserted above and not
-      // again here.
-      await ctx.checkpoint('accounts-added', {
-        expect: [{ id: 'add-people-submit', absent: true }],
-        readBack: async () => {
-          const api = await personApi(
-            ctx.stack.origin.replace(/\/+$/, ''),
-            world.accounts.leagueAdmin
-          )
-          const answer = await api.get(
-            `/manage/team/${encodeURIComponent(world.ids.teamA)}`
-          )
-          expect(answer.status).equals(200)
-          expect(
-            missingPeople(JSON.parse(answer.text), [
-              world.accounts.member0.userId,
-              world.accounts.member1.userId
-            ]),
-            'added to Demo Hawks'
-          ).deep.equals([])
-        }
-      })
-    }
+      await addBoth(ctx, world, phone)
+    },
+    'second-line-tap': secondLineTap
   }
 })

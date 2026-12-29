@@ -12,6 +12,7 @@ import {
   translationOf
 } from '../../test/frameClock'
 import { useHeaderHandoff } from '../components/headerSlot'
+import { useSceneCovered } from '../components/sceneShown'
 import {
   backGestureHandlers,
   type StackDragControls,
@@ -1489,6 +1490,55 @@ describe('stack navigator', function () {
       })
       await advance(16)
       expect(offset('player').x).closeTo(player + width() * 0.1, 1)
+    })
+
+    it('says a screen is covered only once it is out of sight, a drag begun mid-push and let go included', async function () {
+      const said: boolean[] = []
+      function Told(): null {
+        const now = useSceneCovered()
+        useEffect(() => {
+          said.push(now)
+        }, [now])
+        return null
+      }
+      const team = { ...scene('team'), node: <Told /> }
+      const controls = createRef<StackDragControls>()
+      await start(team)
+      await show(
+        {
+          top: scene('player', { depth: 2 }),
+          dragControls: controls,
+          renderBelow: () => team,
+          onSwipeBack: () => undefined
+        },
+        { direction: 'forward' }
+      )
+      await advance(96)
+      await act(async () => {
+        controls.current!.begin()
+        controls.current!.move(20)
+      })
+      // Held under the finger well past the end of any push.
+      await advance(COVER_MS * 2)
+      expect(wrapper('team')!.dataset.sceneRole).equals('beneath')
+      expect(said, 'in view').deep.equals([false])
+      await act(async () => {
+        controls.current!.release(20, 0)
+      })
+      await advance(16)
+      expect(said, 'springing back').deep.equals([false])
+      await advance(300)
+      expect(covered()).deep.equals(['team'])
+      expect(said, 'out of sight').deep.equals([false, true])
+      // Popped: in view from the first frame of the way back.
+      await show(
+        { top: team, renderBelow: () => undefined, onSwipeBack: undefined },
+        { direction: 'back' }
+      )
+      expect(said, 'coming back').deep.equals([false, true, false])
+      await advance(PUSH_MS + 32)
+      expect(sceneKeys()).deep.equals(['team'])
+      expect(said).deep.equals([false, true, false])
     })
 
     it('decides a drag begun mid-push on where the top stands', async function () {

@@ -11676,14 +11676,15 @@
       "file": "e2e/tests/app-shell/search/pill-device.e2e.ts"
     },
     {
-      "id": "app-shell/search/result-lines#ticker-and-pills",
-      "title": "Search rows keep their kind pill and draw long associations on one panning line; Add players draws the same line with no pill",
+      "id": "app-shell/search/result-lines#line-returns",
+      "title": "Search rows keep their kind pill and draw long associations on one line that pans to its end and back; Add players draws the same line with no pill",
       "kind": "e2e",
       "covers": [
         "src/app/components/SearchResultRow.tsx",
         "src/app/components/PersonAffiliationLine.tsx",
         "src/app/screens/SearchScreen.tsx",
-        "src/app/assessments/PoolSearch.tsx"
+        "src/app/assessments/PoolSearch.tsx",
+        "src/app/scoring/UndoTicker.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -11703,7 +11704,45 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 6,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "app-shell/search/result-lines",
+      "file": "e2e/tests/app-shell/search/result-lines.e2e.ts"
+    },
+    {
+      "id": "app-shell/search/result-lines#ticker-and-pills",
+      "title": "Search rows keep their kind pill and draw long associations on one line that pans to its end and back; Add players draws the same line with no pill",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/SearchResultRow.tsx",
+        "src/app/components/PersonAffiliationLine.tsx",
+        "src/app/screens/SearchScreen.tsx",
+        "src/app/assessments/PoolSearch.tsx",
+        "src/app/scoring/UndoTicker.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
       "guards": [],
       "faults": [
         "wrong-data"
@@ -36049,13 +36088,72 @@
     },
     {
       "id": "people/add-existing/add-player-device#keyboard",
-      "title": "Add Player’s field rides the keyboard on a phone while its header stays put, and Add to Roster stays above it",
+      "title": "Add Player’s field rides the keyboard on a phone while its header stays put, a player’s second line takes a tap over it, and Add to Roster stays above it",
       "kind": "e2e",
       "covers": [
         "src/app/screens/AddPlayerScene.tsx",
         "src/app/screens/KeyboardForm.native.tsx",
         "src/app/screens/SearchFieldDock.tsx",
         "src/app/components/SearchField.tsx",
+        "src/app/components/CandidateCard.tsx",
+        "src/app/scoring/UndoTicker.tsx",
+        "src/app/components/keyboardControllerOwner.native.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "search"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "people/add-existing/add-player-device",
+      "file": "e2e/tests/people/add-existing/add-player-device.e2e.ts"
+    },
+    {
+      "id": "people/add-existing/add-player-device#second-line-tap",
+      "title": "Add Player’s field rides the keyboard on a phone while its header stays put, a player’s second line takes a tap over it, and Add to Roster stays above it",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AddPlayerScene.tsx",
+        "src/app/screens/KeyboardForm.native.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
+        "src/app/components/SearchField.tsx",
+        "src/app/components/CandidateCard.tsx",
+        "src/app/scoring/UndoTicker.tsx",
         "src/app/components/keyboardControllerOwner.native.ts"
       ],
       "stack": "isolated",
@@ -36308,13 +36406,75 @@
       "file": "e2e/tests/people/add-people/sheet.e2e.ts"
     },
     {
-      "id": "people/add-people/sheet-device#select-above-keyboard",
-      "title": "Add People’s account results stay above the keyboard on a phone, scroll to their fifth row, and add the accounts chosen",
+      "id": "people/add-people/sheet-device#second-line-tap",
+      "title": "Add People’s account results stay above the keyboard on a phone, scroll to their fifth row, take a tap on either of a person’s lines, and add the accounts chosen",
       "kind": "e2e",
       "covers": [
         "src/app/screens/AddPeopleScreen.tsx",
         "src/app/screens/PeopleAccountSearch.tsx",
         "src/app/chat/ChatOverlayHost.tsx",
+        "src/app/scoring/UndoTicker.tsx",
+        "src/server/users/peopleCandidates.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "add-people"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved",
+        "wrong-data",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "people/add-people/sheet-device",
+      "file": "e2e/tests/people/add-people/sheet-device.e2e.ts"
+    },
+    {
+      "id": "people/add-people/sheet-device#select-above-keyboard",
+      "title": "Add People’s account results stay above the keyboard on a phone, scroll to their fifth row, take a tap on either of a person’s lines, and add the accounts chosen",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AddPeopleScreen.tsx",
+        "src/app/screens/PeopleAccountSearch.tsx",
+        "src/app/chat/ChatOverlayHost.tsx",
+        "src/app/scoring/UndoTicker.tsx",
         "src/server/users/peopleCandidates.ts"
       ],
       "stack": "isolated",

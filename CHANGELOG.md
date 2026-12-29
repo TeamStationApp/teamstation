@@ -18,6 +18,8 @@
 - fixed: After a name save in League, Team or Division Settings that got no answer, the old name can be saved again
 - fixed: In a browser, the last card of a page's tab shows its whole shadow, instead of having it cut off along the bottom
 - fixed: On an Android phone in dark mode, a switch that is off shows its track, instead of its knob alone
+- fixed: With the keyboard up, a tap on the second line of a person in a list, such as Add People's results, chooses them, instead of only closing the keyboard
+- fixed: A line of words too long for its place, such as the one under a person's name, travels back to its start, instead of jumping there, and keeps its place while its screen slides away
 - fixed: Adding an existing player from Set Team Rosters or Coach Game says who was notified once the add reaches the server, also when the add was made offline
 - fixed: On a tablet or computer, Coach Game's confirmations stand above its Cancel and Save Rosters buttons instead of over them
 - changed: On a player's page, the cards stand a little farther apart, the same distance as the page's side margins on a phone

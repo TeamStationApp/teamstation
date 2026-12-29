@@ -82,16 +82,17 @@ export const GPU_SCREENS = [
 
 /**
  * Files kept with the scoring screens that draw nothing in 3D: the drag
- * engine, shared with flat lists (a draft's Team order), and the roster's
- * list. A spec that names these files, and nothing else of the 3D screens,
- * needs no GPU.
+ * engine and the moving line of words, both shared with flat lists (a
+ * draft's Team order, a search's results), and the roster's list. A spec that
+ * names these files, and nothing else of the 3D screens, needs no GPU.
  */
 export const FLAT_FILES: readonly string[] = [
   'src/app/scoring/RosterDrag.tsx',
   'src/app/scoring/RosterDragContext.tsx',
   'src/app/scoring/rosterGesture.ts',
   'src/app/scoring/edgeScroll.ts',
-  'src/app/scoring/EditRosterList.tsx'
+  'src/app/scoring/EditRosterList.tsx',
+  'src/app/scoring/UndoTicker.tsx'
 ]
 
 export function isCapability(value: string): value is Capability {
