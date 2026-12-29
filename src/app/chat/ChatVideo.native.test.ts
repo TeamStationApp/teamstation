@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act, useImperativeHandle } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
-import type { ChatVideoProps } from './chatVideoProps'
+import type { ChatPlayer, ChatVideoProps } from './chatVideoProps'
 
 /**
  * The phone's video twin, as a phone loads it: `react-native-video`, the
@@ -12,17 +12,10 @@ import type { ChatVideoProps } from './chatVideoProps'
  */
 const video = require.resolve('react-native-video')
 const native = require.resolve('react-native')
-const themeModule = require.resolve('../theme/ThemeContext')
 const sceneModule = require.resolve('../components/sceneShown')
 const heldModule = require.resolve('./HeldContent')
 const twin = require.resolve('./ChatVideo.native')
-const replaced = [video, native, themeModule, sceneModule, heldModule, twin]
-
-const theme = {
-  rem: (size: number) => size * 16,
-  radiusRem: 0.75,
-  videoBackgroundColor: '#000000'
-}
+const replaced = [video, native, sceneModule, heldModule, twin]
 
 interface PlayerProps {
   accessibilityLabel: string
@@ -36,6 +29,11 @@ interface PlayerProps {
   onFullscreenPlayerWillPresent: () => void
   onFullscreenPlayerDidDismiss: () => void
   onPictureInPictureStatusChanged: (event: { isActive: boolean }) => void
+  onReadyForDisplay: () => void
+  onLoad: (event: {
+    naturalSize: { width: number; height: number; orientation: string }
+  }) => void
+  onError: () => void
 }
 
 function cached(path: string, exports: unknown): void {
@@ -117,7 +115,6 @@ describe('an opened chat video on a phone', function () {
   async function shown(os: 'ios' | 'android'): Promise<void> {
     cached(video, { __esModule: true, default: Video })
     cached(native, { AppState: app, Platform: { OS: os } })
-    cached(themeModule, { useTheme: () => theme })
     cached(sceneModule, { useSceneShown: () => scene })
     cached(heldModule, { useHeldShown: () => !held })
     const { ChatVideo } = require('./ChatVideo.native') as {
@@ -151,12 +148,15 @@ describe('an opened chat video on a phone', function () {
       for (const hear of states) hear(state)
     })
   }
-  const hide = async (now: boolean): Promise<void> => {
+  const hide = async (
+    now: boolean,
+    props?: Partial<ChatVideoProps>
+  ): Promise<void> => {
     held = now
-    await draw()
+    await draw(props)
   }
 
-  it('plays the decrypted cache file in the platform player, contained in its rounded box', async function () {
+  it('plays the decrypted cache file in the platform player, contained in its box', async function () {
     await shown('ios')
     expect(player).deep.include({
       accessibilityLabel: 'Video from Blair B',
@@ -164,12 +164,7 @@ describe('an opened chat video on a phone', function () {
       controls: true,
       paused: false,
       resizeMode: 'contain',
-      style: {
-        width: 320,
-        height: 180,
-        borderRadius: 12,
-        backgroundColor: '#000000'
-      }
+      style: { width: 320, height: 180 }
     })
   })
 
@@ -328,6 +323,121 @@ describe('an opened chat video on a phone', function () {
       player!.onPictureInPictureStatusChanged({ isActive: true })
     })
     expect(calls).deep.equals(['pause', 'resume'])
+  })
+
+  it('tells of its first frame, of a failure and of its own full screen', async function () {
+    await shown('android')
+    const told: unknown[] = []
+    await draw({
+      onShows: () => told.push('shows'),
+      onError: () => told.push('error'),
+      onFullscreen: full => told.push(full)
+    })
+    player!.onReadyForDisplay()
+    player!.onError()
+    player!.onFullscreenPlayerWillPresent()
+    player!.onFullscreenPlayerDidDismiss()
+    expect(told).deep.equals(['shows', 'error', true, false])
+  })
+
+  it('tells the size of its picture, the way it stands', async function () {
+    await shown('ios')
+    const told: unknown[] = []
+    await draw({ onSize: size => told.push(size) })
+    for (const [width, height, orientation] of [
+      [640, 360, 'landscape'],
+      [1920, 1080, 'portrait'],
+      [1080, 1920, 'portrait'],
+      [0, 0, 'landscape']
+    ] as const)
+      player!.onLoad({ naturalSize: { width, height, orientation } })
+    expect(told).deep.equals([
+      { width: 640, height: 360 },
+      { width: 1080, height: 1920 },
+      { width: 1080, height: 1920 }
+    ])
+  })
+
+  describe('as the viewer stops it', function () {
+    const own = React.createRef<ChatPlayer>()
+    async function playing(os: 'ios' | 'android'): Promise<void> {
+      await shown(os)
+      await draw({ player: own })
+      await report(true, 3)
+      calls = []
+    }
+    const closed = async (plays: boolean): Promise<void> => {
+      await act(async () => {
+        own.current!.sheetClosed(plays)
+      })
+    }
+
+    it('is told to pause before every sheet, and plays on after it only if it was playing', async function () {
+      await playing('android')
+      await report(false, 4)
+      await later(320)
+      own.current!.pauseForSheet()
+      await closed(true)
+      expect(calls, 'paused by its own controls').deep.equals(['pause'])
+      // Played by its controls since, it is told again.
+      await report(true, 4)
+      own.current!.pauseForSheet()
+      await report(false, 4)
+      await later(320)
+      // The app is behind the sheet, or behind another one chosen in it.
+      await go('background')
+      await go('active')
+      expect(calls).deep.equals(['pause', 'pause'])
+      await closed(true)
+      expect(calls).deep.equals(['pause', 'pause', 'resume'])
+      await closed(true)
+      expect(calls, 'one sheet, one end').has.length(3)
+    })
+
+    it('stays stopped when it may not play on', async function () {
+      await playing('ios')
+      own.current!.pauseForSheet()
+      await closed(false)
+      await hide(true, { player: own })
+      await hide(false, { player: own })
+      expect(calls).not.includes('resume')
+      expect(player!.paused).equals(true)
+    })
+
+    it('counts as playing through a hold under the sheet', async function () {
+      for (const over of ['the hold first', 'the sheet first']) {
+        await playing('ios')
+        own.current!.pauseForSheet()
+        await hide(true, { player: own })
+        expect(player).equals(undefined)
+        if (over === 'the hold first') {
+          await hide(false, { player: own })
+          expect(player!.paused, over).equals(true)
+          await closed(true)
+        } else {
+          await closed(true)
+          expect(player, over).equals(undefined)
+          await hide(false, { player: own })
+        }
+        expect(player!.paused, over).equals(false)
+        expect(player!.source.startPosition).equals(3000)
+        await act(async () => {
+          root?.unmount()
+        })
+      }
+    })
+
+    it('is told to pause each time its page is left', async function () {
+      await playing('ios')
+      own.current!.pause()
+      await report(false)
+      await report(true)
+      own.current!.pause()
+      expect(calls).deep.equals(['pause', 'pause'])
+      await hide(true, { player: own })
+      await hide(false, { player: own })
+      expect(player!.paused).equals(true)
+    })
   })
 
   it('asks nothing of an iPhone’s player as the app leaves', async function () {

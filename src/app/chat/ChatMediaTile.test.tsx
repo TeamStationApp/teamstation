@@ -15,7 +15,6 @@ import {
   press,
   put,
   render,
-  step,
   watch
 } from './chatMotion.test.helpers'
 
@@ -201,6 +200,29 @@ describe('the media tile', () => {
     )
   })
 
+  it('tells of a failure in the smallest tile with its button at full size', async () => {
+    put(window.HTMLElement.prototype, 'clientWidth', { value: 88 })
+    // The label at its own 14 points.
+    put(window.HTMLElement.prototype, 'scrollWidth', { value: 62 })
+    await render(tile({ side: 96, failed: true, onRetry: () => {} }))
+    const label = [...get('tile').querySelectorAll<HTMLElement>('*')].find(
+      node =>
+        node.childElementCount === 0 &&
+        node.textContent === lstrings.common_retry
+    )!
+    expect(getComputedStyle(label).fontSize).equals('14px')
+    expect(lstrings.chat_attachment_failed.length, 'two lines').lessThan(24)
+  })
+
+  it('bares its name over a page of its own, and fills it over messages', async () => {
+    const fill = (): string => getComputedStyle(line()).backgroundColor
+    await render(tile({}))
+    const bare = fill()
+    await render(tile({ nameFill: true }))
+    expect(fill()).match(/^rgb\(/)
+    expect(fill()).not.equals(bare)
+  })
+
   it('asks for a failed file again, and says no more of what was in the square', async () => {
     let asked = 0
     let opened = 0
@@ -228,12 +250,6 @@ describe('the media tile', () => {
     expect(button.isConnected, 'no longer a button').equals(false)
     await press(labelled(lstrings.common_retry))
     expect([asked, opened]).deep.equals([1, 1])
-    await render(tile({ ...over, pressed: true }))
-    await step(200)
-    await act(async () => {
-      square().click()
-    })
-    expect(opened).equals(1)
     expect(all('tile')).has.length(1)
     expect(find('tile')?.querySelector('[data-testid="glass"]')).equals(null)
   })

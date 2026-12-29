@@ -33,9 +33,10 @@ import type { ChatDevice } from './messageLinkUi'
 /**
  * The commits that ease the changes, in order: 1 the composer band and what
  * floats over the history, 2 the history and its bubbles, 3 the history held
- * while the engine reads it again.
+ * while the engine reads it again, 4 a photo or video full screen, which its
+ * own check judges (`isOneThing`, mediaTilesViewer.ts).
  */
-export type EasedBy = 1 | 2 | 3
+export type EasedBy = 1 | 2 | 3 | 4
 
 /**
  * Changes eased by a commit up to this one must move: a snap fails the run.
