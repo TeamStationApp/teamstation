@@ -176,6 +176,8 @@ export interface LeagueDraftProps {
   onOpen: (id: string) => void
   onAssessment: (id: string) => void
   onBack: () => void
+  /** Holds the shell's moves until the check given it accepts. */
+  onBeforeLeave?: (check: () => Promise<boolean>) => () => void
   /** Opens a team's own page. */
   onOpenTeam?: (teamId: string, name: string) => void
 }
@@ -189,6 +191,7 @@ export function LeagueDraftScreen({
   onOpen,
   onAssessment,
   onBack,
+  onBeforeLeave,
   onOpenTeam
 }: LeagueDraftProps): React.ReactElement {
   const api = client.drafts
@@ -677,6 +680,7 @@ export function LeagueDraftScreen({
       <PoolSearch
         key={JSON.stringify([userId, leagueId, recordId, section])}
         client={client}
+        onBeforeLeave={onBeforeLeave}
         leagueId={leagueId}
         seasonId={board.season.id}
         role={team ? 'team' : 'player'}

@@ -29,6 +29,8 @@ export interface SeasonPlayersScreenProps {
   seasonId: string
   /** Leaves the screen: after Save, or on Cancel. */
   onBack: () => void
+  /** Holds the shell's moves until the check given it accepts. */
+  onBeforeLeave?: (check: () => Promise<boolean>) => () => void
 }
 
 /** The players one read of the whole season answers: the server's most. */
@@ -97,7 +99,8 @@ function matchesOf(error: unknown): SeasonPlayerMatch[] | undefined {
 export function SeasonPlayersScreen({
   client,
   seasonId,
-  onBack
+  onBack,
+  onBeforeLeave
 }: SeasonPlayersScreenProps): React.ReactElement {
   const s = useUmpireStyles()
   const theme = useTheme()
@@ -216,6 +219,7 @@ export function SeasonPlayersScreen({
         ) : (
           <PoolSearch
             client={client}
+            onBeforeLeave={onBeforeLeave}
             role="player"
             title="Players"
             subtitle={subtitle}

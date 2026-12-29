@@ -148,6 +148,8 @@ interface Props {
   onSeason?: (seasonId: string) => void
   onOpen: (id: string, page: AssessmentPage) => void
   onBack: () => void
+  /** Holds the shell's moves until the check given it accepts. */
+  onBeforeLeave?: (check: () => Promise<boolean>) => () => void
 }
 export function LeagueAssessmentsScreen({
   client,
@@ -158,7 +160,8 @@ export function LeagueAssessmentsScreen({
   userId,
   onSeason,
   onOpen,
-  onBack
+  onBack,
+  onBeforeLeave
 }: Props): React.ReactElement {
   const api = client.assessments
   useRunPage()
@@ -853,6 +856,7 @@ export function LeagueAssessmentsScreen({
       <PoolSearch
         key={JSON.stringify([userId, leagueId, recordId, page])}
         client={client}
+        onBeforeLeave={onBeforeLeave}
         leagueId={leagueId}
         role={isPlayer ? 'player' : 'assessor'}
         selected={(isPlayer ? info.players : info.assessors).map(p => ({

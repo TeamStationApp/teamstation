@@ -73,7 +73,8 @@ import {
  *   of its 59 people once, those with a merged account too, whoever is there
  *   by a team alone locked on; searches the season and the rest of the
  *   league; adds a player of last fall by keyboard and leaves with Cancel,
- *   which writes nothing; adds two and takes back two in one Save, which asks
+ *   which writes nothing; is asked before the header's arrow or the
+ *   browser's Back loses what is unsaved; adds two and takes back two in one Save, which asks
  *   about the one who is on a team; and keeps everything staged through a
  *   Save that fails. On a team's Add Existing Player the list and the form
  *   cross-fade. On the `seasonless-league` world: the Season screen's Players
@@ -356,6 +357,52 @@ async function stageAndCancel(
   expect(people.some(one => one.name === 'Lou Gehrig')).equals(false)
 }
 
+/** Back with something unsaved asks: Keep editing keeps it, Leave drops it. */
+async function askedBeforeLeaving(
+  s: Session,
+  world: FixtureManifest
+): Promise<void> {
+  const { ctx, web } = s
+  const question = 'Leave without saving?'
+  const players = new RegExp(`^/seasons/${world.ids.spring2027}/players$`)
+  await searchFor(s, 'Gehrig', 'Lou Gehrig', false)
+  await web.m.tapOn({ css: addOf('Lou Gehrig'), timeout: 15000 })
+  await addedIs(web, 'Lou Gehrig', true)
+  let painted: Painted[] = []
+  await motionBut(
+    s,
+    'Back asks before it leaves',
+    async () => {
+      painted = await paintedThrough(web, question, async () => {
+        await pressNamed(web, 'Back')
+        await shows(web, question)
+      })
+    },
+    () => [beforeItsEntrance(painted)]
+  )
+  await shot(s, 'season-players-leave.png')
+  await motionBut(
+    s,
+    'Keep editing: the question leaves',
+    async () => {
+      await pressNamed(web, 'Keep editing')
+      await shows(web, question, true)
+    },
+    () => [scaledAway]
+  )
+  await pathMatches(web, players)
+  await addedIs(web, 'Lou Gehrig', true)
+  await web.m.evalBrowserScript({ script: 'history.back()' })
+  await shows(web, question)
+  await pathMatches(web, players)
+  await settle(web)
+  await pressNamed(web, 'Leave')
+  await pathMatches(web, new RegExp(`^/seasons/${world.ids.spring2027}$`))
+  await shows(web, question, true)
+  await settle(web)
+  expect((await listed(ctx, world)).total, 'nothing was written').equals(59)
+}
+
 /** Two added and two taken back in one Save, refused once and sent again. */
 async function saveMany(s: Session, world: FixtureManifest): Promise<void> {
   const { ctx, web } = s
@@ -510,6 +557,8 @@ async function listAddRemove(
   await addedIs(web, 'Bobby Witt', true)
 
   await stageAndCancel(s, world)
+  await openPlayers(s, 59)
+  await askedBeforeLeaving(s, world)
   await openPlayers(s, 59)
   await saveMany(s, world)
   await listAndForm(s, world)

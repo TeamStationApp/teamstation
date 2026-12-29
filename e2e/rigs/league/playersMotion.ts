@@ -1,4 +1,5 @@
 import {
+  analyzeMotion,
   type Box,
   type MotionFlag,
   type MotionSamples,
@@ -440,23 +441,77 @@ export const scaledAway: Allowance = (flag, all) => {
 export type Painted = [width: number, opacity: number]
 
 /**
+ * What a box shows, by its opacity: the part of `whole` it covers. Its width
+ * and height scale together in a dialog's entrance.
+ */
+const shows = (b: Box, whole: Box): number =>
+  ((b[2] * b[3]) / (whole[2] * whole[3])) * b[4]
+
+/**
+ * The samples without the first of each track that came whole and was all but
+ * gone, or off the page, in the next: the sample taken before its entrance.
+ * With them, the labels of those tracks.
+ */
+function withoutFirstWhole({ samples, series }: Sampled): {
+  samples: MotionSamples
+  labels: Set<string>
+} {
+  const labels = new Set<string>()
+  const cut = new Map<string, number>()
+  for (const [id, track] of series) {
+    const i = track.findIndex(b => b !== undefined)
+    const first = track[i]
+    const next = track[i + 1]
+    if (i < 1 || i + 1 >= track.length || !drawn(first)) continue
+    if (next !== undefined && shows(next, first) > 1 / 16) continue
+    cut.set(id, i)
+    labels.add(samples.tracks[id].label)
+  }
+  const frames = samples.frames.map((frame, i) => {
+    const boxes: Record<string, Box> = {}
+    for (const [id, track] of series) {
+      const box = track[i]
+      if (box !== undefined && cut.get(id) !== i) boxes[id] = box
+    }
+    return { ...frame, boxes }
+  })
+  return { samples: { ...samples, frames, delta: false }, labels }
+}
+
+const sameFlag = (a: MotionFlag, b: MotionFlag): boolean =>
+  a.kind === b.kind &&
+  a.edge === b.edge &&
+  a.frames.join() === b.frames.join() &&
+  a.elements.join() === b.elements.join()
+
+/**
  * A dialog that is on the page whole for the one sample before its entrance
  * is applied to it, in the same frame and before that frame is painted. The
  * samples cannot tell that from a flash, so `painted`, the dialog's title as
  * each frame was painted, must: small or clear in its first, growing after.
+ *
+ * The next sample may have the dialog off the page or already small, growing
+ * from there. Either way the change is judged again without that one sample,
+ * and only what it alone made is taken: a flag that is still raised stands,
+ * and so does every one if the dialog's own entrance then raises another.
  */
 export const beforeItsEntrance =
   (painted: Painted[]): Allowance =>
   (flag, all) => {
     const first = painted[0]
     const last = painted[painted.length - 1]
-    if (first === undefined || last === undefined || !isPop(flag)) return false
+    if (first === undefined || last === undefined) return false
+    if (flag.kind === 'reduced-slide') return false
     if (first[0] > last[0] / 4 && first[1] > GONE) return false
     if (painted.some(([w], k) => k > 0 && w < painted[k - 1][0] - 0.5))
       return false
-    return everyTrack(
-      flag,
-      all,
-      track => track.filter(b => b !== undefined).length === 1
+    const { samples, labels } = withoutFirstWhole(all)
+    if (!flag.elements.every(label => labels.has(label))) return false
+    const again = analyzeMotion(samples)
+    return !again.some(
+      one =>
+        sameFlag(one, flag) ||
+        (one.elements.some(label => labels.has(label)) &&
+          !all.flags.some(was => sameFlag(was, one)))
     )
   }

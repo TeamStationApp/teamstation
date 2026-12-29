@@ -353,10 +353,13 @@ export function backFromScoringPlayer(origin?: number): boolean {
   return false
 }
 
-/** Calls back when the reader presses Back or Forward. */
+/**
+ * Calls back when the reader presses Back or Forward. `beforeLeave` is read as
+ * they do: the check the screen holds then, or none, and the move goes ahead.
+ */
 export function useBrowserBack(
   onRoute: (route: Route) => void,
-  beforeLeave?: () => Promise<boolean>,
+  beforeLeave?: () => (() => Promise<boolean>) | undefined,
   _beforeNewHistory?: (position: number) => void
 ): void {
   useEffect(() => {
@@ -394,12 +397,13 @@ export function useBrowserBack(
         return
       }
       const registeredGuard = guard
+      const check = guard == null ? beforeLeave?.() : undefined
       const held: typeof guard =
         guard ??
-        (beforeLeave == null
+        (check == null
           ? undefined
           : {
-              check: beforeLeave,
+              check,
               destination: currentRoute()
             })
       if (held == null || held.allow?.(currentRoute()) === true) {

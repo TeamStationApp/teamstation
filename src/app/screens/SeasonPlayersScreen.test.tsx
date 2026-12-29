@@ -34,6 +34,10 @@ import {
   unmount
 } from '../../test/gameFormDom'
 import { measureBoxes } from '../../test/measureBoxes'
+import {
+  createModalPresence,
+  ModalPresenceProvider
+} from '../components/modalPresence'
 import { SearchSocketFactoryContext } from '../hooks/searchSocketFactory'
 import { SeasonPlayersScreen } from './SeasonPlayersScreen'
 
@@ -197,6 +201,8 @@ describe('a season’s Players', function () {
   let season: FakeSeason
   let server: FakeSearchServer
   let left = 0
+  /** The check the screen holds now, as the shell would ask it. */
+  let leaveCheck: (() => Promise<boolean>) | undefined
   let restore: Array<() => void> = []
   // Timers of 500 ms are the typing pause's, held: no wait here is that long.
   beforeEach(() => {
@@ -205,12 +211,13 @@ describe('a season’s Players', function () {
     season = new FakeSeason()
     server = new FakeSearchServer()
     left = 0
+    leaveCheck = undefined
   })
   afterEach(async () => {
     await unmount()
     for (const each of restore) each()
   })
-  const show = async (): Promise<void> => {
+  const show = async (presence = createModalPresence()): Promise<void> => {
     await mount(
       <SafeAreaProvider
         initialMetrics={{
@@ -218,15 +225,23 @@ describe('a season’s Players', function () {
           insets: { top: 0, right: 0, bottom: 0, left: 0 }
         }}
       >
-        <SearchSocketFactoryContext.Provider value={server.factory}>
-          <SeasonPlayersScreen
-            client={season.client}
-            seasonId="szn_spring"
-            onBack={() => {
-              left++
-            }}
-          />
-        </SearchSocketFactoryContext.Provider>
+        <ModalPresenceProvider presence={presence}>
+          <SearchSocketFactoryContext.Provider value={server.factory}>
+            <SeasonPlayersScreen
+              client={season.client}
+              seasonId="szn_spring"
+              onBack={() => {
+                left++
+              }}
+              onBeforeLeave={check => {
+                leaveCheck = check
+                return () => {
+                  if (leaveCheck === check) leaveCheck = undefined
+                }
+              }}
+            />
+          </SearchSocketFactoryContext.Provider>
+        </ModalPresenceProvider>
       </SafeAreaProvider>
     )
     await layOutAll()
@@ -616,6 +631,180 @@ describe('a season’s Players', function () {
     await press('Cancel')
     expect(left).equals(1)
     expect(season.saves).deep.equals([])
+  })
+
+  /** Asks to leave, as a Back does, and says what came of it. */
+  const back = async (): Promise<{ answer?: boolean }> => {
+    const asked: { answer?: boolean } = {}
+    await act(async () => {
+      leaveCheck!()
+        .then(answer => {
+          asked.answer = answer
+        })
+        .catch(() => undefined)
+    })
+    await settle(400)
+    return asked
+  }
+  const QUESTION = 'Leave without saving?'
+
+  it('holds a Back only while something is unsaved, and answers it once the question has gone', async function () {
+    await show()
+    expect(leaveCheck).equals(undefined)
+    await flip('Hank Aaron')
+    const first = await back()
+    expect(text()).includes(QUESTION)
+    // Another Back under the question adds no second one.
+    expect((await back()).answer).equals(false)
+    expect(first.answer).equals(undefined)
+    await press('Keep editing')
+    expect(first.answer, 'the dialog is still leaving').equals(undefined)
+    await settle(520)
+    expect(first.answer).equals(false)
+    expect(text()).not.includes(QUESTION)
+    expect(saveOff()).equals(false)
+    const second = await back()
+    await press('Leave')
+    await settle(520)
+    expect(second.answer).equals(true)
+    // The move goes on to ask again, and is let through.
+    expect((await back()).answer).equals(true)
+    expect(season.saves).deep.equals([])
+  })
+
+  it('saves after a Leave whose move led back here', async function () {
+    await show()
+    await flip('Hank Aaron')
+    const asked = await back()
+    await press('Leave')
+    await settle(520)
+    expect(asked.answer).equals(true)
+    await save()
+    expect(season.saves.length).equals(1)
+    expect(left).equals(1)
+  })
+
+  it('asks nothing while a player is made and nothing is unsaved', async function () {
+    let made = (): void => undefined
+    const send = season.client.createSeasonPlayer.bind(season.client)
+    season.client.createSeasonPlayer = async (...sent) => {
+      await new Promise<void>(resolve => {
+        made = resolve
+      })
+      return await send(...sent)
+    }
+    await show()
+    await press('Create player')
+    await fill('Last name', 'Ichiro')
+    await press('Add to season')
+    expect((await back()).answer).equals(true)
+    expect(text()).not.includes(QUESTION)
+    await act(async () => {
+      made()
+    })
+  })
+
+  it('puts away a dialog that is open before it asks', async function () {
+    await show()
+    await flip('Hank Aaron')
+    await press('Create player')
+    expect(input('First name')).not.equals(null)
+    const asked = await back()
+    await settle(520)
+    expect(input('First name')).equals(null)
+    expect(text()).includes(QUESTION)
+    await press('Keep editing')
+    await settle(520)
+    expect(asked.answer).equals(false)
+  })
+
+  it('waits for any other dialog to go before it asks, and before it answers', async function () {
+    const presence = createModalPresence()
+    await show(presence)
+    await flip('Hank Aaron')
+    let done = presence.show()
+    const asked = await back()
+    expect(text()).not.includes(QUESTION)
+    await act(async () => {
+      done()
+    })
+    await settle(400)
+    expect(text()).includes(QUESTION)
+    await act(async () => {
+      done = presence.show()
+    })
+    await press('Keep editing')
+    await settle(1000)
+    expect(asked.answer).equals(undefined)
+    await act(async () => {
+      done()
+    })
+    await settle(50)
+    expect(asked.answer).equals(false)
+  })
+
+  it('leaves once, with no question left, when the Save ends under it', async function () {
+    let saved = (): void => undefined
+    const send = season.client.saveSeasonPlayers.bind(season.client)
+    season.client.saveSeasonPlayers = async (...sent) => {
+      await new Promise<void>(resolve => {
+        saved = resolve
+      })
+      return await send(...sent)
+    }
+    await show()
+    for (const choice of [undefined, 'Leave']) {
+      left = 0
+      if (switchOf('Hank Aaron') != null) await flip('Hank Aaron')
+      await save()
+      const asked = await back()
+      expect(text()).includes(QUESTION)
+      if (choice != null) {
+        await press(choice)
+        await settle(520)
+      }
+      await act(async () => {
+        saved()
+      })
+      await settle(520)
+      // It leaves after the dialog has gone.
+      await settle(100)
+      expect(text()).not.includes(QUESTION)
+      // Its own way out when it was still asking, else the move it let go.
+      expect(asked.answer).equals(choice != null)
+      expect(left).equals(choice == null ? 1 : 0)
+      await unmount()
+      await show()
+    }
+  })
+
+  it('leaves when the Save ends before the question is drawn', async function () {
+    let saved = (): void => undefined
+    const send = season.client.saveSeasonPlayers.bind(season.client)
+    season.client.saveSeasonPlayers = async (...sent) => {
+      await new Promise<void>(resolve => {
+        saved = resolve
+      })
+      return await send(...sent)
+    }
+    await show()
+    await flip('Hank Aaron')
+    await save()
+    let answer: boolean | undefined
+    // One `act` draws nothing until it ends, as a phone's Back does not.
+    await act(async () => {
+      leaveCheck!()
+        .then(accepted => {
+          answer = accepted
+        })
+        .catch(() => undefined)
+      saved()
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    await settle(520)
+    expect(answer).equals(false)
+    expect(text()).not.includes(QUESTION)
+    expect(left).equals(1)
   })
 
   it('saves 120 changes in one request, and leaves', async function () {

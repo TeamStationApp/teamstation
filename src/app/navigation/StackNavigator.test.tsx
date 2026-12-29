@@ -439,6 +439,28 @@ describe('stack navigator', function () {
       expect(popped).equals(1)
     })
 
+    it('springs a completed drag back at once when its pop asks the reader', async function () {
+      const controls = createRef<StackDragControls>()
+      await start(scene('players', { depth: 2 }))
+      await show({
+        dragControls: controls,
+        renderBelow: () => scene('season'),
+        onSwipeBack: () => undefined,
+        popPending: () => true,
+        popAsking: () => true
+      })
+      await act(async () => {
+        controls.current!.begin()
+        controls.current!.move(width() * 0.6)
+        controls.current!.release(width() * 0.6, 0)
+      })
+      // Run out, and back: well before a pop that is only late would be.
+      await advance(300)
+      await advance(300)
+      expect(offset('players').x).equals(0)
+      expect(wrapper('season')).equals(null)
+    })
+
     it('asks a pending pop again often, and springs back once it is refused', async function () {
       let pending = true
       let asked = 0

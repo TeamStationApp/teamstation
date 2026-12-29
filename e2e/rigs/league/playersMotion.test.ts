@@ -1,7 +1,12 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import type { Box, MotionFlag, MotionSamples } from '../../core/motion'
+import {
+  analyzeMotion,
+  type Box,
+  type MotionFlag,
+  type MotionSamples
+} from '../../core/motion'
 import {
   type Allowance,
   beforeItsEntrance,
@@ -359,5 +364,57 @@ describe('what a season’s Players accepts of the motion check', function () {
       expect(takes(beforeItsEntrance(painted), once, pop)).equals(false)
     const stays: Track[] = [['Remove?', [null, at(32, 298), at(32, 298)]]]
     expect(takes(grows, stays, pop)).equals(false)
+  })
+
+  it('takes a dialog sampled whole and then growing from small, and no real jump of it', function () {
+    const painted: Array<[number, number]> = [
+      [0, 1],
+      [25, 1],
+      [326, 1]
+    ]
+    /** The title and a button, `scale` of their size about the same centre. */
+    const scaled = (scales: Array<number | null>): Track[] =>
+      [
+        { label: 'Leave?', y: 313, h: 31 },
+        { label: 'Keep editing', y: 482, h: 48 }
+      ].map(({ label, y, h }) => [
+        label,
+        scales.map((k): Box | null =>
+          k === null
+            ? null
+            : [195 - 163 * k, 422 + (y - 422) * k, 326 * k, h * k, 1, 1]
+        )
+      ])
+    const grow = [0.075, 0.15, 0.23, 0.3, 0.38, 0.46, 0.54, 0.62, 0.7, 0.78]
+    const end = [0.86, 0.94, 1, 1, 1, 1]
+    const stands = (
+      scales: Array<number | null>,
+      seen: Array<[number, number]> = painted
+    ): number => {
+      const samples = change(scaled(scales), 16)
+      const flags = analyzeMotion(samples)
+      expect(flags, 'the check flags it').not.deep.equals([])
+      return judged(sampled(samples, flags), [beforeItsEntrance(seen)]).stands
+        .length
+    }
+    expect(stands([null, null, 1, ...grow, ...end])).equals(0)
+    expect(stands([null, null, 1, null, ...grow, ...end])).equals(0)
+    // Painted whole first: a flash that people see.
+    expect(
+      stands(
+        [null, null, 1, ...grow, ...end],
+        [
+          [326, 1],
+          [25, 1],
+          [326, 1]
+        ]
+      )
+    ).above(0)
+    // Whole for two samples, a jump to whole, one after a stop, or no entrance.
+    expect(stands([null, null, 1, 1, ...grow, ...end])).above(0)
+    expect(stands([null, null, 1, 0.075, 1, 1, 1, 1])).above(0)
+    const stops = [0.075, 0.15, 0.15, 0.15, 0.15, 0.15]
+    expect(stands([null, null, 1, ...stops, 1, 1, 1, 1])).above(0)
+    expect(stands([null, null, 1, 1, 1, 1, 1])).above(0)
   })
 })

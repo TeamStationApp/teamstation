@@ -36,10 +36,12 @@ import { CancelAction } from '../components/CancelAction'
 import { Expanding } from '../components/Expanding'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { listGap } from '../components/listGap'
+import { useModalMayOpen } from '../components/modalPresence'
 import { PagedListEmpty, PagedListEnd } from '../components/PagedListEnd'
 import { DialogStack, PickerDialog } from '../components/PickerDialog'
 import { RoundIconButton } from '../components/RoundIconButton'
 import { SaveAction } from '../components/SaveAction'
+import { useSceneShown } from '../components/sceneShown'
 import { SEARCH_FIELD_HEIGHT, SearchField } from '../components/SearchField'
 import { SearchResultRow } from '../components/SearchResultRow'
 import { StateCrossFade } from '../components/StateCrossFade'
@@ -47,6 +49,7 @@ import {
   EXIT_MS,
   type StateMotion,
   useLastDefined,
+  usePresence,
   useStateMotion
 } from '../components/stateMotion'
 import { useSearchSocket } from '../hooks/searchSocketFactory'
@@ -171,6 +174,8 @@ interface Props {
   details?: () => Promise<ReadonlyMap<string, PoolDetail>>
   /** Leaves the screen: after Save, or on Cancel. */
   onBack: () => void
+  /** Holds the shell's moves until the check given it accepts. */
+  onBeforeLeave?: (check: () => Promise<boolean>) => () => void
   /** Applies the adds and removals staged here. */
   onDone: (changes: PoolChanges) => Promise<void>
   /** What to confirm before these removals, or null for nothing. */
@@ -441,6 +446,7 @@ export function PoolSearch({
   removable = true,
   details,
   onBack,
+  onBeforeLeave,
   onDone,
   confirmRemoval,
   onCreate
@@ -697,6 +703,79 @@ export function PoolSearch({
     ({ choice, on }) => on !== isAdded(choice.id)
   )
   useUnsavedWarning(changed)
+  // Leaving with changes not saved is asked about first; Cancel says what it
+  // does, and is not.
+  const [leaveAsked, setLeaveAsked] = useState(false)
+  // One more with each answer: a Save can end before the question it answers
+  // is drawn, and then nothing else here changes.
+  const [answers, setAnswers] = useState(0)
+  // Every other dialog goes first, this screen's or its caller's: iOS drops a
+  // modal presented over another, or while one is going. Open, the question
+  // stays so: it is counted itself.
+  const mayOpen = useModalMayOpen()
+  const clearToAsk = !usePresence(warning != null || creating != null)
+  const [questionOpen, setQuestionOpen] = useState(false)
+  useEffect(() => {
+    if (!leaveAsked) setQuestionOpen(false)
+    else if (clearToAsk && mayOpen) setQuestionOpen(true)
+  }, [leaveAsked, clearToAsk, mayOpen])
+  const askingShown = usePresence(leaveAsked && questionOpen)
+  const question = useRef<
+    | {
+        answer: Promise<boolean>
+        settle: (accepted: boolean) => void
+        leave?: boolean
+      }
+    | undefined
+  >(undefined)
+  // Going, by an answer, Cancel or a Save: nothing more is asked.
+  const gone = useRef(false)
+  const askNow = useRef({ changed, leaveField: (): void => undefined })
+  const beforeLeave = useCallback(async (): Promise<boolean> => {
+    // Browser Back again under the question: the first press has it.
+    if (question.current != null) return false
+    if (gone.current || !askNow.current.changed) return true
+    let settle: (accepted: boolean) => void = () => undefined
+    const answer = new Promise<boolean>(resolve => {
+      settle = resolve
+    })
+    question.current = { answer, settle }
+    askNow.current.leaveField()
+    setWarning(null)
+    setCreating(null)
+    setLeaveAsked(true)
+    return await answer
+  }, [])
+  const answerLeave = (leave: boolean): void => {
+    // The first choice stands.
+    if (question.current != null) question.current.leave ??= leave
+    setLeaveAsked(false)
+    setAnswers(count => count + 1)
+  }
+  // Answered once the dialog has gone, so no screen moves under it and the
+  // next dialog has room.
+  useEffect(() => {
+    const asked = question.current
+    if (leaveAsked || askingShown || !mayOpen || asked?.leave == null) return
+    question.current = undefined
+    gone.current = asked.leave
+    asked.settle(asked.leave)
+  }, [leaveAsked, askingShown, mayOpen, answers])
+  useEffect(
+    () => () => {
+      question.current?.settle(false)
+    },
+    []
+  )
+  // Only while on show: kept beneath another screen, it gates no move made
+  // there. A Save under way keeps it, as its answer can come before the end.
+  const onShow = useSceneShown()
+  const holdsLeave = onShow && (changed || busy)
+  useEffect(() => {
+    if (!holdsLeave) return
+    gone.current = false
+    return onBeforeLeave?.(beforeLeave)
+  }, [holdsLeave, staged, onBeforeLeave, beforeLeave])
   // Each row is built once for what it is drawn from (a found result, a
   // pool route's item, or one added with the details read for it), so a
   // row whose content is unchanged keeps its identity and its memoized
@@ -991,12 +1070,27 @@ export function PoolSearch({
   const leaveField = (): void => {
     if (Platform.OS === 'android') dismissKeyboard()
   }
+  askNow.current = { changed, leaveField }
+  const goBack = (): void => {
+    gone.current = true
+    onBack()
+  }
   const apply = async (changes: PoolChanges): Promise<void> => {
     await onDone(changes)
-    onBack()
+    const asked = question.current
+    if (asked != null) {
+      // Saved while it asked: nothing is left to ask, and the move it held is
+      // let go before this one. Left already, there is none to make.
+      answerLeave(false)
+      await asked.answer
+      await new Promise(resolve => setTimeout(resolve, 0))
+    }
+    if (!gone.current) goBack()
   }
   const save = (): void => {
     act(async () => {
+      // Only a Leave from now on stops it: an earlier one may have led back here.
+      gone.current = false
       const changes: PoolChanges = { added: [], removed: [], confirmed: [] }
       for (const { choice, on } of staged.values())
         if (on !== isAdded(choice.id))
@@ -1008,6 +1102,10 @@ export function PoolSearch({
         changes.removed.length === 0 || confirmRemoval == null
           ? null
           : await confirmRemoval(changes.removed)
+      // A Back asked while that was read: its answer comes first, and Leave
+      // writes nothing.
+      await question.current?.answer
+      if (gone.current) return
       if (warn != null) {
         leaveField()
         setWarning({ warning: warn, changes })
@@ -1221,7 +1319,7 @@ export function PoolSearch({
           label="Cancel"
           textColor={theme.dangerColor}
           disabled={busy}
-          onPress={onBack}
+          onPress={goBack}
         />
         <SaveAction changed={changed} busy={busy} onPress={save} />
       </View>
@@ -1337,6 +1435,31 @@ export function PoolSearch({
           </DialogStack>
         </PickerDialog>
       )}
+      <PickerDialog
+        visible={leaveAsked && questionOpen}
+        onClose={() => {
+          answerLeave(false)
+        }}
+      >
+        <DialogStack>
+          <UmpireHeading>Leave without saving?</UmpireHeading>
+          <Text style={s.text}>Your changes on this screen are not saved.</Text>
+          <Button
+            label="Leave"
+            color={theme.dangerColor}
+            onPress={() => {
+              answerLeave(true)
+            }}
+          />
+          <CancelAction
+            destructivePrimary
+            label="Keep editing"
+            onPress={() => {
+              answerLeave(false)
+            }}
+          />
+        </DialogStack>
+      </PickerDialog>
     </View>
   )
 }

@@ -96,6 +96,11 @@ export interface StackNavigatorProps {
    * springing back and running out again once it lands.
    */
   popPending?: () => boolean
+  /**
+   * Whether the reader is being asked if the pop may go ahead: a completed
+   * drag springs back at once, so the question stands over its own screen.
+   */
+  popAsking?: () => boolean
   /** Navigation below the shared header, beside the clipped scenes. */
   sidebar?: React.ReactNode
   sidebarWidth?: number
@@ -435,6 +440,7 @@ export function StackNavigator(props: StackNavigatorProps): React.ReactElement {
     topKey: top.key,
     predictiveBackNow: props.predictiveBackNow,
     popPending: props.popPending,
+    popAsking: props.popAsking,
     onForget: props.onForget
   })
   latest.current = {
@@ -444,6 +450,7 @@ export function StackNavigator(props: StackNavigatorProps): React.ReactElement {
     topKey: top.key,
     predictiveBackNow: props.predictiveBackNow,
     popPending: props.popPending,
+    popAsking: props.popAsking,
     onForget: props.onForget
   }
   const fallback = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -485,6 +492,10 @@ export function StackNavigator(props: StackNavigatorProps): React.ReactElement {
     const { onSwipeBack: pop, topKey } = latest.current
     pop?.()
     clearTimeout(fallback.current)
+    if (latest.current.popAsking?.() === true) {
+      springBack()
+      return
+    }
     const asked = Date.now()
     const wait = (delay: number): void => {
       fallback.current = setTimeout(() => {
