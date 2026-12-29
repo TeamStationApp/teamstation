@@ -102,7 +102,7 @@ async function drawnLogo(
   let src = ''
   await eventually(async () => {
     // Read in the page, which has no helpers for `??` or `?.`.
-    src = await web.page.evaluate(() => {
+    src = await web.web.evaluate(() => {
       const image = document.querySelector('[data-testid="sponsor-logo"] img')
       if (image == null) return ''
       const found = image.getAttribute('src')
@@ -271,7 +271,7 @@ async function eligibleViewers(ctx: HarnessContext): Promise<void> {
   ]) {
     await visitor.m.openLink({ link })
     await new Promise(resolve => setTimeout(resolve, 8000))
-    const shown = await visitor.page.evaluate(() => ({
+    const shown = await visitor.web.evaluate(() => ({
       videos: document.querySelectorAll('video').length,
       logos: document.querySelectorAll('[data-testid="sponsor-logo"]').length
     }))

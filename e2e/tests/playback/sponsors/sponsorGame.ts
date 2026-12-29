@@ -608,7 +608,7 @@ export async function signedInWeb(
   await web.m.inputText({ text: account.password })
   await web.m.pressKey({ key: 'Enter' })
   await eventually(async () => {
-    const signedIn = await web.page.evaluate(
+    const signedIn = await web.web.evaluate(
       () => document.querySelector('input[aria-label="Password"]') == null
     )
     expect(signedIn, 'the password form has gone').equals(true)
@@ -617,14 +617,34 @@ export async function signedInWeb(
 }
 
 /**
+ * Waits until every sponsor logo on the page has its picture: the logo's box
+ * is there before its image has loaded, and stays there, empty, when it never
+ * does.
+ */
+export async function logosLoaded(web: WebSession): Promise<void> {
+  await eventually(async () => {
+    const widths = await web.web.evaluate(() =>
+      [...document.querySelectorAll('[data-testid="sponsor-logo"]')].map(
+        logo => {
+          const image = logo.querySelector('img')
+          return image === null ? 0 : image.naturalWidth
+        }
+      )
+    )
+    expect(widths, 'the sponsor logos').not.deep.equals([])
+    expect(widths, 'each logo’s loaded picture').not.includes(0)
+  }, 15_000)
+}
+
+/**
  * Runs a script's body in the page and answers the JSON string it returns:
- * through the page's own CDP reader on this machine's browser, or through
- * maestro-d's `evalBrowserScript` on a phone's browser.
+ * through the session's `web` in a Mason browser (`webScript`), or through
+ * Mason's `evalBrowserScript` on a phone's browser (`deviceScript`).
  */
 export type PageScript = (body: string) => Promise<string>
 
 export function webScript(web: WebSession): PageScript {
-  return async body => String(await web.page.evaluate(`(() => { ${body} })()`))
+  return async body => String(await web.web.evaluate(`(() => { ${body} })()`))
 }
 
 const NO_READER = masonGap(
