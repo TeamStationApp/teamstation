@@ -57,6 +57,7 @@ export function Expanding({
   resizeOn,
   gentleClose = false,
   gentle = false,
+  closesAsItOpens = false,
   solid = false,
   style,
   testID,
@@ -117,6 +118,12 @@ export function Expanding({
    */
   gentle?: boolean
   /**
+   * Whether it closes in the time it opens in, not the shorter exit: for a
+   * block that goes as another comes back in the same column, so the pair
+   * moves on one clock.
+   */
+  closesAsItOpens?: boolean
+  /**
    * For content with Liquid Glass in it, which iOS never draws once it was
    * made under a transparent parent: there only its height eases, at full
    * opacity. Elsewhere it changes nothing.
@@ -136,7 +143,9 @@ export function Expanding({
   const fades = gentleClose || gentle
   const opaque = solid && Platform.OS === 'ios'
   const enterMs = ms ?? (motion.reducedMotion ? REDUCED_MS : ENTER_MS)
-  const exitMs = ms ?? (motion.reducedMotion ? REDUCED_MS : EXIT_MS)
+  const exitMs = closesAsItOpens
+    ? enterMs
+    : (ms ?? (motion.reducedMotion ? REDUCED_MS : EXIT_MS))
   /** Whether it has collapsed all the way, so it draws nothing. */
   const [shut, setShut] = useState(!open)
   const shown = useRef(children)
