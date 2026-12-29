@@ -7,7 +7,8 @@ import { AccessibilityInfo } from 'react-native'
 
 import { type FrameClock, installFrameClock } from '../../test/frameClock'
 import { onSteadyClock } from '../../test/steadyClock'
-import { ThemeProvider } from '../theme/ThemeContext'
+import { scoringSheetTheme } from '../scoring/scoringSheetTheme'
+import { ScopedThemeProvider, ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { FLOATING_BOTTOM_REM, FLOATING_HEIGHT_REM } from './AppNav'
 import {
@@ -544,44 +545,80 @@ describe('success confirmation toast', () => {
     })
     expect(document.querySelector('[role="alert"]')).equals(null)
   })
-  it('draws a failure in the same pill on the danger colour, keeping white text legible', async () => {
-    controlledDismissals()
+  for (const [where, theme] of [
+    ['a screen', tsBallpark],
+    ['a dark sheet', scoringSheetTheme(tsBallpark)]
+  ] as const)
+    it(`draws a failure in the same pill and the same red over ${where}, keeping white text legible`, async () => {
+      controlledDismissals()
+      const host = document.createElement('div')
+      document.body.append(host)
+      root = createRoot(host)
+      const show = async (
+        id: number,
+        tone?: 'error'
+      ): Promise<{ text: HTMLElement; tint: CSSStyleDeclaration }> => {
+        await act(async () => {
+          root!.render(
+            <ThemeProvider>
+              <ScopedThemeProvider theme={theme}>
+                <SuccessToast notice={{ id, message: 'Not copied', tone }} />
+              </ScopedThemeProvider>
+            </ThemeProvider>
+          )
+        })
+        const text = document.querySelector<HTMLElement>('[role="alert"]')!
+        return { text, tint: getComputedStyle(text.parentElement!) }
+      }
+      const failure = await show(1, 'error')
+      const [r, g, b] = [1, 3, 5].map(at =>
+        parseInt(tsBallpark.dangerColor.slice(at, at + 2), 16)
+      )
+      expect(failure.tint.backgroundColor).equals(
+        `rgba(${r}, ${g}, ${b}, 0.82)`
+      )
+      expect(failure.tint.borderColor).equals('rgba(255, 218, 214, 0.65)')
+      expect(getComputedStyle(failure.text).color).equals('rgb(255, 255, 255)')
+      // White on the tint over the brightest backdrop, a white page: AA text.
+      const luminance = (channels: number[]): number =>
+        channels
+          .map(value => value / 255)
+          .map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+          .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0)
+      const onWhite = [r, g, b].map(c => Math.round(c * 0.82 + 255 * 0.18))
+      expect(1.05 / (luminance(onWhite) + 0.05)).at.least(4.5)
+      // The same notice with no tone is the blue confirmation, as before.
+      const confirmation = await show(2)
+      expect(confirmation.tint.backgroundColor).equals(
+        'rgba(23, 105, 210, 0.82)'
+      )
+      expect(confirmation.tint.borderColor).equals('rgba(180, 214, 255, 0.65)')
+    })
+  it('tells its host once of a notice whose five seconds are up, by what it was given last', async () => {
+    const dismissals = controlledDismissals()
     const host = document.createElement('div')
     document.body.append(host)
     root = createRoot(host)
-    const show = async (
-      id: number,
-      tone?: 'error'
-    ): Promise<{ text: HTMLElement; tint: CSSStyleDeclaration }> => {
+    const told: string[] = []
+    const notice = { id: 1, message: 'Not saved' }
+    for (const by of ['first', 'last'])
       await act(async () => {
         root!.render(
           <ThemeProvider>
-            <SuccessToast notice={{ id, message: 'Not copied', tone }} />
+            <SuccessToast
+              notice={notice}
+              onEnded={({ id }) => {
+                told.push(`${by} ${id}`)
+              }}
+            />
           </ThemeProvider>
         )
       })
-      const text = document.querySelector<HTMLElement>('[role="alert"]')!
-      return { text, tint: getComputedStyle(text.parentElement!) }
-    }
-    const failure = await show(1, 'error')
-    const [r, g, b] = [1, 3, 5].map(at =>
-      parseInt(tsBallpark.dangerColor.slice(at, at + 2), 16)
-    )
-    expect(failure.tint.backgroundColor).equals(`rgba(${r}, ${g}, ${b}, 0.82)`)
-    expect(failure.tint.borderColor).equals('rgba(255, 218, 214, 0.65)')
-    expect(getComputedStyle(failure.text).color).equals('rgb(255, 255, 255)')
-    // White on the tint over the brightest backdrop, a white page: AA text.
-    const luminance = (channels: number[]): number =>
-      channels
-        .map(value => value / 255)
-        .map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
-        .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0)
-    const onWhite = [r, g, b].map(c => Math.round(c * 0.82 + 255 * 0.18))
-    expect(1.05 / (luminance(onWhite) + 0.05)).at.least(4.5)
-    // The same notice with no tone is the blue confirmation, as before.
-    const confirmation = await show(2)
-    expect(confirmation.tint.backgroundColor).equals('rgba(23, 105, 210, 0.82)')
-    expect(confirmation.tint.borderColor).equals('rgba(180, 214, 255, 0.65)')
+    expect(told).deep.equals([])
+    await act(async () => {
+      dismissals[0].fire()
+    })
+    expect(told).deep.equals(['last 1'])
   })
   it('updates a repeated success and clears its timer when hidden', async () => {
     const host = document.createElement('div')
