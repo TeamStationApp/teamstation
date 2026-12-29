@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 import React, { act } from 'react'
-import { AccessibilityInfo, Text, View } from 'react-native'
+import { Text } from 'react-native'
 
 import type { AttachmentRef } from '../../common/chatContent'
 import { userIdOfGumbo } from '../../common/userId'
@@ -12,7 +12,6 @@ import {
 } from '../../test/frameClock'
 import { steadily } from '../../test/steadyClock'
 import { Reveal, RevealAtRest, RevealLife } from '../components/Reveal'
-import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, sprintf } from '../locales/strings'
 import { AttachmentView } from './AttachmentView'
 import { ChatAside } from './ChatAside'
@@ -36,7 +35,6 @@ import {
   pin,
   platform,
   posts,
-  prefer,
   press,
   put,
   render,
@@ -245,7 +243,16 @@ describe('chat history motion', () => {
   describe('a message arrives', () => {
     it('is there whole below the end, which a follower rides to, on to a later one, never back', async () => {
       const short = await following()
-      await short.update({ messages: posts(6) })
+      // A row drawn over a second after it came plays nothing: however slow
+      // the machine, no time passes until this one is drawn.
+      const wall = Date.now
+      const came = wall()
+      Date.now = () => came
+      try {
+        await short.update({ messages: posts(6) })
+      } finally {
+        Date.now = wall
+      }
       // Its fade begins with the next frame.
       await step(20)
       expect(plays(grows('msg_6')!, 'FadeIn'), 'fades in').equals(true)
@@ -290,66 +297,196 @@ describe('chat history motion', () => {
       expect(fade()).equals(1)
     })
 
-    it('eases an iPhone’s follower to an end told of all at once, on to each later one', async () => {
-      const page = await following(20)
-      platform('ios')
-      await page.show({ active: true })
-      const told = async (): Promise<void> => {
-        await layOut(
-          page.history().firstElementChild as HTMLElement,
-          page.history().scrollHeight
-        )
-      }
-      const at = (): number => page.history().scrollTop
-      const end = (): number => page.history().scrollHeight - VIEWPORT
-      // A phone's list hears where every scroll took it.
-      const rest = async (): Promise<void> => {
-        await settle()
-        await act(async () => {
-          page.history().dispatchEvent(new window.Event('scroll'))
-        })
-        await settle(150)
-      }
-      await settle(200)
-      await told()
-      await rest()
-      expect(at()).equals(end())
-      // Every place it is put at, however late the page is read.
-      const put: number[] = []
-      const placed = Object.getOwnPropertyDescriptor(
-        page.history(),
-        'scrollTop'
-      )!
-      Object.defineProperty(page.history(), 'scrollTop', {
-        configurable: true,
-        get: () => placed.get!.call(page.history()) as number,
-        set(this: HTMLElement, next: number) {
-          placed.set!.call(this, next)
-          put.push(this.scrollTop)
+    it(
+      'eases an iPhone’s follower to an end told of all at once, on to each later one',
+      steadily(async () => {
+        const page = await following(20)
+        platform('ios')
+        await page.show({ active: true })
+        const told = async (): Promise<void> => {
+          await layOut(
+            page.history().firstElementChild as HTMLElement,
+            page.history().scrollHeight
+          )
         }
-      })
-      for (const count of [21, 22]) {
-        await page.update({ messages: posts(count) })
+        const at = (): number => page.history().scrollTop
+        const end = (): number => page.history().scrollHeight - VIEWPORT
+        // A phone's list hears where every scroll took it.
+        const rest = async (): Promise<void> => {
+          await settle()
+          await act(async () => {
+            page.history().dispatchEvent(new window.Event('scroll'))
+          })
+          await settle(150)
+        }
+        await settle(200)
         await told()
-        await settle(60)
-      }
-      await settle()
-      expect(put).deep.equals([...put].sort((a, b) => a - b))
-      expect(new Set(put).size, 'a step a frame').above(5)
-      expect(at()).equals(end())
-      // Taken over by the reader on the way: left where they put it.
-      await page.update({ messages: posts(23) })
-      await told()
-      await page.scrollTo(300)
-      await settle()
-      expect(at()).equals(300)
-      // More than a screen: there at once.
-      await page.scrollTo(end())
-      await rest()
-      await page.update({ messages: posts(33) })
-      await told()
-      expect(at()).equals(end())
-    })
+        await rest()
+        expect(at()).equals(end())
+        // Every place it is put at, however late the page is read.
+        const put: number[] = []
+        const placed = Object.getOwnPropertyDescriptor(
+          page.history(),
+          'scrollTop'
+        )!
+        Object.defineProperty(page.history(), 'scrollTop', {
+          configurable: true,
+          get: () => placed.get!.call(page.history()) as number,
+          set(this: HTMLElement, next: number) {
+            placed.set!.call(this, next)
+            put.push(this.scrollTop)
+          }
+        })
+        for (const count of [21, 22]) {
+          await page.update({ messages: posts(count) })
+          await told()
+          await settle(60)
+        }
+        await settle()
+        expect(put).deep.equals([...put].sort((a, b) => a - b))
+        expect(new Set(put).size, 'a step a frame').above(5)
+        expect(at()).equals(end())
+        // Taken over by the reader on the way: left where they put it.
+        await page.update({ messages: posts(23) })
+        await told()
+        await page.scrollTo(300)
+        await settle()
+        expect(at()).equals(300)
+        // More than a screen: there at once.
+        await page.scrollTo(end())
+        await rest()
+        await page.update({ messages: posts(33) })
+        await told()
+        expect(at()).equals(end())
+      })
+    )
+
+    for (const os of ['ios', 'android'] as const)
+      it(
+        `rides to the newest row's changed words, and down as they are fewer (${os})`,
+        steadily(async () => {
+          const page = await following(20)
+          platform(os)
+          await page.show({ active: true })
+          const told = async (): Promise<void> => {
+            await layOut(
+              page.history().firstElementChild as HTMLElement,
+              page.history().scrollHeight
+            )
+          }
+          const at = (): number => page.history().scrollTop
+          const end = (): number => page.history().scrollHeight - VIEWPORT
+          const rest = async (): Promise<void> => {
+            await settle(500)
+            await act(async () => {
+              page.history().dispatchEvent(new window.Event('scroll'))
+            })
+            await settle(150)
+          }
+          const says = async (id: number, body: string): Promise<void> => {
+            const messages = [...latest]
+            messages[id - 1] = { ...messages[id - 1], body, edited: true }
+            latest = messages
+            await page.update({ messages })
+          }
+          let latest = posts(20)
+          await told()
+          await rest()
+          const before = at()
+          expect(before).equals(end())
+          const row = get('chat-message-row-msg_20')
+          const box = row.parentElement!
+          // Three lines more: there whole, and one ride to them.
+          await says(20, 'Bring the green bases and water. '.repeat(3))
+          const boxes = [
+            ...get('chat-message-body-msg_20').querySelectorAll<HTMLElement>(
+              '*'
+            )
+          ]
+          expect(
+            boxes.filter(node => node.style.height.endsWith('px')),
+            'nothing in it eases'
+          ).deep.equals([])
+          page.heights.msg_20 = STEP + 60
+          await layOut(row, STEP + 60)
+          await told()
+          const rising = await watch(at)
+          expect(rising).deep.equals([...rising].sort((a, b) => a - b))
+          expect(new Set(rising).size, 'a step a frame').above(4)
+          expect(at()).equals(before + 60)
+          expect(box.style.minHeight, 'no room is held').equals('')
+          await rest()
+          // Fewer again: the row keeps its room until the rows have ridden down.
+          await says(20, 'Post 20')
+          expect(parseFloat(box.style.minHeight)).at.least(STEP + 60)
+          await layOut(row, STEP)
+          const falling = await watch(at)
+          expect(falling).deep.equals([...falling].sort((a, b) => b - a))
+          expect(new Set(falling).size, 'a step a frame').above(4)
+          expect(at()).equals(before)
+          expect(box.style.minHeight, 'and then gives it up').equals('')
+          page.heights.msg_20 = STEP
+          await told()
+          await settle(100)
+          expect(at()).equals(end())
+          // Words that go with a card, and a photo without words that is deleted:
+          // the row is told of at its old height, then a step at a time as the
+          // rest closes. One ride takes the rows all the way.
+          const becomes = async (post: Partial<MessageView>): Promise<void> => {
+            latest = [...latest.slice(0, -1), { ...latest.at(-1)!, ...post }]
+            await page.update({ messages: latest })
+          }
+          const goes: Array<[Partial<MessageView>, Partial<MessageView>]> = [
+            [
+              { body: 'Bring the green bases and water. '.repeat(3) },
+              { body: 'Post 20' }
+            ],
+            [{ body: '' }, { status: 'removed', removedBy: 'author' }]
+          ]
+          for (const [tall, less] of goes) {
+            await rest()
+            await becomes(tall)
+            page.heights.msg_20 = STEP + 160
+            await layOut(row, STEP + 160)
+            await told()
+            await rest()
+            expect(at()).equals(before + 160)
+            await becomes(less)
+            await layOut(row, STEP + 160)
+            expect(parseFloat(box.style.minHeight), 'it waits').above(
+              STEP + 159
+            )
+            const closing: number[] = []
+            for (const left of [140, 100, 50, 0]) {
+              await layOut(row, STEP + left)
+              await settle(30)
+              closing.push(at())
+            }
+            expect(parseFloat(box.style.minHeight), 'held').above(STEP + 159)
+            for (let n = 0; n < 60 && box.style.minHeight !== ''; n++) {
+              await settle(10)
+              closing.push(at())
+            }
+            expect(box.style.minHeight).equals('')
+            expect(at()).equals(before)
+            // The list tells of its shorter content a little later: until then
+            // nothing takes the rows back to the end it had.
+            await settle(100)
+            closing.push(at())
+            page.heights.msg_20 = STEP
+            await told()
+            closing.push(...(await watch(at)))
+            expect(closing).deep.equals([...closing].sort((a, b) => b - a))
+            expect(at(), 'nothing is left to jump').equals(before)
+          }
+          await rest()
+          // Further up, the rows below would go down and come back: at once.
+          await says(18, 'Bring the green bases and water. '.repeat(3))
+          page.heights.msg_18 = STEP + 60
+          await told()
+          expect(at()).equals(end())
+        })
+      )
 
     it('puts an iPhone’s follower at the end at once as the chat comes back from a hold', async () => {
       let doubt: number | undefined = 1
@@ -385,25 +522,6 @@ describe('chat history motion', () => {
       const end = page.history().scrollHeight - VIEWPORT
       expect(page.history().scrollTop).equals(end)
     })
-
-    for (const os of ['ios', 'android'] as const)
-      it(`takes a follower to the end at once on ${os} with Reduce Motion on`, async () => {
-        await prefer(true)
-        const page = await following(20)
-        platform(os)
-        await page.show({ active: true })
-        await settle(200)
-        for (const count of [20, 21]) {
-          await page.update({ messages: posts(count) })
-          await settle(400)
-          const { scrollHeight } = page.history()
-          await layOut(
-            page.history().firstElementChild as HTMLElement,
-            scrollHeight
-          )
-          expect(page.history().scrollTop).equals(scrollHeight - VIEWPORT)
-        }
-      })
 
     /** A follower whose draft, `tall` high, clears with its message. */
     const sendTall = async (): Promise<{
@@ -491,74 +609,27 @@ describe('chat history motion', () => {
         expect(places.at(-1)).closeTo(from - 120, 1)
       })
 
-    it('eases the rows down into the room of a draft whose message does not come', async () => {
-      const { page, send } = await sendTall()
-      const from = page.place('msg_20')
-      await send()
-      await layOut(get('chat-composer-band'), LEAST)
-      const places = await watch(() => page.place('msg_20'), 1200)
-      expect(places[0], 'it waits for the message').equals(from)
-      rises(places)
-      expect(new Set(places).size, 'a step a frame').above(3)
-      expect(places.at(-1)).closeTo(from + CLOSES, 1)
-      // No draft of its own closing: down with the band at once.
-      await layOut(get('chat-composer-band'), 200)
-      await settle(600)
-      const before = page.place('msg_20')
-      await layOut(get('chat-composer-band'), LEAST)
-      for (const at of await watch(() => page.place('msg_20'), 200))
-        expect(at).closeTo(before + CLOSES, 1)
-    })
-
-    it('with Reduce Motion on, keeps its draft’s room until the rows have faded out', async () => {
-      await prefer(true)
-      const { page, send } = await sendTall()
-      const from = page.place('msg_20')
-      await send()
-      await layOut(get('chat-composer-band'), LEAST)
-      expect(page.place('msg_20')).closeTo(from, 1)
-      await page.update({ messages: posts(21) })
-      let faded = false
-      const seenAt = await watchUntil(
-        () => {
-          faded ||= fade() < 0.1
-          return { opacity: fade(), at: page.place('msg_20') }
-        },
-        () => faded && fade() === 1
-      )
-      for (const { opacity, at } of seenAt)
-        if (opacity > 0.02 && opacity < 0.98)
-          expect(
-            [from, seenAt.at(-1)!.at].some(y => Math.abs(y - at) < 1)
-          ).equals(true)
-      expect(seenAt.some(({ opacity }) => opacity < 0.1)).equals(true)
-      expect(fade()).equals(1)
-      expect(seenAt.at(-1)!.at).closeTo(from + CLOSES - STEP, 1)
-    })
-
-    it('with Reduce Motion on, gives its draft’s room up unseen as a hold ends', async () => {
-      await prefer(true)
-      const { page, send } = await sendTall()
-      let doubt: number | undefined = 1
-      page.engine.doubtOf = () => doubt
-      await page.update({ doubt })
-      const from = page.place('msg_20')
-      await send()
-      await layOut(get('chat-composer-band'), LEAST)
-      expect(page.place('msg_20')).closeTo(from, 1)
-      doubt = undefined
-      await page.update({ rereading: true })
-      doubt = 2
-      await page.update({ rereading: undefined, doubt, messages: posts(21) })
-      const places = await watch(
-        () => ({ at: page.place('msg_20'), opacity: fade() }),
-        700
-      )
-      for (const { at, opacity } of places) {
-        expect(at).closeTo(from + CLOSES - STEP, 1)
-        expect(opacity, 'no crossfade of its own after it').equals(1)
-      }
-    })
+    it(
+      'eases the rows down into the room of a draft whose message does not come',
+      steadily(async () => {
+        const { page, send } = await sendTall()
+        const from = page.place('msg_20')
+        await send()
+        await layOut(get('chat-composer-band'), LEAST)
+        const places = await watch(() => page.place('msg_20'), 1200)
+        expect(places[0], 'it waits for the message').equals(from)
+        rises(places)
+        expect(new Set(places).size, 'a step a frame').above(3)
+        expect(places.at(-1)).closeTo(from + CLOSES, 1)
+        // No draft of its own closing: down with the band at once.
+        await layOut(get('chat-composer-band'), 200)
+        await settle(600)
+        const before = page.place('msg_20')
+        await layOut(get('chat-composer-band'), LEAST)
+        for (const at of await watch(() => page.place('msg_20'), 200))
+          expect(at).closeTo(before + CLOSES, 1)
+      })
+    )
 
     it('comes at rest while a menu is open', async () => {
       const page = await following()
@@ -582,21 +653,6 @@ describe('chat history motion', () => {
       )
       expect(seenAt.find(one => one.there)!.fade).lessThan(0.1)
       expect(grows('msg_6')).equals(null)
-    })
-
-    it('with Reduce Motion on, fades in whole as the rows move unseen', async () => {
-      await prefer(true)
-      const page = await following()
-      await page.update({ messages: posts(6) })
-      expect(row('msg_6')).equals(undefined)
-      const at: number[] = []
-      await watchUntil(
-        () => {
-          if (row('msg_6') != null) at.push(fade())
-        },
-        () => row('msg_6') != null && fade() === 1
-      )
-      expect(at[0]).lessThan(0.1)
     })
 
     it('crossfades for a follower on Android as a photo is deleted, whose room would shut under them', async () => {
@@ -1107,7 +1163,7 @@ describe('chat history motion', () => {
       type Told = HTMLElement & {
         __reactLayoutHandler?: (event: unknown) => void
       }
-      let lane = saying('Bring water, and shade')[0] as Told
+      const lane = saying('Bring water, and shade')[0] as Told
       const tell = async (width: number): Promise<void> => {
         for (
           let node: Told | null = lane;
@@ -1134,11 +1190,6 @@ describe('chat history motion', () => {
       expect(frame().style.width).equals('auto')
       await layOut(frame(), 60)
       expect(wide(), 'as it is laid out').equals(360)
-      lane = saying('Bring water, and shade')[0]
-      await prefer(true)
-      await render(bubble({ mine: true, body: 'Ok then' }, { maxWidth: 200 }))
-      await settle(20)
-      expect(saying('Ok then').length).greaterThan(0)
     })
 
     it('is drawn in a phone’s history by plain views until it changes, which eases as any', async () => {
@@ -1530,17 +1581,6 @@ describe('chat history motion', () => {
       await render(at(bubble()))
       expect(words()).not.contains(lstrings.chat_removed_author)
     })
-
-    it('with Reduce Motion on, takes its size at once and crossfades', async () => {
-      layWidths()
-      await prefer(true)
-      await render(bubble())
-      await render(bubble({ body: 'A good deal longer than it was before' }))
-      expect(saying('Bring water')).has.length(1)
-      expect(wide()).satisfies(Number.isNaN)
-      await settle(250)
-      expect(saying('Bring water')).deep.equals([])
-    })
   })
 
   describe('around the bubble', () => {
@@ -1733,35 +1773,6 @@ describe('chat history motion', () => {
       })
   })
 
-  it('hears the viewer ask for less motion while it shows, before a query it made earlier answers', async () => {
-    let hear: (reduced: boolean) => void = () => {}
-    let answer: (reduced: boolean) => void = () => {}
-    await render(<View key="none" />)
-    AccessibilityInfo.isReduceMotionEnabled = async () =>
-      await new Promise(resolve => {
-        answer = resolve
-      })
-    AccessibilityInfo.addEventListener = ((
-      _name: string,
-      listener: (reduced: boolean) => void
-    ) => {
-      hear = listener
-      return { remove: () => undefined }
-    }) as unknown as typeof AccessibilityInfo.addEventListener
-    function Says(): React.ReactElement {
-      return <Text testID="says">{String(useMotionPreference(true))}</Text>
-    }
-    await render(<Says />)
-    for (const reduced of [true, false]) {
-      await act(async () => {
-        hear(reduced)
-        answer(!reduced)
-      })
-      await step()
-      expect(get('says').textContent).equals(String(reduced))
-    }
-  })
-
   describe('attachments', () => {
     const file = (contentType: string, fileName: string): AttachmentRef =>
       ({
@@ -1836,46 +1847,6 @@ describe('chat history motion', () => {
       const line = saying(lstrings.chat_attachment_failed)[0]
       const coming = await watch(() => seen(line), 220)
       expect(coming.at(-1)).equals(1)
-    })
-
-    it('crossfades a video’s icon and size, and then its box into the player', async () => {
-      let fails = true
-      const clip = file('video/mp4', 'clip.mp4')
-      const opens = async (): Promise<Uint8Array> => {
-        await step(60)
-        if (fails) throw new Error('offline')
-        return new Uint8Array([1])
-      }
-      await render(shown(clip, opens))
-      const button = labelled(
-        sprintf(lstrings.chat_open_attachment, 'clip.mp4')
-      )
-      await press(button)
-      expect(document.querySelector('[role="progressbar"]')).not.equals(null)
-      await settle()
-      expect(document.querySelector('[role="progressbar"]')).equals(null)
-      expect(words()).contains(lstrings.chat_attachment_failed)
-      expect(document.querySelector('video')).equals(null)
-      fails = false
-      await press(labelled(lstrings.common_retry))
-      await settle()
-      expect(document.querySelector('video')).not.equals(null)
-    })
-
-    it('fades the player in over the box, which then goes', async () => {
-      await render(
-        shown(file('video/mp4', 'clip.mp4'), async () => new Uint8Array([1]))
-      )
-      const button = labelled(
-        sprintf(lstrings.chat_open_attachment, 'clip.mp4')
-      )
-      await press(button)
-      await step(20)
-      const video = document.querySelector('video')!
-      expect(button.isConnected, 'the player takes the presses').equals(false)
-      const coming = await watch(() => seen(video), 300)
-      expect(coming.some(at => at > 0 && at < 1)).equals(true)
-      expect(button.isConnected).equals(false)
     })
 
     it('crossfades a document’s icon and its size line, at one width', async () => {

@@ -94,6 +94,7 @@ describe('a video’s poster on its tile', () => {
       files={files}
       side={130}
       onPicture={onPicture}
+      onOpenMedia={id => log.push(`open ${id}`)}
     />
   )
   const movie = async (): Promise<Uint8Array> => {
@@ -160,7 +161,8 @@ describe('a video’s poster on its tile', () => {
       )
       expect(log).not.includes('poster')
       await press(labelled('Open clip.mp4'))
-      expect(log).includes('movie')
+      expect(log).includes('open cat_clip')
+      expect(log, 'the viewer asks for the movie').not.includes('movie')
       await render(<></>)
     }
   })
@@ -178,35 +180,6 @@ describe('a video’s poster on its tile', () => {
     expect(heard?.aborted).equals(false)
     await render(<></>)
     expect(heard?.aborted).equals(true)
-  })
-
-  it('is under a spinner on the mark’s disc, and under the grey for the words of a failure', async () => {
-    let fail = (): void => {}
-    const openAttachment = async (): Promise<Uint8Array> =>
-      await new Promise((resolve, reject) => {
-        fail = () => {
-          reject(new Error('offline'))
-        }
-      })
-    await render(tile(clip(), { openAttachment, openPoster: opens }))
-    await step(20)
-    await loaded()
-    expect((await watch(covers, 300)).at(-1)).equals(0)
-    await press(labelled('Open clip.mp4'))
-    await watch(covers, 300)
-    expect(discs()).has.length(1)
-    expect(
-      discs()[0].querySelector('[role="progressbar"]'),
-      'a spinner that reads over any frame'
-    ).not.equals(null)
-    await act(async () => {
-      fail()
-    })
-    const coming = await watch(covers, 300)
-    expect(coming.some(at => at > 0 && at < 1)).equals(true)
-    expect(coming.at(-1)).equals(1)
-    expect(document.body.textContent).contains(lstrings.chat_attachment_failed)
-    expect(find('chat-video-poster'), 'still under it').not.equals(undefined)
   })
 
   it('is asked for again when a new block list overtook it out of sight', async () => {

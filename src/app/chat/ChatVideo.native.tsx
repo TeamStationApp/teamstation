@@ -1,6 +1,7 @@
 import React, {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState
@@ -9,7 +10,6 @@ import { AppState, Platform } from 'react-native'
 import Video, { type VideoRef } from 'react-native-video'
 
 import { useSceneShown } from '../components/sceneShown'
-import { useTheme } from '../theme/ThemeContext'
 import type { ChatVideoProps } from './chatVideoProps'
 import { useHeldShown } from './HeldContent'
 
@@ -29,7 +29,6 @@ const PAUSED_MS = 300
  * to, with the platform's own controls. The web's twin is a `<video>`.
  */
 export function ChatVideo(props: ChatVideoProps): React.ReactElement | null {
-  const theme = useTheme()
   const covered = !useSceneShown()
   // Hidden while the chat is read again, or closed, it is taken out: a fade
   // reaches neither its sound nor the platform's own full screen.
@@ -42,6 +41,8 @@ export function ChatVideo(props: ChatVideoProps): React.ReactElement | null {
   const stopping = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   // While the app is away: how it stood as it left.
   const away = useRef<{ playing: boolean } | undefined>(undefined)
+  // The share sheet is open: how it stands then says nothing of the person.
+  const sheet = useRef(false)
   const inWindow = useRef(false)
   const fullscreen = useRef(false)
   const leaving = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -64,7 +65,7 @@ export function ChatVideo(props: ChatVideoProps): React.ReactElement | null {
         setPlayer({
           start: at.current,
           // Made while the app is away, it waits for the return.
-          paused: away.current != null || !playing.current
+          paused: away.current != null || sheet.current || !playing.current
         })
       return
     }
@@ -108,7 +109,8 @@ export function ChatVideo(props: ChatVideoProps): React.ReactElement | null {
         if (left.playing && shows.current) video.current?.resume()
         return
       }
-      if (away.current != null || inWindow.current) return
+      // The sheet's own rule holds while it is open, whatever is chosen in it.
+      if (away.current != null || inWindow.current || sheet.current) return
       clearTimeout(stopping.current)
       stopping.current = undefined
       away.current = { playing: playing.current }
@@ -119,7 +121,7 @@ export function ChatVideo(props: ChatVideoProps): React.ReactElement | null {
     }
   }, [])
   const onPlaying = (now: boolean): void => {
-    if (out || away.current != null) return
+    if (out || away.current != null || sheet.current) return
     clearTimeout(stopping.current)
     stopping.current = undefined
     if (now) {
@@ -134,6 +136,38 @@ export function ChatVideo(props: ChatVideoProps): React.ReactElement | null {
         playing.current = false
       }, PAUSED_MS)
   }
+  const stop = useCallback((): void => {
+    clearTimeout(stopping.current)
+    stopping.current = undefined
+    playing.current = false
+    // Each time, whatever it was last told: its own controls may have played
+    // it since.
+    video.current?.pause()
+  }, [])
+  useImperativeHandle(
+    props.player,
+    () => ({
+      pause: stop,
+      pauseForSheet: () => {
+        // A stop reported just now was the person's.
+        if (stopping.current != null) playing.current = false
+        clearTimeout(stopping.current)
+        stopping.current = undefined
+        sheet.current = true
+        video.current?.pause()
+      },
+      sheetClosed: plays => {
+        if (!sheet.current) return
+        sheet.current = false
+        if (!plays) playing.current = false
+        else if (playing.current && shows.current) {
+          setPlayer(held => (held == null ? held : { ...held, paused: false }))
+          video.current?.resume()
+        }
+      }
+    }),
+    [stop]
+  )
   if (player == null) return null
   return (
     <Video
@@ -153,11 +187,26 @@ export function ChatVideo(props: ChatVideoProps): React.ReactElement | null {
         // The pause under a pushed screen is not the person's.
         if (!covered) onPlaying(isPlaying)
       }}
+      onReadyForDisplay={props.onShows}
+      onLoad={({ naturalSize }) => {
+        const { width, height, orientation } = naturalSize
+        if (!(width > 0 && height > 0)) return
+        // An iPhone tells the size as it is stored, turned or not.
+        const lies = orientation === 'portrait' && width > height
+        props.onSize?.(
+          lies ? { width: height, height: width } : { width, height }
+        )
+      }}
+      onError={() => {
+        props.onError?.()
+      }}
       onFullscreenPlayerWillPresent={() => {
         fullscreen.current = true
+        props.onFullscreen?.(true)
       }}
       onFullscreenPlayerDidDismiss={() => {
         fullscreen.current = false
+        props.onFullscreen?.(false)
         if (leaving.current != null) unmount()
       }}
       onPictureInPictureStatusChanged={({ isActive }) => {
@@ -170,12 +219,7 @@ export function ChatVideo(props: ChatVideoProps): React.ReactElement | null {
         }
       }}
       resizeMode="contain"
-      style={{
-        width: props.width,
-        height: props.height,
-        borderRadius: theme.rem(theme.radiusRem),
-        backgroundColor: theme.videoBackgroundColor
-      }}
+      style={{ width: props.width, height: props.height }}
     />
   )
 }

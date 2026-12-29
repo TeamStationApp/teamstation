@@ -85,6 +85,7 @@ const standIns: Record<string, unknown> = {
     default: {
       fs: {
         dirs: { CacheDir: '/cache' },
+        ls: async () => [],
         stat: async (path: string) => ({
           size:
             sizes.get(path) ??
@@ -528,22 +529,24 @@ describe('attachments on a phone', function () {
   })
 
   it('writes opened bytes to the cache, and deletes them when let go', async function () {
+    // What an app that was killed left there goes first, once.
+    await twin.sweepOpened()
     log.length = 0
     const uri = await twin.bytesUri(
       new Uint8Array([5, 6]),
       'video/mp4',
       'clip.mp4'
     )
-    expect(uri).matches(/^file:\/\/\/cache\/chat-\d+-\d+-clip\.mp4$/)
+    expect(uri).matches(/^file:\/\/\/cache\/chat-open\/chat-\d+-\d+-clip\.mp4$/)
     expect(files.get(uri.replace('file://', ''))).equals(b64([5, 6]))
     await twin.releaseUri(uri)
     expect(files.has(uri.replace('file://', ''))).equals(false)
     await twin.releaseUri(uri)
     await twin.releaseUri('blob:not-a-file')
     expect(log).deep.equals([
-      'write /cache/chat-N-clip.mp4 base64',
-      'unlink /cache/chat-N-clip.mp4',
-      'unlink /cache/chat-N-clip.mp4'
+      'write /cache/chat-open/chat-N-clip.mp4 base64',
+      'unlink /cache/chat-open/chat-N-clip.mp4',
+      'unlink /cache/chat-open/chat-N-clip.mp4'
     ])
   })
 
@@ -554,10 +557,10 @@ describe('attachments on a phone', function () {
     os = 'android'
     await twin.saveFile(new Uint8Array([1]), 'application/pdf', 'roster.pdf')
     expect(log).deep.equals([
-      'write /cache/chat-N-roster.pdf base64',
-      'share /cache/chat-N-roster.pdf',
-      'write /cache/chat-N-roster.pdf base64',
-      'view /cache/chat-N-roster.pdf application/pdf'
+      'write /cache/chat-open/chat-N-roster.pdf base64',
+      'share /cache/chat-open/chat-N-roster.pdf',
+      'write /cache/chat-open/chat-N-roster.pdf base64',
+      'view /cache/chat-open/chat-N-roster.pdf application/pdf'
     ])
   })
 
@@ -576,11 +579,11 @@ describe('attachments on a phone', function () {
         }
       )
       expect(asked, 'after the write').deep.equals([
-        'write /cache/chat-N-roster.pdf base64'
+        'write /cache/chat-open/chat-N-roster.pdf base64'
       ])
       expect(log).deep.equals([
-        'write /cache/chat-N-roster.pdf base64',
-        'unlink /cache/chat-N-roster.pdf'
+        'write /cache/chat-open/chat-N-roster.pdf base64',
+        'unlink /cache/chat-open/chat-N-roster.pdf'
       ])
     }
   })

@@ -1,16 +1,33 @@
-import React, { createContext, useContext, useState } from 'react'
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import { Platform, View } from 'react-native'
 
 import { useChatOverlayCommit } from './chatWebInteractions'
 
 interface OverlayEntry {
+  /** Its portal's: what it draws stays the same views for as long. */
+  key: string
   node: React.ReactNode
   modal: boolean
 }
 
-const OverlayContext = createContext<
-  React.Dispatch<React.SetStateAction<OverlayEntry | null>> | undefined
->(undefined)
+interface OverlayPlaces {
+  set: React.Dispatch<React.SetStateAction<OverlayEntry | null>>
+  /** Draws what a portal leaves behind, until told that it is over. */
+  linger: (key: string, make: (over: () => void) => React.ReactNode) => void
+}
+
+const OverlayContext = createContext<OverlayPlaces | undefined>(undefined)
+
+/** How long what a portal leaves behind may take. */
+const LINGER_MS = 300
 
 /** Whether an overlay holds the host's one place, closing ones included. */
 const OverlayBusyContext = createContext(false)
@@ -26,6 +43,32 @@ export function ChatOverlayHost({
   children: React.ReactNode
 }): React.ReactElement {
   const [overlay, setOverlay] = useState<OverlayEntry | null>(null)
+  const [left, setLeft] = useState<OverlayEntry[]>([])
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>())
+  useEffect(() => {
+    const running = timers.current
+    return () => {
+      for (const timer of running) clearTimeout(timer)
+    }
+  }, [])
+  const places = useMemo<OverlayPlaces>(
+    () => ({
+      set: setOverlay,
+      linger: (key, make) => {
+        const over = (): void => {
+          clearTimeout(timer)
+          timers.current.delete(timer)
+          setLeft(entries => entries.filter(entry => entry.key !== key))
+        }
+        const timer = setTimeout(over, LINGER_MS)
+        timers.current.add(timer)
+        const node = make(over)
+        if (node == null) over()
+        else setLeft(entries => [...entries, { key, node, modal: false }])
+      }
+    }),
+    []
+  )
   const modal = overlay?.modal === true
   // iOS ends editing when the focused composer leaves the window or loses
   // interaction, so opening message actions would drop the keyboard. The chat
@@ -34,7 +77,7 @@ export function ChatOverlayHost({
   // interaction off.
   const hiddenTouches = Platform.OS === 'web' ? 'none' : 'box-only'
   return (
-    <OverlayContext.Provider value={setOverlay}>
+    <OverlayContext.Provider value={places}>
       <OverlayBusyContext.Provider value={overlay != null}>
         <View style={{ flex: 1 }}>
           <View
@@ -47,7 +90,11 @@ export function ChatOverlayHost({
           >
             {children}
           </View>
-          {overlay?.node}
+          {/* One that opens beside what another has left takes its own place,
+              and neither is made anew. */}
+          {[...left, ...(overlay == null ? [] : [overlay])].map(entry => (
+            <React.Fragment key={entry.key}>{entry.node}</React.Fragment>
+          ))}
         </View>
       </OverlayBusyContext.Provider>
     </OverlayContext.Provider>
@@ -56,21 +103,38 @@ export function ChatOverlayHost({
 
 export function ChatOverlayPortal({
   children,
-  modal = true
+  modal = true,
+  lingers
 }: {
   children: React.ReactNode
   modal?: boolean
+  /**
+   * Asked as it goes for good: what of it is still to be drawn for a moment,
+   * the same views, taking no touch and holding no place.
+   */
+  lingers?: (over: () => void) => React.ReactNode
 }): React.ReactElement | null {
-  const host = useContext(OverlayContext)
+  const places = useContext(OverlayContext)
+  const host = places?.set
+  const key = useId()
   // The web twin publishes controls before React restores their DOM values.
   useChatOverlayCommit(() => {
     if (host == null) return
-    const entry = { node: children, modal }
+    const entry = { key, node: children, modal }
     host(entry)
     // Only its own: another overlay may have taken the place since.
     return () => {
       host(current => (current === entry ? null : current))
     }
-  }, [host, children, modal])
+  }, [host, key, children, modal])
+  const leaves = useRef(lingers)
+  leaves.current = lingers
+  useChatOverlayCommit(
+    () => () => {
+      const make = leaves.current
+      if (make != null) places?.linger(key, make)
+    },
+    [places, key]
+  )
   return host == null ? <>{children}</> : null
 }
