@@ -7,6 +7,7 @@ import { CARD_HIDE_MS } from '../../../../src/app/player/cardScrub'
 import type { FixtureManifest } from '../../../../src/server/dev/fixtures/accounts'
 import { signedInName } from '../../../core/accountSession'
 import { masonCannot } from '../../../core/masonCannot'
+import { masonGap } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import { noteOf } from '../../../core/signedInHere'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
@@ -92,6 +93,7 @@ import {
 import {
   anglesShown,
   angleTour,
+  BAR_HIDDEN_MARGIN_MS,
   barAttempt,
   barNote,
   type BarTry,
@@ -105,11 +107,15 @@ import {
   filmStart,
   liveCardNotes,
   type LiveListing,
+  missedLanding,
   openingTile,
   readoutOverlay,
   readoutSource,
   revealThenOpen,
   scrollForCard,
+  SCRUB_DRAG_MS,
+  scrubAttempt,
+  scrubNote,
   tileAboveBar,
   waitListedLive
 } from '../../../rigs/playback/phoneSteps'
@@ -1292,9 +1298,15 @@ async function playbackReliability(
     await device.tapOn({ point: await gridRow(3) })
   }
 
-  /** A top-centre square calls the controls above the line up, the ✕ among them, and does nothing else. */
-  const callControls = async (): Promise<void> => {
-    await device.tapOn({ point: await gridRow(0) })
+  /**
+   * A top-centre square calls the controls above the line up, the ✕ among
+   * them, and does nothing else. Resolves to when the tap was asked for.
+   */
+  const callControls = async (): Promise<number> => {
+    const point = await gridRow(0)
+    const askedAt = Date.now()
+    await device.tapOn({ point })
+    return askedAt
   }
 
   /**
@@ -1349,6 +1361,8 @@ async function playbackReliability(
   const barNotes: string[] = []
   /** Every tap-then-read of this run's earlier calls for the bar. */
   const barTries: BarTry[] = []
+  /** Scrubs whose every drag may have come after the controls had hidden. */
+  const lateScrubs: string[] = []
 
   /** Android's own "Viewing full screen" card, which sits over the grid until dismissed. */
   const dismissSystemCards = async (): Promise<void> => {
@@ -1844,35 +1858,67 @@ async function playbackReliability(
       const totalNow = (): number =>
         total + (live ? (Date.now() - totalReadAt) / 1000 : 0)
       for (const [index, target] of options.scrubs.entries()) {
-        await watch(
-          `${count}: scrub ${index + 1} to ${Math.round(target * 100)} %`,
-          pictureAboveBar,
-          // Reveal immediately before the drag; a hidden drag only reveals.
-          async () => {
-            await callControls()
-            // The reveal's pointer-up is not the drag's release. Android's
-            // swipe returns early, so watch must wait for the new release.
-            if (page != null) await page.pointers()
-            await device.swipe(
-              dragAlong(track, from, target, {
-                width: screenWidth,
-                height: screenHeight
-              })
-            )
-          },
-          // A browser reads the live bar's total from its readout at the
-          // drag. The app has no readout: its live total is modelled from
-          // the one read above, at max(60 s, 2 %), and noted as loose.
-          live && browserSurface
-            ? { live: { fraction: target, trackWidthPt: track.w } }
-            : {
-                wantSec: target * totalNow(),
-                toleranceSec: Math.max(60, totalNow() * 0.02)
-              },
-          true,
-          // A recorded take ends; a live one runs on.
-          live ? undefined : LAST_FRAME
-        )
+        /** The latest each try's drag can have come down after its reveal. */
+        const lateBy: number[] = []
+        const scrubOnce = async (): Promise<StepVerdict> =>
+          await watch(
+            `${count}: scrub ${index + 1} to ${Math.round(target * 100)} %`,
+            pictureAboveBar,
+            // Reveal immediately before the drag; a hidden drag only reveals.
+            async () => {
+              const revealedAt = await callControls()
+              // The reveal's pointer-up is not the drag's release. Android's
+              // swipe returns early, so watch must wait for the new release.
+              if (page != null) await page.pointers()
+              await device.swipe(
+                dragAlong(
+                  track,
+                  from,
+                  target,
+                  { width: screenWidth, height: screenHeight },
+                  SCRUB_DRAG_MS
+                )
+              )
+              lateBy.push(Date.now() - SCRUB_DRAG_MS - revealedAt)
+            },
+            // A browser reads the live bar's total from its readout at the
+            // drag. The app has no readout: its live total is modelled from
+            // the one read above, at max(60 s, 2 %), and noted as loose.
+            live && browserSurface
+              ? { live: { fraction: target, trackWidthPt: track.w } }
+              : {
+                  wantSec: target * totalNow(),
+                  toleranceSec: Math.max(60, totalNow() * 0.02)
+                },
+            true,
+            // A recorded take ends; a live one runs on.
+            live ? undefined : LAST_FRAME
+          )
+        // Mason's tap and swipe can together outlast the controls' time up;
+        // the drag then only shows them again, and is made again.
+        for (;;) {
+          const verdict = await scrubOnce()
+          const next = scrubAttempt(
+            lateBy,
+            verdict.reasons.some(missedLanding),
+            CARD_HIDE_MS
+          )
+          if (next === 'again') {
+            steps.pop()
+            await pause(CARD_HIDE_MS + BAR_HIDDEN_MARGIN_MS)
+            continue
+          }
+          const step = steps.at(-1)
+          if (step == null) throw new Error('a scrub with no step')
+          step.notes.push(scrubNote(lateBy, CARD_HIDE_MS))
+          if (next === 'late') {
+            // Not the app's miss: anything else the step found still fails it.
+            step.reasons = step.reasons.filter(one => !missedLanding(one))
+            step.unmeasured = [scrubNote(lateBy, CARD_HIDE_MS)]
+            lateScrubs.push(`${step.step}: ${scrubNote(lateBy, CARD_HIDE_MS)}`)
+          }
+          break
+        }
         from = target
       }
       // How the bar was found, against how long it stays up: Mason's tree
@@ -1983,6 +2029,11 @@ async function playbackReliability(
     // with no failure, a step the pictures could not see blocks it.
     const outcome = scenarioOutcome(steps.slice(first))
     expect(outcome.failed).deep.equals([])
+    if (lateScrubs.length > 0) {
+      throw new BlockedError(
+        masonGap(`${platform}-slow-gestures`, lateScrubs.join('; '))
+      )
+    }
     if (outcome.unmeasured.length > 0) {
       throw new BlockedError(
         unmeasuredBlock(platform, outcome.unmeasured, outcome.cause)
