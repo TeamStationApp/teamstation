@@ -2,8 +2,12 @@
 
 ## Unreleased
 
+- changed: Coach Game says what is unsent, changed elsewhere or offline over the team's name, and what failed in a notice, so the roster no longer moves down
+- changed: the team's name fades in as Coach Game opens, and stays while the game is read again
 - fixed: tapping a player just created on a game's rosters opens his settings, instead of saying his profile is not available
 - fixed: correcting the name of a game-only player made without a signal is saved
+- fixed: a notice on the scoring screen is no longer shrunk too small to read on Android, nor empty at the largest text sizes
+- fixed: on an iPhone, Coach Game's notice that a player was added no longer touches the line over the buttons
 - changed: On the Roster tab of a game's rosters, the players' cards stand as far apart as on the Lineup tab beside it, with the same margins at the sides
 - changed: A notice over the open rosters sheet lies over its bottom and moves nothing under it; Back, Cancel, the microphone and Save Rosters stand clear above it
 - fixed: The rosters sheet leaves no empty gap above the players when there is no next batter to choose
