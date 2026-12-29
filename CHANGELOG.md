@@ -12,6 +12,7 @@
 - changed: On a player's page, the cards stand a little farther apart, the same distance as the page's side margins on a phone
 - changed: Test infrastructure: an end-to-end stack is made on one of our own VM hosts when one has room, and goes on to the next place when a host is full, away or fails to make it
 - fixed: A save made after a few quiet seconds no longer fails now and then because its connection to the server had just closed
+- changed: Tests: the pictures of the app's button icons are compared on the shared Mason browsers too, each with a reference picture of its own
 - changed: Tests: the people in the display name pictures have a team or a role under their names, a league's has staff, and an event's hours are drawn in one time zone
 - fixed: Tests: the check of two players with the same short name reads them on their division's People tab, since a league's lists its admins and staff only
 - fixed: Tests: the roster editor's test bundles build in batches that read the app once, instead of once a bundle, so the check of those bundles no longer runs out of time
