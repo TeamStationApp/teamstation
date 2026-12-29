@@ -20,7 +20,8 @@ import {
   type Recovery,
   recoveryWorld,
   secondSegment,
-  SEGMENT
+  SEGMENT,
+  whileReturning
 } from './recoveryBrowsers'
 
 /** The send banner a server without history recovery shows, once. */
@@ -90,7 +91,7 @@ async function partialThenComplete(ctx: HarnessContext): Promise<void> {
   await r.open(secondBack, dm.id)
   await r.message(secondBack, second)
   await r.message(secondBack, third)
-  await approve(secondBack)
+  await approve(r, secondBack)
   await r.message(recipient, second)
   assert(!(await r.body(recipient)).includes(first))
   await recipient.m.assertVisible({ text: 'Locked message', timeout: 30000 })
@@ -347,15 +348,18 @@ async function draftSurvivesRecovery(ctx: HarnessContext): Promise<void> {
       before.scrollTop > 0,
       'The reader must be away from the absolute start'
     )
-    // The holder returns while the recipient's history delivery is held.
-    const holder = await r.attach('Hs', 'first-holder')
-    await r.open(holder, dm.id)
-    await r.message(holder, second)
-    await consumed(faults, ['draft-recovery'], {
-      within: 10000,
-      unsettled: true,
-      remaining: 0
-    })
+    // The holder returns, and the recipient's history delivery is held. The
+    // hold ends before the holder has finished signing in: a request held
+    // past the app's 10 s deadline shows the recipient as offline instead.
+    const returning = r.attach('Hs', 'first-holder')
+    await whileReturning(
+      returning,
+      consumed(faults, ['draft-recovery'], {
+        within: 60000,
+        unsettled: true,
+        remaining: 0
+      })
+    )
     await r.shot(holderTwo, 'draft-before-recovery.png')
     await faults.control(['clear'])
     await r.message(holderTwo, anchorBody)
@@ -376,6 +380,9 @@ async function draftSurvivesRecovery(ctx: HarnessContext): Promise<void> {
       before.unread,
       'Old history caused a new unread indication'
     )
+    const holder = await returning
+    await r.open(holder, dm.id)
+    await r.message(holder, second)
   } catch (error) {
     // The body's own failure is the one reported; the harness deletes any
     // rule this clear could not.
@@ -519,10 +526,12 @@ async function concurrentFreshPublications(ctx: HarnessContext): Promise<void> {
     )
     assert.equal(await posts(client, dm.id), 3)
     await r.shot(one, 'concurrent-fresh-messages.png')
-    // The holder returns while both recovery deliveries, then both current
-    // sends, are held. They hold until the clear below, not on a timer: the
-    // holder's attach and sign-in, and the waits, fall inside the hold, and a
-    // slow stack must not release them before the barrier is checked.
+    // The holder returns while both show the locked history: its arrival
+    // starts both recovery deliveries, which are held, then both current
+    // sends. They hold until the clear below, not on a timer, so a slow stack
+    // cannot release them before the barrier is checked. The hold does not
+    // wait for the holder's sign-in: the app gives up on a request after 10 s,
+    // and on its one repeat, then leaves the rest to "Try again".
     for (const actor of ['one', 'two'])
       await faults.control([
         actor,
@@ -530,12 +539,11 @@ async function concurrentFreshPublications(ctx: HarnessContext): Promise<void> {
         'history-' + actor,
         UNTIL_CLEAR
       ])
-    const reopen = Promise.all([r.open(one, dm.id), r.open(two, dm.id)])
-    reopen.catch(() => {})
-    await consumed(faults, ['history-one', 'history-two'])
-    const holder = await r.attach('Hs', 'first-holder')
-    await r.open(holder, dm.id)
-    for (const text of [first, raceOne, raceTwo]) await r.message(holder, text)
+    const returning = r.attach('Hs', 'first-holder')
+    await whileReturning(
+      returning,
+      consumed(faults, ['history-one', 'history-two'], { within: 60000 })
+    )
     for (const actor of ['one', 'two'])
       await faults.control([
         actor,
@@ -552,7 +560,9 @@ async function concurrentFreshPublications(ctx: HarnessContext): Promise<void> {
         'Recovery and send barriers must still be held together'
       )
     await faults.control(['clear'])
-    await Promise.all([reopen, sends])
+    await sends
+    const holder = await returning
+    await r.open(holder, dm.id)
     for (const p of [one, two, holder])
       for (const text of texts) await r.message(p, text)
     assert.deepEqual((await client.chatEpochs(dm.id, 0)).epochs, won.epochs)

@@ -23,7 +23,7 @@ describe("a leased browser's clock beside this machine's", function () {
         return theirs
       }
     }
-    expect(await pageClockAhead(page as any, () => here)).equals(5000)
+    expect(await pageClockAhead(page, () => here)).equals(5000)
     expect(trips).deep.equals([])
   })
 })

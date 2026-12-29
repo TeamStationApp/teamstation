@@ -3,10 +3,12 @@ import { writeFileSync } from 'node:fs'
 
 import type { ScoringAction } from '../../../../src/common/scoring/actions'
 import { defineHarness } from '../../../core/spec'
+import { waitForCss } from '../../../core/webReads'
 import { reportOf, serveFixture } from '../../../rigs/scoring/fixturePage'
+import { uncaughtErrors } from '../../../rigs/scoring/scoringPage'
 
 /**
- * Issue #223's sentences on the production field, in the runner's Chrome:
+ * Issue #223's sentences on the production field, in a Mason browser:
  * a runner who holds short of the hit, a swing on a wild pitch, a ball a
  * fielder caught where nobody said, and a loop single. Each scenario is
  * what the model sent for its sentence — the hold missing or sent before
@@ -317,7 +319,7 @@ export default defineHarness({
   // this run replaces.
   exclusive: true,
   surfaces: {
-    // The field draws in 3D: the Mac's Chrome, with its GPU.
+    // The field draws in 3D: a browser of the mesh with a GPU.
     'web-chromium': {
       devices: [],
       browser: { role: 'browser', needs: ['gpu'] }
@@ -339,11 +341,10 @@ export default defineHarness({
         'src/test/dictatedDistance.fixture.tsx',
         SCENARIOS
       )
-      const { m, page } = await ctx.browser({ width: 402, height: 874 })
-      const errors: string[] = []
-      page.on('pageerror', error => errors.push(String(error)))
+      const session = await ctx.browser({ width: 402, height: 874 })
+      const { m, web } = session
       await m.openLink({ link: fixture.url })
-      await page.waitForSelector(`[aria-label="Play ${SCENARIOS[0].name}"]`, {
+      await waitForCss(session, `[aria-label="Play ${SCENARIOS[0].name}"]`, {
         timeout: 60000
       })
       // Let the field finish loading before anything is timed against it.
@@ -366,7 +367,7 @@ export default defineHarness({
         }
         if (scenario.shot != null && scenario.atRest !== true) {
           // The ball's own picture, then the moment it comes down.
-          const remaining = await page.evaluate(async () => {
+          const remaining = await web.evaluate(async () => {
             const now = (): number => performance.timeOrigin + performance.now()
             const until = now() + 20000
             for (;;) {
@@ -395,7 +396,8 @@ export default defineHarness({
           await sleep(Math.max(0, remaining) + 150)
           await shoot()
         }
-        await page.waitForSelector(
+        await waitForCss(
+          session,
           `[aria-label="${scenario.name} — Complete"]`,
           { timeout: 60000 }
         )
@@ -435,7 +437,11 @@ export default defineHarness({
           lines.push(`not ok ${scenario.name}: ${(error as Error).message}`)
         }
       }
-      if (errors.length > 0) failures.push(...errors)
+      // A console log Mason cannot give is one more failure, not the only one:
+      // the plays' own failures and the two files below still come out.
+      failures.push(
+        ...(await uncaughtErrors(m).catch((error: unknown) => [String(error)]))
+      )
       writeFileSync(
         ctx.artifact('landing-map-after.svg'),
         landingMap(reports, 'after')

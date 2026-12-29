@@ -9,6 +9,7 @@ import { BlockedError } from '../../../core/result'
 import { signedInMark } from '../../../core/signIn'
 import type { HarnessContext, WebSession } from '../../../core/spec'
 import { stackFetch } from '../../../rigs/chat/stackFetch'
+import { signInByCookie } from '../../../rigs/cookieSignIn'
 import { scriptLiteral } from '../../../rigs/pageScript'
 
 /**
@@ -103,21 +104,15 @@ export async function recoveryWorld(ctx: HarnessContext): Promise<Recovery> {
     web: WebSession,
     person: FixtureAccount
   ): Promise<void> => {
-    const { token } = await new TeamStationClient({
-      baseUrl: api,
-      // A busy stack can answer later than the app's 10 s offline deadline.
-      requestDeadlineMs: 60_000,
-      fetch: stackFetch,
-      passwordKdf: testPasswordKdf
-    }).signInWithPassword(person.email, person.password)
-    await web.page.browserContext().setCookie({
-      name: 'ts_session',
-      value: token,
-      domain: new URL(origin).hostname,
-      path: '/',
-      httpOnly: true,
-      secure: true,
-      sameSite: 'Lax'
+    await signInByCookie(ctx, web.m, person, async (baseUrl, who) => {
+      const client = new TeamStationClient({
+        baseUrl,
+        // A busy stack can answer later than the app's 10 s offline deadline.
+        requestDeadlineMs: 60_000,
+        fetch: stackFetch,
+        passwordKdf: testPasswordKdf
+      })
+      return (await client.signInWithPassword(who.email, who.password)).token
     })
   }
 
@@ -265,8 +260,9 @@ export async function listed(...ps: Profile[]): Promise<void> {
 
 /**
  * The information panel slides in and loads its members after the safety
- * words appear: waits until the words hold still and nothing is loading, so
- * the approval picture shows the whole settled card.
+ * words appear, and the card moves up when its loading line goes: waits until
+ * the Approve button holds still and nothing is loading, so a tap lands on it
+ * and the approval picture shows the whole settled card.
  */
 export async function settledApproval(
   r: Recovery,
@@ -278,10 +274,10 @@ export async function settledApproval(
   while (Date.now() < deadline) {
     const position = await r.read(
       holder,
-      "const words=[...document.querySelectorAll('*')].find(node=>node.childElementCount===0&&node.textContent==='OLD SAFETY WORDS');const box=words?.getBoundingClientRect();return JSON.stringify({x:box?.x,y:box?.y,loading:document.body.innerText.includes('Loading…')})"
+      "const button=document.querySelector('[aria-label^=\"Approve \"]');if(button===null)return JSON.stringify({ready:false});const box=button.getBoundingClientRect();return JSON.stringify({x:box.x,y:box.y,ready:!document.body.innerText.includes('Loading…')})"
     )
-    const state = JSON.parse(position) as { loading: boolean }
-    steady = !state.loading && position === last ? steady + 1 : 0
+    const state = JSON.parse(position) as { ready: boolean }
+    steady = state.ready && position === last ? steady + 1 : 0
     last = position
     if (steady >= 3) return
     await new Promise(resolve => setTimeout(resolve, 200))
@@ -290,10 +286,27 @@ export async function settledApproval(
 }
 
 /** Review, then the old safety words, then Approve, on the holder's screen. */
-export async function approve(holder: Profile): Promise<void> {
+export async function approve(r: Recovery, holder: Profile): Promise<void> {
   await holder.m.tapOn({ text: 'Review', timeout: 30000 })
   await holder.m.assertVisible({ text: 'OLD SAFETY WORDS', timeout: 30000 })
+  await settledApproval(r, holder)
   await holder.m.tapOn({ text: 'Approve', timeout: 30000 })
+}
+
+/**
+ * `wait`, for something only `returning` can cause: a return that fails ends
+ * it at once with its own error, and one that succeeds leaves it waiting.
+ */
+export async function whileReturning(
+  returning: Promise<unknown>,
+  wait: Promise<void>
+): Promise<void> {
+  await Promise.race([
+    wait,
+    new Promise<never>((_resolve, reject) => {
+      returning.catch(reject)
+    })
+  ])
 }
 
 export const posts = async (

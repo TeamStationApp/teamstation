@@ -21,7 +21,8 @@ import {
   findScene,
   openScoringBrowser,
   readerPage,
-  requestList
+  requestList,
+  uncaughtErrors
 } from './scoringPage'
 import { openWebScorer, waitSaved, webScorer } from './webScorer'
 
@@ -434,4 +435,39 @@ describe('every scoring rig on a mesh browser', function () {
       expect(web.steps.some(([step]) => step.startsWith('open'))).equals(true)
       expect(await failure(read)).instanceOf(BlockedError)
     })
+})
+
+describe('the errors a page left uncaught, from Mason’s console log', function () {
+  const answering = (data: unknown): unknown => ({
+    getConsoleLogs: async () => ({ data })
+  })
+
+  it('answers the exceptions alone, whether the log comes parsed or as text', async function () {
+    const log = [
+      { level: 'error', message: 'a failed request' },
+      { level: 'exception', message: 'Error: thrown at the start' },
+      { level: 'log', message: 'ready' },
+      { level: 'exception', message: 'Error: a rejection nobody handled' }
+    ]
+    const thrown = [
+      'Error: thrown at the start',
+      'Error: a rejection nobody handled'
+    ]
+    expect(await uncaughtErrors(answering(log))).deep.equals(thrown)
+    expect(await uncaughtErrors(answering(JSON.stringify(log)))).deep.equals(
+      thrown
+    )
+    expect(await uncaughtErrors(answering([]))).deep.equals([])
+  })
+
+  it('fails on no log, and on a full one whose oldest entries may be gone', async function () {
+    expect(
+      String(await failure(async () => await uncaughtErrors(answering(null))))
+    ).contains('Mason answered no console log')
+    const full = Array.from({ length: 10000 }, () => ({ level: 'log' }))
+    expect(
+      String(await failure(async () => await uncaughtErrors(answering(full))))
+    ).contains('The console log is full (10000 entries)')
+    expect(await uncaughtErrors(answering(full.slice(1)))).deep.equals([])
+  })
 })

@@ -8,6 +8,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { pageClockAhead } from '../../../rigs/pageClock'
 import {
   log,
   placedFor,
@@ -149,7 +150,7 @@ async function halfInning(ctx: HarnessContext): Promise<void> {
       link: `${ctx.stack.origin}/games/${setup.gameId}?angles=${videos.join(',')}`
     })
     await eventually(async () => {
-      const pictures = await web.page.evaluate(
+      const pictures = await web.web.evaluate(
         () =>
           [...document.querySelectorAll('video')].filter(
             video => video.readyState >= 2
@@ -198,15 +199,32 @@ async function halfInning(ctx: HarnessContext): Promise<void> {
       placedAt = new Date(placed[0].placed_at).getTime()
     }, 30_000)
     await new Promise(resolve => setTimeout(resolve, 3_000))
-    const asked = await web.page.evaluate(() =>
+    const asked = await web.web.evaluate(() =>
       performance
         .getEntriesByType('resource')
         .filter(entry => /\/games\/[^/]+\/sponsors/.test(entry.name))
         .map(entry => performance.timeOrigin + entry.startTime)
     )
-    const after = asked.filter(at => at >= placedAt - 50)
+    // The page's times are its machine's and the placement's the database's:
+    // both are put on this machine's clock. Each is out by no more than half
+    // of a round trip, so the reads just before the placement count too; the
+    // card's own first read was seconds earlier.
+    const pageAhead = await pageClockAhead(web.web)
+    const placedHere =
+      placedAt -
+      (await pageClockAhead({
+        evaluate: async () => {
+          const [row] = await rows(setup, 'select clock_timestamp() as at')
+          return new Date(String(row.at)).getTime()
+        }
+      }))
+    const after = asked
+      .map(at => at - pageAhead)
+      .filter(at => at >= placedHere - 250)
     expect(after.length, 'a read after the placement').greaterThan(0)
-    expect(Math.min(...after) - placedAt, 'read within a second').at.most(1000)
+    expect(Math.min(...after) - placedHere, 'read within a second').at.most(
+      1000
+    )
     await slots(setup, 'overlay off, bottom of the 1st placed')
   } finally {
     if (cleared)
@@ -390,7 +408,7 @@ async function placed(web: WebSession): Promise<{
   board: boolean
   tiles: number[][]
 }> {
-  return await web.page.evaluate(() => {
+  return await web.web.evaluate(() => {
     const holder = document.querySelector<HTMLElement>(
       '[data-testid="sponsor-reel"]'
     )

@@ -20,6 +20,7 @@ import {
   acceptLogo,
   endLive,
   type LiveGame,
+  logosLoaded,
   publishGame,
   recordGame,
   rows,
@@ -67,7 +68,7 @@ async function logoPlacements(
   natural: { width: number; height: number },
   tiles: boolean
 ): Promise<Array<{ drawn: number[]; expected: number[]; background: string }>> {
-  return await web.page.evaluate(
+  return await web.web.evaluate(
     (args: {
       placement: LogoPlacement
       natural: { width: number; height: number }
@@ -141,7 +142,7 @@ async function openCard(
     link: `${ctx.stack.origin}/games/${gameId}?video=${videoId}`
   })
   await eventually(async () => {
-    const shown = await web.page.evaluate(() =>
+    const shown = await web.web.evaluate(() =>
       [...document.querySelectorAll('video')].some(
         video => video.readyState >= 2
       )
@@ -179,7 +180,7 @@ function liveWeb(view: 'single' | 'grid') {
           : sponsors.overlay.logo.grid
       // From the first frame: the logo is there as soon as a picture is.
       await eventually(async () => {
-        const firstFrame = await web.page.evaluate(() =>
+        const firstFrame = await web.web.evaluate(() =>
           [...document.querySelectorAll('video')].some(
             video => video.readyState >= 2
           )
@@ -200,6 +201,7 @@ function liveWeb(view: 'single' | 'grid') {
         // Its own ground is the PNG's, transparent over the video.
         expect(one.background).equals('rgba(0, 0, 0, 0)')
       }
+      await logosLoaded(web)
       await ctx.checkpoint(`logo-${view}`, {
         expect: [{ id: 'sponsor-logo' }]
       })
@@ -305,8 +307,11 @@ async function beforeAccept(ctx: HarnessContext): Promise<void> {
   await readCredits(setup, 'the short game settled free', [after])
   const web = await signedInWeb(ctx, setup.world.accounts.yankeesPlayer)
   await openCard(ctx, web, after, later['Home Plate'])
+  // The checkpoint's picture is taken before its own check.
+  await web.m.assertVisible({ id: 'sponsor-logo', timeout: 60_000 })
+  await logosLoaded(web)
   await ctx.checkpoint('logo-after-accept', {
-    expect: [{ id: 'sponsor-logo', timeout: 60_000 }]
+    expect: [{ id: 'sponsor-logo' }]
   })
   await openCard(ctx, web, before, earlier['Home Plate'])
   await ctx.checkpoint('no-logo-before-accept', {
