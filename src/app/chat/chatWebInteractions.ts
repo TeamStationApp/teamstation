@@ -770,6 +770,102 @@ export function bindPopupKeys(
   }
 }
 
+/**
+ * The keys of a full-screen photo or video. Escape closes, from anywhere. Left
+ * and Right change the page, but not from the player, which seeks by them. Tab
+ * goes round the view's own stops, never out to the page behind it. Every other
+ * key is left to what has the focus.
+ */
+export function bindViewerKeys(
+  view: unknown,
+  on: { close: () => void; page: (by: 1 | -1) => void }
+): () => void {
+  if (!(view instanceof HTMLElement)) return () => {}
+  const key = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      on.close()
+      return
+    }
+    const focused = document.activeElement
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      if (focused?.tagName === 'VIDEO') return
+      event.preventDefault()
+      on.page(event.key === 'ArrowRight' ? 1 : -1)
+      return
+    }
+    if (event.key !== 'Tab') return
+    const stops = Array.from(
+      view.querySelectorAll<HTMLElement>(
+        '[role="button"],button,a[href],video,[tabindex="0"]'
+      )
+    ).filter(
+      node =>
+        !inert(node) &&
+        node.closest('[aria-hidden="true"]') == null &&
+        node.getAttribute('aria-disabled') !== 'true'
+    )
+    if (stops.length === 0) return
+    const at = stops.indexOf(focused as HTMLElement)
+    const next = event.shiftKey
+      ? at <= 0
+        ? stops.length - 1
+        : at - 1
+      : (at + 1) % stops.length
+    event.preventDefault()
+    stops[next].focus({ preventScroll: true })
+  }
+  document.addEventListener('keydown', key, true)
+  popups.add(view)
+  return () => {
+    popups.delete(view)
+    document.removeEventListener('keydown', key, true)
+  }
+}
+
+/**
+ * The touches a browser may take for itself on the viewer's pages: a sideways
+ * swipe turns them, and an enlarged photo leaves it none. A rule and not a
+ * style, since the gesture library writes its own `none` on the element each
+ * time it is configured. Two fingers never scroll: they are a pinch.
+ */
+export function bindPageTouches(view: unknown, enlarged: boolean): () => void {
+  if (!(view instanceof HTMLElement)) return () => {}
+  const rule = document.createElement('style')
+  rule.textContent = `[data-page-touches] * { touch-action: ${
+    enlarged ? 'none' : 'pan-x'
+  } !important }`
+  view.dataset.pageTouches = ''
+  document.head.append(rule)
+  const move = (event: TouchEvent): void => {
+    if (event.touches.length > 1 && event.cancelable) event.preventDefault()
+  }
+  view.addEventListener('touchmove', move, { passive: false })
+  return () => {
+    rule.remove()
+    view.removeEventListener('touchmove', move)
+  }
+}
+
+/** Draws a view, or not, in its place; what renders it is not asked. */
+export function drawView(view: unknown, drawn: boolean): void {
+  if (view instanceof HTMLElement) view.style.opacity = drawn ? '' : '0'
+}
+
+/** Puts the focus on the control in a view, and says whether there was one. */
+export function focusWithin(view: unknown): boolean {
+  if (!(view instanceof HTMLElement) || !view.isConnected) return false
+  const control = view.querySelector<HTMLElement>('[role="button"],button')
+  control?.focus({ preventScroll: true })
+  return control != null
+}
+
+/** Puts the focus on a view, which moves no page. */
+export function focusView(view: unknown): void {
+  if (view instanceof HTMLElement) view.focus({ preventScroll: true })
+}
+
 /** Move focus only when a popup replaces its controls, preserving its lifetime owner. */
 export function focusPopupControl(view: unknown): void {
   if (view instanceof HTMLElement)

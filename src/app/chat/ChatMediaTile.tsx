@@ -49,8 +49,8 @@ export interface ChatMediaTileProps {
   label?: string
   hint?: string
   onPress?: (event: GestureResponderEvent) => void
-  /** Pressed already: what it opened is in the square, and takes the presses. */
-  pressed?: boolean
+  /** The square itself, without the line under it. */
+  squareRef?: React.Ref<React.ComponentRef<typeof View>>
   gesture?: MessagePressGesture
   onPicture?: (drawn: boolean) => void
   testID?: string
@@ -82,7 +82,7 @@ export function ChatMediaTile(props: ChatMediaTileProps): React.ReactElement {
           accessibilityHint: hint
         }
   // A screen reader takes what it says for the whole square, and would not
-  // reach a control inside it.
+  // reach a control inside it. Where it is pressed, the press says it.
   const whole = remove == null && !failed
   const inside = whole ? {} : says
   const clear = !busy && !failed
@@ -173,7 +173,7 @@ export function ChatMediaTile(props: ChatMediaTileProps): React.ReactElement {
       </ChatScale>
       {/* Over the square, so what fades in it is never made anew as it takes
           presses or no longer does. */}
-      {onPress != null && !failed && props.pressed !== true && (
+      {onPress != null && !failed && (
         <Pressable
           {...props.gesture?.pressProps}
           accessibilityRole="button"
@@ -210,6 +210,8 @@ export function ChatMediaTile(props: ChatMediaTileProps): React.ReactElement {
   return (
     <View testID={props.testID} style={{ width: side }}>
       <View
+        ref={props.squareRef}
+        collapsable={false}
         {...(whole && onPress == null ? says : {})}
         {...(whole && kind === 'photo' && onPress == null
           ? { accessibilityRole: 'image' as const }

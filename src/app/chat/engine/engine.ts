@@ -2172,15 +2172,44 @@ export class ChatEngine {
     return bytes
   }
 
-  /** Fetches, checks and opens an attachment. */
-  async openAttachment(ref: AttachmentRef): Promise<Uint8Array> {
+  /**
+   * Which block list what is opened was let through by: opened files are not
+   * shown again under a newer one.
+   */
+  get blockRevision(): number {
+    return this.memory.blockRevision
+  }
+
+  /**
+   * A frame of a video sent without a poster, made on this device once the
+   * video was opened. It is kept among the posters, by the video's own id, for
+   * this session at most.
+   */
+  localPoster(ref: AttachmentRef): Uint8Array | undefined {
+    return this.posters.get(imageKey(ref), this.memory.blockRevision)
+  }
+
+  rememberLocalPoster(ref: AttachmentRef, bytes: Uint8Array): void {
+    if (this.live && bytes.length <= MAX_THUMBNAIL_BYTES)
+      this.posters.put(imageKey(ref), bytes, this.memory.blockRevision)
+  }
+
+  /**
+   * Fetches, checks and opens an attachment. Told that nobody wants it any
+   * more, it stops the download.
+   */
+  async openAttachment(
+    ref: AttachmentRef,
+    signal?: AbortSignal
+  ): Promise<Uint8Array> {
     const revision = this.memory.blockRevision
     const bytes = await downloadAttachment(
       this.ctx,
       ref,
-      this.options.fetchBytes ?? fetchBytes
+      this.options.fetchBytes ?? fetchBytes,
+      signal
     )
-    await this.listKnown()
+    await this.listKnown(signal)
     if (!this.live || revision !== this.memory.blockRevision)
       throw new ChatEngineError(
         'attachment',

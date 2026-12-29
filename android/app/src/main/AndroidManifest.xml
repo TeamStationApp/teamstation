@@ -115,5 +115,9 @@
           <action android:name="com.google.firebase.MESSAGING_EVENT" />
         </intent-filter>
       </service>
+      <!-- Copy, which the app adds to the share sheet of a chat's photo or video. -->
+      <receiver
+        android:name=".chat.ChatPhotoCopyReceiver"
+        android:exported="false" />
     </application>
 </manifest>
