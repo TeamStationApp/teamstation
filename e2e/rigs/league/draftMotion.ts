@@ -35,6 +35,34 @@ const SWEEP = '[data-testid="draft-your-turn-sweep"]'
 /** The style that hides the sweep while the page is checked. */
 const HIDE_SWEEP = `${SWEEP} { display: none !important; }`
 
+/** The log of a scenario's checks, begun with the command that runs it. */
+function motionLog(
+  ctx: HarnessContext,
+  spec: string,
+  scenario: string,
+  logName: string
+): { log: string[]; file: string } {
+  const file = ctx.artifact(logName + '-motion.log')
+  const log = [
+    `$ npm run -s e2e -- run ${spec} --scenario ${scenario} --surface web-chromium`
+  ]
+  writeFileSync(file, log.join('\n') + '\n')
+  return { log, file }
+}
+
+/** Runs `scenario` with motion on, its log as `bothModes` keeps it. */
+export async function motionOn(
+  ctx: HarnessContext,
+  spec: string,
+  scenario: string,
+  logName: string,
+  run: (log: string[], file: string) => Promise<void>
+): Promise<void> {
+  const { log, file } = motionLog(ctx, spec, scenario, logName)
+  log.push('# motion on')
+  await run(log, file)
+}
+
 /**
  * Runs `scenario` once with motion on and once in a browser that asks for
  * Reduce Motion, each checking its changes with `eased`, and keeps one log,
@@ -47,11 +75,7 @@ export async function bothModes(
   logName: string,
   run: (reduced: boolean, log: string[], file: string) => Promise<void>
 ): Promise<void> {
-  const file = ctx.artifact(logName + '-motion.log')
-  const log = [
-    `$ npm run -s e2e -- run ${spec} --scenario ${scenario} --surface web-chromium`
-  ]
-  writeFileSync(file, log.join('\n') + '\n')
+  const { log, file } = motionLog(ctx, spec, scenario, logName)
   for (const reduced of [false, true]) {
     log.push(reduced ? '# Reduce Motion' : '# motion on')
     await run(reduced, log, file)
@@ -418,7 +442,8 @@ export async function sweepRuns(run: MotionRun): Promise<void> {
       }, SWEEP)
     await element(run.web, SWEEP)
     const first = await at()
-    await new Promise(resolve => setTimeout(resolve, 400))
+    // Longer than the 500 ms it rests at the end of each pass.
+    await new Promise(resolve => setTimeout(resolve, 700))
     expect(await at(), 'the sweep moves').not.eq(first)
   }
   await holdSweep(run)

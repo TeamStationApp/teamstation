@@ -41,7 +41,12 @@ import { PickerDialog } from '../components/PickerDialog'
 import { SceneShownProvider } from '../components/sceneShown'
 import { SettingSegmentRow } from '../components/settings/SettingSegmentRow'
 import { StateCrossFade } from '../components/StateCrossFade'
-import { EXIT_MS, REDUCED_MS, STALL_MS } from '../components/stateMotion'
+import {
+  ENTER_MS,
+  EXIT_MS,
+  REDUCED_MS,
+  STALL_MS
+} from '../components/stateMotion'
 import { PaneFrameProvider } from '../components/useBreakpoint'
 import { edgeMarginRem } from '../layout/margins'
 import { getTheme } from '../theme/ThemeContext'
@@ -5163,6 +5168,134 @@ describe('the draft eases each change on the UI thread (M5)', () => {
     await wait(REDUCED_MS + 100)
     expect(history()).not.contains('Frank Thomas')
     expect(history()).contains('1. Ted Williams')
+  })
+
+  /** `picked` with Frank Thomas picked second. */
+  const pickedTwice = (b: DraftBoard): void => {
+    picked(b)
+    b.picks.push({
+      ...b.picks[0],
+      id: 'p2',
+      turn: 2,
+      teamId: 'foxes',
+      playerId: 'frank',
+      actorId: 'greg'
+    })
+  }
+  /** The latest pick undone, as the next poll reads it. */
+  const undoLatest = (b: DraftBoard): void => {
+    b.picks = b.picks.map((p, at) =>
+      at === b.picks.length - 1
+        ? { ...p, undoneAt: 'now', undoneBy: 'admin' }
+        : p
+    )
+    b.version++
+  }
+  /** What a row or a section is given of its motion. */
+  const motionOf = (one: Mounted): Record<string, unknown> => ({
+    open: one.props.open,
+    gentle: one.props.gentle === true,
+    gentleClose: one.props.gentleClose === true,
+    even: one.props.closesAsItOpens === true
+  })
+  /** Waits for `found` to give something, a poll's fade at most. */
+  const soon = async (found: () => Mounted | undefined): Promise<Mounted> => {
+    for (let tries = 0; tries < 40; tries++) {
+      const one = found()
+      if (one != null) return one
+      await wait(25)
+    }
+    throw Error('Never drawn: ' + text().slice(-300))
+  }
+  const growingIn = (testID: string) => (): Mounted | undefined =>
+    expandingsIn(testID).find(one => one.props.appear === true)
+
+  it('brings an undone pick’s player back on a slow start as the pick’s row closes in the time that takes', async () => {
+    const b = board()
+    pickedTwice(b)
+    const poll = await mountPolled(reading(b))
+    undoLatest(b)
+    await poll()
+    expect(
+      motionOf(await soon(growingIn('draft-pool-available-rows')))
+    ).deep.eq({ open: true, gentle: true, gentleClose: true, even: false })
+    const leaving = await soon(() =>
+      expandingsIn('draft-pick-history-rows').find(
+        one => one.props.open === false
+      )
+    )
+    expect(motionOf(leaving)).deep.eq({
+      open: false,
+      gentle: false,
+      gentleClose: true,
+      even: true
+    })
+  })
+
+  it('closes the history section on a pool row’s clock as the only pick is undone, and opens it out at the next', async () => {
+    const restore = preferMotion(false)
+    try {
+      const b = board()
+      picked(b)
+      const poll = await mountPolled(reading(b))
+      const section = (): Record<string, unknown> =>
+        motionOf(expanding('draft-pick-history'))
+      const clock = { gentle: false, gentleClose: true, even: true }
+      undoLatest(b)
+      await poll()
+      await soon(() =>
+        mounted(Expanding).find(
+          one =>
+            one.props.testID === 'draft-pick-history' &&
+            one.props.open === false
+        )
+      )
+      expect(section()).deep.eq({ open: false, ...clock })
+      await wait(ENTER_MS + 80)
+      expect(text()).not.contains('Pick history')
+      picked(b)
+      b.version++
+      await poll()
+      expect(section()).deep.eq({ open: true, ...clock })
+    } finally {
+      await close?.()
+      close = undefined
+      restore()
+    }
+  })
+
+  it('closes “No matching players.” on a pool row’s clock as a player comes back', async () => {
+    const b = board()
+    b.unavailablePlayerIds = b.players.map(p => p.userId)
+    const poll = await mountPolled(reading(b))
+    expect(text()).contains('No matching players.')
+    b.unavailablePlayerIds = ['frank']
+    b.version++
+    await poll()
+    await soon(growingIn('draft-pool-available-rows'))
+    expect(motionOf(expanding('draft-pool-none'))).deep.eq({
+      open: false,
+      gentle: true,
+      gentleClose: false,
+      even: true
+    })
+  })
+
+  it('grows a pick into the shown picked players on a slow start, while its history row opens out', async () => {
+    const b = board()
+    picked(b)
+    const poll = await mountPolled(reading(b))
+    await choose('Show picked')
+    await faded()
+    pickedTwice(b)
+    b.version++
+    await poll()
+    expect(motionOf(await soon(growingIn('draft-pool-picked-rows'))).gentle).eq(
+      true
+    )
+    expect(
+      motionOf(await soon(growingIn('draft-pick-history-rows'))).gentle
+    ).eq(false)
   })
 
   it('gives each pool row the text it draws and one function, so a row not drawn again holds no old board', async () => {
