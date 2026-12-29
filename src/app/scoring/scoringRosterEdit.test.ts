@@ -198,6 +198,30 @@ describe('roster editing presentation', function () {
       'bats switch, throws left, edit settings'
     )
   })
+  it('keeps the key of a player the phone made by either of his ids, and everybody else’s as his user id (U8)', function () {
+    const state = scoringSession(gameFixture)
+    state.liveData.boxscore.teams.away.players = []
+    const cardId = userIdOfGumbo(5001)
+    const waiting = new Map([[5001, { serverId: null, userId: null, cardId }]])
+    const landed = new Map([
+      [5001, { serverId: 901, userId: userIdOfGumbo(901), cardId }]
+    ])
+    const keys = (
+      id: number,
+      made?: Parameters<typeof editRosterRows>[3]
+    ): string[] =>
+      editRosterRows([entry(id, '1'), entry(4, '10')], state, 'away', made).map(
+        row => row.key
+      )
+    const rest = [`player:${userIdOfGumbo(4)}`]
+    for (const [id, made] of [
+      [5001, waiting],
+      [5001, landed],
+      [901, landed]
+    ] as const)
+      expect(keys(id, made)).deep.equals([`player:${cardId}`, ...rest])
+    expect(keys(901)).deep.equals([`player:${userIdOfGumbo(901)}`, ...rest])
+  })
   it('presents hands without manufacturing unknown values', function () {
     expect(
       ['left', 'right', 'switch', null].map(value =>

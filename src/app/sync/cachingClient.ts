@@ -21,6 +21,7 @@ import { HttpError } from '../../common/errors'
 import type { GameSocket } from '../../common/gameSocket'
 import type { StoredGame } from '../../common/scoring/session'
 import type { SwapDocumentsEffect } from '../../common/scoring/swapDocuments'
+import { lstrings } from '../locales/strings'
 import {
   defaultsOf,
   olderSaveFoldsAlike,
@@ -31,6 +32,9 @@ import { deleteDocumentCaches } from './cache'
 import {
   type CacheTransaction,
   type DocumentStore,
+  madeByUserId,
+  NO_PLAYERS_MADE,
+  type PlayersMade,
   type SchedulePage,
   schedulePageOf,
   type ServerDocument,
@@ -89,6 +93,8 @@ import { whenBack } from './whenBack'
 interface Opened {
   userId: string
   store: Promise<DocumentStore | undefined>
+  /** The store, once it has opened. */
+  open?: DocumentStore
 }
 
 /** Opens one person's cache for the API origin this client sends to. */
@@ -534,6 +540,15 @@ export class CachingClient extends TeamStationClient {
     return await this.outbox.summary()
   }
 
+  /**
+   * The players this phone made, with the server's ids for those who have
+   * landed (`DocumentStore.playersMade`). They change with the queue
+   * (`subscribeOutbox`).
+   */
+  playersMade(): PlayersMade {
+    return this.owned?.open?.playersMade() ?? NO_PLAYERS_MADE
+  }
+
   /** Tells `listener` the queue each time it changes, until unsubscribed. */
   subscribeOutbox(listener: OutboxListener): () => void {
     return this.outbox.subscribe(listener)
@@ -831,20 +846,26 @@ export class CachingClient extends TeamStationClient {
     // Capture only cleanup already pending. A later sign-out may itself
     // await this open, so looking up its barrier later would deadlock.
     const cleanup = this.cacheCleanups.get(userId)
-    this.opened = {
+    const opened: Opened = {
       userId,
-      store: (async () => {
-        await this.closeQuietly(previous?.store)
-        await cleanup?.catch(() => undefined)
-        try {
-          return await this.openCache(userId, this.baseUrl)
-        } catch (error) {
-          // The session runs uncached; say why, or it looks like a cache bug.
-          console.warn('Offline document cache unavailable:', error)
-          return undefined
-        }
-      })()
+      store: Promise.resolve(undefined)
     }
+    opened.store = (async () => {
+      await this.closeQuietly(previous?.store)
+      await cleanup?.catch(() => undefined)
+      try {
+        const store = await this.openCache(userId, this.baseUrl)
+        opened.open = store
+        if (this.opened === opened && store.playersMade().size > 0)
+          this.outbox.playersOpened()
+        return store
+      } catch (error) {
+        // The session runs uncached; say why, or it looks like a cache bug.
+        console.warn('Offline document cache unavailable:', error)
+        return undefined
+      }
+    })()
+    this.opened = opened
     // What the last launch left queued goes as soon as it can.
     this.outbox.wake()
   }
@@ -1176,7 +1197,44 @@ export class CachingClient extends TeamStationClient {
     return raw
   }
 
+  /**
+   * As `requestOnce`, for a path that may name a player by the id this phone
+   * gave him, as a page opened before he landed does. The server knows
+   * nobody by it: once he has landed it is asked again by his own id, and
+   * until then this fails as something to try again, never as a player who
+   * does not exist.
+   */
   protected override async request<T>(
+    method: string,
+    path: string,
+    cleaner: Cleaner<T>,
+    body?: unknown,
+    options?: RequestOptions
+  ): Promise<T> {
+    try {
+      return await this.requestOnce(method, path, cleaner, body, options)
+    } catch (error: unknown) {
+      const made = this.playersMade()
+      if (!isGone(error) || made.size === 0) throw error
+      const [route, ...query] = path.split('?')
+      const parts = route.split('/')
+      const at = parts.findIndex(part => madeByUserId(made, part) != null)
+      if (at < 0) throw error
+      const { userId } = madeByUserId(made, parts[at])!
+      if (userId == null)
+        throw new HttpError(
+          'unavailable',
+          method === 'GET'
+            ? lstrings.player_cannot_load
+            : lstrings.player_settings_cannot_save
+        )
+      parts[at] = encodeURIComponent(userId)
+      const own = [parts.join('/'), ...query].join('?')
+      return await this.requestOnce(method, own, cleaner, body, options)
+    }
+  }
+
+  private async requestOnce<T>(
     method: string,
     path: string,
     cleaner: Cleaner<T>,

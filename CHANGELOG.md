@@ -22,6 +22,9 @@
 - fixed: On an iPhone, the accounts Add People has found stay as they are once you stop typing, so a tap on one is not lost
 - fixed: On an Android phone with a hardware keyboard, tapping the field you are already typing in has the page follow the cursor again, as it did before the page was touched
 - fixed: On an Android phone with a hardware keyboard, moving quickly from one button to the next keeps the last one in sight, instead of letting the page scroll past it
+- fixed: tapping a player just created on a game's rosters opens their settings, instead of saying the profile is not available
+- fixed: correcting the name of a game-only player made without a signal is saved
+- fixed: Coach Game's plan counts a player just created on a game's rosters as the same player in the team's other games that day
 - fixed: The rosters sheet leaves no empty gap above the players when there is no next batter to choose
 - fixed: In the Android app, the names on the field's nameplates draw whole, instead of losing the bottom of letters such as g and y
 - fixed: Tests: the people search test passes in any year, instead of failing once 2026 is over
