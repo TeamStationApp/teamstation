@@ -68690,6 +68690,88 @@
       "file": "e2e/tests/scoring/coach-game/dictated-lineup.e2e.ts"
     },
     {
+      "id": "scoring/coach-game/made-player#coach-game",
+      "title": "A player just created on a game’s rosters opens from his card, waiting, landed and offline, and is listed and saved once",
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/useOffline.ts",
+        "src/app/sync/cachingClient.ts",
+        "src/app/scoring/RosterEditor.tsx",
+        "src/app/scoring/scoringRosterEdit.ts",
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/app/screens/PlayerScreen.tsx",
+        "src/app/screens/PlayerSettingsTab.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "existing-player"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/coach-game/made-player",
+      "file": "e2e/tests/scoring/coach-game/made-player.e2e.ts"
+    },
+    {
+      "id": "scoring/coach-game/made-player#scoring",
+      "title": "A player just created on a game’s rosters opens from his card, waiting, landed and offline, and is listed and saved once",
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/useOffline.ts",
+        "src/app/sync/cachingClient.ts",
+        "src/app/scoring/RosterEditor.tsx",
+        "src/app/scoring/scoringRosterEdit.ts",
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/app/screens/PlayerScreen.tsx",
+        "src/app/screens/PlayerSettingsTab.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "existing-player"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/coach-game/made-player",
+      "file": "e2e/tests/scoring/coach-game/made-player.e2e.ts"
+    },
+    {
       "id": "scoring/coach-game/roster-player-settings#jersey-saved-and-reopened",
       "title": "A coach edits a player's settings from Coach Game's Roster tab, and the change persists",
       "kind": "e2e",
