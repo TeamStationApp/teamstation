@@ -72619,42 +72619,6 @@
       "file": "e2e/tests/scoring/dropped-third-strike/automatic-runner-decision.e2e.ts"
     },
     {
-      "id": "scoring/end-game/tie-question#tied-under-no-ties",
-      "title": "Ending a tied game under rules that allow no ties asks first, and still ends it",
-      "kind": "e2e",
-      "covers": [
-        "src/app/scoring/EndGameConfirmation.tsx",
-        "src/common/scoring/gameRules.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "coach-game"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": [
-              "gpu"
-            ]
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 6,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "sendsNoMail": true,
-      "spec": "scoring/end-game/tie-question",
-      "file": "e2e/tests/scoring/end-game/tie-question.e2e.ts"
-    },
-    {
       "id": "scoring/end-game/undo-end-game#saves-and-undoes",
       "title": "End Game saves the open at-bat, and Undo reopens it as it was",
       "kind": "e2e",
@@ -91756,91 +91720,14 @@
       "file": "e2e/tests/scoring/side-swap/before-first-pitch.e2e.ts"
     },
     {
-      "id": "scoring/softball-rules/game-control#run-ahead-and-runner",
-      "title": "The run-ahead question and the regulation text, and the extra-inning runner in both halves with his run on the Team line",
-      "kind": "e2e",
-      "covers": [
-        "src/app/scoring/RunAheadSheet.tsx",
-        "src/app/scoring/EndGameConfirmation.tsx",
-        "src/app/scoring/ScoringScreen.tsx",
-        "src/app/scoring/scoringNotice.ts",
-        "src/app/scoring/ScoringNoticeBar.tsx",
-        "src/app/screens/BoxScore.tsx",
-        "src/common/scoring/gameLength.ts",
-        "src/common/scoring/apply.ts",
-        "src/server/dev/fixtures/softballGame.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "softball-game"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": [
-              "gpu"
-            ]
-          }
-        },
-        "ios-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "ios-phone",
-                "gpu"
-              ],
-              "simulator": "never"
-            }
-          ]
-        },
-        "android-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "android-phone",
-                "gpu"
-              ],
-              "simulator": "never"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-ios",
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 15,
-      "guards": [],
-      "faults": [
-        "api-500",
-        "hidden-element",
-        "not-saved"
-      ],
-      "manual": false,
-      "sendsNoMail": true,
-      "spec": "scoring/softball-rules/game-control",
-      "file": "e2e/tests/scoring/softball-rules/game-control.e2e.ts"
-    },
-    {
       "id": "scoring/softball-rules/hr-limit#inning-ending-out",
       "title": "Home-run and run limits: the kind sheet, HR chips, the over-limit out with its notice, a pair’s run limit and its choices asked at game start",
       "kind": "e2e",
       "covers": [
-        "src/app/scoring/RulesCard.tsx",
         "src/app/scoring/RuleChoicesSheet.tsx",
         "src/app/scoring/ScoringRadioRow.tsx",
         "src/app/scoring/ScoringScreen.tsx",
         "src/app/scoring/ScoringSidePanel.tsx",
-        "src/app/scoring/RuleChips.tsx",
-        "src/app/scoring/HomeRunSheets.tsx",
         "src/app/field/BaseballScreen.tsx",
         "src/app/scoring/InstructionToast.tsx",
         "src/app/scoring/scoringNotice.ts",
@@ -91987,7 +91874,6 @@
       "title": "An iPride C game counts from 1-1 with a courtesy foul, shows its rules, menus and short fielder, and keeps a game override when its preset changes",
       "kind": "e2e",
       "covers": [
-        "src/app/scoring/RulesCard.tsx",
         "src/app/scoring/ruleLabels.ts",
         "src/app/scoring/ScoringRadioRow.tsx",
         "src/app/scoring/ScoringScreen.tsx",

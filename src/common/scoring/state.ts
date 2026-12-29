@@ -576,11 +576,8 @@ const RULE_DETAILS = {
   ownBall: asBoolean,
   /** A bunt where the game's rules allow none: the batter is out. */
   illegalBunt: asBoolean,
-  /**
-   * The limit that ended the half by adding outs: the half-inning run
-   * limit, or a home run over the limit that is an inning-ending out.
-   */
-  halfEndedBy: asLiteral('runLimit', 'homeRunLimit'),
+  /** What ended the half by adding outs: a home run over the limit. */
+  halfEndedBy: asLiteral('homeRunLimit'),
   /** How many of the half's 3 outs that limit added, which no runner made. */
   outsAdded: asNumber
 }
@@ -802,11 +799,6 @@ export interface GameState {
   overridePitchers?: Partial<Record<Side, number>>
   /** Substitutions made while a half override is waiting for its pitcher. */
   pendingLineupEvents?: PlayEvent[]
-  /**
-   * The runner the rules put on second to start this half: null while the
-   * half waits for its first play to open. Absent in any other half.
-   */
-  automaticRunner?: { runner: number | null }
   gamePk: string
   gameData: {
     teams: Record<Side, GameTeam>
@@ -884,8 +876,6 @@ export interface GameState {
     modelNames?: Record<string, string>
     /** Some plays were rebuilt from their documents rather than their actions. */
     derived?: boolean
-    /** The half in which the scorer played on past the run-ahead rule. */
-    runAheadDismissed?: { inning: number; top: boolean }
   }
 }
 
@@ -1224,7 +1214,6 @@ export const asGameState: Cleaner<GameState> = exactly(
       })
     ),
     pendingLineupEvents: asOptional(asArray(asPlayEvent)),
-    automaticRunner: asOptional(asObject({ runner: asNullable(asSessionId) })),
     gamePk: asString,
     gameData: asObject({
       teams: asObject({ away: asTeam, home: asTeam }),
@@ -1317,10 +1306,7 @@ export const asGameState: Cleaner<GameState> = exactly(
       sequence: asNumber,
       tagOrder: asArray(asGumboId),
       modelNames: asOptional(asObject(asString)),
-      derived: asOptional(asBoolean),
-      runAheadDismissed: asOptional(
-        asObject({ inning: asNumber, top: asBoolean })
-      )
+      derived: asOptional(asBoolean)
     })
   })
 )

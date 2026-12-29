@@ -31,7 +31,6 @@ import type { TagTarget } from '../../common/eventTags'
 import { gamePlayerNames } from '../../common/replay/replayNames'
 import { managesRoster } from '../../common/roles'
 import type { ScoringAction } from '../../common/scoring/actions'
-import { runAheadReached } from '../../common/scoring/gameLength'
 import { rulesOf } from '../../common/scoring/gameRules'
 import { begun, withEmptySpots } from '../../common/scoring/lineup'
 import { undoLength } from '../../common/scoring/lineupHistory'
@@ -51,8 +50,6 @@ import {
   completesHitOffer,
   forcedFrom,
   groundOfferAt,
-  homeRunLimitOf,
-  homeRunsOverFence,
   runnerDecisionError as baseOccupiedError,
   undoesHitOffer
 } from '../../common/scoring/rules'
@@ -117,7 +114,7 @@ import {
   useWalkUpReadiness
 } from '../walkup/walkUpReadiness'
 import { WalkUpReadinessModals } from '../walkup/WalkUpReadinessModals'
-import { homeRunQuestion, startingAngle, trajectoryLabel } from './battedBall'
+import { startingAngle, trajectoryLabel } from './battedBall'
 import {
   battedBallField,
   fieldStageInstruction,
@@ -151,7 +148,6 @@ import { ErrorCreditSheet } from './ErrorCreditSheet'
 import { EventTagEditor } from './EventTagEditor'
 import { FIELD_SCALE, FieldMotion, FROM_NOTHING } from './FieldMotion'
 import { guestRenames, sendGuestRenames } from './guestRenames'
-import { HomeRunKindSheet, OverLimitConfirmation } from './HomeRunSheets'
 import { MoreMenu } from './MoreMenu'
 import { OutcomeControls } from './OutcomeControls'
 import { OverridesEditor } from './OverridesEditor'
@@ -181,10 +177,7 @@ import {
 } from './RosterEditor'
 import { type GameChanges, listen, useRosterLive } from './rosterLive'
 import { RotateToPortrait, usePhoneLandscape } from './RotateToPortrait'
-import { hasRuleChips, RuleChips } from './RuleChips'
 import { RuleChoicesSheet } from './RuleChoicesSheet'
-import { RulesCard } from './RulesCard'
-import { RunAheadSheet } from './RunAheadSheet'
 import { chainAllowed, chainDropError } from './runnerChain'
 import { RunnerControls } from './RunnerControls'
 import type { RunnerDragView } from './runnerDrag'
@@ -251,7 +244,6 @@ import {
   useGameReplaced
 } from './sidesSwapped'
 import { TagBaseLabels } from './TagBaseLabels'
-import { placingBaseIds } from './tiebreaker'
 import { TiebreakerBases, TiebreakerSheet } from './TiebreakerSheets'
 import { dictationUrl } from './useDictation'
 import { HeldSheet, HeldSheets, useDismissalWait } from './useHeldSheet'
@@ -1805,10 +1797,6 @@ function ScoringPanel(props: {
   // The rule choices sheet was opened from the setup toast's Answer, which
   // stays under it until the choices are answered or the sheet cancelled.
   const [choicesFromToast, setChoicesFromToast] = useState(false)
-  // The rules card shows once per opening, until Dismiss.
-  const [rulesCardDismissed, setRulesCardDismissed] = useState(false)
-  // Where the run-ahead question was put away with Cancel, until the next play.
-  const [runAheadLater, setRunAheadLater] = useState<string>()
   useEffect(() => {
     if (
       model.resumeObservation != null &&
@@ -2316,7 +2304,7 @@ function ScoringPanel(props: {
   // menu, the outcome picker, the dictation question, the tiebreaker's
   // setup and runner sheets, and the runner-reason and error-credit sheets
   // are each a Modal on iOS, which presents one at a time.
-  const otherOverlay =
+  const overlaid =
     sheet != null ||
     defensiveOpen ||
     historyActive ||
@@ -2330,19 +2318,6 @@ function ScoringPanel(props: {
     state.phase === 'runnerPitch' ||
     state.phase === 'runnerErrorReuse' ||
     state.phase === 'errorCredit'
-  // A lead that meets the run-ahead rule is asked about once the play is over
-  // and nothing else is open, on the screen that is scoring.
-  const runAheadKey = `${session.liveData.linescore.currentInning}-${session.liveData.linescore.isTopInning}-${session.liveData.plays.allPlays.length}`
-  const runAhead =
-    props.active &&
-    !status.readOnly &&
-    setupEditable(state) &&
-    !otherOverlay &&
-    !follow.current.observing &&
-    runAheadLater !== runAheadKey
-      ? runAheadReached(session)
-      : null
-  const overlaid = otherOverlay || runAhead != null
   const { onOverlay } = props
   useEffect(() => {
     onOverlay?.(overlaid)
@@ -3894,10 +3869,6 @@ function ScoringPanel(props: {
         ? undefined
         : { ...state.celebration, paused: celebrationPaused }
   }
-  const chipTeams = {
-    away: fieldScoreboard.awayTeam,
-    home: fieldScoreboard.homeTeam
-  }
   const summary =
     instruction == null
       ? state.phase === 'awaitingBatter'
@@ -3917,12 +3888,8 @@ function ScoringPanel(props: {
       })
     } else dispatch(event)
   }
-  // One card at a time at the top of the field: the rule choices sheet,
-  // then a plan-sync card, then the rules card; the setup toast waits for
-  // the first sheet to close and the rules card to be put away, so it comes
-  // once, after both, and never stands behind that sheet only to go as the
-  // card takes its place. A sheet its Answer opens lies over it: it stays
-  // there, and the chips stay away, until the choices are answered.
+  // The setup toast waits for the rule choices sheet to close. A sheet its
+  // Answer opens lies over it: it stays there until the choices are answered.
   const gameRules = rulesOf(session)
   // An answer the screen holds (a post's, or a read's) before the session
   // has taken its rules: its choices are the game's already, so nothing asks
@@ -3936,15 +3903,7 @@ function ScoringPanel(props: {
       : gameRules
   const choicesPending = takingRules.pending.length > 0 && !pitched
   const choicesShown = choicesOpen && choicesPending && !status.readOnly
-  const rulesCardUp =
-    !rulesCardDismissed &&
-    gameRules.presetId !== 'baseball' &&
-    planCards.length === 0 &&
-    !choicesShown
-  const [rulesCardMounted, setRulesCardMounted] = useState(rulesCardUp)
-  if (rulesCardUp && !rulesCardMounted) setRulesCardMounted(true)
   const setupWarning =
-    !rulesCardUp &&
     (!choicesShown || choicesFromToast) &&
     !status.readOnly &&
     setupEditable(state) &&
@@ -3992,8 +3951,6 @@ function ScoringPanel(props: {
   }
   const rosterConflict =
     sheet === 'rosters' && rosterChanged && rosterLive.conflict
-  // A home run's kind, or its out past the limit, still to be said.
-  const hrQuestion = homeRunQuestion(state)
   const notice = scoringNotice({
     held,
     rule: ruleNotice.notice,
@@ -4044,11 +4001,6 @@ function ScoringPanel(props: {
   const field = (
     <BaseballScreen
       boxState={session}
-      ruleChips={
-        hasRuleChips(session) ? (
-          <RuleChips state={session} teams={chipTeams} />
-        ) : undefined
-      }
       frame={frame}
       onRootSize={setRootSize}
       remoteUpdates={
@@ -4658,7 +4610,7 @@ function ScoringPanel(props: {
       <TiebreakerBases
         shown={tiebreaker.mode === 'bases' && !menu && sheet == null}
         projection={baseProjection}
-        occupied={placingBaseIds(session)}
+        occupied={baseIds(session)}
         onChoose={tiebreaker.handleChooseBase}
         onCancel={tiebreaker.handleClose}
       />

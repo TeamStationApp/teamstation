@@ -1700,18 +1700,6 @@ const fenceDistanceBody = {
 /** What the switches for a game's length and its order do, for a reader of the document. */
 const GAME_RULE_TEXT: Partial<Record<(typeof GAME_RULE_KEYS)[number], string>> =
   {
-    scheduledInnings:
-      'How many innings a game is scheduled for, or null. It ends nothing by itself: it says which innings a run limit with `exemptLastAndExtra` spares.',
-    regulationAfter:
-      'The innings after which a game that ends counts as a regulation game, or null when the rules set none.',
-    runAhead:
-      'The leads that end a game, each `{ afterInning, lead }`: a lead of `lead` runs or more once `afterInning` innings are played, the home side\u2019s inning counting once the visitors have batted. Scoring asks whether to end the game, and the scorer may play on. Empty when there is none.',
-    runAheadHomeAlwaysBats:
-      'True when only a full inning ends a game by `runAhead`, so the home side always bats.',
-    extraInningRunner:
-      '`{ fromInning }`: each half from that inning starts with a runner on second, the batter before the one due up, past any empty spots. Null when there is none.',
-    tiebreakerRunChargedToTeam:
-      'True when the extra-inning runner\u2019s run is charged to the fielding team and not to a pitcher (`chargedToTeam` on the runner, `teamLines` in the box score).',
     fullLineup: 'How many batters a full batting order has.',
     shortLineup:
       '`automaticOut` lets a batting order hold empty spots, each an out when it comes up (`ts_automatic_out`); under `batPresent` an order with one is refused.'

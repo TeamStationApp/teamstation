@@ -541,7 +541,6 @@ export default defineHarness({
     'An iPride C game counts from 1-1 with a courtesy foul, shows its rules, menus and short fielder, and keeps a game override when its preset changes',
   kind: 'e2e',
   covers: [
-    'src/app/scoring/RulesCard.tsx',
     'src/app/scoring/ruleLabels.ts',
     'src/app/scoring/ScoringRadioRow.tsx',
     'src/app/scoring/ScoringScreen.tsx',

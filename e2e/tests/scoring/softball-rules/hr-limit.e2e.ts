@@ -424,13 +424,10 @@ export default defineHarness({
     'Home-run and run limits: the kind sheet, HR chips, the over-limit out with its notice, a pair’s run limit and its choices asked at game start',
   kind: 'e2e',
   covers: [
-    'src/app/scoring/RulesCard.tsx',
     'src/app/scoring/RuleChoicesSheet.tsx',
     'src/app/scoring/ScoringRadioRow.tsx',
     'src/app/scoring/ScoringScreen.tsx',
     'src/app/scoring/ScoringSidePanel.tsx',
-    'src/app/scoring/RuleChips.tsx',
-    'src/app/scoring/HomeRunSheets.tsx',
     'src/app/field/BaseballScreen.tsx',
     'src/app/scoring/InstructionToast.tsx',
     'src/app/scoring/scoringNotice.ts',

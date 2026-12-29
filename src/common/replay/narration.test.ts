@@ -100,7 +100,6 @@ describe('what a game’s rules do on their own', function () {
     { type: 'result', eventType: 'single' }
   ]
   const OUT: ScoringAction[] = [strike, strike, strike]
-  const endHalf: ScoringAction = { type: 'gameFlow', kind: 'endHalf' }
 
   it('says an empty spot’s out before the first pitch, and after the play before it', function () {
     expect(say(short([E, 2, 3]), ball).text).match(
@@ -121,14 +120,6 @@ describe('what a game’s rules do on their own', function () {
     const two = after(short([1, 2, E, 4]), ...OUT, ...OUT)
     expect(say(two, close).text).match(
       /^An empty spot in the order is an automatic out\. That's three outs\. Middle of the 1st/
-    )
-  })
-
-  it('says who starts the inning on second, then the empty spot after him', function () {
-    const state = short([1, 2, 3, E], { extraInningRunner: { fromInning: 1 } })
-    state.liveData.boxscore.teams.away.battingIndex = 3
-    expect(say(after(state, endHalf), endHalf).text).match(
-      /End of the 1st.* starts the inning on second\. An empty spot in the order is an automatic out\. One out\.$/
     )
   })
 })
@@ -836,17 +827,5 @@ describe('narration under a game’s rules', function () {
     expect(say(over, close).text).match(
       /^Over the home-run limit, inning over\. Middle of the 1st: /
     )
-  })
-
-  it('under iPride C with a 5-run limit, the fifth run: “Run limit reached.”', function () {
-    const limited = rulesFor('ipride.C', {
-      homeRunLimit: null,
-      runsPerHalfInning: { runs: 5, innings: 'all', exemptLastAndExtra: false }
-    })
-    let state = gameUnder(limited)
-    for (let i = 0; i < 4; i++) state = after(state, ...overFence, close)
-    const said = say(state, ...overFence, close)
-    expect(said.text).match(/Run limit reached\. Middle of the 1st: /)
-    expect(said.text).not.include("That's three outs.")
   })
 })

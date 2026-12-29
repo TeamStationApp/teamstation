@@ -22,8 +22,7 @@ const FLOW = {
   endHalf: () => lstrings.remote_log_end_half,
   endGame: () => lstrings.remote_log_end_game,
   placeRunner: () => lstrings.remote_log_place_runner,
-  override: () => lstrings.remote_log_override,
-  dismissRunAhead: () => lstrings.remote_log_dismiss_run_ahead
+  override: () => lstrings.remote_log_override
 } as const
 
 const withReason = (text: string, reason: string | undefined): string =>

@@ -4,7 +4,6 @@ import {
   type Problem,
   type ScoringAction
 } from '../../common/scoring/actions'
-import { runAheadReached } from '../../common/scoring/gameLength'
 import { rulesOf } from '../../common/scoring/gameRules'
 import { pitchThrown } from '../../common/scoring/lineup'
 import { confirmedSides } from '../../common/scoring/lineupHistory'
@@ -29,9 +28,6 @@ import { lstrings } from '../locales/strings'
 import {
   acceptTrajectory,
   chooseOutcome,
-  confirmHomeRunKind,
-  confirmOverLimit,
-  homeRunQuestion,
   placeFielder,
   placeLanding
 } from './battedBall'
@@ -742,12 +738,6 @@ function reduce(state: ScoringState, event: ScoringEvent): ScoringState {
       delete next.queuedDictation
       delete next.dictationQuestion
     })
-  if (event.type === 'RUN_AHEAD_PLAY_ON')
-    return runAheadReached(state.session) == null
-      ? state
-      : accepted(state, 'Play On', next => {
-          act(next, { type: 'gameFlow', kind: 'dismissRunAhead' })
-        })
   if (event.type === 'CELEBRATION_DONE')
     return state.celebration?.id === event.id &&
       state.celebration.generation === event.generation
@@ -1052,27 +1042,6 @@ function reduce(state: ScoringState, event: ScoringEvent): ScoringState {
   if (runnerResult != null) return runnerResult
   if (event.type === 'OUTCOME')
     return chooseOutcome(state, event.outcome, event.contactKind)
-  if (event.type === 'HOME_RUN_KIND')
-    return confirmHomeRunKind(state, event.kind, event.generation)
-  if (event.type === 'HOME_RUN_OVER_LIMIT')
-    return confirmOverLimit(state, event.generation)
-  if (event.type === 'HOME_RUN_CANCEL') {
-    // Back to the screen as it was before Home Run was chosen: the In Play
-    // menu, with nothing of the home run in the log.
-    const before = state.past.findLastIndex(
-      entry => entry.screen.phase === 'ready'
-    )
-    if (
-      homeRunQuestion(state) == null ||
-      event.generation !== state.generation ||
-      before < 0
-    )
-      return state
-    return {
-      ...restoreTo(state, state.past[before], before),
-      generation: state.generation + 1
-    }
-  }
   if (event.type === 'LANDING')
     return placeLanding(
       state,

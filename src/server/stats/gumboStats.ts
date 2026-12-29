@@ -125,15 +125,13 @@ export const AUTOMATIC_OUT = 'ts_automatic_out'
  */
 export function ruleDetail(play: unknown): {
   foulOut: boolean
-  halfEndedBy: 'runLimit' | 'homeRunLimit' | null
+  halfEndedBy: 'homeRunLimit' | null
   outsAdded: number
 } {
   const stamp = isRecord(play) ? play.teamStation : null
   const detail = isRecord(stamp) && isRecord(stamp.detail) ? stamp.detail : {}
   const halfEndedBy =
-    detail.halfEndedBy === 'runLimit' || detail.halfEndedBy === 'homeRunLimit'
-      ? detail.halfEndedBy
-      : null
+    detail.halfEndedBy === 'homeRunLimit' ? detail.halfEndedBy : null
   const added = detail.outsAdded
   return {
     foulOut: detail.foulOut === true,

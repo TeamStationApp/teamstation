@@ -482,13 +482,11 @@ function halfSentence(
     transition.half === 'top'
       ? `Middle of the ${ordinal(transition.inning)}`
       : `End of the ${ordinal(transition.inning)}`
-  const by = halfPlay(after, transition)?.source.teamstation.halfEndedBy
   const ended =
-    by === 'runLimit'
-      ? 'Run limit reached.'
-      : by === 'homeRunLimit'
-        ? 'Over the home-run limit, inning over.'
-        : "That's three outs."
+    halfPlay(after, transition)?.source.teamstation.halfEndedBy ===
+    'homeRunLimit'
+      ? 'Over the home-run limit, inning over.'
+      : "That's three outs."
   return `${ended} ${when}: ${names.away.name} ${spoken(away.runs, 'nothing')}, ${names.home.name} ${spoken(home.runs, 'nothing')}.`
 }
 
@@ -636,11 +634,6 @@ export function narrateStep(
   for (const transition of transitions)
     if (transition.type === 'halfEnded' && !after.final)
       said.parts.push(halfSentence(transition, after))
-  const placed = after.automaticRunner?.runner
-  if (placed != null && placed !== before.automaticRunner?.runner)
-    said.parts.push(
-      `${names.get(placed) ?? 'A runner'} starts the inning on second.`
-    )
   said.parts.push(...automaticIn(false))
   if (
     transitions.some(t => t.type === 'gameEnded') ||

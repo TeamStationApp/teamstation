@@ -409,12 +409,12 @@ describe('a play the game holds, cleaned', function () {
     const raw = JSON.parse(JSON.stringify(play)) as {
       source: { teamstation: Record<string, unknown> }
     }
-    raw.source.teamstation.halfEndedBy = 'runLimit'
+    raw.source.teamstation.halfEndedBy = 'homeRunLimit'
     raw.source.teamstation.outsAdded = 2
     const cleaned = asGamePlay(raw)
     expect(cleaned.source.teamstation).include({
       ownBall: true,
-      halfEndedBy: 'runLimit',
+      halfEndedBy: 'homeRunLimit',
       outsAdded: 2
     })
     for (const key of ['foulOut', 'illegalBunt'])

@@ -5,7 +5,7 @@ import type {
   ScoringAction,
   Trajectory
 } from './actions'
-import { runAheadReached, SETUP_CODES } from './gameLength'
+import { SETUP_CODES } from './gameLength'
 import { type GameRulesForGame, rulesOf } from './gameRules'
 import {
   addPlayer,
@@ -180,62 +180,6 @@ export function homeRunsOverFence(state: GameState, side: Side): number {
 export function atHomeRunLimit(state: GameState, side: Side): boolean {
   const limit = homeRunLimitOf(state, side)
   return limit != null && homeRunsOverFence(state, side) >= limit
-}
-
-/**
- * The runs the batting team may score this half, or null when the game's run
- * limit does not apply to this inning: there is none, the inning is not on
- * its list, or the limit spares the scheduled last inning and any after it.
- */
-export function runLimitOf(state: GameState): number | null {
-  const { runsPerHalfInning: limit, rules } = rulesOf(state)
-  if (limit == null) return null
-  const inning = state.liveData.linescore.currentInning
-  if (limit.innings !== 'all' && !limit.innings.includes(inning)) return null
-  if (
-    limit.exemptLastAndExtra &&
-    rules.scheduledInnings != null &&
-    inning >= rules.scheduledInnings
-  )
-    return null
-  return limit.runs
-}
-
-/**
- * The runs the batting team has scored this half, from its plays alone: the
- * open play, then the filed ones back from the last, up to the first play of
- * another half. A play the engine scored counts its runners who scored; a
- * run taken back is not one. A play read from its document (`appeared`, with
- * no runners) counts what the document's score added to the play's before
- * it, the filed play at the index before its own.
- */
-export function halfRuns(state: GameState): number {
-  const line = state.liveData.linescore
-  const half = line.isTopInning ? 'top' : 'bottom'
-  const score = line.isTopInning ? 'awayScore' : 'homeScore'
-  const { allPlays, currentPlay } = state.liveData.plays
-  const inHalf = (play: GamePlay): boolean =>
-    play.about.inning === line.currentInning && play.about.halfInning === half
-  const runsOf = (play: GamePlay, index: number): number =>
-    play.appeared != null
-      ? play.result[score] - (allPlays[index - 1]?.result[score] ?? 0)
-      : play.runners.filter(runner => runner.movement.runScored === true).length
-  // A play just filed is in the list already, so it is not read twice.
-  let runs =
-    currentPlay != null && !currentPlay.about.isComplete && inHalf(currentPlay)
-      ? runsOf(currentPlay, allPlays.length)
-      : 0
-  for (let index = allPlays.length - 1; index >= 0; index--) {
-    if (!inHalf(allPlays[index])) break
-    runs += runsOf(allPlays[index], index)
-  }
-  return runs
-}
-
-/** The batting team's runs this half have reached the run limit. */
-export function runLimitReached(state: GameState): boolean {
-  const limit = runLimitOf(state)
-  return limit != null && halfRuns(state) >= limit
 }
 
 /** Why this roster could not be taken now, or undefined when it could. */
@@ -771,7 +715,6 @@ export function forcedFrom(state: GameState, from: number): boolean {
 export type Decision =
   | 'awaitingBatter'
   | 'ready'
-  | 'runAhead'
   | 'batterOut'
   | 'resolveBatter'
   | 'errorAttribution'
@@ -800,9 +743,7 @@ export function closesFirst(action: ScoringAction): boolean {
 }
 
 /**
- * What the game is waiting to be told next. `runAhead`: whether a lead the
- * rules end the game at ends it (`endGame`) or the teams play on
- * (`dismissRunAhead`); scoring on is not refused. `batterOut`: who put the batter
+ * What the game is waiting to be told next. `batterOut`: who put the batter
  * out. `resolveBatter`: where the batter and the runners behind the play went.
  * `errorAttribution`: who made the error. `homeDecision`: whether the lead
  * runner headed home was safe. `close`: the play is decided and only needs
@@ -812,10 +753,8 @@ export function nextDecision(state: GameState): Decision {
   if (state.final) return 'final'
   const pending = state.pending
   const outs = state.liveData.linescore.outs
-  if (pending == null) {
-    if (runAheadReached(state) != null) return 'runAhead'
+  if (pending == null)
     return state.awaitingBatter != null ? 'awaitingBatter' : 'ready'
-  }
   if (
     outs < 3 &&
     [...GROUND_OUTS, 'Batter Interference', 'Batter Out — Other'].includes(

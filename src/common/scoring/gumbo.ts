@@ -25,7 +25,6 @@ import {
   PlayFolder,
   type PlayStamp
 } from './document'
-import { extraInningRunnerOf, halfUnbegun } from './gameLength'
 import type { GameRulesForGame } from './gameRules'
 import { upgradeRecord } from './legacyRecord'
 import {
@@ -716,7 +715,5 @@ function fromDocuments(start: GameState, plays: GumboPlay[]): GameState {
   updateDefense(state)
   state.meta.derived = true
   state.awaitingBatter = startAppearance(state)
-  if (extraInningRunnerOf(state) != null && halfUnbegun(state))
-    state.automaticRunner = { runner: null }
   return state
 }

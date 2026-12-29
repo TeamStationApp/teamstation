@@ -138,8 +138,6 @@ describe('a pitch on a Baseball game', () => {
     await settle()
     expect(document.body.textContent).includes('Pitches 1')
     const names = fibersUnder(host).map(nameOf)
-    // Baseball's card never comes up: none of it is drawn.
-    expect(names).not.includes('RulesCard')
     // A face whose words never changed has nothing to fade.
     expect(names).not.includes('FadeView')
     // Each face drew what it drew before the pitch: its words stayed, so it

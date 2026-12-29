@@ -4532,44 +4532,9 @@ describe('a game’s length on the scoring screen', function () {
     await mount({ open: async () => live })
     return live
   }
-  const QUESTION = 'lead by 20. The run-ahead rule'
-
-  it('asks about a run-ahead lead: Cancel puts it away, Play On scores on, Undo asks again', async function () {
-    const live = await open(4, [20, 0])
-    expect(text()).includes(QUESTION)
-    await press('Cancel')
-    expect(text()).not.includes(QUESTION)
-    expect(live.actions).deep.equals([])
-    await act(async () => {
-      root?.unmount()
-    })
-    container?.remove()
-
-    const again = await open(4, [20, 0])
-    await press('Play On')
-    expect(text()).not.includes(QUESTION)
-    expect(again.actions).deep.equals([
-      { type: 'gameFlow', kind: 'dismissRunAhead' }
-    ])
-    await step(() => {
-      props().onUndo()
-    })
-    expect(again.actions).deep.equals([])
-    expect(text()).includes(QUESTION)
-  })
-
-  it('ends the game from the run-ahead question', async function () {
-    const live = await open(4, [20, 0])
-    await press('End Game')
-    expect(live.state.final).equals(true)
-    expect(text()).not.includes(QUESTION)
-  })
 
   it('accepts a short lineup with its empty spot', async function () {
     const live = await open(1, [0, 0], { fullLineup: 10 })
-    // The rules card is read first.
-    expect(props().setupToast).equals(undefined)
-    await press('Dismiss')
     expect(props().setupToast?.message).equals(
       'Only nine players in lineup. The empty spot is an automatic out.'
     )
@@ -4650,31 +4615,6 @@ describe('a game’s length on the scoring screen', function () {
     expect(text()).not.includes('Empty spot')
   })
 
-  it('names the runner a new extra half starts with, until Done', async function () {
-    const live = await open(
-      8,
-      [2, 2],
-      { extraInningRunner: { fromInning: 8 } },
-      2
-    )
-    // The game opened on a half already under way.
-    expect(text()).not.includes('Extra-inning runner')
-    // The at-bat it opened on counts from 0-0: three strikes are the third out.
-    for (let strike = 0; strike < 3; strike++) {
-      await press('Called Strike')
-      await settle()
-    }
-    expect(live.state.automaticRunner?.runner).equals(18)
-    expect(baseIds(live.state)).deep.equals([null, 18, null])
-    expect(text()).match(/Extra-inning runner — .+ on second\./)
-    await press('Called Strike')
-    await settle()
-    expect(text()).includes('Extra-inning runner')
-    await press('Done')
-    await noticeLeft()
-    expect(text()).not.includes('Extra-inning runner')
-  })
-
   it('keeps who was told of an add behind a rule notice until Done, then says it its full time', async function () {
     this.timeout(40000)
     const wait = async (ms: number): Promise<void> => {
@@ -4684,24 +4624,15 @@ describe('a game’s length on the scoring screen', function () {
     }
     const TOLD = 'Mookie B was added. Their guardians were notified.'
     const told = new Set<(notice: OutboxNotice) => void>()
-    // As above: two out in the top of the 8th, tied, with its runner rule.
-    // The fixture's nine bat, a full lineup.
+    // The spot after the batter up is empty: his strikeout brings its out.
     const session = scoringSession(gameFixture)
-    const rules = {
-      ...PRESETS['ipride.C'].rules,
-      fullLineup: 9,
-      extraInningRunner: { fromInning: 8 }
-    }
+    const rules = { ...PRESETS['ipride.C'].rules, fullLineup: 9 }
     session.gameData.rules = rulesForGame({
       homeRules: { presetId: 'ipride.C', rules },
       awayRules: { presetId: 'ipride.C', rules }
     })
-    const line = session.liveData.linescore
-    line.currentInning = 8
-    line.outs = 2
-    line.teams.away.runs = 2
-    line.teams.home.runs = 2
-    session.liveData.plays.currentPlay!.about.inning = 8
+    const { battingIndex, battingOrder } = session.liveData.boxscore.teams.away
+    battingOrder[(battingIndex + 1) % battingOrder.length] = EMPTY_SPOT
     const live = ScoringSession.start(memoryStore(), 'g1', session)
     await mount({ open: async () => live }, undefined, {}, client => {
       client.subscribeOutboxNotices = listener => {
@@ -4715,7 +4646,7 @@ describe('a game’s length on the scoring screen', function () {
       await press('Called Strike')
       await settle()
     }
-    expect(text()).match(/Extra-inning runner — .+ on second\./)
+    expect(text()).includes('Empty spot — automatic out. 2 outs.')
     // The add lands while the rule's notice waits for its Done.
     await act(async () => {
       for (const listener of [...told])
@@ -4769,7 +4700,7 @@ describe('a home run under a home-run limit on the scoring screen', function () 
     )
   }
 
-  it('asks the kind, confirms the out past the limit, and holds the rule’s notice until Done', async function () {
+  it('takes the out past the limit at once, and holds the rule’s notice until Done', async function () {
     const session = scoringSession(gameFixture)
     const rules = {
       ...PRESETS['ipride.C'].rules,
@@ -4783,35 +4714,8 @@ describe('a home run under a home-run limit on the scoring screen', function () 
     })
     const live = ScoringSession.start(memoryStore(), 'g1', session)
     const render = await mount({ open: async () => live })
-    const checked = (label: string): string | null | undefined =>
-      document
-        .querySelector(`[role="radio"][aria-label="${label}"]`)
-        ?.getAttribute('aria-checked')
-
-    // The kind sheet's close goes back to the In Play menu with nothing filed.
     await overTheFence()
-    expect(text()).includes('Home run type')
-    expect(checked('Over the fence')).equals('true')
-    await press('Cancel')
-    // Each sheet slides away, then is gone.
-    await fadeDone()
     expect(document.querySelector('[role="radio"]')).equals(null)
-    expect(live.actions).deep.equals([])
-
-    // So does the confirmation's.
-    await overTheFence()
-    await press('Confirm')
-    await fadeDone()
-    expect(text()).includes('1st home run — over the limit of 0. Batter out.')
-    await press('Cancel')
-    await fadeDone()
-    expect(text()).not.includes('over the limit of 0')
-    expect(live.actions).deep.equals([])
-
-    await overTheFence()
-    await press('Confirm')
-    await fadeDone()
-    await press('Confirm Home Run')
     await step(() =>
       field().onTrajectoryAccepted?.(45, field().interaction!.generation)
     )

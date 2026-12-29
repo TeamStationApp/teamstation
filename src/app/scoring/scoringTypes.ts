@@ -92,10 +92,6 @@ export interface PendingPlay {
   }
   contactKind?: ContactKind
   homeRunKind?: HomeRunKind
-  /** Where the batting team has a home-run limit: the scorer said which kind. */
-  homeRunKindConfirmed?: true
-  /** A home run over the fence past the limit: the scorer confirmed the out. */
-  overLimitConfirmed?: true
   landingHeight?: number
   /**
    * Where a ball off the wall comes to after meeting the fence in the air,
@@ -360,12 +356,6 @@ export type ScoringEvent =
       generation: number
       landingHeight?: number
     }
-  /** The kind of a home run where the batting team has a limit. */
-  | { type: 'HOME_RUN_KIND'; kind: HomeRunKind; generation: number }
-  /** A home run over the fence past the limit, its out confirmed. */
-  | { type: 'HOME_RUN_OVER_LIMIT'; generation: number }
-  /** A home-run sheet's close: back to before Home Run was chosen. */
-  | { type: 'HOME_RUN_CANCEL'; generation: number }
   | { type: 'ERROR_CREDIT'; id: FielderRef; generation: number }
   | { type: 'ERROR_CANCEL' }
   | { type: 'PRESENTATION_CONTACT'; id: string; generation: number }
@@ -478,8 +468,6 @@ export type ScoringEvent =
     }
   | { type: 'END_HALF' }
   | { type: 'END_GAME' }
-  /** Scoring goes on past the run-ahead rule. */
-  | { type: 'RUN_AHEAD_PLAY_ON' }
   | { type: 'PRESENTATION'; enabled: boolean }
   | {
       type: 'RESET'

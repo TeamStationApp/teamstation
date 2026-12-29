@@ -360,12 +360,8 @@ describe('the rule choices on the scoring screen', function () {
         }}
       />
     )
-    const card = (): Element | null =>
-      document.querySelector('[data-testid="rulesCard"]')
     expect(byLabel('Start with these rules')).not.equals(null)
-    expect(card()).equals(null)
-    // The setup toast waits for the sheet too: it never stands behind it,
-    // only to go as the card takes the sheet's place.
+    // The setup toast waits for the sheet: it never stands behind it.
     expect(document.body.textContent).not.includes(
       "Answer the game's rule choices"
     )
@@ -374,21 +370,11 @@ describe('the rule choices on the scoring screen', function () {
     await fadeDone(act)
     expect(byLabel('Start with these rules')).equals(null)
     expect(posts).deep.equals([])
-    // The rules card first; the toast waits for it.
-    expect(card()).not.equals(null)
-    expect(byLabel('Answer')).equals(null)
-    await click('Dismiss')
-    await fadeDone(act)
     expect(document.body.textContent).includes("Answer the game's rule choices")
-    const chips = (): Element | null =>
-      document.querySelector('[data-testid="ruleChipsRow"]')
-    expect(chips()).equals(null)
     await click('Answer')
     expect(byLabel('Start with these rules')).not.equals(null)
-    // The sheet its Answer opened lies over the toast, which stays, and the
-    // chips stay away under it: nothing behind the sheet comes or goes.
+    // The sheet its Answer opened lies over the toast, which stays.
     expect(document.body.textContent).includes("Answer the game's rule choices")
-    expect(chips()).equals(null)
     await click("Home team's limit — 5 each")
     await click('Start with these rules')
     await settle()

@@ -225,8 +225,7 @@ export const GAME_FLOW_KINDS = [
   'endHalf',
   'placeRunner',
   'endGame',
-  'override',
-  'dismissRunAhead'
+  'override'
 ] as const
 export type GameFlowKind = (typeof GAME_FLOW_KINDS)[number]
 
@@ -1276,11 +1275,7 @@ export function toolSchema(rules: GameRulesForGame): Tool[] {
       'gameFlow',
       `${GAME_FLOW_DESCRIPTION} An override corrects only the fields it sends; the runners stay unless it sends bases or changes the half inning.`,
       {
-        kind: oneOf(
-          // Playing on past the run-ahead rule is asked on the screen.
-          GAME_FLOW_KINDS.filter(kind => kind !== 'dismissRunAhead'),
-          'What to do'
-        ),
+        kind: oneOf(GAME_FLOW_KINDS, 'What to do'),
         runner: id('For placeRunner'),
         base: oneOf(BASES, 'For placeRunner'),
         outs: {

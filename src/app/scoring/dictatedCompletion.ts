@@ -1637,36 +1637,28 @@ function thirdOut(
 }
 
 /**
- * A limit that ends the half — the run limit, or a home run over the limit
- * that is an inning-ending out — ends the sentence's play there: each action
- * is applied to a copy of the game, as the reducer applies it, and what the
- * sentence says after the play that carries `halfEndedBy` never happened, so
- * it is left out (and its runners listed) instead of refusing the sentence
- * whole. An action the game refuses is skipped here; the reducer reports it.
+ * A home run over the limit that is an inning-ending out ends the sentence's
+ * play there: each action is applied to a copy of the game, as the reducer
+ * applies it, and what the sentence says after the play that carries
+ * `halfEndedBy` never happened, so it is left out (and its runners listed)
+ * instead of refusing the sentence whole. An action the game refuses is
+ * skipped here; the reducer reports it.
  */
 function limitEnded(
   game: GameState,
   actions: readonly ScoringAction[]
 ): SentenceDefaults {
-  const endedBy = (state: GameState): 'runLimit' | 'homeRunLimit' | undefined =>
-    state.liveData.plays.currentPlay?.source.teamstation.halfEndedBy
-  if (endedBy(game) != null) return { actions: [...actions], leftOut: [] }
+  const ended = (state: GameState): boolean =>
+    state.liveData.plays.currentPlay?.source.teamstation.halfEndedBy != null
+  if (ended(game)) return { actions: [...actions], leftOut: [] }
   let state = game
   for (let index = 0; index < actions.length - 1; index++) {
     const applied = applyAction(copyGame(state), actions[index], {
       inPlace: true
     })
     if (applied.problems.length > 0) continue
-    // A run between pitches that reaches the run limit files its play and
-    // starts the next half in the same action: the flag is then on the play
-    // it filed, not on the next half's fresh play, and an empty spot leading
-    // off that half may have filed its automatic out after it.
-    const filed = state.liveData.plays.allPlays.length
     state = applied.state
-    const filedEnded = state.liveData.plays.allPlays
-      .slice(filed)
-      .some(play => play.source.teamstation.halfEndedBy != null)
-    if (endedBy(state) == null && !filedEnded) continue
+    if (!ended(state)) continue
     const rest = actions.slice(index + 1)
     const leftOut = rest.flatMap(action =>
       action.type !== 'runnerMovement'

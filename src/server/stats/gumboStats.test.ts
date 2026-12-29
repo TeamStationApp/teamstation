@@ -1683,12 +1683,11 @@ describe('gameStatLines counts by the game’s rules', function () {
       ])
       expect(charged[1].outsBefore, name).equals(0)
 
-      // A run limit that ends the half on a single: no runner out, no
-      // pitcher's out.
+      // Outs a limit added to a single: no runner out, no pitcher's out.
       const out = (atBatIndex: number, outs: number): GumboPlay =>
         paPlay('field_out', { atBatIndex, isOut: true, outs })
       const limited = detailed(paPlay('single', { atBatIndex: 2, outs: 3 }), {
-        halfEndedBy: 'runLimit',
+        halfEndedBy: 'homeRunLimit',
         outsAdded: 1
       })
       const run = charges([out(0, 1), out(1, 2), limited], rules)

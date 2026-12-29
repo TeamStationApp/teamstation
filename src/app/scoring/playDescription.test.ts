@@ -46,13 +46,6 @@ describe('setup history descriptions', () => {
       /^Player 3.* out of the lineup, the spot left empty$/
     )
   })
-  it('says that scoring went on past the run-ahead rule', () => {
-    const before = scoringSession(gameFixture)
-    const action = { type: 'gameFlow', kind: 'dismissRunAhead' } as const
-    expect(
-      describePlay(before, [action], applyAction(before, action).state)?.primary
-    ).equals('Played on past the run-ahead rule')
-  })
   it('identifies the runner and base, and distinguishes outs-only changes from other corrections', () => {
     const before = scoringSession(gameFixture)
     const placed = applyAction(before, {

@@ -387,13 +387,13 @@ describe('the scoring notice bar', function () {
     await draw({
       kind: 'rule',
       id: '7',
-      text: 'Run limit reached — 5 runs. Side retired.'
+      text: 'Over the home-run limit — batter out.'
     })
     const pill = donePill()!
     expect(pill.textContent).equals('Done')
     // 320 less the 72-point pill and an 8-point gap each side of it.
     expect(ruleText()!.style.width).equals('232px')
-    expect(ruleText()!.textContent).includes('Run limit reached')
+    expect(ruleText()!.textContent).includes('Over the home-run limit')
     // The strip passes touches through only around its button (box-none).
     expect(strip().className).not.equals('')
     expect(getComputedStyle(pill).pointerEvents).not.equals('none')

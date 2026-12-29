@@ -8,12 +8,7 @@ import type { Position } from '../../common/scoring/state'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
 import { BASES } from '../field/fieldModel'
-import {
-  allowedAngle,
-  homeRunQuestion,
-  startingAngle,
-  trajectoryLabel
-} from './battedBall'
+import { allowedAngle, startingAngle, trajectoryLabel } from './battedBall'
 import { gameFixture } from './isUnscoredGame.test'
 import { type Outcome, outcomeEvents } from './scoringContract'
 import { initialScoringState, scoringReducer } from './scoringMachine'
@@ -491,118 +486,20 @@ describe('a home run under a home-run limit', function () {
       state.session.liveData.plays.allPlays.at(-1)
     )?.result.eventType
 
-  it('asks nothing of a team with no limit', function () {
-    const state = landed(limited(null))
-    expect(homeRunQuestion(state)).equals(undefined)
-    expect(result(hit(state))).equals('home_run')
-  })
-
-  it('asks the kind with the landing’s marked, and waits for it before the trajectory', function () {
-    const state = landed(limited(3))
-    expect(homeRunQuestion(state)).equals('kind')
-    expect(state.pendingPlay?.homeRunKind).equals('out-of-park')
-    expect(hit(state)).equals(state)
-    const inPark = scoringReducer(state, {
-      type: 'HOME_RUN_KIND',
-      kind: 'in-park',
-      generation: state.generation
-    })
+  it('files one over the fence past the limit as the rules make it, asking nothing', function () {
+    expect(result(hit(landed(limited(null))))).equals('home_run')
+    expect(result(hit(landed(limited(3))))).equals('home_run')
+    expect(result(hit(landed(limited(0))))).equals('ts_hr_over_limit')
+    // Where the ball is dropped decides: inside the park no limit is passed.
+    const inPark = landed(limited(0), { x: 0, z: -100 })
     expect(inPark.pendingPlay?.homeRunKind).equals('in-park')
-    expect(inPark.pendingPlay?.fielder).not.equals(undefined)
-    expect(homeRunQuestion(inPark)).equals(undefined)
-    expect(result(hit(inPark))).equals('home_run')
-    // A stale tap from before is no answer.
-    expect(
-      scoringReducer(state, {
-        type: 'HOME_RUN_KIND',
-        kind: 'in-park',
-        generation: state.generation + 1
-      })
-    ).equals(state)
-  })
-
-  it('drops the stands’ landing height when one over the fence is confirmed inside the park', function () {
-    const start = limited(3)
-    const state = scoringReducer(
-      scoringReducer(start, { type: 'OUTCOME', outcome: 'Home Run' }),
-      {
-        type: 'LANDING',
-        point: OVER,
-        landingHeight: 4,
-        generation: start.generation
-      }
+    // The fielder nearest the ball plays it, limit or no limit.
+    const center = inPark.session.liveData.boxscore.teams.home.defense.CF
+    expect(inPark.pendingPlay?.fielder).equals(center)
+    expect(landed(initial(), { x: 0, z: -100 }).pendingPlay?.fielder).equals(
+      center
     )
-    expect(state.pendingPlay?.landingHeight).equals(4)
-    const inPark = scoringReducer(state, {
-      type: 'HOME_RUN_KIND',
-      kind: 'in-park',
-      generation: state.generation
-    })
-    expect(inPark.pendingPlay?.homeRunKind).equals('in-park')
-    expect(inPark.pendingPlay?.landingHeight).equals(undefined)
-    const filed = hit(inPark)
-    const play =
-      filed.session.liveData.plays.currentPlay ??
-      filed.session.liveData.plays.allPlays.at(-1)
-    const details = play?.source?.teamstation as
-      { homeRunKind?: string; landingHeight?: number } | undefined
-    expect(details?.homeRunKind).equals('in-park')
-    expect(details?.landingHeight).equals(undefined)
-    // Kept over the fence, it keeps its height.
-    const outOfPark = scoringReducer(state, {
-      type: 'HOME_RUN_KIND',
-      kind: 'out-of-park',
-      generation: state.generation
-    })
-    expect(outOfPark.pendingPlay?.landingHeight).equals(4)
-  })
-
-  it('confirms the out of one over the fence past the limit, filed as the rules make it', function () {
-    const state = landed(limited(0))
-    const kind = scoringReducer(state, {
-      type: 'HOME_RUN_KIND',
-      kind: 'out-of-park',
-      generation: state.generation
-    })
-    expect(homeRunQuestion(kind)).equals('overLimit')
-    expect(hit(kind)).equals(kind)
-    const confirmed = scoringReducer(kind, {
-      type: 'HOME_RUN_OVER_LIMIT',
-      generation: kind.generation
-    })
-    expect(homeRunQuestion(confirmed)).equals(undefined)
-    expect(result(hit(confirmed))).equals('ts_hr_over_limit')
-    // Inside the park, no limit is passed.
-    const inPark = scoringReducer(state, {
-      type: 'HOME_RUN_KIND',
-      kind: 'in-park',
-      generation: state.generation
-    })
-    expect(homeRunQuestion(inPark)).equals(undefined)
-  })
-
-  it('goes back to the In Play menu from either sheet’s close', function () {
-    const start = limited(0)
-    const state = landed(start)
-    for (const asked of [
-      state,
-      scoringReducer(state, {
-        type: 'HOME_RUN_KIND',
-        kind: 'out-of-park',
-        generation: state.generation
-      })
-    ]) {
-      const back = scoringReducer(asked, {
-        type: 'HOME_RUN_CANCEL',
-        generation: asked.generation
-      })
-      expect(back.phase).equals('ready')
-      expect(back.pendingPlay ?? undefined).equals(undefined)
-      expect(back.log).deep.equals(start.log)
-    }
-    // Nothing to cancel once no sheet asks.
-    expect(
-      scoringReducer(start, { type: 'HOME_RUN_CANCEL', generation: 0 })
-    ).equals(start)
+    expect(landed(initial()).pendingPlay?.fielder).equals(undefined)
+    expect(result(hit(inPark))).equals('home_run')
   })
 })

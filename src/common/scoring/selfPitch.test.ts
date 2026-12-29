@@ -105,31 +105,6 @@ function selfPitched(): { states: GameState[]; state: GameState } {
 }
 
 describe('a team pitching to itself', function () {
-  it('counts no pitch for the stand-in when its illegal pitch ends the half at the run limit', function () {
-    const rules = {
-      ...PRESETS['ipride.C'].rules,
-      illegalPitchPenalty: 'ballAndAdvance' as const,
-      runsPerHalfInning: {
-        runs: 1,
-        innings: 'all' as const,
-        exemptLastAndExtra: false
-      }
-    }
-    const side = { presetId: 'ipride.C' as const, rules }
-    let state = game()
-    state.gameData.rules = rulesForGame({ homeRules: side, awayRules: side })
-    state = after(state, selfPitch)
-    // Three walks fill the bases; the illegal pitch sends the first man home.
-    for (let i = 0; i < 3; i++) state = after(walked(state), close)
-    state = after(state, { type: 'batteryEvent', kind: 'illegal_pitch' })
-    expect(state.liveData.linescore.isTopInning).equals(false)
-    expect(state.liveData.linescore.teams.away.runs).equals(1)
-    expect(state.liveData.boxscore.teams.home.pitchCounts).deep.equals({})
-    const run = runners(state).find(row => row.movement.runScored === true)!
-    expect(run.details.responsiblePitcher).equals(null)
-    expect(run.details.chargedToTeam).equals(true)
-  })
-
   it("puts the stand-in at P with the fielding side's position action", function () {
     const state = after(ipride(), selfPitch)
     expect(state.liveData.boxscore.teams.home.defense.P).equals(SELF_PITCH_ID)

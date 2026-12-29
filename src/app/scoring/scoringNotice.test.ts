@@ -3,11 +3,7 @@ import { describe, it } from 'mocha'
 
 import { rulesForGame } from '../../common/gameRules/forGame'
 import { PRESETS } from '../../common/gameRules/presets'
-import {
-  copyState,
-  EMPTY_SPOT,
-  type GamePlay
-} from '../../common/scoring/state'
+import { EMPTY_SPOT, type GamePlay } from '../../common/scoring/state'
 import { after, F, game } from '../../test/scoringGames'
 import { scoringSession } from '../../test/scoringSession'
 import { lstrings } from '../locales/strings'
@@ -42,8 +38,8 @@ describe('the scoring notice', function () {
     // unless the scorer acts. Offline and its waiting plays stay below it.
     [{ status: { ...saved, problem: 'refused' } }, 'Not saved: refused'],
     [
-      { rule: { id: '4', text: 'Run limit reached — 5 runs. Side retired.' } },
-      'Run limit reached — 5 runs. Side retired.'
+      { rule: { id: '4', text: 'Over the home-run limit — batter out.' } },
+      'Over the home-run limit — batter out.'
     ],
     [{ rosterConflict: true }, lstrings.scoring_roster_conflict],
     [{ event: 'Game reset.' }, 'Game reset.'],
@@ -180,40 +176,10 @@ describe('a rule’s notice', function () {
     expect(newestMark(opening)).to.be.below(done)
   })
 
-  it('keeps the runner’s notice put away when he is moved and moved back', function () {
-    const chain = {
-      presetId: 'baseball' as const,
-      rules: {
-        ...PRESETS.baseball.rules,
-        extraInningRunner: { fromInning: 2 }
-      }
-    }
-    const opening = game()
-    opening.gameData.rules = rulesForGame({
-      homeRules: chain,
-      awayRules: chain
-    })
-    const end = { type: 'gameFlow', kind: 'endHalf' } as const
-    const half = after(opening, end, end)
-    const [{ at: done }] = ruleNoticesOf(half)
-    const runner = half.automaticRunner!.runner!
-    const place = { type: 'gameFlow', kind: 'placeRunner', runner } as const
-    const moved = after(half, { ...place, base: '3B' })
-    expect(ruleNoticesOf(moved)).deep.equals([])
-    // The mark stays, so taking the move back brings no notice.
-    expect(newestMark(moved)).to.be.at.least(done)
-    // Taken back past the half's start, he can be named again.
-    expect(newestMark(after(opening, end))).to.be.below(done)
-    // While he waits for the half's first play he is still to be named.
-    const waiting = copyState(half)
-    waiting.automaticRunner = { runner: null }
-    expect(newestMark(waiting)).to.be.below(done)
-  })
-
   it('is shown after an earlier one of the same action is done', function () {
-    const first = { id: 'runner-8-top', at: 14, text: 'On second.' }
-    const second = { id: '7', at: 15, text: 'Automatic out.' }
-    expect(unseenNotice([first, second], 9)).equals(first)
+    const first = { id: '6', at: 6, text: 'Batter out.' }
+    const second = { id: '7', at: 7, text: 'Automatic out.' }
+    expect(unseenNotice([first, second], 5)).equals(first)
     expect(unseenNotice([first, second], first.at)).equals(second)
     expect(unseenNotice([first, second], second.at)).equals(undefined)
   })
@@ -224,17 +190,7 @@ describe('a rule’s notice', function () {
   ): ReturnType<typeof scoringSession> => {
     const session = scoringSession(gameFixture)
     session.gameData.rules = rulesForGame({
-      homeRules: {
-        presetId: 'ipride.C',
-        rules: {
-          ...PRESETS['ipride.C'].rules,
-          runsPerHalfInning: {
-            runs: 5,
-            innings: 'all',
-            exemptLastAndExtra: false
-          }
-        }
-      },
+      homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
       awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
     })
     session.liveData.plays.allPlays.push({
@@ -245,24 +201,17 @@ describe('a rule’s notice', function () {
     return session
   }
 
-  it('says what the run limit and the home-run limit did, keyed by the play', function () {
-    expect(
-      ruleNoticeOf(filed('single', { halfEndedBy: 'runLimit' }))
-    ).deep.equals({
-      id: '7',
-      at: 15,
-      text: 'Run limit reached — 5 runs. Side retired.'
-    })
+  it('says what the home-run limit did, keyed by the play', function () {
     expect(
       ruleNoticeOf(filed('ts_hr_over_limit', { halfEndedBy: 'homeRunLimit' }))
     ).deep.equals({
       id: '7',
-      at: 15,
+      at: 7,
       text: 'Over the home-run limit — batter out, inning over.'
     })
     expect(ruleNoticeOf(filed('ts_hr_over_limit'))).deep.equals({
       id: '7',
-      at: 15,
+      at: 7,
       text: 'Over the home-run limit — batter out.'
     })
     expect(ruleNoticeOf(filed('single'))).equals(undefined)
@@ -281,35 +230,14 @@ describe('a rule’s notice', function () {
     const play = (atBatIndex: number, eventType: string): void => {
       plays.push({
         about: { atBatIndex },
-        result: { eventType }
+        result: { eventType },
+        source: { system: 'teamstation', teamstation: {} }
       } as unknown as GamePlay)
     }
     play(8, 'single')
-    expect(ruleNoticeOf(session)).deep.include({ id: '7', at: 15 })
+    expect(ruleNoticeOf(session)).deep.include({ id: '7', at: 7 })
     play(9, 'ts_hr_over_limit')
-    expect(ruleNoticeOf(session)).deep.include({ id: '9', at: 19 })
-  })
-
-  it('names the runner the rules put on second, for his half', function () {
-    const session = scoringSession(gameFixture)
-    session.liveData.linescore.currentInning = 8
-    session.automaticRunner = { runner: null }
-    expect(ruleNoticeOf(session)).equals(undefined)
-    session.automaticRunner = { runner: 9 }
-    const { fullName } = session.gameData.players[9]
-    const placed = {
-      id: 'runner-8-top',
-      at: 0,
-      text: `Extra-inning runner — ${fullName} on second.`
-    }
-    expect(ruleNoticeOf(session)).deep.equals(placed)
-    // A play of his half leaves it where it was; a rule's play comes after it.
-    const about = { atBatIndex: 0, inning: 8, halfInning: 'top' }
-    const play = { about, result: { eventType: 'walk' } }
-    session.liveData.plays.allPlays.push(play as unknown as GamePlay)
-    expect(ruleNoticeOf(session)).deep.equals(placed)
-    play.result.eventType = 'ts_hr_over_limit'
-    expect(ruleNoticeOf(session)?.at).equals(1)
+    expect(ruleNoticeOf(session)).deep.include({ id: '9', at: 9 })
   })
 
   it('comes after a held game and a failed save, and before every other report', function () {

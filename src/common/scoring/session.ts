@@ -32,6 +32,7 @@ import {
   type SegmentedPlay,
   segmentsAfter
 } from './gumbo'
+import { begun, freshGame } from './lineup'
 import { reconcileShownLineup, undoLength } from './lineupHistory'
 import {
   latestLineupChanges,
@@ -112,12 +113,7 @@ function attributionOf(play: GamePlay): string {
  * brings its session into line with `sync`.
  */
 export { type Applied, applyAction }
-export {
-  atBatUnderWay,
-  endGameFiling,
-  untouchedAutomaticRunner,
-  withAutomaticOutsTaken
-} from './apply'
+export { atBatUnderWay, endGameFiling, withAutomaticOutsTaken } from './apply'
 export { withNewcomer } from './lineup'
 
 // Prior-play corrections use the same session boundary as other scoring edits.
@@ -283,6 +279,12 @@ export interface EventStore {
     change: SaveChange,
     handoff?: SaveHandoff
   ) => Promise<PostedEdits | StoredGame>
+  /**
+   * What the game starts from under `rules`, read from nothing, for rules a
+   * session takes at once (`takeRules`); later reads are held to them too.
+   * Without it, the session's own context under those rules.
+   */
+  contextUnder?: (rules: GameRulesForGame) => SessionContext
 }
 /**
  * How a store that keeps a save on the device says so before the server
@@ -681,6 +683,8 @@ export class ScoringSession {
   private lastAuthoredAt = -1
   /** Saves the server acknowledged, so a read can tell one overtook it. */
   private acknowledgedSaves = 0
+  /** Rules taken at once (`takeRules`): a read begun before one is out of date. */
+  private rulesTaken = 0
 
   /** The scoring identity restored with this session's cached picture. */
   get observedScoringMutation(): ScoringMutation | undefined {
@@ -1899,6 +1903,7 @@ export class ScoringSession {
     for (;;) {
       const snapshot = this.tagSnapshot
       const acknowledged = this.acknowledgedSaves
+      const rulesTaken = this.rulesTaken
       fresh = await ScoringSession.open(
         this.store,
         this.gameId,
@@ -1908,11 +1913,13 @@ export class ScoringSession {
       if (!idle()) return false
       // An acknowledgment or competing reload can land during the read. A
       // read served before a save it outlived would take that save back, and
-      // a close authored on it again would reuse the saved identity. Each
+      // a close authored on it again would reuse the saved identity. One begun
+      // before the scorer's answer would ask the question again. Each
       // further read needs something new to land meanwhile, so this ends.
       if (
         snapshot === this.tagSnapshot &&
-        acknowledged === this.acknowledgedSaves
+        acknowledged === this.acknowledgedSaves &&
+        rulesTaken === this.rulesTaken
       )
         break
     }
@@ -1953,6 +1960,69 @@ export class ScoringSession {
       return false
     }
     this.adopt(fresh)
+    this.notify()
+    return true
+  }
+
+  /**
+   * Plays the game on under `rules` from now, reading nothing: the scorer's
+   * own answer at game start, which the device holds whatever the network
+   * does. Lineups set before it stay as they were set. False, and nothing
+   * changed, once the game has begun, when it cannot be scored here, or when
+   * those lineups cannot stand under the rules, which a read then settles.
+   */
+  takeRules(rules: GameRulesForGame): boolean {
+    if (this.context == null || this.refusal != null || begun(this.game))
+      return false
+    const context = this.store.contextUnder?.(rules) ?? {
+      ...this.context,
+      rules
+    }
+    const opened = setupOf(this.base)
+    const { modelNames } = this.base.meta
+    const fresh = freshGame(
+      context.gamePk,
+      context.teams,
+      // Still the lineups the game was opened with, or those a save moved on.
+      JSON.stringify(opened) === JSON.stringify(this.context.setup)
+        ? context.setup
+        : opened,
+      context.fenceDistanceFt,
+      context.rules
+    )
+    const base =
+      modelNames == null
+        ? fresh
+        : { ...fresh, meta: { ...fresh.meta, modelNames } }
+    const played = (actions: readonly ScoringAction[]): GameState | null => {
+      let game = base
+      for (const action of actions) {
+        const applied = applyAction(game, action, { replay: true })
+        if (applied.problems.length > 0) return null
+        game = applied.state
+      }
+      return game
+    }
+    const accepted = this.acceptedPicture
+    const acceptedState = accepted == null ? null : played(accepted.actions)
+    if (played(this.log) == null) return false
+    if (accepted != null && acceptedState != null)
+      this.acceptedPicture = {
+        ...accepted,
+        opening: base,
+        state: acceptedState
+      }
+    const saved = this.pending === 0 && this.running == null
+    this.rulesTaken++
+    this.context = context
+    this.base = base
+    this.marks = []
+    this.foldedPlays = null
+    this.rebuild()
+    // The lineups stored are written otherwise under other rules (the count a
+    // batter starts with), which a read gives too: that is no change to save.
+    if (saved) this.postedCurrent = writtenCurrent(this.picture().current)
+    this.reconcileCurrent()
     this.notify()
     return true
   }
@@ -2040,13 +2110,20 @@ export class ScoringSession {
    */
   private async rebase(): Promise<void> {
     // No stored action reached the server after this read began.
-    const readAt = this.now().getTime()
-    const fresh = await ScoringSession.open(
-      this.store,
-      this.gameId,
-      this.context!,
-      this.options
-    )
+    let readAt: number
+    let fresh: ScoringSession
+    let rulesTaken: number
+    // Read again where the scorer's answer overtook it, as `reload` does.
+    do {
+      rulesTaken = this.rulesTaken
+      readAt = this.now().getTime()
+      fresh = await ScoringSession.open(
+        this.store,
+        this.gameId,
+        this.context!,
+        this.options
+      )
+    } while (rulesTaken !== this.rulesTaken)
     // Read after the server answers: a change applied meanwhile is in the log.
     const agree = (
       a: readonly ScoringAction[],
