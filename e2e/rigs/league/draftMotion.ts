@@ -382,7 +382,8 @@ export async function sweepRuns(run: MotionRun): Promise<void> {
       }, SWEEP)
     await element(run.web, SWEEP)
     const first = await at()
-    await new Promise(resolve => setTimeout(resolve, 400))
+    // Longer than the 500 ms it rests at the end of each pass.
+    await new Promise(resolve => setTimeout(resolve, 700))
     expect(await at(), 'the sweep moves').not.eq(first)
   }
   await holdSweep(run)

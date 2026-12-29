@@ -26,8 +26,9 @@ export function MotionListCard({
   /**
    * For a list that grows long, and shrinks, at its top, as a history does:
    * a row is drawn plain while it rests (`EasingRow`), but for the first,
-   * which may go next, and collapses as with `gentleClose`. Its rows hold no
-   * state and take no press.
+   * which may go next, and collapses as with `gentleClose`, in the time a row
+   * above it opens in: what goes from it comes back to the list above it. Its
+   * rows hold no state and take no press.
    */
   rests?: boolean
 }): React.ReactElement {
@@ -43,6 +44,7 @@ export function MotionListCard({
             appear={row.appear}
             settles
             poised={index === first}
+            closesAsItOpens
           >
             {index > 0 && <CardDivider />}
             {row.item}

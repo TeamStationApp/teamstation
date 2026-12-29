@@ -65,6 +65,7 @@ import { SearchField } from '../components/SearchField'
 import { SettingSegmentRow } from '../components/settings/SettingSegmentRow'
 import { StateCrossFade } from '../components/StateCrossFade'
 import {
+  ENTER_MS,
   EXIT_MS,
   MOVE_MS,
   REDUCED_MS,
@@ -1383,10 +1384,14 @@ export function LeagueDraftScreen({
               }
             />
           </View>
+          {/* Undoing the only pick closes it as the player's row opens in the
+              pool above, on that row's clock. */}
           <Expanding
             testID="draft-pick-history"
             open={accepted.length > 0}
+            ms={motion.reducedMotion ? REDUCED_MS : ENTER_MS}
             gap={columnGap}
+            gentleClose
           >
             <PickHistory board={board} />
           </Expanding>

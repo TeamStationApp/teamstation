@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 
+import type { MotionReport } from '../../../core/motion'
 import {
   defineHarness,
   type HarnessContext,
@@ -131,6 +132,90 @@ async function atRest(run: MotionRun): Promise<void> {
     still = now === last ? still + 100 : 0
     last = now
   }
+}
+
+/**
+ * Fails unless each of `parts` is drawn wholly between the header and the
+ * tab bar: a check judges only what is in the window, so a row that moves
+ * behind either, or below, would pass unseen. A part is a selector
+ * (`[data-testid="…"]`) or the words a text starts with.
+ */
+async function inView(run: MotionRun, parts: string[]): Promise<void> {
+  const out = await run.web.web.evaluate((wanted: string[]) => {
+    const edge = (id: string, side: 'top' | 'bottom'): number => {
+      const bar = document.querySelector(`[data-testid="${id}"]`)
+      if (bar === null) throw new Error('No ' + id)
+      return bar.getBoundingClientRect()[side]
+    }
+    const top = edge('app-header', 'bottom')
+    const bottom = edge('tab-bar-capsule', 'top')
+    return wanted.flatMap(part => {
+      const nodes = part.startsWith('[')
+        ? [...document.querySelectorAll(part)]
+        : [...document.querySelectorAll('*')].filter(
+            node =>
+              node.children.length === 0 &&
+              String(node.textContent).trim().startsWith(part)
+          )
+      const boxes = nodes
+        .map(node => node.getBoundingClientRect())
+        .filter(box => box.width > 0 && box.height > 0)
+      return boxes.some(
+        box => box.top >= top - 0.5 && box.bottom <= bottom + 0.5
+      )
+        ? []
+        : [
+            `${part} at ${boxes.map(b => `${b.top}–${b.bottom}`).join(', ')}, between ${top} and ${bottom}`
+          ]
+    })
+  }, parts)
+  expect(out, 'parts out of view').deep.eq([])
+}
+
+/** The selector of a player's row in the pool. */
+const poolRow = (id: string): string => `[data-testid="draft-pool-row-${id}"]`
+
+/** The players the pool lists now, in the order it draws them. */
+async function poolOrder(run: MotionRun): Promise<string[]> {
+  return await run.web.web.evaluate(() =>
+    [
+      ...document.querySelectorAll(
+        '[data-testid="draft-pool-available-rows"] [data-testid^="draft-pool-row-"]'
+      )
+    ].map(node => String(node.getAttribute('data-testid')).slice(15))
+  )
+}
+
+/**
+ * How far the text `words` stood below the pool's heading in each frame of a
+ * check, so that what eases above the pool is left out.
+ */
+function belowPool(report: MotionReport, words: string): number[] {
+  const samples = samplesOf(report)
+  const tops = (starts: string): Array<number | undefined> => {
+    const tracks = [
+      ...tracksLabelled(samples, label => label.startsWith(starts)).values()
+    ]
+    return samples.frames.map(
+      (_, at) => tracks.find(boxes => boxes[at] !== undefined)?.[at]?.[1]
+    )
+  }
+  const heading = tops('Draft pool · ')
+  return tops(words).flatMap((y, at) => {
+    const from = heading[at]
+    return y === undefined || from === undefined ? [] : [y - from]
+  })
+}
+
+/** The most a series went back up, from the furthest down it had been. */
+const wentUp = (places: number[]): number => {
+  let lowest = -Infinity
+  let most = 0
+  for (const place of places) {
+    lowest = Math.max(lowest, place)
+    most = Math.max(most, lowest - place)
+  }
+  return most
 }
 
 /** Waits until the page's text no longer holds `text`. */
@@ -421,6 +506,220 @@ async function undo(ctx: HarnessContext): Promise<void> {
     )
     await run.web.close()
   })
+}
+
+/**
+ * The only pick undone from outside, with the end of the pool, the history
+ * and Draft settings on the screen: the history section closes as the
+ * player's row grows back above it.
+ */
+async function onlyUndo(ctx: HarnessContext): Promise<void> {
+  const world = await ctx.fixture('umpire-league')
+  await bothModes(
+    ctx,
+    SPEC,
+    'only-undo',
+    'only-undo',
+    async (reduced, log, file) => {
+      const { run, room, board } = await adminRoom(
+        ctx,
+        world,
+        reduced,
+        log,
+        file
+      )
+      const p = room.players
+      await startByApi(run.web, board)
+      await turnIs(run.web, 1, 'Demo Hawks')
+      await pickByApi(run.web, board, p[0].id, 'only-1')
+      await turnIs(run.web, 2, 'Draft Eagles')
+      await poolRows(
+        run.web,
+        'available',
+        p.slice(1).map(player => player.id)
+      )
+      await contains(run.web, '1. ' + first(p[0].name))
+      await atRest(run)
+      const end = poolRow((await poolOrder(run)).slice(-1)[0])
+      await reveal(run, { css: end })
+      await atRest(run)
+      await inView(run, [end, HISTORY, 'Draft settings'])
+      await eased(
+        run,
+        'the only pick undone from outside',
+        async () => {
+          await undoByApi(run.web, board, 'only-1')
+          await turnIs(run.web, 1, 'Demo Hawks')
+          await element(run.web, poolRow(p[0].id))
+          await element(run.web, HISTORY, true)
+          await element(run.web, tab('Show picked'), true)
+        },
+        {
+          pushedBy: [
+            HISTORY,
+            '[data-testid="draft-commands"]',
+            '[data-testid="draft-your-turn-motion"]'
+          ]
+        }
+      )
+      await inView(run, [poolRow(p[0].id), 'Draft settings'])
+      await run.web.close()
+    }
+  )
+}
+
+/**
+ * A row grows into the pool with what is below it on the screen: a player
+ * added in setup, one who comes back into an empty pool of a started draft
+ * as "No matching players." closes, one who comes back beside others, and a
+ * pick made while Show picked is on. What is below the pool moves down only.
+ */
+async function poolGrows(ctx: HarnessContext): Promise<void> {
+  const world = await ctx.fixture('umpire-league')
+  await bothModes(
+    ctx,
+    SPEC,
+    'pool-grows',
+    'pool-grows',
+    async (reduced, log, file) => {
+      const { run, room, board } = await adminRoom(
+        ctx,
+        world,
+        reduced,
+        log,
+        file
+      )
+      const p = room.players
+      const all = p.map(player => player.id)
+      const setup = async (action: string, userId: string): Promise<void> => {
+        const { version } = (await api(run.web, 'GET', board)).body
+        const saved = await api(run.web, 'PATCH', board, {
+          action,
+          version,
+          userId
+        })
+        expect(saved.status, action).eq(200)
+      }
+      const NONE = '[data-testid="draft-pool-none"]'
+      await poolRows(run.web, 'available', all)
+      const [, beside, added] = await poolOrder(run)
+      await setup('removePlayer', added)
+      await poolRows(
+        run.web,
+        'available',
+        all.filter(id => id !== added)
+      )
+      await reveal(run, { css: poolRow(beside) })
+      await atRest(run)
+      await inView(run, [poolRow(beside)])
+      await eased(
+        run,
+        'a player added in setup grows a row',
+        async () => {
+          await setup('addPlayer', added)
+          await poolRows(run.web, 'available', all)
+        },
+        { pushedBy: ['[data-testid="draft-pool-available"]'] }
+      )
+      await inView(run, [poolRow(beside), poolRow(added)])
+
+      // Every player out, as when the season's other drafts have picked them.
+      await startByApi(run.web, board)
+      await turnIs(run.web, 1, 'Demo Hawks')
+      await element(run.web, '[data-testid="draft-setup-block"]', true)
+      const answers = await changeBoard(run.web, board)
+      answers.set({ unavailablePlayerIds: all })
+      await contains(run.web, 'No matching players.')
+      await poolRows(run.web, 'available', [])
+      const back = [p[0].id, p[1].id]
+      const out = (ids: string[]): string[] =>
+        all.filter(id => !ids.includes(id))
+      await reveal(run, { css: NONE })
+      await atRest(run)
+      await inView(run, [NONE, 'Draft settings'])
+      const pushedBy = [
+        '[data-testid="draft-pool-available"]',
+        NONE,
+        '[data-testid="draft-final-pick"]',
+        '[data-testid="draft-next-team"]'
+      ]
+      const intoEmpty = await eased(
+        run,
+        'a player comes back into an empty pool',
+        async () => {
+          answers.set({ unavailablePlayerIds: out(back.slice(0, 1)) })
+          await poolRows(run.web, 'available', back.slice(0, 1))
+          await element(run.web, NONE, true)
+        },
+        { pushedBy }
+      )
+      await inView(run, [poolRow(back[0]), 'Draft settings'])
+      const pulled = wentUp(belowPool(intoEmpty, 'Draft settings'))
+      log.push(`  Draft settings went up ${pulled.toFixed(1)} px at most`)
+      expect(pulled, 'Draft settings pulled up').lte(4)
+
+      await reveal(run, { css: poolRow(back[0]) })
+      await atRest(run)
+      await inView(run, [poolRow(back[0]), 'Draft settings'])
+      const besideOne = await eased(
+        run,
+        'a second player comes back beside the first',
+        async () => {
+          answers.set({ unavailablePlayerIds: out(back) })
+          await poolRows(run.web, 'available', back)
+        },
+        { pushedBy }
+      )
+      await inView(run, [...back.map(poolRow), 'Draft settings'])
+      expect(
+        wentUp(belowPool(besideOne, 'Draft settings')),
+        'Draft settings moves down only'
+      ).lte(0.5)
+
+      answers.set({})
+      await poolRows(run.web, 'available', all)
+      await answers.stop()
+      await pickByApi(run.web, board, p[0].id, 'grows-1')
+      await turnIs(run.web, 2, 'Draft Eagles')
+      await reveal(run, { css: tab('Show picked') })
+      await tapCss(run, tab('Show picked'))
+      await poolRows(run.web, 'picked', [p[0].id])
+      await atRest(run)
+      await reveal(run, { css: HISTORY })
+      await atRest(run)
+      const pick = (at: number): string => `${at}. ${first(p[at - 1].name)}`
+      await inView(run, [poolRow(p[0].id), pick(1), 'Draft settings'])
+      const pickedToo = await eased(
+        run,
+        'a pick grows a row in the shown picked players',
+        async () => {
+          await pickByApi(run.web, board, p[1].id, 'grows-2')
+          await turnIs(run.web, 3, 'Draft Eagles')
+          await poolRows(run.web, 'picked', [p[0].id, p[1].id])
+          await contains(run.web, pick(2))
+        },
+        {
+          pushedBy: [
+            '[data-testid="draft-pool-picked"]',
+            '[data-testid="draft-pick-history-rows"]'
+          ]
+        }
+      )
+      await inView(run, [
+        poolRow(p[0].id),
+        poolRow(p[1].id),
+        pick(2),
+        pick(1),
+        'Draft settings'
+      ])
+      for (const words of [pick(1), 'Draft settings'])
+        expect(
+          wentUp(belowPool(pickedToo, words)),
+          words + ' moves down only'
+        ).lte(0.5)
+      await run.web.close()
+    }
+  )
 }
 
 /**
@@ -1720,6 +2019,7 @@ export default defineHarness({
     'src/app/drafts/DraftPublication.tsx',
     'src/app/drafts/DraftSort.tsx',
     'src/app/drafts/DraftTeamOrder.tsx',
+    'src/app/components/EasingRow.tsx',
     'src/app/components/Expanding.tsx',
     'src/app/components/MotionListCard.tsx'
   ],
@@ -1741,7 +2041,9 @@ export default defineHarness({
     'turn-card': turnCard,
     'start-swap': startSwap,
     undo,
+    'only-undo': onlyUndo,
     commands,
+    'pool-grows': poolGrows,
     'pool-toggle': poolToggle,
     'pool-remove': poolRemove,
     'sub-pages': subPages,

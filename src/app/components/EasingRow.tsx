@@ -23,18 +23,28 @@ const LAYOUT_CAP_MS = 150
  * so it is for rows that hold no state and take no press. The one row that a
  * change takes away next may be `poised`: kept in its `Expanding`, it shuts
  * at once, together with what else the change moves.
+ *
+ * A row that comes back as another goes, in one column, moves what lies below
+ * both: with `gentle` the one opens as slowly at first as the other closes,
+ * and with `closesAsItOpens` the other closes in the time the one opens in.
  */
 export function EasingRow({
   open,
   appear,
   settles = false,
   poised = false,
+  gentle = false,
+  closesAsItOpens = false,
   children
 }: {
   open: boolean
   appear: boolean
   settles?: boolean
   poised?: boolean
+  /** Whether it opens on an ease in and out too, as it always closes. */
+  gentle?: boolean
+  /** Whether it closes in the time a row takes to open, not the shorter exit. */
+  closesAsItOpens?: boolean
   children: React.ReactNode
 }): React.ReactElement {
   const { reducedMotion } = useStateMotion()
@@ -44,7 +54,8 @@ export function EasingRow({
   const onLayout = useCallback((): void => {
     setStep(now => (now === 'open' ? 'laidOut' : now))
   }, [])
-  const grownMs = (reducedMotion ? REDUCED_MS : ENTER_MS) + STALL_MS
+  const openMs = reducedMotion ? REDUCED_MS : ENTER_MS
+  const grownMs = openMs + STALL_MS
   useEffect(() => {
     if (step === 'plain') {
       if (!open || poised) setStep('open')
@@ -77,7 +88,13 @@ export function EasingRow({
   if (step === 'plain') return <>{children}</>
   const shuts = step === 'growing' || step === 'ready'
   return (
-    <Expanding open={open || !shuts} appear={step === 'growing'} gentleClose>
+    <Expanding
+      open={open || !shuts}
+      appear={step === 'growing'}
+      gentle={gentle}
+      gentleClose
+      ms={closesAsItOpens ? openMs : undefined}
+    >
       <View onLayout={shuts ? undefined : onLayout}>{children}</View>
     </Expanding>
   )
