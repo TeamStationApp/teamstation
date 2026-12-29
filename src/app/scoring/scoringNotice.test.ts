@@ -240,7 +240,7 @@ describe('a rule’s notice', function () {
     expect(line({ rule, rosterConflict: true })?.kind).equals('rule')
   })
 
-  it('brings the rule notice back once a failed save recovers, still waiting for its Done', function () {
+  it('brings the rule notice back once a failed save recovers, to stand its time', function () {
     const rule = { id: '7', text: 'Over the home-run limit — batter out.' }
     expect(
       line({ rule, status: { ...saved, problem: 'refused' } })?.kind

@@ -175,6 +175,46 @@ describe('the setting rows', () => {
     expect(commits).equals(1)
   })
 
+  it('crosses a stepper’s new value with the old one, which nobody hears', async () => {
+    const run = (value: string): React.ReactElement => (
+      <SettingStepperRow
+        label="Stepper"
+        steps={['12', 'Unlimited']}
+        value={value}
+        onChange={() => undefined}
+      />
+    )
+    let step: (value: string) => void = () => undefined
+    function Host(): React.ReactElement {
+      const [value, setValue] = React.useState('Unlimited')
+      step = setValue
+      return run(value)
+    }
+    await mount(<Host />)
+    expect(
+      await crossed(
+        async () => {
+          await act(async () => {
+            step('12')
+          })
+          const old = document.querySelector(
+            '[aria-label="Stepper: Unlimited"]'
+          )
+          expect(old?.closest('[aria-hidden="true"]')).not.equals(null)
+        },
+        reads('Unlimited'),
+        reads('12')
+      )
+    ).equals(true)
+    await settle(400)
+    expect(document.querySelector('[aria-label="Stepper: Unlimited"]')).equals(
+      null
+    )
+    expect(document.querySelector('[aria-label="Stepper: 12"]')).not.equals(
+      null
+    )
+  })
+
   it('crosses a new choice with the old one', async () => {
     await mount(<Rows held={false} />)
     expect(

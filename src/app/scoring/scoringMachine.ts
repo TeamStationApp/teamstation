@@ -1687,7 +1687,7 @@ function dictated(
       if (
         index > 0 &&
         problem.code === 'notNow' &&
-        /^(Missing pitcher|No players in lineup|Accept the current batting lineup|Answer the game's rule choices)/.test(
+        /^(Missing pitcher|No players in lineup|Accept the current batting lineup|Select game rule choices)/.test(
           problem.message
         )
       ) {

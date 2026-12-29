@@ -1,13 +1,18 @@
 import { expect } from 'chai'
 
+import { createPlayers } from '../../../../src/app/field/fieldModel'
 import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { dropRunner } from '../runners/runnerChainScenarios'
+import { END_HALF } from './gameControl'
 import {
   board,
+  CHOICES_MESSAGE,
   frameName,
+  moves,
+  openGameReduced,
   openSoftballField,
-  settleTrajectory,
+  single,
   type SoftballField,
   type SoftballWorld,
   softballWorld,
@@ -15,16 +20,15 @@ import {
 } from './softballField'
 
 /**
- * A slowpitch game scored under iPride C (`softball-game`'s `cVsC`, Visitors
- * C at Hosts C): the rules card and All rules, the 1-1 count, the courtesy
- * foul (FREE FOUL) and the foul-out after it with its history line, the In
- * Play deck without Bunt, the More menu's iPride rows, the runner reasons,
- * Pitch Hit Batter's Ball / Strike, Illegal Pitch, the short fielder on the
- * defence sheet, the player entry sheet and the roster's Defense tab; then
- * Hosts C's coach finds SF in the plan picker and saves it in a player's
- * settings, and the league's administrator changes `ownRules`' preset with
- * the game's own override kept, which the Overrides sliders follow. Every
- * change is read back from the server.
+ * A slowpitch game under iPride (`softball-game`'s `cVsC`, Visitors C at
+ * Hosts C): it opens with nothing about rules, counts from 1-1, and gives one
+ * free foul before the foul that is an out, with its history line; no Bunt in
+ * the In Play deck, softball's More rows and runner reasons, Pitch Hit
+ * Batter's Ball / Strike, Illegal Pitch; ten fielders, each tapped once; the
+ * short fielder on the defence sheet, the player entry sheet and the roster's
+ * Defense tab; a runner placed at the start of a bottom half. Then Hosts C's
+ * coach finds SF in the plan picker and saves it in a player's settings.
+ * Every change is read back from the server.
  */
 
 /** Hosts C's batters and fielders in order: the tenth plays SF. */
@@ -115,50 +119,28 @@ async function dragFirst(
   }
 }
 
-/** Step 1: the rules card, All rules and the 1-1 count. */
-async function rulesCard(
+/** Step 1: nothing about rules, and the 1-1 count. */
+async function opens(
   ctx: HarnessContext,
   sw: SoftballWorld,
   f: SoftballField
 ): Promise<void> {
-  await f.shown('All rules', 45000)
-  await ctx.checkpoint('rules-card', {
+  await f.shown('Called Strike', 45000)
+  await ctx.checkpoint('count-start', {
     expect: [
-      { text: 'Count starts 1-1' },
-      { text: 'Rules: iPride · Division C · Hosts C \\(C\\) vs Visitors C' },
-      { text: '^All rules$' },
-      { text: '^Dismiss$' },
-      { text: '^Game rules$', absent: true }
+      { text: '^Ball$' },
+      { text: '^All rules$', absent: true },
+      { text: `^${CHOICES_MESSAGE}$`, absent: true },
+      { text: '^Start with these rules$', absent: true }
     ],
     readBack: async () => {
       const answer = await sw.rules('cVsC')
-      expect(answer.rules.presetId).equals('ipride.C')
-      expect(answer.mayEdit, "a scorekeeper's mayEdit").equals(false)
-    }
-  })
-  await f.frame(frameName(ctx, 'rules-card-after.png'))
-  await f.tap('All rules')
-  await f.shown('Game length')
-  // The list is taller than a phone: each group is scrolled to before it is read.
-  for (const group of ['Home runs', 'Count']) {
-    await f.app.reach(group)
-    expect(await f.showing(group), `All rules lists ${group}`).equals(true)
-  }
-  await f.frame(frameName(ctx, 'all-rules-after.png'))
-  await f.app.reach('Stats')
-  await f.shown('Stats')
-  await f.tap('Done')
-  await f.gone('Game length')
-  await f.shown('All rules')
-  await f.tap('Dismiss')
-  await f.gone('All rules')
-  await ctx.checkpoint('count-start', {
-    expect: [{ text: '^Ball$' }],
-    readBack: async () => {
+      expect(answer.rules.rules).deep.include({ set: 'ipride', fielders: 10 })
+      expect(answer.rules.pending).deep.equals([])
       await expectBoard(sw, { balls: 1, strikes: 1, outs: 0 })
     }
   })
-  if (ctx.surface === 'ios-app') await f.frame('scoring-count-ios-after.png')
+  await f.frame(frameName(ctx, 'scoring-start-after.png'))
 }
 
 /** Step 2: the courtesy foul, the foul-out and its history line. */
@@ -167,8 +149,15 @@ async function courtesyFoul(
   sw: SoftballWorld,
   f: SoftballField
 ): Promise<void> {
-  await f.tap('Called Strike')
-  await f.shown('Free Foul')
+  await moves(
+    f,
+    'foul-face',
+    async () => {
+      await f.tap('Called Strike')
+      await f.shown('Free Foul')
+    },
+    { of: /Foul/ }
+  )
   await ctx.checkpoint('foul-two-strikes', {
     expect: [{ text: '^Free Foul$' }, { text: '^Foul Ball$', absent: true }],
     readBack: async () => {
@@ -203,34 +192,6 @@ async function courtesyFoul(
   await f.gone('Dismiss scoring history')
 }
 
-/**
- * A single to shallow left: Swing in Play, Single, the left fielder tapped
- * where the ball was fielded, then the trajectory, until the batter stands
- * on first.
- */
-async function single(sw: SoftballWorld, f: SoftballField): Promise<void> {
-  await f.tap('Swing in Play')
-  await f.tap('Single')
-  await f.shown(/^Tap or drag a player to where the ball was fielded/)
-  await tapFielder(f, 'LF')
-  await eventually(async () => {
-    if (await f.showing(/^Drag up and down for ball trajectory/))
-      await settleTrajectory(f)
-    if (await f.showing('Finish at-bat')) await f.tap('Finish at-bat')
-    expect((await board(sw, 'cVsC')).first, 'a runner on first').equals(true)
-  }, 45000)
-  // The single stays open to runner drags for its correction window: a drag
-  // made then is part of the hit (no reason sheet), so the window is let
-  // close, or closed by its Done, first.
-  const correction = /^Drag any other runners/
-  try {
-    await f.gone(correction, 20000)
-  } catch {
-    await f.tap('Done')
-    await f.gone(correction)
-  }
-}
-
 /** Step 3: the In Play deck, the More menu and the runner reasons. */
 async function menusAndRunners(
   ctx: HarnessContext,
@@ -244,8 +205,10 @@ async function menusAndRunners(
     ]
   })
   await f.frame(frameName(ctx, 'in-play-after.png'))
-  await f.tap('More')
-  await f.shown('Illegal Pitch')
+  await moves(f, 'more-opens', async () => {
+    await f.tap('More')
+    await f.shown('Illegal Pitch')
+  })
   await ctx.checkpoint('more-menu', {
     expect: [
       { text: '^Illegal Pitch' },
@@ -255,9 +218,11 @@ async function menusAndRunners(
     ]
   })
   await f.frame(frameName(ctx, 'more-menu-after.png'))
-  await closeMore(f)
+  await moves(f, 'more-closes', async () => {
+    await closeMore(f)
+  })
 
-  await single(sw, f)
+  await single(f, async () => (await board(sw, 'cVsC')).first)
   // To second: the reasons a safe advance may have, with no steal.
   await dragFirst(sw, f, 'Safe', 'Throwing Error')
   await ctx.checkpoint('advance-reasons', {
@@ -324,6 +289,15 @@ async function shortFielder(
   f: SoftballField
 ): Promise<void> {
   await f.shown(new RegExp(HOSTS_SF))
+  // Each of the ten stands clear of the others: a tap opens its own sheet.
+  const fielders = createPlayers(10).filter(({ id }) => !/^R\d$/.test(id))
+  expect(fielders, 'the field without its runners').has.length(10)
+  for (const { id } of fielders) {
+    await tapFielder(f, id)
+    await f.shown(new RegExp(`^Assign ${id} #`))
+    await f.tap('Cancel')
+    await f.gone('Defensive roster')
+  }
   await tapFielder(f, 'P')
   await f.shown('Defensive roster')
   if (ctx.surface === 'android-app') await showTenthFielder(f)
@@ -388,7 +362,31 @@ async function shortFielder(
   await f.gone('Defense controls row')
 }
 
-/** Step 7: Hosts C's coach: the plan picker and a player's settings. */
+/** Step 7: a runner placed at the start of the bottom of an inning. */
+async function placedRunner(
+  ctx: HarnessContext,
+  sw: SoftballWorld,
+  f: SoftballField
+): Promise<void> {
+  // The half ends on another device while this one is on another game.
+  await f.openGame('cVsA')
+  await sw.seed('cVsC', [END_HALF])
+  await f.openGame('cVsC')
+  await expectBoard(sw, { half: 'Bottom', first: false })
+  await f.tap('More')
+  await f.tapMatching(/^Place a Runner/)
+  await f.tap('Place runner on base')
+  await f.tap('Place runner on 1B')
+  await f.tapMatching(/^Select runner /)
+  await ctx.checkpoint('runner-placed', {
+    readBack: async () => {
+      await expectBoard(sw, { half: 'Bottom', first: true, outs: 0 })
+    }
+  })
+  await f.frame(frameName(ctx, 'runner-placed-after.png'))
+}
+
+/** Step 8: Hosts C's coach: the plan picker and a player's settings. */
 async function coachPositions(
   ctx: HarnessContext,
   sw: SoftballWorld
@@ -445,103 +443,45 @@ async function coachPositions(
   await f.frame(frameName(ctx, 'player-positions-after.png'))
 }
 
-/** Step 8: the league's administrator sets `ownRules`' preset. */
-async function gameRules(
-  ctx: HarnessContext,
-  sw: SoftballWorld
-): Promise<void> {
-  const f = await openSoftballField(sw, 'leagueAdmin', 'ownRules')
-  await f.shown('Game rules', 45000)
-  await ctx.checkpoint('game-rules-card', {
-    expect: [{ text: '^Game rules$' }, { text: '^All rules$' }],
-    readBack: async () => {
-      const answer = await sw.rules('ownRules', 'leagueAdmin')
-      expect(answer.mayEdit, "the league admin's mayEdit").equals(true)
-    }
-  })
-  await f.frame(frameName(ctx, 'game-rules-card-after.png'))
-  await f.tap('Game rules')
-  // The sheet lists every preset, and on a phone the iPride ones are below
-  // the fold: a checkpoint wants them seen, and on a Galaxy S23's 2340 rows
-  // the hierarchy does not hold them until they are scrolled to.
-  if (!f.web)
-    await f.m.scrollUntilVisible({
-      element: { text: '^iPride · Division C' },
-      direction: 'DOWN',
-      timeout: 30000
-    })
-  await f.shown('iPride · Division B')
-  await ctx.checkpoint('game-rules', {
-    expect: [
-      { text: '^iPride · Division C' },
-      { text: '^iPride · Division B' }
-    ],
-    readBack: async () => {
-      const marked = await f.checked('iPride · Division C')
-      if (marked !== undefined)
-        expect(marked, 'iPride C is marked').equals(true)
-    }
-  })
-  await f.frame(frameName(ctx, 'game-rules-after.png'))
-  await f.tap('iPride · Division B')
-  await f.gone('iPride · Division A')
-  await f.shown(/Rules: iPride · Division B/)
-  await ctx.checkpoint('game-rules-picked', {
-    expect: [{ text: 'Rules: iPride · Division B.*' }],
-    readBack: async () => {
-      const answer = await sw.rules('ownRules', 'leagueAdmin')
-      expect(answer.own, "the game's own rules").deep.equals({
-        preset: 'ipride.B',
-        overrides: { ballsForWalk: 3 }
-      })
-      expect(answer.mayEdit).equals(true)
-      expect(answer.rules.presetId).equals('ipride.B')
-    }
-  })
-  await f.frame(frameName(ctx, 'game-rules-picked-after.png'))
-  await f.tap('Dismiss')
-  await f.gone('All rules')
-  await f.app.menu('Overrides')
-  await f.shown('Balls 0')
-  await ctx.checkpoint('overrides-sliders', {
-    expect: [
-      { text: '^Balls 2$' },
-      { text: '^Balls 3$', absent: true },
-      { text: '^Strikes 2$' },
-      { text: '^Strikes 3$', absent: true }
-    ],
-    readBack: async () => {
-      expect(await f.labels(/^Balls \d+$/), 'three Balls stops').deep.equals([
-        'Balls 0',
-        'Balls 1',
-        'Balls 2'
-      ])
-    }
-  })
-  await f.frame(frameName(ctx, 'overrides-sliders-after.png'))
-  await f.tap('Cancel')
-  await f.gone('Balls 0')
-}
-
 async function iprideC(ctx: HarnessContext): Promise<void> {
   const sw = await softballWorld(ctx)
   const f = await openSoftballField(sw, 'scorekeeper', 'cVsC')
-  await rulesCard(ctx, sw, f)
+  await opens(ctx, sw, f)
   await courtesyFoul(ctx, sw, f)
   await menusAndRunners(ctx, sw, f)
   await pitchRows(ctx, sw, f)
   await shortFielder(ctx, f)
+  await placedRunner(ctx, sw, f)
+  if (f.web) {
+    const reducedMotion = true
+    await openGameReduced(f, 'cVsC')
+    await moves(
+      f,
+      'reduced-more-opens',
+      async () => {
+        await f.tap('More')
+        await f.shown('Illegal Pitch')
+      },
+      { reducedMotion }
+    )
+    await moves(
+      f,
+      'reduced-more-closes',
+      async () => {
+        await closeMore(f)
+      },
+      { reducedMotion }
+    )
+  }
   await coachPositions(ctx, sw)
-  await gameRules(ctx, sw)
 }
 
 export default defineHarness({
   id: 'scoring/softball-rules/slowpitch-count',
   title:
-    'An iPride C game counts from 1-1 with a courtesy foul, shows its rules, menus and short fielder, and keeps a game override when its preset changes',
+    'An iPride game opens with nothing about rules, counts from 1-1 with a free foul, and has softball’s menus, ten fielders and a runner placed in either half',
   kind: 'e2e',
   covers: [
-    'src/app/scoring/ruleLabels.ts',
     'src/app/scoring/ScoringRadioRow.tsx',
     'src/app/scoring/ScoringScreen.tsx',
     'src/app/field/BaseballScreen.tsx',
@@ -561,14 +501,12 @@ export default defineHarness({
     'src/app/scoring/PlayerEntrySheet.tsx',
     'src/app/scoring/PlayerPositionField.tsx',
     'src/app/scoring/RosterEditor.tsx',
-    'src/app/scoring/OverridesEditor.tsx',
+    'src/app/scoring/TiebreakerSheets.tsx',
     'src/app/scoring/plan/PlanTab.tsx',
     'src/app/scoring/plan/PlanFieldPicker.tsx',
     'src/app/screens/CoachGameScreen.tsx',
     'src/app/screens/PlayerSettingsTab.tsx',
     'src/app/components/PositionFieldPicker.tsx',
-    'src/server/routes/gameRules.ts',
-    'src/common/servedGameRules.ts',
     'src/server/dev/fixtures/softballGame.ts'
   ],
   stack: 'isolated',
@@ -596,7 +534,7 @@ export default defineHarness({
   apps: ['teamstation-ios', 'teamstation-android'],
   secrets: [],
   costUsd: 0,
-  minutes: 25,
+  minutes: 20,
   guards: [],
   faults: ['api-500', 'hidden-element', 'not-saved'],
   manual: false,

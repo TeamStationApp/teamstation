@@ -212,6 +212,70 @@ describe('scoring instruction and completion toast', function () {
     expect(trajectory()?.textContent).equals('50° Fly Ball')
     expect(fadingIn(trajectory())).equals(false)
   })
+  it('cross-fades one message with the next, the one that goes read by nobody, and lets a touch between its buttons through', async function () {
+    const setup = (
+      <InstructionToast
+        instruction="Select game rule choices"
+        setup={{ onSetLineup: () => undefined, actionLabel: 'Select' }}
+      />
+    )
+    await render(setup)
+    const first = [...host.querySelectorAll('div')].find(
+      node => node.textContent === 'Select game rule choices'
+    )!
+    expect(leaving(first)).equals(false)
+    // The canvas under it takes a drag anywhere but on the button.
+    for (
+      let at = first.parentElement;
+      at != null && at !== host;
+      at = at.parentElement
+    )
+      expect(getComputedStyle(at).pointerEvents).equals('none')
+    await render(<InstructionToast instruction="Assign a pitcher" />)
+    expect(host.textContent).includes('Select game rule choices')
+    expect(host.textContent).includes('Assign a pitcher')
+    expect(leaving(first)).equals(true)
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 400))
+    })
+    expect(host.textContent).equals('Assign a pitcher')
+  })
+  it('eases its height from one message to a taller one, and only fades with Reduce Motion on', async function () {
+    for (const reduced of [false, true]) {
+      const restoreMotion = preferMotion(reduced)
+      let restoreLayout = layOutAll(40)
+      try {
+        await render(<InstructionToast instruction="Assign a pitcher" />)
+        restoreLayout()
+        restoreLayout = layOutAll(90)
+        await render(
+          <InstructionToast
+            instruction="Select game rule choices"
+            setup={{ onSetLineup: () => undefined, actionLabel: 'Select' }}
+          />
+        )
+        const heights: number[] = []
+        for (let turn = 0; turn < 12; turn++) {
+          for (const node of host.querySelectorAll<HTMLElement>('div'))
+            if (node.style.overflow === 'hidden' || node.style.height !== '')
+              heights.push(parseFloat(node.style.height))
+          await pass(20)
+        }
+        const between = heights.some(height => height > 40 && height < 90)
+        expect(between, `on the way, Reduce Motion ${String(reduced)}`).equals(
+          !reduced
+        )
+      } finally {
+        restoreLayout()
+        restoreMotion()
+      }
+      await act(async () => {
+        root?.unmount()
+      })
+      root = undefined
+      host.remove()
+    }
+  })
   it('uses one clock for the numeric countdown and left-anchored shrinking line', async function () {
     let finished = 0
     const view = (ms: number, enabled = true): React.ReactElement => (
@@ -362,7 +426,7 @@ describe('scoring instruction and completion toast', function () {
     const taps: string[] = []
     await render(
       <InstructionToast
-        instruction="Answer the game's rule choices"
+        instruction="Select game rule choices"
         setup={{
           onSetLineup: () => taps.push('answer'),
           actionLabel: 'Answer'
@@ -400,12 +464,12 @@ describe('scoring instruction and completion toast', function () {
     expect(host.textContent).equals('')
     await render(
       <InstructionToast
-        instruction="Answer the game's rule choices"
+        instruction="Select game rule choices"
         setup={{ onSetLineup: () => undefined, actionLabel: 'Answer' }}
       />
     )
     expect(drawnFade(toast())).deep.include({ from: 0, to: 1, duration: 160 })
-    expect(host.textContent).includes("Answer the game's rule choices")
+    expect(host.textContent).includes('Select game rule choices')
   })
 })
 

@@ -1,3 +1,4 @@
+import { fieldersOf } from '../../common/gameRules/play'
 import { rulesOf } from '../../common/scoring/gameRules'
 import {
   type GamePlayer,
@@ -17,7 +18,8 @@ import {
 
 /** Every nested vector belongs to the renderer, never to the reducer/history. */
 export function fieldPlayersFor(session: ScoringSessionState): FieldPlayer[] {
-  const templates = createPlayers()
+  const { rules } = rulesOf(session)
+  const templates = createPlayers(fieldersOf(rules))
   const line = session.liveData.linescore
   const labels = shortPlayerNames(Object.values(session.gameData.players))
   // The self-pitch stand-in is no player: it is named as the line score
@@ -26,7 +28,7 @@ export function fieldPlayersFor(session: ScoringSessionState): FieldPlayer[] {
     id === SELF_PITCH_ID ? SELF_PITCH.fullName : (labels.get(id) ?? '')
   const players: FieldPlayer[] = []
   // A position with no field template is not drawn.
-  for (const position of positionsFor(rulesOf(session).rules)) {
+  for (const position of positionsFor(rules)) {
     const ref = line.defense[position]
     if (ref == null) continue
     const template = templates.find(player => player.id === position)
@@ -109,7 +111,7 @@ export function withStandIns(
   refs: Iterable<FielderRef | undefined>
 ): FieldPlayer[] {
   const defense = session.liveData.linescore.defense
-  const templates = createPlayers()
+  const templates = createPlayers(fieldersOf(rulesOf(session).rules))
   const fielding = fieldingSide(session)
   for (const ref of refs) {
     if (!isPosition(ref) || defense[ref] != null) continue

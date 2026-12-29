@@ -209,6 +209,46 @@ describe('home-run limits through the scoring screen', function () {
     expect(state.session.liveData.linescore.outs).equals(0)
   })
 
+  it('takes a dictated home run with no place as over the fence, and out past the limit', function () {
+    const say = (state: ScoringState): ScoringState =>
+      completeMotions(
+        scoringReducer(state, {
+          type: 'DICTATED',
+          transcript: 'home run',
+          actions: [
+            { type: 'ballInPlay', contact: 'swing' },
+            { type: 'result', eventType: 'home_run' }
+          ]
+        })
+      )
+    const first = say(limited({ overLimit: 'out' }))
+    expect(lastPlay(first).result.eventType).equals('home_run')
+    const state = say(first)
+    expect(lastPlay(state).result.eventType).equals('ts_hr_over_limit')
+    expect(state.session.liveData.linescore.teams.away.runs).equals(1)
+    expect(state.session.liveData.linescore.outs).equals(1)
+  })
+
+  it('takes the out back with one Undo', function () {
+    const first = completeMotions(homer(limited(), true))
+    const over = completeMotions(homer(first, true))
+    expect(over.session.liveData.linescore.isTopInning).equals(false)
+    let state = over
+    for (
+      let step = 0;
+      step < 3 && lastPlay(state).result.eventType === 'ts_hr_over_limit';
+      step++
+    )
+      state = scoringReducer(state, { type: 'UNDO' })
+    expect(lastPlay(state).result.eventType).equals('home_run')
+    const line = state.session.liveData.linescore
+    expect([line.isTopInning, line.outs, line.teams.away.runs]).deep.equals([
+      true,
+      0,
+      1
+    ])
+  })
+
   it('holds the runners under out', function () {
     const first = completeMotions(homer(limited({ overLimit: 'out' }), true))
     const state = completeMotions(homer(loaded(first), true))

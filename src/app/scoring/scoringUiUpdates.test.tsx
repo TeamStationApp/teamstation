@@ -38,8 +38,11 @@ import { OutcomeControls } from './OutcomeControls'
 import { CORRECTION_WINDOW_MS } from './scoringTypes'
 
 let root: Root | undefined
+/** What is named so: the one that can be reached, or else one going away. */
 const node = (label: string): HTMLElement | null =>
-  document.querySelector(`[aria-label="${label}"]`)
+  document.querySelector(
+    `[aria-label="${label}"]:not([aria-hidden="true"] *)`
+  ) ?? document.querySelector(`[aria-label="${label}"]`)
 const style = (element: Element): CSSStyleDeclaration =>
   window.getComputedStyle(element)
 afterEach(async () => {

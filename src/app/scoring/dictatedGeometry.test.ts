@@ -98,6 +98,14 @@ describe('where a fielder the words name, and no place, took the ball', function
     )
   })
 
+  it('is where ten play, in a game that fields ten', function () {
+    expect(fielderSpot('LF', 10)).deep.equals({ x: -48, z: -68 })
+    expect(fielderSpot('SF', 10)).deep.equals({ x: -16, z: -86 })
+    expect(fielderSpot('CF', 10)).deep.equals({ x: 16, z: -86 })
+    expect(fielderSpot('RF', 10)).deep.equals({ x: 48, z: -68 })
+    expect(fielderSpot('1B', 10)).deep.equals(fielderSpot('1B'))
+  })
+
   it("is a catcher's just in front of the plate, in fair ground", function () {
     const spot = fielderSpot('C')
     expect(spot).deep.equals({ x: 0, z: -4 })

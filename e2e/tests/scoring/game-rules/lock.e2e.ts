@@ -5,6 +5,7 @@ import {
   expectIpride,
   openSession,
   readBack,
+  readForSession,
   rulesWorld,
   setLeagueLimit
 } from './rulesApi'
@@ -87,26 +88,21 @@ export default defineHarness({
       const game = world.games[1]
       await setLeagueLimit(world, BEFORE)
       await readBack(world, game, { limit: BEFORE, locked: false })
-      const session = await openSession(world, game)
-      expectIpride(session.rules(), BEFORE, "the session's rules")
-      session.pitch('B')
-      await session.flush()
-      await readBack(world, game, { limit: BEFORE, locked: true })
-      // Another device takes the pitch back, which unlocks the game, the
-      // league's rules change, and the game is scored again under them.
-      const other = await openSession(world, game)
-      other.undo()
-      await other.flush()
-      await readBack(world, game, { limit: BEFORE, locked: false })
+      // A phone reads the game, the league's rules change, and another scorer
+      // starts the game under them, which locks them.
+      const openLater = await readForSession(world, game)
       await setLeagueLimit(world, AFTER)
-      const again = await openSession(world, game)
-      expectIpride(again.rules(), AFTER, "the next session's rules")
-      again.pitch('B')
-      await again.flush()
+      const other = await openSession(world, game)
+      expectIpride(other.rules(), AFTER, "the other scorer's rules")
+      other.pitch('B')
+      await other.flush()
       await readBack(world, game, { limit: AFTER, locked: true })
+      // The phone opens the game on what it read, with the plays as they are
+      // now: a save that lacks those would give way to them before its rules
+      // are looked at. Its next save is refused, and it rebases.
+      const session = await openLater()
+      expectIpride(session.rules(), BEFORE, 'the rules the phone read')
       const before = world.exchanges.length
-      // The first session still holds the old rules: its next save is
-      // refused, and it rebases.
       session.pitch('B')
       await session.flush()
       const saves = world.exchanges
@@ -185,10 +181,11 @@ export default defineHarness({
             `${who}: where it came from`
           ).equals('division')
           expect(served.summary, `${who}: the summary`).a('string')
-          if (who === 'viewer') {
+          // A team in a division stores none, so nobody is served any.
+          if (who === 'viewer' || path.startsWith('/teams/')) {
             expect(
               read.body,
-              'a member reads no stored rules'
+              `${who} reads no stored rules at ${path}`
             ).not.have.property('gameRules')
           } else {
             expect(

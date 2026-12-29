@@ -277,6 +277,85 @@ describe('scoring field frame', function () {
       }
     })
   }
+  for (const [width, height] of [
+    [320, 568],
+    [390, 844],
+    [1280, 900]
+  ])
+    for (const fielders of [9, 10] as const)
+      it(`keeps ${fielders} fielders' plates and touch targets apart at ${width}×${height}`, function () {
+        const frame = scoringFrame({
+          width,
+          height,
+          platform: 'web',
+          insets: { top: 0, bottom: 0, left: 0, right: 0 }
+        })
+        const camera = new PerspectiveCamera()
+        const slot = applyFieldCamera(camera, {
+          width: frame.fieldWidth,
+          height,
+          view: 'home',
+          zoom: SCORING_CAMERA.zoom,
+          tilt: SCORING_CAMERA.cameraTilt,
+          heightOffset: SCORING_CAMERA.cameraHeight,
+          bottomExtension: SCORING_BOTTOM_EXTENSION,
+          frame: frame.camera
+        })!
+        const outfield = ['LF', 'SF', 'CF', 'RF']
+        const drawn = createPlayers(fielders)
+          .filter(({ id }) => !/^R\d$/.test(id))
+          .map(player => {
+            const plate = projectPlayerLabel(
+              player,
+              camera,
+              frame.fieldWidth,
+              height,
+              slot,
+              undefined,
+              frame.camera.cardInterval
+            )
+            const empty = projectPlayerLabel(
+              { ...player, emptyPosition: true },
+              camera,
+              frame.fieldWidth,
+              height,
+              slot,
+              undefined,
+              frame.camera.cardInterval
+            )
+            const body = new Vector3(
+              player.position.x,
+              5,
+              player.position.z
+            ).project(camera)
+            return {
+              id: player.id,
+              plate,
+              empty,
+              x: ((body.x + 1) * frame.fieldWidth) / 2,
+              y: ((1 - body.y) * height) / 2
+            }
+          })
+        type Drawn = (typeof drawn)[number]
+        const apart = (a: Drawn['plate'], b: Drawn['plate']): boolean =>
+          Math.abs(a.x - b.x) >= (a.width + b.width) / 2 ||
+          Math.abs(a.y - b.y) >= (a.height + b.height) / 2
+        for (const [i, a] of drawn.entries())
+          for (const b of drawn.slice(i + 1)) {
+            // The infield stands as it always has, and so do nine: only what
+            // the tenth moves is held clear of everybody.
+            const moved = [a, b].filter(({ id }) => outfield.includes(id))
+            if (moved.length < (fielders === 9 ? 2 : 1)) continue
+            const pair = `${a.id} and ${b.id}`
+            expect(apart(a.plate, b.plate), `${pair}'s plates`).equals(true)
+            expect(apart(a.empty, b.empty), `${pair}'s places`).equals(true)
+            // A tap goes to a fielder up to 20 points away.
+            expect(
+              Math.hypot(a.x - b.x, a.y - b.y),
+              `${pair}'s touch targets`
+            ).at.least(40)
+          }
+      })
   it('anchors the strip to the measured web root across toolbar changes and rotation', function () {
     const input = {
       width: 390,

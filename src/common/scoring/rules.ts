@@ -136,7 +136,7 @@ export function currentSetupError(
   // A choice the division pair left to game start decides the game's rules,
   // which lock at its first pitch.
   if (rulesOf(state).pending.length > 0 && !begun(state))
-    return "Answer the game's rule choices before scoring"
+    return 'Select game rule choices before scoring'
 }
 
 /** The over-the-fence home runs `side` may hit in this game; null is no limit. */
@@ -545,13 +545,21 @@ export function playEligibility(
     return 'No runners on base'
 }
 
-/** Setup actions do not start baseball play; a pitch or actual play does. */
+/**
+ * Why no runner may be placed now, or undefined when one may: Baseball at the
+ * start of an inning, softball at the start of either half. Setup actions do
+ * not start play; a pitch or actual play does.
+ */
 export function tiebreakerSetupError(state: GameState): string | undefined {
   const line = state.liveData.linescore
   if (state.final) return 'The game is over'
   if (state.pending != null) return 'Finish the current play first'
+  const { rules } = rulesOf(state)
+  const softball = isSoftball(rules)
+  if (!softball && !line.isTopInning)
+    return 'Available only at the start of a top inning'
   const { currentPlay, allPlays } = state.liveData.plays
-  const start = startCountOf(rulesOf(state).rules)
+  const start = startCountOf(rules)
   if (
     line.balls !== start.balls ||
     line.strikes !== start.strikes ||
@@ -570,7 +578,9 @@ export function tiebreakerSetupError(state: GameState): string | undefined {
             event.details.code !== 'runner_placed'
         )))
   )
-    return 'Available only before the half inning starts'
+    return softball
+      ? 'Available only before the half inning starts'
+      : 'Available only before the inning starts'
   if (currentPlay == null) return 'Choose the next batter first'
 }
 

@@ -83,6 +83,19 @@ const FIELD: Array<string | RegExp> = [
   '[dialog]'
 ]
 
+/**
+ * Boxes that draw nothing, so stand or go in one frame unseen: a modal's own,
+ * and the menu's and the held Undo's list's tap area, window and frame. What
+ * is drawn in them, the list and its dim, has names of its own and is judged.
+ */
+export const UNSEEN_BOXES = [
+  '[dialog]',
+  'Dismiss More',
+  'Dismiss scoring history',
+  'scoring-history-viewport',
+  'scoring-history-frame'
+]
+
 export interface SampleOptions {
   /** Also not judged, besides the field's own. */
   ignore?: Array<string | RegExp>

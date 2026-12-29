@@ -1,4 +1,8 @@
-import { startCountOf, STRIKES_FOR_OUT } from '../../common/gameRules/play'
+import {
+  fieldersOf,
+  startCountOf,
+  STRIKES_FOR_OUT
+} from '../../common/gameRules/play'
 import type {
   Destination,
   DictatedAction as ScoringAction,
@@ -994,7 +998,8 @@ export function sentenceDefaults(
             fairBearing(game, next, base),
             homer ? units : Math.min(units, OUTFIELD_RADIUS)
           )
-        else if (atSpot) next.location = fielderSpot(spotOf)
+        else if (atSpot)
+          next.location = fielderSpot(spotOf, fieldersOf(rulesOf(game).rules))
         else if (next.direction != null)
           next.location = directionPoint(
             next.direction,

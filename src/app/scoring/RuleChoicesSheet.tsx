@@ -14,8 +14,12 @@ import {
 import type { GameRulesAnswer } from '../../common/servedGameRules'
 import { SectionHeader } from '../components/SectionHeader'
 import { lstrings, sprintf } from '../locales/strings'
+import { EasedMessage } from './EasedMessage'
 import { ScoringRadioRow } from './ScoringRadioRow'
-import { ScoringButton, ScoringError, ScoringSheet } from './ScoringSheet'
+import { ScoringButton, ScoringSheet } from './ScoringSheet'
+
+/** Between the rows, the error line and the button under them. */
+const GAP = 16
 
 export interface HomeRunRow {
   value: HomeRunAnswer
@@ -107,29 +111,27 @@ export function RuleChoicesSheet({
   }
   return (
     <ScoringSheet title={lstrings.scoring_rule_choices_title} onClose={onClose}>
-      <View style={{ gap: 16 }}>
-        {rules.pending.includes('homeRuns') && (
-          <View testID="ruleChoiceHomeRuns">
-            <View accessibilityRole="header">
-              <SectionHeader
-                title={lstrings.scoring_rule_choices_home_runs}
-                uppercase={false}
-              />
-            </View>
-            {homeRunRows(rules, teams).map(row => (
-              <ScoringRadioRow
-                key={row.value}
-                label={row.label}
-                checked={answer === row.value}
-                disabled={posting}
-                onPress={() => {
-                  setAnswer(row.value)
-                }}
-              />
-            ))}
-          </View>
-        )}
-        <ScoringError message={problem} />
+      <View testID="ruleChoiceHomeRuns" style={{ marginBottom: GAP }}>
+        <View accessibilityRole="header">
+          <SectionHeader
+            title={lstrings.scoring_rule_choices_home_runs}
+            uppercase={false}
+          />
+        </View>
+        {homeRunRows(rules, teams).map(row => (
+          <ScoringRadioRow
+            key={row.value}
+            label={row.label}
+            checked={answer === row.value}
+            disabled={posting}
+            onPress={() => {
+              setAnswer(row.value)
+            }}
+          />
+        ))}
+      </View>
+      <View style={{ gap: GAP }}>
+        <EasedMessage message={problem} gapAfter={GAP} eases />
         <ScoringButton
           label={lstrings.scoring_rule_choices_start}
           disabled={answer == null || posting}

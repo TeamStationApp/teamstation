@@ -1397,8 +1397,6 @@ export const enUs = {
   scoring_pitch_courtesy_foul: 'Free Foul',
   scoring_pitch_foul_out: 'Foul — Out',
   scoring_rule_choices_title: 'Rule choices',
-  scoring_rule_choices_needed: "Answer the game's rule choices",
-  scoring_rule_choices_answer: 'Answer',
   scoring_rule_choices_start: 'Start with these rules',
   scoring_rule_choices_home_runs: 'Home-run limit',
   scoring_rule_choice_own: 'Each team its own — %1$s %2$s, %3$s %4$s',

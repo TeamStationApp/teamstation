@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { type GameState, lastPlayed } from '../../common/scoring/state'
 import { lstrings, sprintf } from '../locales/strings'
@@ -15,8 +15,8 @@ export interface SaveStatus {
 export interface ScoringNotice {
   text: string
   /**
-   * `rule`: a half or a batter a game's rule ended, held until its Done is
-   * tapped; `id` names the play it is about.
+   * `rule`: a half or a batter a game's rule ended, up until it is tapped or
+   * its time is over; `id` names the play it is about.
    */
   kind: 'held' | 'rule' | 'report'
   id?: string
@@ -24,7 +24,7 @@ export interface ScoringNotice {
 
 export function scoringNotice(input: {
   held?: string
-  /** What a game's rule did in the last play, until its Done is tapped. */
+  /** What a game's rule did in the last play, until it is dismissed. */
   rule?: { id: string; text: string }
   status: SaveStatus
   rosterConflict?: boolean
@@ -37,8 +37,8 @@ export function scoringNotice(input: {
   if (held != null) return { text: held, kind: 'held' }
   // A save that failed or was refused outranks a rule notice: those plays
   // will not go out unless the scorer acts. The rule notice comes back once
-  // saving recovers, still waiting for its Done. Offline and its waiting
-  // plays stay behind it: they are queued and will send.
+  // saving recovers, for its full time. Offline and its waiting plays stay
+  // behind it: they are queued and will send.
   if (status.problem != null)
     return { text: `Not saved: ${status.problem}`, kind: 'report' }
   if (input.rule != null)
@@ -137,15 +137,36 @@ export function unseenNotice(
 export const newestMark = (state: GameState): number =>
   state.liveData.plays.allPlays.at(-1)?.about.atBatIndex ?? -1
 
+/** How long a rule's notice stands before it leaves by itself. */
+export const RULE_NOTICE_MS = 5000
+
+/** Calls `onDismiss` once the rule notice `id` has stood its time on show. */
+export function useRuleNoticeTime(
+  id: string | undefined,
+  onDismiss: () => void
+): void {
+  const latest = useRef(onDismiss)
+  latest.current = onDismiss
+  useEffect(() => {
+    if (id == null) return
+    const timer = setTimeout(() => {
+      latest.current()
+    }, RULE_NOTICE_MS)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [id])
+}
+
 /**
  * The notice to show, and the mark that says which are done. One action can
- * leave two: the first is shown, and its Done brings the next. An Undo of the
- * play the mark stands on moves it back, so the same rule applied again is
- * said again.
+ * leave two: the first is shown, and the next takes its place once it is
+ * dismissed. An Undo of the play the mark stands on moves it back, so the
+ * same rule applied again is said again.
  */
 export function useRuleNotice(state: GameState): {
   notice: RuleNotice | undefined
-  handleDone: () => void
+  handleDismiss: () => void
 } {
   const notices = ruleNoticesOf(state)
   const newest = newestMark(state)
@@ -155,7 +176,7 @@ export function useRuleNotice(state: GameState): {
   const notice = unseenNotice(notices, done)
   return {
     notice,
-    handleDone: () => {
+    handleDismiss: () => {
       if (notice != null) setDone(notice.at)
     }
   }

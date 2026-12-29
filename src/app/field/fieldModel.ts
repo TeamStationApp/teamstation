@@ -146,12 +146,19 @@ type PlayerTemplate = [
   runnerBase?: number
 ]
 
+/** The outfield of a game that fields nine, and of one that fields ten. */
+const OUTFIELD = {
+  9: { LF: [-44, -69], CF: [0, -88], RF: [44, -69] },
+  10: { LF: [-48, -68], CF: [16, -86], RF: [48, -68] }
+} as const
+
 /**
- * Every fielder and runner a field can draw. The short fielder of a
- * ten-fielder game stands in shallow left-centre; it comes after the
+ * Every fielder and runner a field can draw. A ten-fielder game spreads its
+ * outfield evenly, the short fielder as deep as center; he comes after the
  * runners so they keep their ids and order. Callers look templates up by id.
  */
-export function createPlayers(): FieldPlayer[] {
+export function createPlayers(fielders: 9 | 10 = 9): FieldPlayer[] {
+  const { LF, CF, RF } = OUTFIELD[fielders]
   const [secondX, secondZ] = middleInfield(1)
   const [shortX, shortZ] = middleInfield(-1)
   const templates: PlayerTemplate[] = [
@@ -161,14 +168,15 @@ export function createPlayers(): FieldPlayer[] {
     ['2B', 'Second baseman', 'Ethan K.', 7, secondX, secondZ, 'defense'],
     ['SS', 'Shortstop', 'Mason L.', 12, shortX, shortZ, 'defense'],
     ['3B', 'Third baseman', 'Lucas M.', 5, -24.72, -40.12, 'defense'],
-    ['LF', 'Left fielder', 'Owen R.', 21, -44, -69, 'defense'],
-    ['CF', 'Center fielder', 'Logan D.', 9, 0, -88, 'defense'],
-    ['RF', 'Right fielder', 'Jack S.', 33, 44, -69, 'defense'],
+    ['LF', 'Left fielder', 'Owen R.', 21, ...LF, 'defense'],
+    ['CF', 'Center fielder', 'Logan D.', 9, ...CF, 'defense'],
+    ['RF', 'Right fielder', 'Jack S.', 33, ...RF, 'defense'],
     ['R1', 'Runner on first', 'Alex R.', 14, BASE - 2, -BASE - 2, 'runner', 1],
     ['R2', 'Runner on second', 'Leo T.', 6, -2, -2 * BASE + 2, 'runner', 2],
-    ['R3', 'Runner on third', 'Max P.', 27, -BASE + 2, -BASE + 2, 'runner', 3],
-    ['SF', 'Short fielder', 'Ryan H.', 11, -22, -62, 'defense']
+    ['R3', 'Runner on third', 'Max P.', 27, -BASE + 2, -BASE + 2, 'runner', 3]
   ]
+  if (fielders === 10)
+    templates.push(['SF', 'Short fielder', 'Ryan H.', 11, -16, -86, 'defense'])
   return templates.map(
     ([id, name, displayName, jersey, x, z, team, runnerBase]) => ({
       id,

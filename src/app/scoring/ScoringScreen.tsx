@@ -208,7 +208,8 @@ import {
   type SaveStatus,
   scoringNotice,
   useReconnectSaving,
-  useRuleNotice
+  useRuleNotice,
+  useRuleNoticeTime
 } from './scoringNotice'
 import { ScoringNoticeBar } from './ScoringNoticeBar'
 import { scoringPreferences } from './scoringPreferences'
@@ -1793,12 +1794,8 @@ function ScoringPanel(props: {
   // and a count that asks the screen to look again whether it can be.
   const stale = useRef(false)
   const [staleCheck, setStaleCheck] = useState(0)
-  // The rule choices sheet opens with the screen while a choice is pending;
-  // Cancel puts it away until the setup toast's Answer asks for it again.
-  const [choicesOpen, setChoicesOpen] = useState(true)
-  // The rule choices sheet was opened from the setup toast's Answer, which
-  // stays under it until the choices are answered or the sheet cancelled.
-  const [choicesFromToast, setChoicesFromToast] = useState(false)
+  // The setup toast's Select opened the rule choices sheet.
+  const [choicesOpen, setChoicesOpen] = useState(false)
   useEffect(() => {
     if (
       model.resumeObservation != null &&
@@ -2162,7 +2159,7 @@ function ScoringPanel(props: {
     return (text: string): string =>
       swaps.reduce((out, [full, label]) => out.split(full).join(label), text)
   }, [state.session, readableState])
-  // A rule's notice, for what it did since the screen opened, until Done.
+  // A rule's notice, for what it did since the screen opened, until dismissed.
   const ruleNotice = useRuleNotice(readableSession)
   const displaySession = useMemo(
     () => withRosterDetails(readableSession, props.rosters),
@@ -2179,7 +2176,12 @@ function ScoringPanel(props: {
     session.pending != null ||
     state.pendingPlay != null ||
     awaitingResult(session)
-  const setupReady = hasActivePlay || (missing.length === 0 && lineupAccepted)
+  const setupReady =
+    hasActivePlay ||
+    (missing.length === 0 &&
+      lineupAccepted &&
+      // The first pitch waits for the choice its league leaves to game start.
+      (rulesOf(session).pending.length === 0 || begun(session)))
   const choosingRunnerPitch =
     props.active &&
     state.phase === 'runnerPitchType' &&
@@ -3890,8 +3892,6 @@ function ScoringPanel(props: {
       })
     } else dispatch(event)
   }
-  // The setup toast waits for the rule choices sheet to close. A sheet its
-  // Answer opens lies over it: it stays there until the choices are answered.
   const gameRules = rulesOf(session)
   // An answer the screen holds (a post's, or a read's) before the session
   // has taken its rules: its choices are the game's already, so nothing asks
@@ -3905,8 +3905,10 @@ function ScoringPanel(props: {
       : gameRules
   const choicesPending = takingRules.pending.length > 0 && !pitched
   const choicesShown = choicesOpen && choicesPending && !status.readOnly
+  // Answered, here or on another device, it does not open again by itself.
+  if (choicesOpen && !choicesPending) setChoicesOpen(false)
+  // The rule choices sheet lies over the toast that opened it.
   const setupWarning =
-    (!choicesShown || choicesFromToast) &&
     !status.readOnly &&
     setupEditable(state) &&
     !menu &&
@@ -3920,7 +3922,7 @@ function ScoringPanel(props: {
   }
   const setupInstruction = setupWarning
     ? choicesPending
-      ? lstrings.scoring_rule_choices_needed
+      ? lstrings.scoring_rule_choices_message
       : missing.length > 0
         ? 'Assign a pitcher'
         : !lineupAccepted
@@ -3962,6 +3964,10 @@ function ScoringPanel(props: {
     phoneOffline,
     reconnecting
   })
+  useRuleNoticeTime(
+    notice?.kind === 'rule' ? notice.id : undefined,
+    ruleNotice.handleDismiss
+  )
   const sideways = usePhoneLandscape()
   const barPlace: BarPlace =
     !props.active ||
@@ -3997,7 +4003,7 @@ function ScoringPanel(props: {
       }
       held={heldGame}
       onSettled={props.onReopen}
-      onRuleDone={ruleNotice.handleDone}
+      onRuleDismiss={ruleNotice.handleDismiss}
     />
   )
   const field = (
@@ -4016,13 +4022,12 @@ function ScoringPanel(props: {
       }
       suspended={!props.active}
       setupToast={
-        setupInstruction === lstrings.scoring_rule_choices_needed
+        setupInstruction === lstrings.scoring_rule_choices_message
           ? {
               onSetLineup: () => {
                 setChoicesOpen(true)
-                setChoicesFromToast(true)
               },
-              actionLabel: lstrings.scoring_rule_choices_answer
+              actionLabel: lstrings.scoring_rule_choices_select
             }
           : setupInstruction === 'Insufficient batting lineup.'
             ? {

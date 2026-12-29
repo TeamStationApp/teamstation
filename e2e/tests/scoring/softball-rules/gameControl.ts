@@ -39,10 +39,3 @@ export async function pitchByHand(
     expect(await changed(), `${label} stored`).equals(true)
   }, 20000)
 }
-
-/** Clears the rules card a game opens with. */
-export async function dismissRules(f: SoftballField): Promise<void> {
-  await f.shown('All rules', 45000)
-  await f.tap('Dismiss')
-  await f.gone('All rules')
-}

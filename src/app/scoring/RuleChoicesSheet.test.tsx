@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 
 import type { GameLineupsResponse } from '../../common/api'
 import {
+  BASEBALL_GAME_RULES,
   type GameRulesForGame,
   rulesForGame
 } from '../../common/gameRules/forGame'
@@ -14,18 +15,23 @@ import {
   ScoringSession as GameSession,
   type SessionContext
 } from '../../common/scoring/session'
+import { COALESCE_MS } from '../../common/screenScope'
 import type { GameRulesAnswer } from '../../common/servedGameRules'
 import { fadeDone } from '../../test/drawnFade'
+import { FakeScopeSocket, testClock } from '../../test/fakeScreenScope'
 import { scoringRoster } from '../../test/scoringSession'
 import { ipride } from '../../test/softballRules'
 import { testCachingClient } from '../../test/testCachingClient'
+import { ScreenScopeProvider } from '../hooks/useScreenScope'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { startingSetup, teamsOf } from './developmentSession'
 import { gameFixture } from './isUnscoredGame.test'
 import { homeRunRows, RuleChoicesSheet } from './RuleChoicesSheet'
 import { ScoringScreen } from './ScoringScreen'
-import { memoryStore } from './scoringSource'
+import { memoryStore, ServerScoringSource } from './scoringSource'
+import { ServerClock } from './serverClock'
 
+const MESSAGE = 'Select game rule choices'
 const TEAMS = { home: 'Bees', away: 'Visitors A' }
 
 /** A game between divisions with these limits, whose league asks at game start. */
@@ -224,7 +230,7 @@ const json = (status: number, body: unknown): Response =>
   })
 
 describe('the rule choices on the scoring screen', function () {
-  it('asks before any card, and after Cancel the setup toast reads "Answer the game’s rule choices" with an Answer button that asks again; answered, the game takes the rules', async function () {
+  it('says to select the choices, opens its sheet only from Select, and takes the answer, the first pitch waiting for it', async function () {
     const asked = pending(5, 3)
     const chosen = pending(5, 3, 'home')
     const store = memoryStore()
@@ -283,21 +289,19 @@ describe('the rule choices on the scoring screen', function () {
         }}
       />
     )
-    expect(byLabel('Start with these rules')).not.equals(null)
-    // The setup toast waits for the sheet: it never stands behind it.
-    expect(document.body.textContent).not.includes(
-      "Answer the game's rule choices"
+    expect(document.body.textContent).includes(MESSAGE)
+    expect(byLabel('Start with these rules')).equals(null)
+    expect(byLabel('Called Strike')?.getAttribute('aria-disabled')).equals(
+      'true'
     )
-    expect(byLabel('Answer')).equals(null)
+    await click('Select')
+    expect(byLabel('Start with these rules')).not.equals(null)
     await click('Cancel')
     await fadeDone(act)
     expect(byLabel('Start with these rules')).equals(null)
     expect(posts).deep.equals([])
-    expect(document.body.textContent).includes("Answer the game's rule choices")
-    await click('Answer')
-    expect(byLabel('Start with these rules')).not.equals(null)
-    // The sheet its Answer opened lies over the toast, which stays.
-    expect(document.body.textContent).includes("Answer the game's rule choices")
+    expect(document.body.textContent).includes(MESSAGE)
+    await click('Select')
     await click("Home team's limit — 5 each")
     await click('Start with these rules')
     await settle()
@@ -306,14 +310,13 @@ describe('the rule choices on the scoring screen', function () {
     expect(byLabel('Start with these rules')).equals(null)
     // Answered, though the game has not read its new rules yet: the toast
     // does not come back to ask again in between.
-    expect(document.body.textContent).not.includes(
-      "Answer the game's rule choices"
-    )
+    expect(document.body.textContent).not.includes(MESSAGE)
     release()
     await settle()
     await fadeDone(act)
-    expect(document.body.textContent).not.includes(
-      "Answer the game's rule choices"
+    expect(document.body.textContent).not.includes(MESSAGE)
+    expect(byLabel('Called Strike')?.getAttribute('aria-disabled')).not.equals(
+      'true'
     )
   })
 
@@ -372,7 +375,8 @@ describe('the rule choices on the scoring screen', function () {
         }}
       />
     )
-    expect(byLabel('Start with these rules')).not.equals(null)
+    expect(byLabel('Start with these rules')).equals(null)
+    await click('Select')
     const offered = radios().map(each => each.getAttribute('aria-label'))
     expect(offered).has.length(3)
     expect(offered.slice(1)).deep.equals([
@@ -438,8 +442,236 @@ describe('the rule choices on the scoring screen', function () {
       />
     )
     expect(byLabel('Start with these rules')).equals(null)
-    expect(document.body.textContent).not.includes(
-      "Answer the game's rule choices"
-    )
+    expect(byLabel('Select')).equals(null)
+    expect(document.body.textContent).not.includes(MESSAGE)
   })
+
+  /** The scoring screen on a game not begun, whose rules the test changes. */
+  async function open(
+    first: GameRulesForGame,
+    {
+      pitcher = true,
+      readOnly = false
+    }: { pitcher?: boolean; readOnly?: boolean } = {}
+  ): Promise<{
+    posts: unknown[]
+    /** Another device answers: the server tells every open screen. */
+    elsewhere: (rules: GameRulesForGame) => Promise<void>
+  }> {
+    const store = memoryStore()
+    let served = first
+    const setup = startingSetup(
+      gameFixture,
+      scoringRoster(1),
+      scoringRoster(10)
+    )
+    if (!pitcher) setup.sides.home.defense.P = null
+    const context = (): SessionContext => ({
+      gamePk: 'g1',
+      teams: teamsOf(gameFixture),
+      setup,
+      rules: served
+    })
+    const reading = {
+      ...store,
+      load: async (gameId: string) => ({
+        ...(await store.load(gameId)),
+        context: context()
+      })
+    }
+    const posts: unknown[] = []
+    const client = testCachingClient({
+      baseUrl: 'http://x/api/v1',
+      fetch: async (url: unknown, init?: RequestInit) => {
+        const path = String(url).replace('http://x/api/v1', '')
+        if (path === '/games/g1/rules') return json(200, answerOf(served))
+        if (init?.method === 'PUT') posts.push(path)
+        return json(404, { code: 'notFound', message: 'Not found' })
+      }
+    })
+    client.game = async () => gameFixture
+    client.roster = async teamId =>
+      scoringRoster(teamId === gameFixture.awayTeamId ? 1 : 10)
+    client.gameLineups = async () =>
+      ({ digest: 'd1' }) as unknown as GameLineupsResponse
+    const socket = new FakeScopeSocket()
+    const clock = testClock()
+    await mount(
+      <ScreenScopeProvider
+        socket={socket}
+        timers={clock}
+        scope={{ scope: 'event', gameId: 'g1' }}
+      >
+        <ScoringScreen
+          client={client}
+          gameId="g1"
+          userId="scorer"
+          onExit={() => undefined}
+          source={{
+            persistent: true,
+            open: async () => {
+              const session = await GameSession.open(reading, 'g1', context())
+              if (readOnly)
+                Object.defineProperty(session, 'readOnly', { value: true })
+              return session
+            }
+          }}
+        />
+      </ScreenScopeProvider>
+    )
+    await act(async () => {
+      socket.ack()
+    })
+    await settle()
+    return {
+      posts,
+      elsewhere: async rules => {
+        served = rules
+        await act(async () => {
+          socket.changed('g1')
+          // A read within the scope's coalescing time waits it out.
+          clock.advance(COALESCE_MS)
+        })
+        await settle()
+        await fadeDone(act)
+      }
+    }
+  }
+
+  it('loses the message, and the open sheet with a row chosen, when another device answers, sending nothing', async function () {
+    const game = await open(pending(5, 3))
+    expect(document.body.textContent).includes(MESSAGE)
+    await click('Select')
+    await click('Lower limit — 3 each')
+    await game.elsewhere(pending(5, 3, 'own'))
+    expect(byLabel('Start with these rules')).equals(null)
+    expect(document.body.textContent).not.includes(MESSAGE)
+    expect(game.posts).deep.equals([])
+  })
+
+  it('gives way to the next message, a pitcher still missing', async function () {
+    const game = await open(pending(5, 3), { pitcher: false })
+    expect(document.body.textContent).includes(MESSAGE)
+    expect(document.body.textContent).not.includes('Assign a pitcher')
+    await game.elsewhere(pending(5, 3, 'own'))
+    expect(document.body.textContent).includes('Assign a pitcher')
+    // The two cross-fade.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 400))
+    })
+    expect(document.body.textContent).not.includes(MESSAGE)
+    expect(document.body.textContent).includes('Assign a pitcher')
+  })
+
+  it('takes the answer with no connection: the sheet closes, the message goes, and the first pitch is taken', async function () {
+    let online = true
+    const wrote: string[] = []
+    const asked = pending(5, 3)
+    const empty = {
+      plays: [],
+      currentPlay: null,
+      playsDigest: 'plays-0',
+      lineupsDigest: 'D0',
+      generation: 1,
+      scoringMutation: null
+    }
+    const client = testCachingClient({
+      baseUrl: 'http://x/api/v1',
+      userId: 'scorer',
+      fetch: async (url: unknown, init?: RequestInit) => {
+        if (!online) throw new TypeError('Load failed')
+        const path = String(url).replace('http://x/api/v1', '')
+        if ((init?.method ?? 'GET') !== 'GET') wrote.push(path)
+        if (path === '/games/g1')
+          return json(200, {
+            ...gameFixture,
+            id: 'g1',
+            generation: 1,
+            rules: asked
+          })
+        if (path === '/games/g1/events') return json(200, empty)
+        return json(404, { code: 'notFound', message: 'Not found' })
+      }
+    })
+    client.roster = async teamId =>
+      scoringRoster(teamId === gameFixture.awayTeamId ? 1 : 10)
+    client.gameLineups = async () =>
+      ({ digest: 'D0' }) as unknown as GameLineupsResponse
+    // The game's page read it, before the connection went.
+    await client.game('g1')
+    await client.gameEvents('g1')
+    const kept = new Map<string, string>()
+    await mount(
+      <ScoringScreen
+        client={client}
+        gameId="g1"
+        userId="scorer"
+        onExit={() => undefined}
+        source={
+          new ServerScoringSource(
+            client,
+            new ServerClock(async () => Date.now(), {
+              getItem: async key => kept.get(key) ?? null,
+              setItem: async (key, value) => {
+                kept.set(key, value)
+              },
+              removeItem: async key => {
+                kept.delete(key)
+              }
+            })
+          )
+        }
+      />
+    )
+    await settle()
+    expect(document.body.textContent).includes(MESSAGE)
+    online = false
+    await click('Select')
+    await click('Lower limit — 3 each')
+    await click('Start with these rules')
+    await settle()
+    await fadeDone(act)
+    expect(document.querySelector('[role="alert"]')).equals(null)
+    expect(byLabel('Start with these rules')).equals(null)
+    expect(document.body.textContent).not.includes(MESSAGE)
+    expect((await client.game('g1')).rules).deep.equals(pending(5, 3, 'lower'))
+    expect(byLabel('Called Strike')?.getAttribute('aria-disabled')).not.equals(
+      'true'
+    )
+    await click('Called Strike')
+    await settle()
+    expect((await client.scoredRules('g1'))?.answer).equals('lower')
+    expect(wrote).deep.equals([])
+  })
+
+  const two = (
+    between: 'own' | 'home' | 'lower' | 'higher' | 'choose' | null,
+    home: number | null = 5,
+    away: number | null = 3
+  ): GameRulesForGame =>
+    rulesForGame({
+      homeRules: ipride({ homeRunLimit: home, fielders: 9 }),
+      awayRules: ipride({ homeRunLimit: away, fielders: 9 }),
+      between
+    })
+  for (const [name, rules, options] of [
+    ['a Baseball game', BASEBALL_GAME_RULES, {}],
+    // One division, two leagues, or a team in none: no setting applies.
+    ['a game no such setting applies to', two(null), {}],
+    ['a league that says each team its own', two('own'), {}],
+    ['a league that says the home team’s', two('home'), {}],
+    ['a league that says the lower', two('lower'), {}],
+    ['a league that says the higher', two('higher'), {}],
+    ['equal limits', two('choose', 4, 4), {}],
+    ['no limits', two('choose', null, null), {}],
+    ['a question already answered', pending(5, 3, 'lower'), {}],
+    ['a reader who cannot score', pending(5, 3), { readOnly: true }]
+  ] as const)
+    it(`says nothing about rules with ${name}`, async function () {
+      await open(rules, options)
+      expect(document.body.textContent).not.includes(MESSAGE)
+      expect(byLabel('Select')).equals(null)
+      expect(byLabel('Start with these rules')).equals(null)
+      expect(document.body.textContent).not.match(/All rules|Rule choices/)
+    })
 })

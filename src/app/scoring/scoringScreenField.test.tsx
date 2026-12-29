@@ -4555,7 +4555,7 @@ describe('a game’s length on the scoring screen', function () {
     expect(props().canPitch).equals(true)
   })
 
-  it('says the out an empty spot takes until Done, and again after an Undo', async function () {
+  it('says the out an empty spot takes until it is tapped, and again after an Undo', async function () {
     const strikeOut: ScoringAction[] = [
       { type: 'pitch', call: 'C' },
       { type: 'pitch', call: 'C' }
@@ -4610,12 +4610,12 @@ describe('a game’s length on the scoring screen', function () {
     // It stays through the next batter's pitch.
     await strike()
     expect(text()).includes(NOTICE)
-    await press('Done')
+    await press(`${NOTICE} Dismiss`)
     await noticeLeft()
     expect(text()).not.includes('Empty spot')
   })
 
-  it('keeps who was told of an add behind a rule notice until Done, then says it its full time', async function () {
+  it('lets a rule notice leave by itself after five seconds, then says who was told of an add its full time', async function () {
     this.timeout(40000)
     const wait = async (ms: number): Promise<void> => {
       await act(async () => {
@@ -4647,18 +4647,19 @@ describe('a game’s length on the scoring screen', function () {
       await settle()
     }
     expect(text()).includes('Empty spot — automatic out. 2 outs.')
-    // The add lands while the rule's notice waits for its Done.
+    // The add lands while the rule's notice stands.
     await act(async () => {
       for (const listener of [...told])
         listener({ teamId: 'home', message: TOLD, added: true })
     })
-    // Longer than an event's notice stands.
-    await wait(8500)
+    await wait(3500)
+    expect(text(), 'still up').includes('Empty spot — automatic out. 2 outs.')
     expect(text()).not.includes(TOLD)
-    await press('Done')
+    await wait(1500)
     await noticeLeft()
     await wait(500)
-    expect(text(), 'after Done').includes(TOLD)
+    expect(text(), 'gone by itself').not.includes('Empty spot')
+    expect(text(), 'after it').includes(TOLD)
     // Its full time: still up near the end of its 8 s.
     await wait(6500)
     expect(text(), 'standing').includes(TOLD)
@@ -4700,7 +4701,7 @@ describe('a home run under a home-run limit on the scoring screen', function () 
     )
   }
 
-  it('takes the out past the limit at once, and holds the rule’s notice until Done', async function () {
+  it('takes the out past the limit at once, and says so until it is tapped', async function () {
     const session = scoringSession(gameFixture)
     session.gameData.rules = softballGame({
       homeRunLimit: 0,
@@ -4721,7 +4722,7 @@ describe('a home run under a home-run limit on the scoring screen', function () 
       'ts_hr_over_limit'
     )
     expect(text()).includes('Over the home-run limit — batter out.')
-    await press('Done')
+    await press('Over the home-run limit — batter out. Dismiss')
     // It fades away where it stands (Reduce Motion, as here), then is gone.
     await fadeDone()
     await noticeLeft()

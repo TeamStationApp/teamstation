@@ -15,6 +15,7 @@ import { asRosterEntry } from '../../common/api'
 import { SELF_PITCH, SELF_PITCH_ID } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
 import { scoringRoster, scoringSession } from '../../test/scoringSession'
+import { softballGame } from '../../test/softballRules'
 import { pitchingPose } from '../field/athletePose'
 import { BASES } from '../field/fieldModel'
 import { FieldScene } from '../field/FieldScene'
@@ -362,6 +363,29 @@ describe('scoring field policy', function () {
 })
 
 describe('runners a drag pushed', function () {
+  it('stands ten fielders at their own places in a ten-fielder game, and nine where Baseball has them', function () {
+    const session = scoringSession(gameFixture)
+    const outfield = (): Record<string, [number, number]> =>
+      Object.fromEntries(
+        fieldPlayersFor(session)
+          .filter(player => ['LF', 'SF', 'CF', 'RF'].includes(player.label))
+          .map(({ label, position }) => [label, [position.x, position.z]])
+      )
+    const nine = outfield()
+    expect(Object.keys(nine).sort()).deep.equals(['CF', 'LF', 'RF'])
+    session.gameData.rules = softballGame({ fielders: 9 })
+    expect(outfield()).deep.equals(nine)
+    session.gameData.rules = softballGame({ fielders: 10 })
+    const { defense } = session.liveData.linescore
+    defense.SF = defense.CF
+    expect(outfield()).deep.equals({
+      LF: [-48, -68],
+      SF: [-16, -86],
+      CF: [16, -86],
+      RF: [48, -68]
+    })
+  })
+
   it('draws undecided and Safe pushed runners at their target and Back runners on their own base (U6)', function () {
     const state = initialScoringState(scoringSession(gameFixture))
     const offense = state.session.liveData.linescore.offense

@@ -228,17 +228,28 @@ export interface RulesSession {
   rules: () => GameRulesForGame | undefined
 }
 
-/**
- * A scoring session on the game opened the way the app opens one: the
- * game's detail read through the client, each side's roster, the starting
- * lineups fielding the positions of the game's rules, and those rules. Its
- * store reads the game again on every later load, as the app's does, so a
- * rebase after a refusal folds with the rules the game serves then.
- */
+/** A scoring session on the game, read and opened now. */
 export async function openSession(
   world: RulesWorld,
   gameId: string
 ): Promise<RulesSession> {
+  const open = await readForSession(world, gameId)
+  return await open()
+}
+
+/**
+ * Reads the game now, the way the app opens one to score: its detail through
+ * the client, each side's roster, the starting lineups fielding the positions
+ * of the game's rules, and those rules. What it returns opens a session on
+ * that read and the plays as they stand then, so one opened after the rules
+ * changed still holds the ones it read. Its store reads the game again on
+ * every later load, as the app's does, so a rebase after a refusal folds with
+ * the rules the game serves then.
+ */
+export async function readForSession(
+  world: RulesWorld,
+  gameId: string
+): Promise<() => Promise<RulesSession>> {
   const { TeamStationClient } = await import('../../../../src/common/api')
   const { BASEBALL_GAME_RULES } =
     await import('../../../../src/common/gameRules/forGame')
@@ -267,33 +278,37 @@ export async function openSession(
       rules
     }
   }
-  const session = await ScoringSession.open(
-    {
-      load: async id => ({
-        ...(await client.gameEvents(id)),
-        context: await contextOf()
-      }),
-      save: async (id, change) => await client.saveGameEvents(id, change)
-    },
-    gameId,
-    await contextOf(),
-    { setTimer: () => null, clearTimer: () => undefined }
-  )
-  return {
-    pitch: call => {
-      const action: PitchAction = { type: 'pitch', call }
-      const problems = session.apply(action).problems
-      if (problems.length > 0) throw new Error(problems[0].message)
-    },
-    undo: () => {
-      const problems = session.undo().problems
-      if (problems.length > 0) throw new Error(problems[0].message)
-    },
-    flush: async () => {
-      await session.flush()
-      expect(session.saveFailure, 'the session saved').equals(null)
-      expect(session.pending, 'nothing left unsaved').equals(0)
-    },
-    rules: () => session.state.gameData.rules
+  const read = await contextOf()
+  return async () => {
+    let loads = 0
+    const session = await ScoringSession.open(
+      {
+        load: async id => ({
+          ...(await client.gameEvents(id)),
+          context: loads++ === 0 ? read : await contextOf()
+        }),
+        save: async (id, change) => await client.saveGameEvents(id, change)
+      },
+      gameId,
+      read,
+      { setTimer: () => null, clearTimer: () => undefined }
+    )
+    return {
+      pitch: call => {
+        const action: PitchAction = { type: 'pitch', call }
+        const problems = session.apply(action).problems
+        if (problems.length > 0) throw new Error(problems[0].message)
+      },
+      undo: () => {
+        const problems = session.undo().problems
+        if (problems.length > 0) throw new Error(problems[0].message)
+      },
+      flush: async () => {
+        await session.flush()
+        expect(session.saveFailure, 'the session saved').equals(null)
+        expect(session.pending, 'nothing left unsaved').equals(0)
+      },
+      rules: () => session.state.gameData.rules
+    }
   }
 }

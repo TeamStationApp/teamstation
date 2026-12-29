@@ -60,11 +60,14 @@ export interface HistoryRow extends TagTarget {
   display?: PlayDescription
 }
 
+/** The space between the list's foot and the Undo button. */
+const GAP = 4
+
 /**
- * The recent events over Undo. It grows out of the button and goes back into
- * it, over a scrim that fades with it; its modal stays up for that long. Its
- * caller keeps it mounted until the modal has gone too (`useLeavingModal`),
- * with the bounds it opened over.
+ * The recent events over Undo, no wider than the field. It grows out of the
+ * button and goes back into it, over a scrim that fades with it; its modal
+ * stays up for that long. Its caller keeps it mounted until the modal has
+ * gone too (`useLeavingModal`), with the bounds it opened over.
  */
 export function HistoryPopup({
   open = true,
@@ -73,6 +76,7 @@ export function HistoryPopup({
   bounds,
   rows,
   viewport,
+  fieldWidth,
   onSelect,
   onClose
 }: {
@@ -81,9 +85,12 @@ export function HistoryPopup({
   /** The modal's own, off once the popup has gone back into the button. */
   visible?: boolean
   onDismiss?: () => void
+  /** The Undo button, in the window. */
   bounds: HistoryBounds
   rows: HistoryRow[]
   viewport: { width: number; height: number }
+  /** How much of the viewport's width, from its left, the field takes. */
+  fieldWidth: number
   onSelect: (target: TagTarget) => void
   onClose: () => void
 }): React.ReactElement {
@@ -108,13 +115,22 @@ export function HistoryPopup({
     )
       onClose()
   }, [open, viewport.width, viewport.height, onClose])
-  const bottom = Math.max(12, frame.height - (bounds.y - frame.y) + 4)
+  const bottom = Math.max(12, frame.height - (bounds.y - frame.y) + GAP)
   // The scoring web route uses viewport-fit=cover, unlike other web routes.
   // CSS env values follow browser safe-area changes without another measurement.
   const maxHeight =
     Platform.OS === 'web'
       ? (`max(0px, calc(${frame.height - bottom}px - max(12px, env(safe-area-inset-top, 0px))))` as ViewStyle['maxHeight'])
       : Math.max(0, frame.height - bottom - Math.max(12, insets.top))
+  const left = Math.max(12, Math.max(12, insets.left) - frame.x)
+  // The field's right edge. Beside the box score, it is clear of the inset.
+  const right = Math.max(
+    12,
+    frame.x +
+      frame.width -
+      fieldWidth +
+      (fieldWidth < viewport.width ? 12 : Math.max(12, insets.right))
+  )
   return (
     <Modal
       visible={visible}
@@ -174,19 +190,13 @@ export function HistoryPopup({
           testID="scoring-history-frame"
           style={{
             position: 'absolute',
-            left: Math.max(12, Math.max(12, insets.left) - frame.x),
-            right: Math.max(
-              12,
-              frame.x +
-                frame.width -
-                viewport.width +
-                Math.max(12, insets.right)
-            ),
+            left,
+            right,
             bottom,
             ...(Platform.OS === 'web'
               ? {
                   left: `max(12px, calc(max(12px, env(safe-area-inset-left, 0px)) - ${frame.x}px))`,
-                  right: `max(12px, calc(${frame.x + frame.width - viewport.width}px + max(12px, env(safe-area-inset-right, 0px))))`
+                  right: `max(12px, calc(${frame.x + frame.width - fieldWidth}px + ${fieldWidth < viewport.width ? '12px' : 'max(12px, env(safe-area-inset-right, 0px))'}))`
                 }
               : {})
           }}
@@ -194,10 +204,7 @@ export function HistoryPopup({
           <FieldMotion
             open={open}
             from={FROM_NOTHING}
-            origin={[
-              bounds.x + bounds.width / 2 - Math.max(12, insets.left),
-              '100%'
-            ]}
+            origin={[bounds.x - frame.x + bounds.width / 2 - left, '100%']}
           >
             <ScoringHistory
               rows={rows}

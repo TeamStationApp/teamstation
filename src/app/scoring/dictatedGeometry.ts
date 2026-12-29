@@ -135,9 +135,12 @@ const IN_FRONT_OF_THE_PLATE: GroundPoint = { x: 0, z: -4 }
  * and outfielder's spot. The catcher crouches behind the plate, but a ball
  * he catches comes down just in front of it.
  */
-export function fielderSpot(position: Position): GroundPoint {
+export function fielderSpot(
+  position: Position,
+  fielders: 9 | 10 = 9
+): GroundPoint {
   if (position === 'C') return { ...IN_FRONT_OF_THE_PLATE }
-  const player = createPlayers().find(player => player.id === position)
+  const player = createPlayers(fielders).find(player => player.id === position)
   return player == null ? { x: 0, z: 0 } : { ...player.position }
 }
 
@@ -181,7 +184,7 @@ export function foulPoint(game: GameState, fielder?: number): GroundPoint {
   const position = fielder == null ? undefined : positionOf(game, fielder)
   if (position === 'C') return { x: side * 3, z: 5 }
   const depth =
-    position === 'LF' || position === 'CF' || position === 'RF' ? 70 : 28
+    position != null && ['LF', 'CF', 'RF', 'SF'].includes(position) ? 70 : 28
   return at(side * FOUL_ANGLE, depth)
 }
 

@@ -1,5 +1,5 @@
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react'
-import { Platform, Text, View } from 'react-native'
+import { Platform, Pressable, Text, View } from 'react-native'
 import Animated, {
   ReduceMotion,
   useAnimatedStyle,
@@ -8,7 +8,6 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 
-import { PillButton } from '../components/PillTabs'
 import { EASE_OUT } from '../components/presenceMotion'
 import { Swapped, useSwappedOut } from '../components/Swapped'
 import type { ScoringFrame } from '../field/scoringFrame'
@@ -16,12 +15,10 @@ import { lstrings } from '../locales/strings'
 import { type HeldGameControl, PARKED_GAME_MESSAGE } from '../sync/useOffline'
 import { useTheme } from '../theme/ThemeContext'
 import { HeldGameNotice } from './HeldGameNotice'
-import { DONE_WIDTH, NOTICE_TEXT_AREA } from './scoringControlStyle'
+import { NOTICE_TEXT_AREA } from './scoringControlStyle'
 import type { ScoringNotice } from './scoringNotice'
 
 const LINE_HEIGHT = 16
-/** The space each side of a rule notice's Done pill. */
-const RULE_DONE_GAP = 8
 const DEFAULT_SIZE = 13
 const MIN_SIZE = 11
 
@@ -220,7 +217,7 @@ export function ScoringNoticeBar({
   held,
   stands = false,
   onSettled,
-  onRuleDone
+  onRuleDismiss
 }: {
   frame: Pick<ScoringFrame, 'stripHeight' | 'stripTop' | 'fieldWidth'>
   reducedMotion: boolean
@@ -233,8 +230,8 @@ export function ScoringNoticeBar({
    */
   stands?: boolean
   onSettled: (arrived: boolean) => void
-  /** A rule notice's Done: the notice of that play is put away. */
-  onRuleDone?: (id: string) => void
+  /** A tap on a rule's notice puts it away. */
+  onRuleDismiss?: () => void
 }): React.ReactElement | null {
   const theme = useTheme()
   const { stripHeight, stripTop, fieldWidth } = frame
@@ -276,33 +273,26 @@ export function ScoringNoticeBar({
   const current = last.current
   if (current == null || !(shown || drawn)) return null
   const report = shown && current.notice.kind === 'report'
-  // Going, a rule notice is drawn as it last was, its Done pill included,
-  // and takes no touch.
-  const ruleId = current.notice.kind === 'rule' ? current.notice.id : undefined
-  const ruleDone = ruleId != null && onRuleDone != null
-  // A rule notice's text stops short of its Done pill and the gap before it.
-  const textWidth = ruleDone
-    ? fieldWidth - DONE_WIDTH - RULE_DONE_GAP * 2
-    : fieldWidth
+  const rule = current.notice.kind === 'rule'
   const words = (
     <Swapped swapKey={current.compact ?? current.notice.text}>
       <NoticeText
-        key={textWidth}
+        key={fieldWidth}
         notice={current.notice}
         compact={current.compact}
-        width={textWidth}
+        width={fieldWidth}
       />
     </Swapped>
   )
   return (
     <Animated.View
       testID={report ? 'scoringNotice' : undefined}
-      accessibilityLiveRegion={report ? 'polite' : undefined}
+      accessibilityLiveRegion={report || (shown && rule) ? 'polite' : undefined}
       accessibilityElementsHidden={!shown}
       importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
       aria-hidden={!shown}
       pointerEvents={
-        shown && (current.held != null || ruleDone) ? 'box-none' : 'none'
+        shown && (current.held != null || rule) ? 'box-none' : 'none'
       }
       style={[
         {
@@ -319,36 +309,23 @@ export function ScoringNoticeBar({
       ]}
     >
       <Swapped
-        swapKey={current.held != null ? 'held' : ruleDone ? 'rule' : 'words'}
+        swapKey={current.held != null ? 'held' : rule ? 'rule' : 'words'}
         style={{ height: stripHeight }}
       >
-        {ruleDone ? (
-          <View
-            pointerEvents={shown ? 'box-none' : 'none'}
+        {rule ? (
+          <Pressable
+            testID="scoringRuleNotice"
+            accessibilityRole="button"
+            accessibilityLabel={`${current.notice.text} ${lstrings.scoring_notice_dismiss}`}
             // The text area only, as a notice's text: the strip's foot is the
             // safe-area inset, where Android's navigation buttons take a tap.
-            style={{
-              height: NOTICE_TEXT_AREA,
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: RULE_DONE_GAP,
-              paddingRight: RULE_DONE_GAP
+            style={{ height: NOTICE_TEXT_AREA }}
+            onPress={() => {
+              if (shown) onRuleDismiss?.()
             }}
           >
-            <View testID="scoringRuleNoticeText" style={{ width: textWidth }}>
-              {words}
-            </View>
-            <View style={{ width: DONE_WIDTH }}>
-              <PillButton
-                testID="scoring-rule-notice-done"
-                fitLabel
-                label={lstrings.common_done}
-                onPress={() => {
-                  if (shown && ruleId != null) onRuleDone?.(ruleId)
-                }}
-              />
-            </View>
-          </View>
+            {words}
+          </Pressable>
         ) : current.held == null ? (
           words
         ) : (

@@ -257,9 +257,9 @@ describe('the softball-game world', function () {
     expect(await teamRoles(accounts.coach.userId)).deep.equals([
       `${ids.hostsC} coach`
     ])
-    expect(await teamRoles(accounts.leagueAdmin.userId)).deep.equals([
-      `${ids.hostsC} scorekeeper`
-    ])
+    expect(await teamRoles(accounts.leagueAdmin.userId)).deep.equals(
+      [`${ids.hostsC} scorekeeper`, `${ids.visitorsA} scorekeeper`].sort()
+    )
     const leagueAdmin = await the()
       .selectFrom('scope_roles')
       .select(['scope_id', 'role'])

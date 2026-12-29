@@ -15,12 +15,18 @@ import type { ScoringAction } from '../../../../src/common/scoring/actions'
 import type { ScoringSession } from '../../../../src/common/scoring/session'
 import type { GameState } from '../../../../src/common/scoring/state'
 import type { FixtureManifest } from '../../../core/fixtures'
+import type { MasonPage } from '../../../core/masonPage'
+import { checkMotion } from '../../../core/motion'
 import { eventually } from '../../../core/readback'
 import type { HarnessContext } from '../../../core/spec'
+import { recordScreen } from '../../../core/video'
+import { motionPage } from '../../../rigs/app/motionPage'
+import { openReduced } from '../../../rigs/app/reducedPage'
 import { clearSignInLimits } from '../../../rigs/coach/coachApp'
 import { installSceneProbe } from '../../../rigs/fieldPointer'
 import { THREE_STATE } from '../../../rigs/fieldScene.cjs'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { UNSEEN_BOXES } from '../../../rigs/scoring/motionSteps'
 import type { RunnerGeometry } from '../../../rigs/scoring/runnerFieldGeometry'
 import {
   literal,
@@ -45,7 +51,10 @@ import type { ScoringField } from '../runners/runnerField'
 export const PHONE_PORTRAIT = { width: 412, height: 915 }
 
 export type Person = 'scorekeeper' | 'coach' | 'reader' | 'leagueAdmin'
-export type GameKey = 'cVsC' | 'cVsA' | 'aVsB' | 'ownRules'
+/** A computer's window, whose scoring screen has its side column. */
+export const WIDE_WINDOW = { width: 1280, height: 900 }
+
+export type GameKey = 'cVsC' | 'cVsA' | 'aVsB'
 
 export interface Reply {
   status: number
@@ -251,16 +260,16 @@ const inside = (
 
 /**
  * Signs `who` in on the run's surface and opens `game`'s Score screen, read
- * from the server: the field is up once the scoring menu is drawn (a rules
- * card or a choices sheet may stand over the pitch buttons).
+ * from the server: the field is up once the scoring menu is drawn.
  */
 export async function openSoftballField(
   sw: SoftballWorld,
   who: Person,
-  game: GameKey
+  game: GameKey,
+  size = PHONE_PORTRAIT
 ): Promise<SoftballField> {
   const { ctx } = sw
-  const app = await openScorer(ctx, who, PHONE_PORTRAIT)
+  const app = await openScorer(ctx, who, size)
   const { m, web } = app
   // The projector reads the field's three.js state. A Mason page finds it
   // when a read first asks for it (`scoringPage.ts`'s `findScene`), so a
@@ -451,7 +460,7 @@ export async function openSoftballField(
   }
   const field: SoftballField['field'] = async () => {
     const { rect, project } = await projector()
-    const players = createPlayers()
+    const players = createPlayers(10)
     return {
       rect,
       base: (index, y = 3) => project(BASES[index].x, BASES[index].z, y),
@@ -504,15 +513,7 @@ export async function openSoftballField(
     openGame: async next => {
       result.game = next
       await app.open(`games/${sw.ids[next]}/score`)
-      // A game with a pending choice opens on its sheet, a Modal: Android's
-      // hierarchy then lists only the sheet, not the menu under it.
-      await eventually(async () => {
-        expect(
-          (await showing('Open scoring menu')) ||
-            (await showing('Rule choices')),
-          'on screen: Open scoring menu or Rule choices'
-        ).equals(true)
-      }, 90000)
+      await shown('Open scoring menu', 90000)
     },
     tap:
       web == null
@@ -610,8 +611,8 @@ export async function openSoftballField(
 /**
  * Hits a home run and drops its landing over the centre-field fence, the
  * ball dragged from where a right-handed batter's hit starts
- * (`port/offline.ts`'s `homeRun`). Leaves the screen on whatever the drop
- * opens next: the kind sheet, or the trajectory.
+ * (`port/offline.ts`'s `homeRun`). Leaves the screen on what the drop opens
+ * next, the trajectory.
  */
 export async function dropHomeRun(f: SoftballField): Promise<void> {
   await f.shown('Swing in Play')
@@ -658,6 +659,20 @@ export async function settleTrajectory(f: SoftballField): Promise<void> {
   })
 }
 
+/** Hits a home run over the fence, settling its trajectory, until `done`. */
+export async function homeRun(
+  f: SoftballField,
+  done: () => Promise<boolean>
+): Promise<void> {
+  await dropHomeRun(f)
+  await eventually(async () => {
+    if (await done()) return
+    if (await f.showing(/^Drag up and down for ball trajectory/))
+      await settleTrajectory(f)
+    expect(await done(), 'the home run went on').equals(true)
+  }, 30000)
+}
+
 /** Taps whoever plays `position` where he stands. */
 export async function tapFielder(
   f: SoftballField,
@@ -666,6 +681,119 @@ export async function tapFielder(
   const at = (await f.field()).fielder(position, 5)
   await f.m.tapOnPoint({ x: Math.round(at.x), y: Math.round(at.y) })
 }
+
+/**
+ * A single to shallow left: Swing in Play, Single, the left fielder tapped
+ * where the ball was fielded, then the trajectory, until `done`.
+ */
+export async function single(
+  f: SoftballField,
+  done: () => Promise<boolean>
+): Promise<void> {
+  await f.tap('Swing in Play')
+  await f.tap('Single')
+  await f.shown(/^Tap or drag a player to where the ball was fielded/)
+  await tapFielder(f, 'LF')
+  await eventually(async () => {
+    if (await f.showing(/^Drag up and down for ball trajectory/))
+      await settleTrajectory(f)
+    if (await f.showing('Finish at-bat')) await f.tap('Finish at-bat')
+    expect(await done(), 'the single went on').equals(true)
+  }, 45000)
+  // The single stays open to runner drags for its correction window: a drag
+  // made then is part of the hit (no reason sheet), so the window is let
+  // close, or closed by its Done, first.
+  const correction = /^Drag any other runners/
+  try {
+    await f.gone(correction, 20000)
+  } catch {
+    await f.tap('Done')
+    await f.gone(correction)
+  }
+}
+
+/**
+ * Makes a change with every animation frame sampled, in a browser: it is
+ * drawn on its way and nothing jumps (`core/motion`). Elsewhere it is only
+ * made. `of` names what the change is about, where the field moves with it:
+ * a pitch sends its players about.
+ */
+export async function moves(
+  f: SoftballField,
+  label: string,
+  act: () => Promise<unknown>,
+  { reducedMotion = false, of }: { reducedMotion?: boolean; of?: RegExp } = {}
+): Promise<void> {
+  if (!f.web) {
+    await act()
+    return
+  }
+  const report = await checkMotion(motionPage(f.m), label, act, {
+    dir: f.sw.ctx.artifact('motion'),
+    reducedMotion,
+    strip: false,
+    ignore: UNSEEN_BOXES
+  })
+  expect(report.changed, `${label}: the change was sampled`).equals(true)
+  expect(
+    report.flags
+      .filter(flag => of == null || flag.elements.some(name => of.test(name)))
+      .map(flag => `${flag.kind}: ${flag.detail}`),
+    `${label}: ${report.report}`
+  ).deep.equals([])
+}
+
+/** Films `action` as the run's `<name>.mp4`, one a surface. */
+export async function filmed(
+  ctx: HarnessContext,
+  f: SoftballField,
+  name: string,
+  action: () => Promise<void>
+): Promise<void> {
+  await recordScreen(
+    f.m,
+    ctx.runDir,
+    frameName(ctx, `${name}.mp4`).replace(/\.mp4$/, ''),
+    action
+  )
+}
+
+/** Opens `game`'s Score screen in this browser with Reduce Motion on. */
+export async function openGameReduced(
+  f: SoftballField,
+  game: GameKey
+): Promise<void> {
+  await openReduced(
+    f.m,
+    f.app.web!.page as unknown as MasonPage,
+    f.sw.ctx.stack.origin.replace(/\/+$/, ''),
+    `/games/${f.sw.ids[game]}/score`
+  )
+  await f.shown('Open scoring menu', 60000)
+}
+
+/** What a game that leaves its home run limit to game start says until answered. */
+export const CHOICES_MESSAGE = 'Select game rule choices'
+
+/** Answers the question with the row that starts with `row`. */
+export async function answerChoices(
+  f: SoftballField,
+  row: RegExp
+): Promise<void> {
+  await f.shown(CHOICES_MESSAGE, 45000)
+  await f.tap('Select')
+  await f.tapMatching(row)
+  await f.tap('Start with these rules')
+  await f.gone('Start with these rules')
+  await f.gone(CHOICES_MESSAGE)
+}
+
+/**
+ * A rule notice, by its words: a phone reads the strip as one button, whose
+ * name says that a tap dismisses it.
+ */
+export const noticeOf = (words: string): RegExp =>
+  new RegExp(`^${literal(words)}( Dismiss)?$`)
 
 /** The open at-bat's count and runners, as the scorekeeper's book holds them. */
 export interface Board {

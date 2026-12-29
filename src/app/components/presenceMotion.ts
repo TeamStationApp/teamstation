@@ -746,6 +746,30 @@ const WEB_SLIDE = LinearTransition.duration(200)
   .easing(Easing.bezier(0.2, 0.9, 0.3, 1))
   .reduceMotion(ReduceMotion.Never)
 
+// `WEB_SLIDE` on a curve the browser is given (`webBezier`).
+const WEB_ACROSS = LinearTransition.duration(200)
+  .easing(webBezier(0.2, 0.9, 0.3, 1))
+  .reduceMotion(ReduceMotion.Never)
+
+/**
+ * The `layout` of a view that keeps its size and is moved along its row, by
+ * what comes or goes beside it: a small slide, which Reduce Motion keeps. On
+ * the web it is given only in the render in which `arrangement`, which names
+ * what is beside it, changed: any other change of the page would slide it
+ * too. A phone always has it, since Android misses one given with the move.
+ */
+export function useSlidAcross(
+  arrangement: string
+): BaseAnimationBuilder | undefined {
+  const last = useRef(arrangement)
+  const moves = last.current !== arrangement
+  useEffect(() => {
+    last.current = arrangement
+  })
+  if (Platform.OS !== 'web') return SLIDE
+  return moves ? WEB_ACROSS : undefined
+}
+
 /** Whether the keys two orders share (each a line of them) changed places. */
 function reordered(before: string, after: string): boolean {
   if (before === after) return false

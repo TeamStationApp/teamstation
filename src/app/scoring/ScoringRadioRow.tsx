@@ -70,7 +70,10 @@ export function ScoringRadioRow({
           {label}
         </Text>
         <FadeOnChange value={checked ? 'on' : 'off'}>
-          <RadioMark on={checked} />
+          <RadioMark
+            on={checked}
+            testID={checked ? 'scoringRadioOn' : 'scoringRadioOff'}
+          />
         </FadeOnChange>
       </Animated.View>
     </Pressable>

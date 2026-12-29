@@ -291,7 +291,7 @@ export function emptyDefensePlayers(
   session: ScoringSessionState
 ): FieldPlayer[] {
   const missing = emptyPositions(session)
-  return createPlayers()
+  return createPlayers(fieldersOf(rulesOf(session).rules))
     .filter(player => missing.includes(player.id as Position))
     .map(player => ({
       ...player,

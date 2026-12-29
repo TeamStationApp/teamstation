@@ -3,6 +3,7 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import { fadingIn, leaving } from '../../test/drawnFade'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { ScoringRadioRow } from './ScoringRadioRow'
 
@@ -67,5 +68,37 @@ describe('a scoring picker row', function () {
     expect(taps).deep.equals(['park'])
     // The row reports and stays: nothing it is given closes it.
     expect(document.querySelectorAll('[role="radio"]')).length(3)
+  })
+  it('cross-fades its mark as it is picked, the bare ring over the filled one', async function () {
+    const node = document.createElement('div')
+    document.body.appendChild(node)
+    root = createRoot(node)
+    const draw = async (checked: boolean): Promise<void> => {
+      await act(async () => {
+        root?.render(
+          <ThemeProvider>
+            <ScoringRadioRow
+              label="Lower limit"
+              checked={checked}
+              onPress={() => undefined}
+            />
+          </ThemeProvider>
+        )
+      })
+    }
+    const marks = (): Array<string | undefined> =>
+      [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-testid^="scoringRadioO"]'
+        )
+      ].map(mark => mark.dataset.testid)
+    await draw(false)
+    expect(marks()).deep.equals(['scoringRadioOff'])
+    await draw(true)
+    expect(marks()).deep.equals(['scoringRadioOn', 'scoringRadioOff'])
+    const mark = (testID: string): Element =>
+      document.querySelector(`[data-testid="${testID}"]`)!
+    expect(fadingIn(mark('scoringRadioOn')), 'the filled one').equals(true)
+    expect(leaving(mark('scoringRadioOff')), 'the bare one').equals(true)
   })
 })

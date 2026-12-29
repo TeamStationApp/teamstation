@@ -4,7 +4,9 @@ import type { StoredGameRules } from '../../../common/gameRules/stored'
 import { makeId } from '../../../common/ids'
 import type { StoredDefaultLineup } from '../../../common/scoring/lineupHistory'
 import { ALL_POSITIONS } from '../../../common/scoring/state'
+import { atomic } from '../../db/atomic'
 import type { Database } from '../../db/database'
+import { addManagement } from '../../groups/participation'
 import { ensureGumboId, insertUser } from '../../users/insertUser'
 import { joinTeam } from '../lineupFixture'
 import {
@@ -246,7 +248,7 @@ async function addPlayers(
  * People: `scorekeeper` keeps score for every team; `coach` coaches Hosts
  * C; `reader` is a member of Hosts C and of the league; `leagueAdmin`
  * administers the league, so may schedule every game in it and set its
- * rules, and keeps score for Hosts C. Neither the scorekeeper's nor
+ * rules, and keeps score for Hosts C and Visitors A. Neither the scorekeeper's nor
  * the coach's flag is the right to schedule.
  *
  * Ids: the games, divisions and teams by their keys, `league`,
@@ -262,7 +264,7 @@ export async function runSoftballGame(
   const accounts: Record<string, FixtureAccount> = {}
   for (const [role, person] of Object.entries(PEOPLE))
     accounts[role] = await createAccount(context, WORLD, role, person)
-  const ids = await context.db.transaction().execute(async trx => {
+  const ids = await atomic(context.db, async trx => {
     await sql`
       INSERT INTO system_settings (key, value)
       VALUES ('creation.hierarchyReady', 'true')
@@ -290,14 +292,7 @@ export async function runSoftballGame(
         .insertInto('teams')
         .values({ id: newTeam, name: team.name, league_id: leagueId })
         .execute()
-      await trx
-        .insertInto('division_teams')
-        .values({ division_id: divisionId, team_id: newTeam })
-        .execute()
-      await sql`
-        INSERT INTO division_team_parents (team_id, division_id)
-        VALUES (${newTeam}, ${divisionId})
-        ON CONFLICT DO NOTHING`.execute(trx)
+      await addManagement(trx, [{ teamId: newTeam, divisionId }])
       teams.set(key, newTeam)
       players.set(key, await addPlayers(trx, newTeam, team.players))
     }
@@ -353,6 +348,13 @@ export async function runSoftballGame(
           user_id: leagueAdmin.userId,
           scope_type: 'team',
           scope_id: teamId('hostsC'),
+          role: 'scorekeeper'
+        },
+        {
+          id: makeId('scopeRole'),
+          user_id: leagueAdmin.userId,
+          scope_type: 'team',
+          scope_id: teamId('visitorsA'),
           role: 'scorekeeper'
         }
       ])

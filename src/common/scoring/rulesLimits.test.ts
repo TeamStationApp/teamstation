@@ -582,7 +582,7 @@ describe('the home-run limit', function () {
 })
 
 describe('rule choices left to game start', function () {
-  const ANSWER = "Answer the game's rule choices before scoring"
+  const ANSWER = 'Select game rule choices before scoring'
   const choosing = (answer: HomeRunAnswer | null = null): GameRulesForGame =>
     rulesForGame({
       homeRules: ipride({ homeRunLimit: 1 }),

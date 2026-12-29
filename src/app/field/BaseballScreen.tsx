@@ -644,6 +644,7 @@ function DonePill({
 
 /** Immersive scoring surface, with one fixed responsive camera. */
 export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
+  // The Undo button, while its history is drawn: open, and on its way out.
   const [historyBounds, setHistoryBounds] = useState<HistoryBounds | null>(null)
   /** Where the popup opened, kept while it goes back into the button. */
   const historyDrawn = useLastDefined(historyBounds)
@@ -661,11 +662,11 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
   } = useHoldSelection()
   const { onHistoryClose } = props
   const closeHistory = useCallback(() => {
-    setHistoryBounds(null)
+    setHistoryOpen(false)
     onHistoryClose?.()
   }, [onHistoryClose])
   useMenuEscape(
-    historyBounds != null && props.suspended !== true,
+    historyOpen && props.suspended !== true,
     closeHistory,
     `Undo ${props.historyLabel ?? ''}`
   )
@@ -751,6 +752,9 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
           bounds={historyDrawn}
           rows={(props.historyRows ?? []).slice(-6)}
           onClose={closeHistory}
+          onGone={() => {
+            setHistoryBounds(null)
+          }}
           onSelect={target => {
             closeHistory()
             props.onTagSelect?.(target)
@@ -1008,6 +1012,7 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                             undoButton.current?.measureInWindow(
                               (x, y, width, height) => {
                                 setHistoryBounds({ x, y, width, height })
+                                setHistoryOpen(true)
                               }
                             )
                           }
@@ -1069,7 +1074,7 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                     >
                       <StripLine
                         enabled={
-                          historyBounds == null &&
+                          !historyOpen &&
                           props.suspended !== true &&
                           props.historyLabel != null
                         }
@@ -1089,7 +1094,7 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                       />
                       <StripLine
                         enabled={
-                          historyBounds == null &&
+                          !historyOpen &&
                           props.suspended !== true &&
                           props.historyLabel != null
                         }

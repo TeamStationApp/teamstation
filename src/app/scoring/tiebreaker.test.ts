@@ -15,8 +15,12 @@ import { overrideHalf } from './overrideModel'
 import { initialScoringState, scoringReducer } from './scoringMachine'
 import { recentRunnerIds } from './tiebreaker'
 
-const initial = (): ReturnType<typeof initialScoringState> =>
-  initialScoringState(scoringSession(gameFixture))
+const initial = (softball = false): ReturnType<typeof initialScoringState> => {
+  const session = scoringSession(gameFixture)
+  if (softball)
+    session.gameData.rules = softballGame({ fielders: 9, startCount: '0-0' })
+  return initialScoringState(session)
+}
 const place = (
   state: ReturnType<typeof initial>,
   playerId: number,
@@ -28,8 +32,29 @@ const place = (
   })
 
 describe('tiebreaker setup', () => {
-  it('allows a clean half, top or bottom, and refuses finished games and missing batters', () => {
+  it('allows clean tops in Baseball and refuses bottom halves, finished games and missing batters, in its own words', () => {
     const state = initial().session
+    expect(tiebreakerSetupError(state)).equals(undefined)
+    const bottom = copyState(state)
+    bottom.liveData.linescore.isTopInning = false
+    expect(tiebreakerSetupError(bottom)).equals(
+      'Available only at the start of a top inning'
+    )
+    const pitched = copyState(state)
+    pitched.liveData.linescore.balls = 1
+    expect(tiebreakerSetupError(pitched)).equals(
+      'Available only before the inning starts'
+    )
+    expect(tiebreakerSetupError({ ...state, final: true })).equals(
+      'The game is over'
+    )
+    const missing = copyState(state)
+    missing.liveData.plays.currentPlay = null
+    expect(tiebreakerSetupError(missing)).includes('next batter')
+  })
+
+  it('allows a clean half in softball, top or bottom, and refuses finished games and missing batters', () => {
+    const state = initial(true).session
     expect(tiebreakerSetupError(state)).equals(undefined)
     const bottom = copyState(state)
     bottom.liveData.linescore.isTopInning = false
@@ -43,7 +68,9 @@ describe('tiebreaker setup', () => {
       ...top,
       about: { ...top.about, halfInning: 'bottom' }
     })
-    expect(tiebreakerSetupError(played)).includes('before the half inning')
+    expect(tiebreakerSetupError(played)).equals(
+      'Available only before the half inning starts'
+    )
     expect(tiebreakerSetupError({ ...state, final: true })).equals(
       'The game is over'
     )
@@ -84,9 +111,7 @@ describe('tiebreaker setup', () => {
   it('a first pitch blocks setup and Undo restores it', () => {
     const start = initial()
     const pitched = scoringReducer(start, { type: 'PITCH', kind: 'ball' })
-    expect(tiebreakerSetupError(pitched.session)).includes(
-      'before the half inning'
-    )
+    expect(tiebreakerSetupError(pitched.session)).includes('before the inning')
     expect(place(pitched, 2, 2)).equals(pitched)
     expect(
       tiebreakerSetupError(scoringReducer(pitched, { type: 'UNDO' }).session)
@@ -111,14 +136,12 @@ describe('tiebreaker setup', () => {
           base: '2B'
         }).state
         placed.liveData.plays.currentPlay!.playEvents[0].details.code = 'balk'
-        expect(tiebreakerSetupError(placed)).includes('before the half inning')
+        expect(tiebreakerSetupError(placed)).includes('before the inning')
         continue
       }
       if (variant === 'balls') next.liveData.linescore.balls = 1
       if (variant === 'strikes') next.liveData.linescore.strikes = 1
-      expect(tiebreakerSetupError(next), variant).includes(
-        'before the half inning'
-      )
+      expect(tiebreakerSetupError(next), variant).includes('before the inning')
     }
     const pending = scoringReducer(initial(), {
       type: 'MORE',
@@ -162,9 +185,13 @@ describe('tiebreaker setup', () => {
     )
   })
 
-  for (const top of [true, false])
-    it(`keeps the selected merged batting slot when setting outs: top=${top}`, () => {
-      const start = initial()
+  for (const [top, softball] of [
+    [true, false],
+    [false, false],
+    [false, true]
+  ])
+    it(`keeps the selected merged batting slot when setting outs: top=${top}, softball=${softball}`, () => {
+      const start = initial(softball)
       const side = top ? 'away' : 'home'
       const batter = top ? 1 : 10
       const order = start.session.liveData.boxscore.teams[side].battingOrder
@@ -181,6 +208,14 @@ describe('tiebreaker setup', () => {
         const draft = copyState(selected.session)
         draft.liveData.boxscore.teams.away.defense.P = 1
         selected = scoringReducer(selected, { type: 'ROSTER', draft })
+        if (!softball) {
+          expect(tiebreakerSetupError(selected.session)).includes('top inning')
+          expect(
+            scoringReducer(selected, { type: 'TIEBREAKER_OUTS', outs: 2 })
+          ).equals(selected)
+          expect(place(selected, 11, 2)).equals(selected)
+          return
+        }
         expect(baseIds(place(selected, 11, 2).session)).deep.equals([
           null,
           11,
