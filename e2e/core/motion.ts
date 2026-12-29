@@ -675,7 +675,8 @@ export const SAMPLER = `(() => {
   }
   const observer = new MutationObserver(forget)
   observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-testid', 'aria-label', 'role'] })
-  const sample = () => {
+  // at: when the frame's callbacks ran; without it, now.
+  const sample = at => {
     forget(observer.takeRecords())
     const began = performance.now()
     const vw = innerWidth, vh = innerHeight
@@ -791,7 +792,7 @@ export const SAMPLER = `(() => {
     fresh = false
     const now = performance.now()
     if (moved) lastChange = now
-    const frame = { t: now, cost: Math.round(now - began) }
+    const frame = { t: at === undefined ? now : at, cost: Math.round(now - began) }
     if (Object.keys(changed).length) frame.boxes = changed
     if (gone.length) frame.gone = gone
     if (Object.keys(drawn).length) frame.drawn = drawn
@@ -799,8 +800,48 @@ export const SAMPLER = `(() => {
     // The viewport is read last so a resize during the frame still counts.
     window.__motion.viewport = { width: vw, height: vh }
   }
-  const loop = () => { if (!running) return; sample(); requestAnimationFrame(loop) }
-  const halt = () => { running = false; observer.disconnect() }
+  // What a frame draws is read once the page's resize observers have run: one
+  // may put right, before the paint, what the frame's callbacks moved, and a
+  // reading before it holds a place nobody saw. The browser tells resizes in
+  // passes, each only of elements deeper than the shallowest of the pass
+  // before, and within a pass in the order the observers were made. So the
+  // reading waits for a second pass, after observers made later than this
+  // one: each frame resizes near, whose observer resizes deep, whose observer
+  // reads. Both stand deeper than the page's own elements: a shallow probe
+  // would let the browser tell, in this frame, a resize it would have left for
+  // the next, and hide the jump drawn between. They are outside the body,
+  // which the reading walks. Without ResizeObserver the callback itself reads.
+  // Either way a frame's time is its callback's, the clock animations go by:
+  // timed after a long layout, a fade would seem to run faster than it does.
+  const probe = document.createElement('i')
+  probe.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:0;visibility:hidden;pointer-events:none'
+  const under = (from, levels) => {
+    let el = from
+    for (let i = 0; i < levels; i++) el = el.appendChild(document.createElement('i'))
+    el.style.cssText = 'display:block;width:1px;height:0'
+    return el
+  }
+  const near = under(probe, 200), deep = under(near, 20)
+  let wide = 1, called = 0
+  const later = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (running) sample(called) }) : undefined
+  const resizes = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { deep.style.width = wide + 'px' }) : undefined
+  const loop = () => {
+    if (!running) return
+    called = performance.now()
+    if (resizes) { wide = 3 - wide; near.style.width = wide + 'px' } else sample(called)
+    requestAnimationFrame(loop)
+  }
+  const halt = () => {
+    running = false
+    observer.disconnect()
+    if (resizes) { resizes.disconnect(); later.disconnect() }
+    probe.remove()
+  }
+  if (resizes) {
+    document.documentElement.appendChild(probe)
+    resizes.observe(near)
+    later.observe(deep)
+  }
   window.__motion = {
     tracks, viewport: { width: innerWidth, height: innerHeight },
     sample,
