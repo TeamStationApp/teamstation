@@ -202,6 +202,10 @@ describe('the phone shell offline', () => {
           JSON.stringify({ code: 'unauthorized', message: 'Sign in again' }),
           { status: 401 }
         )
+      // The app's own counts go out on a timer: no edit, and only a run slow
+      // enough sees them.
+      if (path.endsWith('/analytics/events'))
+        return new Response(null, { status: 204 })
       if (path.endsWith('/games/g1/lineups')) {
         if (init?.method === 'POST' && net.refuseLineups === true)
           return new Response(
