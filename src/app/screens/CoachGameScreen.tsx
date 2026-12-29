@@ -102,11 +102,19 @@ import { useScoringExit } from '../scoring/useScoringExit'
 import {
   heldLineup,
   OFFLINE_BANNER,
+  planForServer,
+  planRowsIn,
+  planWaits,
+  playersMadeBy,
+  rostersFor,
   SERVER_COPY_PENDING,
+  serverUserId,
+  switchedOffFor,
   useGameSent,
   useHeldGameControl,
   useOutboxNotice,
-  usePhoneOffline
+  usePhoneOffline,
+  usePlayersMade
 } from '../sync/useOffline'
 import { whenBack } from '../sync/whenBack'
 import { ScopedThemeProvider, useTheme } from '../theme/ThemeContext'
@@ -453,8 +461,8 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   const [sidePlan, setSidePlan] = useState<SidePlan>()
   /** The plan was read, and this side was not answered: not this team's coach. */
   const [planRefused, setPlanRefused] = useState(false)
-  const [plan, setPlan] = useState<GamePlan>()
-  const [savedPlan, setSavedPlan] = useState<GamePlan>()
+  const [heldPlan, setPlan] = useState<GamePlan>()
+  const [heldSavedPlan, setSavedPlan] = useState<GamePlan>()
   const [planNotice, setPlanNotice] = useState<SuccessNotice>()
   // The lineups digest last read or saved, which a save names as its base.
   const digest = useRef('')
@@ -467,6 +475,17 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   // A save offline is queued on the phone; a queue the server stopped says
   // why.
   const phoneOffline = usePhoneOffline(client)
+  /** The players this phone made: the rosters may name one by either id. */
+  const made = usePlayersMade(client)
+  // Both plans name him by the server's id, as the order they are matched to
+  // does (`planLineup`), also where he was planned before he landed.
+  const [plan, savedPlan] = useMemo(
+    () =>
+      [heldPlan, heldSavedPlan].map(held =>
+        held == null ? undefined : planForServer(held, made)
+      ),
+    [heldPlan, heldSavedPlan, made]
+  )
   const heldGame = useHeldGameControl(client, gameId)
   // "Unsent Changes" can outlast its notice, as using the server's copy ends
   // the hold: the notice stays, as it last was, until that sheet has gone.
@@ -565,8 +584,12 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     () =>
       side != null &&
       shownSession != null &&
-      planDirty(plan, savedPlan, planLineup(held?.draft ?? shownSession, side)),
-    [plan, savedPlan, held, shownSession, side]
+      planDirty(
+        plan,
+        savedPlan,
+        planLineup(held?.draft ?? shownSession, side, made)
+      ),
+    [plan, savedPlan, held, shownSession, side, made]
   )
   const planContext = useMemo(
     () =>
@@ -1130,7 +1153,14 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       !begun(edited) &&
       !begun(state.session)
         ? inningDefense(
-            plan,
+            {
+              ...plan,
+              rows: planRowsIn(
+                plan.rows,
+                playersMadeBy(client),
+                edited.liveData.boxscore.teams[saving.side].battingOrder
+              )
+            },
             1,
             edited.liveData.boxscore.teams[saving.side],
             edited.gameData.players
@@ -1168,7 +1198,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     // The plan as saved follows the order being saved with it: a changed
     // plan is saved, and a saved one whose rows bat in another order is
     // saved again with the lineup, so its first row is the leadoff.
-    const order = planLineup(draft, saving.side)
+    const order = planLineup(draft, saving.side, playersMadeBy(client))
     const planned =
       plan != null && (planChanged || planOrderStale(savedPlan, order))
         ? alignPlan(plan, order)
@@ -1182,19 +1212,29 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
         notify('')
         return true
       }
+      const madeNow = playersMadeBy(client)
+      const sent = planForServer(planned, madeNow)
+      // The server knows nobody by the id of a player whose create still
+      // waits, and would keep it. The coach's own plan stays to be saved
+      // again; one sent only for the order goes with the next lineup.
+      if (planWaits(sent, madeNow)) {
+        if (planEdited) setProblem(lstrings.coach_save_failed)
+        else notify('')
+        return !planEdited
+      }
       const judged = planContext
       // A reread of the plan sent before this save could answer after it
       // with the plan this save replaces: it is dropped.
       planReads.current++
       try {
-        const answer = await client.saveGamePlan(gameId, teamId, planned)
-        const stored = answer.plan ?? planned
+        const answer = await client.saveGamePlan(gameId, teamId, sent)
+        const stored = answer.plan ?? sent
         setSidePlan(answer)
         setSavedPlan(stored)
         // An edit made while the save was out stays to be saved. A Cancel
         // left the plan this save replaced.
         setPlan(shown =>
-          shown === plan || shown === savedPlan ? stored : shown
+          shown === heldPlan || shown === heldSavedPlan ? stored : shown
         )
         notify(
           warningSummary(
@@ -1517,12 +1557,19 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
                   const unrostered = await posted
                   // He leaves the saved lineup too, as he left the editor's:
                   // switched on again, he is on the bench.
-                  if (ownLineup.current != null)
+                  if (ownLineup.current != null) {
+                    // By the ids his own lineup lists them by.
+                    const off = switchedOffFor(
+                      unrostered,
+                      playersMadeBy(client),
+                      ownLineup.current
+                    )
                     ownLineup.current = withOnly(
                       ownLineup.current,
                       side,
-                      id => !unrostered[side].includes(id)
+                      id => !off[side].includes(id)
                     )
+                  }
                   // A change made since answers for the game itself: the
                   // editor takes this answer's own player from it.
                   if (request !== rosteredRequests.current) return unrostered
@@ -1610,7 +1657,14 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
                         state.session,
                         theirsHeld ? ['away', 'home'] : [opened.side],
                         [
-                          ...Object.values(opened.rosters).flat(),
+                          ...Object.values(
+                            rostersFor(
+                              opened.rosters,
+                              {},
+                              made,
+                              state.session
+                            ) ?? {}
+                          ).flat(),
                           ...Object.values(
                             (detail ?? opened.game).guestPlayers
                           ).flat()
@@ -1664,6 +1718,9 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
               onSaved={(_hands, entry) => {
                 if (entry == null) return
                 const id = editingPlayer.teamId
+                // As they stand now: he may have landed while the save was
+                // out, and its answer then names him by the server's id.
+                const made = playersMadeBy(client)
                 setOpened(current =>
                   current == null
                     ? current
@@ -1672,7 +1729,10 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
                         rosters: {
                           ...current.rosters,
                           [id]: current.rosters[id].map(row =>
-                            row.userId === entry.userId ? entry : row
+                            serverUserId(made, row.userId) ===
+                            serverUserId(made, entry.userId)
+                              ? entry
+                              : row
                           )
                         }
                       }

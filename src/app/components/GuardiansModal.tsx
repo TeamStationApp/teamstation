@@ -10,6 +10,12 @@ import type {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { lstrings, sprintf } from '../locales/strings'
+import {
+  playersMadeBy,
+  readPlayerWithRetry,
+  serverUserId,
+  usePlayersMade
+} from '../sync/useOffline'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
 import { DialogCard } from './DialogCard'
@@ -81,16 +87,31 @@ export function GuardiansModal(props: GuardiansModalProps): React.ReactElement {
     [onChanged]
   )
 
+  // The server's, once a player this phone made has landed.
+  const serverId = serverUserId(usePlayersMade(client), playerId)
+  useEffect(
+    () =>
+      readPlayerWithRetry(
+        client,
+        playerId,
+        async id => await client.guardians(teamId, id),
+        {
+          loaded: list => {
+            setGuardians(list)
+            setError(held =>
+              held === lstrings.guardians_cannot_load ? undefined : held
+            )
+          },
+          failed: () => {
+            setError(lstrings.guardians_cannot_load)
+          }
+        },
+        { once: true }
+      ),
+    [client, playerId, teamId]
+  )
   useEffect(() => {
     let live = true
-    client
-      .guardians(teamId, playerId)
-      .then(list => {
-        if (live) setGuardians(list)
-      })
-      .catch(() => {
-        if (live) setError(lstrings.guardians_cannot_load)
-      })
     client
       .roster(teamId)
       .then(roster => {
@@ -100,7 +121,7 @@ export function GuardiansModal(props: GuardiansModalProps): React.ReactElement {
     return () => {
       live = false
     }
-  }, [client, playerId, teamId])
+  }, [client, serverId, teamId])
 
   const run = (work: () => Promise<void>): void => {
     // Leaving, it is still drawn, and changes nobody.
@@ -125,12 +146,12 @@ export function GuardiansModal(props: GuardiansModalProps): React.ReactElement {
     return team
       .filter(
         entry =>
-          String(entry.userId) !== String(playerId) &&
+          String(entry.userId) !== serverId &&
           !linked.has(entry.userId) &&
           entry.shortName.toLowerCase().includes(wanted.toLowerCase())
       )
       .slice(0, 6)
-  }, [byEmail, wanted, guardians, team, playerId])
+  }, [byEmail, wanted, guardians, team, serverId])
   const linkedRows = useLeaving(guardians ?? NO_GUARDIANS, idOf)
   const foundRows = useLeaving(matches, idOf)
 
@@ -157,7 +178,8 @@ export function GuardiansModal(props: GuardiansModalProps): React.ReactElement {
       const answer = await client.addGuardian(
         teamId,
         playerId,
-        { userId: entry.userId },
+        // Another player this phone made, listed before they landed.
+        { userId: serverUserId(playersMadeBy(client), entry.userId) },
         kind
       )
       shown(answer.guardians)
