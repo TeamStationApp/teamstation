@@ -144,6 +144,7 @@ export default [
       'scripts/e2e/**/*.ts',
       'scripts/splash/**/*.ts',
       'scripts/coverage/**/*.ts',
+      'scripts/testGroups.test.ts',
       'scripts/testModels.test.ts',
       'scripts/testTiers.test.ts',
       'scripts/testTools.test.ts'

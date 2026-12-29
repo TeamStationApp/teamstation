@@ -7,18 +7,21 @@
 // The files are split into groups of about GROUP_BYTES of test source, each a
 // run of consecutive files in path order (the app's in bundles, from
 // build-scoring-tests.mjs), and each group runs in a mocha process of its own,
-// TS_TEST_JOBS at a time, the largest first. A group starts with nothing left behind
-// by another, and a process gives its memory back when its group ends: one
-// long process would hold the modules of every file it ran.
+// TS_TEST_JOBS at a time, the one expected to take longest first
+// (testGroups.mjs; in the integration tier, the largest). A group starts with
+// nothing left behind by another, and a process gives its memory back when its
+// group ends: one long process would hold the modules of every file it ran.
 //
 // TS_TEST_JOBS sets how many groups run at once (one less than the cores, by
 // default); TS_TEST_JOBS=1 runs one group at a time. A group's output prints
-// when it ends, and the run ends with the totals and the groups that failed.
+// when it ends, a unit group's expected seconds on the line below, and the run
+// ends with the totals and the groups that failed. The commit gate finds a
+// failing test's group by the line `── <group>, <n> s`: keep its form.
 //
-// TS_TEST_SHARD=i/n runs only the i-th of n shards: every n-th group of the
-// size-ordered list, from the i-th, so the shards come out about the same
-// size, and n machines together run every group once. The serial files run in
-// the first shard. Unset, it runs every group.
+// TS_TEST_SHARD=i/n runs only the i-th of n shards: each group, longest
+// first, goes to the shard with the least expected time so far, so the shards
+// take about as long as each other, and n machines together run every group
+// once. The serial files run in the first shard. Unset, it runs every group.
 //
 // The integration files in SERIAL time real FFmpeg writers, or hold reads to
 // a budget, against the wall clock, so they run after the rest, alone, on a
@@ -27,6 +30,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { readFileSync, statSync } from 'node:fs'
 import { availableParallelism, totalmem } from 'node:os'
 
+import { dealGroups, expectedSeconds, shardOf } from './testGroups.mjs'
 import { specFiles, tierOptions, withoutTier } from './testTiers.mjs'
 
 const tier = tierOptions(process.argv.slice(2))
@@ -77,7 +81,7 @@ for (const file of specs) {
 const tasks = [
   ...chunks.map(chunk => ({
     name: `${chunk.file} (${chunk.files.length} app files)`,
-    bytes: chunk.bytes,
+    expected: expectedOf(chunk.files),
     files: [chunk.file]
   })),
   ...groups.map(group => ({
@@ -85,24 +89,21 @@ const tasks = [
       group.files.length === 1
         ? group.files[0]
         : `${group.files[0]} … ${group.files.at(-1)} (${group.files.length} files)`,
-    bytes: group.bytes,
+    expected: expectedOf(group.files),
     files: group.files
   }))
-].sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name))
+]
 
 const shard = shardOf(process.env.TS_TEST_SHARD)
-const mine = tasks.filter((_, index) => index % shard.count === shard.index - 1)
+const mine = dealGroups(tasks, shard)
 const serial = shard.index === 1 ? tier.serial : []
 
-/** `i/n` as { index, count }, or the whole run when unset. */
-function shardOf(value) {
-  if (value == null || value === '') return { index: 1, count: 1 }
-  const match = /^(\d+)\/(\d+)$/.exec(value)
-  const index = Number(match?.[1])
-  const count = Number(match?.[2])
-  if (match == null || index < 1 || count < 1 || index > count)
-    throw new Error(`Expected TS_TEST_SHARD to be i/n, got ${value}`)
-  return { index, count }
+/** The seconds these test files are expected to take, one after another. */
+function expectedOf(files) {
+  return files.reduce(
+    (sum, file) => sum + expectedSeconds(file, statSync(file).size),
+    0
+  )
 }
 
 // Each process's heap is held to its share of the machine's memory: the 8 GB
@@ -159,7 +160,9 @@ async function runGroup(task) {
   }
   if (code !== 0) failed.push(`${task.name}: exit ${code}`)
   const secs = Math.round((Date.now() - started) / 1000)
-  process.stdout.write(`\n── ${task.name}, ${secs} s\n${text}`)
+  const expected =
+    tier.tier === 'unit' ? `expected ${Math.round(task.expected)} s\n` : ''
+  process.stdout.write(`\n── ${task.name}, ${secs} s\n${expected}${text}`)
 }
 
 const queue = [...mine]
