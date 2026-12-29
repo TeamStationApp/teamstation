@@ -21,6 +21,7 @@
 - fixed: On an iPhone, the accounts Add People has found stay as they are once you stop typing, so a tap on one is not lost
 - fixed: On an Android phone with a hardware keyboard, tapping the field you are already typing in has the page follow the cursor again, as it did before the page was touched
 - fixed: On an Android phone with a hardware keyboard, moving quickly from one button to the next keeps the last one in sight, instead of letting the page scroll past it
+- fixed: Coach Game's notice that a player was added waits while a sheet covers it
 - fixed: tapping a player just created on a game's rosters opens their settings, instead of saying the profile is not available
 - fixed: correcting the name of a game-only player made without a signal is saved
 - fixed: Coach Game's plan counts a player just created on a game's rosters as the same player in the team's other games that day
