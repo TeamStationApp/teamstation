@@ -26,6 +26,7 @@
 - fixed: Tests: the rating wheel's tests turn its frames by hand, instead of failing on a busy test machine
 - fixed: Tests: the test of how long the change feed's calls wait for Valkey moves its own clock, instead of failing when the connection opens slowly
 - fixed: Tests: the tests of the app's screen moves run on a steady clock, instead of failing on a busy test machine
+- fixed: Tests: the tests of going back from a chat to the Search page it was opened from have the time they need, instead of failing on a busy test machine
 - fixed: Tests: the test of a venue dialog's scroll to why it was refused reads its times off the clock, instead of failing on a busy test machine
 - fixed: Tests: the scoring help's fade and the reason a swap could not be queued are checked on a steady clock, instead of failing on a busy test machine
 - fixed: Tests: the messages and fades of the week of schedule blocks are checked on a steady clock, instead of failing on a busy test machine
