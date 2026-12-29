@@ -78,6 +78,8 @@ export interface ChatHistoryListProps<T> {
   style: StyleProp<ViewStyle>
   contentContainerStyle: StyleProp<ViewStyle>
   keyboardShouldPersistTaps: 'handled'
+  /** iOS: a tap at the top of the screen takes it to its first row. */
+  scrollsToTop?: boolean
   onTouchStart?: () => void
   onTouchEnd?: () => void
   onTouchCancel?: () => void
