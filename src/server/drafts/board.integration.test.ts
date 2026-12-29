@@ -1060,6 +1060,26 @@ describe('current assessment results in a separate draft pool', function () {
       'notFound'
     )
     await denied(edit({ action: 'teams', teamIds: [f.teamB] }), 'badRequest')
+    // Playing in the division is not enough for another league's team.
+    await f.h.db
+      .insertInto('division_teams')
+      .values({ team_id: f.teamB, division_id: f.divisionA })
+      .execute()
+    const RULE =
+      'cannot be drafted for. A team must play in a division of this season, and belong to this league or be managed by that division.'
+    for (const [teamIds, named] of [
+      [[f.teamB], 'Demo Eagles'],
+      [[f.teamA, f.standaloneTeam, f.teamB], 'Demo Visitors and Demo Eagles'],
+      [['tem_gone'], 'A team that no longer exists'],
+      [['tem_gone', f.teamB], 'Demo Eagles and a team that no longer exists']
+    ] as const) {
+      const refused = await edit({ action: 'teams', teamIds }).then(
+        () => null,
+        (err: unknown) => err
+      )
+      expect(refused).property('status', 400)
+      expect(refused).property('message', `${named} ${RULE}`)
+    }
     await denied(
       previewImport(f.h.db, admin, f.leagueA, id, {
         assessmentIds: ['absent']

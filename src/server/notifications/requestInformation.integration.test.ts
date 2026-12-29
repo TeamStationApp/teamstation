@@ -537,6 +537,10 @@ describe('invitation display snapshots', function () {
           })
           .execute()
       const before = await information(id, user)
+      if (kind === 'parent')
+        expect(before.description).includes(
+          'requested a management parent relationship. This shares permissions and preserves every game. Add Demo League B as parent of Demo Standalone'
+        )
       for (const [groupKind, groupId, administrator] of [
         ['team', f.teamA, 101],
         ['division', f.divisionB, 102],

@@ -255,7 +255,7 @@ describe("a division's season and its dates", function () {
   })
 
   it('refuses a move that would put a team in two divisions of one season, and changes nothing', async () => {
-    await activeIn(f.teamA, f.divisionA)
+    // Demo Regular manages Demo Hawks, so they play there already.
     await activeIn(f.teamA, f.playoffs)
     const regular = (await placed(f.divisionA)).seasonId!
     const before = await placed(f.playoffs)

@@ -4,6 +4,8 @@ import { makeId } from '../../../common/ids'
 import type { WeekdayHours } from '../../../common/weeklyHours'
 import { wallInstant } from '../../../common/weeklyHours'
 import { weeklyWindow, type WindowPeriod } from '../../../common/windowPeriods'
+import { atomic } from '../../db/atomic'
+import { addManagement } from '../../groups/participation'
 import { coordinateColumns } from '../../location/places'
 import { grantStartingCredits } from '../../sponsors/credits'
 import {
@@ -217,7 +219,7 @@ export async function insertDivision(
   return id
 }
 
-/** A team of the league, reporting to `parent`, and playing in `divisions`. */
+/** A team of the league, managed by `parent`, playing there and in `divisions`. */
 export async function insertTeam(
   db: Db,
   made: { name: string; league: string; parent: string; divisions: string[] }
@@ -242,20 +244,21 @@ export async function insertTeam(
       kind: 'full'
     })
     .execute()
-  await db
-    .insertInto('division_team_parents')
-    .values({ team_id: id, division_id: made.parent })
-    .execute()
-  await db
-    .insertInto('division_teams')
-    .values(
-      made.divisions.map(division => ({
-        division_id: division,
-        team_id: id,
-        active: true
-      }))
-    )
-    .execute()
+  await atomic(db, async trx => {
+    await addManagement(trx, [{ teamId: id, divisionId: made.parent }])
+  })
+  const others = made.divisions.filter(division => division !== made.parent)
+  if (others.length > 0)
+    await db
+      .insertInto('division_teams')
+      .values(
+        others.map(division => ({
+          division_id: division,
+          team_id: id,
+          active: true
+        }))
+      )
+      .execute()
   return id
 }
 

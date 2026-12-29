@@ -207,39 +207,40 @@ async function refuseGamesBetween(
 }
 
 /**
- * Refuses a merge that would leave the surviving team active in two
- * divisions of one season: one of each team's, as the merge below joins
- * their division rows.
+ * Refuses a merge that would leave the surviving team in two divisions of
+ * one season: it plays in every division either team plays in or is managed
+ * by, as the merge below joins their rows. It names one the survivor is in,
+ * where there is one.
  */
 async function refuseTwoDivisionsOfASeason(
   db: Kysely<Database>,
   fromTeamId: string,
   intoTeamId: string
 ): Promise<void> {
-  const shared = await db
-    .selectFrom('division_teams as source')
-    .innerJoin(
-      'divisions as sourceDivision',
-      'sourceDivision.id',
-      'source.division_id'
+  const { rows } = await sql<{ name: string }>`
+    with held as (
+      select division_id, bool_or(team_id = ${intoTeamId}) as survivors
+      from (
+        select division_id, team_id from division_teams
+        where active and team_id in (${fromTeamId}, ${intoTeamId})
+        union all
+        select division_id, team_id from division_team_parents
+        where team_id in (${fromTeamId}, ${intoTeamId})
+      ) as every_division
+      group by division_id
     )
-    .innerJoin('division_teams as target', join =>
-      join
-        .on('target.team_id', '=', intoTeamId)
-        .on('target.active', '=', true)
-        .onRef('target.division_id', '!=', 'source.division_id')
+    select division.name
+    from held
+    join divisions division on division.id = held.division_id
+    where exists (
+      select 1 from held other
+      join divisions beside on beside.id = other.division_id
+      where beside.season_id = division.season_id
+        and beside.id <> division.id
     )
-    .innerJoin('divisions as targetDivision', join =>
-      join
-        .onRef('targetDivision.id', '=', 'target.division_id')
-        .onRef('targetDivision.season_id', '=', 'sourceDivision.season_id')
-    )
-    .select('targetDivision.name')
-    .where('source.team_id', '=', fromTeamId)
-    .where('source.active', '=', true)
-    .orderBy('targetDivision.name')
-    .orderBy('targetDivision.id')
-    .executeTakeFirst()
+    order by held.survivors desc, division.name, division.id
+    limit 1`.execute(db)
+  const shared = rows.at(0)
   if (shared != null)
     throw conflict(`This team already plays in ${shared.name} this season`)
 }
@@ -425,7 +426,10 @@ export async function mergeTeams(
     // they were: `mergeParents` is about to move the source's parent rows.
     await mergeDivisionFlags(trx, fromTeamId, intoTeamId)
     const stricter = await stricterOfTeams(trx, fromTeamId, intoTeamId)
-    await mergeParents(trx, fromTeamId, intoTeamId, true)
+    // Behind the check above, the one-division-per-season trigger.
+    await withDivisionConflict(async () => {
+      await mergeParents(trx, fromTeamId, intoTeamId, true)
+    })
     await keepPrivacy(trx, intoTeamId, stricter)
     // The survivor keeps its own Playing Time Rules. With none of its own it
     // takes the other team's override, which the games moved to it were
@@ -509,7 +513,6 @@ export async function mergeTeams(
     await sql`delete from memberships source using memberships target where source.team_id = ${fromTeamId} and target.team_id = ${intoTeamId} and source.user_id = target.user_id`.execute(
       trx
     )
-    // Behind the check above, the one-division-per-season trigger.
     await withDivisionConflict(
       async () =>
         await sql`update division_teams target set active = target.active or source.active, joined_at = least(target.joined_at, source.joined_at)

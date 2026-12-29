@@ -383,7 +383,8 @@ describe('group and inbox client contracts over real HTTP', function () {
       'POST',
       '/node/ownership-preflight',
       {
-        choices: [],
+        // Demo Hawks play in Demo Regular and once played in another league's.
+        choices: [{ teamId: f.teamA, parentDivisionIds: [f.divisionA] }],
         administrators: [
           {
             group: { kind: 'team', id: 'legacyNoAdmin' },

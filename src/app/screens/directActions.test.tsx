@@ -293,6 +293,41 @@ describe('direct action request forms', () => {
           : 'No management connections changed'
       )
     })
+  it('says that a team its division managed already now plays there', async () => {
+    const api = fixture()
+    api.parentPreview = async actions => ({
+      actions,
+      effects: [],
+      expected: {},
+      explanation: [
+        'Demo Visitors also plays in Demo Division.',
+        'Rosters, games and results are preserved.'
+      ]
+    })
+    api.inviteRelationship = async () => ({
+      id: 'request_demo',
+      status: 'accepted'
+    })
+    let notice = ''
+    await mount(
+      <GroupLinkScreen
+        client={api}
+        choice={{
+          subject: source,
+          targetKind: 'team',
+          relationship: 'parent',
+          direction: 'children'
+        }}
+        onSent={(_id, result) => {
+          notice = result?.message ?? ''
+        }}
+        onCancel={() => {}}
+      />
+    )
+    await press('Choose Demo Visitors')
+    await press('Save')
+    expect(notice).equals('Demo Visitors also plays in Demo Division.')
+  })
   it('keeps Save retryable, suppresses duplicate submission and ignores completion after unmount', async () => {
     const api = fixture()
     let finish!: (value: { id: string; status: string }) => void

@@ -1,5 +1,7 @@
 import { asGameProposal } from '../../../common/gameApprovals'
 import { makeId } from '../../../common/ids'
+import { atomic } from '../../db/atomic'
+import { addManagement } from '../../groups/participation'
 import { coordinateColumns } from '../../location/places'
 import { proposeGame } from '../../schedule/gameApprovals'
 import { grantStartingCredits } from '../../sponsors/credits'
@@ -233,10 +235,9 @@ export async function runDivisionRefinements(
       })
       .execute()
     if (parent != null)
-      await db
-        .insertInto('division_team_parents')
-        .values({ team_id: id, division_id: parent.division })
-        .execute()
+      await atomic(db, async trx => {
+        await addManagement(trx, [{ teamId: id, divisionId: parent.division }])
+      })
     if (owner != null) await adminRole(owner, 'team', id)
     ids[key] = id
     return id
@@ -295,13 +296,8 @@ export async function runDivisionRefinements(
     .execute()
   await db
     .insertInto('division_teams')
-    .values(
-      (['Hawks', 'Eagles', ...MANAGED, ...UNPLAYED] as const).map(key => ({
-        division_id: ids.division,
-        team_id: ids[key],
-        active: true
-      }))
-    )
+    // The teams Demo Regular manages play in it already.
+    .values({ division_id: ids.division, team_id: ids.Eagles, active: true })
     .execute()
   // Demo Foxes stays the same opponent, held by the division as a placeholder.
   await db

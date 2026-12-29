@@ -213,15 +213,17 @@ export interface CreationPage {
 
 /**
  * A desktop browser, signed in as `role` from the scenario's worlds, or
- * signed out with `null`. `emulation` pins its clock or time zone.
+ * signed out with `null`. `emulation` pins its clock or time zone, and
+ * `size` is its window's.
  */
 export async function openPage(
   ctx: HarnessContext,
   role: string | null,
-  emulation: Parameters<E2eContext['browser']>[1] = {}
+  emulation: Parameters<E2eContext['browser']>[1] = {},
+  size: { width: number; height: number } = DESKTOP
 ): Promise<CreationPage> {
   const origin = ctx.stack.origin.replace(/\/+$/, '')
-  const web = await ctx.browser(DESKTOP, emulation)
+  const web = await ctx.browser(size, emulation)
   const { m } = web
   const go = async (path: string): Promise<void> => {
     await m.openLink({ link: `${origin}${path}` })

@@ -1,5 +1,6 @@
 import type { Kysely } from 'kysely'
 
+import { noticeWithoutEffects } from '../../common/groupLinks'
 import type { RequestTerms } from '../../common/notifications'
 import type { Database } from '../db/database'
 import { groupName } from '../invites/grants'
@@ -28,6 +29,6 @@ export async function completionNotice(
     )
   )
   return changes.length === 0
-    ? 'No management connections changed'
+    ? noticeWithoutEffects(terms.preview.explanation)
     : changes.join('; ')
 }

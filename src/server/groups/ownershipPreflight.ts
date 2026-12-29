@@ -4,6 +4,8 @@ import { hierarchyReady } from '../access'
 import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
+import { withDivisionConflict } from '../seasons/divisionConflict'
+import { addManagement } from './participation'
 
 export interface OwnershipInput {
   teams: Array<{
@@ -13,9 +15,20 @@ export interface OwnershipInput {
     custodianId?: string | null
     custodianType?: 'league' | 'division' | 'team' | null
   }>
-  divisions: Array<{ id: string; leagueId: string | null }>
+  /**
+   * `seasonId` is the division's season, given before the cutover only: a
+   * parent division is one its team plays in, and a team plays in one
+   * division of a season. After it no choice applies any more, so none is
+   * asked for.
+   */
+  divisions: Array<{
+    id: string
+    leagueId: string | null
+    seasonId?: string | null
+  }>
   leagues: Array<{ id: string }>
-  memberships: Array<{ teamId: string; divisionId: string }>
+  /** `active` is whether the team plays in the division, or only used to. */
+  memberships: Array<{ teamId: string; divisionId: string; active?: boolean }>
   directAdmins: Array<{ kind: 'team' | 'division' | 'league'; id: string }>
 }
 
@@ -118,6 +131,34 @@ export function analyzeOwnership(
       })
       continue
     }
+    const seasonOf = (id: string): string | null =>
+      divisions.get(id)?.seasonId ?? null
+    const seasons = wanted.flatMap(id => seasonOf(id) ?? [])
+    if (new Set(seasons).size !== seasons.length) {
+      conflicts.push({
+        kind: 'team',
+        id: team.id,
+        reason:
+          'Choose one parent division of each season: a team plays in one division of a season'
+      })
+      continue
+    }
+    if (
+      candidates.some(
+        row =>
+          row.active === true &&
+          !wanted.includes(row.divisionId) &&
+          seasons.some(season => season === seasonOf(row.divisionId))
+      )
+    ) {
+      conflicts.push({
+        kind: 'team',
+        id: team.id,
+        reason:
+          'Choose the division the team plays in, or no division of that season'
+      })
+      continue
+    }
     for (const divisionId of wanted)
       parents.push({
         teamId: team.id,
@@ -179,14 +220,21 @@ export async function ownershipPreflight(
       .execute()
     const divisions = await trx
       .selectFrom('divisions')
-      .select(['id', 'league_id'])
+      .select(['id', 'league_id', 'season_id'])
       .execute()
     const leagues = await trx.selectFrom('leagues').select(['id']).execute()
     const alreadyReady = await hierarchyReady(trx)
-    const memberships = await trx
-      .selectFrom(alreadyReady ? 'division_team_parents' : 'division_teams')
-      .select(['team_id', 'division_id'])
-      .execute()
+    const memberships = alreadyReady
+      ? (
+          await trx
+            .selectFrom('division_team_parents')
+            .select(['team_id', 'division_id'])
+            .execute()
+        ).map(row => ({ ...row, active: undefined }))
+      : await trx
+          .selectFrom('division_teams')
+          .select(['team_id', 'division_id', 'active'])
+          .execute()
     const admins = await trx
       .selectFrom('scope_roles')
       .innerJoin('users', 'users.id', 'scope_roles.user_id')
@@ -216,12 +264,14 @@ export async function ownershipPreflight(
         })),
         divisions: divisions.map(division => ({
           id: division.id,
-          leagueId: division.league_id
+          leagueId: division.league_id,
+          ...(alreadyReady ? {} : { seasonId: division.season_id })
         })),
         leagues,
         memberships: memberships.map(row => ({
           teamId: row.team_id,
-          divisionId: row.division_id
+          divisionId: row.division_id,
+          active: row.active
         })),
         directAdmins: [
           ...admins.map(row => ({ kind: row.scope_type, id: row.scope_id })),
@@ -244,17 +294,10 @@ export async function ownershipPreflight(
         .set({ league_id: chosen[0].leagueId })
         .where('id', '=', team.id)
         .execute()
-      await trx
-        .insertInto('division_team_parents')
-        .values(
-          chosen.map(parent => ({
-            division_id: parent.divisionId,
-            team_id: parent.teamId
-          }))
-        )
-        .onConflict(oc => oc.columns(['division_id', 'team_id']).doNothing())
-        .execute()
     }
+    await withDivisionConflict(async () => {
+      await addManagement(trx, report.parents)
+    })
     await trx
       .insertInto('system_settings')
       .values({ key: 'creation.hierarchyReady', value: true })

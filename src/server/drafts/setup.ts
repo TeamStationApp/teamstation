@@ -15,6 +15,7 @@ import {
   type DraftState,
   type ImportPreview
 } from '../../common/leagueDrafts'
+import { nameList } from '../../common/names'
 import { asPlayerSettingsName } from '../../common/playerSettings'
 import { lockPlayerEdits } from '../admin/people'
 import {
@@ -323,6 +324,27 @@ async function addToPool(
   return rows.length
 }
 
+/**
+ * The teams as a sentence begins with them, in the order given. Those that
+ * do not exist come last, as one.
+ */
+async function teamNames(
+  db: Kysely<Database>,
+  teamIds: readonly string[]
+): Promise<string> {
+  const rows = await db
+    .selectFrom('teams')
+    .select(['id', 'name'])
+    .where('id', 'in', teamIds)
+    .execute()
+  const names = new Map(rows.map(row => [row.id, row.name]))
+  const known = teamIds.flatMap(id => names.get(id) ?? [])
+  if (known.length === teamIds.length) return nameList(known)
+  return known.length === 0
+    ? 'A team that no longer exists'
+    : nameList([...known, 'a team that no longer exists'])
+}
+
 async function saveTeams(
   trx: Transaction<Database>,
   draft: DraftRow,
@@ -339,8 +361,15 @@ async function saveTeams(
       .where(draftTeamEligible(draft.league_id, draft.season_id))
       .where('id', 'in', teams)
       .execute()
-    if (eligible.length !== teams.length)
-      throw badRequest('Choose active teams of this season')
+    if (eligible.length !== teams.length) {
+      const held = new Set(eligible.map(team => team.id))
+      throw badRequest(
+        `${await teamNames(
+          trx,
+          teams.filter(id => !held.has(id))
+        )} cannot be drafted for. A team must play in a division of this season, and belong to this league or be managed by that division.`
+      )
+    }
   }
   await trx.deleteFrom('draft_teams').where('draft_id', '=', draft.id).execute()
   if (teams.length > 0)

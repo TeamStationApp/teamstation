@@ -321,6 +321,8 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
     '/parent-previews': {
       post: {
         summary: 'Review all management parent changes before consent',
+        description:
+          'A team attached to a division also plays in it. The `explanation` has a line for each effect, then for each division a team stops or starts playing in. A team that would play in two divisions of one season answers 409, unless the same batch takes it out of the other one.',
         security: [{ bearer: [] }],
         requestBody: body({
           type: 'object',
@@ -338,7 +340,7 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
           'Apply a current preview; either endpoint admin may unlink, attachment needs both sides',
         security: [{ bearer: [] }],
         description:
-          'Parent changes affect inherited roles only. Competition membership, schedules and results are preserved.',
+          'Parent changes affect inherited roles, and a team attached to a division also plays in it: its participation is added, or made active again. A team moved between two divisions of one season in one batch stops playing in the one it leaves; one that plays in another division of that season otherwise answers 409. Detaching alone leaves participation. Rosters, schedules and results are preserved.',
         requestBody: body({
           type: 'object',
           required: ['actions', 'expected'],

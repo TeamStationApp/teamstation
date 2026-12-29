@@ -3,6 +3,7 @@ import type { Kysely } from 'kysely'
 import { conflict, notFound } from '../../common/errors'
 import { makeId } from '../../common/ids'
 import type { Database } from '../db/database'
+import { addManagement } from './participation'
 
 /** Identity merging cannot silently choose a different management lineage. */
 export async function mergeParents(
@@ -63,13 +64,12 @@ export async function mergeParents(
     .deleteFrom('division_team_parents')
     .where('team_id', '=', fromId)
     .execute()
+  // The survivor's own among them, so it plays in every one.
+  await addManagement(
+    db,
+    divisions.map(divisionId => ({ teamId: intoId, divisionId }))
+  )
   if (from.kind === 'full') {
-    if (divisions.length > 0)
-      await db
-        .insertInto('division_team_parents')
-        .values(divisions.map(id => ({ division_id: id, team_id: intoId })))
-        .onConflict(oc => oc.columns(['division_id', 'team_id']).doNothing())
-        .execute()
     const roles = await db
       .selectFrom('scope_roles')
       .selectAll()
