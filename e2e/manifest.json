@@ -8541,6 +8541,74 @@
       "file": "e2e/tests/app-shell/lists/long-lists-phone.e2e.ts"
     },
     {
+      "id": "app-shell/lists/tab-page-end#desktop",
+      "title": "The last card of a tab page shows its whole shadow in a browser, and pages that slide are still cut off at the sides",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/TabPages.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "app-shell/lists/tab-page-end",
+      "file": "e2e/tests/app-shell/lists/tab-page-end.e2e.ts"
+    },
+    {
+      "id": "app-shell/lists/tab-page-end#phone",
+      "title": "The last card of a tab page shows its whole shadow in a browser, and pages that slide are still cut off at the sides",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/TabPages.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "app-shell/lists/tab-page-end",
+      "file": "e2e/tests/app-shell/lists/tab-page-end.e2e.ts"
+    },
+    {
       "id": "app-shell/maps/frame-policy#event-map-leaflet",
       "title": "The field, venue and event maps draw in their sandboxed frame under the page policy, and a frame that cannot start shows a panel",
       "kind": "e2e",

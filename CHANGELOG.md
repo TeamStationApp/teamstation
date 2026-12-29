@@ -16,6 +16,7 @@
 - changed: Test infrastructure: the schedule tests read their pages through Mason's own steps, so the Auto-Scheduler, field, venue, division, practice, league teams and sponsor tests run on the shared mesh browsers, and a read Mason cannot serve yet names its Mason gap
 - fixed: A name that League, Team or Division Settings could not save says why under the Name field, instead of only at the foot of the page, and on a phone a screen reader says it too
 - fixed: After a name save in League, Team or Division Settings that got no answer, the old name can be saved again
+- fixed: In a browser, the last card of a page's tab shows its whole shadow, instead of having it cut off along the bottom
 - fixed: Adding an existing player from Set Team Rosters or Coach Game says who was notified once the add reaches the server, also when the add was made offline
 - fixed: On a tablet or computer, Coach Game's confirmations stand above its Cancel and Save Rosters buttons instead of over them
 - changed: On a player's page, the cards stand a little farther apart, the same distance as the page's side margins on a phone

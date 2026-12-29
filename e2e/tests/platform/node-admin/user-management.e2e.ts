@@ -55,6 +55,10 @@ const ACCOUNT_ROW = `Account, ${NODE_ADMIN}`
 const ACCOUNT_BUTTON = [ACCOUNT_ROW, `${ACCOUNT_ROW}, notifications waiting`]
 /** Those dots: drawn by what other worlds on the stack hold, not this one. */
 const PENDING_DOTS = ['notification-pending-dot', 'notification-row-dot']
+/** The caret of the search field in focus blinks, which would move a picture. */
+const HIDE_CARET = `{ const style = document.createElement('style')
+    style.textContent = '* { caret-color: transparent !important; }'
+    document.head.appendChild(style) }`
 const TABS = ['Recent Logins', 'Recent Sessions', 'User List']
 const REFUSED = 'Only node administrators can open User Management.'
 const SESSION_GAP = '120 minutes'
@@ -418,13 +422,14 @@ export default defineHarness({
       // A secondary address finds Raines, with Add Person's line under him.
       await fillField(web, 'Find a person', search)
       await waitForText(web, hawks)
+      await web.m.evalBrowserScript({ script: HIDE_CARET })
       await ctx.checkpoint('user-list-results', {
         expect: [
           { text: 'Tim Raines' },
           { text: holding(search) },
           { text: holding(hawks) }
         ],
-        golden: await worldGolden(web, world)
+        golden: await worldGolden(web, world, [], PENDING_DOTS)
       })
       await web.m.tapOn({ text: 'Tim Raines', timeout: 15_000 })
       await waitForText(web, 'Unverified')
@@ -435,7 +440,7 @@ export default defineHarness({
           { text: exactly('Division · Member') },
           { text: exactly('League · Following') }
         ],
-        golden: await worldGolden(web, world)
+        golden: await worldGolden(web, world, [], PENDING_DOTS)
       })
       // A row opens its team.
       await tapButtonStarting(web, hawks)
