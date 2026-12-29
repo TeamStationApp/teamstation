@@ -149,13 +149,16 @@ async function signedIn(
       // window, so nothing under it can be masked by a selector (maestro-d
       // masks only elements). The scenario has kept the seed's names out of
       // view (`clearOfSeed`, `dragToQuarter`); what still differs is the coach's avatar in the
-      // header, tinted from his id, and the status bar's clock.
+      // header, tinted from his id, and on Android the status bar's clock: an
+      // iPhone's status bar is not compared.
       return {
         ...masks,
         excludeIosStatusBar: true,
         maxDifferingPercent: 0.5,
         reason:
-          "the dimmed page under the picker keeps the coach's avatar, tinted from his id, and the phone's clock, which no selector reaches while the picker is up"
+          ctx.surface === 'ios-app'
+            ? "the dimmed page under the picker keeps the coach's avatar, tinted from his id, which no selector reaches while the picker is up"
+            : "the dimmed page under the picker keeps the coach's avatar, tinted from his id, and the phone's clock, which no selector reaches while the picker is up"
       }
     },
     dragToQuarter: async label => {
