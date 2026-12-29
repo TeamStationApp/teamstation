@@ -36,6 +36,7 @@ import {
   pitchingTotals
 } from '../../common/replay/replayBoxScore'
 import { exitWipes, SCOREBOARD_BOARD_SIZE } from '../../common/scoreboard'
+import type { StatFlags } from '../../common/statFlags'
 import { wallAt, type WallTimeline } from '../../common/wallTimeline'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { livePlaybackRetryDelay } from '../player/liveRejoin'
@@ -68,8 +69,9 @@ import {
 } from '../scoreboard/scoreboardSocket'
 import {
   replayBattingLabels,
-  replayBoxLabels,
-  replayPitchingLabels
+  replayBoxLabelsFor,
+  replayPitchingFigures,
+  replayPitchingLabelsFor
 } from '../screens/boxScoreLabels'
 import { StatsKey } from '../screens/StatsKey'
 import {
@@ -1961,35 +1963,28 @@ export function TvPlayer({
                       />
                       <StatRow
                         name="Pitching"
-                        values={replayPitchingLabels}
+                        values={replayPitchingLabelsFor(box.statFlags)}
                         heading
                       />
                       {box[side].pitching.map(player => (
                         <StatRow
                           key={player.id}
                           name={player.name}
-                          values={[
-                            player.ip,
-                            player.h,
-                            player.r,
-                            player.er,
-                            player.bb,
-                            player.k,
-                            player.hbp ?? '—',
-                            player.pc ?? '—',
-                            player.strikes ?? '—'
-                          ]}
+                          values={replayPitchingFigures(player, box.statFlags)}
                         />
                       ))}
                       {box[side].pitching.length > 0 && (
-                        <TvPitchingTotal rows={box[side].pitching} />
+                        <TvPitchingTotal
+                          rows={box[side].pitching}
+                          flags={box.statFlags}
+                        />
                       )}
                     </View>
                   ))}
                 </View>
                 <StatsKey
                   kind="box"
-                  columns={replayBoxLabels}
+                  columns={replayBoxLabelsFor(box.statFlags)}
                   color="#fff"
                   fontSize={28}
                 />
@@ -2029,25 +2024,17 @@ function TvBattingTotal({
 }
 
 function TvPitchingTotal({
-  rows
+  rows,
+  flags
 }: {
   rows: Parameters<typeof pitchingTotals>[0]
+  /** The columns the game's rules call for; Baseball's when absent. */
+  flags?: StatFlags
 }): React.ReactElement {
-  const total = pitchingTotals(rows)
   return (
     <StatRow
       name="Totals"
-      values={[
-        total.ip,
-        total.h,
-        total.r,
-        total.er,
-        total.bb,
-        total.k,
-        total.hbp ?? '—',
-        total.pc ?? '—',
-        total.strikes ?? '—'
-      ]}
+      values={replayPitchingFigures(pitchingTotals(rows), flags)}
     />
   )
 }

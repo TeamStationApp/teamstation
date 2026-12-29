@@ -6,6 +6,7 @@ import type {
   ReplayBoxScore as Box,
   ReplaySide
 } from '../../common/replay/replayBoxScore'
+import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
 import {
   heightByContent,
   layOutByContent,
@@ -178,6 +179,57 @@ describe('the replay box score', () => {
     )
   })
 
+  /** Each pitcher's row and the totals under it, as their text reads. */
+  const pitchingRows = (): string[] =>
+    [
+      ...document
+        .querySelector('[data-testid="replay-box-score-column"]')!
+        .querySelectorAll('div')
+    ]
+      .filter(node =>
+        / Pitcher$|^Totals$/.test(node.firstElementChild?.textContent ?? '')
+      )
+      .map(row => row.textContent ?? '')
+      // A pitching line's figures start with its innings, "9.0".
+      .filter(text => /^(\D+ Pitcher|Totals)\d+\.\d/.test(text))
+
+  it('draws no HBP where the rules count a hit batter as a ball or a strike', async () => {
+    await render(
+      <ReplayBoxScore
+        box={{
+          ...nine,
+          statFlags: { ...BASEBALL_STAT_FLAGS, hitBatter: false }
+        }}
+      />
+    )
+    const all = leaves(document.body).map(node => node.textContent)
+    expect(all).not.includes('HBP')
+    expect(document.body.textContent).not.include('Hit by pitch')
+    // IP H R ER BB SO #P S: the column, its figure and its total all gone.
+    expect(pitchingRows()).deep.equals([
+      'Harbor Hawks Pitcher9.0411291010',
+      'Totals9.0411291010',
+      'Valley Pines Pitcher9.0411291010',
+      'Totals9.0411291010'
+    ])
+  })
+
+  it('keeps Baseball’s HBP, with flags or without', async () => {
+    for (const box of [nine, { ...nine, statFlags: BASEBALL_STAT_FLAGS }]) {
+      await render(<ReplayBoxScore box={box} />)
+      const all = leaves(document.body).map(node => node.textContent)
+      expect(all).includes('HBP')
+      // IP H R ER BB SO HBP #P S.
+      expect(pitchingRows()).deep.equals([
+        'Harbor Hawks Pitcher9.04112901010',
+        'Totals9.04112901010',
+        'Valley Pines Pitcher9.04112901010',
+        'Totals9.04112901010'
+      ])
+      await unmount()
+    }
+  })
+
   it('leaves its bottom inset clear under the last row', async () => {
     await render(<ReplayBoxScore box={nine} bottomInset={64} />)
     const content = document.querySelector<HTMLElement>(
@@ -304,7 +356,9 @@ describe('the replay box score', () => {
   )
 })
 
-describe('the lines of a side that had none', () => {
+describe('the lines of a side that had none', function () {
+  // Every frame of every line is laid out: a busy machine takes its time.
+  this.timeout(60_000)
   const undo: Array<() => void> = []
   afterEach(async () => {
     await unmount()

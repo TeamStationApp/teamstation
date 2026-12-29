@@ -25,8 +25,9 @@ import { useStateMotion } from '../components/stateMotion'
 import { useInsets } from '../platform/safeArea'
 import {
   replayBattingLabels,
-  replayBoxLabels,
-  replayPitchingLabels
+  replayBoxLabelsFor,
+  replayPitchingFigures,
+  replayPitchingLabelsFor
 } from '../screens/boxScoreLabels'
 import { StatsKey } from '../screens/StatsKey'
 import { scoringSurface as surface } from '../theme/scoringSurface'
@@ -220,33 +221,24 @@ export const ReplayBoxScore = React.memo(function ReplayBoxScore(
             hitting.k
           ])}
         </Reveal>
-        {heading(`${side.name} pitching`, 'Pitcher', replayPitchingLabels)}
+        {heading(
+          `${side.name} pitching`,
+          'Pitcher',
+          replayPitchingLabelsFor(box.statFlags)
+        )}
         <Reveal shown={side.pitching.length > 0} eases>
           {side.pitching.map(line =>
             row(`p${line.id}`, line.current, [
               nameCell(line.id, line.name),
-              text(line.ip),
-              text(line.h),
-              text(line.r),
-              text(line.er),
-              text(line.bb),
-              text(line.k),
-              text(line.hbp ?? '—'),
-              text(line.pc ?? '—'),
-              text(line.strikes ?? '—')
+              ...replayPitchingFigures(line, box.statFlags).map(figure =>
+                text(figure)
+              )
             ])
           )}
-          {totalsRow(`p-totals-${side.name}`, [
-            throwing.ip,
-            throwing.h,
-            throwing.r,
-            throwing.er,
-            throwing.bb,
-            throwing.k,
-            throwing.hbp ?? '—',
-            throwing.pc ?? '—',
-            throwing.strikes ?? '—'
-          ])}
+          {totalsRow(
+            `p-totals-${side.name}`,
+            replayPitchingFigures(throwing, box.statFlags)
+          )}
         </Reveal>
       </View>
     )
@@ -338,7 +330,11 @@ export const ReplayBoxScore = React.memo(function ReplayBoxScore(
           {team(box.home)}
         </View>
       </ScrollView>
-      <StatsKey kind="box" columns={replayBoxLabels} color={surface.text} />
+      <StatsKey
+        kind="box"
+        columns={replayBoxLabelsFor(box.statFlags)}
+        color={surface.text}
+      />
     </ScrollView>
   )
 })

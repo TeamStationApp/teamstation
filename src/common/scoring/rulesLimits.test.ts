@@ -18,7 +18,9 @@ import { type PresetId, PRESETS } from '../gameRules/presets'
 import type { GameRules, RunsPerHalfInning } from '../gameRules/types'
 import { gumboViolations } from '../gumbo/validate'
 import { asGumboPlay, type GumboPlay } from '../gumboPlay'
+import { replayBoxScore } from '../replay/replayBoxScore'
 import { completeHalves } from '../sponsors/halves'
+import { BASEBALL_STAT_FLAGS } from '../statFlags'
 import { userIdOfGumbo } from '../userId'
 import type { ScoringAction } from './actions'
 import { applyAction } from './apply'
@@ -2063,5 +2065,19 @@ describe('rule choices left to game start', function () {
     const begun = after(gameUnder(choosing({ homeRuns: 'choose' })), ball)
     expect(currentSetupError(begun)).equals(undefined)
     expect(applyAction(begun, ball, live).problems).deep.equals([])
+  })
+})
+
+describe('the replay box score’s columns', function () {
+  it('carries the game’s flags: no HBP where a hit batter is a ball or strike', function () {
+    const flags = replayBoxScore(gameUnder(IPRIDE_C)).statFlags
+    expect(flags?.hitBatter).equals(false)
+    expect(flags?.illegalPitch).equals(true)
+  })
+
+  it('carries Baseball’s flags for a Baseball game', function () {
+    expect(
+      replayBoxScore(gameUnder(BASEBALL_GAME_RULES)).statFlags
+    ).deep.equals(BASEBALL_STAT_FLAGS)
   })
 })

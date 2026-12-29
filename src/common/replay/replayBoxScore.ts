@@ -9,6 +9,7 @@ import {
   type Side
 } from '../scoring/state'
 import { addStatCount, inningsPitched } from '../statExtras'
+import { type StatFlags, statFlagsOf } from '../statFlags'
 import { namesOf } from './replayNames'
 
 /**
@@ -75,6 +76,11 @@ export interface ReplayBoxScore {
    * the lines count only the scored plays, and the earlier innings are blank.
    */
   from: { inning: number; half: 'top' | 'bottom' } | null
+  /**
+   * The columns the game's rules call for (`statFlagsOf` its locked rules);
+   * absent, Baseball's.
+   */
+  statFlags?: StatFlags
 }
 
 function playsOf(state: GameState): GamePlay[] {
@@ -348,7 +354,12 @@ export function replayBoxScore(
       errors: totals.errors
     }
   }
-  return { away: side('away'), home: side('home'), from }
+  return {
+    away: side('away'),
+    home: side('home'),
+    from,
+    statFlags: statFlagsOf(rulesOf(state).rules)
+  }
 }
 
 /** A side's batting added up, for the line under its batters. */

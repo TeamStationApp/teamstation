@@ -8315,7 +8315,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             '`board` (version and timestamped scoreboard states), `line` ' +
             '(version, team names and timestamped inning lines), `initial` ' +
             '(the native pregame box or null), `boxes` (timestamped player ' +
-            'statistics or an availability message), and `source` (authorized ' +
+            'statistics or an availability message; each box carries `statFlags`, `hitBatter` false where the game\u2019s rules count a hit batter as a ball or a strike, so its HBP column is hidden), and `source` (authorized ' +
             'plays, currentPlay and generation for replay, named as the public ' +
             'reads them), with `readerNames` (gumbo id to full name) for the ' +
             'players the caller may read in full, as the events read answers ' +
