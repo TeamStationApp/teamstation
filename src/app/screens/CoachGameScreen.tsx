@@ -1720,6 +1720,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       </HeldSheet>
       <SuccessToast
         notice={toast}
+        covers={covers}
         // A phone's stands clear of the editor's footer as it is.
         clear={
           phone
