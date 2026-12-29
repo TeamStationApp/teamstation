@@ -11,6 +11,7 @@ const appHelpers = [
   'src/test/fakeScoreboardSocket.ts',
   'src/test/gridDraws.ts',
   'src/test/PagedListStandIn.tsx',
+  'src/test/peopleRows.tsx',
   'src/test/responderDrag.ts',
   'src/test/scoringHelpers.ts'
 ]
