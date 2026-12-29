@@ -1,3 +1,4 @@
+import { gumboOfUserId, userIdOfGumbo } from '../../common/userId'
 import { sha256Hex, utf8 } from '../walkup/localFileId'
 import { CacheUrl } from './cacheUrl'
 import {
@@ -193,6 +194,112 @@ export interface LocalPlayer {
   body: string
 }
 
+/** What the phone knows of a player it made, or an existing one it added. */
+export interface MadePlayer {
+  /** The server's gumbo id for him; null until his create has landed. */
+  serverId: number | null
+  /** The server's user id for him; null until his create has landed. */
+  userId: string | null
+  /**
+   * The user id his card is known by: the one his entry had as the phone
+   * first held it. Landing keeps it.
+   */
+  cardId: string
+}
+
+/** The players the phone made, by the gumbo id it gave each. */
+export type PlayersMade = ReadonlyMap<number, MadePlayer>
+
+/** Nobody made: the one empty map, so that nothing is drawn again for it. */
+export const NO_PLAYERS_MADE: PlayersMade = new Map()
+
+/** Each map's phone ids by the server's gumbo id, worked out once a map. */
+const madeByServerId = new WeakMap<
+  PlayersMade,
+  ReadonlyMap<number, readonly number[]>
+>()
+const NOT_MADE: readonly number[] = []
+
+/**
+ * The phone's gumbo ids for the player `gumboId` is, by any of their ids: one
+ * for each time the phone made or added them, so more than one for a person
+ * added to two teams, once those adds have landed on one server id. None for
+ * anybody else. The first is the same whichever id is asked.
+ */
+export function madeIdsOf(
+  made: PlayersMade,
+  gumboId: number
+): readonly number[] {
+  if (made.size === 0) return NOT_MADE
+  let landed = madeByServerId.get(made)
+  if (landed == null) {
+    const found = new Map<number, number[]>()
+    for (const [localId, { serverId }] of made) {
+      if (serverId == null) continue
+      const ids = found.get(serverId)
+      if (ids == null) found.set(serverId, [localId])
+      else ids.push(localId)
+    }
+    landed = found
+    madeByServerId.set(made, landed)
+  }
+  const player = made.get(gumboId)
+  if (player != null && player.serverId == null) return [gumboId]
+  return landed.get(player?.serverId ?? gumboId) ?? NOT_MADE
+}
+
+/** The player made on this phone whom it gave the user id `userId`. */
+export function madeByUserId(
+  made: PlayersMade,
+  userId: string
+): MadePlayer | undefined {
+  if (made.size === 0) return undefined
+  try {
+    const localId = gumboOfUserId(userId)
+    return localId == null ? undefined : made.get(localId)
+  } catch {
+    // Not an id the phone gives.
+    return undefined
+  }
+}
+
+/** The user id of a stored roster entry. */
+function userIdIn(body: string): string | null {
+  try {
+    const entry = JSON.parse(body) as { userId?: unknown } | null
+    return typeof entry?.userId === 'string' ? entry.userId : null
+  } catch {
+    return null
+  }
+}
+
+/** `players` as `PlayersMade`: `held` itself while they are the same. */
+function playersMadeOf(
+  players: readonly LocalPlayer[],
+  held: PlayersMade
+): PlayersMade {
+  let same = players.length === held.size
+  const made = new Map<number, MadePlayer>()
+  for (const { localId, serverId, body } of players) {
+    const entered = userIdIn(body)
+    const before = held.get(localId)
+    const player: MadePlayer = {
+      serverId,
+      userId: serverId == null ? null : entered,
+      // One who had landed before the store opened is known by the id the
+      // phone gave him: what his entry had at first is not kept.
+      cardId:
+        before?.cardId ??
+        (serverId == null ? entered : null) ??
+        userIdOfGumbo(localId)
+    }
+    same &&=
+      before?.serverId === player.serverId && before.userId === player.userId
+    made.set(localId, player)
+  }
+  return same ? held : made
+}
+
 /**
  * One transaction on the cache: a document and the queued write that made
  * it commit together, or neither does.
@@ -285,6 +392,12 @@ export interface DocumentStore {
     key: string,
     document: ServerDocument
   ) => Promise<StoredDocument>
+  /**
+   * The players the phone made, at once: as the store opened, and since then
+   * as the last transaction to commit left them, before its caller hears. The
+   * same map until something in it changes.
+   */
+  playersMade: () => PlayersMade
   /** Runs `work` as one transaction, after any other. */
   atomically: <T>(work: (tx: CacheTransaction) => Promise<T>) => Promise<T>
   close: () => Promise<void>
@@ -637,7 +750,23 @@ const OUTBOX_COLUMNS: Record<string, string> = {
   log: 'log'
 }
 
-function transactionOf(tx: SqlTransaction): CacheTransaction {
+async function localPlayersIn(tx: SqlTransaction): Promise<LocalPlayer[]> {
+  const rows = await tx.execute(
+    'SELECT local_id, server_id, team_id, body FROM local_players'
+  )
+  return rows.map(row => ({
+    localId: Number(row.local_id),
+    serverId: row.server_id == null ? null : Number(row.server_id),
+    teamId: String(row.team_id),
+    body: String(row.body)
+  }))
+}
+
+/** `playersChanged` hears that a player the phone made came, landed or went. */
+function transactionOf(
+  tx: SqlTransaction,
+  playersChanged: () => void
+): CacheTransaction {
   return {
     read: async key => await readIn(tx, key),
     forget: async key => {
@@ -732,23 +861,15 @@ function transactionOf(tx: SqlTransaction): CacheTransaction {
         idempotencyKey
       ])
     },
-    localPlayers: async () =>
-      (
-        await tx.execute(
-          'SELECT local_id, server_id, team_id, body FROM local_players'
-        )
-      ).map(row => ({
-        localId: Number(row.local_id),
-        serverId: row.server_id == null ? null : Number(row.server_id),
-        teamId: String(row.team_id),
-        body: String(row.body)
-      })),
+    localPlayers: async () => await localPlayersIn(tx),
     forgetLocalPlayer: async localId => {
+      playersChanged()
       await tx.execute('DELETE FROM local_players WHERE local_id = ?', [
         localId
       ])
     },
     addLocalPlayer: async player => {
+      playersChanged()
       await tx.execute(
         `INSERT INTO local_players (local_id, server_id, team_id, body)
          VALUES (?, ?, ?, ?)`,
@@ -756,6 +877,7 @@ function transactionOf(tx: SqlTransaction): CacheTransaction {
       )
     },
     landPlayer: async (localId, serverId, body) => {
+      playersChanged()
       await tx.execute(
         'UPDATE local_players SET server_id = ?, body = ? WHERE local_id = ?',
         [serverId, body, localId]
@@ -884,14 +1006,20 @@ export async function openCacheStore(
   // One transaction at a time, whatever the executor does about overlap.
   let tail: Promise<unknown> = Promise.resolve()
   const serially = async <T>(
-    work: (tx: SqlTransaction) => Promise<T>
+    work: (tx: SqlTransaction) => Promise<T>,
+    committed: () => void = () => undefined
   ): Promise<T> => {
     // `tail` never rejects: a failed transaction does not stop the next.
-    const run = tail.then(async () => await executor.transaction(work))
+    const run = tail.then(async () => {
+      const answer = await executor.transaction(work)
+      committed()
+      return answer
+    })
     tail = run.catch(() => undefined)
     return await run
   }
 
+  let made = NO_PLAYERS_MADE
   await serially(async tx => {
     for (const statement of SCHEMA) await tx.execute(statement)
     for (const [table, column, type] of ADDED_COLUMNS) {
@@ -916,6 +1044,7 @@ export async function openCacheStore(
       await tx.execute(`PRAGMA user_version = ${TESS_PURGED_VERSION}`)
     }
     await upgradeSchedule(tx)
+    made = playersMadeOf(await localPlayersIn(tx), NO_PLAYERS_MADE)
   })
 
   let closed: Promise<void> | undefined
@@ -987,8 +1116,25 @@ export async function openCacheStore(
         await evictQueried(tx, key)
         return (await readIn(tx, key))!
       }),
-    atomically: async work =>
-      await serially(async tx => await work(transactionOf(tx))),
+    playersMade: () => made,
+    atomically: async work => {
+      let changed = false
+      let next = NO_PLAYERS_MADE
+      return await serially(
+        async tx => {
+          const answer = await work(
+            transactionOf(tx, () => {
+              changed = true
+            })
+          )
+          if (changed) next = playersMadeOf(await localPlayersIn(tx), made)
+          return answer
+        },
+        () => {
+          if (changed) made = next
+        }
+      )
+    },
     close,
     destroy: async () => {
       await close()

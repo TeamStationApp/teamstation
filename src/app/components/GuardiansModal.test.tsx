@@ -16,6 +16,8 @@ import { layOutAll, preferMotion } from '../../test/gameFormDom'
 import { endModalAnimations } from '../../test/heldSheets'
 import { steadily } from '../../test/steadyClock'
 import { HeldSheet } from '../scoring/useHeldSheet'
+import type { PlayersMade } from '../sync/cacheStore'
+import { CachingClient } from '../sync/cachingClient'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { GuardiansModal } from './GuardiansModal'
@@ -186,6 +188,94 @@ describe('GuardiansModal', function () {
       root?.unmount()
     })
     root = undefined
+  })
+
+  it('reads the guardians of a player this phone made once they have landed, with what is typed kept, and never offers them as their own', async function () {
+    const temporary = userIdOfGumbo(5001)
+    const own = userIdOfGumbo(7)
+    let made: PlayersMade = new Map([
+      [5001, { serverId: null, userId: null, cardId: temporary }]
+    ])
+    const listeners = new Set<() => void>()
+    const phone = new CachingClient({
+      baseUrl: 'http://x/api/v1',
+      openCache: async () => {
+        throw new Error('no file')
+      }
+    })
+    const client = Object.assign(phone, fakeClient([g1], [], []), {
+      playersMade: () => made,
+      subscribeOutbox: (listener: () => void) => {
+        listeners.add(listener)
+        return () => {
+          listeners.delete(listener)
+        }
+      },
+      guardians: async (_teamId: string, id: string) => {
+        if (id === temporary) throw new HttpError('unavailable', 'Not yet')
+        return [g1]
+      }
+    }) as unknown as TeamStationClient
+    await render(
+      <GuardiansModal
+        client={client}
+        teamId="t1"
+        playerId={temporary}
+        playerName="Pat P"
+        onClose={() => undefined}
+      />
+    )
+    expect(text()).includes('Cannot load the guardians.')
+    const field = document.querySelector('input')!.getAttribute('aria-label')!
+    await type(field, 'Pat')
+    made = new Map([[5001, { serverId: 7, userId: own, cardId: temporary }]])
+    await act(async () => {
+      for (const listener of [...listeners]) listener()
+      await delay(20)
+    })
+    await settle(400)
+    expect(text()).includes('Gale Guardian')
+    expect(text()).not.includes('Cannot load the guardians.')
+    expect(document.querySelector('input')!.value).equals('Pat')
+    expect(text().split('Pat P'), 'in the title alone').has.length(2)
+  })
+
+  it('adds somebody else this phone made by the server’s id, where they landed after the team was read', async function () {
+    const added: Added[] = []
+    const phone = new CachingClient({
+      baseUrl: 'http://x/api/v1',
+      openCache: async () => {
+        throw new Error('no file')
+      }
+    })
+    // Blair B is on the team as read under the phone's id, 20.
+    const made: PlayersMade = new Map([
+      [
+        20,
+        {
+          serverId: 902,
+          userId: userIdOfGumbo(902),
+          cardId: userIdOfGumbo(20)
+        }
+      ]
+    ])
+    const client = Object.assign(phone, fakeClient([], added, []), {
+      playersMade: () => made
+    }) as unknown as TeamStationClient
+    await render(
+      <GuardiansModal
+        client={client}
+        teamId="t1"
+        playerId={userIdOfGumbo(7)}
+        playerName="Pat P"
+        onClose={() => undefined}
+      />
+    )
+    await type('E-mail address or name', 'bla')
+    await press('Add Blair B')
+    expect(added).deep.equals([
+      { who: { userId: userIdOfGumbo(902) }, kind: 'guardian' }
+    ])
   })
 
   it('lists guardians and family with their kind, and removes one', async function () {

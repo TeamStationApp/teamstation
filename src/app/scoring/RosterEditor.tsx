@@ -71,6 +71,13 @@ import { edgeMarginRem } from '../layout/margins'
 import { lstrings, plural, sprintf } from '../locales/strings'
 import type { Insets } from '../platform/insets'
 import { useInsets } from '../platform/safeArea'
+import {
+  playersMadeBy,
+  rostersFor,
+  serverUserId,
+  switchedOffFor,
+  usePlayersMade
+} from '../sync/useOffline'
 import { type Theme, useTheme } from '../theme/ThemeContext'
 import { shortPlayerNames, withRosterDetails } from './currentSetup'
 import { EasedMessage } from './EasedMessage'
@@ -251,6 +258,8 @@ export function useRosterEditorState(asked: boolean): {
   }, [])
   return { now, onState, question: rosterQuestion(now.current) }
 }
+/** A team with no roster read, and nobody created on it. */
+const NO_ROSTER: readonly RosterEntry[] = []
 /** The heights under which the Defense tab, and any other, is crowded. */
 const CROWDED_DEFENSE = 440
 const CROWDED = 330
@@ -484,6 +493,10 @@ export function RosterEditor({
   const [draft, setDraft] = useState(() =>
     copyState(initialDraft?.draft ?? state.session)
   )
+  const draftNow = useRef(draft)
+  draftNow.current = draft
+  /** The players this phone made: the lists here may name one by either id. */
+  const made = usePlayersMade(client)
   const [side, setSide] = useState<Side>(
     fixedSide ?? initialDraft?.side ?? defaultSide ?? battingSide(state.session)
   )
@@ -559,7 +572,7 @@ export function RosterEditor({
   }>()
   // People added here through Add Existing Player, by user id: on the
   // roster or in the game now, though their ids may still be the phone's.
-  const [joined, setJoined] = useState<ReadonlySet<string>>(new Set())
+  const [joinedHere, setJoinedHere] = useState<ReadonlySet<string>>(new Set())
   // Pool players added here, whom the game's guests do not list yet.
   const [pooled, setPooled] = useState<
     ReadonlyMap<number, RosterEntry['bats']>
@@ -575,8 +588,8 @@ export function RosterEditor({
   // the screen opens the editor again over it.
   const [base, setBase] = useState(() => initialDraft?.base ?? state.session)
   const openedOver = base
-  const [exclusions, setExclusions] = useState(
-    unrostered ?? { away: [], home: [] }
+  const [exclusions, setExclusions] = useState(() =>
+    switchedOffFor(unrostered ?? { away: [], home: [] }, made, draft)
   )
   // The lists as last set, between renders: a second change made while the
   // first is still out builds on the first.
@@ -603,7 +616,7 @@ export function RosterEditor({
     setImportNote(undefined)
     setRefused(undefined)
     setCreated({})
-    setJoined(new Set())
+    setJoinedHere(new Set())
     setPooled(new Map())
   }
   // What a request sent before a redraw, or a Cancel, answers is about a
@@ -614,7 +627,8 @@ export function RosterEditor({
     setDrawn(redraws)
     drafts.current = { ...drafts.current, redraws }
     addedNote.current = undefined
-    setDraft(copyState(initialDraft?.draft ?? state.session))
+    const opened = initialDraft?.draft ?? state.session
+    setDraft(copyState(opened))
     setBase(initialDraft?.base ?? state.session)
     setNextBatter(initialDraft?.nextBatter)
     setRunners(initialDraft?.runners ?? [])
@@ -626,13 +640,35 @@ export function RosterEditor({
       }
     }
     // An availability change still out answers for the lists before these.
-    setExclusions(unrostered ?? { away: [], home: [] })
+    setExclusions(
+      switchedOffFor(unrostered ?? { away: [], home: [] }, made, opened)
+    )
     setRosterProblem(undefined)
     startOver()
   }
+  // Both rosters as every reader here takes them: as read, with who was
+  // created here since, and one row for each player this phone made, by the
+  // id the draft holds him by.
+  const joined = useMemo(
+    () => rostersFor(rosters, created, made, draft, exclusions),
+    [rosters, created, made, draft, exclusions]
+  )
+  const joinedNow = useRef(joined)
+  joinedNow.current = joined
+  /** The server's `lists`, naming each player by the id his row has. */
+  const listsNow = useCallback(
+    (lists: Unrostered): Unrostered =>
+      switchedOffFor(
+        lists,
+        playersMadeBy(client),
+        draftNow.current,
+        exclusionsNow.current
+      ),
+    [client]
+  )
   useEffect(() => {
-    if (unrostered != null) setExclusions(unrostered)
-  }, [unrostered])
+    if (unrostered != null) setExclusions(listsNow(unrostered))
+  }, [unrostered, listsNow])
   const applyAvailability = (
     previous: ScoringSessionState,
     lists: Unrostered
@@ -640,8 +676,13 @@ export function RosterEditor({
     const next = copyState(previous)
     const entries = (of: Side, local: boolean): ScoringRosterEntry[] =>
       gameRosterEntries(next, of, local)
-    const roster = (of: Side): readonly ScoringRosterEntry[] =>
-      rosters?.[next.gameData.teams[of].id] ?? entries(of, false)
+    const roster = (of: Side): readonly ScoringRosterEntry[] => {
+      const { id } = next.gameData.teams[of]
+      // With no roster read, who was created here is not all of it.
+      return rosters?.[id] == null
+        ? entries(of, false)
+        : (joinedNow.current?.[id] ?? [])
+    }
     const setup = reconcileRoster(
       setupOf(next),
       next.gameData.teams,
@@ -661,7 +702,7 @@ export function RosterEditor({
   ): Promise<void> => {
     if (onRosteredChange == null) return
     setRosterProblem(undefined)
-    const gumboId = rosters?.[draft.gameData.teams[side].id]?.find(
+    const gumboId = joined?.[draft.gameData.teams[side].id]?.find(
       row => row.userId === userId
     )?.gumboId
     const apply = (lists: Unrostered): void => {
@@ -691,7 +732,7 @@ export function RosterEditor({
     const request = ++rosterRequests.current
     const { redraws: under, discards } = drafts.current
     try {
-      const answer = await onRosteredChange(side, userId, rostered)
+      const answer = listsNow(await onRosteredChange(side, userId, rostered))
       if (under !== drafts.current.redraws) return
       // A change made since has an answer of its own, which may come first:
       // this one says only where its own player stands.
@@ -821,7 +862,7 @@ export function RosterEditor({
       if ('pendingRequestId' in answer) return 'pending'
       if (under.redraws !== drafts.current.redraws) return 'added'
       const { entry } = answer
-      setJoined(held => new Set(held).add(candidate.userId))
+      setJoinedHere(held => new Set(held).add(candidate.userId))
       if (client != null)
         forgetFound(client, draft.gameData.teams[side].id, candidate.userId)
       // Somebody on the roster already plays as it holds them, not as typed.
@@ -890,15 +931,15 @@ export function RosterEditor({
   // Everybody already in the game, either side or a guest, by user id: Add
   // Existing Player lists nobody of them.
   const inGame = useMemo(() => {
-    const ids = new Set(joined)
+    const ids = new Set(joinedHere)
     for (const id of Object.keys(draft.gameData.players))
       try {
-        ids.add(userIdOfGumbo(Number(id)))
+        ids.add(serverUserId(made, userIdOfGumbo(Number(id))))
       } catch {
         // Not a gumbo id: nobody a search lists.
       }
     return ids
-  }, [draft.gameData.players, joined])
+  }, [draft.gameData.players, joinedHere, made])
   // The draft as its reader may read it now, for what the sheet draws.
   const readable = useMemo(
     () =>
@@ -909,10 +950,10 @@ export function RosterEditor({
   )
   const names = useMemo(
     () =>
-      rosters == null
+      joined == null
         ? readable.gameData.players
-        : withRosterDetails(readable, rosters).gameData.players,
-    [readable, rosters]
+        : withRosterDetails(readable, joined).gameData.players,
+    [readable, joined]
   )
   // The field's cards name each player as the scoring screen's field does.
   const fieldNames = useMemo(
@@ -923,7 +964,7 @@ export function RosterEditor({
     fieldNames.get(id) ?? names[id].fullName
   // The plan's rows: his side's batting order, each batter by who he is.
   const planBatters = useMemo(() => {
-    const players = planLineup(draft, side)
+    const players = planLineup(draft, side, made)
     return team.battingOrder
       .filter(id => draft.gameData.players[id] != null)
       .map((id, at) => ({
@@ -932,7 +973,7 @@ export function RosterEditor({
         name: names[id].fullName,
         jersey: names[id].jersey
       }))
-  }, [draft, side, team.battingOrder, names])
+  }, [draft, side, team.battingOrder, names, made])
   const place: RosterMoves['place'] = (
     id,
     index,
@@ -1092,22 +1133,12 @@ export function RosterEditor({
     fontSize: 14
   }
   const teamId = draft.gameData.teams[side].id
-  const heldRoster = rosters?.[teamId]
-  const createdHere = created[teamId]
-  // The team's roster as the editor shows it: what was read, and the players
-  // created here since. Scan matches against the same list.
-  const teamRoster = useMemo(() => {
-    const read = heldRoster ?? []
-    return [
-      ...read,
-      ...(createdHere ?? []).filter(
-        entry => !read.some(held => held.userId === entry.userId)
-      )
-    ]
-  }, [heldRoster, createdHere])
+  // The team's roster as the editor shows it. Scan matches against the same
+  // list.
+  const teamRoster = joined?.[teamId] ?? NO_ROSTER
   const rosterRows = useMemo(
-    () => editRosterRows(teamRoster, readable, side),
-    [teamRoster, readable, side]
+    () => editRosterRows(teamRoster, readable, side, made),
+    [teamRoster, readable, side, made]
   )
   // A scan can answer after its sheet was closed, and the draft it was read
   // into cancelled or drawn again.
