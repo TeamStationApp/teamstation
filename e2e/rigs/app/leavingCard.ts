@@ -73,34 +73,38 @@ export async function leavingFrames(web: MasonPage): Promise<LeavingFrame[]> {
 
 /**
  * The frames in which the leaving card lost more than a pixel and the card
- * below it stood still.
+ * below it stood still in the page. In the window it can move all the same,
+ * as the page is scrolled.
  */
-export function heldFrames(
-  frames: ReadonlyArray<readonly [number, number, number, ...number[]]>
-): string[] {
-  return frames.slice(1).flatMap(([at, height, below], index) => {
-    const [, before, stood] = frames[index]
+export function heldFrames(frames: readonly LeavingFrame[]): string[] {
+  return frames.slice(1).flatMap(([at, height, , below], index) => {
+    const [, before, , stood] = frames[index]
     return before - height > 1 && below >= stood
       ? [
-          `at ${Math.round(at)} ms ${before} became ${height}, below at ${below}`
+          `at ${Math.round(at)} ms ${before} became ${height}, below at ${below} in the page`
         ]
       : []
   })
 }
 
-/** A dismissal before the cards below moved with it: every second frame. */
-const HELD_EVERY_SECOND: Array<[number, number, number]> = [
-  [375.2, 218, 444.2],
-  [407.7, 203.5, 429.2],
-  [425.6, 176.4, 402.2],
-  [441.9, 136.7, 402.2],
-  [454.9, 103.6, 330.2],
-  [477.4, 76.2, 330.2],
-  [491.4, 54.1, 280.2],
-  [506.5, 36.9, 280.2],
-  [525.8, 23.7, 250.2],
-  [542.2, 14.1, 250.2],
-  [559.1, 7.5, 234.2]
+/**
+ * A card accepted as the page scrolls, recorded before the cards below moved
+ * with it: held in the page every second frame, and in the window hardly ever.
+ */
+const HELD_EVERY_SECOND: LeavingFrame[] = [
+  [1426.6, 284, 470.2, 510.2],
+  [1444.9, 265, 470.2, 510.2],
+  [1462.6, 229.8, 416.2, 456.2],
+  [1474.8, 178.3, 416.2, 456.2],
+  [1494, 135, 313.2, 361.2],
+  [1509.9, 99.5, 304.2, 361.2],
+  [1527.5, 70.7, 232.2, 297.2],
+  [1547.7, 48.1, 224.2, 297.2],
+  [1563.5, 31, 175.2, 257.2],
+  [1579.1, 18.4, 167.2, 257.2],
+  [1595.6, 9.8, 138.2, 236.2],
+  [1607.9, 4.4, 129.2, 236.2],
+  [1633.9, 1.5, 112.2, 227.2]
 ]
 
 /**
@@ -111,7 +115,7 @@ export function movedWithLeaving(frames: LeavingFrame[], what: string): void {
   expect(
     heldFrames(HELD_EVERY_SECOND),
     'the check catches cards held every second frame'
-  ).has.length(4)
+  ).has.length(6)
   const shrinks = frames
     .slice(1)
     .filter(([, height], index) => frames[index][1] - height > 1)
