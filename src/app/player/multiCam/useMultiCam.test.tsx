@@ -12,6 +12,7 @@ import {
   type VideoSummary
 } from '../../../common/api'
 import type { WallAnchor } from '../../../common/wallTimeline'
+import { onSteadyClock } from '../../../test/steadyClock'
 import { ThemeProvider } from '../../theme/ThemeContext'
 import { NativeVideoHandle } from '../nativeVideoHandle'
 import { setTracing } from '../playerTrace'
@@ -140,6 +141,11 @@ afterEach(async function () {
   host?.remove()
   host = undefined
 })
+
+// The suites that wait run on the steady clock, each test held to its own
+// timeout by it. The hook and the fake players read the time as they go, so
+// both keep it by that clock. `scrubSeeks` alone spaces a drag's seeks by the
+// machine's: a test of a drag that seeks twice belongs in `scrubSeeks.test.ts`.
 
 describe('playback control visibility deadline', function () {
   it('hides at two seconds and refreshes the whole interval on interaction', async function () {
@@ -386,6 +392,8 @@ describe('useMultiCam moving tiles by hand', function () {
 })
 
 describe('useMultiCam', function () {
+  onSteadyClock({ holdTimeouts: true })
+
   it('opens every tile at its own place on the one clock, and plays them', async function () {
     const { tiles } = await grid()
     // Two minutes into the take: A two minutes in, B one.
@@ -1232,6 +1240,8 @@ describe('useMultiCam', function () {
 })
 
 describe('useMultiCam scrubbing on the bottom row (U14)', function () {
+  onSteadyClock({ holdTimeouts: true })
+
   /** Lets an animation frame or two go by. */
   const frame = async (): Promise<void> => {
     await act(async () => {
@@ -1387,6 +1397,8 @@ const twoQuickRetries = (asks: number): number | undefined =>
   asks < 2 ? 10 : undefined
 
 describe('useMultiCam on live angles', function () {
+  onSteadyClock({ holdTimeouts: true })
+
   // A began at the take's start and B a minute later. Each opens near its own
   // live edge: A 100 s in, B 30 s in, which is 90 s into the take.
   const live = {
@@ -1699,6 +1711,8 @@ describe('useMultiCam on live angles', function () {
 })
 
 describe('useMultiCam buffering', function () {
+  onSteadyClock({ holdTimeouts: true })
+
   // A is two minutes in at 120 s; B, which started a minute later, at 60 s.
 
   it('holds every tile until each holds five seconds, then plays them together', async function () {
@@ -2917,6 +2931,8 @@ describe('useMultiCam with a lone recording that has no start (M5, M8)', functio
 })
 
 describe('useMultiCam with a live camera behind the game (U27)', function () {
+  onSteadyClock({ holdTimeouts: true })
+
   /** Four-second fragments from the take's start, `seconds` of them in all. */
   const dated = (seconds: number): WallMapping =>
     fromFragments(
@@ -3993,6 +4009,8 @@ describe('useMultiCam with a live camera behind the game (U27)', function () {
 })
 
 describe('useMultiCam with one live angle on Safari’s own player', function () {
+  onSteadyClock({ holdTimeouts: true })
+
   /**
    * Safari's own player on a live stream: a seek lands `offSec` from where
    * it was sent — a segment's worth either way — a quarter second later,
@@ -4174,6 +4192,8 @@ describe('useMultiCam with one live angle on Safari’s own player', function ()
 })
 
 describe("useMultiCam stopping at a highlight's end (U10)", function () {
+  onSteadyClock({ holdTimeouts: true })
+
   const look = async (ms = 400): Promise<void> => {
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, ms))
@@ -4500,6 +4520,8 @@ describe('useMultiCam opening a tile’s source at its moment (openingSec)', fun
 })
 
 describe('useMultiCam in a hidden page (#709)', function () {
+  onSteadyClock({ holdTimeouts: true })
+
   /** A tile that plays by the clock and sends its events as a browser does. */
   class EventTile extends FakeTile {
     plays = 0
@@ -4939,6 +4961,8 @@ describe('useMultiCam in a hidden page (#709)', function () {
 })
 
 describe('useMultiCam refilling an Android tile that ran dry', function () {
+  onSteadyClock({ holdTimeouts: true })
+
   /** How often a joining tile is looked at (`useMultiCam.ts`). */
   const JOIN_POLL_MS = 30
   /** How far ahead a refilling tile is sent to join: lead, start, refill. */
