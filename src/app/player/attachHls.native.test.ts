@@ -641,6 +641,54 @@ describe('a phone watching a live game whose camera is away', function () {
       expect(sought(player)).deep.equals([15, 200, 200])
     })
 
+    it('U38 puts a picture paused before the absence back where it was paused, and leaves it paused', async function () {
+      const { handle, player } = await playingAt15()
+      handle.pause()
+      handle.appLeft(true)
+      returnAndFail(handle)
+      second()
+      expect(player.loads()).equals(1)
+      load(handle, 40)
+      handle.handleReadyForDisplay()
+      expect(sought(player)).deep.equals([15])
+      expect(handle.paused).equals(true)
+      // And again, when the load that put it there fails as well.
+      handle.handleSeek({ currentTime: 15, seekTime: 15 })
+      at(handle, 40)
+      handle.handleError(lost)
+      second()
+      load(handle, 41)
+      expect(sought(player)).deep.equals([15, 15])
+      expect(handle.paused).equals(true)
+    })
+
+    it('U38 puts a picture paused just after the return back where it was left, though the player had jumped', async function () {
+      const { handle, player } = await playingAt15()
+      leave(handle)
+      handle.appReturned()
+      at(handle, 28)
+      handle.pause()
+      handle.handleError(lost)
+      second()
+      expect(player.loads()).equals(1)
+      load(handle, 40)
+      handle.handleReadyForDisplay()
+      expect(sought(player)).deep.equals([15])
+      expect(handle.paused).equals(true)
+    })
+
+    it('U38 loads a failed paused picture again from its place when it is played', async function () {
+      const { handle, player } = await playingAt15()
+      handle.pause()
+      handle.appLeft(true)
+      returnAndFail(handle)
+      await handle.play()
+      expect(player.loads()).equals(1)
+      opened(handle)
+      expect(sought(player)).deep.equals([15])
+      expect(handle.paused).equals(false)
+    })
+
     it('loads a stream that failed during the absence once on the return, and again only after 20 s with no picture', async function () {
       const { handle, player } = await playingAt15()
       second()
@@ -697,6 +745,43 @@ describe('a phone watching a live game whose camera is away', function () {
       opened(handle)
       expect(player.seeks).has.length(1)
       expect(player.seeks[0]).closeTo(85, 1)
+    })
+
+    describe('and a paused picture has none (U41)', function () {
+      it('is loaded again once where it was paused, and stays paused until it is played', async function () {
+        const { handle, player } = await playingAt15(() => now)
+        handle.pause()
+        handle.handlePlaybackState({ isPlaying: false, isSeeking: false })
+        handle.appLeft(true)
+        now += 90_000
+        handle.appReturned()
+        second()
+        expect(player.loads()).equals(1)
+        load(handle, 40)
+        handle.handleReadyForDisplay()
+        expect(sought(player)).deep.equals([15])
+        expect(handle.paused).equals(true)
+        for (let looks = 0; looks < 40; looks++) second()
+        expect(player.loads()).equals(1)
+        expect(handle.paused).equals(true)
+        await handle.play()
+        expect(handle.paused).equals(false)
+      })
+
+      it('leaves one that fails to the ladder, which loads it once', async function () {
+        const { handle, player } = await playingAt15(() => now)
+        handle.pause()
+        handle.appLeft(true)
+        now += 90_000
+        returnAndFail(handle)
+        second()
+        expect(player.loads()).equals(1)
+        load(handle, 40)
+        handle.handleReadyForDisplay()
+        second()
+        expect(player.loads()).equals(1)
+        expect(handle.paused).equals(true)
+      })
     })
 
     describe('and it plays on with no picture', function () {
@@ -846,6 +931,7 @@ describe('a phone watching a live game whose camera is away', function () {
         at(handle, 16)
         expect(player.loads()).equals(1)
         handle.appLeft(true)
+        // Long enough for the paused wait, not for the live watch's 20 s.
         now += 10_000
         handle.appReturned()
         expect(handle.interrupted).equals(true)

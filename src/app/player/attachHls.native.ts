@@ -208,10 +208,11 @@ export function attachHls(
   // the live watch does. It counts as failed until it has a picture, so the
   // watch loads again a load that says nothing; one that fails is the
   // ladder's, which can be a second load when no picture follows the error
-  // within its wait.
+  // within its wait. One that came back paused is loaded again as it stands,
+  // and nothing plays it.
   if (singleLive) {
-    handle.onUnseen = () => {
-      if (!intent.wantsToPlay()) return
+    handle.onUnseen = stands => {
+      if (!stands && !intent.wantsToPlay()) return
       failedAt = handle.currentTime
       onlyUnseen = true
       restart('stall_reload')
