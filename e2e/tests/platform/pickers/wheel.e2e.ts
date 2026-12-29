@@ -22,7 +22,7 @@ import {
   type WheelNode,
   wheelValue
 } from '../../../rigs/iosWheel'
-import { pinUnderHeader } from '../../../rigs/platform/existingPlayerNative'
+import { phoneScreen } from '../../../rigs/platform/existingPlayerNative'
 import { pinToPixel } from '../../../rigs/platform/pinnedPage'
 import { seedGolden } from '../../../rigs/platform/seedMasks'
 
@@ -360,7 +360,12 @@ export default defineHarness({
           drawnAt: 245
         })
       else if (ctx.surface === 'android-app')
-        await pinUnderHeader(p.m, 'Player Name Privacy.*', { gap: 0.115 })
+        await pinToPixel(p.m, 'Player Name Privacy.*', {
+          header: ['Back'],
+          // Where the pinned pictures have it, in pixels: 676 on the cloud
+          // phone's taller screen.
+          drawnAt: phoneScreen(await p.nodes())?.height === 2424 ? 676 : 578
+        })
       await p.tap('Player Name Privacy.*')
       await p.show('Show players as')
       const chosen = privacyLabels[2]

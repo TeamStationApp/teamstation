@@ -31,7 +31,7 @@ const TREE_DRAGS = 6
  * on the place, so they practically never all miss.
  */
 const PICTURE_MOVES = 48
-/** Drags in a row that end whole units off, before the page is given up. */
+/** Drags in a row that end whole points off, before the page is given up. */
 const STUCK_DRAGS = 3
 /**
  * The shortest drag, as a part of the screen's height: one of a few points is
@@ -44,9 +44,10 @@ const RUN = 0.07
  */
 const SHORT = { by: 1.3, within: 0.25 }
 /**
- * Milliseconds a drag takes for each unit. An iPhone's page starts to move at
- * the first step of the finger past ten points, so a quick drag loses a part
- * of a point more, and a slow one a pixel or none.
+ * Milliseconds a drag takes: `near` for each unit, `exact` for each point. An
+ * iPhone's page starts to move at the first step of the finger past ten
+ * points, so a quick drag loses a part of a point more, and a slow one a pixel
+ * or none. An Android phone's loses a few pixels more or fewer each time.
  */
 const PACE = { near: 4, exact: 60 }
 /**
@@ -65,6 +66,14 @@ const STILL_PICTURES = 6
 const EDGE = 2
 /** How far apart one colour of two pixels is, for them to be two colours. */
 const DIFFERENT = 40
+
+/**
+ * The tree's units in a point, to the nearest whole one: an iPhone's tree
+ * counts in points, and an Android phone's in pixels. A phone is about 400
+ * points wide.
+ */
+const inPoint = ({ width }: { width: number }): number =>
+  Math.max(1, Math.round(width / 400))
 
 /** What `pinToPixel` fails with where a page cannot be put in its place. */
 export class OutOfPlace extends Error {}
@@ -204,7 +213,7 @@ class PinnedPage {
       startY: from,
       endX: x,
       endY: to,
-      duration: Math.max(1000, length * pace)
+      duration: Math.max(1000, Math.round(length * pace))
     })
     await settle(this.m, 3000)
     return length
@@ -390,7 +399,11 @@ class PinnedPage {
       const units = Math.ceil(left() / now.scale)
       // Falls on the place only where the drag loses just this.
       if (!losses.has(units * now.scale - left())) continue
-      const length = await this.drag(now.place, units, PACE.exact)
+      const length = await this.drag(
+        now.place,
+        units,
+        PACE.exact / inPoint(now.place.screen)
+      )
       now = await this.drawn()
       if (left() === 0 && now.place.bar === small) return
       ended = `${left()} pixels from its place, the tab bar ${now.place.bar} where ${small} is wanted,`
@@ -399,7 +412,8 @@ class PinnedPage {
         this.learn(before.place, length, moved / now.scale)
       const lost = (units * now.scale - moved) % now.scale
       losses.add((lost + now.scale) % now.scale)
-      stuck = Math.abs(left()) < now.scale ? 0 : stuck + 1
+      const point = now.scale * inPoint(now.place.screen)
+      stuck = Math.abs(left()) < point ? 0 : stuck + 1
     }
   }
 }
