@@ -1,5 +1,5 @@
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react'
-import { Platform, Text, View } from 'react-native'
+import { Platform, Pressable, Text, View } from 'react-native'
 import Animated, {
   ReduceMotion,
   useAnimatedStyle,
@@ -11,6 +11,7 @@ import { scheduleOnRN } from 'react-native-worklets'
 import { EASE_OUT } from '../components/presenceMotion'
 import { Swapped, useSwappedOut } from '../components/Swapped'
 import type { ScoringFrame } from '../field/scoringFrame'
+import { lstrings } from '../locales/strings'
 import { type HeldGameControl, PARKED_GAME_MESSAGE } from '../sync/useOffline'
 import { useTheme } from '../theme/ThemeContext'
 import { HeldGameNotice } from './HeldGameNotice'
@@ -110,6 +111,10 @@ function shortDetail(notice: ScoringNotice): string {
     return notice.text === PARKED_GAME_MESSAGE
       ? 'Game changed on the server. Your edits are held here.'
       : 'Edits not sent. Tap for details.'
+  if (notice.kind === 'reread')
+    return 'Tap to read the game again. Unsaved changes are dropped.'
+  if (notice.text === lstrings.scoring_roster_conflict)
+    return lstrings.scoring_roster_conflict_short
   if (notice.text.startsWith('Not saved:'))
     return 'The server could not save these changes.'
   return 'A queued game update was reported.'
@@ -118,11 +123,14 @@ function shortDetail(notice: ScoringNotice): string {
 function NoticeText({
   notice,
   compact,
-  width
+  width,
+  top
 }: {
   notice: ScoringNotice
   compact?: string
   width: number
+  /** The bar's room over the words, where they are centred in it. */
+  top?: number
 }): React.ReactElement {
   const theme = useTheme()
   // Words that have given way to the next answer to no name.
@@ -147,6 +155,7 @@ function NoticeText({
     <View
       style={{
         height: NOTICE_TEXT_AREA,
+        ...(top == null ? {} : { marginTop: top }),
         justifyContent: 'center',
         paddingHorizontal: 8,
         paddingVertical: 4
@@ -198,11 +207,42 @@ interface Display {
   notice: ScoringNotice
   compact?: string
   held?: HeldGameControl
+  onReread?: () => void
+}
+
+/** A `reread` line, as a button: on its way out it answers no press. */
+function RereadButton({
+  hint,
+  shown,
+  onPress,
+  children
+}: {
+  hint: string
+  shown: boolean
+  onPress: () => void
+  children: React.ReactNode
+}): React.ReactElement {
+  const swappedOut = useSwappedOut()
+  return (
+    <Pressable
+      testID="gameReplacedMessage"
+      style={{ flex: 1 }}
+      accessibilityRole="button"
+      accessibilityLabel="Read the game again"
+      accessibilityHint={hint}
+      onPress={() => {
+        if (shown && !swappedOut) onPress()
+      }}
+    >
+      {children}
+    </Pressable>
+  )
 }
 
 /**
- * The scoring screen's notice, in the strip at the bottom of the window. It
- * slides up from the strip's bottom edge and back down, or, with Reduce
+ * A screen's one line of notice: the scoring screen's, in the strip at the
+ * bottom of the window, and Coach Game's, over the team's name in its header.
+ * It slides up from its place's bottom edge and back down, or, with Reduce
  * Motion on, fades in its place; new words cross-fade in a bar that stays.
  * On its way out it is drawn as it last was, and takes no taps. A held
  * game's notice stays while its sheet does, also past the end of the hold.
@@ -214,7 +254,9 @@ export function ScoringNoticeBar({
   compact,
   held,
   stands = false,
-  onSettled
+  onSettled,
+  onReread,
+  centred = false
 }: {
   frame: Pick<ScoringFrame, 'stripHeight' | 'stripTop' | 'fieldWidth'>
   reducedMotion: boolean
@@ -227,6 +269,10 @@ export function ScoringNoticeBar({
    */
   stands?: boolean
   onSettled: (arrived: boolean) => void
+  /** Reads the game again: what a press on a `reread` notice does. */
+  onReread?: () => void
+  /** Centres the words in the bar, rather than leaving its foot to an inset. */
+  centred?: boolean
 }): React.ReactElement | null {
   const theme = useTheme()
   const { stripHeight, stripTop, fieldWidth } = frame
@@ -235,7 +281,12 @@ export function ScoringNoticeBar({
   const given: Display | undefined =
     notice == null
       ? undefined
-      : { notice, compact, held: notice.kind === 'held' ? held : undefined }
+      : {
+          notice,
+          compact,
+          held: notice.kind === 'held' ? held : undefined,
+          onReread: notice.kind === 'reread' ? onReread : undefined
+        }
   // Its sheet would go in one frame with the notice that opened it.
   const kept = sheetDrawn && given?.held == null && last.current?.held != null
   if (given != null && !kept) last.current = given
@@ -268,6 +319,8 @@ export function ScoringNoticeBar({
   const current = last.current
   if (current == null || !(shown || drawn)) return null
   const report = shown && current.notice.kind === 'report'
+  const onPress = current.onReread
+  const pressed = current.held != null || onPress != null
   const words = (
     <Swapped swapKey={current.compact ?? current.notice.text}>
       <NoticeText
@@ -275,17 +328,20 @@ export function ScoringNoticeBar({
         notice={current.notice}
         compact={current.compact}
         width={fieldWidth}
+        top={centred ? (stripHeight - NOTICE_TEXT_AREA) / 2 : undefined}
       />
     </Swapped>
   )
   return (
     <Animated.View
       testID={report ? 'scoringNotice' : undefined}
-      accessibilityLiveRegion={report ? 'polite' : undefined}
+      accessibilityLiveRegion={
+        report || (shown && onPress != null) ? 'polite' : undefined
+      }
       accessibilityElementsHidden={!shown}
       importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
       aria-hidden={!shown}
-      pointerEvents={shown && current.held != null ? 'box-none' : 'none'}
+      pointerEvents={shown && pressed ? 'box-none' : 'none'}
       style={[
         {
           position: 'absolute',
@@ -301,10 +357,18 @@ export function ScoringNoticeBar({
       ]}
     >
       <Swapped
-        swapKey={current.held == null ? 'words' : 'held'}
+        swapKey={pressed ? current.notice.kind : 'words'}
         style={{ height: stripHeight }}
       >
-        {current.held == null ? (
+        {onPress != null ? (
+          <RereadButton
+            hint={current.notice.text}
+            shown={shown}
+            onPress={onPress}
+          >
+            {words}
+          </RereadButton>
+        ) : current.held == null ? (
           words
         ) : (
           <HeldGameNotice
