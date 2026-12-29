@@ -1344,10 +1344,7 @@ describe('drawnFrames', () => {
 function samplerDom(body: string): {
   window: JSDOM['window']
   frames: Array<() => void>
-  install: () => {
-    sample: () => void
-    stop: () => MotionSamples
-  }
+  install: () => Sampler
 } {
   const dom = new JSDOM(`<!doctype html><html><body>${body}</body></html>`, {
     runScripts: 'outside-only'
@@ -1391,15 +1388,91 @@ function samplerDom(body: string): {
     }
     return rect
   }
-  const install = (): { sample: () => void; stop: () => MotionSamples } => {
+  const install = (): Sampler => {
     window.eval(SAMPLER)
-    return (
-      window as unknown as {
-        __motion: { sample: () => void; stop: () => MotionSamples }
-      }
-    ).__motion
+    return (window as unknown as { __motion: Sampler }).__motion
   }
   return { window, frames, install }
+}
+
+interface Sampler {
+  sample: () => void
+  reset: () => void
+  halt: () => void
+  stop: () => MotionSamples
+}
+
+/** How deep an element stands: the document's own is at 0. */
+function depthOf(el: Element): number {
+  let depth = 0
+  for (let up = el.parentElement; up !== null; up = up.parentElement) depth++
+  return depth
+}
+
+/**
+ * `samplerDom` with a `ResizeObserver`, and `draw`, which draws one frame in
+ * the standard's order: the frame's callbacks, then the resizes in passes,
+ * each calling the observers in the order they were made, for the elements
+ * whose size changed and that stand deeper than the shallowest of the pass
+ * before. What is left over waits for the next frame. An element's size is
+ * its `data-rect`'s, or its own width once its style makes it a block, as the
+ * sampler's probes are.
+ */
+function resizingDom(body: string): ReturnType<typeof samplerDom> & {
+  draw: (frames?: number) => void
+  /** The elements observed now, by every observer not disconnected. */
+  observed: () => Element[]
+} {
+  const dom = samplerDom(body)
+  const { window, frames } = dom
+  const sizeOf = (el: Element): string => {
+    const rect = el.getAttribute('data-rect')
+    if (rect !== null) return rect.split(',').slice(2).join()
+    const { display, width } = (el as HTMLElement).style
+    return display === 'block' ? width : ''
+  }
+  // Each observer, in the order made: what it calls, and the size it last told of each element.
+  const observers: Array<{ tell: () => void; told: Map<Element, string> }> = []
+  class Observer {
+    private readonly told = new Map<Element, string>()
+    constructor(tell: () => void) {
+      observers.push({ tell, told: this.told })
+    }
+
+    observe(el: Element): void {
+      // Never told yet: the first frame tells it, whatever its size.
+      this.told.set(el, 'never')
+    }
+
+    disconnect(): void {
+      this.told.clear()
+    }
+  }
+  Object.assign(window, { ResizeObserver: Observer })
+  const drawOne = (): void => {
+    for (const run of frames.splice(0)) run()
+    for (let above = -1; ;) {
+      const pass = observers.flatMap(({ tell, told }) => {
+        const resized = [...told.keys()].filter(
+          el => depthOf(el) > above && sizeOf(el) !== told.get(el)
+        )
+        return resized.length === 0 ? [] : [{ tell, told, resized }]
+      })
+      if (pass.length === 0) return
+      above = Math.min(...pass.flatMap(({ resized }) => resized.map(depthOf)))
+      for (const { tell, told, resized } of pass) {
+        for (const el of resized) told.set(el, sizeOf(el))
+        tell()
+      }
+    }
+  }
+  return {
+    ...dom,
+    draw: (n = 1) => {
+      for (let i = 0; i < n; i++) drawOne()
+    },
+    observed: () => observers.flatMap(({ told }) => [...told.keys()])
+  }
 }
 
 describe('SAMPLER', () => {
@@ -1680,5 +1753,272 @@ describe('SAMPLER', () => {
     expect(frames).to.have.length(2)
     frames[1]()
     expect(frames).to.have.length(3)
+  })
+
+  it('reads each frame in its callback on a page with no ResizeObserver', () => {
+    const { window, frames, install } = samplerDom(
+      '<span data-rect="10,100,100,20">Saved</span>'
+    )
+    const motion = install()
+    expect(window.document.documentElement.children).to.have.length(2)
+    motion.reset()
+    for (let i = 0; i < 3; i++) frames.shift()!()
+    // The reset's own, one a frame, and the stop's own.
+    expect(motion.stop().frames).to.have.length(5)
+  })
+
+  describe('with a ResizeObserver', () => {
+    const nested = (levels: number, inner: string): string =>
+      '<div>'.repeat(levels) + inner + '</div>'.repeat(levels)
+
+    /**
+     * A page whose row stands at 300, with an element 10 levels down and one
+     * 25 down whose resizes move it, the sampler reset on it, and where each
+     * frame since drew the row.
+     */
+    function rowPage(): {
+      motion: Sampler
+      window: JSDOM['window']
+      draw: (frames?: number) => void
+      /** Resizes an element, `a` for the one 10 levels down, `b` for the one 25 down. */
+      resize: (id: 'a' | 'b') => void
+      move: (y: number) => void
+      /** Calls `then` at each resize of the element, not at the first call an observer always gets. */
+      onResize: (id: 'a' | 'b', then: () => void) => void
+      drawnAt: number[]
+    } {
+      const { window, install, draw } = resizingDom(
+        nested(10, '<div id="a" data-rect="0,0,20,20"></div>') +
+          nested(25, '<div id="b" data-rect="0,0,20,20"></div>') +
+          '<div id="row" data-rect="20,300,200,40">Row</div>'
+      )
+      const el = (id: string): Element => window.document.getElementById(id)!
+      const motion = install()
+      draw(3)
+      motion.reset()
+      const drawnAt: number[] = []
+      return {
+        motion,
+        window,
+        draw: (n = 1) => {
+          for (let i = 0; i < n; i++) {
+            draw()
+            drawnAt.push(el('row').getBoundingClientRect().top)
+          }
+        },
+        resize: id => {
+          el(id).setAttribute('data-rect', '0,0,20,24')
+        },
+        move: y => {
+          el('row').setAttribute('data-rect', `20,${y},200,40`)
+        },
+        onResize: (id, then) => {
+          let calls = 0
+          const { ResizeObserver } = window as unknown as {
+            ResizeObserver: new (tell: () => void) => {
+              observe: (el: Element) => void
+            }
+          }
+          new ResizeObserver(() => {
+            if (calls++ > 0) then()
+          }).observe(el(id))
+        },
+        drawnAt
+      }
+    }
+
+    /** Where each recorded frame has the row. */
+    const recorded = (s: MotionSamples): Array<number | undefined> => {
+      const id = Object.keys(s.tracks).find(k => s.tracks[k].label === 'Row')!
+      return seriesOf(s)
+        .get(id)!
+        .map(b => b?.[1])
+    }
+
+    const flagged = (s: MotionSamples): string[] =>
+      analyzeMotion(s).map(f => `${f.kind}: ${f.elements.join()}`)
+
+    it('does not record a place that a later observer puts right before the paint', () => {
+      const { motion, draw, resize, move, onResize, drawnAt } = rowPage()
+      onResize('b', () => {
+        move(300)
+      })
+      draw(2)
+      resize('b')
+      move(340)
+      draw(3)
+      const s = motion.stop()
+      expect(drawnAt).to.deep.equal([300, 300, 300, 300, 300])
+      expect(recorded(s)).to.deep.equal([300, ...drawnAt, 300])
+      expect(flagged(s)).to.deep.equal([])
+    })
+
+    it('times a frame by its callbacks, however long its layout takes', () => {
+      const { motion, window, draw, resize, onResize } = rowPage()
+      let now = 1000
+      Object.defineProperty(window.performance, 'now', { value: () => now })
+      onResize('b', () => {
+        now += 40
+      })
+      draw()
+      const times: number[] = []
+      for (const slow of [false, true, false]) {
+        now += 16
+        times.push(now)
+        if (slow) resize('b')
+        draw()
+      }
+      const { frames } = motion.stop()
+      expect(frames.slice(-4, -1).map(({ t }) => t)).to.deep.equal(times)
+    })
+
+    it('flags a place put right a frame late', () => {
+      const { motion, draw, move, drawnAt } = rowPage()
+      draw(2)
+      move(340)
+      draw()
+      move(300)
+      draw(2)
+      const s = motion.stop()
+      expect(drawnAt).to.deep.equal([300, 300, 340, 300, 300])
+      expect(recorded(s)).to.deep.equal([300, ...drawnAt, 300])
+      expect(flagged(s)).to.deep.equal(['snap: Row', 'snap: Row'])
+    })
+
+    it('leaves to the next frame what the browser would, and flags the jump drawn until then', () => {
+      const { motion, draw, resize, move, onResize, drawnAt } = rowPage()
+      // The row is put right by an observer of an element above the one whose
+      // resize moved it: the same frame has no pass left for it.
+      onResize('a', () => {
+        move(300)
+      })
+      onResize('b', () => {
+        move(340)
+        resize('a')
+      })
+      draw(2)
+      resize('b')
+      draw(3)
+      const s = motion.stop()
+      expect(drawnAt).to.deep.equal([300, 300, 340, 300, 300])
+      expect(recorded(s)).to.deep.equal([300, ...drawnAt, 300])
+      expect(flagged(s)).to.deep.equal(['snap: Row', 'snap: Row'])
+    })
+
+    it('records each frame once after a reset', () => {
+      const { motion, draw } = rowPage()
+      draw(4)
+      // The reset's own, one a frame, and the stop's own.
+      expect(motion.stop().frames).to.have.length(6)
+    })
+
+    it('keeps its probe unseen, off the body and out of the tracks, and takes it away', () => {
+      for (const end of ['stop', 'halt'] as const) {
+        const { window, install, draw, observed } = resizingDom(
+          '<span data-rect="10,100,100,20">Saved</span>'
+        )
+        const { body, documentElement } = window.document
+        let unwatched = 0
+        window.MutationObserver.prototype.disconnect = () => {
+          unwatched++
+        }
+        const motion = install()
+        draw(2)
+        expect(unwatched).to.equal(0)
+        const probe = documentElement.lastElementChild as HTMLElement
+        expect(probe).to.not.equal(body)
+        expect(body.children).to.have.length(1)
+        expect(observed()).to.have.length(2)
+        for (const el of observed()) expect(probe.contains(el)).to.equal(true)
+        const { position, width, height, visibility, pointerEvents } =
+          probe.style
+        expect({ position, width, height, visibility, pointerEvents }).to.eql({
+          position: 'fixed',
+          width: '1px',
+          height: '0px',
+          visibility: 'hidden',
+          pointerEvents: 'none'
+        })
+        if (end === 'stop')
+          expect(
+            Object.values(motion.stop().tracks).map(t => t.label)
+          ).to.deep.equal(['Saved'])
+        else motion.halt()
+        expect(observed()).to.deep.equal([])
+        expect(unwatched).to.equal(1)
+        expect(documentElement.lastElementChild).to.equal(body)
+        // Nothing of it runs on.
+        draw()
+        draw()
+        expect(documentElement.lastElementChild).to.equal(body)
+      }
+    })
+
+    it('leaves one probe and one running sampler after a second install', () => {
+      const { window, frames, install, draw, observed } = resizingDom(
+        '<span data-rect="10,100,100,20">Saved</span>'
+      )
+      install()
+      draw(2)
+      const motion = install()
+      draw(2)
+      expect(window.document.documentElement.children).to.have.length(3)
+      expect(observed()).to.have.length(2)
+      expect(frames).to.have.length(1)
+      motion.reset()
+      draw(3)
+      expect(motion.stop().frames).to.have.length(5)
+    })
+
+    it('records a frame that also resizes an element deeper than its probes', () => {
+      const { window, install, draw } = resizingDom(
+        nested(300, '<div id="deepest" data-rect="0,0,20,20"></div>')
+      )
+      const deepest = window.document.getElementById('deepest')!
+      const { ResizeObserver } = window as unknown as {
+        ResizeObserver: new (tell: () => void) => {
+          observe: (el: Element) => void
+        }
+      }
+      new ResizeObserver(() => undefined).observe(deepest)
+      const motion = install()
+      draw(2)
+      motion.reset()
+      for (const h of [21, 22, 23]) {
+        deepest.setAttribute('data-rect', `0,0,20,${h}`)
+        draw()
+      }
+      expect(motion.stop().frames).to.have.length(5)
+    })
+
+    it('reads a body that replaced the one it was installed on', () => {
+      const { window, install, draw } = resizingDom(
+        '<span data-rect="10,100,100,20">Saved</span>'
+      )
+      const { document } = window
+      const motion = install()
+      draw(2)
+      motion.reset()
+      const body = document.createElement('body')
+      body.innerHTML = '<span data-rect="10,100,100,20">Signed out</span>'
+      document.body.replaceWith(body)
+      draw()
+      const s = motion.stop()
+      const id = Object.keys(s.tracks).find(
+        k => s.tracks[k].label === 'Signed out'
+      )!
+      expect(seriesOf(s).get(id)!.map(Boolean)).to.deep.equal([
+        false,
+        true,
+        true
+      ])
+    })
+
+    it('answers for a page that draws no frame', () => {
+      const { motion } = rowPage()
+      const s = motion.stop()
+      expect(s.frames).to.have.length(2)
+      expect(changedAfterFirst(s)).to.equal(false)
+    })
   })
 })
