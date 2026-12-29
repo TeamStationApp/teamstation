@@ -9,7 +9,9 @@ import { readerPage } from './scoring/scoringPage'
  * meanings. What Mason cannot answer stays Blocked, naming its gap. A
  * browser with a page of its own keeps it.
  */
-export function withReader(session: WebSession): WebSession {
+export function withReader<Session extends Pick<WebSession, 'page' | 'web'>>(
+  session: Session
+): Session {
   try {
     if (session.page != null) return session
   } catch (error) {

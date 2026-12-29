@@ -23,7 +23,8 @@ export async function remoteUpdates(
   rig: ConcurrentScoringRig,
   subscribed: () => Promise<void>
 ): Promise<void> {
-  await rig.open()
+  // Scorer A's saves are read with their answers.
+  await rig.open({ bodiesOf: 0 })
   await subscribed()
   const [a, b] = rig.clients
   const card = '[data-testid="remote-scoring-updates"]'
@@ -36,26 +37,7 @@ export async function remoteUpdates(
     }, card)
   assert.equal(await panelText(0), '')
   assert.equal(await panelText(1), '')
-  // Each save's answer, as scorer A's page receives it, for the evidence.
-  const answers: Array<{ keys: string[]; scoringAuthorship: unknown }> = []
-  a.page!.on('response', response => {
-    if (
-      response.request().method() !== 'POST' ||
-      !new URL(response.url()).pathname.endsWith(
-        `/games/${rig.fixture.ids.game}/events`
-      )
-    )
-      return
-    response
-      .json()
-      .then((body: Record<string, unknown>) =>
-        answers.push({
-          keys: Object.keys(body),
-          scoringAuthorship: body.scoringAuthorship
-        })
-      )
-      .catch(() => undefined)
-  })
+  const since = await rig.network(0).mark()
   await rig.pitch(0, 'Ball')
   await b.m.assertVisible({ css: card, timeout: 10000 })
   assert.match(await panelText(1), /Ball/)
@@ -99,6 +81,25 @@ export async function remoteUpdates(
   assert.match(await panelText(1), /[^:]+: Undo — Ball/)
   assert.equal(saved.scoringAuthorship!.removals.at(-1)?.userId, author)
   assert(undoName != null)
+  // Each save's answer, as scorer A's page received it, for the evidence.
+  const events = `/games/${rig.fixture.ids.game}/events`
+  const saves = await rig.network(0).exchanges(
+    {
+      url: events,
+      method: 'POST',
+      where: request => new URL(request.url).pathname.endsWith(events)
+    },
+    { since, need: 'body' }
+  )
+  const answers = saves
+    .filter(({ response }) => response?.body != null)
+    .map(save => {
+      const body = rig.network(0).json(save) as Record<string, unknown>
+      return {
+        keys: Object.keys(body),
+        scoringAuthorship: body.scoringAuthorship
+      }
+    })
   await writeFile(
     rig.ctx.artifact('authorship-answer.json'),
     JSON.stringify(

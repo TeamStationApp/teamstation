@@ -15,6 +15,7 @@ import type { ScriptedPlace } from '../faults/standIns'
 import { clearSignInLimits, stackSql } from './coach/coachApp'
 import { scriptLiteral } from './pageScript'
 import { withReader } from './readerSession'
+import { uncaughtErrors } from './scoring/scoringPage'
 
 /**
  * The web app in this run's browser, signed in as a world's person the way
@@ -38,8 +39,8 @@ export interface EventWeb {
   m: any
   page: Page
   origin: string
-  /** Page errors seen since the session opened. */
-  errors: string[]
+  /** Every exception the pages have left uncaught since the session opened, read when it is called. */
+  errors: () => Promise<string[]>
   /** The JSON value of `expression`, run in the page through maestro-d. */
   evaluate: <T>(expression: string) => Promise<T>
   /** Waits until `expression` is true in the page. */
@@ -176,27 +177,6 @@ export async function scriptPlace(
   await control.call('PUT', 'places', { query, answer })
 }
 
-/**
- * What the page throws, as it throws it. A leased Mason browser tells no such
- * events: there a row that reads the list is Blocked, never told it is empty.
- */
-function pageErrors(page: Page): string[] {
-  const errors: string[] = []
-  try {
-    page.on('pageerror', (error: unknown) => {
-      errors.push(String(error))
-    })
-    return errors
-  } catch (gap) {
-    if (!(gap instanceof BlockedError)) throw gap
-    return new Proxy(errors, {
-      get() {
-        throw gap
-      }
-    })
-  }
-}
-
 /** Opens this run's browser on the stack, signed in as `account`. */
 export async function openEventWeb(
   ctx: HarnessContext,
@@ -210,7 +190,6 @@ export async function openEventWeb(
   await clearSignInLimits(ctx)
   const session = withReader(await ctx.browser(size, emulation))
   const { m, page } = session
-  const errors = pageErrors(page)
   const evaluate = async <T>(expression: string): Promise<T> => {
     const result = (await m.evalBrowserScript({
       script: `return JSON.stringify(${expression})`,
@@ -227,7 +206,7 @@ export async function openEventWeb(
     m,
     page,
     origin,
-    errors,
+    errors: async () => await uncaughtErrors(m),
     evaluate,
     wait: async (expression, timeoutMs = 30000) => {
       const end = Date.now() + timeoutMs

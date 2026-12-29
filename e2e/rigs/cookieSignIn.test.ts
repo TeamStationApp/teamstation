@@ -9,7 +9,7 @@ describe('signing a browser in by its session cookie', function () {
     const set: unknown[] = []
     const account = { email: 'scorer@example.test', password: 'invented' }
     const token = await signInByCookie(
-      { stack: { origin: 'https://stack.example.test' } } as any,
+      { stack: { origin: 'https://stack.example.test' } },
       {
         setCookies: async options => {
           set.push(options)

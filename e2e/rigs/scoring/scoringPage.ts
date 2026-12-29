@@ -132,6 +132,11 @@ const KEEP = `const keep = node => {
     return at === -1 ? window.qaKept.push(node) : at + 1
   }`
 
+/** Scrolls an element to the middle of the view at once. */
+const CENTRE = `node => {
+    node.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
+  }`
+
 /** The members of a puppeteer page whose reads are `WebSession.network`'s. */
 const NETWORK = new Set(['on', 'off', 'waitForRequest', 'waitForResponse'])
 
@@ -189,6 +194,9 @@ export function readerPage(web: MasonPage): Page {
             ? null
             : { x: r.x, y: r.y, width: r.width, height: r.height }
         }, element),
+      scrollIntoView: async () => {
+        await evaluate(sent(CENTRE), element)
+      },
       // The page lets go of it when it goes: nothing to release here.
       dispose: async () => undefined
     }

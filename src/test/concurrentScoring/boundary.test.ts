@@ -5,6 +5,7 @@ import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
+import type { NetworkLog } from '../../../e2e/core/networkLog'
 import type { TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { PlayFolder } from '../../common/scoring/document'
@@ -12,7 +13,7 @@ import { withReaderNames } from '../../common/scoring/readerNames'
 import type { StoredGame } from '../../common/scoring/session'
 import { setupOf } from '../../common/scoring/state'
 import { after, ball, game, TEAMS } from '../scoringGames'
-import { ConcurrentScoringRig } from './concurrentScoring'
+import { ConcurrentScoringRig, type ScoringClient } from './concurrentScoring'
 import type { E2eContext, FixtureManifest } from './context'
 
 describe('concurrent scoring saved-play checks', function () {
@@ -47,6 +48,67 @@ describe('concurrent scoring saved-play checks', function () {
   afterEach(async function () {
     await rm(directory, { recursive: true, force: true })
   })
+  it('hands out the network log of a browser client, and refuses for a phone', function () {
+    const network = {} as unknown as NetworkLog
+    rig.clients[0].network = network
+    assert.equal(rig.network(0), network)
+    assert.throws(() => rig.network(1), /client 1 is no browser/)
+  })
+
+  it('asks for response bodies only of the client whose answers are read', async function () {
+    const asked: unknown[] = []
+    class Opened extends ConcurrentScoringRig {
+      override async openClient(
+        role: string,
+        index: number,
+        bodies?: boolean
+      ): Promise<ScoringClient> {
+        return await super.openClient(role, index, bodies)
+      }
+    }
+    const opened = new Opened({
+      stack: { origin: 'https://stack.example.test' },
+      signIn: async () => undefined,
+      browser: async (_size: unknown, emulation: unknown) => {
+        asked.push(emulation)
+        return { m: { openBrowser: async () => undefined }, page: {} }
+      }
+    } as unknown as E2eContext)
+    opened.fixture = rig.fixture
+    await opened.openClient('scorer-a', 0, true)
+    await opened.openClient('scorer-b', 1)
+    assert.deepEqual(asked, [
+      { observeNetwork: 'bodies' },
+      { observeNetwork: true }
+    ])
+  })
+
+  it("prints each browser client's page errors, and fails on a log it cannot read", async function () {
+    let data: unknown = JSON.stringify([
+      { level: 'info', message: 'fine' },
+      { level: 'error', message: 'a line the page wrote' },
+      { level: 'exception', message: 'Error: boom' }
+    ])
+    const page = {} as unknown as NonNullable<ScoringClient['page']>
+    rig.clients[0] = { m: { getConsoleLogs: async () => ({ data }) }, page }
+    const printed: unknown[][] = []
+    const original = console.error
+    console.error = (...line: unknown[]) => {
+      printed.push(line)
+    }
+    try {
+      await rig.reportErrors()
+      assert.deepEqual(printed, [
+        ['Scoring client 0 error:', 'a line the page wrote'],
+        ['Scoring client 0 exception:', 'Error: boom']
+      ])
+      data = undefined
+      await assert.rejects(rig.reportErrors(), /no console log/)
+    } finally {
+      console.error = original
+    }
+  })
+
   const play = { about: { atBatIndex: 0 } }
   const stored: StoredGame = {
     plays: [play as StoredGame['plays'][number]],

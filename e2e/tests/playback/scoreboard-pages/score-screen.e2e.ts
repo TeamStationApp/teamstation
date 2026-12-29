@@ -325,16 +325,21 @@ async function scorerPath(ctx: HarnessContext): Promise<void> {
     await tap(runner, label)
   })
   await tap(runner, 'Save Rosters')
-  const saved = page.waitForResponse(
-    response =>
-      response.request().method() === 'POST' &&
-      // The save asks for its edits back: `…/events?answer=edits`.
-      new URL(response.url()).pathname.endsWith(`/games/${gameId}/events`) &&
-      response.status() === 200
-  )
+  const { network } = runner
+  const since = await network.mark()
   await tap(runner, 'Ball')
   await page.waitForSelector('[aria-label="Undo Ball"]')
-  await saved
+  // The save asks for its edits back: `…/events?answer=edits`.
+  const events = `/games/${gameId}/events`
+  const { response } = await network.waitForResponse(
+    {
+      url: events,
+      method: 'POST',
+      where: request => new URL(request.url).pathname.endsWith(events)
+    },
+    { since }
+  )
+  expect(response.status, 'the answer to the save').equals(200)
   await page.waitForFunction(
     () => document.querySelector('[data-testid="scoringSaveStatus"]') == null
   )
@@ -342,7 +347,9 @@ async function scorerPath(ctx: HarnessContext): Promise<void> {
   await web.m.back()
   // The Score screen stays mounted under the scorer: wait for the address.
   await pathIs(page, '/score-game')
-  expect(new URL(page.url()).pathname).equals(`/games/${gameId}/score-game`)
+  expect(new URL(await runner.web.url()).pathname).equals(
+    `/games/${gameId}/score-game`
+  )
   // Saving rosters and scoring the pitch both post to this route. Observe
   // the committed pitch even if the first successful POST saved the roster.
   // The protocol this checkout's app names: without it the read is refused

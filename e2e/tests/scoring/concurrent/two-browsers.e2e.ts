@@ -8,6 +8,7 @@ import { fourInnings } from '../../../../src/test/concurrentScoring/game'
 import { pendingStretch } from '../../../../src/test/concurrentScoring/pending'
 import { staleTail } from '../../../../src/test/concurrentScoring/staleTail'
 import { remoteUpdates } from '../../../../src/test/concurrentScoring/updates'
+import { frameJson } from '../../../core/networkLog'
 import {
   defineHarness,
   type HarnessContext,
@@ -64,6 +65,11 @@ function journey(
       await rig.capture('failure').catch(() => {})
       note({ status: 'failed', error: String(error) })
       throw error
+    } finally {
+      // For the run's log only: what it cannot read is said there.
+      await rig.reportErrors().catch((error: unknown) => {
+        console.error('Page errors not read:', String(error))
+      })
     }
   }
 }
@@ -88,59 +94,36 @@ const lineups: Journey = async rig => {
 }
 
 /**
- * Waits, once called, until both scorers' pages have subscribed to the game:
- * the server's `subscribed` frame on each, read from the page's own
- * websocket traffic. Set before the rig opens its clients.
+ * Waits until both scorers' pages have subscribed to the game: the server's
+ * `subscribed` frame on each, read from the browser's network log.
  */
-function bothSubscribed(rig: ConcurrentScoringRig): () => Promise<void> {
-  const subscriptions: Array<Promise<void>> = []
-  rig.onClient = async (page, index) => {
-    if (index > 1) return
-    const observer = await page.createCDPSession()
-    await observer.send('Network.enable')
-    subscriptions.push(
-      new Promise<void>(resolve => {
-        observer.on('Network.webSocketFrameReceived', ({ response }) => {
-          if (response.opcode !== 1) return
-          try {
-            const message = JSON.parse(response.payloadData)
-            if (
-              message.type === 'subscribed' &&
-              message.gameId === rig.fixture.ids.game
-            )
-              resolve()
-          } catch {
-            // The browser can also receive text frames from other sockets.
-          }
-        })
-      })
-    )
+async function bothSubscribed(rig: ConcurrentScoringRig): Promise<void> {
+  const subscribed = async (index: number): Promise<boolean> => {
+    const frames = await rig.network(index).frames({
+      url: '/socket',
+      where: ({ direction, payload }) =>
+        direction === 'received' && payload?.includes('"subscribed"') === true
+    })
+    return frames
+      .map(frameJson)
+      .some(
+        ({ type, gameId }) =>
+          type === 'subscribed' && gameId === rig.fixture.ids.game
+      )
   }
-  return async () => {
-    let clearDeadline: (() => void) | undefined
-    try {
-      await Promise.race([
-        Promise.all(subscriptions),
-        new Promise<never>((_resolve, reject) => {
-          const timeout = setTimeout(() => {
-            reject(
-              new Error('Both scorers must subscribe before the first pitch')
-            )
-          }, 20000)
-          clearDeadline = () => {
-            clearTimeout(timeout)
-          }
-        })
-      ])
-    } finally {
-      clearDeadline?.()
-    }
+  const end = Date.now() + 20000
+  while (!((await subscribed(0)) && (await subscribed(1)))) {
+    if (Date.now() > end)
+      throw new Error('Both scorers must subscribe before the first pitch')
+    await new Promise(resolve => setTimeout(resolve, 250))
   }
 }
 
 /** Remote updates, once both scorers' pages have subscribed to the game. */
 const updates: Journey = async rig => {
-  await remoteUpdates(rig, bothSubscribed(rig))
+  await remoteUpdates(rig, async () => {
+    await bothSubscribed(rig)
+  })
 }
 
 /**
@@ -149,9 +132,8 @@ const updates: Journey = async rig => {
  * other scorer's pitch reaches B and B draws no updates panel.
  */
 const shortWindowUpdates: Journey = async rig => {
-  const subscribed = bothSubscribed(rig)
   await rig.open()
-  await subscribed()
+  await bothSubscribed(rig)
   await rig.pitch(0, 'Ball')
   expect(await rig.summary(1)).includes('1 balls 0 strikes')
   const panel = await rig.clients[1].page!.evaluate(

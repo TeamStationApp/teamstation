@@ -10,6 +10,7 @@ import {
 } from '../../../../src/common/eventTime'
 import type { GameRequestTerms } from '../../../../src/common/gameApprovals'
 import type { FixtureManifest } from '../../../core/fixtures'
+import { exchangeLine } from '../../../core/networkLog'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import type { ScriptedPlace } from '../../../faults/standIns'
 import {
@@ -122,24 +123,10 @@ async function info(
     ctx,
     w.accounts[options.as ?? 'owner'],
     WINDOW,
-    { timeZone: options.zone ?? ZONE, beforeLoad: HOLD }
+    { timeZone: options.zone ?? ZONE, beforeLoad: HOLD, observeNetwork: true }
   )
   const { m } = web
   const id = (role: string): string => w.accounts[role].userId
-  // The API traffic the page saw, as evidence.
-  const network: string[] = []
-  web.page.on('response', (response: any) => {
-    if (
-      !/\/api\/v1\/(locations(?:\?|$)|events(?:\/|$)|game-requests(?:\/|$)|me\/notifications(?:\/|$)|games\/[^/]+\/(?:scheduling|events))/.test(
-        response.url()
-      )
-    )
-      return
-    const path = new URL(response.url())
-    network.push(
-      `$ browser ${response.request().method()} ${path.pathname}${path.search} ${response.status()}`
-    )
-  })
   const wait = async (expression: string): Promise<void> => {
     await web.wait(expression, 10000)
   }
@@ -307,11 +294,21 @@ async function info(
       await web.signInAs(w.accounts[role])
     },
     done: async () => {
+      // The API traffic the page saw, as evidence.
+      const network = (await web.session.network.exchanges({ url: '/api/v1/' }))
+        .filter(
+          ({ url, response }) =>
+            response != null &&
+            /\/api\/v1\/(locations(?:\?|$)|events(?:\/|$)|game-requests(?:\/|$)|me\/notifications(?:\/|$)|games\/[^/]+\/(?:scheduling|events))/.test(
+              url
+            )
+        )
+        .map(exchange => `$ browser ${exchangeLine(exchange)}`)
       writeFileSync(
         ctx.artifact(`browser-api.${ctx.scenarioId.split('#').at(-1)}.log`),
         network.join('\n') + '\n'
       )
-      expect(web.errors, 'No app JavaScript errors').to.deep.equal([])
+      expect(await web.errors(), 'No app JavaScript errors').to.deep.equal([])
       await web.session.close()
     }
   }

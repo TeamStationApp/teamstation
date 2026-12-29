@@ -147,6 +147,22 @@ describe('the scoring page over Mason', function () {
     ).includes('failed to find element matching selector #gone')
   })
 
+  it('scrolls an element into view at once', async function () {
+    const web = fakeMason('<p id="a">Ball</p><p id="b">Strike</p>')
+    web.window.eval(`(() => {
+      window.scrolled = []
+      Element.prototype.scrollIntoView = function (how) {
+        window.scrolled.push([this.id, how.behavior])
+      }
+    })()`)
+    const page = readerPage(web.session.web)
+    const strike = await page.$('#b')
+    await strike!.scrollIntoView()
+    expect(await page.evaluate('window.scrolled')).deep.equals([
+      ['b', 'instant']
+    ])
+  })
+
   it('reloads through Mason', async function () {
     const web = fakeMason()
     let reloaded = 0
