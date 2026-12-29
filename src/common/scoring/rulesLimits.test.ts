@@ -349,6 +349,14 @@ describe('the home-run limit', function () {
       const stored = scored.plays[1]
       expect(gumboViolations(stored)).deep.equals([])
       expect(stored.result.eventType).equals('ts_hr_over_limit')
+      // The highlight is the batter's: the catcher's putout is the engine's.
+      expect(
+        ((stored.credits ?? []) as unknown as Json[]).map(c => [
+          c.eventType,
+          c.head,
+          (c.credit as Json).role
+        ])
+      ).deep.equals([['ts_hr_over_limit', 'Home run over the limit', 'batter']])
       const storedRows = runnersOf(stored)
       expect(storedRows).length(1)
       expect((storedRows[0].details as Json).runner).deep.include({ id: 2 })
