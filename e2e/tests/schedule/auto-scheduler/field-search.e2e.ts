@@ -138,7 +138,11 @@ async function webSearch(ctx: HarnessContext): Promise<void> {
           // The header's link back to the Field Manager is not a venue row.
           .filter(name => name !== 'the Field Manager')
       )
-      expect(rows).deep.equals([names.park, ...MORE_PARKS])
+      // The world's four other leagues each claimed a park of the same name.
+      expect(rows).deep.equals([
+        ...Array.from({ length: 5 }, () => names.park),
+        ...MORE_PARKS
+      ])
       expect(rows.length).greaterThanOrEqual(10)
       const headers = await web.web.evaluate(() =>
         [...document.querySelectorAll('[role="heading"]')].map(node =>
@@ -186,8 +190,12 @@ async function phoneSearch(ctx: HarnessContext): Promise<void> {
   await m.tapOn({ text: 'Search venues', timeout: 15000 })
   await m.inputText({ text: names.park })
   await m.assertVisible({ text: literal(`Open ${names.park}`), timeout: 20000 })
-  await m.assertVisible({ text: `Open ${MORE_PARKS[0]}`, timeout: 20000 })
+  // Under the world's four other parks of the same name.
   await m.hideKeyboard()
+  await m.scrollUntilVisible({
+    element: { text: `Open ${MORE_PARKS[0]}` },
+    timeout: 20000
+  })
   const all = [names.park, ...MORE_PARKS]
   const distances = async (): Promise<string[]> =>
     (await nodesOf(m))
@@ -213,15 +221,14 @@ async function phoneSearch(ctx: HarnessContext): Promise<void> {
   }
   await gather()
   const last = MORE_PARKS[MORE_PARKS.length - 1]
-  if (!rows.includes(last)) {
-    await m.scrollUntilVisible({
-      element: { text: `Open ${last}` },
-      centerElement: true,
-      timeout: 20000
-    })
-    await m.waitForAnimationToEnd()
-    await gather()
-  }
+  // Read below the screen's end too, where it is not yet seen.
+  await m.scrollUntilVisible({
+    element: { text: `Open ${last}` },
+    centerElement: true,
+    timeout: 20000
+  })
+  await m.waitForAnimationToEnd()
+  await gather()
   await ctx.checkpoint(
     'ten-places-own-first',
     {
