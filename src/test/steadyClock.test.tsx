@@ -1,8 +1,15 @@
 import { expect } from 'chai'
-import { describe, it } from 'mocha'
+import { beforeEach, describe, it } from 'mocha'
+import React, { act } from 'react'
+import { createRoot } from 'react-dom/client'
 
 import { installFrameClock } from './frameClock'
-import { installSteadyClock, onSteadyClock, steadily } from './steadyClock'
+import {
+  holdTimeout,
+  installSteadyClock,
+  onSteadyClock,
+  steadily
+} from './steadyClock'
 
 const wait = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
@@ -193,5 +200,139 @@ describe('one test on the steady clock', function () {
     await wait(20)
     expect(ran).equals(false)
     expect(Object.getOwnPropertyDescriptor(performance, 'now')).deep.equals(now)
+  })
+})
+
+const OVER = 'Timeout of 500ms exceeded on the steady clock.'
+
+/** What `run` fails with, or undefined when it passes. */
+const failure = async (
+  run: Mocha.AsyncFunc,
+  self: Mocha.Context
+): Promise<string | undefined> =>
+  await run.call(self).then(
+    () => undefined,
+    (error: unknown) => (error as Error).message
+  )
+
+describe('a test held to its timeout on the steady clock', function () {
+  onSteadyClock()
+
+  /** A test of this body and timeout, held. */
+  const held = (
+    fn: Mocha.AsyncFunc,
+    timeout: () => number = () => 500
+  ): { fn: Mocha.AsyncFunc } => {
+    const test = { fn, timeout }
+    holdTimeout(test as unknown as Mocha.Runnable)
+    return test
+  }
+  const taking = (ms: number) => async (): Promise<void> => {
+    await wait(ms)
+  }
+
+  it('passes under it, and fails at it', async function () {
+    expect(await failure(held(taking(499)).fn, this)).equals(undefined)
+    expect(await failure(held(taking(500)).fn, this)).equals(OVER)
+  })
+
+  it('goes by the timeout set as the body runs, and by none at 0', async function () {
+    let ms = 100
+    const later = held(
+      async () => {
+        ms = 500
+        await wait(300)
+      },
+      () => ms
+    )
+    expect(await failure(later.fn, this)).equals(undefined)
+    const never = held(taking(60_000), () => 0)
+    expect(await failure(never.fn, this)).equals(undefined)
+  })
+
+  it('leaves the body’s own failure as it is, and puts the body back for a retry', async function () {
+    const body = async (): Promise<void> => {
+      await wait(3000)
+      throw new Error('its own')
+    }
+    const test = held(body)
+    expect(test.fn).not.equals(body)
+    expect(await failure(test.fn, this)).equals('its own')
+    expect(test.fn).equals(body)
+  })
+
+  it('holds a function it made to the new test’s limit alone, its body run once', async function () {
+    let runs = 0
+    const first = held(async () => {
+      runs++
+      await wait(600)
+    })
+    const retry = held(first.fn, () => 1000)
+    expect(await failure(retry.fn, this)).equals(undefined)
+    expect(runs).equals(1)
+    const short = held(retry.fn)
+    expect(await failure(short.fn, this)).equals(OVER)
+  })
+
+  it('ends a body inside act first, so that the next one draws', async function () {
+    let ended = false
+    const test = held(async () => {
+      await act(async () => {
+        await wait(3000)
+      })
+      ended = true
+    })
+    expect(await failure(test.fn, this)).equals(OVER)
+    expect(ended).equals(true)
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    await act(async () => {
+      root.render(<p>drawn</p>)
+    })
+    expect(host.textContent).equals('drawn')
+    await act(async () => {
+      root.unmount()
+    })
+  })
+})
+
+describe('a suite that holds its tests to their timeouts', function () {
+  onSteadyClock({ holdTimeouts: true })
+
+  const calling = function (this: Mocha.Context, done: Mocha.Done): void {
+    this.timeout(500)
+    setTimeout(done, 600)
+  }
+  beforeEach(function () {
+    const test = this.currentTest!
+    if (test.title.startsWith('leaves')) expect(test.fn).equals(calling)
+    if (!test.title.startsWith('fails')) return
+    const run = test.fn as Mocha.AsyncFunc
+    test.fn = async function (this: Mocha.Context) {
+      expect(await failure(run, this)).equals(OVER)
+    }
+  })
+
+  it('fails one that outruns its own', async function () {
+    this.timeout(500)
+    await wait(500)
+  })
+
+  it('passes one that does not', async function () {
+    this.timeout(500)
+    await wait(499)
+  })
+
+  it('leaves one that takes done as it is', calling)
+})
+
+describe('a suite that does not ask for it', function () {
+  onSteadyClock()
+
+  it('lets a test take longer than its timeout', async function () {
+    this.timeout(500)
+    const began = performance.now()
+    await wait(3000)
+    expect(performance.now() - began).equals(3000)
   })
 })
