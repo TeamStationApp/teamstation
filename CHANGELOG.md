@@ -7,6 +7,10 @@
 - changed: Test infrastructure: the tests of the sidebar's width, chat approval, the people picker, the roster and the scoring screen's framing run on shared browsers
 - changed: Test infrastructure: the runner uses Mason's 2.14.1 client, and a browser test reads what the page asked for, what it was answered and what its sockets carried from Mason's network log, so the tests that were waiting for that log run on the shared mesh browsers
 - changed: Add People eases what changes as you use it: the accounts found, those chosen, the messages, the roles Admin turns on and the buttons under them
+- changed: While scoring, the prompt over the field fades in and out, and eases to its new words and size
+- changed: While scoring, Done eases between dim and lit; on the phones so do the pitch, More and Ball in Play buttons
+- changed: While scoring, Done over the pitch buttons fades in and out; on the phones so does the walk-up song button
+- changed: The box score beside the field grows as a team's lineup arrives late
 - changed: On the Roster tab of a game's rosters, the players' cards stand as far apart as on the Lineup tab beside it, with the same margins at the sides
 - changed: A notice over the open rosters sheet lies over its bottom and moves nothing under it; Back, Cancel, the microphone and Save Rosters stand clear above it
 - changed: Tests: the tests of watching several cameras together move their own clock instead of waiting on the machine's, so the longest unit test file takes seconds instead of twelve minutes

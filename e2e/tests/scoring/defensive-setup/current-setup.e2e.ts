@@ -723,6 +723,14 @@ async function setLineup(page: Page, names: string[]): Promise<void> {
 async function text(page: Page): Promise<string> {
   return await page.evaluate(() => document.body.innerText)
 }
+/** Waits for words to have left the page: a prompt dismissed fades out first. */
+async function textGone(page: Page, words: string): Promise<void> {
+  await page.waitForFunction(
+    (words: string) => !document.body.innerText.includes(words),
+    {},
+    words
+  )
+}
 async function picture(page: Page, name: string): Promise<void> {
   // React Native Web slides its modal after layout; capture the painted state.
   await new Promise(resolve => setTimeout(resolve, 650))
@@ -838,7 +846,7 @@ export default defineHarness({
             slot
           )
           // Only a pitcher is waited for: the rest may stay empty.
-          expect(await text(page)).not.includes('Assign a pitcher')
+          await textGone(page, 'Assign a pitcher')
         }
         expect(await text(page)).not.includes('Assign a pitcher')
         await picture(page, 'complete-defense')
@@ -1048,9 +1056,7 @@ export default defineHarness({
               expect(await text(page)).includes('Only one player in lineup')
             } else await click(page, 'Back')
             await click(page, 'Accept Lineup')
-            expect(await text(page)).not.includes(
-              'Insufficient batting lineup.'
-            )
+            await textGone(page, 'Insufficient batting lineup.')
             await click(page, 'Ball')
             await page.waitForSelector('[aria-label*="1 balls"]')
           }

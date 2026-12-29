@@ -3,6 +3,19 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import {
+  expectWay,
+  framesOf,
+  heightByContent,
+  layOutByContent,
+  letsTapsBy,
+  pass,
+  strengthOf,
+  topByContent,
+  untilGone
+} from '../../test/easedIn'
+import { preferMotion } from '../../test/gameFormDom'
+import { steadily } from '../../test/steadyClock'
 import { changeTheme, ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
@@ -102,6 +115,7 @@ describe('scoring instruction and completion toast', function () {
     )!
     expect(done.style.backgroundColor).equals('rgb(36, 113, 61)')
     expect(host.querySelector('[aria-label="Finish at-bat"]')).equals(null)
+    await untilGone('Home run type: Home Run')
     await act(async () => {
       done.click()
     })
@@ -140,6 +154,7 @@ describe('scoring instruction and completion toast', function () {
     })
     expect(finished).equals(1)
     await render(<InstructionToast />)
+    await untilGone('Finish at-bat')
     expect(host.textContent).equals('')
   })
   it('renders phase guidance with theme colors, projected bounds and no countdown', async function () {
@@ -241,4 +256,389 @@ describe('scoring instruction and completion toast', function () {
     expect(getComputedStyle(box).pointerEvents).equals('none')
     expect(getComputedStyle(card).pointerEvents).not.equals('auto')
   })
+})
+
+describe('the prompt between its states', function () {
+  const undo: Array<() => void> = []
+  afterEach(() => {
+    while (undo.length > 0) undo.pop()!()
+  })
+  /** A page laid out by its content, with motion on. */
+  function begin(): void {
+    undo.push(preferMotion(false), layOutByContent())
+  }
+  const box = (): HTMLElement =>
+    host.querySelector<HTMLElement>('[data-testid="scoring-prompt"]')!
+  const all = (label: string): HTMLElement[] => [
+    ...host.querySelectorAll<HTMLElement>(`[aria-label="${label}"]`)
+  ]
+  const named = (label: string): HTMLElement => {
+    const found = all(label)
+    expect(found, label).has.length(1)
+    return found[0]
+  }
+  /** Every element that draws these words. */
+  const drawing = (words: string): HTMLElement[] =>
+    [...host.querySelectorAll<HTMLElement>('*')].filter(
+      node => node.children.length === 0 && node.textContent === words
+    )
+  const press = async (node: HTMLElement): Promise<void> => {
+    await act(async () => {
+      node.click()
+    })
+  }
+  const pointer = (node: Element): string =>
+    getComputedStyle(node).pointerEvents
+  it(
+    'fades out as it was last drawn, taking nothing, and comes back from where it is',
+    steadily(async () => {
+      begin()
+      const done: string[] = []
+      const shown = (
+        <InstructionToast
+          instruction="Insufficient batting lineup."
+          setup={{
+            message: 'Only one player in lineup',
+            onSetLineup: () => done.push('set'),
+            onAcceptLineup: () => done.push('accept')
+          }}
+          canFinish
+          onFinish={() => done.push('finish')}
+        />
+      )
+      await render(shown)
+      // What it is first drawn with stands at once.
+      expect(strengthOf(box())).equals(1)
+      const words = box().textContent
+      const height = heightByContent(box())
+      const buttons = ['Set Lineup', 'Accept Lineup', 'Finish at-bat']
+
+      await render(<InstructionToast />)
+      const leaving = box()
+      expect(leaving.getAttribute('aria-hidden')).equals('true')
+      expect(strengthOf(leaving), 'first frame').greaterThan(0.9)
+      for (const label of buttons) {
+        expect(letsTapsBy(named(label)), label).equals(true)
+        await press(named(label))
+        // Disabled, and drawn no darker for it.
+        expect(strengthOf(named(label)), label).equals(strengthOf(leaving))
+      }
+      expect(done).deep.equals([])
+      await pass(32)
+      const part = strengthOf(leaving)
+      expect(part).within(0.01, 0.99)
+      expect(leaving.textContent).equals(words)
+      expect(heightByContent(leaving)).equals(height)
+
+      await render(shown)
+      expect(box(), 'the same prompt').equals(leaving)
+      expect(strengthOf(box()), 'from where it is').closeTo(part, 0.05)
+      expect(box().getAttribute('aria-hidden')).not.equals('true')
+      for (const label of buttons) await press(named(label))
+      expect(done).deep.equals(['set', 'accept', 'finish'])
+      expectWay(await framesOf(() => strengthOf(box())), part, 1)
+
+      await render(<InstructionToast />)
+      const seen = await framesOf(() => (box() == null ? 0 : strengthOf(box())))
+      expectWay(seen, 1, 0)
+      expect(host.textContent).equals('')
+
+      // And comes in from nothing.
+      await render(shown)
+      expect(strengthOf(box())).lessThan(0.1)
+      expectWay(await framesOf(() => strengthOf(box())), 0, 1)
+    })
+  )
+
+  it(
+    "crosses to new words and grows for the lineup's message and buttons",
+    steadily(async () => {
+      begin()
+      const done: string[] = []
+      await render(<InstructionToast instruction="Assign a pitcher" />)
+      const live = box().querySelector('[aria-live="polite"]')!
+      const before = heightByContent(box())
+      const warns = (message: string): React.ReactElement => (
+        <InstructionToast
+          instruction="Insufficient batting lineup."
+          setup={{
+            message,
+            onSetLineup: () => done.push('set'),
+            onAcceptLineup: () => done.push('accept')
+          }}
+        />
+      )
+      await render(warns('Only one player in lineup'))
+      // Read out from the view that was there before them.
+      expect(box().querySelector('[aria-live="polite"]')).equals(live)
+      expect(live.textContent).includes('Insufficient batting lineup.')
+      expect(heightByContent(box()), 'first frame').closeTo(before, 2)
+      const old: number[] = []
+      const fresh: number[] = []
+      const heights = await framesOf(() => {
+        const [leaving] = drawing('Assign a pitcher')
+        old.push(leaving == null ? 0 : strengthOf(leaving))
+        fresh.push(strengthOf(drawing('Insufficient batting lineup.')[0]))
+        return heightByContent(box())
+      })
+      expectWay(old, 1, 0)
+      expectWay(fresh, 0, 1)
+      // The gap, the message, the gap between and the buttons.
+      expectWay(heights, before, before + 10 + 20 + 10 + 44)
+      expect(drawing('Assign a pitcher')).deep.equals([])
+      await press(named('Set Lineup'))
+      await press(named('Accept Lineup'))
+      expect(done).deep.equals(['set', 'accept'])
+
+      // Another count crosses, and the buttons on their way out do nothing.
+      await render(warns('Only two players in lineup'))
+      const [going, coming] = all('Set Lineup')
+      await press(going)
+      expect(done).has.length(2)
+      await press(coming)
+      expect(done).has.length(3)
+      await pass(48)
+      expect(
+        strengthOf(drawing('Only one player in lineup')[0]),
+        'part-way'
+      ).within(0.01, 0.99)
+      await pass(300)
+      expect(drawing('Only one player in lineup')).deep.equals([])
+
+      // The message goes as it was, its buttons doing nothing.
+      await render(<InstructionToast instruction="Assign a pitcher" />)
+      const last = named('Set Lineup')
+      expect(letsTapsBy(last)).equals(true)
+      await press(last)
+      expect(done).has.length(3)
+      expectWay(
+        await framesOf(() => heightByContent(box())),
+        heights.at(-1)!,
+        before
+      )
+      expect(all('Set Lineup')).deep.equals([])
+    })
+  )
+
+  it(
+    'moves Done down as a detail comes above it',
+    steadily(async () => {
+      begin()
+      for (const [compact, gap] of [
+        [false, 10],
+        [true, 6]
+      ] as const) {
+        const view = (detail?: string): React.ReactElement => (
+          <InstructionToast
+            compact={compact}
+            instruction="Drag up and down for ball trajectory."
+            detail={detail}
+            canFinish
+            onFinish={() => undefined}
+          />
+        )
+        await render(view())
+        const top = (): number => topByContent(named('Finish at-bat'), box())
+        const padding = compact ? 8 : 12
+        // At rest the parts stand the box's gap apart.
+        expect(top()).equals(padding + 20 + gap)
+        await render(view('45° Fly Ball'))
+        expect(top(), 'first frame').closeTo(padding + 20 + gap, 1)
+        expectWay(
+          await framesOf(top),
+          padding + 20 + gap,
+          padding + 20 + gap + 20 + gap
+        )
+        await render(view())
+        expectWay(
+          await framesOf(top),
+          padding + 20 + gap + 20 + gap,
+          padding + 20 + gap
+        )
+        await act(async () => {
+          root?.unmount()
+        })
+        root = undefined
+        host.remove()
+      }
+    })
+  )
+
+  it(
+    'grows a detail in, draws a new value in its place, and lets presses through all but its buttons',
+    steadily(async () => {
+      begin()
+      const view = (detail?: string): React.ReactElement => (
+        <InstructionToast
+          instruction="Drag up and down for ball trajectory."
+          detail={detail}
+          setup={{
+            message: 'No players in lineup',
+            onSetLineup: () => undefined
+          }}
+          remainingMs={3000}
+          canFinish
+          onFinish={() => undefined}
+        />
+      )
+      await render(view())
+      const before = heightByContent(box())
+      await render(view('45° Fly Ball'))
+      const value = named('Ball trajectory: 45° Fly Ball')
+      expect(strengthOf(value)).lessThan(0.1)
+      expectWay(
+        await framesOf(() => heightByContent(box())),
+        before,
+        before + 10 + 20
+      )
+      expect(strengthOf(value)).equals(1)
+
+      await render(view('44° Fly Ball'))
+      expect(named('Ball trajectory: 44° Fly Ball'), 'in place').equals(value)
+      expect(strengthOf(value)).equals(1)
+      expect(host.textContent).not.includes('45°')
+      expect(heightByContent(box())).equals(before + 30)
+
+      expect(
+        pointer(drawing('Drag up and down for ball trajectory.')[0])
+      ).equals('none')
+      for (let node = value; node !== box(); node = node.parentElement!)
+        expect(pointer(node), 'the detail').equals('none')
+      expect(pointer(named('Time to edit play'))).equals('none')
+      expect(pointer(named('Seconds to edit play'))).equals('none')
+      // So is all they are in, up to the prompt itself.
+      const done = named('Finish at-bat')
+      const around: string[] = []
+      for (
+        let node = named('Time to edit play').parentElement!;
+        node !== box().parentElement;
+        node = node.parentElement!
+      )
+        around.push(pointer(node))
+      expect(around).has.length.at.least(5)
+      expect(new Set(around)).deep.equals(new Set(['none']))
+      // And the lineup message with all it is in, but for its button.
+      const message = [...host.querySelectorAll('*')].find(
+        node =>
+          node.children.length === 0 &&
+          node.textContent === 'No players in lineup'
+      )!
+      for (const from of [message, named('Set Lineup').parentElement!])
+        for (let node = from; node !== box(); node = node.parentElement!)
+          expect(pointer(node), 'the lineup message').equals('none')
+      for (const label of ['Finish at-bat', 'Set Lineup'])
+        expect(pointer(named(label)), label).not.equals('none')
+
+      // It goes with the value it had, taking no press.
+      await render(view())
+      expect(named('Ball trajectory: 44° Fly Ball')).equals(value)
+      expect(value.closest('[aria-hidden="true"]')).not.equals(null)
+      await pass(400)
+      expect(value.isConnected).equals(false)
+      expect(named('Finish at-bat')).equals(done)
+      expect(heightByContent(box())).equals(before)
+    })
+  )
+
+  it(
+    'fades the countdown in and out beside a Done that stays the same button, and redraws no words for a tick',
+    steadily(async () => {
+      begin()
+      let finished = 0
+      let read = 0
+      // Read each time the words are drawn.
+      const setup = {
+        get message(): undefined {
+          read++
+          return undefined
+        }
+      }
+      const view = (
+        remainingMs?: number,
+        detail?: string
+      ): React.ReactElement => (
+        <InstructionToast
+          instruction="Drag the next defender"
+          detail={detail}
+          setup={setup}
+          remainingMs={remainingMs}
+          canFinish
+          onFinish={() => {
+            finished++
+          }}
+        />
+      )
+      await render(view())
+      const done = named('Finish at-bat')
+      const height = heightByContent(box())
+      const drawn = read
+      expect(drawn).greaterThan(0)
+      await render(view(5000))
+      const line = named('Time to edit play')
+      expect(strengthOf(line)).lessThan(0.1)
+      expectWay(await framesOf(() => strengthOf(line)), 0, 1)
+      await render(view(3900))
+      expect(named('Seconds to edit play').textContent).equals('4')
+      expect(named('Time to edit play')).equals(line)
+      expect(read, 'the words are not drawn again').equals(drawn)
+      // Nor for a drag, which changes the detail alone.
+      await render(view(3900, '45° Fly Ball'))
+      await render(view(3900, '44° Fly Ball'))
+      expect(named('Ball trajectory: 44° Fly Ball')).not.equals(null)
+      expect(read, 'nor for a new detail').equals(drawn)
+      await render(view(3900))
+      await pass(400)
+      expect(named('Finish at-bat')).equals(done)
+      expect(heightByContent(box())).equals(height)
+
+      await render(view())
+      expect(named('Seconds to edit play').textContent, 'as it was').equals('4')
+      expect(line.closest('[aria-hidden="true"]')).not.equals(null)
+      await press(done)
+      expect(finished).equals(1)
+      expectWay(
+        await framesOf(() => (line.isConnected ? strengthOf(line) : 0)),
+        1,
+        0
+      )
+      expect(named('Finish at-bat')).equals(done)
+
+      // The row goes with Done in it, which does nothing more.
+      await render(<InstructionToast instruction="Drag the next defender" />)
+      expect(letsTapsBy(done)).equals(true)
+      await press(done)
+      expect(finished).equals(1)
+      await pass(400)
+      expect(all('Finish at-bat')).deep.equals([])
+    })
+  )
+
+  it(
+    'eases Done between dark and lit, disabled at once',
+    steadily(async () => {
+      begin()
+      let finished = 0
+      const view = (canFinish: boolean): React.ReactElement => (
+        <InstructionToast
+          instruction="Drag the next defender"
+          canFinish={canFinish}
+          onFinish={() => {
+            finished++
+          }}
+        />
+      )
+      await render(view(true))
+      const done = named('Finish at-bat')
+      expect(strengthOf(done)).equals(1)
+      await render(view(false))
+      expect(done.getAttribute('aria-disabled')).equals('true')
+      await press(done)
+      expect(finished).equals(0)
+      expectWay(await framesOf(() => strengthOf(done)), 1, 0.5)
+      await render(view(true))
+      await press(done)
+      expect(finished, 'in the first frame').equals(1)
+      expectWay(await framesOf(() => strengthOf(done)), 0.5, 1)
+    })
+  )
 })

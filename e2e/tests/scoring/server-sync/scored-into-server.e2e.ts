@@ -472,17 +472,24 @@ async function recorded(
 }
 /** Finishes a decided play when the screen leaves it open for correction. */
 async function finishAtBat(page: Page): Promise<void> {
+  // One on its way out, in a box hidden from a reader, is no longer to press.
   await page.waitForFunction(
     () => {
       const ball = document.querySelector('[aria-label="Ball"]')
       return (
-        document.querySelector('[aria-label="Finish at-bat"]') != null ||
+        document.querySelector(
+          '[aria-label="Finish at-bat"]:not([aria-hidden="true"] *)'
+        ) != null ||
         (ball != null && ball.getAttribute('aria-disabled') !== 'true')
       )
     },
     { timeout: 30000 }
   )
-  if ((await page.$('[aria-label="Finish at-bat"]')) != null)
+  if (
+    (await page.$(
+      '[aria-label="Finish at-bat"]:not([aria-hidden="true"] *)'
+    )) != null
+  )
     await click(page, 'Finish at-bat')
 }
 /** The next defender in a relay takes the ball, dragged where he fields it. */

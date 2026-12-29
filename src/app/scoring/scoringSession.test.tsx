@@ -431,7 +431,7 @@ describe('saving from the scoring screen', function () {
     expect(
       document.querySelector('[aria-label="Scoring is read-only"]')
     ).not.equals(null)
-    expect(document.querySelector('[aria-label="Finish at-bat"]')).equals(null)
+    await untilGone('Finish at-bat')
     expect(document.body.textContent).not.includes(CORRECTION_INSTRUCTION)
   })
 
@@ -1522,7 +1522,11 @@ describe('swapping from the scoring menu', function () {
 })
 
 describe('the scoring open, from what the phone stored', function () {
-  it('takes up a new game’s lineup once the roster it opened without is read, with nothing to undo (U5)', async function () {
+  /** A new game opened before the visitors' roster is read; `land` reads it. */
+  async function openedLate(): Promise<{
+    land: () => Promise<void>
+    ballDisabled: () => boolean
+  }> {
     const lineupFrom = (first: number): Lineup => {
       const people = scoringRoster(first).map(entry => ({
         gumboId: entry.gumboId,
@@ -1564,8 +1568,6 @@ describe('the scoring open, from what the phone stored', function () {
       expect(ball, 'Ball').not.equals(null)
       return ball!.getAttribute('aria-disabled') === 'true'
     }
-    const shown = (label: string): boolean =>
-      document.querySelector(`[aria-label="${label}"]`) != null
     await mount(
       client,
       new ServerScoringSource(
@@ -1574,13 +1576,33 @@ describe('the scoring open, from what the phone stored', function () {
       )
     )
     await pass(20)
+    return {
+      ballDisabled,
+      land: async () => {
+        late = false
+        await act(async () => {
+          told!('details')
+        })
+      }
+    }
+  }
+
+  it('takes up a new game’s lineup once the roster it opened without is read, with nothing to undo (U5)', async function () {
+    const shown = (label: string): boolean =>
+      document.querySelector(`[aria-label="${label}"]`) != null
+    const { land, ballDisabled } = await openedLate()
     const asked = 'Insufficient batting lineup.'
     expect(document.body.textContent).includes(asked)
     expect(ballDisabled()).equals(true)
-    late = false
-    await act(async () => {
-      told!('details')
-    })
+    await land()
+    // Ball is lit, and takes a press, while the prompt is still fading out.
+    for (let turn = 0; turn < 200 && ballDisabled(); turn++) await pass(4)
+    expect(ballDisabled()).equals(false)
+    expect(shown('Nothing to undo')).equals(true)
+    const prompt = document.querySelector('[data-testid="scoring-prompt"]')
+    expect(prompt?.getAttribute('aria-hidden')).equals('true')
+    expect(prompt?.textContent).includes(asked)
+    await click('Ball')
     for (
       let turn = 0;
       turn < 200 && document.body.textContent?.includes(asked) === true;
@@ -1589,12 +1611,56 @@ describe('the scoring open, from what the phone stored', function () {
       await pass(20)
     expect(document.body.textContent).not.includes(asked)
     expect(document.body.textContent).not.includes('Assign a pitcher')
-    expect(ballDisabled()).equals(false)
-    expect(shown('Nothing to undo')).equals(true)
-    await click('Ball')
     await pass(20)
     expect(shown('Undo Ball')).equals(true)
     expect(document.body.textContent).includes('1 balls')
+  })
+
+  async function openHomeLineup(): Promise<void> {
+    await click('Open scoring menu')
+    await click('Set Team Rosters')
+    await pass(20)
+    await click('Home Team')
+    await click('Lineup')
+    await pass(20)
+  }
+
+  async function moveLastBatterUp(): Promise<void> {
+    const last = [
+      ...document.querySelectorAll<HTMLElement>('[aria-label^="Reorder "]')
+    ].at(-1)!
+    for (const key of ['Enter', 'ArrowUp', 'Enter'])
+      await act(async () => {
+        last.dispatchEvent(
+          new window.KeyboardEvent('keydown', { key, bubbles: true })
+        )
+      })
+  }
+
+  it('keeps the late lineup when a change to the other side, begun before it came, is saved', async function () {
+    const { land, ballDisabled } = await openedLate()
+    await openHomeLineup()
+    const batters = (): string[] =>
+      [...document.querySelectorAll('[aria-label^="Reorder "]')].map(
+        node => node.getAttribute('aria-label') ?? ''
+      )
+    const before = batters()
+    expect(before.length).equals(9)
+    await moveLastBatterUp()
+    const edited = batters()
+    expect(edited).not.deep.equals(before)
+    await land()
+    await pass(100)
+    expect(batters(), 'the change stays staged').deep.equals(edited)
+    await click('Save Rosters')
+    for (let turn = 0; turn < 50 && ballDisabled(); turn++) await pass(20)
+    expect(ballDisabled()).equals(false)
+    await click('Ball')
+    await pass(20)
+    expect(document.body.textContent).includes('1 balls')
+    // And the change was saved.
+    await openHomeLineup()
+    expect(batters()).deep.equals(edited)
   })
 
   it('opens on stored-first reads, reads the game again when one came back different, and a reload reads the server', async function () {

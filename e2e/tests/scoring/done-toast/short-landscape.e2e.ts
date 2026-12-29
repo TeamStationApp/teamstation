@@ -40,8 +40,8 @@ async function toastDone(
     await f.page.waitForFunction(
       (label: string) => {
         const done = document.querySelector(`[aria-label="${label}"]`)
-        const row = done == null ? null : done.parentElement
-        const toast = row == null ? null : row.parentElement
+        const toast =
+          done == null ? null : done.closest('[data-testid="scoring-prompt"]')
         const menu = document.querySelector('[aria-label="Open scoring menu"]')
         if (toast == null || menu == null) return false
         const box = toast.getBoundingClientRect()

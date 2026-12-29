@@ -4,6 +4,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { View } from 'react-native'
 
+import { opacityOf } from '../../test/easedIn'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { ContentInsetContext, useContentInset } from './contentInset'
@@ -331,5 +332,39 @@ describe('Screen', function () {
     )
     expect(seen.left).greaterThan(0)
     expect(seen.right).greaterThan(0)
+  })
+
+  it('draws a disabled button dark, unless what holds it does', async function () {
+    let presses = 0
+    const container = await render(
+      <View>
+        {[undefined, false].map(dims => (
+          <PillButton
+            key={String(dims)}
+            label="Done"
+            testID={`dims-${String(dims)}`}
+            dims={dims}
+            disabled
+            onPress={() => {
+              presses++
+            }}
+          />
+        ))}
+      </View>
+    )
+    for (const [dims, opacity] of [
+      ['undefined', 0.5],
+      ['false', 1]
+    ] as const) {
+      const pill = container.querySelector<HTMLElement>(
+        `[data-testid="dims-${dims}"]`
+      )!
+      expect(opacityOf(pill), dims).equals(opacity)
+      expect(pill.getAttribute('aria-disabled')).equals('true')
+      await act(async () => {
+        pill.click()
+      })
+    }
+    expect(presses).equals(0)
   })
 })

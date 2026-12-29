@@ -37,6 +37,7 @@ import {
   withoutNames
 } from '../../common/scoring/storedNames'
 import { dictatingHealth, FakeDictationSocket } from '../../test/dictationFakes'
+import { untilGone } from '../../test/easedIn'
 import { cancelRosters, leaveRosters } from '../../test/rosterSheet'
 import { PLAN_SWAPPED } from '../../test/scoringPlans'
 import { scoringRoster } from '../../test/scoringSession'
@@ -1591,8 +1592,7 @@ describe('the scoring screen on the game socket', function () {
     await act(async () => {
       field().onGestureActive?.(false)
     })
-    await settle()
-    expect(shown('Finish at-bat')).equals(false)
+    await untilGone('Finish at-bat')
     expect(session().actions).deep.equals(peer.actions)
   })
 

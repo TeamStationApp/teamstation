@@ -6,7 +6,15 @@ import type {
   ReplayBoxScore as Box,
   ReplaySide
 } from '../../common/replay/replayBoxScore'
-import { render, unmount } from '../../test/tessTestKit'
+import {
+  heightByContent,
+  layOutByContent,
+  pass,
+  topByContent
+} from '../../test/easedIn'
+import { preferMotion } from '../../test/gameFormDom'
+import { steadily } from '../../test/steadyClock'
+import { render, rerender, unmount } from '../../test/tessTestKit'
 import { openablePlayers } from './GameReplayScreen'
 import { ReplayBoxScore } from './ReplayBoxScore'
 
@@ -106,6 +114,24 @@ describe('the replay box score', () => {
       row => getComputedStyle(row).height
     )
     expect(new Set(heights).size).equals(1)
+  })
+
+  it('is not drawn again for the same box', async () => {
+    let read = 0
+    const box: Box = {
+      ...nine,
+      get away() {
+        read++
+        return nine.away
+      }
+    }
+    await render(<ReplayBoxScore box={box} bottomInset={0} />)
+    const drawn = read
+    expect(drawn).greaterThan(0)
+    await rerender(<ReplayBoxScore box={box} bottomInset={0} />)
+    expect(read).equals(drawn)
+    await rerender(<ReplayBoxScore box={{ ...nine }} bottomInset={0} />)
+    expect(document.body.textContent).includes('Harbor Hawks')
   })
 
   it('ends each side’s batting and pitching with its totals, never the current line', async () => {
@@ -235,6 +261,104 @@ describe('the replay box score', () => {
       .click()
     expect(opened).deep.equals(['usr_away'])
   })
+})
+
+describe('the lines of a side that had none', () => {
+  const undo: Array<() => void> = []
+  afterEach(async () => {
+    await unmount()
+    while (undo.length > 0) undo.pop()!()
+  })
+  const batters = Array.from({ length: 9 }, (_, index) => ({
+    ...nine.away.batting[0],
+    id: index + 1,
+    name: `Batter ${index + 1}`
+  }))
+  const filled: Box = { ...nine, away: { ...nine.away, batting: batters } }
+  const empty: Box = {
+    ...nine,
+    away: { ...nine.away, batting: [], pitching: [] }
+  }
+  const column = (): HTMLElement =>
+    document.querySelector<HTMLElement>(
+      '[data-testid="replay-box-score-column"]'
+    )!
+  const word = (text: string): HTMLElement =>
+    leaves(column()).find(node => node.textContent === text)!
+  const topOf = (text: string): number => topByContent(word(text), column())
+  const HEADINGS = ['Harbor Hawks pitching', 'Valley Pines batting']
+
+  it(
+    'grow in under their heading and shrink out as they were, moving what is below',
+    steadily(async () => {
+      undo.push(preferMotion(false), layOutByContent())
+      await render(<ReplayBoxScore box={empty} />)
+      const start = HEADINGS.map(topOf)
+      const tall = heightByContent(column())
+      /** The places the headings below take on their way. */
+      const travel = async (): Promise<number[][]> => {
+        const seen: number[][] = []
+        for (let n = 0; n < 13; n++) {
+          await pass(40)
+          seen.push(HEADINGS.map(topOf))
+        }
+        return seen
+      }
+      const between = (
+        seen: number[][],
+        from: number[],
+        to: number[]
+      ): void => {
+        HEADINGS.forEach((heading, index) => {
+          const places = seen.map(at => at[index])
+          const said = `${heading}: ${places.join(' ')}`
+          expect(places.at(-1), said).equals(to[index])
+          const [low, high] = [from[index], to[index]].sort((a, b) => a - b)
+          expect(
+            places.filter(top => top > low + 1 && top < high - 1).length,
+            said
+          ).greaterThan(2)
+        })
+      }
+
+      await rerender(<ReplayBoxScore box={filled} />)
+      expect(HEADINGS.map(topOf), 'first frame').deep.equals(start)
+      const down = await travel()
+      // Nine batters and their Totals above the first; a pitcher and his
+      // Totals too above the second. A line is a row of text in its padding.
+      const line = 28
+      const end = [start[0] + 10 * line, start[1] + 12 * line]
+      between(down, start, end)
+      expect(heightByContent(column())).equals(tall + 12 * line)
+
+      await rerender(<ReplayBoxScore box={empty} />)
+      expect(column().textContent, 'as they were').includes('Batter 9')
+      expect(word('Batter 9').closest('[aria-hidden="true"]')).not.equals(null)
+      between(await travel(), end, start)
+      expect(column().textContent).not.includes('Batter 9')
+    })
+  )
+
+  it(
+    'stand at once where they are first drawn, and a changed line is drawn in place',
+    steadily(async () => {
+      undo.push(preferMotion(false), layOutByContent())
+      await render(<ReplayBoxScore box={filled} />)
+      const start = HEADINGS.map(topOf)
+      const name = word('Batter 1')
+      await pass(100)
+      expect(HEADINGS.map(topOf)).deep.equals(start)
+      const hit = [{ ...batters[0], ab: 77 }, ...batters.slice(1)]
+      await rerender(
+        <ReplayBoxScore
+          box={{ ...filled, away: { ...filled.away, batting: hit } }}
+        />
+      )
+      expect(word('77')).not.equals(undefined)
+      expect(word('Batter 1')).equals(name)
+      expect(HEADINGS.map(topOf)).deep.equals(start)
+    })
+  )
 })
 
 describe('who a replay may open', () => {

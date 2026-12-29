@@ -2049,8 +2049,8 @@ describe('scoring screen field wiring', function () {
       const row = container!.querySelector<HTMLElement>(
         '[data-testid="walk-up-row"]'
       )!
-      const pill = row.querySelector<HTMLElement>(
-        '[data-testid="scoring-done-pill"]'
+      const box = row.querySelector<HTMLElement>(
+        '[data-testid="scoring-done-box"]'
       )!
       const deck = container!.querySelector<HTMLElement>(
         '[data-testid="scoring-deck"]'
@@ -2058,9 +2058,7 @@ describe('scoring screen field wiring', function () {
       expect(row.style.bottom).equals('128px')
       expect(row.style.height).equals('56px')
       expect(deck.parentElement!.style.top).equals(`${args.frame!.deckTop}px`)
-      expect(pill.parentElement!.style.marginRight).equals(
-        microphone ? '6px' : '0px'
-      )
+      expect(box.style.marginRight).equals(microphone ? '6px' : '0px')
       const { cardInterval } = args.frame!.camera
       const rightPadding = parseFloat(deck.parentElement!.style.right)
       const doneRight =
@@ -2070,12 +2068,41 @@ describe('scoring screen field wiring', function () {
           ? parseFloat((row.lastElementChild as HTMLElement).style.width) + 6
           : 0)
       expect(
-        doneRight -
-          parseFloat(pill.parentElement!.style.width) -
-          cardInterval!.right
+        doneRight - parseFloat(box.style.width) - cardInterval!.right
       ).at.least(8 - 0.01)
     })
   }
+  it('keeps the microphone’s place while it is away, so Done’s box stands still', async function () {
+    await mount()
+    await act(async () => {
+      props().onRootSize!({ width: 393, height: 852 })
+    })
+    const draw = async (away: boolean): Promise<string[]> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <BaseballScreen
+              {...props()}
+              dictationControl={<button aria-label="Microphone" />}
+              dictationAway={away}
+            />
+          </ThemeProvider>
+        )
+      })
+      const row = container!.querySelector('[data-testid="walk-up-row"]')!
+      return [...row.children].map(
+        child => child.getAttribute('style') ?? 'none'
+      )
+    }
+    const microphone = (): Element | null =>
+      container!.querySelector('[aria-label="Microphone"]')
+    const there = await draw(false)
+    expect(microphone()).not.equals(null)
+    expect(await draw(true)).deep.equals(there)
+    expect(microphone()).equals(null)
+    expect(await draw(false)).deep.equals(there)
+    expect(microphone()).not.equals(null)
+  })
   it('lets dimmed pitch controls catch a tap, as Ball in Play does, so nothing under the deck gets it', async function () {
     await mount()
     await act(async () => {

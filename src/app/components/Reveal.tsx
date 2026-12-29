@@ -440,6 +440,12 @@ export interface RevealProps {
    * others: how it grows, and how narrow it may be.
    */
   boxStyle?: StyleProp<ViewStyle>
+  /**
+   * On while a press between its children goes to what it lies over. Not a
+   * style: an animated view copies its own, and a browser drops a copied
+   * `box-none`.
+   */
+  letsThrough?: boolean
   testID?: string
   children?: React.ReactNode
 }
@@ -500,6 +506,7 @@ function MovingReveal({
   toLose,
   style,
   boxStyle,
+  letsThrough = false,
   testID,
   children
 }: RevealProps): React.ReactElement | null {
@@ -1058,6 +1065,7 @@ function MovingReveal({
     <Animated.View
       {...outOfReach}
       testID={testID}
+      pointerEvents={letsThrough && shown ? 'box-none' : undefined}
       // Each way of moving alone: Reanimated's own fades would otherwise
       // fight the opacity it eases. A `layout` given while it moves only
       // slides it (it is given in the render that reorders, when its height
@@ -1098,7 +1106,7 @@ function MovingReveal({
           // Not given where there is none (on the web): written on the view
           // itself, it would win over the padding `style` gives.
           room > 0 && { paddingHorizontal: room },
-          room > 0 && through,
+          (room > 0 || letsThrough) && through,
           style
         ]}
         onLayout={still || watches ? undefined : onLayout}

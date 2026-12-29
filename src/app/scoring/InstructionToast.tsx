@@ -1,6 +1,11 @@
-import React from 'react'
-import { Pressable, Text, View } from 'react-native'
+import React, { createContext, memo, useContext, useRef } from 'react'
+import { Pressable, Text, View, type ViewStyle } from 'react-native'
+import Animated, { type AnimatedStyle } from 'react-native-reanimated'
 
+import { DisabledFade } from '../components/DisabledFade'
+import { useFade } from '../components/FadeLayers'
+import { Reveal } from '../components/Reveal'
+import { CrossFade, useSwappedOut } from '../components/Swapped'
 import { useTheme } from '../theme/ThemeContext'
 import { GuidanceDetail } from './GuidanceDetail'
 import { CORRECTION_WINDOW_MS } from './scoringTypes'
@@ -17,20 +22,7 @@ export interface SetupToast {
   onSetLineup?: () => void
   onAcceptLineup?: () => void
 }
-export function InstructionToast({
-  setup,
-  instruction,
-  detail,
-  status,
-  finishLabel = 'Finish at-bat',
-  remainingMs,
-  canFinish = false,
-  onFinish,
-  bounds,
-  compact = false,
-  minTop = 62,
-  below = 0
-}: {
+interface InstructionToastProps {
   setup?: SetupToast
   instruction?: string
   detail?: string
@@ -45,57 +37,243 @@ export function InstructionToast({
   minTop?: number
   /** Keeps the toast below whatever sits above it — the dictation log. */
   below?: number
-}): React.ReactElement | null {
+}
+
+/**
+ * Takes no tap, nor does what is in it: in a browser a disabled button's parts
+ * would still catch one, on its way out too.
+ */
+const UNTOUCHED: ViewStyle = { pointerEvents: 'none' }
+
+/**
+ * On around what is on its way out: the whole prompt, or one part of it. A
+ * `Reveal` draws what leaves as it last was, so its buttons hear it here.
+ */
+const PartLeaves = createContext(false)
+
+/** Whether a button of the prompt is leaving, and so takes no press. */
+function useLeaves(): boolean {
+  const part = useContext(PartLeaves)
+  const swapped = useSwappedOut()
+  return part || swapped
+}
+
+/**
+ * The prompt over the field: what the scorer is to do next, the lineup's
+ * message, a hit's details, the countdown and Done. It fades in and out where
+ * it stands, leaving as it was last drawn, and its parts ease as they come, go
+ * and change. Only its buttons take a press.
+ */
+export function InstructionToast(
+  props: InstructionToastProps
+): React.ReactElement | null {
+  const shown =
+    props.instruction != null ||
+    props.remainingMs != null ||
+    props.onFinish != null
+  const { faded, away } = useFade(shown)
+  const last = useRef(props)
+  if (shown) last.current = props
+  if (away) return null
+  return <Prompt {...last.current} leaving={!shown} faded={faded} />
+}
+
+function Prompt({
+  setup,
+  instruction,
+  detail,
+  status,
+  finishLabel = 'Finish at-bat',
+  remainingMs,
+  canFinish = false,
+  onFinish,
+  bounds,
+  compact = false,
+  minTop = 62,
+  below = 0,
+  leaving,
+  faded
+}: InstructionToastProps & {
+  leaving: boolean
+  faded: AnimatedStyle<ViewStyle>
+}): React.ReactElement {
   const theme = useTheme()
-  if (instruction == null && remainingMs == null && onFinish == null)
-    return null
+  const gap = compact ? 6 : 10
+  const finishes = remainingMs != null || onFinish != null
+  const rowLeaves = leaving || !finishes
   return (
-    <View
-      pointerEvents="box-none"
-      style={{
-        position: 'absolute',
-        top: Math.max(
-          below,
-          compact ? (bounds?.y ?? 8) : Math.max(minTop, bounds?.y ?? 75)
-        ),
-        left: bounds?.x ?? 12,
-        right: bounds == null ? 12 : undefined,
-        width: bounds?.width,
-        borderRadius: theme.rem(theme.radiusRem),
-        borderWidth: 2,
-        borderColor: theme.scoringInstructionBorder,
-        backgroundColor: theme.scoringInstructionBackground,
-        padding: compact ? 8 : 12,
-        gap: compact ? 6 : 10,
-        // At a phone's landscape height the toast lies over the controls'
-        // top row (the walk-up song and the dictation mic), so it draws above
-        // them and its own Finish stays tappable.
-        zIndex: compact ? 1 : undefined
-      }}
+    <Animated.View
+      testID="scoring-prompt"
+      aria-hidden={leaving}
+      pointerEvents={leaving ? 'none' : 'box-none'}
+      style={[
+        {
+          position: 'absolute',
+          top: Math.max(
+            below,
+            compact ? (bounds?.y ?? 8) : Math.max(minTop, bounds?.y ?? 75)
+          ),
+          left: bounds?.x ?? 12,
+          right: bounds == null ? 12 : undefined,
+          width: bounds?.width,
+          borderRadius: theme.rem(theme.radiusRem),
+          borderWidth: 2,
+          borderColor: theme.scoringInstructionBorder,
+          backgroundColor: theme.scoringInstructionBackground,
+          padding: compact ? 8 : 12,
+          gap,
+          // At a phone's landscape height the toast lies over the controls'
+          // top row (the walk-up song and the dictation mic), so it draws above
+          // them and its own Finish stays tappable.
+          zIndex: compact ? 1 : undefined
+        },
+        faded
+      ]}
     >
-      <Text
-        pointerEvents="none"
-        accessibilityLiveRegion="polite"
-        style={{
-          fontFamily: theme.semiBoldTextFont,
-          color: theme.scoringInstructionText,
-          fontSize: 16
-        }}
-      >
-        {instruction ?? CORRECTION_INSTRUCTION}
-      </Text>
-      {setup?.message != null && (
-        <Text
-          style={{
-            color: theme.scoringInstructionText,
-            fontFamily: theme.regularTextFont
-          }}
+      <Guidance
+        words={instruction ?? CORRECTION_INSTRUCTION}
+        setup={setup}
+        status={status}
+        detail={detail}
+        gap={gap}
+        leaving={leaving}
+      />
+      <PartLeaves.Provider value={rowLeaves}>
+        <Reveal shown={finishes} eases gapBefore={gap} letsThrough={!rowLeaves}>
+          <FinishRow
+            remainingMs={remainingMs}
+            canFinish={canFinish}
+            finishLabel={finishLabel}
+            onFinish={onFinish}
+          />
+        </Reveal>
+      </PartLeaves.Provider>
+    </Animated.View>
+  )
+}
+
+/**
+ * All of the prompt but its last row, so that a tick redraws none of it. Each
+ * part is kept too: a drag gives the detail a new value many times a second.
+ */
+const Guidance = memo(function Guidance({
+  words,
+  setup,
+  status,
+  detail,
+  gap,
+  leaving
+}: {
+  words: string
+  setup?: SetupToast
+  status?: string
+  detail?: string
+  gap: number
+  leaving: boolean
+}): React.ReactElement {
+  return (
+    <>
+      <Words words={words} />
+      <Lineup setup={setup} gap={gap} leaving={leaving} />
+      <Detail label="Home run type" value={status} gap={gap} />
+      <Detail label="Ball trajectory" value={detail} gap={gap} />
+    </>
+  )
+})
+
+const Words = memo(function Words({
+  words
+}: {
+  words: string
+}): React.ReactElement {
+  const theme = useTheme()
+  return (
+    <View pointerEvents="none" accessibilityLiveRegion="polite">
+      <Reveal resizes eases>
+        <CrossFade swapKey={words}>
+          <Text
+            style={{
+              fontFamily: theme.semiBoldTextFont,
+              color: theme.scoringInstructionText,
+              fontSize: 16
+            }}
+          >
+            {words}
+          </Text>
+        </CrossFade>
+      </Reveal>
+    </View>
+  )
+})
+
+/** The lineup message's place: a press reaches the field but at its buttons. */
+const Lineup = memo(function Lineup({
+  setup,
+  gap,
+  leaving
+}: {
+  setup?: SetupToast
+  gap: number
+  leaving: boolean
+}): React.ReactElement {
+  const warns = setup?.message != null || setup?.onSetLineup != null
+  const leaves = leaving || !warns
+  return (
+    <PartLeaves.Provider value={leaves}>
+      <Reveal shown={warns} resizes eases gapBefore={gap} letsThrough={!leaves}>
+        <CrossFade
+          swapKey={setup?.message ?? ''}
+          style={{ gap }}
+          letsThrough={!leaves}
         >
-          {setup.message}
-        </Text>
+          <LineupMessage {...setup} />
+        </CrossFade>
+      </Reveal>
+    </PartLeaves.Provider>
+  )
+})
+
+const Detail = memo(function Detail({
+  label,
+  value,
+  gap
+}: {
+  label: string
+  value?: string
+  gap: number
+}): React.ReactElement {
+  return (
+    <Reveal shown={value != null} eases gapBefore={gap} boxStyle={UNTOUCHED}>
+      <GuidanceDetail label={label} value={value ?? ''} />
+    </Reveal>
+  )
+})
+
+/** What is missing from the lineup, and the two ways on from it. */
+function LineupMessage({
+  message,
+  onSetLineup,
+  onAcceptLineup
+}: SetupToast): React.ReactElement {
+  const theme = useTheme()
+  const leaves = useLeaves()
+  return (
+    <>
+      {message != null && (
+        <View pointerEvents="none">
+          <Text
+            style={{
+              color: theme.scoringInstructionText,
+              fontFamily: theme.regularTextFont
+            }}
+          >
+            {message}
+          </Text>
+        </View>
       )}
-      {setup?.onSetLineup != null && (
+      {onSetLineup != null && (
         <View
+          pointerEvents={leaves ? 'none' : 'box-none'}
           style={{
             flexDirection: 'row',
             justifyContent: 'flex-end',
@@ -103,18 +281,20 @@ export function InstructionToast({
             gap: 12
           }}
         >
-          {setup.onAcceptLineup != null && (
+          {onAcceptLineup != null && (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Accept Lineup"
-              onPress={() => {
-                setup.onAcceptLineup?.()
-              }}
-              style={{
-                minHeight: 44,
-                justifyContent: 'center',
-                paddingHorizontal: 8
-              }}
+              disabled={leaves}
+              onPress={onAcceptLineup}
+              style={[
+                {
+                  minHeight: 44,
+                  justifyContent: 'center',
+                  paddingHorizontal: 8
+                },
+                leaves && UNTOUCHED
+              ]}
             >
               <Text
                 style={{ color: '#ffb4b4', fontFamily: theme.semiBoldTextFont }}
@@ -126,16 +306,18 @@ export function InstructionToast({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Set Lineup"
-            onPress={() => {
-              setup.onSetLineup?.()
-            }}
-            style={{
-              minHeight: 44,
-              paddingHorizontal: 16,
-              borderRadius: theme.rem(theme.radiusRem),
-              backgroundColor: theme.scoringSafeColor,
-              justifyContent: 'center'
-            }}
+            disabled={leaves}
+            onPress={onSetLineup}
+            style={[
+              {
+                minHeight: 44,
+                paddingHorizontal: 16,
+                borderRadius: theme.rem(theme.radiusRem),
+                backgroundColor: theme.scoringSafeColor,
+                justifyContent: 'center'
+              },
+              leaves && UNTOUCHED
+            ]}
           >
             <Text
               style={{
@@ -148,84 +330,119 @@ export function InstructionToast({
           </Pressable>
         </View>
       )}
-      {[
-        { label: 'Home run type', value: status },
-        { label: 'Ball trajectory', value: detail }
-      ]
-        .filter(item => item.value != null)
-        .map(item => (
-          <GuidanceDetail
-            key={item.label}
-            label={item.label}
-            value={item.value!}
-          />
-        ))}
-      {(remainingMs != null || onFinish != null) && (
-        <View
-          pointerEvents="box-none"
-          style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}
-        >
-          {remainingMs != null && (
-            <>
-              <Text
-                pointerEvents="none"
-                accessibilityLabel="Seconds to edit play"
-                style={{
-                  color: theme.scoringInstructionText,
-                  fontFamily: theme.boldTextFont,
-                  fontSize: 18,
-                  minWidth: 24
-                }}
-              >
-                {Math.ceil(remainingMs / 1000)}
-              </Text>
-              <View
-                pointerEvents="none"
-                accessibilityRole="progressbar"
-                accessibilityLabel="Time to edit play"
-                aria-valuemin={0}
-                aria-valuemax={CORRECTION_WINDOW_MS / 1000}
-                aria-valuenow={Math.ceil(remainingMs / 1000)}
-                style={{ flex: 1, height: 5 }}
-              >
-                <View
-                  style={{
-                    height: 5,
-                    borderRadius: 3,
-                    backgroundColor: theme.scoringCountdownColor,
-                    width: `${Math.max(0, Math.min(100, (remainingMs / CORRECTION_WINDOW_MS) * 100))}%`
-                  }}
-                />
-              </View>
-            </>
-          )}
-          {remainingMs == null && <View style={{ flex: 1 }} />}
-          <Pressable
-            accessibilityLabel={finishLabel}
-            accessibilityRole="button"
-            disabled={!canFinish}
-            onPress={onFinish}
-            style={{
+    </>
+  )
+}
+
+/**
+ * The countdown and Done. The countdown's place is kept while there is none,
+ * so Done stays where it is, and the same button, as it starts or stops.
+ */
+function FinishRow({
+  remainingMs,
+  canFinish,
+  finishLabel,
+  onFinish
+}: {
+  remainingMs?: number
+  canFinish: boolean
+  finishLabel: string
+  onFinish?: () => void
+}): React.ReactElement {
+  const theme = useTheme()
+  const leaves = useLeaves()
+  return (
+    <View
+      // Leaving, nothing in it takes a press again under a box that takes none.
+      pointerEvents={leaves ? 'none' : 'box-none'}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}
+    >
+      <Countdown remainingMs={remainingMs} />
+      <DisabledFade disabled={!canFinish}>
+        <Pressable
+          accessibilityLabel={finishLabel}
+          accessibilityRole="button"
+          disabled={!canFinish || leaves}
+          onPress={onFinish}
+          style={[
+            {
               backgroundColor: theme.scoringSafeColor,
               minHeight: 44,
               paddingHorizontal: 16,
               borderRadius: theme.rem(theme.radiusRem),
-              justifyContent: 'center',
-              opacity: canFinish ? 1 : 0.5
+              justifyContent: 'center'
+            },
+            leaves && UNTOUCHED
+          ]}
+        >
+          <Text
+            selectable={false}
+            style={{
+              color: theme.scoringDecisionText,
+              fontFamily: theme.semiBoldTextFont
             }}
           >
-            <Text
-              selectable={false}
-              style={{
-                color: theme.scoringDecisionText,
-                fontFamily: theme.semiBoldTextFont
-              }}
-            >
-              Done
-            </Text>
-          </Pressable>
-        </View>
-      )}
+            Done
+          </Text>
+        </Pressable>
+      </DisabledFade>
     </View>
+  )
+}
+
+/** The seconds left and their line, fading in and out in a place of their own. */
+function Countdown({
+  remainingMs
+}: {
+  remainingMs?: number
+}): React.ReactElement {
+  const theme = useTheme()
+  const shown = remainingMs != null
+  const { faded, away } = useFade(shown)
+  const last = useRef(0)
+  if (remainingMs != null) last.current = remainingMs
+  const seconds = Math.ceil(last.current / 1000)
+  return (
+    <Animated.View
+      pointerEvents="none"
+      aria-hidden={!shown}
+      style={[
+        { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
+        faded
+      ]}
+    >
+      {!away && (
+        <>
+          <Text
+            accessibilityLabel="Seconds to edit play"
+            style={{
+              color: theme.scoringInstructionText,
+              fontFamily: theme.boldTextFont,
+              fontSize: 18,
+              minWidth: 24
+            }}
+          >
+            {seconds}
+          </Text>
+          <View
+            accessibilityRole="progressbar"
+            accessibilityLabel="Time to edit play"
+            aria-valuemin={0}
+            aria-valuemax={CORRECTION_WINDOW_MS / 1000}
+            aria-valuenow={seconds}
+            style={{ flex: 1, height: 5 }}
+          >
+            <View
+              style={{
+                height: 5,
+                borderRadius: 3,
+                backgroundColor: theme.scoringCountdownColor,
+                width: `${Math.max(0, Math.min(100, (last.current / CORRECTION_WINDOW_MS) * 100))}%`
+              }}
+            />
+          </View>
+        </>
+      )}
+    </Animated.View>
   )
 }

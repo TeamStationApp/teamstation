@@ -6,8 +6,11 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Platform } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
+import { expectWay, framesOf, strengthOf } from '../../test/easedIn'
 import { installFrameClock } from '../../test/frameClock'
+import { preferMotion } from '../../test/gameFormDom'
 import { allOnShow, onShow } from '../../test/onShow'
+import { steadily } from '../../test/steadyClock'
 import {
   createModalPresence,
   ModalPresenceProvider
@@ -1332,4 +1335,50 @@ describe('Double Play in Swing in Play and Bunt in Play comes and goes', () => {
       Object.defineProperty(Platform, 'OS', os)
     }
   })
+})
+
+describe('the phone in-play button, between dim and lit', () => {
+  let restoreMotion: (() => void) | undefined
+  afterEach(() => {
+    restoreMotion?.()
+    restoreMotion = undefined
+  })
+  it(
+    'eases both ways, disabled at once, and stays lit under its own menu',
+    steadily(async () => {
+      restoreMotion = preferMotion(false)
+      const host = document.createElement('div')
+      document.body.appendChild(host)
+      root = createRoot(host)
+      const draw = async (disabled: boolean): Promise<void> => {
+        await act(async () => {
+          root!.render(
+            <NativePicker
+              disabled={disabled}
+              onChoose={() => undefined}
+              onActive={() => undefined}
+            />
+          )
+        })
+      }
+      await draw(false)
+      const trigger = button('Swing in Play')
+      expect(strengthOf(trigger)).equals(1)
+      await draw(true)
+      expect(trigger.getAttribute('aria-disabled')).equals('true')
+      expect(strengthOf(trigger)).greaterThan(0.9)
+      await click('Swing in Play')
+      expect(onShow('[role="menu"]')).equals(null)
+      expectWay(await framesOf(() => strengthOf(trigger)), 1, 0.5)
+      await draw(false)
+      expect(strengthOf(trigger)).lessThan(0.6)
+      // It opens in that same frame, its panel outside the button's fade.
+      await click('Swing in Play')
+      const panel = onShow('[role="menu"]')!
+      const dimmed = trigger.closest<HTMLElement>('[style*="opacity"]')!
+      expect(dimmed.contains(panel)).equals(false)
+      expectWay(await framesOf(() => strengthOf(trigger)), 0.5, 1)
+      expect(strengthOf(panel)).equals(1)
+    })
+  )
 })

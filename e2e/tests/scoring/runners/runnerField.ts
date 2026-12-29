@@ -242,7 +242,7 @@ export async function openScoringField(
         ).to.equal(true)
       })
     }
-    if (await showing('Finish at-bat')) {
+    if ((await labels(/^Finish at-bat$/)).length > 0) {
       await app.tap('Finish at-bat')
       await eventually(async () => {
         expect(await showing('Finish at-bat')).to.equal(false)

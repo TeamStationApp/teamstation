@@ -330,7 +330,8 @@ async function menuVisibility(ctx: HarnessContext): Promise<void> {
   await field.shown('Ball')
   // The last strikeout leaves the runners to confirm where they stand.
 
-  if (await field.showing('Finish at-bat')) await field.tap('Finish at-bat')
+  if ((await field.labels(/^Finish at-bat$/)).length > 0)
+    await field.tap('Finish at-bat')
   await field.tap('Swing in Play')
   await field.shown('Single')
 
