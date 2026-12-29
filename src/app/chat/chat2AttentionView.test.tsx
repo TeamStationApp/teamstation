@@ -3967,14 +3967,19 @@ describe('an Android wheel or trackpad above the list’s own end inset', functi
   // composer band the screen measures that clearance as 415.
   const ROWS = 2600
   const INSET = 415
-  async function insetPane(): Promise<{
+  async function insetPane(os: 'android' | 'ios' = 'android'): Promise<{
     history: HTMLElement
     owner: ChatDraftOwner
     end: number
     inset: number
     wheel: (top: number) => Promise<void>
     closeKeyboard: (by: number, steps: number[]) => Promise<void>
+    openDrawer: (by: number) => Promise<void>
+    ease: (top: number) => Promise<void>
+    dragTo: (top: number) => Promise<void>
     arrive: () => Promise<void>
+    /** The last row, measured. */
+    taller: (by: number) => Promise<void>
     moves: number[]
     latestShown: () => boolean
     badgeShown: () => boolean
@@ -3982,7 +3987,7 @@ describe('an Android wheel or trackpad above the list’s own end inset', functi
     const savedPlatform = Object.getOwnPropertyDescriptor(Platform, 'OS')!
     Object.defineProperty(Platform, 'OS', {
       configurable: true,
-      value: 'android'
+      value: os
     })
     restorePlatform = () => {
       Object.defineProperty(Platform, 'OS', savedPlatform)
@@ -4065,6 +4070,28 @@ describe('an Android wheel or trackpad above the list’s own end inset', functi
         inset -= by
         await layout(composer, 0, 300 - by)
       },
+      // The band grows by the drawer at once; the list's end eases up after.
+      openDrawer: async by => {
+        inset += by
+        await layout(composer, 0, 300 + by)
+      },
+      ease: async top => {
+        await act(async () => {
+          history.scrollTop = top
+          readingCallbacks(history).onScroll(packet(top))
+          await wait()
+        })
+      },
+      dragTo: async top => {
+        await act(async () => {
+          const callbacks = readingCallbacks(history)
+          callbacks.onScrollBeginDrag()
+          history.scrollTop = top
+          callbacks.onScroll(packet(top))
+          callbacks.onScrollEndDrag(packet(top))
+          await wait()
+        })
+      },
       arrive: async () => {
         rows += 100
         await act(async () => {
@@ -4074,6 +4101,13 @@ describe('an Android wheel or trackpad above the list’s own end inset', functi
             })
           )
           await wait()
+          readingCallbacks(history).onContentSizeChange(360, rows)
+          await wait()
+        })
+      },
+      taller: async by => {
+        rows += by
+        await act(async () => {
           readingCallbacks(history).onContentSizeChange(360, rows)
           await wait()
         })
@@ -4126,6 +4160,135 @@ describe('an Android wheel or trackpad above the list’s own end inset', functi
     await until(() => pane.moves.length > before)
     step('The next message is followed')
   })
+
+  const DRAWER = 200
+  const expectFollows = async (
+    pane: Awaited<ReturnType<typeof insetPane>>,
+    follows: boolean
+  ): Promise<void> => {
+    expect(pane.latestShown(), 'Go to latest').equals(!follows)
+    const before = pane.moves.length
+    await pane.arrive()
+    if (follows) await until(() => pane.moves.length > before)
+    else expect(pane.moves.length).equals(before)
+  }
+
+  it('keeps following while the end eases up with a drawer', async function () {
+    const pane = await insetPane()
+    // Up and back to the end first, as a reader does.
+    await pane.dragTo(pane.end - 300)
+    expect(pane.latestShown()).equals(true)
+    await pane.dragTo(pane.end)
+    expect(pane.latestShown()).equals(false)
+    await pane.openDrawer(DRAWER)
+    for (const short of [180, 120, 60]) {
+      await pane.ease(pane.end + DRAWER - short)
+      expect(pane.latestShown(), `${short} short of the new end`).equals(false)
+    }
+    await expectFollows(pane, true)
+  })
+
+  for (const os of ['android', 'ios'] as const) {
+    it(`follows a message that arrives before the list has moved for a drawer: ${os}`, async function () {
+      const pane = await insetPane(os)
+      // An iPhone's list takes its one step last, as the drawer has landed.
+      await pane.openDrawer(DRAWER)
+      await expectFollows(pane, true)
+      expect(pane.history.scrollTop, 'the newest message').equals(
+        pane.end + DRAWER + 100
+      )
+      expect(pane.latestShown()).equals(false)
+    })
+
+    /** The list still has its old room, and stops every scroll there. */
+    const oldRoom = (
+      pane: Awaited<ReturnType<typeof insetPane>>
+    ): { end: number } => {
+      const room = { end: pane.end }
+      const scroll = pane.history.scroll.bind(pane.history)
+      pane.history.scroll = ((options: ScrollToOptions) => {
+        scroll({ ...options, top: Math.min(options.top ?? 0, room.end) })
+      }) as typeof pane.history.scroll
+      return room
+    }
+    /** The rows grow, and the scroll that follows lands and is heard. */
+    const grow = async (
+      pane: Awaited<ReturnType<typeof insetPane>>,
+      room: { end: number },
+      why: string,
+      by?: number
+    ): Promise<void> => {
+      room.end += by ?? 100
+      const before = pane.moves.length
+      if (by == null) await pane.arrive()
+      else await pane.taller(by)
+      await until(() => pane.moves.length > before)
+      await act(async () => {
+        await wait()
+        await wait()
+      })
+      expect(pane.history.scrollTop, `${why}: at the old end`).equals(room.end)
+      expect(pane.latestShown(), `${why}: Go to latest`).equals(false)
+    }
+
+    it(`keeps following message after message until the list has moved for a drawer: ${os}`, async function () {
+      const pane = await insetPane(os)
+      await pane.openDrawer(DRAWER)
+      const room = oldRoom(pane)
+      await grow(pane, room, 'a message')
+      await grow(pane, room, 'one more')
+      await grow(pane, room, 'measured taller than its estimate', 60)
+      // The list's step lands.
+      room.end = Infinity
+      await pane.ease(pane.end + 260 + DRAWER)
+      expect(pane.latestShown(), 'landed').equals(false)
+      if (os === 'android') return
+      // The mark is gone: a tap on the status bar scrolls with no drag.
+      await pane.ease(0)
+      await expectFollows(pane, false)
+    })
+
+    it(`stops following a reader who scrolls up before the list has moved for a drawer: ${os}`, async function () {
+      const pane = await insetPane(os)
+      await pane.openDrawer(DRAWER)
+      await grow(pane, oldRoom(pane), 'a message')
+      await pane.dragTo(pane.end - 300)
+      await expectFollows(pane, false)
+    })
+
+    it(`follows on at the old end when the drawer goes before the list has moved: ${os}`, async function () {
+      const pane = await insetPane(os)
+      await pane.openDrawer(DRAWER)
+      await grow(pane, oldRoom(pane), 'a message')
+      await pane.openDrawer(-DRAWER)
+      expect(pane.latestShown()).equals(false)
+      await expectFollows(pane, true)
+      if (os === 'android') return
+      await pane.ease(0)
+      await expectFollows(pane, false)
+    })
+
+    it(`does not follow a reader who had scrolled away as a drawer opens: ${os}`, async function () {
+      const pane = await insetPane(os)
+      await pane.dragTo(pane.end - 300)
+      await pane.openDrawer(DRAWER)
+      await expectFollows(pane, false)
+    })
+  }
+
+  for (const [name, short, follows] of [
+    ['leaves the end', 260, false],
+    ['ends within reach of the new end', 40, true]
+  ] as const)
+    it(`takes a drag during the ease that ${name}`, async function () {
+      const pane = await insetPane()
+      await pane.openDrawer(DRAWER)
+      await pane.ease(pane.end + 80)
+      await pane.dragTo(pane.end - 60)
+      expect(pane.latestShown()).equals(true)
+      await pane.dragTo(pane.end + DRAWER - short)
+      await expectFollows(pane, follows)
+    })
 
   it('keeps following a wheel notch smaller than the threshold at the end', async function () {
     const pane = await insetPane()

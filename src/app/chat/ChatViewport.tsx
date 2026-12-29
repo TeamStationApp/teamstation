@@ -14,6 +14,7 @@ import { useBreakpoint } from '../components/useBreakpoint'
 import { useInsets } from '../platform/safeArea'
 import { useTheme } from '../theme/ThemeContext'
 import { chatLayout, keyboardOverlap } from './chatLayoutModel'
+import { floatsAt } from './composerLiftModel'
 import { useChatVisualViewport } from './useChatVisualViewport'
 
 export type ChatViewportState = ReturnType<typeof chatLayout> & {
@@ -22,8 +23,14 @@ export type ChatViewportState = ReturnType<typeof chatLayout> & {
   header: number
   /** The clearance below the composer and above it, with no keyboard. */
   closedClearance: number
-  /** The part of a keyboard's height that the closed clearance covers. */
-  keyboardOffset: number
+  /** The composer's `bottom` with no keyboard and no drawer. */
+  restBottom: number
+  /** The part of a keyboard's height that this place covers. */
+  rideOffset: number
+  /** What the last docked keyboard covers of the frame, once measured. */
+  dockedOverlap?: number
+  /** The height of an iPad's floating keyboard, once one has shown. */
+  floatingKeyboardHeight?: number
   softwareKeyboardOpen: boolean
   dockedKeyboardWidth?: number
   attachmentHandoff: boolean
@@ -32,6 +39,11 @@ export type ChatViewportState = ReturnType<typeof chatLayout> & {
   returnToKeyboard: () => void
   keyboardReturnSettled: () => void
 }
+
+/** Kept for the next conversation, whose field it must not raise either. */
+let lastFloatingHeight: number | undefined
+/** Where the last docked keyboard ended, in a window of this size. */
+let lastFoot: { width: number; height: number; bottom: number } | undefined
 
 export function useChatViewport(
   options: {
@@ -53,6 +65,8 @@ export function useChatViewport(
   const measurement = useRef(0)
   const [frameBottom, setFrameBottom] = useState(window.height)
   const [nativeKeyboardTop, setNativeKeyboardTop] = useState<number>()
+  const [floatingKeyboardHeight, setFloatingHeight] =
+    useState(lastFloatingHeight)
   const [returningToKeyboard, setReturningToKeyboard] = useState(false)
   // iPad floating keyboards and hardware accessory bars do not occupy a dock.
   const docked = useRef(
@@ -137,10 +151,23 @@ export function useChatViewport(
       Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow',
       event => {
         const { screenY, width, height } = event.endCoordinates
-        const windowWidth = Dimensions.get('window').width
+        const app = Dimensions.get('window')
+        const windowWidth = app.width
         const fullWidth = width >= windowWidth - 2
-        if (height > 80 && fullWidth)
-          docked.current.set(windowWidth, { bottom: screenY + height, height })
+        if (height > 80 && fullWidth) {
+          const bottom = screenY + height
+          docked.current.set(windowWidth, { bottom, height })
+          lastFoot = { width: windowWidth, height: app.height, bottom }
+        }
+        if (Platform.OS === 'ios' && width > 0) {
+          // As the app turns, a docked keyboard can be told of before the
+          // window's new width: it is as wide as one of the window's sides.
+          if (width < Math.min(app.width, app.height) - 2)
+            lastFloatingHeight = height
+          else if (floatsAt(lastFloatingHeight, height))
+            lastFloatingHeight = undefined
+          setFloatingHeight(lastFloatingHeight)
+        }
         // A floating iPad keyboard can sit anywhere over the history.
         setNativeKeyboardTop(width > 0 && !fullWidth ? undefined : screenY)
         // Android's window bounds and IME animation can settle in either order.
@@ -246,11 +273,23 @@ export function useChatViewport(
       input.keyboardOverlap -
       (attachmentHandoff ? theme.rem(theme.spaceXsRem) : 0)
   )
+  // An iPad's window can end above the foot of the display, and a docked
+  // keyboard reaches down to that. The next conversation knows it too.
+  const known =
+    remembered == null &&
+    lastFoot?.width === window.width &&
+    lastFoot.height === window.height
+      ? lastFoot.bottom
+      : screenBottom
+  const foot =
+    Platform.OS === 'ios' ? Math.max(window.height, known) : window.height
+  const under = Math.max(0, foot - frameBottom)
   return {
     ...chatLayout(input),
     frame,
     measure,
     header: slot.headerHeight,
+    floatingKeyboardHeight,
     softwareKeyboardOpen: keyboardTop != null,
     dockedKeyboardWidth:
       remembered != null &&
@@ -264,8 +303,12 @@ export function useChatViewport(
     returnToKeyboard,
     keyboardReturnSettled,
     closedClearance: closedBottom + input.gap,
-    keyboardOffset:
-      closedBottom - input.gap / 2 + Math.max(0, window.height - frameBottom)
+    restBottom: closed.composerBottom,
+    rideOffset: closed.composerBottom - input.gap / 2 + under,
+    dockedOverlap:
+      remembered == null
+        ? undefined
+        : keyboardOverlap(frameBottom, screenBottom - remembered.height)
   }
 }
 

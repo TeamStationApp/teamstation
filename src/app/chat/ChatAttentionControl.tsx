@@ -6,6 +6,8 @@ import { GlassView } from '../components/GlassView'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, sprintf } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
+import { LiftedView } from './ComposerLift'
+import type { LiftMotion } from './composerLiftModel'
 
 /**
  * Separate sibling targets keep latest navigation independent of attention.
@@ -31,6 +33,8 @@ export function ChatAttentionControl(props: {
   disabled: boolean
   bottom: number
   right: number
+  /** Raises the controls with the composer they stand on. */
+  lift?: LiftMotion
   onLatest: () => void
   onNext: () => void
   onRetry: () => void
@@ -83,9 +87,10 @@ export function ChatAttentionControl(props: {
     [slot]
   )
   return (
-    <View
+    <LiftedView
       testID="chat-attention-controls"
       pointerEvents="box-none"
+      lift={props.lift}
       style={{
         position: 'absolute',
         bottom: props.bottom,
@@ -215,6 +220,6 @@ export function ChatAttentionControl(props: {
           </View>
         </AnimatedPressable>
       ) : null}
-    </View>
+    </LiftedView>
   )
 }

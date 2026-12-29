@@ -222,8 +222,6 @@ export function useChatHistoryKeyboard(
   _options: ChatHistoryKeyboardOptions
 ): ChatHistoryKeyboard {
   return {
-    composerRef: useRef(null),
-    onComposerLayout: () => {},
     listProps: undefined,
     managesEndInset: false,
     endPadding: allEndPadding,
