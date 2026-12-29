@@ -11,6 +11,8 @@ import {
 import { userIdOfGumbo } from '../../common/userId'
 import type { WalkUpSong } from '../../common/walkUpSong'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
+import { steadily } from '../../test/steadyClock'
+import { CachingClient } from '../sync/cachingClient'
 import { ThemeProvider } from '../theme/ThemeContext'
 import webMusic, {
   type PlaybackState,
@@ -193,6 +195,31 @@ afterEach(async function () {
 })
 
 describe('the Walk-up tab’s song', function () {
+  it(
+    'says a player still waiting to be made has no song to load yet, never that they are not on the roster',
+    steadily(async () => {
+      const temporary = userIdOfGumbo(5001)
+      const phone = new CachingClient({
+        baseUrl: 'http://x/api/v1',
+        openCache: async () => {
+          throw new Error('no file')
+        }
+      })
+      const client = Object.assign(
+        phone,
+        songClient({ roster: async () => [] }),
+        {
+          playersMade: () =>
+            new Map([
+              [5001, { serverId: null, userId: null, cardId: temporary }]
+            ])
+        }
+      ) as unknown as TeamStationClient
+      await render({ client, userId: temporary })
+      expect(text()).equals('Cannot load this player’s walk-up song.')
+    })
+  )
+
   it('shows an Apple Music song with its artwork, clip and provider', async function () {
     await render()
     expect(text()).includes('Centerfield')

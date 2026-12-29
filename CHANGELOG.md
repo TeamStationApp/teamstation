@@ -6,6 +6,9 @@
 - changed: Test infrastructure: the runner uses Mason's 2.15.0 client and resizes a shared browser's page, so tests that change the window's size run there instead of being skipped
 - changed: Test infrastructure: the tests of the sidebar's width, chat approval, the people picker, the roster and the scoring screen's framing run on shared browsers
 - changed: Test infrastructure: the runner uses Mason's 2.14.1 client, and a browser test reads what the page asked for, what it was answered and what its sockets carried from Mason's network log, so the tests that were waiting for that log run on the shared mesh browsers
+- fixed: tapping a player just created on a game's rosters opens their settings, instead of saying the profile is not available
+- fixed: correcting the name of a game-only player made without a signal is saved
+- fixed: Coach Game's plan counts a player just created on a game's rosters as the same player in the team's other games that day
 - changed: On the Roster tab of a game's rosters, the players' cards stand as far apart as on the Lineup tab beside it, with the same margins at the sides
 - changed: A notice over the open rosters sheet lies over its bottom and moves nothing under it; Back, Cancel, the microphone and Save Rosters stand clear above it
 - changed: Tests: the tests of watching several cameras together move their own clock instead of waiting on the machine's, so the longest unit test file takes seconds instead of twelve minutes
