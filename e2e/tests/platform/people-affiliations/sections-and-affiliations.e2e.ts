@@ -1,17 +1,22 @@
+import { writeFileSync } from 'node:fs'
+
 import { expect } from 'chai'
 
+import { makeId } from '../../../../src/common/ids'
 import type { FixtureManifest } from '../../../core/fixtures'
 import {
   defineHarness,
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { recordPage } from '../../../core/video'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { atRowTop, pillBesideCount } from '../../../rigs/platform/geometry'
 import {
   bodyText,
   byLabel,
   exactly,
+  location,
   openPath,
   signedInBrowser,
   stackSql,
@@ -33,9 +38,20 @@ import {
   pillAndCount,
   playerRowLabel,
   scrollToLeaf,
+  sectionCount,
   signedInAt,
   switchesOf
 } from '../../../rigs/platform/peopleSections'
+import {
+  badgeProblem,
+  easeProblem,
+  rowSeries,
+  type RowsFrame,
+  slideProblem,
+  slideStart,
+  steadyProblem,
+  watchRows
+} from '../../../rigs/platform/rowFrames'
 
 /**
  * The People sections of a league, a division and a team, with their Add
@@ -123,6 +139,75 @@ function expectBadgeBeside(found: BadgeRow): void {
   expect(badgeCut, `${title}'s badge is cut`).equals(false)
 }
 
+/** Longer than a row's slide, its change of height and its fade. */
+const SETTLED_MS = 900
+
+/**
+ * Has the list read again while it shows, and answers each frame it drew of
+ * its Admins meanwhile: opens Babe Ruth's profile over it, makes `change`,
+ * and goes back, until the Admins are `names`.
+ */
+async function readAgain(
+  web: WebSession,
+  names: readonly string[],
+  change: () => Promise<void>
+): Promise<RowsFrame[]> {
+  const path = (await location(web)).pathname
+  await tapNamed(web, 'Babe Ruth')
+  await waitForLocation(web, at => at.pathname !== path, 'the profile opens')
+  await web.m.waitForAnimationToEnd()
+  await change()
+  const stop = await watchRows(web, 'ADMINS', 'STAFF')
+  await web.m.back()
+  try {
+    await web.web.waitFor(
+      (wanted: string) => {
+        const page = window as unknown as { __rowFrames: RowsFrame[] }
+        return page.__rowFrames
+          .slice(-1)
+          .some(last => last.rows.map(row => row.name).join() === wanted)
+      },
+      { timeout: 20_000 },
+      names.join()
+    )
+  } finally {
+    await new Promise(resolve => setTimeout(resolve, SETTLED_MS))
+  }
+  return await stop()
+}
+
+/** What `frames` say of a row's height, and of the heading under its section. */
+const heightProblems = (
+  frames: readonly RowsFrame[],
+  name: string
+): Array<string | undefined> => [
+  easeProblem(`${name}'s row height`, rowSeries(frames, name, 'height')),
+  easeProblem(
+    'the heading under the section',
+    frames.map(frame => frame.below)
+  )
+]
+
+/** Every name in every frame, at its own height: none is drawn squashed. */
+const nameProblem = (frames: readonly RowsFrame[]): string | undefined =>
+  steadyProblem(
+    'a name’s height',
+    frames.flatMap(frame => frame.rows.map(row => row.nameHeight))
+  )
+
+/** What `frames` say of two rows that change places as one changes height. */
+const tradeProblems = (
+  frames: readonly RowsFrame[],
+  changed: string
+): Array<string | undefined> => [
+  ...heightProblems(frames, changed),
+  ...[changed, 'Babe Ruth'].flatMap(name => [
+    slideProblem(frames, name),
+    easeProblem(`${name}'s row top`, rowSeries(frames, name, 'top'))
+  ]),
+  nameProblem(frames)
+]
+
 export default defineHarness({
   id: 'platform/people-affiliations/sections-and-affiliations',
   title:
@@ -148,7 +233,7 @@ export default defineHarness({
   apps: [],
   secrets: [],
   costUsd: 0,
-  minutes: 4,
+  minutes: 5,
   guards: [],
   faults: [],
   manual: false,
@@ -299,6 +384,189 @@ export default defineHarness({
         },
         wider.m
       )
+    },
+
+    /**
+     * A division's Admins read again while they show, each change made with
+     * SQL under a profile opened over the list, and every frame of the way
+     * back recorded: a badge that goes from under a name to beside it, a row
+     * that grows or shrinks as it moves up or down, and one that joins or
+     * leaves. The frames are kept as `row-frames.json`.
+     */
+    'badge-moves-in-place': async ctx => {
+      const { world } = await seed(ctx)
+      const { bystander, leagueAdmin, newcomer } = world.accounts
+      const { divisionA, leagueA } = world.ids
+      await rename(ctx, bystander.userId, 'Vladimir', 'Guerrero')
+      const web = await signedInBrowser(ctx, 'leagueAdmin', {
+        width: 402,
+        height: 874
+      })
+      await openPath(ctx, web, peoplePath('division', divisionA))
+      await waitForText(web, 'Vladimir Guerrero')
+      await web.m.waitForAnimationToEnd()
+
+      const recorded: Record<string, unknown> = {}
+      /** One change, its frames kept. What is wrong with any is told at the end. */
+      const found: string[] = []
+      const step = async (
+        what: string,
+        names: string[],
+        change: () => Promise<void>,
+        problems: (frames: RowsFrame[]) => Array<string | undefined>
+      ): Promise<void> => {
+        const frames = await readAgain(web, names, change)
+        const wrong = problems(frames).filter(problem => problem != null)
+        found.push(...wrong.map(problem => `${what}: ${problem}`))
+        recorded[what] = {
+          wrong,
+          slides: names.map(name => ({ name, ...slideStart(frames, name) })),
+          frames
+        }
+        writeFileSync(
+          ctx.artifact('row-frames.json'),
+          JSON.stringify(recorded, null, 1)
+        )
+      }
+      const named =
+        (first: string, last: string): (() => Promise<void>) =>
+        async () => {
+          await rename(ctx, bystander.userId, first, last)
+        }
+      /** Moves his admin role from the league to the division, or back. */
+      const roleAt =
+        (scope: 'league' | 'division'): (() => Promise<void>) =>
+        async () => {
+          await stackSql(
+            ctx,
+            `update scope_roles set scope_type = $2, scope_id = $3
+              where user_id = $1 and role = 'admin'`,
+            [bystander.userId, scope, scope === 'league' ? leagueA : divisionA]
+          )
+        }
+
+      const before = await badgeRowOf(web, 'League admin', 'Vladimir Guerrero')
+      expectBadgeUnder(before)
+
+      const eases = await recordPage(web, ctx.artifact('row-eases.mp4'))
+      try {
+        await step(
+          'badge from under to beside',
+          ['Babe Ruth', 'Ty Cobb'],
+          named('Ty', 'Cobb'),
+          frames => [
+            ...heightProblems(frames, 'Ty Cobb'),
+            badgeProblem(frames, 'Ty Cobb'),
+            nameProblem(frames)
+          ]
+        )
+      } catch (error) {
+        await eases.stopAfterFailure()
+        throw error
+      }
+      await eases.stop()
+      expectBadgeBeside(await badgeRowOf(web, 'League admin', 'Ty Cobb'))
+
+      const moves = await recordPage(
+        web,
+        ctx.artifact('people-move-join-leave.mp4')
+      )
+      try {
+        await step(
+          'up and taller',
+          ['Andrelton Simmons', 'Babe Ruth'],
+          named('Andrelton', 'Simmons'),
+          frames => tradeProblems(frames, 'Andrelton Simmons')
+        )
+        expectBadgeUnder(
+          await badgeRowOf(web, 'League admin', 'Andrelton Simmons')
+        )
+        await step(
+          'down and shorter',
+          ['Babe Ruth', 'Ty Cobb'],
+          named('Ty', 'Cobb'),
+          frames => tradeProblems(frames, 'Ty Cobb')
+        )
+        await step(
+          'taller where it is',
+          ['Babe Ruth', 'Vladimir Guerrero'],
+          named('Vladimir', 'Guerrero'),
+          frames => heightProblems(frames, 'Vladimir Guerrero')
+        )
+        await step(
+          'up and shorter',
+          ['Vladimir Guerrero', 'Babe Ruth'],
+          roleAt('division'),
+          frames => tradeProblems(frames, 'Vladimir Guerrero')
+        )
+        await step(
+          'down and taller',
+          ['Babe Ruth', 'Vladimir Guerrero'],
+          roleAt('league'),
+          frames => tradeProblems(frames, 'Vladimir Guerrero')
+        )
+        await step(
+          'back up and shorter',
+          ['Vladimir Guerrero', 'Babe Ruth'],
+          roleAt('division'),
+          frames => tradeProblems(frames, 'Vladimir Guerrero')
+        )
+        await step(
+          'one joins',
+          ['Mike Piazza', 'Vladimir Guerrero', 'Babe Ruth'],
+          async () => {
+            await stackSql(
+              ctx,
+              `insert into scope_roles
+                (id, user_id, scope_type, scope_id, role, granted_by, granted_at)
+                values ($1, $2, 'division', $3, 'admin', $4, now())`,
+              [
+                makeId('scopeRole'),
+                newcomer.userId,
+                divisionA,
+                leagueAdmin.userId
+              ]
+            )
+          },
+          frames => [
+            ...heightProblems(frames, 'Mike Piazza'),
+            ...['Vladimir Guerrero', 'Babe Ruth'].map(name =>
+              easeProblem(`${name}'s row top`, rowSeries(frames, name, 'top'))
+            )
+          ]
+        )
+        expect(await sectionCount(web, byLabel('Babe Ruth'))).equals('3')
+        await step(
+          'one leaves',
+          ['Mike Piazza', 'Babe Ruth'],
+          async () => {
+            await stackSql(
+              ctx,
+              `delete from scope_roles where user_id = $1 and role = 'admin'`,
+              [bystander.userId]
+            )
+          },
+          frames => [
+            ...heightProblems(frames, 'Vladimir Guerrero'),
+            easeProblem(
+              "Babe Ruth's row top",
+              rowSeries(frames, 'Babe Ruth', 'top')
+            )
+          ]
+        )
+        expect(await sectionCount(web, byLabel('Babe Ruth'))).equals('2')
+      } catch (error) {
+        await moves.stopAfterFailure()
+        throw error
+      }
+      await moves.stop()
+
+      await ctx.checkpoint('people-eased', {
+        expect: [{ text: 'Mike Piazza' }, { text: 'Babe Ruth' }],
+        readBack: async () => {
+          expect(found.join('; ')).equals('')
+        }
+      })
     },
 
     'team-adds-beside-counts': async ctx => {
