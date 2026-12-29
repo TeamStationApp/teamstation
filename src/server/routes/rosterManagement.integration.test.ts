@@ -1,3 +1,6 @@
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
@@ -5,6 +8,91 @@ import { rosterEditFixture } from '../../../e2e/fixtures/scoringRosterEditFixtur
 import { asRosterEntry } from '../../common/api'
 import { managesRoster } from '../../common/roles'
 import { userIdOfGumbo } from '../../common/userId'
+import { testDatabaseUrl } from '../../migrate/testDatabase'
+
+describe('the roster-edit fixture’s databases', function () {
+  this.timeout(60000)
+  it('never show one test what another wrote, side by side or later', async function () {
+    type Fixture = Awaited<ReturnType<typeof rosterEditFixture>>
+    const player = userIdOfGumbo(100)
+    const jerseyIn = async (fixture: Fixture): Promise<string | null> => {
+      const response = await fetch(
+        `${fixture.backendUrl}/api/v1/teams/away/roster?includeFullNames=true`
+      )
+      expect(response.status).equals(200)
+      const entries = ((await response.json()) as unknown[]).map(asRosterEntry)
+      return entries.find(row => row.userId === player)?.jersey ?? null
+    }
+    const written = await rosterEditFixture('http://127.0.0.1:1', 0)
+    let first: string | null
+    try {
+      const beside = await rosterEditFixture('http://127.0.0.1:1', 0)
+      try {
+        for (const fixture of [written, beside])
+          await fixture.roles(['scorekeeper'])
+        first = await jerseyIn(written)
+        expect(first).not.equals('77')
+        const saved = await fetch(
+          `${written.backendUrl}/api/v1/teams/away/players/${player}/settings`,
+          {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              jersey: '77',
+              bats: 'switch',
+              throws: 'left',
+              positions: ['SS']
+            })
+          }
+        )
+        expect(saved.status).equals(200)
+        expect(await jerseyIn(written)).equals('77')
+        expect(await jerseyIn(beside)).equals(first)
+      } finally {
+        await beside.close()
+      }
+    } finally {
+      await written.close()
+    }
+    const later = await rosterEditFixture('http://127.0.0.1:1', 0)
+    try {
+      await later.roles(['scorekeeper'])
+      expect(await jerseyIn(later)).equals(first)
+    } finally {
+      await later.close()
+    }
+  })
+
+  it('fail with the database’s own error when none can be made, not with the cleanup’s', async () => {
+    // In a process of its own: the cluster's address is read as it starts.
+    const url = new URL(testDatabaseUrl)
+    url.pathname = '/teamstation_no_such_database'
+    const fixture =
+      require.resolve('../../../e2e/fixtures/scoringRosterEditFixture')
+    const { stdout, stderr } = await promisify(execFile)(
+      process.execPath,
+      [
+        '-r',
+        'sucrase/register',
+        '-r',
+        './src/test/scoringDomSetup.cjs',
+        '-e',
+        `require(${JSON.stringify(fixture)})
+          .rosterEditFixture('http://127.0.0.1:1', 0)
+          .then(() => 'made one', error => error.message)
+          .then(said => { console.log(said); process.exit(0) })`
+      ],
+      {
+        env: { ...process.env, TS_TEST_DATABASE_URL: url.href },
+        timeout: 50000
+      }
+    )
+    expect(stdout.trim()).equals(
+      'database "teamstation_no_such_database" does not exist'
+    )
+    expect(stderr).includes('Fixture cleanup failed')
+  })
+})
 
 describe('scorekeeper roster-management exception', function () {
   this.timeout(60000)

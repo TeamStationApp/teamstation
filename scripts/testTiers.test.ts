@@ -1,4 +1,5 @@
 import { createSocket } from 'node:dgram'
+import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { connect, createServer } from 'node:net'
 
@@ -6,13 +7,16 @@ import { expect } from 'chai'
 
 import {
   appFiles,
+  inOrder,
   isIntegration,
   SERIAL,
   specFiles,
+  SWEEP_TEMPLATES,
   tierOf,
   tierOptions,
   UNIT_GUARD,
   UNIT_SERVERS,
+  WARM_DATABASE,
   withoutTier
 } from './testTiers.mjs'
 
@@ -107,12 +111,53 @@ describe('testTiers', function () {
     expect(unit.require).deep.equals([UNIT_GUARD])
     expect(unit.env).deep.include({ KEEP: '1', ...UNIT_SERVERS })
     expect(unit.serial).deep.equals([])
+    // The unit tier has no database to make.
+    expect(unit.first).equals(null)
+    expect(unit.sweep).equals(null)
     const integration = tierOptions(['--tier', 'integration'], {
       TS_TEST_DATABASE_URL: 'postgres://db/x'
     })
     expect(integration.require).deep.equals([])
     expect(integration.env.TS_TEST_DATABASE_URL).equals('postgres://db/x')
     expect(integration.serial).deep.equals(SERIAL)
+    expect(integration.first).deep.equals(WARM_DATABASE)
+    expect(existsSync(WARM_DATABASE.at(-1)!)).equals(true)
+    expect(integration.sweep).deep.equals(SWEEP_TEMPLATES)
+    expect(existsSync(SWEEP_TEMPLATES.at(-1)!)).equals(true)
+  })
+
+  it('takes the same steps before the server coverage, which has no runner', function () {
+    const { scripts } = load('../package.json') as {
+      scripts: Record<string, string>
+    }
+    const steps = [WARM_DATABASE, SWEEP_TEMPLATES].map(
+      args => `node ${args.join(' ')} && `
+    )
+    expect(scripts['coverage.server']).includes(`${steps.join('')}c8 `)
+  })
+
+  it('drops leftover databases only while no test runs: before the groups, and before the serial files', async function () {
+    const steps: string[] = []
+    const slowly = (name: string) => async (): Promise<void> => {
+      steps.push(name)
+      await new Promise(resolve => setTimeout(resolve, 5))
+      steps.push(`${name} ended`)
+    }
+    await inOrder({
+      first: () => steps.push('first'),
+      sweep: () => steps.push('sweep'),
+      groups: slowly('groups'),
+      serial: slowly('serial')
+    })
+    expect(steps).deep.equals([
+      'first',
+      'sweep',
+      'groups',
+      'groups ended',
+      'sweep',
+      'serial',
+      'serial ended'
+    ])
   })
 })
 

@@ -123,12 +123,18 @@ export async function waitForNoSessions(
   }
 }
 
-/** The URL of database `name` on the test cluster. */
-export function testDatabaseUrlOf(name: string): string {
-  return testDatabaseUrl.replace(/\/[^/]*$/, `/${name}`)
+/** The URL of database `name` on the test cluster, with the cluster's options. */
+export function testDatabaseUrlOf(
+  name: string,
+  cluster: string = testDatabaseUrl
+): string {
+  const url = new URL(cluster)
+  url.pathname = `/${name}`
+  return url.href
 }
 
-const TEMPLATE_PREFIX = 'teamstation_template_'
+/** The start of the name of every template a test process makes. */
+export const TEMPLATE_PREFIX = 'teamstation_template_'
 /** This host's mark in the names of the databases a test process owns. */
 export const host = createHash('sha256')
   .update(hostname())
@@ -209,7 +215,10 @@ async function makeTemplate(
   index: number,
   schema: Migration[]
 ): Promise<string> {
-  await dropOrphanTemplates(admin)
+  // The integration tier's runner sweeps while no test runs, and says so: no
+  // test there drops what another process left.
+  if (process.env.TS_TEST_TEMPLATES_SWEPT !== '1')
+    await dropOrphanTemplates(admin)
   const name = `${TEMPLATE_PREFIX}${index}_${host}_${process.pid}`
   // A recycled pid can find its predecessor's template.
   await admin.query(`drop database if exists ${name}`)
