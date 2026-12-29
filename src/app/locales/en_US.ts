@@ -1429,6 +1429,8 @@ export const enUs = {
   scoring_roster_tab: 'Roster',
   scoring_edit_roster_instruction: 'Tap player to edit.',
   scoring_roster_empty: 'No players on this team.',
+  scoring_roster_conflict_short:
+    'Someone else edited this roster. Cancel takes theirs.',
   scoring_roster_conflict:
     'Someone else edited this roster. Saving may overwrite their changes. Cancel takes theirs.',
   scoring_game_only_player: 'Game-only player',

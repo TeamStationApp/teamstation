@@ -604,7 +604,6 @@ export default defineHarness({
           expect(await s.page.$('[aria-modal="true"] ' + strip)).not.equals(
             null
           )
-          expect(await s.page.$('[data-testid="Roster conflict"]')).equals(null)
           // The sheet's own Cancel and Save Rosters stand wholly above the
           // bar in front of it.
           const footer = await s.page.evaluate(
@@ -679,7 +678,7 @@ export default defineHarness({
           await tap(s, 'Save Rosters')
           await step('coach-sees-conflict', async () => {
             await coach.page.waitForSelector(
-              '[data-testid="Roster conflict"]',
+              `${strip} [aria-label="${conflict}"]`,
               { visible: true }
             )
           })
