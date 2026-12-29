@@ -29,6 +29,7 @@ import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, sprintf } from '../locales/strings'
 import { readWithRetry } from '../retryRead'
 import { HeldSheet } from '../scoring/useHeldSheet'
+import { rosterRowOf } from '../sync/useOffline'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { PlayerCannotLoad } from './PlayerCannotLoad'
 
@@ -181,7 +182,11 @@ export function PlayerSettingsTab(
       const roster = await client.roster(teamId, {
         includeFullNames: fullNames
       })
-      return roster.find(row => String(row.userId) === userId && row.isPlayer)
+      return rosterRowOf(
+        client,
+        roster.filter(row => row.isPlayer),
+        userId
+      )
     }
     return readWithRetry(read, {
       loaded: entry => {
