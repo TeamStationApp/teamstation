@@ -17,6 +17,8 @@ export function HistoryRow(props: {
   arrives: () => boolean
   /** The room above it. The list leaves none: a row could not grow into it. */
   gap: number
+  /** The least it takes with that room, while the rows ride to a shorter one. */
+  least?: number
   /** The number of the view the row was drawn from. */
   from: number | undefined
   /** Given the style of the row's own view while the chat is held back. */
@@ -24,7 +26,10 @@ export function HistoryRow(props: {
 }): React.ReactElement {
   const [arrives] = useState(props.arrives)
   const row = (
-    <HeldRow from={props.from} style={{ paddingTop: props.gap }}>
+    <HeldRow
+      from={props.from}
+      style={{ paddingTop: props.gap, minHeight: props.least }}
+    >
       {props.children}
     </HeldRow>
   )
