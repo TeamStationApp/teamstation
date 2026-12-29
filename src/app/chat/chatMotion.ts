@@ -25,6 +25,8 @@ export const SLIDE = LinearTransition.duration(220)
 
 /** A timing that eases to a stop. Its caller has read Reduce Motion. */
 export function eased(duration: number): WithTimingConfig {
+  // A finger's own ease begins where it is followed, on a phone's UI thread.
+  'worklet'
   return { duration, easing: EASE_OUT, reduceMotion: ReduceMotion.Never }
 }
 

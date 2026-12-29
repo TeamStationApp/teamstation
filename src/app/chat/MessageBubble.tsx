@@ -16,7 +16,8 @@ import {
   AttachmentView,
   type ChatFileOps,
   FileRow,
-  type LoadedChatPicture
+  type LoadedChatPicture,
+  type TileNode
 } from './AttachmentView'
 import { BUBBLE_GAP_REM, BubbleFrame, BubbleLane } from './BubbleFrame'
 import { ChatAside } from './ChatAside'
@@ -57,7 +58,11 @@ export interface MessageBubbleProps {
   members: MemberView[]
   engine: Pick<
     ChatScreenEngine,
-    'openAttachment' | 'openPoster' | 'openPreviewThumbnail'
+    | 'openAttachment'
+    | 'openPoster'
+    | 'openPreviewThumbnail'
+    | 'blockRevision'
+    | 'localPoster'
   >
   files: ChatFileOps
   maxWidth: number
@@ -73,6 +78,14 @@ export interface MessageBubbleProps {
     source?: MessageSource
   ) => void
   onOpenLink?: (address: string) => void
+  /** One tap on a photo or a video. */
+  onOpenMedia?: (message: MessageView, attachmentId: string) => void
+  /** Each of their squares, as it comes and goes. */
+  onTile?: (
+    messageId: string,
+    attachmentId: string,
+    node: TileNode | null
+  ) => void
   onReply: (message: MessageView) => void
   onToggleReaction: (message: MessageView, emoji: string, mine: boolean) => void
   onReact?: (message: MessageView) => void
@@ -401,7 +414,10 @@ export function MessageBubble(props: MessageBubbleProps): React.ReactElement {
   const grouped = useRef(false)
   if (said == null) grouped.current = message.attachments.length > 0
   const words = (shown: boolean, above = false): React.ReactElement => (
-    <ChatPresence shown={shown} outgoing resizes>
+    // Changed words are there whole at once on a phone, and only crossfade: its
+    // list hears late of a height that eases, and the rows would waver. What
+    // moves them is the screen's one offset.
+    <ChatPresence shown={shown} outgoing resizes={Platform.OS === 'web'}>
       <ChatCrossfade id={message.body} style={above ? styles.above : undefined}>
         <ChatMessageText
           body={message.body}
@@ -425,6 +441,16 @@ export function MessageBubble(props: MessageBubbleProps): React.ReactElement {
       onPicture={picture => {
         if (picture == null) pictures.current.delete(attachment.id)
         else pictures.current.set(attachment.id, picture)
+      }}
+      onOpenMedia={
+        props.onOpenMedia == null || message.status !== 'ok'
+          ? undefined
+          : id => {
+              latest.current.onOpenMedia?.(latest.current.message, id)
+            }
+      }
+      onTile={(id, node) => {
+        latest.current.onTile?.(message.id, id, node)
       }}
     />
   )
