@@ -47,6 +47,9 @@
 - changed: Dragging a file over a chat says Drop to attach, in the theme's colours
 - fixed: On an Android phone, deleting the newest photo in a chat no longer moves the messages above it up and down
 - added: A video sent in a chat carries a still frame from about its first second, encrypted like the video, so the person it is sent to sees what it is before downloading it; the message is sent without one when it cannot be made or sent in time
+- added: One tap on a chat's photo or video opens it full screen: it grows from its tile, under who sent it and when and over the message's words, and goes back into its tile when it is closed by the back button, a swipe down, Escape or Android's Back, with the place in the chat and the draft as they were. A sideways swipe or the arrow keys turn to the message's other photos and videos; on a touch screen a pinch or two taps enlarge a photo. With Reduce Motion on it fades
+- changed: A chat's video plays full screen from its one tap instead of inside its bubble, and one sent without a still frame shows one on its tile once it has been opened
+- added: In the phone apps, Share under a full-screen photo or video in a chat opens the phone's share sheet with the file that was sent. Copy and saving are in the sheet on an iPhone; on Android 14 and later it has a Copy, and on Android 11 to 13 it has what the phone itself puts there. Many Android apps take a pasted photo and no pasted video: send the video to the app from the sheet instead
 - fixed: Tests: the live scoreboard's tests of a database short of connections wait for each check, instead of failing on a busy test machine
 - fixed: Tests: the rating wheel's tests turn its frames by hand, instead of failing on a busy test machine
 - fixed: Tests: the test of how long the change feed's calls wait for Valkey moves its own clock, instead of failing when the connection opens slowly

@@ -2353,6 +2353,7 @@ async function nativeGesture(kind: NativeTarget): Promise<{
       onLongPress={selected => opens.push(selected.id)}
       onReply={() => {}}
       onJump={id => short.push(`jump:${id}`)}
+      onOpenMedia={(_message, id) => short.push(`media:${id}`)}
       onToggleReaction={(_message, emoji) => short.push(`react:${emoji}`)}
     />,
     false
@@ -2394,7 +2395,7 @@ function expectedShort(kind: NativeTarget): string[] {
     case 'file':
       return ['fetch:cat_native_file', 'save']
     case 'video':
-      return ['fetch:cat_native_video', 'uri']
+      return ['media:cat_native_video']
     case 'quote':
       return ['jump:msg_original']
     case 'reaction':
@@ -2446,8 +2447,6 @@ describe('chat review native-time message holds', function () {
           ).deep.equals(long ? [`msg_native_${kind}`] : [])
           expect(value.pulses).deep.equals(long ? [8] : [])
           expect(value.short).deep.equals(long ? [] : expectedShort(kind))
-          if (kind === 'video')
-            expect(document.querySelector('video') != null).equals(!long)
         }
     })
 

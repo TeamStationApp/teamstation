@@ -183,13 +183,18 @@ function nativeAttention(platform: 'ios' | 'android'): {
       useRef: <T>(value: T) => ({ current: value }),
       useEffect: () => {}
     },
-    'react-native': { Pressable: 'native-pressable' },
+    'react-native': {
+      Pressable: 'native-pressable',
+      View: 'native-view',
+      StyleSheet: { absoluteFill: {} }
+    },
     'react-native-reanimated': {
       __esModule: true,
       default: { View: 'native-animated-view' }
     },
     '../components/GlassView': { GlassView },
     '../components/presenceMotion': { FADE_IN: undefined },
+    '../theme/ThemeContext': { useTheme: () => tsBallpark },
     './ChatScale': { ChatScale }
   }
   loaded.require = (name: string) => {
@@ -212,7 +217,9 @@ function nativeAttention(platform: 'ios' | 'android'): {
       ChatGlassButton: (props: Record<string, unknown>) => React.ReactElement
     }
   ).ChatGlassButton
-  const node = Button({ shown: true, label: 'Latest', onPress: () => {} })
+  const button = Button({ shown: true, label: 'Latest', onPress: () => {} })
+  const glass = button.type as (props: unknown) => React.ReactElement
+  const node = glass(button.props)
   const surface = (node.props as { children: React.ReactNode }).children
   if (!React.isValidElement<GlassViewProps>(surface))
     throw new Error('Actual native attention glass surface required')
@@ -265,7 +272,7 @@ describe('chat attention native circular material', function () {
       throw new Error('Actual iOS attention material required')
     expect(material.type).equals('TSGlassView')
     expect(material.props.glassRadius).equals(24)
-    const target = surface.props.children
+    const target = React.Children.toArray(surface.props.children).at(-1)
     if (
       !React.isValidElement<{ style: { minWidth: number; minHeight: number } }>(
         target

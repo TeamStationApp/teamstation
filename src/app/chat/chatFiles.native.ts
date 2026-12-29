@@ -22,6 +22,7 @@ import {
   type PickSource,
   safeFileName
 } from './chatFileTypes'
+import { forgetCopies } from './chatShareCopies'
 import NativeChatVideoPoster from './NativeChatVideoPoster'
 
 /**
@@ -91,6 +92,13 @@ async function withPoster(
     clearTimeout(timer)
     signal?.removeEventListener('abort', end)
   }
+}
+
+/** A frame of an opened video, for one that was sent without a poster. */
+export async function framePoster(
+  uri: string
+): Promise<Uint8Array | undefined> {
+  return (await withPoster(uri, 'video/mp4', undefined)).poster?.bytes
 }
 
 /**
@@ -234,6 +242,57 @@ export async function pickFiles(
   return captured
 }
 
+/** What has been opened, and the copies handed to other apps. */
+const folders = (): { open: string; share: string } => {
+  const { CacheDir } = ReactNativeBlobUtil.fs.dirs
+  return { open: `${CacheDir}/chat-open`, share: `${CacheDir}/chat-share` }
+}
+
+/**
+ * How long the one file that Android's clipboard points at outlives the app: a
+ * paste reads it then.
+ */
+const CLIP_MS = 24 * 60 * 60 * 1000
+
+const drop = async (path: string): Promise<void> => {
+  await ReactNativeBlobUtil.fs.unlink(path).catch(() => undefined)
+}
+
+async function sweep(): Promise<void> {
+  const { fs } = ReactNativeBlobUtil
+  const { open, share } = folders()
+  await drop(open)
+  const made = await fs.ls(share).catch((): string[] => [])
+  for (const name of made) if (name !== 'clip') await drop(`${share}/${name}`)
+  for (const name of await fs.ls(`${share}/clip`).catch((): string[] => [])) {
+    const path = `${share}/clip/${name}`
+    const at = await fs.stat(path).then(
+      ({ lastModified }) => Number(lastModified),
+      () => 0
+    )
+    if (!(Date.now() - at < CLIP_MS)) await drop(path)
+  }
+}
+
+let swept: Promise<void> | undefined
+
+/**
+ * Deletes, once, what an app that was killed left open. Nothing is opened or
+ * shared before it is done.
+ */
+export async function sweepOpened(): Promise<void> {
+  swept ??= sweep()
+  await swept
+}
+
+/** Deletes everything opened or handed over, as the person signs out. */
+export async function releaseAllUris(): Promise<void> {
+  const { open, share } = folders()
+  forgetCopies()
+  await drop(open)
+  await drop(share)
+}
+
 let written = 0
 
 /** Writes opened bytes to the cache and answers its `file://` URL. */
@@ -242,8 +301,9 @@ export async function bytesUri(
   _contentType: string,
   fileName: string
 ): Promise<string> {
+  await sweepOpened()
   written += 1
-  const path = `${ReactNativeBlobUtil.fs.dirs.CacheDir}/chat-${Date.now()}-${written}-${safeFileName(fileName)}`
+  const path = `${folders().open}/chat-${Date.now()}-${written}-${safeFileName(fileName)}`
   await ReactNativeBlobUtil.fs.writeFile(path, fromByteArray(bytes), 'base64')
   return `file://${path}`
 }

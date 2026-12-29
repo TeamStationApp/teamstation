@@ -86,9 +86,29 @@ async function readVideo(
   waitMs: number,
   signal?: AbortSignal
 ): Promise<VideoMeta | undefined> {
-  const doc = typeof document === 'undefined' ? undefined : document
-  if (doc == null || typeof URL.createObjectURL !== 'function') return undefined
+  if (typeof document === 'undefined') return undefined
+  if (typeof URL.createObjectURL !== 'function') return undefined
   const url = URL.createObjectURL(file)
+  try {
+    return await readVideoAt(url, waitMs, signal)
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+/** A frame of an opened video, for one that was sent without a poster. */
+export async function framePoster(
+  uri: string
+): Promise<Uint8Array | undefined> {
+  return (await readVideoAt(uri, VIDEO_META_MS))?.poster?.bytes
+}
+
+async function readVideoAt(
+  url: string,
+  waitMs: number,
+  signal?: AbortSignal
+): Promise<VideoMeta | undefined> {
+  const doc = document
   const video = doc.createElement('video')
   video.preload = 'auto'
   video.muted = true
@@ -133,7 +153,6 @@ async function readVideo(
     // What it still reads or decodes is of no more use.
     video.removeAttribute('src')
     video.load()
-    URL.revokeObjectURL(url)
   }
 }
 
@@ -226,19 +245,39 @@ export async function pickFiles(
   }
 }
 
+const urlOf = (bytes: Uint8Array, contentType: string): string =>
+  URL.createObjectURL(new Blob([bytes], { type: contentType }))
+
+/** The URLs that still open something. */
+const open = new Set<string>()
+
 /** A URL the page can show or play opened bytes from. */
 export async function bytesUri(
   bytes: Uint8Array,
   contentType: string,
   _fileName: string
 ): Promise<string> {
-  return URL.createObjectURL(new Blob([bytes], { type: contentType }))
+  const url = urlOf(bytes, contentType)
+  open.add(url)
+  return url
 }
 
 /** Lets a URL from `bytesUri` go. */
 export async function releaseUri(uri: string): Promise<void> {
+  open.delete(uri)
   if (uri.startsWith('blob:')) URL.revokeObjectURL(uri)
 }
+
+/**
+ * Lets every one of them go, as the person signs out. A download's own URL is
+ * not among them: the browser may still be reading it.
+ */
+export async function releaseAllUris(): Promise<void> {
+  for (const url of [...open]) await releaseUri(url)
+}
+
+/** A page keeps nothing opened from the last one. */
+export async function sweepOpened(): Promise<void> {}
 
 /**
  * Saves opened bytes as a download with the file's own name, if they still
@@ -251,11 +290,8 @@ export async function saveFile(
   may: () => boolean = () => true,
   doc: Document = document
 ): Promise<void> {
-  const url = await bytesUri(bytes, contentType, fileName)
-  if (!may()) {
-    await releaseUri(url)
-    return
-  }
+  if (!may()) return
+  const url = urlOf(bytes, contentType)
   const link = doc.createElement('a')
   link.href = url
   link.download = fileName

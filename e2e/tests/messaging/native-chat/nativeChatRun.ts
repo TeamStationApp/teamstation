@@ -1677,7 +1677,9 @@ async function runMode(
           async () =>
             flatten(await m.hierarchy()).some(
               node =>
-                node.type?.includes('Image') === true &&
+                // The tile's own button has the name of the photo it opens; a
+                // photo that could not be opened has none.
+                /image|button/i.test(node.type ?? '') &&
                 (node.label === intact.attachment.fileName ||
                   node.text === intact.attachment.fileName) &&
                 node.bounds != null &&
@@ -3862,8 +3864,9 @@ async function runMode(
                       node.label?.startsWith(entry.fileNamePrefix) ===
                         true))) &&
                 node.bounds != null &&
+                // A photo's name is on the tile's own button, which covers it.
                 (!image ||
-                  (node.type?.toLowerCase().includes('image') === true &&
+                  (/image|button/i.test(node.type ?? '') &&
                     node.bounds.width > 20 &&
                     node.bounds.height > 20))
             )
@@ -3941,17 +3944,9 @@ async function runMode(
       await scopedOpen(video.conversationId, video.videoCaption)
       const rowId = `chat-message-${video.videoMessageId}`
       const openLabel = `Open ${video.fileName}`
-      // The native player is the media rectangle, which carries the file's
-      // name. The bubble's file-name caption carries it too, a line of text
-      // that a Galaxy draws over 60 px tall, so the player is told by covering
-      // the thumbnail it plays in.
-      const isPlayer =
-        (media: Bounds) =>
-        (node: Hierarchy): boolean =>
-          (node.text === video.fileName || node.label === video.fileName) &&
-          node.bounds != null &&
-          node.bounds.width >= media.width * 0.8 &&
-          node.bounds.height >= media.height * 0.8
+      // It plays full screen, over the conversation.
+      const isPlayer = (node: Hierarchy): boolean =>
+        node.id === 'chat-viewer-frame' && node.bounds != null
       await revealMessage(video.conversationId, video.videoMessageId)
       await startRecording(`${platform}-video-attachment`)
       const recordingStartConfirmedAt = Date.now()
@@ -4000,7 +3995,7 @@ async function runMode(
         JSON.stringify(videoHoldMenu, null, 2)
       )
       assert(
-        !flatten(videoHoldMenu).some(isPlayer(holdTarget.thumbnail)),
+        !flatten(videoHoldMenu).some(isPlayer),
         'Holding the video thumbnail must not start its native player'
       )
       await photo('video-thumbnail-hold-menu')
@@ -4179,10 +4174,12 @@ async function runMode(
         const screenWidth = (results.deviceInfo as { screenWidth: number })
           .screenWidth
         const scale = pngSize(file).width / screenWidth
-        const x = Math.round((thumbnail.x + thumbnail.width * 0.15) * scale)
-        const y = Math.round((thumbnail.y + thumbnail.height * 0.15) * scale)
-        const width = Math.round(thumbnail.width * 0.7 * scale)
-        const height = Math.round(thumbnail.height * 0.45 * scale)
+        // It plays full screen: the middle of the window is in its picture.
+        const size = pngSize(file)
+        const x = Math.round(screenWidth * 0.15 * scale)
+        const y = Math.round(size.height * 0.44)
+        const width = Math.round(screenWidth * 0.7 * scale)
+        const height = Math.round(size.height * 0.06)
         return decodedFraction(pngCrop(file, { x, y, width, height }))
       }
       writeFileSync(
@@ -4225,57 +4222,23 @@ async function runMode(
         (results.videoSecondDecodedFraction as number) > 0.05,
         'Second playback sample must contain decoded test-pattern pixels'
       )
-      if (platform === 'android') {
-        await m.tapOnPoint({
-          point: `${Math.round(thumbnail.x + thumbnail.width / 2)},${Math.round(thumbnail.y + thumbnail.height / 2)}`
-        })
-        timing.pauseGestureAt = Date.now()
-      }
       await until(
         'Short video thumbnail activation must open native player',
-        async () => flatten(await m.hierarchy()).find(isPlayer(thumbnail)),
+        async () => flatten(await m.hierarchy()).find(isPlayer),
         30000
       )
       const playerNodes = flatten(await m.hierarchy())
-      const bubble = playerNodes.find(
-        node => node.id === `chat-bubble-${video.videoMessageId}`
-      )?.bounds
-      const pane = playerNodes.find(
-        node =>
-          node.type?.includes('ScrollView') === true &&
-          node.bounds != null &&
-          flatten(node).some(child => child.id === rowId)
-      )?.bounds
-      const actualPlayer = playerNodes.find(isPlayer(thumbnail))?.bounds
+      const actualPlayer = playerNodes.find(isPlayer)?.bounds
       assert(
-        bubble != null && pane != null && actualPlayer != null,
-        'Exact native video bubble, pane and player rectangles required'
+        actualPlayer != null,
+        'The full-screen page and its player must be on the screen'
       )
-      for (const dimension of ['x', 'y', 'width', 'height'] as const)
-        assert(
-          Math.abs(actualPlayer[dimension] - thumbnail[dimension]) <= 2,
-          'Playback samples must use the same measured native media rectangle'
-        )
-      for (const [label, container] of [
-        ['bubble', bubble],
-        ['pane', pane]
-      ] as const) {
-        assert(
-          actualPlayer.x >= container.x - 2 &&
-            actualPlayer.y >= container.y - 2 &&
-            actualPlayer.x + actualPlayer.width <=
-              container.x + container.width + 2 &&
-            actualPlayer.y + actualPlayer.height <=
-              container.y + container.height + 2,
-          `Opened native video must remain inside its own ${label}`
-        )
-      }
-      results.videoContainment = {
-        player: actualPlayer,
-        bubble,
-        pane,
-        tolerance: 2
-      }
+      const screen = (await m.platformInfo()) as { screenWidth: number }
+      assert(
+        actualPlayer.width >= screen.screenWidth * 0.9 && actualPlayer.y > 0,
+        'The video plays over the whole width of the window'
+      )
+      results.videoContainment = { player: actualPlayer }
       const dimension = { streams: [pngSize(firstFrame)] }
       const info = (await m.platformInfo()) as { screenWidth: number }
       const scale = dimension.streams[0].width / info.screenWidth
@@ -4348,6 +4311,8 @@ async function runMode(
       pass(
         'ordinary short video activation opens native player and decoded moving video content'
       )
+      await m.tapOn({ id: 'chat-viewer-back' })
+      await m.assertVisible({ text: openLabel, timeout: 10000 })
       return
     }
     if (mode === 'nested-record') {

@@ -1,5 +1,5 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import {
   MAX_ATTACHMENT_SIZE,
@@ -12,7 +12,12 @@ import type { PickedFile } from './chatFileTypes'
 import {
   bindAttachmentPaste,
   bindComposerKeys,
+  bindPageTouches,
   bindUserScroll,
+  bindViewerKeys,
+  drawView,
+  focusView,
+  focusWithin,
   readDocumentActive,
   sizeComposerText,
   watchComposerWidth,
@@ -22,8 +27,13 @@ import {
   bindAttachmentPaste as bindNativeAttachmentPaste,
   bindComposerKeys as bindNativeComposerKeys,
   bindMessageHover as bindNativeMessageHover,
+  bindPageTouches as bindNativePageTouches,
   bindUserScroll as bindNativeUserScroll,
+  bindViewerKeys as bindNativeViewerKeys,
   cancelUserScroll as cancelNativeUserScroll,
+  drawView as drawNativeView,
+  focusView as focusNativeView,
+  focusWithin as focusNativeWithin,
   readDocumentActive as nativeReadDocumentActive,
   readMessageScrollPosition as readNativeMessageScrollPosition,
   watchReadDocumentActive as nativeWatchReadDocumentActive
@@ -676,5 +686,140 @@ describe('physical history motion before RNW throttling', function () {
       )()
     }).not.throws()
     node.remove()
+  })
+})
+
+describe('a full-screen photo or video in a browser', function () {
+  let page: HTMLElement
+  let done: string[] = []
+  let unbind = (): void => {}
+  const at = (name: string): HTMLElement =>
+    page.querySelector<HTMLElement>(`#${name}`)!
+  const press = (key: string, shiftKey = false): boolean =>
+    document.activeElement!.dispatchEvent(
+      new window.KeyboardEvent('keydown', {
+        key,
+        shiftKey,
+        bubbles: true,
+        cancelable: true
+      })
+    )
+  beforeEach(function () {
+    done = []
+    page = document.createElement('div')
+    page.innerHTML = `
+      <button id="behind">Behind</button>
+      <div id="viewer">
+        <div role="button" tabindex="0" id="back"></div>
+        <div aria-hidden="true"><button id="hidden"></button></div>
+        <video tabindex="0" id="player"></video>
+        <div tabindex="0" id="words"><a href="#x" id="link">x</a></div>
+        <div role="button" aria-disabled="true" tabindex="0" id="off"></div>
+      </div>`
+    document.body.append(page)
+    unbind = bindViewerKeys(at('viewer'), {
+      close: () => done.push('close'),
+      page: by => done.push(String(by))
+    })
+    at('back').focus()
+  })
+  afterEach(function () {
+    unbind()
+    page.remove()
+  })
+
+  it('closes by Escape from anywhere in it', function () {
+    for (const from of ['back', 'words', 'player']) {
+      at(from).focus()
+      expect(press('Escape')).equals(false)
+    }
+    expect(done).deep.equals(['close', 'close', 'close'])
+    unbind()
+    press('Escape')
+    expect(done).has.length(3)
+  })
+
+  it('turns the page by Left and Right, but for the player, which seeks by them', function () {
+    press('ArrowRight')
+    press('ArrowLeft')
+    at('player').focus()
+    expect(press('ArrowRight'), 'left to the player').equals(true)
+    expect(done).deep.equals(['1', '-1'])
+  })
+
+  it('keeps Tab going round its own stops', function () {
+    const seen: string[] = []
+    for (let i = 0; i < 5; i++) {
+      press('Tab')
+      seen.push(document.activeElement!.id)
+    }
+    expect(seen).deep.equals(['player', 'words', 'link', 'back', 'player'])
+    press('Tab', true)
+    press('Tab', true)
+    expect(document.activeElement!.id).equals('link')
+  })
+
+  it('leaves every other key to what has the focus', function () {
+    for (const key of [' ', 'Enter', 'ArrowUp', 'ArrowDown', 'Home', 'End'])
+      expect(press(key), key).equals(true)
+    expect(done).deep.equals([])
+  })
+
+  it('lets a finger turn the pages, none once a photo is enlarged, and two fingers never', function () {
+    const rules = (): string =>
+      [...document.head.querySelectorAll('style')]
+        .map(node => node.textContent)
+        .join('')
+    const move = (fingers: number): boolean => {
+      const event = new window.Event('touchmove', {
+        bubbles: true,
+        cancelable: true
+      })
+      Object.defineProperty(event, 'touches', { value: { length: fingers } })
+      return at('back').dispatchEvent(event)
+    }
+    let stops = bindPageTouches(at('viewer'), false)
+    expect(rules()).contains('touch-action: pan-x !important')
+    expect(at('viewer').matches('[data-page-touches]')).equals(true)
+    expect([move(1), move(2)]).deep.equals([true, false])
+    stops()
+    stops = bindPageTouches(at('viewer'), true)
+    expect(rules()).contains('touch-action: none !important')
+    expect(rules()).not.contains('pan-x !important')
+    stops()
+    expect(rules()).not.contains('data-page-touches')
+    expect(move(2)).equals(true)
+  })
+
+  it('empties a tile and draws it again, and puts the focus in it', function () {
+    drawView(at('viewer'), false)
+    expect(at('viewer').style.opacity).equals('0')
+    drawView(at('viewer'), true)
+    expect(at('viewer').style.opacity).equals('')
+    at('player').focus()
+    expect(focusWithin(at('viewer'))).equals(true)
+    expect(document.activeElement).equals(at('back'))
+    focusView(at('player'))
+    expect(document.activeElement).equals(at('player'))
+    expect(focusWithin(undefined)).equals(false)
+  })
+
+  it('does nothing without a page, and on a phone only empties the tile', function () {
+    bindViewerKeys(undefined, { close: () => {}, page: () => {} })()
+    bindPageTouches(undefined, false)()
+    drawView(undefined, false)
+    focusView(undefined)
+    bindNativeViewerKeys(undefined, { close: () => {}, page: () => {} })()
+    bindNativePageTouches(undefined, false)()
+    focusNativeView(undefined)
+    expect(focusNativeWithin(undefined)).equals(false)
+    const set: object[] = []
+    drawNativeView(
+      { setNativeProps: (props: object) => set.push(props) },
+      false
+    )
+    drawNativeView({ setNativeProps: (props: object) => set.push(props) }, true)
+    drawNativeView(null, true)
+    expect(set).deep.equals([{ opacity: 0 }, { opacity: 1 }])
   })
 })
