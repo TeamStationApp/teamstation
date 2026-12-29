@@ -41532,6 +41532,130 @@
       "file": "e2e/tests/platform/browser/emulation.integration.ts"
     },
     {
+      "id": "platform/browser/motion-checker#left-to-next-frame",
+      "title": "The motion checker reads what each frame drew",
+      "kind": "integration",
+      "covers": [
+        "e2e/core/motion.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 1,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/browser/motion-checker",
+      "file": "e2e/tests/platform/browser/motion-checker.integration.ts"
+    },
+    {
+      "id": "platform/browser/motion-checker#one-frame-late",
+      "title": "The motion checker reads what each frame drew",
+      "kind": "integration",
+      "covers": [
+        "e2e/core/motion.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 1,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/browser/motion-checker",
+      "file": "e2e/tests/platform/browser/motion-checker.integration.ts"
+    },
+    {
+      "id": "platform/browser/motion-checker#same-frame",
+      "title": "The motion checker reads what each frame drew",
+      "kind": "integration",
+      "covers": [
+        "e2e/core/motion.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 1,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/browser/motion-checker",
+      "file": "e2e/tests/platform/browser/motion-checker.integration.ts"
+    },
+    {
+      "id": "platform/browser/motion-checker#slowed-clock",
+      "title": "The motion checker reads what each frame drew",
+      "kind": "integration",
+      "covers": [
+        "e2e/core/motion.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 1,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/browser/motion-checker",
+      "file": "e2e/tests/platform/browser/motion-checker.integration.ts"
+    },
+    {
       "id": "platform/browser/observation#network",
       "title": "Browser observations read the page without capturing network responses",
       "kind": "integration",
