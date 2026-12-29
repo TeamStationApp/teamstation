@@ -27,7 +27,7 @@ import {
  * layouts: the controls show for a tap and hide after a while, a tap or a
  * drag on hidden controls only shows them, and a live video alone offers
  * Jump to present. Every tap, drag and key is maestro-d's; the page is only
- * read. The pointer reads as a finger's (`playerBeforeLoad`'s
+ * read. The pointer reads as a finger's (`playerScript`'s
  * `touchPointer`), so placing a tap does not first hover-reveal the
  * controls; down, up and drags still travel through the real UI.
  */
