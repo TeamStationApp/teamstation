@@ -159,13 +159,15 @@ describe('the native game plan PDF', function () {
           throw new Error('Nothing to share from')
         }
       },
-      async facade => {
+      async (facade, writes) => {
         expect(
           await facade.sharePlanDocument(BYTES, NAME, ANCHOR).then(
             () => 'done',
             (error: unknown) => String(error)
           )
         ).equals('Error: Nothing to share from')
+        // A sheet that is up all the same still has its file.
+        expect(writes.some(([kind]) => kind === 'unlink')).equals(false)
       }
     )
   })

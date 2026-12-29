@@ -15,7 +15,6 @@ import {
   press,
   put,
   render,
-  step,
   watch
 } from './chatMotion.test.helpers'
 
@@ -228,12 +227,6 @@ describe('the media tile', () => {
     expect(button.isConnected, 'no longer a button').equals(false)
     await press(labelled(lstrings.common_retry))
     expect([asked, opened]).deep.equals([1, 1])
-    await render(tile({ ...over, pressed: true }))
-    await step(200)
-    await act(async () => {
-      square().click()
-    })
-    expect(opened).equals(1)
     expect(all('tile')).has.length(1)
     expect(find('tile')?.querySelector('[data-testid="glass"]')).equals(null)
   })

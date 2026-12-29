@@ -274,11 +274,14 @@ export async function uploadPoster(
   return { ...ref, width, height }
 }
 
-/** Fetches a blob by URL. */
-export type FetchBytes = (url: string) => Promise<Uint8Array>
+/** Fetches a blob by URL, until told that nobody wants it any more. */
+export type FetchBytes = (
+  url: string,
+  signal?: AbortSignal
+) => Promise<Uint8Array>
 
-export const fetchBytes: FetchBytes = async url => {
-  const response = await fetch(url)
+export const fetchBytes: FetchBytes = async (url, signal) => {
+  const response = await fetch(url, { signal })
   if (!response.ok)
     throw new Error(`Fetching an attachment: ${response.status}`)
   return new Uint8Array(await response.arrayBuffer())
@@ -288,13 +291,16 @@ export const fetchBytes: FetchBytes = async url => {
 export async function downloadAttachment(
   ctx: EngineContext,
   ref: AttachmentRef,
-  fetchBlob: FetchBytes
+  fetchBlob: FetchBytes,
+  signal?: AbortSignal
 ): Promise<Uint8Array> {
   const found = await ctx.client.chatAttachment(ref.id)
+  if (signal?.aborted === true)
+    throw new ChatEngineError('attachment', 'Cancelled')
   if (!found.completed || found.url == null) {
     throw new ChatEngineError('attachment', 'The attachment is not there')
   }
-  const blob = await fetchBlob(found.url)
+  const blob = await fetchBlob(found.url, signal)
   try {
     return openAttachment(unb64(ref.key), blob, unb64(ref.digest))
   } catch {

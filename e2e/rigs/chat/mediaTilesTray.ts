@@ -25,7 +25,7 @@ const LIMIT = 'A message can include up to 10 attachments.'
 const MAX = 10
 const MAX_BYTES = 100 * 1024 * 1024
 
-interface Pass {
+export interface Pass {
   /** Names its files. */
   pass: string
   size?: { width: number; height: number }
@@ -291,12 +291,12 @@ async function paste(
   )
 }
 
-async function shot(chat: MediaTilesChat, name: string): Promise<void> {
+export async function shot(chat: MediaTilesChat, name: string): Promise<void> {
   await chat.m.waitForAnimationToEnd({ timeout: 3000 })
   writeFileSync(chat.ctx.artifact(`${name}.png`), await chat.m.screenshot())
 }
 
-async function inChat(
+export async function inChat(
   ctx: HarnessContext,
   options: Pass,
   run: (chat: MediaTilesChat, world: MediaWorld) => Promise<void>

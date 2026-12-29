@@ -74,6 +74,8 @@
 		D4EEEC93B36A4D25AA681000 /* RCTHaptics.mm in Sources */ = {isa = PBXBuildFile; fileRef = E62A480C138F4F68BF682000 /* RCTHaptics.mm */; };
 		C4A7D0520000000000000004 /* ChatVideoPoster.mm in Sources */ = {isa = PBXBuildFile; fileRef = C4A7D0520000000000000001 /* ChatVideoPoster.mm */; };
 		C4A7D0520000000000000005 /* ChatVideoPosterFrame.m in Sources */ = {isa = PBXBuildFile; fileRef = C4A7D0520000000000000002 /* ChatVideoPosterFrame.m */; };
+		C4A7D0520000000000000012 /* ChatPhotos.mm in Sources */ = {isa = PBXBuildFile; fileRef = C4A7D0520000000000000011 /* ChatPhotos.mm */; };
+		C4A7D0520000000000000015 /* ShareSheet.mm in Sources */ = {isa = PBXBuildFile; fileRef = C4A7D0520000000000000013 /* ShareSheet.mm */; };
 		D4EEEC93B36A4D25AA681001 /* RCTPlanDocument.mm in Sources */ = {isa = PBXBuildFile; fileRef = E62A480C138F4F68BF682001 /* RCTPlanDocument.mm */; };
 		F831D567321D434490F52BE3 /* RCTChatBrowser.mm in Sources */ = {isa = PBXBuildFile; fileRef = F831D567321D434490F52BE4 /* RCTChatBrowser.mm */; };
 		DAF2400A14A8239C28D2D9AF /* Inter-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = D7998C265CE8CC50F1720804 /* Inter-Regular.ttf */; };
@@ -208,6 +210,9 @@
 		C4A7D0520000000000000001 /* ChatVideoPoster.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = ChatVideoPoster.mm; sourceTree = "<group>"; };
 		C4A7D0520000000000000002 /* ChatVideoPosterFrame.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ChatVideoPosterFrame.m; sourceTree = "<group>"; };
 		C4A7D0520000000000000003 /* ChatVideoPosterFrame.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ChatVideoPosterFrame.h; sourceTree = "<group>"; };
+		C4A7D0520000000000000011 /* ChatPhotos.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = ChatPhotos.mm; sourceTree = "<group>"; };
+		C4A7D0520000000000000013 /* ShareSheet.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = ShareSheet.mm; path = TeamStation/ShareSheet.mm; sourceTree = SOURCE_ROOT; };
+		C4A7D0520000000000000014 /* ShareSheet.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = ShareSheet.h; path = TeamStation/ShareSheet.h; sourceTree = SOURCE_ROOT; };
 		E62A480C138F4F68BF682001 /* RCTPlanDocument.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = RCTPlanDocument.mm; path = TeamStation/RCTPlanDocument.mm; sourceTree = SOURCE_ROOT; };
 		F831D567321D434490F52BE4 /* RCTChatBrowser.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = RCTChatBrowser.mm; path = TeamStation/RCTChatBrowser.mm; sourceTree = SOURCE_ROOT; };
 		C4A0E11A2B3C4D5E6F708001 /* RCTCameraOrientation.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = RCTCameraOrientation.mm; path = TeamStation/RCTCameraOrientation.mm; sourceTree = SOURCE_ROOT; };
@@ -288,6 +293,7 @@
 		C4A7D0520000000000000006 /* ChatMedia */ = {
 			isa = PBXGroup;
 			children = (
+				C4A7D0520000000000000011 /* ChatPhotos.mm */,
 				C4A7D0520000000000000001 /* ChatVideoPoster.mm */,
 				C4A7D0520000000000000003 /* ChatVideoPosterFrame.h */,
 				C4A7D0520000000000000002 /* ChatVideoPosterFrame.m */,
@@ -377,6 +383,8 @@
 				ED409615E27C47F9A3D6E84C /* TSTabBarComponentView.mm */,
 				E62A480C138F4F68BF682000 /* RCTHaptics.mm */,
 				E62A480C138F4F68BF682001 /* RCTPlanDocument.mm */,
+				C4A7D0520000000000000014 /* ShareSheet.h */,
+				C4A7D0520000000000000013 /* ShareSheet.mm */,
 				F831D567321D434490F52BE4 /* RCTChatBrowser.mm */,
 				C4A0E11A2B3C4D5E6F708001 /* RCTCameraOrientation.mm */,
 				C0E5A0D1C0E5A0D1C0E5A001 /* RCTCueSounds.mm */,
@@ -863,6 +871,8 @@
 				D4EEEC93B36A4D25AA681000 /* RCTHaptics.mm in Sources */,
 				C4A7D0520000000000000004 /* ChatVideoPoster.mm in Sources */,
 				C4A7D0520000000000000005 /* ChatVideoPosterFrame.m in Sources */,
+				C4A7D0520000000000000012 /* ChatPhotos.mm in Sources */,
+				C4A7D0520000000000000015 /* ShareSheet.mm in Sources */,
 				D4EEEC93B36A4D25AA681001 /* RCTPlanDocument.mm in Sources */,
 				F831D567321D434490F52BE3 /* RCTChatBrowser.mm in Sources */,
 				C4A0E11A2B3C4D5E6F708002 /* RCTCameraOrientation.mm in Sources */,

@@ -1,19 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ActivityIndicator,
+  type GestureResponderEvent,
   Pressable,
-  type StyleProp,
-  StyleSheet,
   Text,
-  View,
-  type ViewStyle
+  View
 } from 'react-native'
-import Animated, {
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming
-} from 'react-native-reanimated'
-import { scheduleOnRN } from 'react-native-worklets'
 
 import type { AttachmentRef, PosterRef } from '../../common/chatContent'
 import { ButtonIcon } from '../components/ButtonIcon'
@@ -25,10 +17,9 @@ import { ChatCrossfade } from './ChatCrossfade'
 import type { MessagePressGesture } from './chatInteractionModel'
 import { ChatMediaTile } from './ChatMediaTile'
 import { sizeLabel } from './chatModel'
-import { eased } from './chatMotion'
 import { ChatScale } from './ChatScale'
-import { ChatVideo } from './ChatVideo'
 import { useHeldShown, useMayHandOver } from './HeldContent'
+import { type HeldFile, openedMediaOf } from './openedMedia'
 import type { ChatScreenEngine } from './screenEngine'
 
 /** What the attachment views need of a platform's file twin. */
@@ -46,11 +37,16 @@ export interface ChatFileOps {
     fileName: string,
     may?: () => boolean
   ) => Promise<void>
+  /** A frame of an opened video, for one that was sent without a poster. */
+  framePoster?: (uri: string) => Promise<Uint8Array | undefined>
 }
 
 export interface AttachmentViewProps {
   attachment: AttachmentRef
-  engine: Pick<ChatScreenEngine, 'openAttachment' | 'openPoster'>
+  engine: Pick<
+    ChatScreenEngine,
+    'openAttachment' | 'openPoster' | 'blockRevision' | 'localPoster'
+  >
   files: ChatFileOps
   /** The side of a photo's or a video's tile. */
   side: number
@@ -59,7 +55,13 @@ export interface AttachmentViewProps {
   messageGesture?: MessagePressGesture
   /** A passive image snapshot; its original view alone owns the URI. */
   onPicture?: (picture: LoadedChatPicture | undefined) => void
+  /** Opens a photo or a video full screen. */
+  onOpenMedia?: (attachmentId: string) => void
+  /** The square of a photo or a video, by which it is found on the screen. */
+  onTile?: (attachmentId: string, node: TileNode | null) => void
 }
+
+export type TileNode = React.ComponentRef<typeof View>
 
 export interface LoadedChatPicture {
   attachment: AttachmentRef
@@ -70,28 +72,60 @@ export interface LoadedChatPicture {
 
 type Engine = AttachmentViewProps['engine']
 
-/** How the engine opens a file, or a video's poster. */
-type Open<Ref> = (
+/** How a file, or a video's poster, is opened and held. */
+export type OpenHeld<Ref> = (
   engine: Engine,
+  files: ChatFileOps,
   ref: Ref,
   signal: AbortSignal
-) => Promise<Uint8Array>
-const openFile: Open<AttachmentRef> = async (engine, ref) =>
-  await engine.openAttachment(ref)
-const openPoster: Open<PosterRef> = async (engine, ref, signal) => {
+) => Promise<HeldFile>
+export const openFile: OpenHeld<AttachmentRef> = async (
+  engine,
+  files,
+  ref,
+  signal
+) => await openedMediaOf(engine, files).acquire(ref, signal)
+const openPoster: OpenHeld<PosterRef> = async (engine, files, ref, signal) => {
   if (engine.openPoster == null) throw new Error('No posters')
-  return await engine.openPoster(ref, signal)
+  const bytes = await engine.openPoster(ref, signal)
+  return await posterFile(files, bytes)
+}
+/** The bytes of a poster, as a file of the tile's own. */
+export async function posterFile(
+  files: ChatFileOps,
+  bytes: Uint8Array
+): Promise<HeldFile> {
+  const uri = await files.bytesUri(bytes, 'image/jpeg', 'poster.jpg')
+  return {
+    file: { uri },
+    release: () => {
+      files.releaseUri(uri).catch(() => undefined)
+    }
+  }
 }
 
-/** Opened bytes as a URL, released when the view goes. */
-function useOpened<Ref extends { contentType: string }>(
-  attachment: Ref | undefined,
-  open: Open<Ref>,
-  fileName: string,
+/**
+ * The reference of a file, the same one for as long as it names the same file:
+ * an edited message comes with new ones.
+ */
+export function useSameFile<Ref extends { id: string; digest: string }>(
+  ref: Ref | undefined
+): Ref | undefined {
+  const kept = useRef(ref)
+  if (kept.current?.id !== ref?.id || kept.current?.digest !== ref?.digest)
+    kept.current = ref
+  return kept.current
+}
+
+/** An opened file's URL, let go when the view goes or no longer wants it. */
+export function useOpened<Ref extends { id: string; digest: string }>(
+  given: Ref | undefined,
+  open: OpenHeld<Ref>,
   engine: Engine,
   files: ChatFileOps,
   wanted = true
 ): { uri: string | undefined; failed: boolean; retry: () => void } {
+  const attachment = useSameFile(given)
   const [opened, setOpened] = useState<{
     attachment: Ref
     engine: AttachmentViewProps['engine']
@@ -121,21 +155,18 @@ function useOpened<Ref extends { contentType: string }>(
     let live = true
     const left = new AbortController()
     loading.current = true
-    let made: string | undefined
+    let held: HeldFile | undefined
     setFailed(false)
-    open(engine, attachment, left.signal)
-      .then(
-        async bytes =>
-          await files.bytesUri(bytes, attachment.contentType, fileName)
-      )
+    open(engine, files, attachment, left.signal)
       .then(next => {
-        made = next
-        if (live) {
-          loading.current = false
-          overtaken.current = false
+        if (!live) {
+          next.release()
+          return
         }
-        if (live) setOpened({ attachment, engine, files, uri: next })
-        else files.releaseUri(next).catch(() => undefined)
+        held = next
+        loading.current = false
+        overtaken.current = false
+        setOpened({ attachment, engine, files, uri: next.file.uri })
       })
       .catch(() => {
         if (!live) return
@@ -149,9 +180,11 @@ function useOpened<Ref extends { contentType: string }>(
     return () => {
       live = false
       left.abort()
-      if (made != null) files.releaseUri(made).catch(() => undefined)
+      held?.release()
+      // Asked for again, it may be another file.
+      setOpened(undefined)
     }
-  }, [attachment, open, fileName, engine, files, wanted, round])
+  }, [attachment, open, engine, files, wanted, round])
   const retry = useCallback(() => {
     setFailed(false)
     setRound(value => value + 1)
@@ -169,66 +202,18 @@ function useOpened<Ref extends { contentType: string }>(
   }
 }
 
-/** What fades in over what stands in its place, covering it whole. */
-function FadesOver(props: {
-  /** Once it covers what was there. */
-  onCovers: () => void
-  style: StyleProp<ViewStyle>
-  children: React.ReactNode
-}): React.ReactElement {
-  const opacity = useSharedValue(0)
-  const animated = useAnimatedStyle(() => ({ opacity: opacity.value }))
-  const covers = useRef(props.onCovers)
-  covers.current = props.onCovers
-  const covered = useCallback(() => {
-    covers.current()
-  }, [])
-  useEffect(() => {
-    opacity.value = withTiming(1, eased(180), done => {
-      if (done === true) scheduleOnRN(covered)
-    })
-  }, [opacity, covered])
-  return (
-    <Animated.View style={[StyleSheet.absoluteFill, props.style, animated]}>
-      {props.children}
-    </Animated.View>
-  )
-}
-
 /**
  * One attachment in a bubble. A picture is a square tile that shows its
- * decrypted self once it is there. A video's shows its poster, and plays in its
- * square when tapped.
+ * decrypted self once it is there, and a video's one that shows its poster.
+ * Tapped, either opens full screen.
  * Any other file saves (or, on a phone, goes to the share sheet) when tapped.
  */
 export function AttachmentView(props: AttachmentViewProps): React.ReactElement {
-  const { attachment, engine, files, side, sent, messageGesture, onPicture } =
-    props
-  if (attachment.contentType.startsWith('image/')) {
-    return (
-      <PictureAttachment
-        attachment={attachment}
-        engine={engine}
-        files={files}
-        side={side}
-        sent={sent}
-        onPicture={onPicture}
-      />
-    )
-  }
-  if (attachment.contentType.startsWith('video/')) {
-    return (
-      <VideoAttachment
-        attachment={attachment}
-        engine={engine}
-        files={files}
-        side={side}
-        sent={sent}
-        messageGesture={messageGesture}
-        onPicture={onPicture}
-      />
-    )
-  }
+  const { attachment, engine, files, sent, messageGesture } = props
+  if (attachment.contentType.startsWith('image/'))
+    return <PictureAttachment {...props} />
+  if (attachment.contentType.startsWith('video/'))
+    return <VideoAttachment {...props} />
   return (
     <FileAttachment
       attachment={attachment}
@@ -275,18 +260,40 @@ function useSnapshot(
   }
 }
 
-function PictureAttachment(
-  props: Omit<AttachmentViewProps, 'messageGesture'>
-): React.ReactElement {
-  const { attachment, engine, files, side, onPicture } = props
-  const { uri, failed, retry } = useOpened(
-    attachment,
-    openFile,
-    attachment.fileName,
-    engine,
-    files
+/** What a photo's or a video's tile does as it is tapped, and where it is. */
+function useTile(props: AttachmentViewProps): {
+  onPress: ((event: GestureResponderEvent) => void) | undefined
+  squareRef: (node: TileNode | null) => void
+} {
+  const { attachment, messageGesture, onOpenMedia, onTile } = props
+  const { id } = attachment
+  // What a hold has hidden takes no tap: a key reaches it on Android.
+  const may = useMayHandOver()
+  const tell = useRef(onTile)
+  tell.current = onTile
+  const squareRef = useCallback(
+    (node: TileNode | null) => {
+      tell.current?.(id, node)
+    },
+    [id]
   )
+  return {
+    squareRef,
+    onPress:
+      onOpenMedia == null
+        ? undefined
+        : event => {
+            if (messageGesture?.canOpen(event) === false) return
+            if (may()) onOpenMedia(id)
+          }
+  }
+}
+
+function PictureAttachment(props: AttachmentViewProps): React.ReactElement {
+  const { attachment, engine, files, side, onPicture } = props
+  const { uri, failed, retry } = useOpened(attachment, openFile, engine, files)
   const onDrawn = useSnapshot(attachment, uri, failed, onPicture)
+  const tile = useTile(props)
   return (
     <ChatMediaTile
       side={side}
@@ -298,73 +305,79 @@ function PictureAttachment(
       failed={failed && uri == null}
       onRetry={retry}
       onPicture={onDrawn}
+      gesture={props.messageGesture}
+      {...tile}
     />
   )
 }
 
+/**
+ * The poster of a video: its own, or for one sent without, a frame that this
+ * device has made since it was opened here.
+ */
+export function useVideoPoster(
+  given: AttachmentRef,
+  engine: Engine,
+  files: ChatFileOps
+): string | undefined {
+  const attachment = useSameFile(given) ?? given
+  const own = useOpened(attachment.poster, openPoster, engine, files).uri
+  const lacks = attachment.poster == null
+  const [here, setHere] = useState<string>()
+  useEffect(() => {
+    if (!lacks || engine.localPoster == null) return
+    let live = true
+    let bytes: Uint8Array | undefined
+    let held: HeldFile | undefined
+    const look = (): void => {
+      const found = engine.localPoster?.(attachment)
+      if (found == null || found === bytes) return
+      bytes = found
+      posterFile(files, found).then(
+        next => {
+          if (!live) {
+            next.release()
+            return
+          }
+          held?.release()
+          held = next
+          setHere(next.file.uri)
+        },
+        () => undefined
+      )
+    }
+    look()
+    const stop = openedMediaOf(engine, files).onPoster(look)
+    return () => {
+      live = false
+      stop()
+      held?.release()
+      setHere(undefined)
+    }
+  }, [lacks, attachment, engine, files])
+  return own ?? here
+}
+
 function VideoAttachment(props: AttachmentViewProps): React.ReactElement {
   const { attachment, engine, files, side } = props
-  const theme = useTheme()
-  const styles = getStyles(theme)
-  const [wanted, setWanted] = useState(false)
-  const { uri, failed, retry } = useOpened(
-    attachment,
-    openFile,
-    attachment.fileName,
-    engine,
-    files,
-    wanted
-  )
   // Without one, or until it is there, the tile is grey under its mark.
-  const poster = useOpened(
-    attachment.poster,
-    openPoster,
-    'poster.jpg',
-    engine,
-    files
-  ).uri
+  const poster = useVideoPoster(attachment, engine, files)
   const onDrawn = useSnapshot(attachment, poster, false, props.onPicture)
-  // What a hold has hidden takes no tap: a key reaches it on Android.
-  const may = useMayHandOver()
-  const [covered, setCovered] = useState<string>()
+  const tile = useTile(props)
   return (
     <ChatMediaTile
       side={side}
       sent={props.sent}
-      kind={uri != null && covered === uri ? undefined : 'video'}
+      kind="video"
       name={attachment.fileName}
       label={sprintf(lstrings.chat_open_attachment, attachment.fileName)}
       hint={lstrings.chat_video_hint}
       uri={poster}
       pictureID="chat-video-poster"
       onPicture={onDrawn}
-      busy={wanted && !failed && uri == null}
-      failed={failed}
-      onRetry={retry}
       gesture={props.messageGesture}
-      onPress={event => {
-        if (props.messageGesture?.canOpen(event) === false) return
-        if (may()) setWanted(true)
-      }}
-      pressed={uri != null}
-    >
-      {uri != null && (
-        <FadesOver
-          key={uri}
-          style={styles.player}
-          onCovers={() => {
-            setCovered(uri)
-          }}
-        >
-          <ChatVideo
-            uri={uri}
-            width={side}
-            height={side}
-            label={attachment.fileName}
-          />
-        </FadesOver>
-      )}
-    </ChatMediaTile>
+      {...tile}
+    />
   )
 }
 
@@ -506,12 +519,6 @@ export function FileRow(props: {
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
-  // Opaque, so what it fades in over is out of sight once it is in.
-  player: {
-    overflow: 'hidden',
-    borderRadius: theme.rem(theme.radiusRem),
-    backgroundColor: theme.videoBackgroundColor
-  },
   file: {
     flexDirection: 'row',
     alignItems: 'center',
