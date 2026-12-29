@@ -4,7 +4,11 @@ import type { HarnessContext } from '../../../core/spec'
 import type { Page } from '../../../core/web'
 import { clearSignInLimits } from '../../coach/coachApp'
 import { atRest, type FieldDriver, groundPoint } from '../../fieldPointer'
-import { requestList, type WatchOptions } from '../scoringPage'
+import {
+  type StrayRequests,
+  strayRequests,
+  type WatchOptions
+} from '../scoringPage'
 import { openWebScorer, type WebScorer } from '../webScorer'
 
 /**
@@ -25,7 +29,7 @@ export interface FieldGame {
   m: any
   world: FixtureManifest
   /** Writes to the API the scoring screen sent that are no save; needs `observeNetwork`. */
-  unexpected: string[]
+  unexpected: StrayRequests
 }
 
 /** Whether a request the page sent is a write the scoring screen never makes. */
@@ -91,13 +95,13 @@ export async function openFieldGame(
     watchWrites,
     world
   })
-  const unexpected = requestList<string>({ observeNetwork }, '`unexpected`')
-  if (observeNetwork === true)
-    scorer.page.on('request', request => {
-      const url = new URL(request.url())
-      if (unexpectedWrite(request.method(), url.pathname))
-        unexpected.push(`${request.method()} ${url.pathname}`)
-    })
+  const unexpected = strayRequests(
+    scorer.session,
+    { observeNetwork },
+    '`unexpected`',
+    unexpectedWrite
+  )
+  await unexpected.begin()
   await scorer.go(`/games/${world.ids.game}/score`)
   await shown(scorer.page, 'canvas[data-field-ready="true"]', 60000)
   await waitReady(scorer.page)

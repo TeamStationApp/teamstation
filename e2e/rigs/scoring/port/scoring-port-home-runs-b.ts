@@ -8,7 +8,8 @@ import {
 } from '../../fieldPointer'
 import {
   openScoringBrowser,
-  requestList,
+  type StrayRequests,
+  strayRequests,
   type WatchOptions
 } from '../scoringPage'
 import { type WebScorer, webScorer } from '../webScorer'
@@ -34,7 +35,7 @@ export interface FieldGame {
    * API writes the scoring screen should never send, as "METHOD /path";
    * needs `observeNetwork`.
    */
-  unexpected: string[]
+  unexpected: StrayRequests
 }
 
 /** What the steps below need of an open game. */
@@ -59,15 +60,6 @@ export function unexpectedWrite(method: string, path: string): boolean {
     path.endsWith('/guest-players') ||
     path === '/api/v1/analytics/events'
   )
-}
-
-/** Notes every unexpected write `page` sends into `into`. */
-export function watchWrites(page: Pick<Page, 'on'>, into: string[]): void {
-  page.on('request', request => {
-    const url = new URL(request.url())
-    if (unexpectedWrite(request.method(), url.pathname))
-      into.push(`${request.method()} ${url.pathname}`)
-  })
 }
 
 /**
@@ -101,8 +93,13 @@ export async function openFieldGame(
   await ctx.signIn('scorer', session.m)
   // Watched from the scoring screen on: the sign-in's own writes are the
   // password form's, not the scoring screen's.
-  const unexpected = requestList<string>(watch, '`unexpected`')
-  if (watch.observeNetwork === true) watchWrites(page, unexpected)
+  const unexpected = strayRequests(
+    session,
+    watch,
+    '`unexpected`',
+    unexpectedWrite
+  )
+  await unexpected.begin()
   const gameId = world.ids.game
   await scorer.go(`/games/${gameId}/score`)
   return {

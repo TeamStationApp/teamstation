@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { fakeNetwork, sessionOver } from '../fakeNetwork'
 import {
   chooseHit,
   finishDefense,
@@ -12,12 +13,9 @@ import {
   stays,
   undo,
   unexpectedWrite,
-  waitReady,
-  watchWrites
+  waitReady
 } from './scoring-port-home-runs-b'
 import { stubGlobal } from './stubGlobal'
-
-type Listener = (request: any) => void
 
 /** A scorer that records what it pressed. */
 function fakeScorer(): { scorer: any; pressed: string[] } {
@@ -43,15 +41,10 @@ function fakePage(
   shows: (css: string) => boolean = () => true,
   label: string | null = null
 ): any {
-  const listeners = new Map<string, Listener[]>()
   return {
-    listeners,
     waited: [] as string[],
     functions: 0,
     found: new Set<string>(),
-    on(event: string, listener: Listener) {
-      listeners.set(event, [...(listeners.get(event) ?? []), listener])
-    },
     async waitForSelector(css: string) {
       this.waited.push(css)
       if (!shows(css)) throw new Error(`timed out on ${css}`)
@@ -67,10 +60,6 @@ function fakePage(
     async evaluateOnNewDocument() {},
     setDefaultTimeout() {}
   }
-}
-
-function request(method: string, url: string): any {
-  return { method: () => method, url: () => url }
 }
 
 describe('scoring-port-home-runs-b', function () {
@@ -92,18 +81,6 @@ describe('scoring-port-home-runs-b', function () {
     )
     expect(unexpectedWrite('POST', '/api/v1/analytics/events')).equals(false)
     expect(unexpectedWrite('PATCH', '/api/v1/games/1')).equals(true)
-  })
-
-  it('notes the unexpected writes a page sends', function () {
-    const page = fakePage()
-    const into: string[] = []
-    watchWrites(page, into)
-    for (const listener of page.listeners.get('request')) {
-      listener(request('GET', 'https://stack.test/api/v1/games/1'))
-      listener(request('POST', 'https://stack.test/api/v1/games/1/events'))
-      listener(request('DELETE', 'https://stack.test/api/v1/games/1?x=1'))
-    }
-    expect(into).deep.equals(['DELETE /api/v1/games/1'])
   })
 
   it('opens a seeded game signed in, at a touch size when asked', async function () {
@@ -130,12 +107,15 @@ describe('scoring-port-home-runs-b', function () {
       },
       browser: async (size: unknown, emulation: unknown) => {
         opened.push([size, emulation])
-        return { m, page }
+        return sessionOver(m, page, { network: log.network })
       },
       signIn: async (role: string, on: unknown) => {
         steps.push(['signIn', role, on === m])
+        // The password form's own write, before the scoring screen's.
+        log.send('POST', 'https://stack.test/api/v1/auth/password')
       }
     }
+    const log = fakeNetwork()
     const game = await openFieldGame(ctx, { width: 390, height: 844 }, true, {
       observeNetwork: true
     })
@@ -154,7 +134,11 @@ describe('scoring-port-home-runs-b', function () {
     ])
     expect(game.gameId).equals('G7')
     expect(game.m).equals(m)
-    expect(game.unexpected).deep.equals([])
+    log.send('GET', 'https://stack.test/api/v1/games/1')
+    expect(await game.unexpected()).deep.equals([])
+    log.send('POST', 'https://stack.test/api/v1/games/1/events')
+    log.send('DELETE', 'https://stack.test/api/v1/games/1?x=1')
+    expect(await game.unexpected()).deep.equals(['DELETE /api/v1/games/1'])
     expect(typeof game.field.drag).equals('function')
 
     opened.length = 0

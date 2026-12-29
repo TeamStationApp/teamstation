@@ -1,9 +1,9 @@
 import type { Emulation } from '../../core/browserCdp'
 import { type ConsoleEntry, parseConsoleLogs } from '../../core/invariants'
-import { NETWORK_LOG_GAP, pageFor as puppeteerPage } from '../../core/masonGap'
 import type { MasonPage } from '../../core/masonPage'
-import { emulationGap } from '../../core/meshSession'
-import { BlockedError } from '../../core/result'
+import { emulationGap, observesNetwork } from '../../core/meshSession'
+import { sentAmong } from '../../core/networkLog'
+import { BlockedError, HarnessError } from '../../core/result'
 import type { WebSession } from '../../core/spec'
 import type { Page } from '../../core/web'
 import {
@@ -17,17 +17,13 @@ import { scriptLiteral } from '../pageScript'
  * The scoring rigs' browser: a session, and the page they read. A row that
  * asks for nothing more reads through Mason (`session.web`), so it runs on
  * any Mason browser, a mesh browser among them. A row that asks for what
- * Mason cannot do yet (`emulationGap`: the request log, a script before the
- * page's own) reads the puppeteer page, as before, and a mesh browser is
+ * Mason cannot do yet (`emulationGap`: a script before the page's own) reads the puppeteer page, as before, and a mesh browser is
  * Blocked before it is leased, naming the gap.
  */
 
 /** What a row may ask of the scoring rigs' browser, on top of its window. */
 export interface WatchOptions {
-  /**
-   * Keeps the page's request log (`unexpected`, `stray`, `saves`, `writes`).
-   * Only a row that asserts on it asks.
-   */
+  /** For a row that asserts on what the page sent (`unexpected`, `stray`, `writes`). */
   observeNetwork?: Emulation['observeNetwork']
   /**
    * Accounts for every write of the game's pages from inside them, and for
@@ -136,12 +132,11 @@ const KEEP = `const keep = node => {
     return at === -1 ? window.qaKept.push(node) : at + 1
   }`
 
+/** The members of a puppeteer page whose reads are `WebSession.network`'s. */
+const NETWORK = new Set(['on', 'off', 'waitForRequest', 'waitForResponse'])
+
 /** The members of a puppeteer page that Mason has no way to answer, and why. */
 const GAPS: Record<string, string | undefined> = {
-  on: NETWORK_LOG_GAP,
-  off: NETWORK_LOG_GAP,
-  waitForRequest: NETWORK_LOG_GAP,
-  waitForResponse: NETWORK_LOG_GAP,
   evaluateOnNewDocument: emulationGap({ beforeLoad: 'a script' })
 }
 
@@ -286,6 +281,10 @@ export function readerPage(web: MasonPage): Page {
       // `then`, so awaiting the page is no read of it; symbols, so printing it is none.
       if (typeof name === 'symbol' || name === 'then' || name in target)
         return Reflect.get(target, name)
+      if (NETWORK.has(name))
+        throw new HarnessError(
+          `the row uses the page's ${name}: read what the browser sent and received through web.network`
+        )
       throw new BlockedError(
         GAPS[name] ??
           `runner:needs-mason-browser: the row uses the puppeteer page's ${name}, which the scoring rigs' Mason page does not have`
@@ -294,17 +293,12 @@ export function readerPage(web: MasonPage): Page {
   }) as unknown as Page
 }
 
+/** How a session's Mason page is read; a unit test gives a page of its own. */
+export const reader = { page: readerPage }
+
 /** What reads an open session: its Mason page, unless `asked` needs puppeteer's. */
 export function pageFor(session: WebSession, asked: Emulation = {}): Page {
-  if (emulationGap(asked) != null) return session.page
-  return watchesNetwork(asked)
-    ? puppeteerPage(session, NETWORK_LOG_GAP)
-    : readerPage(session.web)
-}
-
-/** Whether the rig listens to the page's requests, which it does on puppeteer's page. */
-function watchesNetwork(asked: Emulation): boolean {
-  return asked.observeNetwork != null && asked.observeNetwork !== false
+  return emulationGap(asked) == null ? reader.page(session.web) : session.page
 }
 
 /** The field, driven through Mason, its scene found by whatever reads it. */
@@ -344,17 +338,50 @@ export async function openScoringBrowser(
     )
   )
   const page = pageFor(session, asked)
-  if (emulationGap(asked) != null || watchesNetwork(asked))
-    await installSceneProbe(page)
+  if (emulationGap(asked) != null) await installSceneProbe(page)
   return { session, page }
 }
 
-/** A list the request log fills, for `observeNetwork`; without it, every read of it is Blocked. */
-export function requestList<T>(asked: WatchOptions, what: string): T[] {
-  if (asked.observeNetwork === true) return []
-  return new Proxy<T[]>([], {
-    get() {
-      throw unwatched(what)
+/**
+ * The writes to the API a browser has sent that its row never expects, as
+ * `METHOD /path`, read from its network log when it is called: one sent just
+ * before the call is in it.
+ */
+export interface StrayRequests {
+  (): Promise<string[]>
+  /** Counts from here on. A rig says so once, before the page it answers for loads. */
+  begin: () => Promise<void>
+}
+
+const API = '/api/'
+
+/**
+ * `StrayRequests` of an open session, where `stray` picks a request by its
+ * method and path. Reading it throws in a row that never asked for the log
+ * (`observeNetwork`), before `begin`, and when the log saw no request to the API
+ * since then, the page's own load among them: none is a page that sent none.
+ */
+export function strayRequests(
+  session: Pick<WebSession, 'network'>,
+  asked: WatchOptions,
+  what: string,
+  stray: (method: string, path: string) => boolean
+): StrayRequests {
+  let since: number | undefined
+  const read = async (): Promise<string[]> => {
+    if (!observesNetwork(asked)) throw unwatched(what)
+    if (since == null)
+      throw new HarnessError(
+        `the rig never said from where on ${what} counts what the page sent`
+      )
+    const sent = await sentAmong(session.network, { url: API }, API, { since })
+    return sent
+      .filter(({ method, path }) => stray(method, path))
+      .map(({ method, path }) => `${method} ${path}`)
+  }
+  return Object.assign(read, {
+    begin: async () => {
+      if (observesNetwork(asked)) since = await session.network.mark()
     }
   })
 }
@@ -377,9 +404,9 @@ export async function uncaughtErrors(m: any): Promise<string[]> {
     .map(entry => String(entry.message))
 }
 
-/** Why a row that never asked for the request log cannot read `what`. */
-export function unwatched(what: string, other = ''): BlockedError {
-  return new BlockedError(
-    `${NETWORK_LOG_GAP}; the row reads ${what} and did not ask for ${other}observeNetwork`
+/** A row that reads `what` the browser sent, and never asked for its log: a mistake in the row, not a Mason gap. */
+export function unwatched(what: string, other = ''): HarnessError {
+  return new HarnessError(
+    `the row reads ${what} and did not ask for ${other}observeNetwork`
   )
 }

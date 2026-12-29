@@ -46,7 +46,10 @@ export default defineHarness({
             expect: [{ text: '^Box score$' }],
             readBack: async () => {
               expect(await s.has('[aria-label="Score"]'), 'Score').equals(false)
-              expect(s.unexpected, 'writes that are not saves').deep.equals([])
+              expect(
+                await s.unexpected(),
+                'writes that are not saves'
+              ).deep.equals([])
             }
           })
         }

@@ -16,7 +16,6 @@ import { shortName } from '../../../../src/common/names'
 import type { ScoringAction } from '../../../../src/common/scoring/actions'
 import { ScoringSession } from '../../../../src/common/scoring/session'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import type { HTTPResponse } from '../../../core/web'
 import { clearSignInLimits, stackSql } from '../../../rigs/coach/coachApp'
 import {
   FIELD_SCENE_PROBE,
@@ -293,7 +292,7 @@ class ElementProbe {
 interface Opened {
   page: Page
   /** The API's answers of 500 and above to this page: none is expected. */
-  unexpected: string[]
+  unexpected: () => Promise<string[]>
   peer: (actions: ScoringAction[]) => Promise<ScoringSession['state']>
   /** A player another device created on `side`, as the API keeps him. */
   created: (
@@ -301,7 +300,7 @@ interface Opened {
     body: { firstName: string; lastName: string; jersey: string }
   ) => Promise<RosterEntry>
   savedPlays: () => Promise<number>
-  saves: string[]
+  saves: () => Promise<string[]>
   /** A player's name on `side` as the scorer reads it, from the roster now. */
   label: (side: 'away' | 'home', gumboId: number) => Promise<string>
 }
@@ -409,8 +408,7 @@ async function open(fixture: Fixture = {}): Promise<Opened> {
       return row.shortName
     })
   }
-  const saves: string[] = []
-  const unexpected: string[] = []
+  const peerSaves: string[] = []
   const gameId = ids.game
   const peer = async (
     actions: ScoringAction[]
@@ -425,7 +423,9 @@ async function open(fixture: Fixture = {}): Promise<Opened> {
         load: async id => await api.gameEvents(id),
         save: async (id, change, handoff) => {
           const kept = await api.saveGameEvents(id, change, handoff)
-          saves.push(`peer: ${actions.map(action => action.type).join(',')}`)
+          peerSaves.push(
+            `peer: ${actions.map(action => action.type).join(',')}`
+          )
           return kept
         }
       },
@@ -459,17 +459,27 @@ async function open(fixture: Fixture = {}): Promise<Opened> {
       beforeLoad: `${FIELD_SCENE_PROBE};${preferences}window.__defensiveErrors=[];addEventListener('error',e=>{if(e.message)__defensiveErrors.push(e.message)});addEventListener('unhandledrejection',e=>__defensiveErrors.push(String(e.reason)));`
     }
   )
-  session.page.on('response', (response: HTTPResponse) => {
-    const url = new URL(response.url())
-    if (!url.pathname.startsWith('/api/')) return
-    if (response.status() >= 500)
-      unexpected.push(`${response.request().method()} ${url.pathname}`)
-    if (
-      response.request().method() === 'POST' &&
-      url.pathname.endsWith('/events')
-    )
-      saves.push(`page: ${response.status()}`)
-  })
+  const { network } = session
+  // The API's answers of 500 and more, read when it is called.
+  const unexpected = async (): Promise<string[]> => {
+    const asked = await network.exchanges({ url: '/api/' })
+    expect(asked.length, 'the page’s API requests were seen').greaterThan(0)
+    return asked
+      .filter(({ response }) => response != null && response.status >= 500)
+      .map(({ method, path }) => `${method} ${path}`)
+  }
+  // Every save so far: the peer's, then the page's own with their answers.
+  const saves = async (): Promise<string[]> => [
+    ...peerSaves,
+    ...(await network.exchanges({ url: '/events', method: 'POST' }))
+      .filter(
+        ({ path, response }) =>
+          path.startsWith('/api/') &&
+          path.endsWith('/events') &&
+          response != null
+      )
+      .map(({ response }) => `page: ${response?.status}`)
+  ]
   const url = `${ctx.stack.origin}/games/${gameId}/score`
   const page = new Page(session.m, url, async () => {
     await session.close()
@@ -834,7 +844,7 @@ export default defineHarness({
         await picture(page, 'complete-defense')
         await click(page, 'Ball')
         await page.waitForSelector('[aria-label*="1 balls"]')
-        expect(unexpected).deep.equals([])
+        expect(await unexpected()).deep.equals([])
       } finally {
         await page.close()
       }
@@ -870,7 +880,7 @@ export default defineHarness({
           {},
           roster('home')[9].shortName
         )
-        expect(unexpected).deep.equals([])
+        expect(await unexpected()).deep.equals([])
       } finally {
         await page.close()
       }
@@ -928,7 +938,7 @@ export default defineHarness({
         await page.waitForSelector('[data-nameplate="empty-C"]')
         await tapSlot(page, 'P')
         expect(await page.$('[aria-label="Create Player"]')).not.equals(null)
-        expect(unexpected).deep.equals([])
+        expect(await unexpected()).deep.equals([])
       } finally {
         await page.close()
       }
@@ -986,7 +996,7 @@ export default defineHarness({
         await page.waitForSelector('[data-nameplate="empty-C"]')
         await tapSlot(page, 'P')
         expect(await page.$('[aria-label="Create Player"]')).not.equals(null)
-        expect(unexpected).deep.equals([])
+        expect(await unexpected()).deep.equals([])
       } finally {
         await page.close()
       }
@@ -1044,7 +1054,7 @@ export default defineHarness({
             await click(page, 'Ball')
             await page.waitForSelector('[aria-label*="1 balls"]')
           }
-          expect(unexpected).deep.equals([])
+          expect(await unexpected()).deep.equals([])
         } finally {
           await page.close()
         }
@@ -1076,7 +1086,7 @@ export default defineHarness({
         expect(
           await page.$('[aria-label="Home Team"][aria-selected="true"]')
         ).not.equals(null)
-        expect(unexpected).deep.equals([])
+        expect(await unexpected()).deep.equals([])
       } finally {
         await page.close()
       }
@@ -1096,7 +1106,7 @@ export default defineHarness({
           timeout: 30000
         })
         await click(page, 'Finish at-bat')
-        expect(unexpected).deep.equals([])
+        expect(await unexpected()).deep.equals([])
       } finally {
         await page.close()
       }
@@ -1135,7 +1145,7 @@ export default defineHarness({
           expect(await page.$$('[aria-label^="Assign "]')).has.length.at.least(
             count + 2
           )
-          expect(unexpected).deep.equals([])
+          expect(await unexpected()).deep.equals([])
         } finally {
           await page.close()
         }
@@ -1160,7 +1170,7 @@ export default defineHarness({
         expect(
           await page.$('[aria-label="Away Team"][aria-selected="true"]')
         ).not.equals(null)
-        expect(unexpected).deep.equals([])
+        expect(await unexpected()).deep.equals([])
       } finally {
         await page.close()
       }
@@ -1185,7 +1195,7 @@ export default defineHarness({
         await new Promise(resolve => setTimeout(resolve, 300))
         expect(await page.$('[aria-label="Defensive roster"]')).equals(null)
         await tapSlot(page, 'P')
-        expect(unexpected).deep.equals([])
+        expect(await unexpected()).deep.equals([])
       } finally {
         await page.close()
       }
@@ -1250,7 +1260,7 @@ export default defineHarness({
                 viewport: [innerWidth, innerHeight]
               }))
               throw new Error(
-                `Save Rosters: ${JSON.stringify({ sheet, saves }, undefined, 1)}`,
+                `Save Rosters: ${JSON.stringify({ sheet, saves: await saves() }, undefined, 1)}`,
                 { cause: error }
               )
             }
@@ -1259,7 +1269,7 @@ export default defineHarness({
           await new Promise(resolve => setTimeout(resolve, 150))
           await page.reload({ waitUntil: 'domcontentloaded' })
           await page.waitForSelector('[aria-label*="2 balls"]')
-          expect(unexpected).deep.equals([])
+          expect(await unexpected()).deep.equals([])
         } finally {
           await page.close()
         }
@@ -1326,10 +1336,10 @@ export default defineHarness({
         )
         expect(
           choices,
-          JSON.stringify({ choices, saves }, undefined, 1)
+          JSON.stringify({ choices, saves: await saves() }, undefined, 1)
         ).has.length(11)
         expect(await page.$('[aria-label="Create Player"]')).not.equals(null)
-        expect(unexpected).deep.equals([])
+        expect(await unexpected()).deep.equals([])
       } finally {
         await page.close()
       }
@@ -1366,7 +1376,7 @@ export default defineHarness({
         await page.reload({ waitUntil: 'domcontentloaded' })
         await page.waitForSelector('[aria-label*="Bottom 1st"]')
         expect(await savedPlays()).equals(3)
-        expect(unexpected).deep.equals([])
+        expect(await unexpected()).deep.equals([])
       } finally {
         await page.close()
       }
@@ -1400,7 +1410,7 @@ export default defineHarness({
           expect(
             (await peer([])).liveData.boxscore.teams.home.players
           ).has.length(10)
-          expect(unexpected).deep.equals([])
+          expect(await unexpected()).deep.equals([])
         } finally {
           await page.close()
         }
@@ -1481,7 +1491,7 @@ export default defineHarness({
           expect(await text(page)).not.includes('Insufficient batting lineup.')
           await click(page, 'Ball')
           await page.waitForSelector('[aria-label*="1 balls"]')
-          expect(unexpected).deep.equals([])
+          expect(await unexpected()).deep.equals([])
         } finally {
           await page.close()
         }
@@ -1514,7 +1524,7 @@ export default defineHarness({
         const team = (await peer([])).liveData.boxscore.teams.home
         expect(team.defense.P).equals(current.home[0])
         expect(team.defense.C).equals(current.home[1])
-        expect(unexpected).deep.equals([])
+        expect(await unexpected()).deep.equals([])
       } finally {
         await page.close()
       }

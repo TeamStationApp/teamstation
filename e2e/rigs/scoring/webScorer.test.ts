@@ -3,9 +3,10 @@ import { afterEach, describe, it } from 'mocha'
 
 import { userIdOfGumbo } from '../../../src/common/userId'
 import { testPasswordParameters } from '../../../src/test/passwordFixtures'
-import { BlockedError, HarnessError } from '../../core/result'
+import { HarnessError } from '../../core/result'
 import type { WebSession } from '../../core/spec'
 import { fakeMason } from './fakeMason'
+import { fakeNetwork, sessionOver } from './fakeNetwork'
 import { stubGlobal } from './port/stubGlobal'
 import {
   accounted,
@@ -16,18 +17,11 @@ import {
   webScorer
 } from './webScorer'
 
-type Listener = (request: any) => void
-
-/** A page that answers each `evaluate` from `boxes` in turn, and records listeners. */
+/** A page that answers each `evaluate` from `boxes` in turn. */
 function fakePage(boxes: unknown[]): any {
-  const listeners = new Map<string, Listener[]>()
   let at = 0
   return {
-    listeners,
     evaluated: [] as string[],
-    on(event: string, listener: Listener) {
-      listeners.set(event, [...(listeners.get(event) ?? []), listener])
-    },
     async evaluate(script: string) {
       this.evaluated.push(script)
       const box = boxes[Math.min(at, boxes.length - 1)]
@@ -315,22 +309,14 @@ describe('webScorer', function () {
     expect(String(error)).includes('Ghost has no box to press')
   })
 
-  it('acts through maestro-d and counts the API writes still open', async function () {
+  it('acts through Mason and counts the API writes still open', async function () {
     const { m, steps } = fakeDevice()
     const page = fakePage([[0, 0, 10, 10]])
+    const log = fakeNetwork()
     const scorer = webScorer(
-      {
-        m,
-        page,
-        // Never read: with the request log, the scorer reads the puppeteer page.
-        web: {} as unknown as WebSession['web'],
-        network: {} as unknown as WebSession['network'],
-        deviceClass: 'web',
-        resize: async () => {},
-        close: async () => {}
-      },
-      'https://stack.example.test',
-      { observeNetwork: true }
+      sessionOver(m, page, { network: log.network }),
+      ORIGIN,
+      { observeNetwork: 'bodies' }
     )
     await scorer.go('/games/g1')
     await scorer.key('Escape')
@@ -344,30 +330,101 @@ describe('webScorer', function () {
       ['pressKey', { key: 'Escape' }],
       ['inputText', { text: 'Corbin' }]
     ])
-    const post = { method: () => 'POST', url: () => 'https://s/api/v1/x' }
-    const get = { method: () => 'GET', url: () => 'https://s/api/v1/x' }
-    for (const listener of page.listeners.get('request')) {
-      listener(post)
-      listener(get)
-    }
+    const post = log.send('POST', `${ORIGIN}/api/v1/x?token=secret`)
+    log.send('GET', `${ORIGIN}/api/v1/x`)
     expect(await scorer.writes()).equals(1)
+    // How long is this machine's own count, never the log's times.
     expect(await scorer.openWrites()).deep.equals(['POST /api/v1/x for 0 s'])
-    page.listeners.get('requestfinished')[0](post)
+    post.answer()
     expect(await scorer.writes()).equals(0)
-    page.listeners.get('requestfailed')[0](get)
-    // A response answers a write whose requestfinished never comes.
-    const put = { method: () => 'PUT', url: () => 'https://s/api/v1/y' }
-    page.listeners.get('request')[0](put)
+    // A write that failed is over as well.
+    const put = log.send('PUT', `${ORIGIN}/api/v1/y`)
     expect(await scorer.writes()).equals(1)
-    page.listeners.get('response')[0]({ request: () => put })
-    expect(await scorer.writes()).equals(0)
+    put.fail()
     // An analytics beacon is not a save.
-    page.listeners.get('request')[0]({
-      method: () => 'POST',
-      url: () => 'https://s/api/v1/analytics/events'
-    })
-    expect(await scorer.writes()).equals(0)
+    log.send('POST', `${ORIGIN}/api/v1/analytics/events`)
+    expect(await scorer.writeLog()).deep.equals({ sent: 2, open: [] })
     await waitSaved(scorer)
+  })
+
+  it('waits for the open write, then half a second with nothing sent', async function () {
+    const log = fakeNetwork()
+    const scorer = webScorer(
+      sessionOver(fakeDevice().m, fakePage([]), { network: log.network }),
+      ORIGIN,
+      { observeNetwork: true }
+    )
+    const first = log.send('POST', ORIGIN + SAVE)
+    let sent = 0
+    let seen = 0
+    let looks = 0
+    const looked = {
+      page: scorer.page,
+      writeLog: async () => {
+        const writes = await scorer.writeLog()
+        looks++
+        if (looks === 3) first.answer()
+        // Sent and answered between two reads: the quiet begins again.
+        if (sent === 0 && writes.open.length === 0) {
+          sent = Date.now()
+          log.send('POST', ORIGIN + SAVE).answer()
+        }
+        // The look that finds it, already answered.
+        if (seen === 0 && writes.sent === 2) seen = Date.now()
+        return writes
+      }
+    }
+    await waitSaved(looked as any)
+    // Three looks at the open write, one with none open, then the quiet.
+    expect(looks).least(6)
+    expect(seen).greaterThan(0)
+    // The quiet begins after that look, not at the one before the write.
+    expect(Date.now() - seen).least(500)
+  })
+
+  it('takes a slow read for one look, not for half a second of quiet', async function () {
+    let reads = 0
+    const slow = async (): Promise<{ sent: number; open: string[] }> => {
+      reads++
+      if (reads === 1) await new Promise(resolve => setTimeout(resolve, 700))
+      // A write sent after the first look, and still open.
+      return { sent: 1, open: reads === 2 ? ['POST /x'] : [] }
+    }
+    await waitSaved({ writeLog: slow, page: fakePage([]) } as any)
+    expect(reads).least(4)
+  })
+
+  it('starts the quiet at the first look with nothing open, after a slow one that found a write', async function () {
+    let reads = 0
+    const looks = [
+      { sent: 1, open: ['POST /x'] },
+      { sent: 1, open: [] },
+      // The save the page had queued behind the first one.
+      { sent: 2, open: ['POST /y'] }
+    ]
+    const slow = async (): Promise<{ sent: number; open: string[] }> => {
+      const look = looks[reads++] ?? { sent: 2, open: [] }
+      if (reads === 1) await new Promise(resolve => setTimeout(resolve, 600))
+      return look
+    }
+    await waitSaved({ writeLog: slow, page: fakePage([]) } as any)
+    expect(reads).least(6)
+  })
+
+  it('reads each write of a long game once, however long it waits', async function () {
+    const log = fakeNetwork()
+    for (let i = 0; i < 400; i++) log.send('POST', ORIGIN + SAVE).answer()
+    const scorer = webScorer(
+      sessionOver(fakeDevice().m, fakePage([]), { network: log.network }),
+      ORIGIN,
+      { observeNetwork: true }
+    )
+    await waitSaved(scorer)
+    await waitSaved(scorer)
+    // Every request and response once, in the first read, and one read a poll.
+    expect(log.reads[0]).equals(800)
+    expect(log.reads.slice(1).every(entries => entries === 0)).equals(true)
+    expect(log.reads.length).most(10)
   })
 
   it('watches the saves from inside each page it loads, on a Mason browser', async function () {
@@ -502,7 +559,7 @@ describe('webScorer', function () {
     ).includes('not /games/G/lineups')
   })
 
-  it("needs a world to watch a game's writes, and blocks a row that did not ask", async function () {
+  it("needs a world to watch a game's writes, and fails a row that did not ask", async function () {
     const web = watchedPage()
     expect(
       String(
@@ -517,7 +574,7 @@ describe('webScorer', function () {
     })
     await plain.finished()
     const error = await failure(async () => plain.game)
-    expect(error).instanceOf(BlockedError)
+    expect(error).instanceOf(HarnessError)
     expect(String(error)).includes('watchWrites or observeNetwork')
   })
 
@@ -548,7 +605,7 @@ describe('webScorer', function () {
       stack: { origin: 'https://stack.example.test' },
       browser: async (size: unknown, emulation: unknown) => {
         signed.push(['browser', size, emulation])
-        return { m, page }
+        return sessionOver(m, page)
       },
       signIn: async (role: string) => {
         signed.push(['signIn', role])

@@ -4,7 +4,6 @@ import type { FixtureManifest } from '../../../core/fixtures'
 import { readJson } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import type { HarnessContext } from '../../../core/spec'
-import type { HTTPRequest } from '../../../core/web'
 import { clearSignInLimits } from '../../coach/coachApp'
 import {
   type FieldDriver,
@@ -14,7 +13,11 @@ import {
 } from '../../fieldPointer'
 import { THREE_STATE } from '../../fieldScene.cjs'
 import { scriptLiteral } from '../../pageScript'
-import { requestList, type WatchOptions } from '../scoringPage'
+import {
+  type StrayRequests,
+  strayRequests,
+  type WatchOptions
+} from '../scoringPage'
 import { openWebScorer, type WebScorer } from '../webScorer'
 
 /**
@@ -111,7 +114,7 @@ export class ScoringWeb {
   readonly world: FixtureManifest
   readonly scorer: WebScorer
   /** Writes the page sent that the screen never should; needs `observeNetwork`. */
-  readonly unexpected: string[]
+  readonly unexpected: StrayRequests
   private token: string | undefined
   private hanging = false
   private refusing = false
@@ -134,13 +137,12 @@ export class ScoringWeb {
     this.ctx = ctx
     this.world = world
     this.scorer = scorer
-    this.unexpected = requestList(asked, '`unexpected`')
-    if (asked.observeNetwork === true)
-      scorer.page.on('request', (request: HTTPRequest) => {
-        const url = new URL(request.url())
-        if (unexpectedWrite(request.method(), url.pathname))
-          this.unexpected.push(`${request.method()} ${url.pathname}`)
-      })
+    this.unexpected = strayRequests(
+      scorer.session,
+      asked,
+      '`unexpected`',
+      unexpectedWrite
+    )
   }
 
   get m(): any {
@@ -372,6 +374,7 @@ export async function openScoring(
     world
   })
   const scoring = new ScoringWeb(ctx, world, scorer, setup)
+  await scoring.unexpected.begin()
   await scorer.go(setup.path(world.ids.game))
   return scoring
 }

@@ -61,6 +61,13 @@ export function emulationGap(emulation: Emulation): string | undefined {
   return undefined
 }
 
+/** Whether the row asks for the browser's network log, which it asserts on. */
+export function observesNetwork(
+  asked: Pick<Emulation, 'observeNetwork'>
+): boolean {
+  return asked.observeNetwork != null && asked.observeNetwork !== false
+}
+
 /** What an attach adds so that Mason's network log keeps response bodies: only when the spec asked for them. */
 export function networkLogExtra(emulation: Emulation): {
   networkLog?: { bodies: true }

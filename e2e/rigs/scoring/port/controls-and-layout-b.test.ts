@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { fakeNetwork, sessionOver } from '../fakeNetwork'
 import {
   field,
   fieldReady,
@@ -30,8 +31,6 @@ import {
   unexpectedWrite
 } from './controls-and-layout-b'
 
-type Listener = (item: any) => void
-
 const BOX = { x: 1, y: 2, width: 3, height: 4, bottom: 6, right: 4 }
 
 /**
@@ -39,15 +38,10 @@ const BOX = { x: 1, y: 2, width: 3, height: 4, bottom: 6, right: 4 }
  * script with `answer`; it records what it was asked.
  */
 function fakePage(answer: (script: string) => unknown = () => null): any {
-  const listeners = new Map<string, Listener[]>()
   return {
-    listeners,
     evaluated: [] as string[],
     waited: [] as unknown[][],
     nodes: new Set<string>(),
-    on(event: string, listener: Listener) {
-      listeners.set(event, [...(listeners.get(event) ?? []), listener])
-    },
     async evaluate(script: unknown) {
       const text = String(script)
       this.evaluated.push(text)
@@ -148,12 +142,15 @@ describe('controls-and-layout-b rig', function () {
       }),
       browser: async (size: unknown, emulation: unknown) => {
         opened.push([size, emulation])
-        return { m, page }
+        return sessionOver(m, page, { network: log.network })
       },
       signIn: async (role: string, on: unknown) => {
         signedIn.push([role, on === m])
+        // The sign-in form's own write, before the scoring screen's.
+        log.send('POST', 'https://x.test/api/v1/auth/password')
       }
     }
+    const log = fakeNetwork()
     const s = await openScoringScreen(ctx, {
       size: { width: 390, height: 844 },
       touch: true,
@@ -177,22 +174,16 @@ describe('controls-and-layout-b rig', function () {
       ['openLink', { link: 'https://stack.example.test/' }],
       ['openLink', { link: 'https://stack.example.test/games/g9/score' }]
     ])
-    const [listener] = page.listeners.get('request')
-    listener({
-      url: () => 'https://x.test/api/v1/games/g9',
-      method: () => 'PATCH'
-    })
-    listener({
-      url: () => 'https://x.test/api/v1/games/g9/events',
-      method: () => 'POST'
-    })
-    expect(s.unexpected).deep.equals(['PATCH /api/v1/games/g9'])
+    log.send('PATCH', 'https://x.test/api/v1/games/g9')
+    log.send('POST', 'https://x.test/api/v1/games/g9/events')
+    expect(await s.unexpected()).deep.equals(['PATCH /api/v1/games/g9'])
 
     const plain = await openScoringScreen(
       { ...ctx, stack: { ...ctx.stack } },
       { observeNetwork: true }
     )
-    expect(plain.unexpected).deep.equals([])
+    log.send('GET', 'https://x.test/api/v1/games/g9')
+    expect(await plain.unexpected()).deep.equals([])
     expect(opened[1]).deep.equals([
       { width: 1200, height: 900 },
       { observeNetwork: true }

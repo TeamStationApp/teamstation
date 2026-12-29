@@ -7,7 +7,7 @@ import {
   check,
   chooseHit,
   fromMenu,
-  hidden,
+  hiddenWatch,
   holds,
   present,
   press,
@@ -15,6 +15,7 @@ import {
   shown,
   toBackground,
   toFront,
+  watchHidden,
   withGame
 } from '../../../rigs/scoring/port/corrections-and-more'
 
@@ -22,8 +23,8 @@ import {
  * The real correction window after a single, with no clock of the test's
  * own: it counts down from five seconds, stands still while Settings is
  * open and while the scoring tab is in the background (Mason opens a
- * tab in front of it, and the scoring tab is only read until it is brought
- * back), then runs out once, starting the next batter. A runner held and a
+ * tab in front of it, and the scoring page keeps its own readings until it
+ * is brought back), then runs out once, starting the next batter. A runner held and a
  * runner advanced on the next pitch reopen no window.
  */
 
@@ -70,18 +71,23 @@ export default defineHarness({
           expect(Number(seconds)).within(1, 5)
           expect(inSettings.last).equals(seconds)
         })
+        await watchHidden(desk, WINDOW, 'aria-valuenow')
         await press(desk, 'Done')
         await toBackground(desk)
-        const wasHidden = await hidden(desk)
-        const inBackground = await holds(left, 10500)
+        await new Promise(resolve => setTimeout(resolve, 10500))
         await toFront(desk)
-        const resumed = Date.now()
         await shown(desk, '[aria-label*="Batter Player 2"]', 20000)
-        const ran = Date.now() - resumed
+        const { hiddenAt, shownAt, readings, now } = await hiddenWatch(desk)
         await check(desk, 'paused-in-background-then-closed', async () => {
-          expect(wasHidden).equals(true)
-          expect(inBackground.last).equals(seconds)
-          expect(ran).greaterThan((Number(seconds) - 1) * 1000 - 200)
+          expect(hiddenAt, 'when the page hid').is.a('number')
+          expect(shownAt, 'when the page showed again').is.a('number')
+          expect(Number(shownAt) - Number(hiddenAt)).at.least(10000)
+          // What was left as it hid, the same at every reading until it showed.
+          const paused = Number(readings[0])
+          expect(paused).within(1, Number(seconds))
+          expect(readings.length).at.least(5)
+          expect([...new Set(readings)]).deep.equals([readings[0]])
+          expect(now - Number(shownAt)).greaterThan((paused - 1) * 1000 - 200)
         })
         await press(desk, 'Ball')
         await ready(desk)
@@ -94,7 +100,8 @@ export default defineHarness({
         await check(desk, 'no-second-window', async () => {
           await shown(desk, COUNT)
           expect(await present(desk, WINDOW)).equals(false)
-          expect(desk.unexpected, desk.unexpected.join(', ')).deep.equals([])
+          const stray = await desk.unexpected()
+          expect(stray, stray.join(', ')).deep.equals([])
         })
       })
     }

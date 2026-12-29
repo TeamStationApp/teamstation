@@ -55,6 +55,7 @@ import {
   masonPermissionBrowser,
   meshBrowserClass,
   networkLogExtra,
+  observesNetwork,
   pageGap,
   probeNetworkLog,
   RESIZE_GAP,
@@ -1399,11 +1400,7 @@ async function runScenarioInRun(
           await emulateMedia(device, { 'prefers-reduced-motion': 'reduce' })
           console.error(`mesh browser ${leased.id}: reduced motion on`)
         }
-        if (
-          emulation.observeNetwork != null &&
-          emulation.observeNetwork !== false
-        )
-          await probeNetworkLog(device)
+        if (observesNetwork(emulation)) await probeNetworkLog(device)
         const session: WebSession = {
           m: device,
           web: masonPage(device),
@@ -1528,7 +1525,7 @@ async function runScenarioInRun(
           connected = await (deps.connectPage ?? connectToMaestroChromium)(
             profile,
             blank,
-            Boolean(emulation.observeNetwork)
+            observesNetwork(emulation)
           )
           const { browser, page } = connected
           await applyEmulation(page, emulation)

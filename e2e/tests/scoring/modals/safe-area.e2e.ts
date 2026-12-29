@@ -109,7 +109,7 @@ export default defineHarness({
         await r.gone(SHEET)
       }
       await r.check('no-stray-writes', async () => {
-        expect(r.unexpected).deep.equals([])
+        expect(await r.unexpected()).deep.equals([])
       })
     }
   }

@@ -44,7 +44,10 @@ export default defineHarness({
             expect: [{ text: '^Score$' }],
             readBack: async () => {
               expect(await s.pathname()).equals(s.path())
-              expect(s.unexpected, 'writes that are not saves').deep.equals([])
+              expect(
+                await s.unexpected(),
+                'writes that are not saves'
+              ).deep.equals([])
             }
           })
         }

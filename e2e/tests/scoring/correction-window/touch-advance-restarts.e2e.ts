@@ -26,6 +26,22 @@ import {
 
 const WINDOW = '[aria-label="Time to edit play"]'
 const SAFE = '[aria-label="Safe drag target"]'
+/** The window's readings the page keeps itself, a new one at each change. */
+const READINGS = 'window.qaWindow'
+const KEEP_READINGS = `(() => {
+  const readings = ${READINGS} = []
+  const read = () => {
+    const window = document.querySelector('${WINDOW}')
+    const reading = {
+      left: window == null ? null : window.getAttribute('aria-valuenow'),
+      steal: document.querySelector('[aria-label="Steal"]') != null,
+      gray: document.querySelector('[aria-label="Ball"]')?.getAttribute('aria-disabled') === 'true'
+    }
+    if (JSON.stringify(reading) !== JSON.stringify(readings[readings.length - 1])) readings.push(reading)
+  }
+  read()
+  setInterval(read, 50)
+})()`
 const PHONE = { width: 390, height: 844 }
 
 export default defineHarness({
@@ -73,16 +89,31 @@ export default defineHarness({
         await moveTo(desk, to)
         await shown(desk, SAFE)
         await moveTo(desk, await centreOf(desk, SAFE))
+        // A second of the window can pass before the test's next read of the
+        // page, so the page keeps the readings, from before the release on.
+        await desk.page.evaluate(KEEP_READINGS)
+        expect(
+          await desk.page.evaluate(`${READINGS}[0].left`),
+          'the seconds left as he is let go'
+        ).not.equals('5')
         await release(desk)
         await check(desk, 'advanced-and-window-restarted', async () => {
           expect(await present(desk, SAFE)).equals(false)
-          await shown(desk, `${WINDOW}[aria-valuenow="5"]`, 30000)
-          expect(await present(desk, '[aria-label="Steal"]')).equals(false)
           await until(
             desk,
-            `document.querySelector('[aria-label="Ball"]')?.getAttribute('aria-disabled') === 'true'`
+            `${READINGS}.some(({ left }) => left === '5')`,
+            30000
           )
-          expect(desk.unexpected, desk.unexpected.join(', ')).deep.equals([])
+          await until(
+            desk,
+            `${READINGS}.some(({ left, gray }) => left === '5' && gray)`
+          )
+          const open = (await desk.page.evaluate(
+            `${READINGS}.filter(({ left }) => left != null)`
+          )) as Array<{ left: string; steal: boolean }>
+          expect(open.filter(({ steal }) => steal)).deep.equals([])
+          const stray = await desk.unexpected()
+          expect(stray, stray.join(', ')).deep.equals([])
         })
       })
     }

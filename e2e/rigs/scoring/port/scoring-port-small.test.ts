@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 
+import { fakeNetwork, sessionOver } from '../fakeNetwork'
 import {
   act,
   ballDisabled,
@@ -39,16 +40,10 @@ type Answer = (script: string) => unknown
  * asked, and lets a wait pass or time out by selector.
  */
 function fakePage(answer: Answer, missing: string[] = []): any {
-  const listeners = new Map<string, Array<(item: any) => void>>()
   const page = {
     evaluated: [] as string[],
     waited: [] as unknown[],
-    listeners,
     async evaluateOnNewDocument() {},
-    on(event: string, listener: (item: any) => void) {
-      listeners.set(event, [...(listeners.get(event) ?? []), listener])
-      return page
-    },
     async evaluate(script: string) {
       page.evaluated.push(script)
       return answer(script)
@@ -160,9 +155,11 @@ describe('scoring-port-small', function () {
       }),
       browser: async (size: unknown, emulation: any) => {
         opened.push([size, emulation])
-        return { m, page }
+        // A script before the page's own still needs puppeteer's page.
+        return sessionOver(m, page, { page, network: log.network })
       }
     }
+    const log = fakeNetwork()
     const f = await openField(ctx, {
       size: { width: 390, height: 844 },
       touch: true,
@@ -188,15 +185,9 @@ describe('scoring-port-small', function () {
       domain: 'stack.example.test',
       secure: true
     })
-    const request = (method: string, url: string): unknown => ({
-      method: () => method,
-      url: () => url
-    })
-    for (const listener of page.listeners.get('request')) {
-      listener(request('PATCH', 'https://stack.example.test/api/v1/games/g9'))
-      listener(request('POST', 'https://stack.example.test/api/v1/x/events'))
-    }
-    expect(f.unexpected).deep.equals(['PATCH /api/v1/games/g9'])
+    log.send('PATCH', 'https://stack.example.test/api/v1/games/g9')
+    log.send('POST', 'https://stack.example.test/api/v1/x/events')
+    expect(await f.unexpected()).deep.equals(['PATCH /api/v1/games/g9'])
 
     // The defaults: a desktop window, no touch, a switch-hitter.
     await openField(ctx, { observeNetwork: true })

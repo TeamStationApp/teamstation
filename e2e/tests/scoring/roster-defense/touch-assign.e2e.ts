@@ -77,7 +77,7 @@ export default defineHarness({
         {
           expect: [{ text: '^Undo Set team roster$' }],
           readBack: async () => {
-            expect(r.unexpected).deep.equals([])
+            expect(await r.unexpected()).deep.equals([])
           }
         },
         r.m

@@ -120,7 +120,10 @@ export default defineHarness({
             UNDO
           )
           const portrait = await panelBox(f)
-          const rows = (await f.page.$$('[data-testid^="tag-history-"]')).length
+          const rows = await f.page.$$eval(
+            '[data-testid^="tag-history-"]',
+            nodes => nodes.length
+          )
           await f.shown(counted(6))
           await f.verify('history-full-width-above-undo', () => {
             expect(before, 'Undo names what it takes back').not.equals(null)
@@ -191,8 +194,8 @@ export default defineHarness({
             HISTORY
           )
           await newestIsVisible(f)
-          await f.verify('history-inside-offset-host', () => {
-            expect(f.stray, 'writes that are not plays').deep.equals([])
+          await f.verify('history-inside-offset-host', async () => {
+            expect(await f.stray(), 'writes that are not plays').deep.equals([])
           })
         }
       )

@@ -1,8 +1,9 @@
 import type { Emulation } from '../../core/browserCdp'
 import type { FixtureManifest } from '../../core/fixtures'
+import { observesNetwork } from '../../core/meshSession'
 import { HarnessError } from '../../core/result'
 import type { HarnessContext, WebSession } from '../../core/spec'
-import type { HTTPRequest, Page } from '../../core/web'
+import type { Page } from '../../core/web'
 import type { FieldDriver } from '../fieldPointer'
 import { scriptLiteral } from '../pageScript'
 import { installRequestWatch, openLines, requestsNow } from '../requestWatch'
@@ -195,7 +196,7 @@ export function webScorer(
   asked: ScorerWatch & { page?: Page; watched?: WatchedWorld } = {}
 ): WebScorer {
   const { m } = session
-  const watched = asked.observeNetwork === true
+  const watched = observesNetwork(asked)
   const settles = asked.watchWrites === true || asked.watchWrites === 'bodies'
   const inPage = asked.watchRequests === true || settles
   if (watched && inPage)
@@ -211,36 +212,10 @@ export function webScorer(
         bodies: asked.watchWrites === 'bodies'
       })
     : undefined
-  const page =
-    asked.page ?? pageFor(session, watched ? { observeNetwork: true } : {})
-  // Each write and when it was sent. A response answers it: puppeteer can
-  // hold back requestfinished for a request whose extra-info event never
-  // comes, while the response itself has arrived.
-  const open = new Map<HTTPRequest, number>()
-  let count = 0
-  const done = (request: HTTPRequest): void => {
-    open.delete(request)
-  }
-  // Analytics beacons are fire-and-forget and not saves: a slow one must not
-  // hold up a wait for the scorer's writes.
-  if (watched) {
-    page.on('request', request => {
-      const url = request.url()
-      if (
-        request.method() !== 'GET' &&
-        url.includes('/api/') &&
-        !url.includes('/api/v1/analytics/')
-      ) {
-        open.set(request, Date.now())
-        count++
-      }
-    })
-    page.on('response', response => {
-      done(response.request())
-    })
-    page.on('requestfinished', done)
-    page.on('requestfailed', done)
-  }
+  const page = asked.page ?? pageFor(session)
+  // When each open write was first read, by its place in the log, whose own
+  // times are another machine's clock.
+  const seen = new Map<number, number>()
   const writeLog = async (): Promise<Writes> => {
     if (inPage) {
       const requests = await requestsNow(session.web)
@@ -251,14 +226,21 @@ export function webScorer(
       return { sent: requests.writes, open: openLines(requests, true) }
     }
     if (!watched) throw unwatched('its open writes', 'watchRequests or ')
+    // Analytics beacons are fire-and-forget and not saves: a slow one must
+    // not hold up a wait for the scorer's writes.
+    const writes = await session.network.exchanges({
+      url: '/api/',
+      where: ({ method, url }) =>
+        method !== 'GET' && !url.includes('/api/v1/analytics/')
+    })
     return {
-      sent: count,
-      open: [...open.entries()]
-        .sort((a, b) => a[1] - b[1])
-        .map(([request, sent]) => {
-          const url = new URL(request.url())
-          const age = Math.round((Date.now() - sent) / 1000)
-          return `${request.method()} ${url.pathname} for ${age} s`
+      sent: writes.length,
+      open: writes
+        .filter(({ response, failed }) => response == null && failed == null)
+        .map(({ seq, method, path }) => {
+          const since = seen.get(seq) ?? Date.now()
+          seen.set(seq, since)
+          return `${method} ${path} for ${Math.round((Date.now() - since) / 1000)} s`
         })
     }
   }
@@ -375,19 +357,27 @@ export async function accounted<T extends { scorer: WebScorer }>(
 }
 
 /**
- * No write has been outstanding or sent for half a second, and the screen
- * shows no save. A write the watch missed fails it, never reading as none.
+ * No write has been outstanding or sent for half a second, from the start of
+ * one read to the start of another, and the screen shows no save. A write
+ * the watch missed fails it, never reading as none.
  */
 export async function waitSaved(scorer: WebScorer): Promise<void> {
   const end = Date.now() + 30000
-  let last = await scorer.writeLog()
-  for (let quiet = 0; quiet < 5;) {
+  let sent: number | undefined
+  // When the first read of the quiet was begun: one that found no write open
+  // and none sent since the read before it.
+  let quiet: number | undefined
+  for (;;) {
+    const began = Date.now()
+    const now = await scorer.writeLog()
+    if (now.open.length > 0 || (sent != null && now.sent !== sent))
+      quiet = undefined
+    else quiet ??= began
+    if (quiet != null && began - quiet >= 500) break
     if (Date.now() > end)
-      throw new Error(`Saves outstanding after 30 s: ${last.open.join(', ')}`)
-    await pause(100)
-    const next = await scorer.writeLog()
-    quiet = next.open.length === 0 && next.sent === last.sent ? quiet + 1 : 0
-    last = next
+      throw new Error(`Saves outstanding after 30 s: ${now.open.join(', ')}`)
+    sent = now.sent
+    await pause(250)
   }
   await scorer.page.waitForFunction(
     () => document.querySelector('[aria-label="Save status"]') == null,

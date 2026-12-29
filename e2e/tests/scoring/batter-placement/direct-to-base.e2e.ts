@@ -84,7 +84,7 @@ async function placed(
           expect(await present(page, labelHolding('Batter Jordan K'))).equals(
             true
           )
-          expect(unexpected).deep.equals([])
+          expect(await unexpected()).deep.equals([])
         }
       },
       m

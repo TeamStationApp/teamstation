@@ -8,7 +8,11 @@ import {
   setTrajectory
 } from '../../fieldPointer'
 import { scriptLiteral } from '../../pageScript'
-import { requestList, type WatchOptions } from '../scoringPage'
+import {
+  type StrayRequests,
+  strayRequests,
+  type WatchOptions
+} from '../scoringPage'
 import { openWebScorer, type WebScorer } from '../webScorer'
 
 /**
@@ -85,7 +89,7 @@ export interface FieldPlays {
   page: WebScorer['page']
   field: FieldDriver
   /** Writes the scorer never asked for, as `METHOD /path`; needs `observeNetwork`. */
-  stray: string[]
+  stray: StrayRequests
   /** Presses the enabled control labelled `label`. */
   click: (label: string) => Promise<void>
   /** Waits until `css` is in the page. */
@@ -127,7 +131,8 @@ export async function until(
 
 /**
  * Plays made on a scorer already open on the game's scoring screen; `stray`
- * is kept only with `observeNetwork`, on a scorer opened with it.
+ * is read only with `observeNetwork`, on a scorer opened with it, and once
+ * its `begin` was called.
  */
 export function fieldPlays(
   ctx: HarnessContext,
@@ -135,13 +140,7 @@ export function fieldPlays(
   asked: WatchOptions = {}
 ): FieldPlays {
   const { m, page } = scorer
-  const stray = requestList<string>(asked, '`stray`')
-  if (asked.observeNetwork === true)
-    page.on('request', request => {
-      const url = new URL(request.url())
-      if (strayWrite(request.method(), url.pathname))
-        stray.push(`${request.method()} ${url.pathname}`)
-    })
+  const stray = strayRequests(scorer.session, asked, '`stray`', strayWrite)
   const field = scorer.field()
   const shown = async (css: string, timeout = 30000): Promise<void> => {
     await page.waitForSelector(css, { timeout })
@@ -280,6 +279,7 @@ export async function openFieldPlays(
     }
   )
   const plays = fieldPlays(ctx, scorer, options)
+  await plays.stray.begin()
   await scorer.go(`/games/${world.ids.game}/score`)
   await plays.shown(FIELD_READY, 60000)
   await plays.ready()

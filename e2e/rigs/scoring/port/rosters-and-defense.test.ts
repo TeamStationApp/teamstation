@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { type FakeNetwork, fakeNetwork, sessionOver } from '../fakeNetwork'
 import { enabled } from '../webScorer'
 import {
   addPlaceholders,
@@ -22,24 +23,17 @@ import {
   unexpectedWrite
 } from './rosters-and-defense'
 
-type Listener = (value: any) => void
-
 /**
  * A page whose reads answer from `answer` in turn (the last one again once
- * they run out), and which records its listeners, waits and CDP sends.
+ * they run out), and which records its waits and CDP sends.
  */
 function fakePage(answers: unknown[] = [null]): any {
-  const listeners = new Map<string, Listener[]>()
   let at = 0
   const page = {
-    listeners,
     reads: [] as unknown[][],
     waits: [] as unknown[][],
     failWait: false,
     async evaluateOnNewDocument() {},
-    on(event: string, listener: Listener) {
-      listeners.set(event, [...(listeners.get(event) ?? []), listener])
-    },
     async evaluate(...args: unknown[]) {
       page.reads.push(args)
       const answer = answers[Math.min(at, answers.length - 1)]
@@ -100,17 +94,18 @@ function fakeContext(control: any = {}): any {
 function rostersWith(
   answers: unknown[] = [null],
   ctx: any = fakeContext()
-): { r: Rosters; page: any; steps: unknown[][] } {
+): { r: Rosters; page: any; steps: unknown[][]; log: FakeNetwork } {
   const page = fakePage(answers)
   const { m, steps } = fakeDevice()
+  const log = fakeNetwork()
   const r = rostersOn({
     ctx,
     world: { world: 'scoring-field', nonce: 'n', accounts: {}, ids: WORLD_IDS },
-    web: { m, page } as any,
+    web: sessionOver(m, page, { network: log.network }),
     asked: { observeNetwork: true },
     pause: async () => undefined
   })
-  return { r, page, steps }
+  return { r, page, steps, log }
 }
 
 describe('rosters-and-defense', function () {
@@ -170,17 +165,12 @@ describe('rosters-and-defense', function () {
     expect(overlaps(a, { x: 5, y: 5, width: 10, height: 10 })).equals(true)
   })
 
-  it('records only stray writes', function () {
-    const { r, page } = rostersWith()
-    const request = (method: string, url: string): any => ({
-      method: () => method,
-      url: () => url
-    })
-    for (const listener of page.listeners.get('request')) {
-      listener(request('GET', 'https://s.example.test/api/v1/games/1'))
-      listener(request('PATCH', 'https://s.example.test/api/v1/games/1'))
-    }
-    expect(r.unexpected).deep.equals(['PATCH /api/v1/games/1'])
+  it('records only stray writes', async function () {
+    const { r, log } = rostersWith()
+    await r.unexpected.begin()
+    log.send('GET', 'https://s.example.test/api/v1/games/1')
+    log.send('PATCH', 'https://s.example.test/api/v1/games/1')
+    expect(await r.unexpected()).deep.equals(['PATCH /api/v1/games/1'])
   })
 
   it("answers a player's id, and refuses one the world lacks", function () {
@@ -232,7 +222,7 @@ describe('rosters-and-defense', function () {
         accounts: {},
         ids: WORLD_IDS
       },
-      web: { m, page: fakePage([null]) } as any,
+      web: sessionOver(m, fakePage([null])),
       pause: async () => undefined
     })
     await r.type('First Name', 'Alex')
@@ -439,13 +429,11 @@ describe('rosters-and-defense', function () {
       }),
       browser: async (size: unknown, emulation: unknown) => {
         steps.push(['browser', size, emulation])
-        return {
-          m,
-          page,
+        return sessionOver(m, page, {
           resize: async (to: unknown) => {
             steps.push(['resize', to])
           }
-        }
+        })
       },
       signIn: async (role: string) => {
         steps.push(['signIn', role])

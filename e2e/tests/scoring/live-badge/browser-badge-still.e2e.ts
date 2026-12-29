@@ -70,7 +70,8 @@ export default defineHarness({
                   reduced.every(value => value === 1),
                   'still with reduced motion'
                 ).equals(true)
-                expect(f.unexpected, f.unexpected.join(', ')).deep.equals([])
+                const stray = await f.unexpected()
+                expect(stray, stray.join(', ')).deep.equals([])
               }
             },
             f.session.m

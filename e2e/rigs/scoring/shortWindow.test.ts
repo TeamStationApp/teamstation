@@ -54,7 +54,11 @@ describe('a short window on the roster sheet', function () {
       steps.filter(([name]) => name === 'openLink').map(([, step]) => step.link)
     ).deep.equals(['https://stack.example.test/games/g9/score'])
     // Nobody asked for the request log, so nobody can read an empty one.
-    expect(() => r.unexpected.length).throws(/mason#77/)
+    const error = await r.unexpected().then(
+      () => undefined,
+      (caught: unknown) => caught
+    )
+    expect(String(error)).includes('did not ask for observeNetwork')
   })
 
   it('is blocked on a stack whose rate limits it cannot clear', async function () {

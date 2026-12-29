@@ -81,7 +81,8 @@ export default defineHarness({
         await stroke(desk, [500, 500], [500, 620])
         await check(desk, 'accepted-drag-records', async () => {
           await shown(desk, '[aria-label="Undo -15° Ground Ball"]')
-          expect(desk.unexpected, desk.unexpected.join(', ')).deep.equals([])
+          const stray = await desk.unexpected()
+          expect(stray, stray.join(', ')).deep.equals([])
         })
       })
     }
