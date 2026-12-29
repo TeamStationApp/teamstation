@@ -158,6 +158,56 @@ describe('golden checkpoints against a goldens directory', function () {
     }
   })
 
+  it('leaves the status bar out on an Android phone when the golden asks, by its tree, with any boxes the golden names', async function () {
+    const runDir = mkdtempSync(join(tmpdir(), 'cp-android-bar-'))
+    try {
+      const seen: any[] = []
+      const phone = comparing('match')
+      const { assertScreenshot } = phone
+      const bar = { x: 0, y: 0, width: 1080, height: 98 }
+      const avatar = { x: 918, y: 121, width: 96, height: 96 }
+      phone.hierarchy = async () => ({
+        children: [
+          { text: 'Sox' },
+          { id: 'com.android.systemui:id/status_bar', bounds: bar }
+        ]
+      })
+      phone.assertScreenshot = async (options: any) => {
+        seen.push(options.regions)
+        return await assertScreenshot(options)
+      }
+      const on = (deviceClass: string): CheckpointTarget => ({
+        ...target(phone),
+        deviceClass
+      })
+      const android = 'android-device-1080x2340-36'
+      const golden = { excludeAndroidStatusBar: true }
+      const run = new Checkpoints(env(runDir))
+      await run.check('asked', { golden }, on(android))
+      await run.check('unasked', { golden: {} }, on(android))
+      await run.check(
+        'boxes',
+        { golden: { ...golden, exclude: [avatar] } },
+        on(android)
+      )
+      await run.check(
+        'only-boxes',
+        { golden: { exclude: [avatar] } },
+        on(android)
+      )
+      await run.check('iphone', { golden }, on('ios-device-393x852-27'))
+      expect(seen).deep.equals([
+        { exclude: [bar] },
+        undefined,
+        { exclude: [bar, avatar] },
+        { exclude: [avatar] },
+        undefined
+      ])
+    } finally {
+      rmSync(runDir, { recursive: true, force: true })
+    }
+  })
+
   it('with a handed directory holding the golden, passes a match and fails a differing screen, annotated', async function () {
     const runDir = mkdtempSync(join(tmpdir(), 'cp-golden-'))
     try {

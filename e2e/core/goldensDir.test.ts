@@ -23,6 +23,7 @@ import {
 import { ROOT } from './manifest'
 import { BlockedError } from './result'
 import {
+  androidStatusBarBox,
   compareGoldenInDir,
   type GoldenOptions,
   goldensOf,
@@ -515,5 +516,45 @@ describe('the iPhone status bar box', function () {
     expect(() => iosStatusBarBox('ios-device-1x2-27', frame(3, 6))).to.throw(
       /no status bar height for ios-device-1x2-27/
     )
+  })
+})
+
+describe('the status bar of an Android phone', function () {
+  const bar = { x: 0, y: 0, width: 1080, height: 98 }
+  const tree = (id: string, bounds?: typeof bar): unknown => ({
+    children: [
+      { id: 'com.android.systemui:id/navigation_bar_frame' },
+      { children: [{ id, ...(bounds == null ? {} : { bounds }) }] }
+    ]
+  })
+  const phone = 'android-device-1080x2340-36'
+
+  it('is the box its tree gives the bar or the bar’s container', function () {
+    for (const id of ['status_bar', 'status_bar_container'])
+      expect(
+        androidStatusBarBox(phone, tree(`com.android.systemui:id/${id}`, bar))
+      ).deep.equals(bar)
+  })
+
+  it('is none off Android', function () {
+    expect(androidStatusBarBox('ios-device-393x852-27', tree('x'))).equals(
+      undefined
+    )
+    expect(androidStatusBarBox('chromium-390x844-158', tree('x'))).equals(
+      undefined
+    )
+  })
+
+  it('is a harness error naming the class where the tree has none, or one of no size', function () {
+    const id = 'com.android.systemui:id/status_bar'
+    for (const without of [
+      {},
+      tree('app.test:id/status_bar', bar),
+      tree(id),
+      tree(id, { ...bar, height: 0 })
+    ])
+      expect(() => androidStatusBarBox(phone, without)).to.throw(
+        /no status bar in the tree of android-device-1080x2340-36/
+      )
   })
 })

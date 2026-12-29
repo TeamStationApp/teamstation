@@ -12,7 +12,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import type { GoldenOptions } from '../../../core/visual'
+import type { GoldenOptions, PixelBox } from '../../../core/visual'
 import { exists } from '../../../core/webReads'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
 import {
@@ -267,6 +267,19 @@ async function onItsLayout(
   else await overlayScrollbars(web, act)
 }
 
+/** The box of the signed-in person's avatar in the page's header. */
+function avatarBox(root: Node): PixelBox {
+  const button = flat(root).find(node =>
+    (node.text ?? '').startsWith('Account, ')
+  )
+  const box =
+    button == null
+      ? undefined
+      : flat(button).find(node => node.id === 'emblem')?.bounds
+  if (box == null) throw new Error('No avatar in the header')
+  return box
+}
+
 /** How far past "Use" the nearest box around it that cuts what it holds is. */
 async function roomOfUse({
   web
@@ -380,6 +393,10 @@ export default defineHarness({
           // phone's taller screen.
           drawnAt: phoneScreen(await p.nodes())?.height === 2424 ? 676 : 578
         })
+      // Under the dialog no mask reaches the coach's avatar, tinted from his
+      // id: its place is read while the page is still in the tree.
+      const avatar =
+        ctx.surface === 'android-app' ? avatarBox(await p.nodes()) : undefined
       await p.tap('Player Name Privacy.*')
       await p.show('Show players as')
       const chosen = privacyLabels[2]
@@ -438,7 +455,17 @@ export default defineHarness({
             for (const [side, room] of Object.entries(await roomOfUse(p.web)))
               expect(room, `the room ${side} of Use`).at.least(16)
           },
-          golden: await p.golden()
+          golden: {
+            ...(await p.golden()),
+            ...(avatar == null
+              ? {}
+              : {
+                  excludeAndroidStatusBar: true,
+                  exclude: [avatar],
+                  reason:
+                    'the phone moves its own navigation buttons a few pixels from time to time, to spare its screen'
+                })
+          }
         })
         await p.tap('Use')
       }
