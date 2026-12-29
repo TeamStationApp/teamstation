@@ -60,10 +60,14 @@ export function PlayerNamePrivacyRow(props: {
 }): React.ReactElement {
   const { detail, disabled = false, onChoose } = props
   const styles = getStyles(useTheme())
-  const [stop, setStop] = useState<number>()
+  // Apart from the stop: a wheel still settling as the dialog fades out says
+  // where it came to rest, and that must not open it again.
+  const [open, setOpen] = useState(false)
+  const [stop, setStop] = useState(0)
   const text = privacyRowText(detail)
   const opening = (): void => {
     setStop(PLAYER_NAME_PRIVACY_STOPS.indexOf(detail.playerNamePrivacy))
+    setOpen(true)
   }
   return (
     <>
@@ -84,10 +88,10 @@ export function PlayerNamePrivacyRow(props: {
         onPress={opening}
       />
       <HeldSheet>
-        {stop != null && (
+        {open && (
           <PickerDialog
             onClose={() => {
-              setStop(undefined)
+              setOpen(false)
             }}
           >
             <View style={styles.picker}>
@@ -106,13 +110,13 @@ export function PlayerNamePrivacyRow(props: {
               <Button
                 label="Use"
                 onPress={() => {
-                  setStop(undefined)
+                  setOpen(false)
                   onChoose(PLAYER_NAME_PRIVACY_STOPS[stop] ?? null)
                 }}
               />
               <CancelAction
                 onPress={() => {
-                  setStop(undefined)
+                  setOpen(false)
                 }}
               />
             </View>

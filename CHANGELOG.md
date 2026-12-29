@@ -23,7 +23,7 @@
 - changed: In a team's and a division's settings, a division, a team or a parent organization that is left shrinks out of its list instead of vanishing, one that is added grows in, and Leave, End and Cancel dim and brighten smoothly while a request is out
 - fixed: In a browser, the cards below one that leaves Notifications move up with it on every frame, instead of on every second one
 - fixed: In a dialog that picks a value, such as Player Name Privacy, the shadow of the button under it is drawn whole, instead of being cut off at both ends, and a dialog taller than its window scrolls to its own edges
-- fixed: The dialogs that pick Player Name Privacy, and an event's date and time, fade out when closed instead of vanishing
+- fixed: The dialogs that pick Player Name Privacy, and an event's date and time, fade out when closed instead of vanishing, and an event's time zone list slides back down, or fades with Reduce Motion on
 - fixed: With Reduce Motion on, the words of the sheet that reviews leaving a league or a division fade to their new place when the change is refused, instead of jumping
 - fixed: Leave in a team's settings, and the other actions at the end of a row such as Remove and Unblock, stand on the middle of their row instead of at its top
 - fixed: Team, League and Division management in settings have a line between their rows

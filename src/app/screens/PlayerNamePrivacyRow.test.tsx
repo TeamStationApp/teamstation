@@ -12,6 +12,7 @@ import {
   createModalPresence,
   ModalPresenceProvider
 } from '../components/modalPresence'
+import { Wheel } from '../components/Wheel'
 import { GroupSettingsScreen } from './GroupSettingsScreen'
 import { PlayerNamePrivacyRow, privacyRowText } from './PlayerNamePrivacyRow'
 
@@ -197,6 +198,28 @@ describe('the Player Name Privacy row', function () {
     expect(shown()).deep.equals([])
     expect(text()).not.include('Show players as')
   })
+
+  for (const button of ['Cancel', 'Use'])
+    it(`stays closed when its wheel settles after ${button}`, async function () {
+      await mount(
+        <ModalPresenceProvider presence={createModalPresence(20)}>
+          <PlayerNamePrivacyRow detail={detailOf()} onChoose={() => {}} />
+        </ModalPresenceProvider>
+      )
+      await press('Player Name Privacy, Default, First name, last initial')
+      await press(button)
+      const [wheel] = propsOf<{ onChange: (value: number) => void }>(Wheel)
+      await act(async () => {
+        wheel.onChange(3)
+      })
+      const shown = (): unknown[] =>
+        propsOf<{ visible?: boolean }>(NativeModal).map(
+          ({ visible }) => visible
+        )
+      expect(shown()).deep.equals([false])
+      await settle(200)
+      expect(shown()).deep.equals([])
+    })
 
   it('is not offered to anybody but an administrator', async function () {
     await screen(detailOf({ canManage: false }))

@@ -24,6 +24,7 @@ import { PickerDialog } from './PickerDialog'
 import { RadioMark } from './RadioMark'
 import { StateCrossFade } from './StateCrossFade'
 import { TextField } from './TextField'
+import { useMotionPreference } from './useMotionPreference'
 import { Wheel } from './Wheel'
 
 type CityClient = Pick<TeamStationClient, 'citySuggestions' | 'location'>
@@ -43,6 +44,7 @@ export function EventScheduleFields({
 }): React.ReactElement {
   const styles = getStyles(useTheme())
   const [picker, setPicker] = useState<Picker>()
+  const reduced = useMotionPreference(true)
   const update = (change: Parameters<typeof changeEventSchedule>[1]): void => {
     onChange(changeEventSchedule(value, change))
   }
@@ -122,32 +124,31 @@ export function EventScheduleFields({
           {error}
         </Text>
       )}
-      {picker === 'timezone' && (
-        // Hundreds of zones and a search: a scene of its own that slides up.
-        <Modal
-          visible
-          animationType="slide"
-          presentationStyle="fullScreen"
-          onRequestClose={() => {
-            setPicker(undefined)
-          }}
-        >
-          <TimezonePicker
-            client={client}
-            value={value.timezone}
-            savedTimezone={value.savedTimezone}
-            onChoose={timezone => {
-              update({ timezone })
-              setPicker(undefined)
-            }}
-            onCancel={() => {
-              setPicker(undefined)
-            }}
-          />
-        </Modal>
-      )}
       <HeldSheet>
-        {picker != null && picker !== 'timezone' && (
+        {picker === 'timezone' ? (
+          // Hundreds of zones and a search: a scene of its own that slides up.
+          <Modal
+            key="timezone"
+            animationType={reduced ? 'fade' : 'slide'}
+            presentationStyle="fullScreen"
+            onRequestClose={() => {
+              setPicker(undefined)
+            }}
+          >
+            <TimezonePicker
+              client={client}
+              value={value.timezone}
+              savedTimezone={value.savedTimezone}
+              onChoose={timezone => {
+                update({ timezone })
+                setPicker(undefined)
+              }}
+              onCancel={() => {
+                setPicker(undefined)
+              }}
+            />
+          </Modal>
+        ) : picker != null ? (
           <PickerDialog
             onClose={() => {
               setPicker(undefined)
@@ -187,7 +188,7 @@ export function EventScheduleFields({
               />
             )}
           </PickerDialog>
-        )}
+        ) : null}
       </HeldSheet>
     </View>
   )

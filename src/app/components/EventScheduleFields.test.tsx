@@ -15,6 +15,7 @@ import {
   typeSchedule
 } from '../../test/eventScheduleDom'
 import { propsOf } from '../../test/fiberProps'
+import { preferMotion } from '../../test/gameFormDom'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
   EventScheduleFields,
@@ -197,7 +198,7 @@ describe('shared calendar, five-minute wheels and timezone autocomplete', () => 
     await pressSchedule('Cancel time picker')
     expect(draft).includes({ date: '2027-04-10', time: '23:30' })
   })
-  it('fades its date and time dialogs out before they go', async () => {
+  it('draws its dialogs and its time zones on their way out', async () => {
     const host = document.createElement('div')
     document.body.append(host)
     root = createRoot(host)
@@ -212,10 +213,14 @@ describe('shared calendar, five-minute wheels and timezone autocomplete', () => 
     })
     const shown = (): unknown[] =>
       propsOf<{ visible?: boolean }>(NativeModal).map(({ visible }) => visible)
-    for (const picker of ['date', 'time']) {
+    for (const [picker, cancel] of [
+      ['date', 'Cancel date picker'],
+      ['time', 'Cancel time picker'],
+      ['timezone', 'Cancel time zone picker']
+    ]) {
       await pressSchedule(`[data-testid="event-schedule-${picker}"]`)
       expect(shown()).deep.equals([true])
-      await pressSchedule(`Cancel ${picker} picker`)
+      await pressSchedule(cancel)
       // Still drawn, on its way out.
       expect(shown()).deep.equals([false])
       await act(async () => {
@@ -224,6 +229,28 @@ describe('shared calendar, five-minute wheels and timezone autocomplete', () => 
       expect(shown()).deep.equals([])
     }
   })
+  for (const [reduced, way] of [
+    [false, 'slide'],
+    [true, 'fade']
+  ] as const)
+    it(`brings its time zones up with a ${way}${reduced ? ' for Reduce Motion' : ''}`, async () => {
+      const restore = preferMotion(reduced)
+      try {
+        await render()
+        await pressSchedule('[data-testid="event-schedule-timezone"]')
+        expect(
+          propsOf<{ animationType?: string }>(NativeModal).map(
+            ({ animationType }) => animationType
+          )
+        ).deep.equals([way])
+        await act(async () => {
+          root?.unmount()
+        })
+        root = undefined
+      } finally {
+        restore()
+      }
+    })
   it('searches timezones and commits only a complete selection', async () => {
     await render()
     await pressSchedule('[data-testid="event-schedule-timezone"]')
