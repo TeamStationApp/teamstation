@@ -10,6 +10,7 @@ import {
   createModalPresence,
   ModalPresenceProvider
 } from '../components/modalPresence'
+import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
@@ -33,11 +34,13 @@ describe('the scoring notice bar', function () {
   let root: Root
   let reduced: boolean
   let stands: boolean
+  let rereads: number
   let presence: ReturnType<typeof createModalPresence>
   const draw = async (
     notice: ScoringNotice | null,
     bottom = 0,
-    compact?: string
+    compact?: string,
+    centred?: boolean
   ): Promise<void> => {
     await act(async () => {
       root.render(
@@ -64,6 +67,10 @@ describe('the scoring notice bar', function () {
                   : undefined
               }
               onSettled={() => undefined}
+              onReread={() => {
+                rereads++
+              }}
+              centred={centred}
             />
           </ThemeProvider>
         </ModalPresenceProvider>
@@ -90,6 +97,7 @@ describe('the scoring notice bar', function () {
   beforeEach(() => {
     reduced = true
     stands = false
+    rereads = 0
     presence = createModalPresence(1000)
     host = document.createElement('div')
     document.body.append(host)
@@ -321,6 +329,112 @@ describe('the scoring notice bar', function () {
     } finally {
       Object.defineProperty(Platform, 'OS', { configurable: true, value: os })
     }
+  })
+  /** Draws `work` where no words fit two lines at the smallest size. */
+  const withoutRoom = async (work: () => Promise<void>): Promise<void> => {
+    const prototype = HTMLElement.prototype
+    const old = Object.getOwnPropertyDescriptor(prototype, 'scrollHeight')
+    Object.defineProperty(prototype, 'scrollHeight', {
+      configurable: true,
+      get: () => 48
+    })
+    try {
+      await work()
+    } finally {
+      if (old != null) Object.defineProperty(prototype, 'scrollHeight', old)
+      else Reflect.deleteProperty(prototype, 'scrollHeight')
+    }
+  }
+  const reread = (): HTMLElement | null =>
+    host.querySelector<HTMLElement>('[data-testid="gameReplacedMessage"]')
+  const press = async (button: HTMLElement): Promise<void> => {
+    await act(async () => {
+      button.click()
+    })
+  }
+  it('U9: reads the game again once for each press of that line, and for none as it leaves', async () => {
+    const text = 'This game was reset. Tap to read the game again.'
+    await draw({ kind: 'reread', text })
+    await settle(250)
+    const button = reread()!
+    expect(bar(), 'a button, not a report').equals(null)
+    expect(button.getAttribute('role')).equals('button')
+    expect(button.getAttribute('aria-label')).equals('Read the game again')
+    expect(button.textContent).equals(text)
+    expect(button.closest('[aria-live="polite"]')).equals(strip())
+    // The strip lets taps by, and what it holds takes them.
+    expect(
+      getComputedStyle(strip().firstElementChild!).pointerEvents
+    ).not.equals('none')
+    await press(button)
+    expect(rereads).equals(1)
+    await press(button)
+    expect(rereads).equals(2)
+    // New words keep the button.
+    await draw({ kind: 'reread', text: 'Swapped as well.' })
+    expect(reread()).equals(button)
+    // Another line takes its place: it fades out, and answers nothing.
+    await draw(report('Offline'))
+    expect(button.isConnected).equals(true)
+    await press(button)
+    expect(rereads).equals(2)
+    await settle(250)
+    expect(reread()).equals(null)
+    expect(host.textContent).equals('Offline')
+    // The bar leaves with it, and it answers nothing either.
+    await draw({ kind: 'reread', text })
+    await settle(250)
+    const leaving = reread()!
+    await draw(null)
+    expect(leaving.isConnected).equals(true)
+    expect(getComputedStyle(strip()).pointerEvents).equals('none')
+    await press(leaving)
+    expect(rereads).equals(2)
+    await settle(250)
+    expect(host.textContent).equals('')
+  })
+  it('U9: centres its words in a taller bar only when asked', async () => {
+    const words = (): CSSStyleDeclaration => label().parentElement!.style
+    await draw(report('First report'), 8)
+    expect(words().marginTop).equals('')
+    expect(words().height).equals('40px')
+    await draw(report('First report'), 8, undefined, true)
+    expect(words().marginTop).equals('4px')
+    expect(words().height).equals('40px')
+    expect(strip().style.height).equals('48px')
+  })
+  it('U9: says a read-again line and a conflict in their own short forms where they do not fit, read out whole', async () => {
+    await withoutRoom(async () => {
+      const text = 'Home and away were swapped. '.repeat(6)
+      await draw({ kind: 'reread', text })
+      expect(label().textContent).equals(
+        'Tap to read the game again. Unsaved changes are dropped.'
+      )
+      expect(label().getAttribute('aria-label')).equals(text)
+      for (const centred of [false, true]) {
+        await draw(null)
+        await settle(250)
+        await draw(
+          report(lstrings.scoring_roster_conflict),
+          8,
+          undefined,
+          centred
+        )
+        expect(label().textContent).equals(
+          'Someone else edited this roster. Cancel takes theirs.'
+        )
+        expect(label().getAttribute('aria-label')).equals(
+          'Someone else edited this roster. Saving may overwrite their changes. Cancel takes theirs.'
+        )
+      }
+      await draw(report('Another update'))
+      expect(label().textContent).equals('A queued game update was reported.')
+    })
+    // Where it fits, it is said whole.
+    await draw(null)
+    await settle(250)
+    await draw(report(lstrings.scoring_roster_conflict))
+    expect(label().textContent).equals(lstrings.scoring_roster_conflict)
   })
   it('displays concise counts while announcing the complete replacement report', async () => {
     for (const [lost, unsure, summary] of [
