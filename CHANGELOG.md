@@ -200,6 +200,7 @@
 - changed: A season's Players is the Add Players screen of assessments and drafts: everybody in the season with a switch, one search over the season and the rest of the league, arrow keys and Enter, and one Save for all the changes; Cancel leaves with none of them, and a Save that fails keeps them to send again
 - changed: Creating a player for an assessment or a draft moves smoothly between the form and the players who already have the name
 - changed: On the Season screen, Auto-Scheduler is the last row, below Player Assessments and Draft
+- changed: API: `/me/account` tells an API key whether its owner has a password, and no longer the salts and costs it is kept with (`passwordParameters` and `newPasswordSalt`)
 - changed: API: `DELETE /divisions/{divisionId}/memberships/{teamId}` also removes the division as the team's parent, and answers 409 when that would leave the team with no administrator
 - changed: API: `POST /teams` with a division as its parent, and `PUT /parent-links` and accepted parent requests that attach a team to a division, also add the team to the division, and answer 409 naming the team and both divisions when it plays in another of the season; `POST /parent-previews` says in `explanation` where each team starts and stops playing
 - changed: On a wide window, a draft's player table goes on past the reading width as far as its columns need, up to the window's margin

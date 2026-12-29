@@ -44,7 +44,7 @@ import {
   sameCredential
 } from '../auth/passwords'
 import { checkLimits, type LimitRule, recordAttempts } from '../auth/rateLimit'
-import { isApiToken, isMachine } from '../auth/sessions'
+import { isApiToken, isHumanSession, isMachine } from '../auth/sessions'
 import { recheckDmsOf } from '../chat/dms'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
@@ -147,9 +147,9 @@ async function lockAccount(
 }
 
 /**
- * The caller's own account, as they are answered it. Tess can never change a
- * password, so she is told whether there is one and nothing of how it is
- * kept.
+ * The caller's own account, as they are answered it. Only the person signed in
+ * themselves changes a password, so Tess and an API key are told whether there
+ * is one and nothing of how it is kept.
  */
 async function readOwnAccount(
   db: Kysely<Database>,
@@ -160,7 +160,7 @@ async function readOwnAccount(
     Partial<AccountSettings>
 > {
   const account = await readAccount(db, accountId(req), options)
-  if (req.actor?.viaTess !== true) return account
+  if (req.actor != null && isHumanSession(req.actor)) return account
   const { passwordParameters: _kept, newPasswordSalt: _new, ...told } = account
   return told
 }

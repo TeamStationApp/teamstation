@@ -420,6 +420,41 @@ describe('the API key ceiling', function () {
     })
   })
 
+  it('is told nothing of how the password is kept, whatever it asks of the account', async function () {
+    const key = await keyFor(101, ['account:read', 'account:write'])
+    const answered = async (
+      as: number | string,
+      method: string,
+      path: string,
+      body?: unknown
+    ): Promise<Record<string, unknown>> => {
+      const response = await f.h.request(method, path, body, as)
+      expect(response.status, path).equals(200)
+      return (await response.json()) as Record<string, unknown>
+    }
+    const { emails, user } = (await answered(101, 'GET', '/me/account')) as {
+      emails: Array<{ id: string }>
+      user: { displayName: string }
+    }
+    for (const [method, path, body] of [
+      ['GET', '/me/account', undefined],
+      ['PUT', '/me/account/name', { displayName: user.displayName }],
+      ['PUT', '/me/account/emails/primary', { emailId: emails[0].id }]
+    ] as const) {
+      const { passwordParameters, newPasswordSalt, ...rest } = await answered(
+        101,
+        method,
+        path,
+        body
+      )
+      // The person signed in themselves needs both to change their password.
+      expect(passwordParameters, path).not.equals(undefined)
+      expect(newPasswordSalt, path).a('string')
+      // Their key gets all the rest of it, and neither of these.
+      expect(await answered(key, method, path, body), path).deep.equals(rest)
+    }
+  })
+
   it('finds the people its owner may, with people read', async function () {
     const search = `/users?forGroupKind=team&forGroupId=${f.teamA}&q=mike`
     const guarded = '/users?guardedBy=me'

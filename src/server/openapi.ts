@@ -289,7 +289,7 @@ const legacyClientHashesSchema = {
 
 const accountResponse = {
   description:
-    'The account identity, password status and accepted email addresses. An answer to Tess leaves out `passwordParameters` and `newPasswordSalt`',
+    'The account identity, password status and accepted email addresses. An answer to Tess or to an API key leaves out `passwordParameters` and `newPasswordSalt`',
   content: {
     'application/json': {
       schema: {

@@ -311,6 +311,10 @@ and SafeSport settings, setting or removing a guardian without a request, chat,
 push registrations, Tess, and the node's settings, sign-ins and sessions. Chat
 is encrypted for the person's own devices, so a key has nothing to read there.
 
+A key is told whether its owner has a password and nothing of how it is kept:
+its answers from `/me/account` leave out `passwordParameters` and
+`newPasswordSalt`, which only changing a password needs.
+
 Hold a key with `merge:write` like a password. It cannot sign in, but whoever
 has it can merge an account of their own into its owner's, and that account's
 email address then signs in to the owner's (below). The same goes for
