@@ -3,8 +3,10 @@ import type { PermissionBrowser } from './browserPermission'
 import { browserClassOf } from './goldens'
 import type { MaestroDevice } from './maestro'
 import { masonCommand, masonGap } from './masonGap'
+import { answeredWithin, EVALUATE_TIMEOUT_MS } from './masonPage'
 import { logPosition } from './networkLog'
-import { BlockedError } from './result'
+import { BlockedError, isAssertion } from './result'
+import { brokenRead } from './webReads'
 
 /**
  * The runner's browsers for one row, leased from the Mason mesh
@@ -44,11 +46,12 @@ export const BROWSER_GAP = 'runner:needs-mason-browser'
  * after the attach through Mason's `setDeviceEmulation` (`emulateZone`,
  * `emulateTouch`, `emulateMedia`), then read back. Nor is `observeNetwork`:
  * Mason logs without being asked, and `probeNetworkLog` checks that it does.
+ * Nor is `widest`: Mason checks a point against the page's present size, so a
+ * page that will grow opens at the size asked for.
  */
 const EMULATION_GAPS: Partial<Record<keyof Emulation, [string, string]>> = {
   clock: ['browser-init-script', 'mason#80: no script runs before a page'],
-  beforeLoad: ['browser-init-script', 'mason#80: no script runs before a page'],
-  widest: ['browser-resize', 'mason#68: a resize does not reach the page']
+  beforeLoad: ['browser-init-script', 'mason#80: no script runs before a page']
 }
 
 /** The Blocked reason for the first emulation a Mason browser cannot apply, or undefined when it can apply them all (`h264`: a mesh browser is Chrome, which plays it). */
@@ -96,14 +99,21 @@ export function pageGap(specId: string): string {
   return `${BROWSER_GAP}: ${specId} reads the puppeteer page, and a Mason browser has none: the spec waits for its port onto Mason steps`
 }
 
-/** The page's drawn size, read in the browser; undefined from a device that runs no script. */
+/** The page's drawn size, read in the browser; undefined from a device that runs no script. A page that does not answer within `bound` is an error. */
 export async function viewportOf(
-  m: any
+  m: any,
+  bound = EVALUATE_TIMEOUT_MS
 ): Promise<{ width: number; height: number } | undefined> {
   if (typeof m?.evalBrowserScript !== 'function') return undefined
-  const result = (await m.evalBrowserScript({
-    script: 'return JSON.stringify([innerWidth, innerHeight])'
-  })) as { data?: unknown }
+  const result = await answeredWithin(
+    'viewportOf',
+    bound,
+    async timeout =>
+      (await m.evalBrowserScript({
+        script: 'return JSON.stringify([innerWidth, innerHeight])',
+        timeout
+      })) as { data?: unknown }
+  )
   if (typeof result?.data !== 'string') return undefined
   const [width, height] = JSON.parse(result.data) as [number, number]
   return { width, height }
@@ -319,26 +329,121 @@ export async function emulateSafeArea(
     )
 }
 
-/** The Blocked reason for a resize of a Mason browser's page. */
-export const RESIZE_GAP = masonGap(
-  'browser-resize',
-  'mason#68: a resize does not reach the page of a Mason browser'
-)
+/** A page's size in CSS pixels. */
+export interface PageSize {
+  width: number
+  height: number
+}
+
+/** Mason's step that sizes a browser's page (Mason 2.15). */
+const RESIZE_COMMAND = 'setViewport'
+
+/** What Mason answers when the page kept its old size for the 2 s its step waits; the session then keeps its old viewport too. */
+const SIZE_NOT_TAKEN = 'the page did not take the size'
+
+/** The end of that answer when Mason could not read the page at all: it names no size the page kept. */
+const UNREAD = 'it is at 0x0'
+
+/** What the step answers when the page's main thread was busy for those 2 s, as a 3D page laying itself out again can be. */
+const PAGE_BUSY = [
+  UNREAD,
+  'context deadline exceeded',
+  'the page did not answer',
+  'another read or resize of the page is running'
+]
+
+/** How long `resizePage` sends the step again to a page that did not take its size. */
+const RESIZE_MS = 10_000
+
+/** How long a page that kept its size has to answer the read that proves it is not busy. */
+const KEPT_READ_MS = 5_000
+
+function sameSize(a: PageSize, b: PageSize): boolean {
+  return a.width === b.width && a.height === b.height
+}
 
 /**
- * The Blocked reason for a touch asked at another size than the browser
- * opens at, or undefined: Mason's touch takes no size, where the CDP path
- * opened its page at the touch's.
+ * A resize that broke, as an error `isAssertion` does not count: sizing the
+ * page is the test's setup and looks at nothing the app does. Mason's other
+ * errors (a browser or daemon lost) pass through as they are.
  */
-export function touchSizeGap(
-  size: { width: number; height: number },
-  emulation: Emulation
-): string | undefined {
-  const touch = emulation.touch
-  if (touch == null) return undefined
-  if (touch.width === size.width && touch.height === size.height)
-    return undefined
-  return `${RESIZE_GAP} (touch asked ${touch.width}x${touch.height}, the browser opens at ${size.width}x${size.height})`
+function brokenResize(error: unknown): unknown {
+  return error instanceof Error && isAssertion(error)
+    ? brokenRead('resizePage', error)
+    : error
+}
+
+/** The Blocked reason for a page that is not the size it was given. */
+function resizeGap(why: string): string {
+  return masonGap('browser-resize', why)
+}
+
+/**
+ * Sizes a Mason browser's page through Mason's `setViewport`, which returns
+ * once the page has the size: its layout, points, screenshots and media
+ * queries follow. What `setDeviceEmulation` set (touch, zone, motion) stays,
+ * and the page is not laid out as a phone's browser would (`mobile`), as
+ * Mason's touch does not either. A page that did not take the size in Mason's
+ * own wait, or was too busy to answer, is sent it again for 10 s. After that
+ * one that answers and kept another size is Blocked `mason-gap:browser-resize`
+ * with Mason's error, and so is a client, daemon or device without the step
+ * and a page that answers another size than it was given. One still too busy
+ * fails with Mason's words, as any other error does, and as the test breaking
+ * (`brokenResize`): that is no gap of Mason's. Mason names the last size it read even when the page has stopped
+ * answering since, so its words alone do not tell the two apart.
+ */
+export async function resizePage(
+  m: MaestroDevice,
+  size: PageSize,
+  {
+    clock = Date.now,
+    pause = async () => await new Promise(resolve => setTimeout(resolve, 100)),
+    keptReadMs = KEPT_READ_MS
+  }: {
+    clock?: () => number
+    pause?: () => Promise<unknown>
+    keptReadMs?: number
+  } = {}
+): Promise<void> {
+  const value = { width: size.width, height: size.height }
+  const until = clock() + RESIZE_MS
+  for (;;) {
+    try {
+      await masonCommand(
+        'browser-resize',
+        { commands: [RESIZE_COMMAND] },
+        async () =>
+          typeof m[RESIZE_COMMAND] === 'function'
+            ? await m[RESIZE_COMMAND](value)
+            : await m.command(RESIZE_COMMAND, value)
+      )
+      break
+    } catch (error) {
+      if (error instanceof BlockedError) throw error
+      const said = error instanceof Error ? error.message : String(error)
+      const busy = PAGE_BUSY.some(words => said.includes(words))
+      const kept = said.includes(SIZE_NOT_TAKEN) && !said.includes(UNREAD)
+      if (!kept && !busy) throw brokenResize(error)
+      if (clock() >= until) {
+        const now = kept
+          ? await viewportOf(m, keptReadMs).catch(() => undefined)
+          : undefined
+        if (now == null || sameSize(now, size)) throw brokenResize(error)
+        throw new BlockedError(resizeGap(said))
+      }
+      await pause()
+    }
+  }
+  const drawn = await viewportOf(m).catch((error: unknown) => {
+    throw brokenResize(error)
+  })
+  if (drawn != null && !sameSize(drawn, size)) {
+    throw new BlockedError(
+      resizeGap(
+        `asked ${size.width}x${size.height}, the page is ${drawn.width}x${drawn.height}`
+      )
+    )
+  }
 }
 
 /**

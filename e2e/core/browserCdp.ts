@@ -42,7 +42,7 @@ export interface Emulation {
   /**
    * The widest size this session will be resized to, when that is larger than
    * the size it opens at: the window opens this large and the page is shrunk to
-   * the opening size (Mason checks a `point` tap against the opening window;
+   * the opening size (a `mason` before 2.15.0 checks a `point` tap against the opening window;
    * see `browserWindowSize`). Mason's screenshots, and so goldens and AI checks,
    * capture the whole window, so a capture is wrong only while the page is
    * narrower than the window: no golden or AI frame check may run while the
@@ -178,12 +178,13 @@ export async function resizeViewport(
 }
 
 /**
- * The `windowSize` a browser opens at. Mason's browser driver checks a
- * `point` tapOnPoint against the window it opened, not the size a later
+ * The `windowSize` a local browser opens at. A `mason` before 2.15.0 checks
+ * a `point` tapOnPoint against the window it opened, not the size a later
  * `resizeViewport` set, so a tap after growing past that window is refused
  * ("x coordinate N out of screen bounds"; `tapResized` taps such a point as
- * `{ x, y }`, which Mason does not check). Until Mason follows the page's
- * size, a session that will grow names its widest size (`Emulation.widest`) and opens at that window, and
+ * `{ x, y }`, which Mason does not check). The runner takes the machine's own `mason`, so a
+ * session that will grow names its widest size (`Emulation.widest`), opens at
+ * that window, and
  * `openAtRequestedSize` shrinks the page to the size it asked for, so the
  * session only ever shrinks inside Mason's bounds. Without `widest` the window
  * is the requested size, as before.

@@ -2,8 +2,6 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import { isWaitTimeout } from '../../core/masonPage'
-import { RESIZE_GAP } from '../../core/meshSession'
-import { BlockedError } from '../../core/result'
 import type { HarnessContext } from '../../core/spec'
 import {
   type FakeWeb,
@@ -451,6 +449,7 @@ describe('the guardians world pages', function () {
           brokenWords: []
         })
       expect(slept).deep.equals([750, 750])
+      expect(session.calls.map(([name]) => name)).not.include('resize')
     })
 
     it('names what overlaps and which words are broken', async function () {
@@ -464,18 +463,21 @@ describe('the guardians world pages', function () {
       })
     })
 
-    it('resizes to another size, which a mesh browser is Blocked on', async function () {
+    it('resizes only to another size, and passes on what the resize throws', async function () {
       const session = card(200)
       const { width, height } = own(session)
       for (const size of [
         { width: width - 1, height },
         { width, height: height - 1 }
       ]) {
+        const refused = new Error('the page did not take the size')
+        session.resize = async () => {
+          throw refused
+        }
         const error = await thrown(async () => {
           await cardColumn(session, size, 'Demo Hawks')
         })
-        expect(error).instanceOf(BlockedError)
-        expect((error as Error).message).equals(RESIZE_GAP)
+        expect(error).equals(refused)
       }
       const asked: unknown[] = []
       session.resize = async size => {

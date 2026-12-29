@@ -7,7 +7,7 @@ import { JSDOM } from 'jsdom'
 import { describe, it } from 'mocha'
 
 import { masonPage } from '../../core/masonPage'
-import { pageGap, RESIZE_GAP } from '../../core/meshSession'
+import { pageGap } from '../../core/meshSession'
 import { networkLog } from '../../core/networkLog'
 import { BlockedError } from '../../core/result'
 import type { WebSession } from '../../core/spec'
@@ -176,8 +176,8 @@ export type MeshSession = FakeWeb & WebSession
 
 /**
  * `web` as the session `harness.ts` builds for a mesh browser: its `page`
- * getter throws `BlockedError(pageGap(…))`, and its `resize` is Blocked on
- * `RESIZE_GAP`. `close` is recorded as a call.
+ * getter throws `BlockedError(pageGap(…))`, and its `resize` gives the page
+ * the size. `resize` and `close` are recorded as calls.
  */
 export function meshSession(
   web: FakeWeb,
@@ -190,8 +190,11 @@ export function meshSession(
       throw new BlockedError(pageGap(specId))
     },
     deviceClass: 'mesh-chromium',
-    resize: async () => {
-      throw new BlockedError(RESIZE_GAP)
+    resize: async size => {
+      web.calls.push(['resize', size])
+      const page = web.dom.window as any
+      page.innerWidth = size.width
+      page.innerHeight = size.height
     },
     close: async () => {
       web.calls.push(['close', undefined])
@@ -526,15 +529,18 @@ describe('the shared web test helpers', function () {
     )
   })
 
-  it('meshSession blocks its page and its resize, as a mesh browser does', async function () {
+  it('meshSession blocks its page and takes a resize, as a mesh browser does', async function () {
     const session = meshSession(fakeWeb('<b>Hi</b>'), 'app-shell/x/y')
     expect(() => session.page).to.throw(BlockedError, 'app-shell/x/y')
     expect(() => session.page).to.throw(pageGap('app-shell/x/y'))
-    const resized = await session
-      .resize({ width: 1, height: 1 })
-      .catch((caught: unknown) => caught)
-    expect(resized).instanceOf(BlockedError)
-    expect((resized as Error).message).equals(RESIZE_GAP)
+    await session.resize({ width: 390, height: 844 })
+    expect(session.calls.at(-1)).deep.equals([
+      'resize',
+      { width: 390, height: 844 }
+    ])
+    expect(
+      await session.web.evaluate(() => [innerWidth, innerHeight])
+    ).deep.equals([390, 844])
     expect(await session.web.evaluate(() => document.body.textContent)).equals(
       'Hi'
     )

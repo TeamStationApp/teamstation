@@ -58,12 +58,11 @@ import {
   observesNetwork,
   pageGap,
   probeNetworkLog,
-  RESIZE_GAP,
+  resizePage,
   servesTouch,
   servesZone,
   touchGap,
   touchOf,
-  touchSizeGap,
   viewportOf,
   zoneGap,
   zoneOf
@@ -1309,7 +1308,7 @@ async function runScenarioInRun(
           "the handoff names a Mason browser, and the runner handed no pool of the mesh's browsers"
         )
       }
-      const gap = emulationGap(emulation) ?? touchSizeGap(size, emulation)
+      const gap = emulationGap(emulation)
       if (gap != null) throw new BlockedError(gap)
       const leased = await pool.lease().catch((error: unknown) => {
         // The runner's pool says Blocked in its own class: a browser the mesh cannot give is a Blocked row here too.
@@ -1366,15 +1365,14 @@ async function runScenarioInRun(
           })
         retryNavigation(m)
         const device = m
-        // The class names the size asked for: a page the hub drew at another size is one Mason cannot set yet.
+        // The window opens at the size asked for, and a touch may ask the page another, as on the CDP path. A page the hub drew at any other size is sized too.
+        const page = emulation.touch ?? size
         const drawn = await viewportOf(device)
         if (
           drawn != null &&
-          (drawn.width !== size.width || drawn.height !== size.height)
+          (drawn.width !== page.width || drawn.height !== page.height)
         ) {
-          throw new BlockedError(
-            `${RESIZE_GAP} (asked ${size.width}x${size.height}, the page is ${drawn.width}x${drawn.height})`
-          )
+          await resizePage(device, page)
         }
         // A browser already running in the zone asked, by any of its names, serves it as it is; any other is set to it through Mason, then read again.
         if (
@@ -1411,8 +1409,8 @@ async function runScenarioInRun(
             throw new BlockedError(pageGap(spec.id))
           },
           deviceClass: meshBrowserClass(leased.version, size, leased.features),
-          resize: async () => {
-            throw new BlockedError(RESIZE_GAP)
+          resize: async to => {
+            await resizePage(device, to)
           },
           close
         }

@@ -21,7 +21,9 @@ function inside(at: { x: number; y: number }, size: Size): boolean {
 
 /**
  * Taps `at` with `tap`, a `tapOnPoint` in a browser window that may have
- * been resized since its session opened at `sizes.opened`. Mason checks a
+ * been resized since its session opened at `sizes.opened`. Mason
+ * 2.15.0 checks a tap against the page's present size, so the first one lands.
+ * An older `mason` on the machine checks a
  * `point` tap against the size the session opened at and refuses one past
  * it ("x coordinate N out of screen bounds"); an `{ x, y }` tap is not
  * checked. So a point inside the page as it stands (`sizes.page`, read only

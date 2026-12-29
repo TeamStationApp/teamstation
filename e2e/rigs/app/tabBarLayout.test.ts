@@ -11,9 +11,7 @@ import {
   highlightWidth
 } from '../../../src/app/components/tabBarModel'
 import { isWaitTimeout } from '../../core/masonPage'
-import { RESIZE_GAP } from '../../core/meshSession'
-import { BlockedError } from '../../core/result'
-import { type FakeWeb, fakeWeb, here, meshSession } from '../umpires/web.test'
+import { type FakeWeb, fakeWeb, here } from '../umpires/web.test'
 import { verifyWebTabLabels } from './tabBarLayout'
 
 interface Size {
@@ -111,11 +109,15 @@ describe('the web tab labels check', function () {
     expect(sizes.map(({ width }) => width)).deep.equals([393, 402])
   })
 
-  it('is Blocked on a Mason browser by the resize gap', async function () {
-    const error = await verifyWebTabLabels(meshSession(fakeWeb(''))).catch(
-      (caught: unknown) => caught
-    )
-    expect(error).instanceOf(BlockedError)
-    expect((error as Error).message).equals(RESIZE_GAP)
+  it('passes on what the resize throws', async function () {
+    const { web } = capsule()
+    const refused = new Error('the page did not take the size')
+    const error = await verifyWebTabLabels({
+      web: web.web,
+      resize: async () => {
+        throw refused
+      }
+    }).catch((caught: unknown) => caught)
+    expect(error).equals(refused)
   })
 })

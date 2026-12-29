@@ -2261,7 +2261,7 @@ describe('the harness entry', function () {
       ])
     })
 
-    it("marks a GPU browser's class apart, and blocks a page the hub drew at another size than asked", async function () {
+    it("marks a GPU browser's class apart, and blocks a page drawn at another size than asked that does not take the size", async function () {
       const calls: string[] = []
       const gpuPool: MasonBrowsers = {
         features: [],
@@ -2300,7 +2300,8 @@ describe('the harness entry', function () {
         meshHandoff(),
         {
           maestro: meshClient(calls, [], {
-            evalBrowserScript: async () => ({ data: '[500,874]' })
+            evalBrowserScript: async () => ({ data: '[500,874]' }),
+            setViewport: async () => undefined
           }),
           browser: meshPool(calls, ['browser-generic-1@node-m'])
         },
@@ -2308,7 +2309,7 @@ describe('the harness entry', function () {
       )
       expect(smaller.status).equals('blocked', smaller.reason)
       expect(smaller.reason).equals(
-        'mason-gap:browser-resize: mason#68: a resize does not reach the page of a Mason browser (asked 402x874, the page is 500x874)'
+        'mason-gap:browser-resize: asked 402x874, the page is 500x874'
       )
       expect(calls).includes('release browser-generic-1@node-m')
     })
@@ -2355,7 +2356,7 @@ describe('the harness entry', function () {
       ])
     })
 
-    it('blocks a read of the puppeteer page, a resize, a CDP-only emulation and a denied permission, naming the gap, and releases what it leased', async function () {
+    it('blocks a read of the puppeteer page, a resize on a daemon without it, a CDP-only emulation and a denied permission, naming the gap, and releases what it leased', async function () {
       const cases: Array<
         [string, (ctx: any) => Promise<void>, RegExp, string[]]
       > = [
@@ -2374,7 +2375,7 @@ describe('the harness entry', function () {
             const web = await ctx.browser(SIZE)
             await web.resize({ width: 800, height: 600 })
           },
-          /^mason-gap:browser-resize: mason#68: a resize does not reach the page/,
+          /^mason-gap:browser-resize: Error: unknown command: setViewport/,
           ['lease', 'attach', 'detach', 'release']
         ],
         [
@@ -2402,7 +2403,11 @@ describe('the harness entry', function () {
           'go',
           meshHandoff(),
           {
-            maestro: meshClient(calls, []),
+            maestro: meshClient(calls, [], {
+              command: async (step: string) => {
+                throw new Error(`unknown command: ${step}`)
+              }
+            }),
             browser: meshPool(calls, ['browser-generic-1@node-m'])
           },
           deps
@@ -3185,19 +3190,11 @@ describe('the harness entry', function () {
       }
     })
 
-    it('T6 touch: still refuses a clock or the widest window beside touch, and a touch at another size, before any lease', async function () {
+    it('T6 touch: still refuses a clock beside touch before any lease', async function () {
       const cases: Array<[Record<string, unknown>, RegExp]> = [
         [
           { clock: '2026-06-01T17:00:00Z', touch: SIZE },
           /^mason-gap:browser-init-script: mason#80: no script runs before a page \(ctx\.browser clock\)$/
-        ],
-        [
-          { widest: { width: 1600, height: 900 }, touch: SIZE },
-          /^mason-gap:browser-resize: mason#68: a resize does not reach the page \(ctx\.browser widest\)$/
-        ],
-        [
-          { touch: { width: 390, height: 844 } },
-          /^mason-gap:browser-resize: mason#68: a resize does not reach the page of a Mason browser \(touch asked 390x844, the browser opens at 1280x800\)$/
         ]
       ]
       for (const [emulation, reason] of cases) {
@@ -3218,6 +3215,63 @@ describe('the harness entry', function () {
         expect(result.status, name).equals('blocked')
         expect(result.reason, name).match(reason)
         expect(calls, name).deep.equals([])
+      }
+    })
+
+    it('sizes the page through setViewport: at the open for a page drawn at another size or a touch of another size, and at each resize, keeping the class of the opening', async function () {
+      const phone = { width: 390, height: 844 }
+      const cases: Array<[Record<string, unknown>, unknown[], typeof SIZE?]> = [
+        [{}, []],
+        [{}, [SIZE], { width: 500, height: 800 }],
+        [{ widest: { width: 1600, height: 900 } }, []],
+        [{ touch: SIZE }, []],
+        [{ touch: phone }, [phone]]
+      ]
+      for (const [emulation, opened, drawn = SIZE] of cases) {
+        const name = JSON.stringify([emulation, drawn])
+        const calls: string[] = []
+        const attached: Array<Record<string, unknown>> = []
+        const sent: unknown[] = []
+        const fake = touched(calls, '[1,true]')
+        const answer = fake.evalBrowserScript as (step: {
+          script: string
+        }) => Promise<unknown>
+        let page = drawn
+        const result = await runScenario(
+          webSpec(async ctx => {
+            const web = await ctx.browser(SIZE, emulation)
+            expect(sent, name).deep.equals(opened)
+            const { deviceClass } = web
+            await web.resize({ width: 1440, height: 900 })
+            expect(page).deep.equals({ width: 1440, height: 900 })
+            expect(web.deviceClass).equals(deviceClass)
+            expect(deviceClass).contains('1280x800')
+          }),
+          'go',
+          meshHandoff(),
+          {
+            maestro: meshClient(calls, attached, {
+              ...fake,
+              evalBrowserScript: async (step: { script: string }) =>
+                step.script.includes('innerWidth')
+                  ? { data: JSON.stringify([page.width, page.height]) }
+                  : await answer(step),
+              setViewport: async (size: typeof SIZE) => {
+                sent.push(size)
+                page = size
+              }
+            }),
+            browser: meshPool(calls, ['browser-generic-1@node-m'])
+          },
+          deps
+        )
+        expect(result.status, name).equals('passed', result.reason)
+        expect(attached[0].extra, name).deep.equals({ windowSize: '1280x800' })
+        expect(sent, name).deep.equals([
+          ...opened,
+          { width: 1440, height: 900 }
+        ])
+        expect(calls.at(-1)).equals('release browser-generic-1@node-m')
       }
     })
 

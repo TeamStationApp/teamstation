@@ -42731,6 +42731,70 @@
       "file": "e2e/tests/platform/browser/observation.integration.ts"
     },
     {
+      "id": "platform/browser/resize#keeps-touch",
+      "title": "A Mason browser’s page takes another size, and taps, pictures and touch follow",
+      "kind": "integration",
+      "covers": [
+        "e2e/core/meshSession.ts",
+        "e2e/core/harness.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 1,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/browser/resize",
+      "file": "e2e/tests/platform/browser/resize.integration.ts"
+    },
+    {
+      "id": "platform/browser/resize#page-follows",
+      "title": "A Mason browser’s page takes another size, and taps, pictures and touch follow",
+      "kind": "integration",
+      "covers": [
+        "e2e/core/meshSession.ts",
+        "e2e/core/harness.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 1,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/browser/resize",
+      "file": "e2e/tests/platform/browser/resize.integration.ts"
+    },
+    {
       "id": "platform/button-icons/actions#control-actions",
       "title": "Button-icon controls act, and their artwork sits centred, on the web at phone and desktop sizes",
       "kind": "e2e",
