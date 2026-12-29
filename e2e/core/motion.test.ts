@@ -1658,6 +1658,72 @@ describe('SAMPLER', () => {
     ).to.deep.equal(['pop-in: Mar 8'])
   })
 
+  it('leaves a track with the copy that stands where its text did, not with the same words drawn elsewhere before it', () => {
+    const { window, install } = samplerDom(
+      '<div id="list"><span data-rect="10,100,100,20">Home</span></div>'
+    )
+    const motion = install()
+    motion.sample()
+    window.document.getElementById('list')!.innerHTML =
+      '<span style="opacity: 0" data-rect="10,174,100,20">Home</span><span style="opacity: 0" data-rect="10,100,100,20">Home</span><span data-rect="10,100,100,20">Home</span>'
+    motion.sample()
+    const s = motion.stop()
+    expect(
+      seriesOf(s)
+        .get('0')!
+        .map(b => b?.[1])
+    ).to.deep.equal([100, 100, 100])
+    expect(analyzeMotion(s)).to.deep.equal([])
+  })
+
+  it('lists no more than 2,500 pairs in a frame, and still leaves each copy its track', () => {
+    const { window, install } = samplerDom('<div id="list"></div>')
+    const list = window.document.getElementById('list')!
+    const span = (words: string, x: number, y: number, opacity = 1): string =>
+      `<span style="opacity: ${opacity}" data-rect="${x},${y},20,10">${words}</span>`
+    const copies = (words: string, n: number, top: number): string[] =>
+      Array.from({ length: n }, (_, i) =>
+        span(words, (i % 30) * 30, top + Math.floor(i / 30) * 20)
+      )
+    // 300 copies make 90,000 pairs, which never fit. The 40 of Seat fit,
+    // 1,600, and leave no room for the 40 of Bench.
+    const all = [
+      copies('Row', 300, 0),
+      copies('Seat', 40, 300),
+      copies('Bench', 40, 400)
+    ]
+    list.innerHTML = all.flat().join('') + span('Home', 10, 600)
+    const sorted: number[] = []
+    const pageArray = window.eval('Array.prototype') as unknown[]
+    const sort = pageArray.sort
+    pageArray.sort = function (this: unknown[], by) {
+      sorted.push(this.length)
+      return sort.call(this, by)
+    }
+    const motion = install()
+    motion.sample()
+    sorted.length = 0
+    // Drawn anew in place, in another order, with a copy more of Row that
+    // finds no track left, and Home as faint copies before the full one.
+    list.innerHTML =
+      all.flatMap(some => [...some.slice(20), ...some.slice(0, 20)]).join('') +
+      span('Row', 10, 500, 0) +
+      span('Home', 10, 674, 0) +
+      span('Home', 10, 600, 0) +
+      span('Home', 10, 600)
+    motion.sample()
+    expect(sorted).to.deep.equal([1600 + 3])
+    const s = motion.stop()
+    const series = seriesOf(s)
+    // 381 texts, then the copy more of Row and the two faint ones of Home.
+    expect(Object.keys(s.tracks)).to.have.length(381 + 3)
+    for (let id = 0; id < 381; id++) {
+      const [before, ...after] = series.get(String(id))!
+      expect(after, s.tracks[id].label).to.deep.equal([before, before])
+    }
+    expect(analyzeMotion(s)).to.deep.equal([])
+  })
+
   it('gives a hidden element a new track when it is drawn again', () => {
     const { window, install } = samplerDom(
       '<div id="a" data-testid="tab" data-rect="10,100,100,20"></div><div id="list"></div>'
