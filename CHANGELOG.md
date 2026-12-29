@@ -7,6 +7,7 @@
 - fixed: The rosters sheet leaves no empty gap above the players when there is no next batter to choose
 - fixed: In the Android app, the names on the field's nameplates draw whole, instead of losing the bottom of letters such as g and y
 - changed: Tests: the two unit test jobs share the test files by how long they take, and start the slowest first, so neither runs close to its time limit
+- changed: Test infrastructure: most web tests of the scoreboard pages, and those of sponsors, chat history recovery, blocking in chat and dictated plays read their pages through Mason's own steps, so they run on the shared mesh browsers
 - changed: Test infrastructure: the schedule tests read their pages through Mason's own steps, so the Auto-Scheduler, field, venue, division, practice, league teams and sponsor tests run on the shared mesh browsers, and a read Mason cannot serve yet names its Mason gap
 - fixed: Adding an existing player from Set Team Rosters or Coach Game says who was notified once the add reaches the server, also when the add was made offline
 - fixed: On a tablet or computer, Coach Game's confirmations stand above its Cancel and Save Rosters buttons instead of over them
