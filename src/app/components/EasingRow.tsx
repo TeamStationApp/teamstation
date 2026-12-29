@@ -7,6 +7,12 @@ import { ENTER_MS, REDUCED_MS, STALL_MS, useStateMotion } from './stateMotion'
 /** The longest a browser takes to report the layout of a row it has drawn. */
 const LAYOUT_CAP_MS = 150
 
+/** How long after a row has joined its list it has surely grown in. */
+export function useGrownMs(): number {
+  const { reducedMotion } = useStateMotion()
+  return (reducedMotion ? REDUCED_MS : ENTER_MS) + STALL_MS
+}
+
 /**
  * A row of a long list that comes and goes in place, as in a
  * `MotionListCard`, and is drawn plain while it rests: an `Expanding` a row
@@ -37,14 +43,13 @@ export function EasingRow({
   poised?: boolean
   children: React.ReactNode
 }): React.ReactElement {
-  const { reducedMotion } = useStateMotion()
+  const grownMs = useGrownMs()
   const [step, setStep] = useState<
     'plain' | 'growing' | 'open' | 'laidOut' | 'ready'
   >(appear ? 'growing' : poised ? 'ready' : 'plain')
   const onLayout = useCallback((): void => {
     setStep(now => (now === 'open' ? 'laidOut' : now))
   }, [])
-  const grownMs = (reducedMotion ? REDUCED_MS : ENTER_MS) + STALL_MS
   useEffect(() => {
     if (step === 'plain') {
       if (!open || poised) setStep('open')

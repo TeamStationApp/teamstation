@@ -659,9 +659,13 @@ async function poolToggle(ctx: HarnessContext): Promise<void> {
             await tapCss(run, '[data-testid="draft-age-column"]')
             await element(run.web, '[aria-label="Sort by League age"]', leaves)
           },
-          // The body's box draws nothing of its own: it takes the new rows'
-          // width while the old rows, at their own width, fade out.
-          { ignore: ['draft-pool-available'] }
+          {
+            // The body's box draws nothing of its own: it takes the new rows'
+            // width while the old rows, at their own width, fade out.
+            ignore: ['draft-pool-available'],
+            // Without the column the table fits, and its scrollbar goes.
+            scrollbarOf: 'draft-pool-table'
+          }
         )
         const samples = samplesOf(age)
         const heading = [

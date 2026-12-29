@@ -88,6 +88,24 @@ export interface EaseOptions {
    * checks judge on the scroller, and is dropped. Every other flag stands.
    */
   clippedBy?: string
+  /**
+   * A sideways scroller (its test id) that starts or stops overflowing with
+   * the change, in a browser whose scrollbars take room: its bar comes or
+   * goes in one frame, and its bottom edge with it. One `snap` of that edge
+   * alone, by the bar's own height and the way the bar went, is dropped. Any
+   * other distance, edge or element stands, and so does a second one.
+   */
+  scrollbarOf?: string
+}
+
+/** How high the scrollbar under the scroller `id` is, 0 when it has none. */
+async function scrollbarHeight(run: MotionRun, id: string): Promise<number> {
+  return await run.web.web.evaluate((testID: string) => {
+    const node = document.querySelector<HTMLElement>(
+      `[data-testid="${testID}"]`
+    )
+    return node === null ? 0 : node.offsetHeight - node.clientHeight
+  }, id)
 }
 
 /** The height of each element `css` names now, 0 when none is drawn. */
@@ -186,12 +204,17 @@ export async function eased(
   const name = label + (run.reduced ? ' (reduced motion)' : '')
   const pushers = run.reduced ? (options.pushedBy ?? []) : []
   const before = await steadyHeightsOf(run, pushers)
+  const { clippedBy, scrollbarOf } = options
+  const bar = async (): Promise<number> =>
+    scrollbarOf === undefined ? 0 : await scrollbarHeight(run, scrollbarOf)
+  const barBefore = await bar()
   const report = await checkMotion(run.web.page, name, act, {
     dir: join(run.ctx.runDir, 'motion'),
     reducedMotion: run.reduced,
     ignore: options.ignore
   })
   const after = await steadyHeightsOf(run, pushers)
+  const barGrew = (await bar()) - barBefore
   const deltas = after.map((h, i) => Math.abs(h - before[i]))
   if (deltas.length > 1)
     deltas.push(Math.abs(after.reduce((a, h, i) => a + h - before[i], 0)))
@@ -203,7 +226,17 @@ export async function eased(
   const accepted = report.flags.filter(
     f => f.kind === 'reduced-slide' && pushed(f.px)
   )
-  const { clippedBy } = options
+  const barred = report.flags.find(
+    f =>
+      barGrew !== 0 &&
+      f.kind === 'snap' &&
+      f.edge === 'bottom' &&
+      f.elements.length === 1 &&
+      f.elements[0] === scrollbarOf &&
+      f.from !== undefined &&
+      f.to !== undefined &&
+      Math.abs(f.to - f.from - barGrew) <= 0.5
+  )
   const swept =
     clippedBy === undefined
       ? []
@@ -214,7 +247,7 @@ export async function eased(
             sweptByEdge(samplesOf(report), f, clippedBy)
         )
   const flags = report.flags.filter(
-    f => !accepted.includes(f) && !swept.includes(f)
+    f => !accepted.includes(f) && !swept.includes(f) && f !== barred
   )
   run.log.push(
     `${name}: changed ${String(report.changed)}, frames ${report.frames}, ` +
@@ -230,6 +263,9 @@ export async function eased(
       (swept.length === 0
         ? ''
         : `\n  accepted, rows clipped in place by ${clippedBy}'s moving edge: ${swept.map(f => f.elements.join(', ')).join('; ')}`) +
+      (barred === undefined
+        ? ''
+        : `\n  accepted, the scrollbar of ${scrollbarOf} ${barGrew > 0 ? 'coming' : 'going'} (${Math.abs(barGrew)} px): ${barred.detail}`) +
       (options.ignore === undefined
         ? ''
         : `\n  ignored, older shared components: ${options.ignore.map(String).join(', ')}`) +

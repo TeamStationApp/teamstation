@@ -189,6 +189,7 @@
 - added: API: `PATCH /seasons/{seasonId}/players` adds and removes up to 5,000 of a season's players in one request, all of them or none, and a refusal names the player it is about. With an `Idempotency-Key`, a request sent again is answered as it first was
 - added: On a season's Players, + beside the search makes a new player and adds them to the season, with the name typed already filled in and a birth date if wanted; players the league already has of that name are shown first
 - added: Add teams from division, in draft setup, lists the season's divisions, each over its teams, and one press adds every team of a division the draft does not have yet, after those it has. A division whose teams are all in the draft says so. The league API answers the same list, `GET /leagues/{leagueId}/drafts/{draftId}/divisions`
+- added: A draft's Pick history has a strip of pills, All and then each team in draft order: a team's pill lists only its picks, and the choice stays as picks are made and undone
 - changed: A team a division manages always plays in that division: creating a team in a division, linking one to it, accepting such a link or merging two teams also adds the team to the division, so it is listed there and can be drafted for. A team that plays in another division of the season is refused by name, and nothing changes; moving it from one to the other is one change
 - changed: Upgrading makes every team a division already manages play in that division. One that plays in another division of the season, or is managed by two of them, is skipped, and the upgrade prints its id
 - changed: API: the ownership cutover makes a division a team has left its parent only when `choices` names it, and the team then plays there again. A team that has left every division it played in gets no parent without a choice, and `GET /node/ownership-preflight` lists it under `leftDivisions`
@@ -200,6 +201,8 @@
 - changed: On the Season screen, Auto-Scheduler is the last row, below Player Assessments and Draft
 - changed: API: `DELETE /divisions/{divisionId}/memberships/{teamId}` also removes the division as the team's parent, and answers 409 when that would leave the team with no administrator
 - changed: API: `POST /teams` with a division as its parent, and `PUT /parent-links` and accepted parent requests that attach a team to a division, also add the team to the division, and answer 409 naming the team and both divisions when it plays in another of the season; `POST /parent-previews` says in `explanation` where each team starts and stops playing
+- changed: On a wide window, a draft's player table goes on past the reading width as far as its columns need, up to the window's margin
+- changed: A draft's Pick history draws only the picks near the screen, so a long draft stays quick
 - fixed: On Android, adding players to an assessment or a draft, the keyboard no longer covers the search field once a new player is created
 - fixed: Adding to a draft a team that cannot be drafted for names the team and says what it needs
 - added: Home has a Seasons section above Divisions, listing the seasons your divisions are in, newest first

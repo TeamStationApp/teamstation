@@ -1,11 +1,18 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useReducer,
   useRef,
   useState
 } from 'react'
-import { Platform, type StyleProp, type ViewStyle } from 'react-native'
+import {
+  type LayoutChangeEvent,
+  Platform,
+  type StyleProp,
+  type View,
+  type ViewStyle
+} from 'react-native'
 import Animated, {
   Easing,
   measure,
@@ -50,8 +57,11 @@ export function Expanding({
   resizeOn,
   gentleClose = false,
   gentle = false,
+  solid = false,
   style,
   testID,
+  ref,
+  onLayout,
   children
 }: {
   /** Whether it is open; shut, it collapses and then draws nothing. */
@@ -88,7 +98,8 @@ export function Expanding({
    * that comes with another key eases, and any other is taken at once. For a
    * long list that draws the rows near the screen, whose height moves as it
    * scrolls by what those rows turn out to measure, and whose rows ease on
-   * their own as they come and go.
+   * their own as they come and go: at rest it is as high as its content by
+   * layout alone, so what sits below moves in the same frame as such a row.
    */
   resizeOn?: string
   /**
@@ -105,13 +116,25 @@ export function Expanding({
    * up as they move and neither cuts off a line in its first frame.
    */
   gentle?: boolean
+  /**
+   * For content with Liquid Glass in it, which iOS never draws once it was
+   * made under a transparent parent: there only its height eases, at full
+   * opacity. Elsewhere it changes nothing.
+   */
+  solid?: boolean
   style?: StyleProp<ViewStyle>
   testID?: string
+  /** Its outer view, and that view's layout: null while it is shut. */
+  ref?: React.Ref<React.ComponentRef<typeof View>>
+  onLayout?: (event: LayoutChangeEvent) => void
   children?: React.ReactNode
 }): React.ReactElement | null {
   const motion = useStateMotion()
   const resizes = resize !== false
+  /** Whether it eases for another `resizeOn` alone. */
+  const byKey = resizes && resizeOn !== undefined
   const fades = gentleClose || gentle
+  const opaque = solid && Platform.OS === 'ios'
   const enterMs = ms ?? (motion.reducedMotion ? REDUCED_MS : ENTER_MS)
   const exitMs = ms ?? (motion.reducedMotion ? REDUCED_MS : EXIT_MS)
   /** Whether it has collapsed all the way, so it draws nothing. */
@@ -122,7 +145,8 @@ export function Expanding({
   const natural = useSharedValue(0)
   /**
    * With `resize`, the height it is drawn at once open, easing to `natural`;
-   * below 0 until its content has laid out. An empty content's is 0.
+   * below 0 until its content has laid out, and with `resizeOn` whenever it
+   * is as high as its content by layout alone. An empty content's is 0.
    */
   const held = useSharedValue(-1)
   /** How far open it is: 0 shut, 1 open. */
@@ -137,21 +161,90 @@ export function Expanding({
   /** With `resize`, clipped while its height eases to a new content height. */
   const [resizing, setResizing] = useState(false)
   const settled = useRef(open && !appear)
-  const first = useRef(true)
+  /** What `open` was when it last began to move, or was first drawn. */
+  const movedTo = useRef<boolean | undefined>(undefined)
   /** Which opening or collapse is running, so one replaced ends nothing. */
   const moving = useRef(0)
-  const moved = useCallback((which: number, opened: boolean): void => {
-    if (which !== moving.current) return
-    if (opened) {
-      settled.current = true
-      setClipped(false)
-    } else setShut(true)
-  }, [])
+  const laidOut = useRef<number | undefined>(undefined)
+  /** Which resize is running, as `moving`. */
+  const sizing = useRef(0)
+  /** Whether a height is easing to a new one, which another then moves on. */
+  const easing = useRef(false)
+  /** The key as last drawn, and the one its height last eased for. */
+  const keyed = useRef(resizeOn)
+  keyed.current = resizeOn
+  const easedOn = useRef(resizeOn)
+  /**
+   * With `resizeOn`, whether `held` draws it, whatever its content's height.
+   * Only this thread hands the height back to layout (`rest`), so a new key
+   * finds either `held` in charge or the height last laid out.
+   */
+  const fixed = useRef(false)
+  /**
+   * The height it had as another key came, in the style of the very commit
+   * that draws the new content: a shared value is written too late for that,
+   * and the new content would stand at its full height for a frame. It goes
+   * once `held` draws that height.
+   */
+  const [pin, setPin] = useState<number | null>(null)
+  const pinned = useRef(false)
+  /** The content's height, laid out while pinned: what it eases to next. */
+  const pending = useRef<number | undefined>(undefined)
+  const [pinnedOn, setPinnedOn] = useState(resizeOn)
+  if (pinnedOn !== resizeOn) {
+    setPinnedOn(resizeOn)
+    if (
+      byKey &&
+      open &&
+      pin === null &&
+      settled.current &&
+      !fixed.current &&
+      laidOut.current !== undefined
+    )
+      setPin(laidOut.current)
+  }
+  /** Hands the height back to layout, once nothing eases it or is about to. */
+  const rest = useCallback((): void => {
+    if (
+      !fixed.current ||
+      easing.current ||
+      pending.current !== undefined ||
+      !settled.current ||
+      easedOn.current !== keyed.current
+    )
+      return
+    fixed.current = false
+    held.value = -1
+    setResizing(false)
+  }, [held])
+  const moved = useCallback(
+    (which: number, opened: boolean): void => {
+      if (which !== moving.current) return
+      if (opened) {
+        settled.current = true
+        setClipped(false)
+        rest()
+        return
+      }
+      setShut(true)
+      if (keyed.current === undefined) return
+      // Opened again, its content is laid out anew.
+      sizing.current++
+      easing.current = false
+      fixed.current = false
+      laidOut.current = undefined
+      held.value = -1
+      setResizing(false)
+    },
+    [held, rest]
+  )
   const inner = useAnimatedRef<Animated.View>()
   useEffect(() => {
-    const opening = first.current ? open && appear : true
-    first.current = false
-    if (!opening) return
+    // Pinned, it starts from the pin's height once `held` has it.
+    if (pin !== null) return
+    const was = movedTo.current
+    movedTo.current = open
+    if (was === undefined ? !(open && appear) : was === open) return
     settled.current = false
     setClipped(true)
     if (open) setShut(false)
@@ -200,39 +293,95 @@ export function Expanding({
     }
     // Only a change of `open` moves it; `appear` counts at the first draw.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open])
-  const laidOut = useRef<number | undefined>(undefined)
-  /** Which resize is running, as `moving`. */
-  const sizing = useRef(0)
-  /** Whether a height is easing to a new one, which another then moves on. */
-  const easing = useRef(false)
-  const resized = useCallback((which: number): void => {
-    if (which !== sizing.current) return
-    easing.current = false
-    setResizing(false)
+  }, [open, pin === null])
+  const resized = useCallback(
+    (which: number): void => {
+      if (which !== sizing.current) return
+      easing.current = false
+      if (keyed.current === undefined) setResizing(false)
+      else rest()
+    },
+    [rest]
+  )
+  /**
+   * Eases from the height it shows to `height`. A content that changes on
+   * every frame, as a row in it grows or collapses, moves the height on with it.
+   */
+  const ease = (height: number): void => {
+    easedOn.current = keyed.current
+    easing.current = true
+    setResizing(true)
+    const which = ++sizing.current
+    held.value = steadyTiming(
+      height,
+      {
+        duration: enterMs,
+        easing: resize === 'gentle' ? easeInOutCubic : easeOutCubic
+      },
+      finished => {
+        'worklet'
+        if (finished === true) scheduleOnRN(resized, which)
+      }
+    )
+  }
+  const handOver = useCallback((): void => {
+    fixed.current = true
+    if (pending.current !== undefined) setResizing(true)
+    setPin(null)
   }, [])
-  /** The key as last drawn, and the one its height last eased for. */
-  const keyed = useRef(resizeOn)
-  keyed.current = resizeOn
-  const easedOn = useRef(resizeOn)
+  useLayoutEffect(() => {
+    if (pin !== null) {
+      pinned.current = true
+      if (Platform.OS === 'web') {
+        // On the page's one thread the view is drawn at it early in the next
+        // frame, before what asks for that frame after it.
+        held.value = pin
+        requestAnimationFrame(handOver)
+        return
+      }
+      scheduleOnUI(() => {
+        'worklet'
+        held.value = pin
+        // By the next frame the view is drawn at it.
+        requestAnimationFrame(() => {
+          scheduleOnRN(handOver)
+        })
+      })
+      return
+    }
+    if (!pinned.current) return
+    pinned.current = false
+    const height = pending.current
+    pending.current = undefined
+    if (height === undefined) rest()
+    else ease(height)
+    // Only a pin that comes or goes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pin])
   // A change that left the height as it was is over too: a scroll after it
   // is not eased in its place.
   useEffect(() => {
     const spent = setTimeout(() => {
       easedOn.current = resizeOn
+      rest()
     }, KEY_MS)
     return () => {
       clearTimeout(spent)
     }
-  }, [resizeOn])
+  }, [resizeOn, rest])
   const sized = useAnimatedStyle(() => ({
     height:
       progress.value >= 1
         ? resizes && held.value >= 0
           ? Math.max(held.value, LEAST_HEIGHT)
           : 'auto'
-        : Math.max(natural.value * progress.value, LEAST_HEIGHT),
-    opacity: fades ? fade.value : progress.value,
+        : Math.max(
+            // Shutting or opening as it eases, it goes on from where it is.
+            (byKey && held.value >= 0 ? held.value : natural.value) *
+              progress.value,
+            LEAST_HEIGHT
+          ),
+    opacity: opaque ? 1 : fades ? fade.value : progress.value,
     marginTop: -gap * (1 - progress.value)
   }))
   if (!open && shut) return null
@@ -245,8 +394,15 @@ export function Expanding({
   const listens = web || resizes || clipped
   return (
     <Animated.View
+      ref={ref}
       testID={testID}
-      style={[style, (clipped || resizing) && clipping, sized]}
+      onLayout={onLayout}
+      style={[
+        style,
+        (clipped || resizing || pin !== null) && clipping,
+        pin !== null && pinnedAt(pin),
+        sized
+      ]}
     >
       <Animated.View
         ref={inner}
@@ -261,38 +417,35 @@ export function Expanding({
                 laidOut.current = height
                 natural.value = height
                 if (!resizes) return
+                if (byKey) {
+                  if (was === height) return
+                  if (pinned.current) pending.current = height
+                  else if (settled.current && !fixed.current) return
+                  else if (
+                    was !== undefined &&
+                    (easing.current ||
+                      settled.current ||
+                      easedOn.current !== keyed.current)
+                  ) {
+                    if (!fixed.current) held.value = was
+                    fixed.current = true
+                    ease(height)
+                  } else {
+                    // Opening or shutting, it takes a height of its own at once.
+                    easedOn.current = keyed.current
+                    fixed.current = true
+                    held.value = height
+                  }
+                  return
+                }
                 if (!settled.current || was === undefined) {
                   held.value = height
                   return
                 }
                 // It only moved: it is at this height, or on its way there.
                 if (was === height) return
-                if (
-                  keyed.current !== undefined &&
-                  easedOn.current === keyed.current &&
-                  !easing.current
-                ) {
-                  held.value = height
-                  return
-                }
-                easedOn.current = keyed.current
-                easing.current = true
                 // Open and settled: ease from the height it shows to the new one.
-                // A content that changes on every frame, as a row in it grows
-                // or collapses, moves the height on with it.
-                setResizing(true)
-                const which = ++sizing.current
-                held.value = steadyTiming(
-                  height,
-                  {
-                    duration: enterMs,
-                    easing: resize === 'gentle' ? easeInOutCubic : easeOutCubic
-                  },
-                  finished => {
-                    'worklet'
-                    if (finished === true) scheduleOnRN(resized, which)
-                  }
-                )
+                ease(height)
               }
             : undefined
         }
@@ -310,6 +463,15 @@ const web = Platform.OS === 'web'
  * what it shows may fade out first, and is laid out only then.
  */
 const KEY_MS = 500
+
+/**
+ * Draws it `height` high whatever `sized` says: that style is written over
+ * any `height` given here, on the phones in every commit.
+ */
+const pinnedAt = (height: number): ViewStyle => {
+  const at = Math.max(height, LEAST_HEIGHT)
+  return { minHeight: at, maxHeight: at }
+}
 
 /**
  * How it clips while it is shorter than its content. A phone draws both the
