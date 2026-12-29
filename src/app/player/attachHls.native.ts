@@ -112,6 +112,8 @@ export function attachHls(
    * not, and a failed AVPlayer raises no second error to set it again.
    */
   let failedAt: number | null = null
+  /** A reload has yet to open: what is reported is the replaced player's. */
+  let opening = false
   /**
    * When `restart` last loaded the stream. The live watch's last sight of a
    * moving picture can be from before the phone suspended the app, so its
@@ -122,7 +124,7 @@ export function attachHls(
   let restartedAt: number | null = null
   const hasFailed = (): boolean => {
     if (failedAt == null) return false
-    if (handle.currentTime > failedAt + 0.5) failedAt = null
+    if (!opening && handle.currentTime > failedAt + 0.5) failedAt = null
     if (restartedAt != null && Date.now() - restartedAt < LIVE_RELOAD_MS)
       return false
     return failedAt != null
@@ -130,6 +132,7 @@ export function attachHls(
   /** Where to put the playhead once a reloaded stream has opened. */
   let resumeAtSec: number | null = null
   const putBack = (): void => {
+    opening = false
     const at = resumeAtSec
     resumeAtSec = null
     if (at == null || at <= 0) return
@@ -150,28 +153,36 @@ export function attachHls(
    * watching an earlier inning to the end and replayed the last seconds to
    * one who was waiting at it. After the app's absence that is where the
    * viewer left: AVPlayer, failing on the return, reports the end of the last
-   * playlist it read.
+   * playlist it read. A load that never opened leaves its place waiting, and
+   * the next one goes there: what was said since is the replaced player's.
    */
-  const reloadKeepingPlace = (): void => {
-    const place = handle.leftOffSec ?? handle.currentTime
+  const reloadKeepingPlace = (held = false): void => {
+    const waiting = opening ? resumeAtSec : null
+    const place = waiting ?? handle.leftOffSec ?? handle.currentTime
     if (place > 0) resumeAtSec = place
-    handle.reload()
+    opening = true
+    handle.reload(held)
   }
   /**
-   * Loads the stream again now, and plays it, in place of any reload due:
-   * for a stall (the live watch's), or because a failed player was asked to
-   * play, which the telemetry tells apart.
+   * Loads the stream again now, in place of any reload due: because a failed
+   * player was asked to play (`reload`), which plays at once, or for a stall
+   * nobody pressed anything for (`stall_reload`), which the telemetry tells
+   * apart. That one plays once it has a picture, as the ladder's does: told
+   * to play at once, it is stopped again by the player it replaces, whose
+   * last word is that it has stopped, and that reads as the viewer's pause.
+   * On another screen it plays at once too: the phone may never say that it
+   * has a picture.
    */
-  const restart = (
-    reason: 'stall_reload' | 'reload' = 'stall_reload'
-  ): void => {
+  const restart = (reason: 'stall_reload' | 'reload'): void => {
+    const held = reason === 'stall_reload' && !handle.external
     session?.recovery(reason)
     restartedAt = Date.now()
     failed = false
     if (timer != null) clearTimeout(timer)
     timer = undefined
-    reloadKeepingPlace()
-    handle.play().catch(() => undefined)
+    if (held) recovering = true
+    reloadKeepingPlace(held)
+    if (!held) handle.play().catch(() => undefined)
   }
   // Only the single live viewer: a grid owns its tiles, and a finished
   // recording has nothing to wait for.

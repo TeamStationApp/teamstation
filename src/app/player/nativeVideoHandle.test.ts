@@ -2092,4 +2092,31 @@ describe('NativeVideoHandle when the app leaves and comes back', function () {
     handle.handleBuffer({ isBuffering: true })
     expect(handle.leftOffSec).equals(50)
   })
+
+  it('U46 marks a picture held for its load as one meant to be playing, and leaves the load to play it', async function () {
+    for (const pictured of [false, true]) {
+      const { handle, heard, turn } = await playing()
+      handle.reload(true)
+      handle.appLeft(true)
+      expect(handle.interrupted).equals(true)
+      expect(handle.leftOffSec).equals(15)
+      if (pictured) {
+        handle.handleReadyForDisplay()
+        await handle.play()
+        expect(heard, 'held by the absence now').deep.equals(['pause'])
+      }
+      turn(90_000)
+      handle.appReturned()
+      expect(handle.paused).equals(!pictured)
+      await handle.play()
+      expect(handle.paused).equals(false)
+    }
+    // A load that failed meanwhile is asked for again.
+    const { handle, heard } = await playing()
+    handle.reload(true)
+    handle.appLeft(true)
+    handle.handleError(failure)
+    handle.appReturned()
+    expect(heard).deep.equals(['play'])
+  })
 })

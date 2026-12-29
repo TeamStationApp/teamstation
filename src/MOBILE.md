@@ -400,7 +400,10 @@ phone. AVPlayer says when it has a picture to show and when that goes; the app's
 patch of react-native-video passes on which of the two it was. `ios/patches/`
 holds one patch for this and one for the grid, and `pod install` puts on
 whichever is missing: change neither once it has landed, or a checkout that has
-the old one no longer installs, but add another.
+the old one no longer installs, but add another. A reload the live watch makes
+by itself, in front too, plays once it has a picture: told to play at once, it
+is stopped by the last word of the player it replaces. While the picture is on
+another screen it plays at once, as the phone may never say that it has one.
 
 Two things about that are worth knowing before changing it:
 

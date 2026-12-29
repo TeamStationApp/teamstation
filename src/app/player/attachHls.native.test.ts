@@ -402,6 +402,93 @@ describe('a phone watching a live game whose camera is away', function () {
     expect(player.loads()).equals(1)
   })
 
+  describe('and the live watch loads it again in front', function () {
+    const realNow = Date.now
+    let now = 0
+    beforeEach(function () {
+      now = realNow()
+      Date.now = () => now
+    })
+    afterEach(function () {
+      Date.now = realNow
+    })
+    const second = (): void => {
+      now += 1000
+      for (const run of timers.splice(0)) run()
+    }
+
+    /** Stalled for `sec`, and then failed with nobody having pressed. */
+    async function stalled(sec: number): ReturnType<typeof watching> {
+      const watched = await watching()
+      const { handle } = watched
+      handle.handleProgress({
+        currentTime: 2941,
+        playableDuration: 2941,
+        seekableDuration: 2941
+      })
+      handle.handleBuffer({ isBuffering: true })
+      for (let waited = 0; waited < sec; waited++) second()
+      handle.handleError(playlistStuck)
+      return watched
+    }
+
+    /** The error's reload is called off by a canplay with no picture. */
+    async function loadedByWatch(): ReturnType<typeof watching> {
+      const watched = await stalled(25)
+      watched.handle.handleBuffer({ isBuffering: false })
+      second()
+      expect(watched.player.loads(), 'by the watch').equals(1)
+      return watched
+    }
+
+    it('plays once it has a picture, though the player it replaces says late that it stopped', async function () {
+      const { handle } = await loadedByWatch()
+      const heard: string[] = []
+      for (const name of ['play', 'pause'] as const)
+        handle.addEventListener(name, () => heard.push(name))
+      handle.handlePlaybackState({ isPlaying: false, isSeeking: false })
+      expect(heard, 'nobody paused it').deep.equals([])
+      handle.handleReadyForDisplay()
+      expect(handle.paused).equals(false)
+      expect(heard).deep.equals(['play'])
+    })
+
+    it('keeps a pause the viewer makes while it loads', async function () {
+      const { handle, player } = await loadedByWatch()
+      handle.pause()
+      handle.handlePlaybackState({ isPlaying: false, isSeeking: false })
+      handle.handleReadyForDisplay()
+      expect(handle.paused).equals(true)
+      for (let looks = 0; looks < 60; looks++) second()
+      expect(player.loads()).equals(1)
+      expect(handle.paused).equals(true)
+    })
+
+    it('plays at once on another screen, which says nothing of a picture on the phone', async function () {
+      const { handle, player } = await stalled(25)
+      handle.external = true
+      handle.handleBuffer({ isBuffering: false })
+      second()
+      expect(player.loads(), 'by the watch').equals(1)
+      expect(handle.paused).equals(false)
+      for (let looks = 0; looks < 19; looks++) second()
+      expect(player.loads(), 'given its time').equals(1)
+      expect(handle.paused).equals(false)
+    })
+
+    it('leaves the load of a press on a failed player 20 s, and plays it at once', async function () {
+      const { handle, player } = await stalled(25)
+      await handle.play()
+      expect(player.loads(), 'by the press').equals(1)
+      expect(handle.paused).equals(false)
+      for (let looks = 0; looks < 19; looks++) second()
+      expect(player.loads(), 'given its time').equals(1)
+      second()
+      second()
+      expect(player.loads(), 'and tried again').equals(2)
+    })
+  })
+
   it('moves a phone that opens near the newest footage back by the cushion', async function () {
     const { handle } = await watching()
     let seekedTo: number | undefined

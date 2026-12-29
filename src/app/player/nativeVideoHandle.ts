@@ -338,6 +338,12 @@ export class NativeVideoHandle implements VideoHandle {
   /** The picture is on another screen (AirPlay), which plays on without us. */
   private onOtherScreen = false
 
+  /**
+   * Paused only until a load that waits for it has a picture to play: meant to
+   * be playing, for an absence.
+   */
+  private heldForPicture = false
+
   /** When the audio route was lost, the picture in sight. */
   private routeLostAt: number | null = null
 
@@ -449,7 +455,10 @@ export class NativeVideoHandle implements VideoHandle {
     // Nothing played while it was stopped, however long that was.
     if (this.absence != null) this.absence.lastAt = this.clock()
     this.restartRunOn()
-    if (this.playsOnReturn && this.interrupted && this.paused)
+    // One held for a load that is still opening has nothing to play yet:
+    // whoever holds it plays it once it has.
+    const opening = this.heldForPicture && !this.failed
+    if (this.playsOnReturn && this.interrupted && this.paused && !opening)
       this.play().catch(() => undefined)
     // The system can have stopped a player whose stop never became a pause
     // (it was buffering, or mid-seek), and one whose `paused` prop went true
@@ -490,9 +499,13 @@ export class NativeVideoHandle implements VideoHandle {
     )
   }
 
-  /** Marks a picture that is playing, or was until the leaving stopped it. */
+  /**
+   * Marks a picture that is playing, was until the leaving stopped it, or
+   * will be once its load has a picture.
+   */
   private markIfPlaying(): void {
-    if (this.saysPlaying() || this.stoppedByLeaving()) this.markInterrupted()
+    if (this.saysPlaying() || this.heldForPicture || this.stoppedByLeaving())
+      this.markInterrupted()
   }
 
   /** Marks the picture as taken where it stands, unless it is marked. */
@@ -708,6 +721,12 @@ export class NativeVideoHandle implements VideoHandle {
     // Nothing starts out of sight, whoever asks: the return plays it.
     if (this.heldOutOfSight()) {
       this.markInterrupted()
+      // Its load has a picture. Held by the absence now, as after a stop out
+      // of sight, which was said as a pause too.
+      if (this.heldForPicture) {
+        this.heldForPicture = false
+        this.emit('pause')
+      }
       return
     }
     this.playerStop = null
@@ -721,6 +740,7 @@ export class NativeVideoHandle implements VideoHandle {
     }
     this.rebase()
     this.props = { ...this.props, paused: false }
+    this.heldForPicture = false
     this.onPropsChange()
     // `play` is emitted here rather than waiting for the player to say so,
     // because `attachHls` records what the viewer asked for at the moment they
@@ -735,7 +755,12 @@ export class NativeVideoHandle implements VideoHandle {
     // Before the early return: a pause asked for while the player has already
     // stopped is one all the same, and the return leaves it paused.
     this.forgetAbsence()
-    if (this.props.paused) return
+    if (this.props.paused) {
+      // Nobody was told of that hold, so this pause has yet to be heard.
+      if (this.heldForPicture) this.emit('pause')
+      this.heldForPicture = false
+      return
+    }
     this.rebase()
     this.props = { ...this.props, paused: true }
     this.onPropsChange()
@@ -1199,8 +1224,11 @@ export class NativeVideoHandle implements VideoHandle {
    * only way back in is to hand it the source a second time — which it treats
    * as a fresh start and which is exactly what is wanted after a field has
    * lost its signal for a minute.
+   *
+   * `held`: whoever asks plays it once it has a picture. Nobody is told that
+   * it is paused until then, so a pause the viewer makes meanwhile is said.
    */
-  reload(): void {
+  reload(held = false): void {
     if (this.source == null) return
     // Paused first, and that is not tidiness. A player handed its source again
     // starts stopped, exactly as a browser's does after `load()`, and the
@@ -1209,6 +1237,7 @@ export class NativeVideoHandle implements VideoHandle {
     // answer itself wrongly and the resume never runs — in precisely the case
     // the whole ladder exists for.
     if (!this.props.paused) {
+      this.heldForPicture = held
       this.rebase()
       this.props = { ...this.props, paused: true }
       this.onPropsChange()
@@ -1256,6 +1285,7 @@ export class NativeVideoHandle implements VideoHandle {
 
   /** A new source: everything known about the last one is now wrong. */
   reset(): void {
+    this.heldForPicture = false
     this.routeLostAt = null
     this.saidStoppedAt = null
     this.reportedPlaying = false
