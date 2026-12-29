@@ -20,8 +20,9 @@ const itself = (list: React.ReactElement): React.ReactElement => list
  * The divisions a team plays in, or the teams that play in a division, one
  * card of rows. A row that ends collapses out of the card, and the last one
  * takes with it all the list is drawn in; one that comes grows in the same way.
+ * Memoized: a letter typed over it draws no row.
  */
-export function ParticipationList({
+export const ParticipationList = React.memo(function ParticipationList({
   client,
   owner,
   groups,
@@ -147,7 +148,7 @@ export function ParticipationList({
       {confirmation.sheet}
     </>
   )
-}
+})
 
 const getStyles = cacheStyles((theme: Theme) => ({
   section: { gap: theme.rem(0.75) }

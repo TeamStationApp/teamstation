@@ -10,42 +10,47 @@ import { ParticipationList } from './ParticipationList'
 
 export { participationExplanation } from './participationExplanation'
 
-/** Competition membership is independent of the team's management parents. */
-export function DivisionParticipations({
-  client,
-  teamId,
-  divisions,
-  disabled = false,
-  gap,
-  onLeft
-}: {
-  client: TeamStationClient
-  teamId: string
-  divisions: PublicGroup[]
-  disabled?: boolean
-  /** The gap the page leaves above the section, which comes and goes with it. */
-  gap?: number
-  onLeft: () => void
-}): React.ReactElement {
-  const styles = getStyles(useTheme())
-  return (
-    <ParticipationList
-      client={client}
-      owner={{ kind: 'team', id: teamId, name: '' }}
-      groups={divisions}
-      disabled={disabled}
-      gap={gap}
-      onLeft={onLeft}
-      around={list => (
-        <View style={styles.section} testID="division-participations">
-          <SectionHeader title="Division Participations" />
-          <Text style={styles.hint}>{participationExplanation}</Text>
-          {list}
-        </View>
-      )}
-    />
-  )
-}
+/**
+ * Competition membership is independent of the team's management parents.
+ * Memoized: a letter typed over it draws no row.
+ */
+export const DivisionParticipations = React.memo(
+  function DivisionParticipations({
+    client,
+    teamId,
+    divisions,
+    disabled = false,
+    gap,
+    onLeft
+  }: {
+    client: TeamStationClient
+    teamId: string
+    divisions: PublicGroup[]
+    disabled?: boolean
+    /** The gap the page leaves above the section, which comes and goes with it. */
+    gap?: number
+    onLeft: () => void
+  }): React.ReactElement {
+    const styles = getStyles(useTheme())
+    return (
+      <ParticipationList
+        client={client}
+        owner={{ kind: 'team', id: teamId, name: '' }}
+        groups={divisions}
+        disabled={disabled}
+        gap={gap}
+        onLeft={onLeft}
+        around={list => (
+          <View style={styles.section} testID="division-participations">
+            <SectionHeader title="Division Participations" />
+            <Text style={styles.hint}>{participationExplanation}</Text>
+            {list}
+          </View>
+        )}
+      />
+    )
+  }
+)
 const getStyles = cacheStyles((theme: Theme) => ({
   section: { gap: theme.rem(0.75) },
   hint: {

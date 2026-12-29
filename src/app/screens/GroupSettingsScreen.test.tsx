@@ -20,6 +20,7 @@ import {
   mount,
   preferMotion,
   press,
+  redraw,
   settle,
   text,
   unmount
@@ -35,8 +36,11 @@ import { SponsorFeaturesCard } from '../sponsors/SponsorFeaturesCard'
 import { tsBallpark } from '../theme/tsBallpark'
 import { UmpireSettingsCard } from '../umpires/UmpireSettingsCard'
 import { DivisionParticipations } from './DivisionParticipations'
+import { GroupRelationshipRow } from './GroupRelationshipRow'
 import { GroupSettingsScreen } from './GroupSettingsScreen'
 import { InvitationsWaiting } from './InvitationsWaiting'
+import { ParentOrganizations } from './ParentOrganizations'
+import { ParticipationList } from './ParticipationList'
 import { SafesportRow } from './SafesportRow'
 
 function fixture(kind: GroupRef['kind'] = 'team'): {
@@ -918,6 +922,70 @@ describe('group settings identity and individual saves', () => {
       } finally {
         putBack()
       }
+    })
+  for (const kind of ['team', 'division'] as const)
+    it(`draws no row of a ${kind}’s relationships for a letter typed in its name, and tells the page as it is now of one left`, async () => {
+      const f = fixture(kind)
+      const own = await f.client.group({ kind, id: 'canonical' })
+      const related = (
+        kind === 'team'
+          ? (['league', 'division'] as const)
+          : (['team'] as const)
+      ).map(other =>
+        asPublicGroup({
+          kind: other,
+          id: `related-${other}`,
+          name: `Harbor ${other}`,
+          locality: null,
+          imageUrl: null
+        })
+      )
+      f.client.group = async () => ({
+        ...own,
+        parents: related.filter(group => group.kind === 'league'),
+        participatingDivisions: related.filter(
+          group => group.kind === 'division'
+        ),
+        competingTeams: related.filter(group => group.kind === 'team')
+      })
+      const told: string[] = []
+      const screen = (page: string): React.ReactElement => (
+        <GroupSettingsScreen
+          client={f.client}
+          groupRef={{ kind, id: 'canonical' }}
+          onChanged={() => {
+            told.push(page)
+          }}
+        />
+      )
+      await mount(screen('first'))
+      await settle(500)
+      const rows = (): unknown[] => propsOf(GroupRelationshipRow)
+      const before = rows()
+      expect(before).lengthOf(related.length)
+      await fill('Name', 'Harbor Bluebirds')
+      expect(find('Save name')?.getAttribute('aria-disabled')).not.equals(
+        'true'
+      )
+      // Each still has the props it was drawn with.
+      expect(rows().map((props, at) => props === before[at])).deep.equals(
+        related.map(() => true)
+      )
+      await redraw(screen('second'))
+      expect(rows().map((props, at) => props === before[at])).deep.equals(
+        related.map(() => true)
+      )
+      const lists = propsOf<{ onLeft: () => void }>(
+        ...(kind === 'team'
+          ? [DivisionParticipations, ParentOrganizations]
+          : [ParticipationList])
+      )
+      expect(lists).lengthOf(related.length)
+      for (const { onLeft } of lists)
+        await act(async () => {
+          onLeft()
+        })
+      expect(told).deep.equals(related.map(() => 'second'))
     })
   for (const kind of ['team', 'division', 'league'] as const)
     it(`shows ${kind} identity and saves the name without leaving settings`, async () => {

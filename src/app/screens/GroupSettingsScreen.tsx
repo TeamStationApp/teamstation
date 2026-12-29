@@ -31,6 +31,7 @@ import { useSceneReveals } from '../components/sceneShown'
 import { useReducedSwap } from '../components/useReducedSwap'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
+import { useStableCallback } from '../hooks/useStableCallback'
 import { lstrings } from '../locales/strings'
 import { SponsorFeaturesCard } from '../sponsors/SponsorFeaturesCard'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -208,6 +209,18 @@ export function GroupSettingsScreen({
   const title = settingsTitle(detail?.group.kind ?? kind)
   const handoff = useTitleHandoff(title)
   const group = detail?.group
+  // Kept between renders, as is what the lists of relationships call, so that a
+  // letter typed in the name draws none of their rows.
+  const groupId = group?.id ?? ''
+  const groupName = group?.name ?? ''
+  const division = useMemo(
+    () => ({ kind: 'division' as const, id: groupId, name: groupName }),
+    [groupId, groupName]
+  )
+  const handleLeft = useStableCallback(() => {
+    setRevision(value => value + 1)
+    onChanged?.()
+  })
   const dates = seasonPeriodLabel(
     group?.startsOn ?? null,
     group?.endsOn ?? null
@@ -522,27 +535,17 @@ export function GroupSettingsScreen({
                   divisions={detail.participatingDivisions}
                   disabled={busy}
                   gap={theme.rem(PAGE_GAP_REM)}
-                  onLeft={() => {
-                    setRevision(value => value + 1)
-                    onChanged?.()
-                  }}
+                  onLeft={handleLeft}
                 />
               )}
               {detail.group.kind === 'division' && (
                 <View style={styles.section}>
                   <ParticipationList
                     client={client}
-                    owner={{
-                      kind: 'division',
-                      id: detail.group.id,
-                      name: detail.group.name
-                    }}
+                    owner={division}
                     groups={detail.competingTeams}
                     disabled={busy}
-                    onLeft={() => {
-                      setRevision(value => value + 1)
-                      onChanged?.()
-                    }}
+                    onLeft={handleLeft}
                   />
                 </View>
               )}
@@ -556,10 +559,7 @@ export function GroupSettingsScreen({
                   above={detail.participatingDivisions
                     .map(division => division.id)
                     .join(' ')}
-                  onLeft={() => {
-                    setRevision(value => value + 1)
-                    onChanged?.()
-                  }}
+                  onLeft={handleLeft}
                 />
               )}
             </Animated.View>

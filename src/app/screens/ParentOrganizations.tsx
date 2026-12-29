@@ -22,9 +22,10 @@ const keyOf = ({ kind, id }: PublicGroup): string => `${kind}:${id}`
 /**
  * The organizations whose administrators manage a team, one card of rows. A
  * parent left collapses out of the card, and the last one takes the section
- * with it; one that comes grows in the same way.
+ * with it; one that comes grows in the same way. Memoized: a letter typed over
+ * it draws no row.
  */
-export function ParentOrganizations({
+export const ParentOrganizations = React.memo(function ParentOrganizations({
   client,
   teamId,
   teamName,
@@ -113,7 +114,7 @@ export function ParentOrganizations({
       </HeldSheet>
     </>
   )
-}
+})
 const getStyles = cacheStyles((theme: Theme) => ({
   section: { gap: theme.rem(SECTION_GAP_REM) },
   error: { color: theme.dangerColor }
