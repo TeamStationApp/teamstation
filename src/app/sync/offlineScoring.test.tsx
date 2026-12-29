@@ -1294,6 +1294,41 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
         expect(coachLine(), 'the read it asked for is made').equals('')
       })
 
+    /** Add Existing Player, over Coach Game for `ms`, and gone again. */
+    async function coveredFor(
+      client: CachingClient,
+      ms: number
+    ): Promise<void> {
+      client.rosterCandidates = async () => []
+      await click('Roster')
+      await click('Add Existing Player')
+      expect(document.querySelector('[aria-modal="true"]')).not.equals(null)
+      await settle(ms)
+      await click('Cancel')
+      for (let i = 0; i < 100; i++) {
+        if (document.querySelector('[aria-modal="true"]') == null) return
+        await settle(20)
+      }
+      throw new Error('The sheet stayed open')
+    }
+
+    it(
+      'keeps a failure through a sheet over it, for its five seconds in sight (U18)',
+      steadily(async () => {
+        const phone = await openCoach()
+        await phone.tell({ gameId: 'g1', message: NEWER_LINEUP_MESSAGE })
+        await opened()
+        expectFailed(NEWER_LINEUP_MESSAGE)
+        await coveredFor(phone.client, 7000)
+        expect(shownToast()).deep.equals({
+          text: NEWER_LINEUP_MESSAGE,
+          error: true
+        })
+        await settle(5200)
+        expect(shownToast()).equals(undefined)
+      })
+    ).timeout(30000)
+
     it(
       'keeps a failure for its five seconds before an added notice takes its place',
       steadily(async () => {
@@ -1315,6 +1350,28 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
           text: 'Mookie B was added.',
           error: false
         })
+      })
+    ).timeout(30000)
+
+    it(
+      'gives a second added notice its place once the first was seen three seconds (U18)',
+      steadily(async () => {
+        const phone = await openCoach()
+        const added = (name: string): OutboxNotice => ({
+          gameId: 'g1',
+          teamId: 'home',
+          added: true,
+          message: `${name} was added.`
+        })
+        await phone.tell(added('Mookie B'))
+        await phone.tell(added('Shohei O'))
+        expect(shownToast()?.text).equals('Mookie B was added.')
+        await coveredFor(phone.client, 7000)
+        expect(shownToast()?.text, 'as the sheet has gone').equals(
+          'Mookie B was added.'
+        )
+        await settle(3200)
+        expect(shownToast()?.text).equals('Shohei O was added.')
       })
     ).timeout(30000)
   })
@@ -1491,20 +1548,32 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
       expect(toast()).equals(undefined)
     })
 
-    it('is not said again on Coach Game by a sheet opened over it and closed', async function () {
-      this.timeout(20000)
-      const phone = await preparedPhone()
-      await openCoachGame(phone.client)
-      await addOffline(phone)
-      await land(phone)
-      expect(toast()).equals(TOLD)
-      await openSettings()
-      await settle(5200)
-      await click('Cancel')
-      await settle(600)
-      expect(document.body.textContent).not.includes('— Settings')
-      expect(toast()).equals(undefined)
-    })
+    it(
+      'outlasts a sheet opened over it on Coach Game, for five seconds in sight, and is said once (U18)',
+      steadily(async () => {
+        const phone = await preparedPhone()
+        await openCoachGame(phone.client)
+        await addOffline(phone)
+        await land(phone)
+        expect(toast()).equals(TOLD)
+        const pill = document.querySelector('[data-testid="notice-toast"]')
+        await openSettings()
+        await settle(10000)
+        await click('Cancel')
+        await until(() => document.querySelector('[aria-modal="true"]') == null)
+        const closedAt = Date.now()
+        expect(toast(), 'as the sheet has gone').equals(TOLD)
+        expect(
+          document.querySelector('[data-testid="notice-toast"]') === pill,
+          'the same notice'
+        ).equals(true)
+        // It was seen for a moment before the sheet, too.
+        await settle(3500 - (Date.now() - closedAt))
+        expect(toast()).equals(TOLD)
+        await settle(2000)
+        expect(toast()).equals(undefined)
+      })
+    ).timeout(30000)
 
     it('waits for Add Existing Player, opened again, to close on Coach Game', async function () {
       this.timeout(20000)
