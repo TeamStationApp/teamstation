@@ -30,6 +30,7 @@ import {
 } from '../../test/offlineFieldServer'
 import { prepareOffline } from '../../test/offlineSetTesting'
 import { scoringRoster, scoringSession } from '../../test/scoringSession'
+import { installSteadyClock } from '../../test/steadyClock'
 import {
   sql,
   testSqliteExecutor,
@@ -115,6 +116,25 @@ async function settle(ms = 20): Promise<void> {
   await act(async () => {
     await new Promise(resolve => setTimeout(resolve, ms))
   })
+}
+
+/**
+ * How long `work` takes by the timers the app sets during it, in ms, and not
+ * how long this machine takes to draw, which on a busy one can pass any limit.
+ * A wait on a request sent before `work` began may not show in it: that
+ * request's deadline is on the machine's clock, so check that it is still out.
+ * A timer still due when `work` ends never fires, so what comes after must wake
+ * the queue itself.
+ */
+async function msOfItsTimers(work: () => Promise<void>): Promise<number> {
+  const restore = installSteadyClock()
+  try {
+    const began = Date.now()
+    await work()
+    return Date.now() - began
+  } finally {
+    restore()
+  }
 }
 
 const hasLabel = (label: string): boolean =>
@@ -3799,12 +3819,12 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
         const label = hasLabel('Confirm Swap')
           ? 'Confirm Swap'
           : 'Reset and Swap'
-        const tapped = Date.now()
-        await click(label)
-        expect(hasLabel(label)).equals(false)
-        await settle(100)
-        expect(homeOf()).equals('Hawks 0 · Owls 0')
-        return Date.now() - tapped
+        return await msOfItsTimers(async () => {
+          await click(label)
+          expect(hasLabel(label)).equals(false)
+          await settle(100)
+          expect(homeOf()).equals('Hawks 0 · Owls 0')
+        })
       }
 
       describe("when another device's swap or reset is accepted first (#260)", function () {
@@ -4061,12 +4081,17 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
         await settle(50)
         const letGo = await pitchOut(client, net, rows)
         let left: boolean | undefined
-        const tapped = Date.now()
-        await act(async () => {
-          left = await leave!()
+        const took = await msOfItsTimers(async () => {
+          await act(async () => {
+            left = await leave!()
+          })
         })
         expect(left).equals(true)
-        expect(Date.now() - tapped, 'ms to leave').lessThan(1000)
+        expect(took, 'ms to leave').lessThan(1000)
+        // Nor was the pitch waited for: it would have been given up by then.
+        expect(await states(rows)).deep.equals([
+          ['/games/g1/events', 'inflight']
+        ])
         letGo()
       })
 
@@ -4090,11 +4115,13 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
         })
         await click('Tag event: Ball')
         await input('New tag', 'nice eye')
-        const tapped = Date.now()
-        await click('Save tag')
-        expect(hasLabel('New tag')).equals(false)
-        await settle(100)
-        expect(Date.now() - tapped, 'ms to the queued tag').lessThan(1000)
+        const took = await msOfItsTimers(async () => {
+          await click('Save tag')
+          // The sheet goes on a timer of its own once it is closed.
+          await settle(100)
+          expect(hasLabel('New tag')).equals(false)
+        })
+        expect(took, 'ms to the queued tag').lessThan(1000)
         expect(
           (await rows()).map(row => [String(row.method), String(row.state)])
         ).deep.equals([
