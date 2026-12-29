@@ -11,6 +11,7 @@ import {
   asApiKey
 } from '../../common/apiKeys'
 import { makeId } from '../../common/ids'
+import { asSeasonPlayer } from '../../common/seasons'
 import { userIdOfGumbo } from '../../common/userId'
 import { type AccountHarness, accountHarness } from '../../test/accountHarness'
 import {
@@ -265,6 +266,60 @@ describe('the API key ceiling', function () {
     expect(
       await (await f.h.request('GET', path, undefined, 101)).json()
     ).deep.equals(kept)
+  })
+
+  it('makes a player in a season and saves its players with league write, birth date included', async function () {
+    await f.h.db
+      .insertInto('seasons')
+      .values({
+        id: 'szn_ceiling',
+        league_id: f.leagueA,
+        name: 'Demo Autumn',
+        starts_on: '2027-09-01',
+        ends_on: '2027-11-30',
+        timezone: 'UTC'
+      })
+      .execute()
+    const path = '/seasons/szn_ceiling/players'
+    const body = {
+      name: {
+        firstName: 'Satchel',
+        lastName: 'Paige',
+        birthDate: '2015-08-16'
+      },
+      operationId: 'key-form'
+    }
+    const reader = await keyFor(101, ['league:read'])
+    await refusal('POST', path, reader, body)
+    await refusal('PATCH', path, reader, { add: [], remove: [] })
+    const writer = await keyFor(101, ['league:write'])
+    const made = await f.h.request('POST', path, body, writer)
+    expect(made.status, await made.clone().text()).equals(201)
+    const { userId } = asSeasonPlayer(await made.json())
+    expect(
+      await (
+        await f.h.request(
+          'GET',
+          `/leagues/${f.leagueA}/player-registrations/${userId}`,
+          undefined,
+          reader
+        )
+      ).json()
+    ).deep.equals({ birthDate: '2015-08-16', version: 1 })
+    const saved = await f.h.request(
+      'PATCH',
+      path,
+      { add: [], remove: [userId] },
+      writer
+    )
+    expect(await saved.json()).deep.equals({ added: [], removed: [userId] })
+    // A coach's key can do no more than the coach.
+    const coach = await keyFor(104, ['league:write'])
+    expect(await status('POST', path, coach, body)).equals(403)
+    expect(
+      await status('PATCH', path, coach, { add: [userId], remove: [] })
+    ).equals(403)
+    await f.h.db.deleteFrom('seasons').where('id', '=', 'szn_ceiling').execute()
   })
 
   it('claims a venue and renames its field with venue write', async function () {

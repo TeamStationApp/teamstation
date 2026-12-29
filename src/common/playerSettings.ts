@@ -1,7 +1,10 @@
-import { asArray, asObject } from 'cleaners'
+import { asArray } from 'cleaners'
 
 import { asBats, asThrows } from './api'
+import { asPlayerSettingsName } from './playerName'
 import { POSITIONS } from './scoring/state'
+
+export { asPlayerSettingsName, PLAYER_NAME_MAX_LENGTH } from './playerName'
 
 /**
  * The positions a coach may give a player: the nine on the field, in the
@@ -13,30 +16,6 @@ export type PlayerPosition = (typeof PLAYER_POSITIONS)[number]
 
 /** The longest jersey number a roster row has room for. */
 export const JERSEY_MAX_LENGTH = 3
-
-export const PLAYER_NAME_MAX_LENGTH = 100
-
-/** Both parts are sent together; a player must keep at least one name. */
-export function asPlayerSettingsName(raw: unknown): {
-  firstName: string
-  lastName: string
-} {
-  const part = (value: unknown): string => {
-    if (typeof value !== 'string') throw new TypeError('Expected a name')
-    const name = value.trim()
-    if (name.length > PLAYER_NAME_MAX_LENGTH) {
-      throw new TypeError(
-        `A name is at most ${PLAYER_NAME_MAX_LENGTH} characters`
-      )
-    }
-    return name
-  }
-  const name = asObject({ firstName: part, lastName: part })(raw)
-  if (name.firstName === '' && name.lastName === '') {
-    throw new TypeError('Enter a player name.')
-  }
-  return name
-}
 
 /**
  * A jersey number as it is stored: trimmed, and `null` for none. An empty

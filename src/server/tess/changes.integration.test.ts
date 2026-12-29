@@ -12,6 +12,7 @@ import {
   TESS_HIDDEN,
   type TessChange
 } from '../../common/api'
+import { recordStatements } from '../../test/pgStatements'
 import {
   callTools,
   expectValidRequest,
@@ -33,13 +34,18 @@ import {
   LOST_AFTER_MS,
   MAX_BATCH,
   proposeChange,
+  type ProposedChange,
   runChange,
   runChanges,
   startTessClearing,
   UNKNOWN_CHANGE
 } from './changes'
 import { summarizeBefore } from './compaction'
-import { appendMessages, HIDDEN_BIRTH_DATE } from './conversation'
+import {
+  appendMessages,
+  HIDDEN_BIRTH_DATE,
+  withoutPrivateDates
+} from './conversation'
 import { MAX_DETAIL_VALUE, MAX_DETAILS, TOO_MANY_CHANGES } from './tools'
 
 type Block = Record<string, any>
@@ -461,6 +467,278 @@ describe("Tess's changes", function () {
       .where('user_id', '=', userId)
       .where('scope_id', '=', kept)
       .execute()
+  })
+
+  it('shows a season player’s registration only to who administers the season’s league, and to nobody once it is deleted', async () => {
+    const userId = w.userId(101)
+    const db = w.h.db
+    const date = '2012-02-29'
+    const league = 'lea_season_cards'
+    await db
+      .insertInto('leagues')
+      .values({ id: league, name: 'Metro' })
+      .execute()
+    const seasons = Array.from({ length: 6 }, (_, i) => `szn_cards_${i}`)
+    await db
+      .insertInto('seasons')
+      .values(
+        seasons.map(id => ({
+          id,
+          league_id: league,
+          name: id,
+          starts_on: '2027-03-01',
+          ends_on: '2027-05-31',
+          timezone: 'UTC'
+        }))
+      )
+      .execute()
+    const grant = async (): Promise<void> => {
+      await db
+        .insertInto('scope_roles')
+        .values({
+          id: randomUUID(),
+          user_id: userId,
+          role: 'admin',
+          scope_type: 'league',
+          scope_id: league,
+          granted_by: userId
+        })
+        .execute()
+    }
+    const revoke = async (): Promise<void> => {
+      await db
+        .deleteFrom('scope_roles')
+        .where('user_id', '=', userId)
+        .where('scope_id', '=', league)
+        .execute()
+    }
+    const add = (season: string): ProposedChange => ({
+      method: 'POST',
+      path: `/seasons/${season}/players`,
+      body: {
+        name: { firstName: 'Honus', lastName: 'Wagner', birthDate: date },
+        operationId: 'form'
+      },
+      summary: 'Review player registration',
+      details: [
+        { label: 'Player', value: 'Honus Wagner' },
+        { label: 'Birth date', value: date }
+      ]
+    })
+    const propose = async (change: ProposedChange): Promise<string> =>
+      await proposeChange(db, userId, change, new Date())
+    const ids: string[] = []
+    for (const season of seasons) ids.push(await propose(add(season)))
+    // An add by id, and a Save, are no registration.
+    const plain = await propose({
+      method: 'POST',
+      path: `/seasons/${seasons[0]}/players`,
+      body: { userId: 'usr_honus' },
+      summary: 'Add a player to the season'
+    })
+    const save = await propose({
+      method: 'PATCH',
+      path: `/seasons/${seasons[0]}/players`,
+      body: { add: ['usr_honus'], remove: [] },
+      summary: 'Save the season’s players'
+    })
+    // One proposed after a chat was read, whose body is cleared once it ends.
+    const quoted = await propose({ ...add(seasons[1]), afterChat: true })
+    const seasonReads = (sent: Array<{ text: string }>): number =>
+      sent.filter(({ text }) => text.includes('from "seasons"')).length
+    const read = async (): Promise<Map<string, TessChange>> => {
+      const { result, sent } = await recordStatements(
+        async () => await changesById(db, userId, [...ids, plain, save, quoted])
+      )
+      expect(seasonReads(sent)).equals(1)
+      return result
+    }
+
+    await grant()
+    const allowed = await read()
+    for (const id of [...ids, quoted])
+      expect(allowed.get(id)?.details?.[1].value).equals(date)
+    await revoke()
+    const revoked = await read()
+    for (const id of [...ids, quoted])
+      expect(revoked.get(id)).deep.include({
+        summary: 'Review player registration',
+        body: null
+      })
+    expect(JSON.stringify([...revoked.values()])).not.match(/2012|Honus/)
+    expect(revoked.get(plain)?.body).deep.equals({ userId: 'usr_honus' })
+    expect(revoked.get(save)?.summary).equals('Save the season’s players')
+
+    // Refused on confirming, it is named and answered to the model by neither.
+    const run = async (
+      id: string
+    ): Promise<{ change: TessChange; note: string }> =>
+      await runChange(w.deps(), userId, w.user(101).credentials, id)
+    const denied = await run(ids[0])
+    expect(denied.note).match(
+      /^The user confirmed the change Review player registration; the server answered \d+\.$/
+    )
+    expect(JSON.stringify(denied)).not.match(/2012|Honus/)
+    const stored = await db
+      .selectFrom('tess_changes')
+      .select('result')
+      .where('id', '=', ids[0])
+      .executeTakeFirstOrThrow()
+    expect(Object.keys(stored.result as object)).deep.equals(['status'])
+
+    // Ended and cleared, it is known by its route and its summary.
+    const gone = await expirePendingChanges(db, userId)
+    await clearExpiredChanges(db, userId, gone)
+    const kept = await db
+      .selectFrom('tess_changes')
+      .select('body')
+      .where('id', '=', quoted)
+      .executeTakeFirstOrThrow()
+    expect(kept.body).equals(null)
+    expect(JSON.stringify((await read()).get(quoted))).not.match(/2012|Honus/)
+    await grant()
+    expect((await read()).get(quoted)?.details?.[1].value).equals(date)
+
+    // The league is still administered, but its season is gone.
+    await db.deleteFrom('seasons').where('league_id', '=', league).execute()
+    const late = await propose(add(seasons[2]))
+    const deleted = await read()
+    for (const id of [...ids, quoted])
+      expect(deleted.get(id)).deep.include({
+        summary: 'Review player registration',
+        body: null
+      })
+    expect(JSON.stringify([...deleted.values()])).not.match(/2012|Honus/)
+    const lateRun = await run(late)
+    expect(JSON.stringify(lateRun)).not.match(/2012|Honus/)
+    await revoke()
+    await db.deleteFrom('leagues').where('id', '=', league).execute()
+  })
+
+  it('hides the birth dates of stored season calls once the league is lost or the season deleted, with one read of the seasons', async () => {
+    const userId = w.userId(101)
+    const db = w.h.db
+    const [lost, held] = ['lea_calls_lost', 'lea_calls_held']
+    await db
+      .insertInto('leagues')
+      .values([
+        { id: lost, name: 'Metro' },
+        { id: held, name: 'Valley' }
+      ])
+      .execute()
+    const seasonOf = async (id: string, league: string): Promise<void> => {
+      await db
+        .insertInto('seasons')
+        .values({
+          id,
+          league_id: league,
+          name: id,
+          starts_on: '2027-03-01',
+          ends_on: '2027-05-31',
+          timezone: 'UTC'
+        })
+        .execute()
+    }
+    await seasonOf('szn_calls_lost', lost)
+    await seasonOf('szn_calls_held', held)
+    await db
+      .insertInto('scope_roles')
+      .values({
+        id: randomUUID(),
+        user_id: userId,
+        role: 'admin',
+        scope_type: 'league',
+        scope_id: held,
+        granted_by: userId
+      })
+      .execute()
+    const dates = {
+      szn_calls_lost: '2013-07-04',
+      szn_calls_held: '2014-01-02',
+      szn_calls_deleted: '2015-03-05'
+    }
+    const calls = Object.entries(dates)
+    const messages = [
+      {
+        content: calls.map(([season, birthDate]) => ({
+          type: 'tool_use' as const,
+          id: `call_${season}`,
+          name: 'confirmChange',
+          input: {
+            method: 'POST',
+            path: `/seasons/${season}/players`,
+            body: { name: { firstName: 'Honus', birthDate } }
+          }
+        }))
+      },
+      {
+        content: calls.map(([season, birthDate]) => ({
+          type: 'tool_result' as const,
+          tool_use_id: `call_${season}`,
+          content: `HTTP 409\n{"birthDate":"${birthDate}"}`
+        }))
+      }
+    ]
+    const { result, sent } = await recordStatements(
+      async () => await withoutPrivateDates(db, userId, messages)
+    )
+    expect(sent.filter(({ text }) => text.includes('from "seasons"'))).length(1)
+    for (const { content } of result) {
+      const text = JSON.stringify(content)
+      expect(text).includes(dates.szn_calls_held)
+      expect(text).not.includes(dates.szn_calls_lost)
+      expect(text).not.includes(dates.szn_calls_deleted)
+      expect(text).includes(HIDDEN_BIRTH_DATE)
+    }
+    // No stored date, no read.
+    const none = await recordStatements(
+      async () =>
+        await withoutPrivateDates(db, userId, [
+          {
+            content: [
+              {
+                type: 'tool_use' as const,
+                id: 'call_list',
+                name: 'api_get',
+                input: { path: '/seasons/szn_calls_lost/players' }
+              }
+            ]
+          }
+        ])
+    )
+    expect(none.sent).length(0)
+
+    // The model and the summary read them so hidden.
+    await appendMessages(db, userId, [
+      { role: 'user', content: [{ type: 'text', text: 'Add them' }] },
+      { role: 'assistant', content: messages[0].content },
+      { role: 'user', content: messages[1].content },
+      { role: 'assistant', content: [{ type: 'text', text: 'Done.' }] }
+    ])
+    w.model.reply(say('Noted.'))
+    const turn = await w.h.request(
+      'POST',
+      '/me/tess/messages',
+      { text: 'Thanks' },
+      101
+    )
+    expect(turn.status).equals(200)
+    w.model.reply(say('They added players.'))
+    expect(await summarizeBefore(w.deps(), userId, 0)).equals(true)
+    const sentToModel = w.model.messageCalls()
+    expect(sentToModel).length(2)
+    for (const call of sentToModel) {
+      const text = JSON.stringify(call)
+      expect(text).includes(dates.szn_calls_held)
+      expect(text).not.includes(dates.szn_calls_lost)
+      expect(text).not.includes(dates.szn_calls_deleted)
+    }
+    await db.deleteFrom('scope_roles').where('scope_id', '=', held).execute()
+    await db
+      .deleteFrom('seasons')
+      .where('league_id', 'in', [lost, held])
+      .execute()
+    await db.deleteFrom('leagues').where('id', 'in', [lost, held]).execute()
   })
 
   it('runs the change once however often it is confirmed, then Tess reports it', async () => {

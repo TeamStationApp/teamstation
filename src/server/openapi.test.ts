@@ -837,7 +837,7 @@ describe('the API document', function () {
       paths['/seasons/{seasonId}/division-order'].put.description
     ).includes('keeps its position')
     const players = paths['/seasons/{seasonId}/players']
-    expect(Object.keys(players).sort()).deep.equals(['get', 'post'])
+    expect(Object.keys(players).sort()).deep.equals(['get', 'patch', 'post'])
     expect(
       players.get.parameters.map(
         (parameter: { name: string }) => parameter.name
@@ -853,11 +853,26 @@ describe('the API document', function () {
     expect(
       players.get.responses[200].content['application/json'].schema.required
     ).deep.equals(['items', 'nextCursor', 'prevCursor', 'anchorId', 'counts'])
-    expect(schemaOf(players.post).required).deep.equals(['userId'])
+    expect(
+      schemaOf(players.post).oneOf.map(
+        (body: { required: string[] }) => body.required
+      )
+    ).deep.equals([['userId'], ['name', 'operationId']])
+    expect(schemaOf(players.patch).required).deep.equals(['add', 'remove'])
+    expect(players.patch.parameters[1]).deep.include({
+      name: 'Idempotency-Key',
+      in: 'header',
+      required: false
+    })
     expect(Object.keys(players.post.responses)).includes.members(['200', '201'])
     const removal = paths['/seasons/{seasonId}/players/{userId}'].delete
     expect(removal.description).includes('409')
-    for (const operation of [players.get, players.post, removal]) {
+    for (const operation of [
+      players.get,
+      players.post,
+      players.patch,
+      removal
+    ]) {
       expect(operation.security).deep.equals([{ bearer: [] }])
       expect(operation.description).includes('administrators')
       expect(Object.keys(operation.responses)).includes.members([

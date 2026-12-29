@@ -238,12 +238,16 @@ import {
   asSeasonPage,
   asSeasonPlayer,
   asSeasonPlayerPage,
+  asSeasonPlayersSaved,
   asSeasonRef,
   type CreateSeason,
+  type CreateSeasonPlayer,
   type SeasonDetail,
   type SeasonPage,
   type SeasonPlayer,
+  type SeasonPlayerChanges,
   type SeasonPlayerPage,
+  type SeasonPlayersSaved,
   type SeasonRef,
   type UpdateSeason
 } from './seasons'
@@ -7558,6 +7562,43 @@ export class TeamStationClient {
       `/seasons/${encodeURIComponent(id)}/players`,
       asSeasonPlayer,
       { userId }
+    )
+  }
+
+  /**
+   * Makes a player of this name in the season, or puts the one chosen among
+   * the league's players of that name in it: a 409 with `details.matches`
+   * (`SeasonPlayerMatch`) asks for that choice first. Sent again with its
+   * operation id, it answers the player it made.
+   */
+  async createSeasonPlayer(
+    id: string,
+    player: CreateSeasonPlayer
+  ): Promise<SeasonPlayer> {
+    return await this.request(
+      'POST',
+      `/seasons/${encodeURIComponent(id)}/players`,
+      asSeasonPlayer,
+      player
+    )
+  }
+
+  /**
+   * Adds and removes many at once: all of them, or none when it is refused.
+   * The same changes sent again with the same `key` are answered as they
+   * first were.
+   */
+  async saveSeasonPlayers(
+    id: string,
+    changes: SeasonPlayerChanges,
+    key?: string
+  ): Promise<SeasonPlayersSaved> {
+    return await this.request(
+      'PATCH',
+      `/seasons/${encodeURIComponent(id)}/players`,
+      asSeasonPlayersSaved,
+      changes,
+      key == null ? {} : { headers: { [IDEMPOTENCY_HEADER]: key } }
     )
   }
 

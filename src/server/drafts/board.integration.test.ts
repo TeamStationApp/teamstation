@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
@@ -337,6 +339,34 @@ describe('current assessment results in a separate draft pool', function () {
       'code',
       'badRequest'
     )
+  })
+  it('answers a receipt an older client left, whose player was made before matches were reviewed', async () => {
+    const name = { firstName: 'Rod', lastName: 'Carew' }
+    await f.h.db
+      .insertInto('creation_idempotency')
+      .values({
+        user_id: admin.userId,
+        key: JSON.stringify(['draft-player', id, 'old-form']),
+        body_hash: createHash('sha256')
+          .update(JSON.stringify(name))
+          .digest('hex'),
+        response: JSON.stringify({ userId: p })
+      })
+      .execute()
+    const before = (await board(admin)).players.length
+    const sent = { version, action: 'addPlayer', operationId: 'old-form' }
+    expect(
+      (await editDraftSetup(f.h.db, admin, f.leagueA, id, { ...sent, name }))
+        .userId
+    ).eq(p)
+    expect(
+      await editDraftSetup(f.h.db, admin, f.leagueA, id, {
+        ...sent,
+        name,
+        createDistinct: true
+      }).catch((e: unknown) => e)
+    ).property('code', 'conflict')
+    expect((await board(admin)).players).length(before)
   })
   it('collects both imported identities under their shared survivor while keeping the original two source links', async () => {
     const other = userIdOfGumbo(104)

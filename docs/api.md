@@ -623,6 +623,31 @@ everybody offered at that moment. A draft takes the same choice in setup:
 Whoever is added to an assessment or a draft, by hand or from a file or an
 import too, is added to its season.
 
+### Putting players in a season
+
+`POST /seasons/{seasonId}/players` puts one player in a season, for its league's
+administrators and their API keys (`league:write`). `{ userId }` names somebody
+the league has. `{ name: { firstName, lastName, birthDate? }, operationId }`
+makes a new player and keeps the birth date in the league's private registration.
+When the league already has players of that name it answers 409 with
+`details.matches`, each with whether they are `enrolled` in the season. Send the
+request again with `matchUserId` for one of them (and that match's
+`registrationVersion` when it has a birth date), or with `createDistinct: true` for
+somebody else of the same name. It answers 201 when the player was added and 200
+when they were in the season already. The same `operationId` and body again answer
+the same player; another body under that id is a 409.
+
+`PATCH /seasons/{seasonId}/players` takes `{ add, remove }`, two lists of user ids,
+5,000 together at most, and writes all of them or none: removals first, with the
+checks of `POST` and `DELETE`. A refusal begins with the player's name. It answers
+`{ added, removed }`, the ids it wrote. Send an `Idempotency-Key` header to be able
+to repeat a request whose answer was lost: the same lists under the same key are
+answered as they first were and write nothing. Without one, a removal that was made
+is refused the second time when the player is also on a team of the season. It costs
+one aggregate request, as one add does.
+
+### Picks and a season
+
 A pick claims its player for the season until it is undone, also once its draft
 is published. In the season's other drafts that player is among the board's
 `unavailablePlayerIds`, and `pickedElsewhere` names the draft; picking them is

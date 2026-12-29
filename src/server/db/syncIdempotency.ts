@@ -9,7 +9,8 @@ import type { Database } from './database'
 
 /**
  * `Idempotency-Key` on the three writes a phone queues while it has no
- * signal: a roster player made, a lineup saved, a live play posted.
+ * signal, a roster player made, a lineup saved and a live play posted, and on
+ * the Save of a season's players.
  *
  * A request that sends none is written as it always was. One that sends a
  * key stores what it was answered, by person and key: the key is claimed in
