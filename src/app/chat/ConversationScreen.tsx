@@ -42,6 +42,7 @@ import {
 } from './chatAttentionHistory'
 import {
   attentionBodyBelow,
+  type AttentionBodyBounds,
   attentionBodyViewed,
   attentionMessages,
   attentionReferences,
@@ -172,6 +173,14 @@ function readableNow(): boolean {
  */
 export const OPEN_RETRY_MS = 2000
 export const OPEN_TRIES = 8
+
+/**
+ * How long a pass that counts attention waits for each measure. One that lost
+ * a measure to its limit is made again with the next, longer because a busy
+ * phone can take the same time for each; after the last it is let be. A new
+ * pass starts from the first again: a measure is seldom late twice.
+ */
+const MEASURE_LIMITS_MS = [150, 300, 600, 1200, 2400]
 
 /**
  * How long an explicit jump's animated scroll may go without a scroll event
@@ -308,6 +317,8 @@ export function ConversationScreen(
   const [attentionFailed, setAttentionFailed] = useState(false)
   const [attentionCount, setAttentionCount] = useState(0)
   const attentionTargets = useRef<string[]>([])
+  /** Where in its row the body of a message in the count was last measured. */
+  const attentionPlaces = useRef(new Map<string, AttentionBodyBounds>())
   const discovering = useRef(false)
   const retryDiscovery = useRef(false)
   const discoveryPaused = useRef(false)
@@ -2437,18 +2448,27 @@ export function ConversationScreen(
     else if (passed) pendingManualPass.current.past = true
     // Capturing input and the bubbling ScrollView callback share one observation.
     const manualPast = pendingManualPass.current.past
-    const targets = attentionMessages(raw, userId, session)
+    const superseded = (): boolean =>
+      generation !== visibilityGeneration.current ||
+      !mounted.current ||
+      !paneActive.current ||
+      session !== attentionSession.current ||
+      !session.complete ||
+      initialFollow.current ||
+      discovering.current ||
+      menuReading.current != null
     const measure = async (
-      node: React.ComponentRef<typeof View> | null | undefined
-    ): Promise<{ top: number; height: number } | undefined> =>
+      node: React.ComponentRef<typeof View> | null | undefined,
+      limit: number
+    ): Promise<{ top: number; height: number } | 'late' | undefined> =>
       await new Promise(resolve => {
         if (node == null) {
           resolve(undefined)
           return
         }
         const timer = setTimeout(() => {
-          resolve(undefined)
-        }, 150)
+          resolve('late')
+        }, limit)
         node.measureInWindow((_x, top, width, height) => {
           clearTimeout(timer)
           resolve(
@@ -2458,9 +2478,12 @@ export function ConversationScreen(
           )
         })
       })
-    ;(async () => {
-      const frame = await measure(viewport.frame.current)
-      if (frame == null) return
+    /** One pass; whether a measure came too late and it is to be made again. */
+    const pass = async (limit: number): Promise<boolean> => {
+      const frame = await measure(viewport.frame.current, limit)
+      if (frame === 'late') return !superseded()
+      if (frame == null) return false
+      const targets = attentionMessages(raw, userId, session)
       const area = {
         top: frame.top + viewport.readableTop,
         bottom: frame.top + frame.height - contentBottom
@@ -2468,29 +2491,42 @@ export function ConversationScreen(
       const measured = await Promise.all(
         targets.map(async target => ({
           target,
-          body: await measure(bodyRefs.current.get(target.id))
+          body: await measure(bodyRefs.current.get(target.id), limit)
         }))
       )
-      if (
-        generation !== visibilityGeneration.current ||
-        !mounted.current ||
-        !paneActive.current ||
-        session !== attentionSession.current ||
-        !session.complete ||
-        initialFollow.current ||
-        discovering.current ||
-        menuReading.current != null
-      )
-        return
+      if (superseded()) return false
+      const late = measured.some(({ body }) => body === 'late')
       const below: string[] = []
       const readingBottom =
         scrolled.current.offset + frame.height - contentBottom
       for (const { target, body } of measured) {
+        const y = contentYOf(target.id)
+        // A body not measured yet starts no higher than its row.
+        const place = attentionPlaces.current.get(target.id) ?? {
+          top: 0,
+          height: 24
+        }
+        // A count that shows holds while a body in it is late: the next pass
+        // measures it again, and a badge that left and came back would blink.
+        // One the reader has reached is let go: the badge would lead to it
+        // again.
+        if (
+          body === 'late' &&
+          limit !== MEASURE_LIMITS_MS.at(-1) &&
+          attentionTargets.current.includes(target.id) &&
+          (y == null ||
+            attentionBodyBelow(
+              { ...place, top: y + place.top },
+              { top: scrolled.current.offset, bottom: readingBottom }
+            ))
+        ) {
+          below.push(target.id)
+          continue
+        }
         // A row the virtualized window has not mounted is never viewed. One
         // laid out below the reading band still waits there; cached rows
         // before the visible history frontier are not laid out at all.
-        if (body == null) {
-          const y = contentYOf(target.id)
+        if (body == null || body === 'late') {
           if (
             y != null &&
             y > readingBottom &&
@@ -2509,12 +2545,24 @@ export function ConversationScreen(
           continue
         if (attentionBodyViewed(body, area, manualPast))
           session.seen.add(target.id)
-        else if (attentionBodyBelow(body, area)) below.push(target.id)
+        else if (attentionBodyBelow(body, area)) {
+          below.push(target.id)
+          if (y != null)
+            attentionPlaces.current.set(target.id, {
+              top: body.top - frame.top + scrolled.current.offset - y,
+              height: body.height
+            })
+        }
       }
-      if (pendingManualPass.current.offset === offset)
+      // A body late to the last leaves the reader's pass to a later refresh.
+      if (!late && pendingManualPass.current.offset === offset)
         pendingManualPass.current.past = false
       attentionTargets.current = below
       setAttentionCount(below.length)
+      return late
+    }
+    ;(async () => {
+      for (const limit of MEASURE_LIMITS_MS) if (!(await pass(limit))) return
     })().catch(() => undefined)
   }
   useEffect(() => {
@@ -2566,6 +2614,7 @@ export function ConversationScreen(
       return
     }
     session.complete = false
+    attentionTargets.current = []
     setAttentionCount(0)
     if (discoveryPaused.current) {
       setAttentionLoading(false)
@@ -3334,6 +3383,7 @@ export function ConversationScreen(
     (view.messages.length === 0 && !view.earlierLost)
   const historyHeaderRow = (
     <View
+      testID="chat-history-header"
       style={{
         gap: theme.rem(theme.spaceSmRem),
         paddingBottom:

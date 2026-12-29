@@ -31,6 +31,9 @@
 - fixed: Tests: the messages and fades of the week of schedule blocks are checked on a steady clock, instead of failing on a busy test machine
 - fixed: Tests: the chat spotlight's short fade under Reduce Motion is checked on a steady clock, instead of failing on a busy test machine
 - fixed: Tests: the check that an opponent's full names stay hidden on the scoring roster waits for the roles to be read and for the scorer's own list to fade out, instead of failing on a busy test machine
+- fixed: Tests: the tests of Cancel in Game roster have as long as the rest of their run, instead of failing on a busy test machine
+- fixed: Tests: the test of the offline banner counts only the edits sent, not the app's usage events, instead of failing on a busy test machine
+- fixed: In a chat, the count of new mentions below and the messages marked as read come right on a slow or busy device, instead of staying wrong until the next scroll
 - fixed: In the phone apps, buttons draw their icons whole, instead of losing a sliver off the bottom of icons such as Share and the settings gear
 - changed: On the web, what fades in place of something else, such as an icon, a label or a message, slows to a stop instead of fading at a constant rate
 - changed: Test infrastructure: the runner uses Mason's 2.14.0 client, and a test can set reduced motion and a phone's safe-area insets on a shared mesh browser through Mason's own emulation; a test that also reads the page's network log stays blocked until Mason releases one

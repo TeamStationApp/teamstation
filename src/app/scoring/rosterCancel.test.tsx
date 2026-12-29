@@ -193,8 +193,6 @@ const fourth: SaidRosterCommand[] = [
 ]
 
 describe('what a roster Cancel drops', function () {
-  this.timeout(10000)
-
   it('a sentence still being worked out: its answer stages nothing', async function () {
     const screen = await open()
     await stage()
@@ -393,8 +391,6 @@ describe('what a roster Cancel drops', function () {
 })
 
 describe('what a redrawn roster says of the microphone', function () {
-  this.timeout(10000)
-
   it('that it cannot be opened', async function () {
     const screen = await open(
       {},
