@@ -642,7 +642,7 @@ async function settle(web: PlayerWeb): Promise<TileTime[]> {
  * A drag along the bottom row scrubs, a drag above it does nothing, a hold
  * crawls, a hold on a tile picks it up, and (with a mouse) Right tapped
  * skips ten seconds. The touch run's pointer reads as a finger's
- * (`playerBeforeLoad`'s `touchPointer`): maestro-d's web driver sends a
+ * (`playerScript`'s `touchPointer`): maestro-d's web driver sends a
  * mouse's.
  */
 function gestures(touch: boolean) {

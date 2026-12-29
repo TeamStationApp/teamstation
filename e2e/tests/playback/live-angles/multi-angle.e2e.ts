@@ -269,6 +269,12 @@ async function liveTiles(ctx: HarnessContext): Promise<void> {
       }
     )
     await pause(1000)
+    // Each reading counts the seeks of its last five seconds, so the first
+    // waits until the page has counted for that long.
+    await page.waitForFunction(
+      `performance.now() - window.__seeksFrom >= 5000`,
+      { timeout: 30_000 }
+    )
 
     const opening = (await read(web)).slice(0, 2)
     const behind = opening.map(one =>
