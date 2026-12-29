@@ -125,7 +125,9 @@ export async function rosterEditFixture(
       await admin.query(`drop database if exists ${name}`)
     })
     await createMigratedDatabase(admin, name, migrations)
-    const pool = new Pool({ connectionString: url.href })
+    // Ten runs at once share a cluster of 100 connections: at the default ten
+    // each they ran out, and a read was refused.
+    const pool = new Pool({ connectionString: url.href, max: 5 })
     let endDatabase = async (): Promise<void> => {
       await pool.end()
     }

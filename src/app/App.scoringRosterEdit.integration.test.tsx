@@ -1,7 +1,7 @@
 import { mock } from 'node:test'
 
 import { expect } from 'chai'
-import { describe, it } from 'mocha'
+import { beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 
@@ -25,18 +25,28 @@ const settle = async (): Promise<void> => {
     await new Promise(resolve => setTimeout(resolve, 80))
   })
 }
+/**
+ * The first control whose label starts with `label` that a person could press:
+ * neither disabled, nor in what is hidden or on its way out.
+ */
+const pressable = (label: string): HTMLElement | undefined =>
+  [
+    ...document.querySelectorAll<HTMLElement>(
+      '[role="button"], [role="tab"], [role="radio"], [role="checkbox"]'
+    )
+  ].find(
+    node =>
+      node.getAttribute('aria-label')?.startsWith(label) === true &&
+      node.getAttribute('aria-disabled') !== 'true' &&
+      node.closest('[aria-hidden="true"]') == null &&
+      getComputedStyle(node).pointerEvents !== 'none'
+  )
+/** Presses `label` once a person could: until then a press does nothing. */
 const press = async (label: string): Promise<void> => {
-  const find = (): HTMLElement | undefined =>
-    [
-      ...document.querySelectorAll<HTMLElement>(
-        '[role="button"], [role="tab"], [role="radio"], [role="checkbox"]'
-      )
-    ].find(node => node.getAttribute('aria-label')?.startsWith(label) === true)
-  // Returning from Settings reloads the roster; wait for its actual row.
-  await waitFor(() => find() != null)
-  const element = find()
-  expect(element, label).not.equals(undefined)
+  await waitFor(() => pressable(label) != null, `"${label}" to press`)
   await act(async () => {
+    const element = pressable(label)
+    expect(element, label).not.equals(undefined)
     element!.click()
   })
   await settle()
@@ -86,22 +96,36 @@ const slotOf = (name: string): string | null =>
     .querySelector(`[aria-label="Reorder ${name}"]`)
     ?.getAttribute('data-roster-target') ?? null
 /**
- * Moves a batter down one place with the keyboard: after the first pitch the
- * lineup offers no removal, so this is the draft's change.
+ * Moves a batter down one place with the keyboard, and answers the slot it
+ * then stands in: after the first pitch the lineup offers no removal, so this
+ * is the draft's change.
  */
 const moveDown = async (name: string): Promise<string | null> => {
-  const was = slotOf(name)
-  const row = document.querySelector<HTMLElement>(
-    `[aria-label="Reorder ${name}"]`
-  )!
-  for (const key of ['Enter', 'ArrowDown', 'Enter'])
+  const row = (): HTMLElement | null =>
+    document.querySelector<HTMLElement>(`[aria-label="Reorder ${name}"]`)
+  const send = async (key: string): Promise<void> => {
     await act(async () => {
-      row.dispatchEvent(
+      // Found for each key: the lineup may be drawn again between two.
+      row()!.dispatchEvent(
         new window.KeyboardEvent('keydown', { key, bubbles: true })
       )
     })
-  await waitFor(() => slotOf(name) !== was)
-  return was
+  }
+  await waitFor(() => row() != null, `${name}'s row in the lineup`)
+  const was = slotOf(name)
+  await send('Enter')
+  await waitFor(
+    () =>
+      row()?.getAttribute('aria-description')?.startsWith('Grabbed') === true,
+    `${name}'s row to be grabbed`
+  )
+  await send('ArrowDown')
+  await send('Enter')
+  await waitFor(() => {
+    const slot = slotOf(name)
+    return slot != null && slot !== was
+  }, `${name} to leave slot ${was}`)
+  return slotOf(name)
 }
 const type = async (label: string, value: string): Promise<void> => {
   await waitFor(() => document.querySelector(`[aria-label="${label}"]`) != null)
@@ -119,15 +143,41 @@ const type = async (label: string, value: string): Promise<void> => {
   await settle()
 }
 
+/** The test that runs, and when it began: `waitFor` ends inside its time. */
+let running: { test: Mocha.Runnable; startedAt: number } | undefined
+
 /**
- * Waits until `check` holds, however long a loaded machine takes. It gives
- * up only just inside the test's own timeout (`this.timeout` below), so a
- * check that never holds fails here and stops polling.
+ * Waits until `check` holds, however long a loaded machine takes. It gives up
+ * after 50 s, or 5 s before the running test's own timeout when that is
+ * sooner, so a check that never holds fails in its own test, with time to
+ * clean up. The timeout is read at each wait: a test that raises its own keeps
+ * the longer time. The error says `what` was waited for and what the page
+ * showed.
  */
-const waitFor = async (check: () => boolean): Promise<void> => {
-  const deadline = performance.now() + 50000
-  while (!check() && performance.now() < deadline) await settle()
-  expect(check()).equals(true)
+const waitFor = async (
+  check: () => boolean,
+  what = check.toString()
+): Promise<void> => {
+  let deadline = performance.now() + 50_000
+  const timeout = running?.test.timeout() ?? 0
+  // No timeout is 0.
+  if (running != null && timeout > 0)
+    deadline = Math.min(deadline, running.startedAt + timeout - 5000)
+  while (!check()) {
+    if (performance.now() >= deadline)
+      throw new Error(
+        [
+          `Waited in vain for ${what}`,
+          `route ${JSON.stringify(currentRoute())}`,
+          `text ${(document.body.textContent ?? '').slice(0, 1500)}`,
+          `labels ${[...document.querySelectorAll('[aria-label]')]
+            .map(node => node.getAttribute('aria-label'))
+            .join(' | ')
+            .slice(0, 1500)}`
+        ].join('\n')
+      )
+    await settle()
+  }
 }
 /**
  * The app on a game's scoring screen, with the game's page beneath it in the
@@ -195,19 +245,28 @@ const openEditor = async (): Promise<void> => {
 }
 
 /**
- * Waits for the open editor's roster after Back. The sheet reads the roles
- * again behind the rows it shows, and until that lands a row ignores a press.
+ * Waits for the open editor's roster. The sheet reads the roles again behind
+ * the rows it shows, and until that lands a row ignores a press.
  */
 const rosterReady = async (): Promise<void> => {
   await waitFor(
     () =>
       document.body.textContent?.includes('Tap player to edit.') === true &&
-      [...document.querySelectorAll('[role="button"][aria-label]')].some(
-        node =>
-          node.getAttribute('aria-label')?.startsWith('Mookie Betts,') ===
-            true && node.getAttribute('aria-disabled') !== 'true'
-      )
+      pressable('Mookie Betts,') != null,
+    "the roster, with Mookie Betts's row to press"
   )
+}
+/** Opens Mookie Betts's page from the roster. */
+const openMookie = async (): Promise<void> => {
+  await rosterReady()
+  await press('Mookie Betts,')
+  await waitFor(() => currentRoute().name === 'player', "the player's page")
+}
+/** Back from a player's page to the roster it was opened from. */
+const backToRoster = async (): Promise<void> => {
+  await press('Back')
+  await waitFor(() => currentRoute().name === 'scoreGame', 'the scoring screen')
+  await rosterShown()
 }
 
 /** The history entry on show, by the index the app gave it. */
@@ -482,6 +541,9 @@ describe('actual App scoring player Settings return', function () {
   this.timeout(60000)
   // The Shell reads the account's chat age on mount: confirmed here.
   confirmedChatAgeHooks()
+  beforeEach(function () {
+    running = { test: this.currentTest!, startedAt: performance.now() }
+  })
   for (const role of ['scorekeeper', 'admin'] as const) {
     it(`defaults a home-only ${role} to the home roster and retains their chosen side after Settings`, async function () {
       await withScoringApp(
@@ -1513,102 +1575,95 @@ describe('actual App scoring player Settings return', function () {
     }
   })
 
-  // Skipped while it times out intermittently, stuck in press() on a blank
-  // scoring screen; integration runs are required on every PR. Fix and
-  // re-enable: https://github.com/TeamStationApp/teamstation/issues/280
-  it.skip('accepts a late Save after Back, rejects an older roster read, recovers refresh failures and clears revoked names', async function () {
-    const fixture = await rosterEditFixture('http://127.0.0.1:1', 0)
-    showRoute({ name: 'scoreGame', gameId: fixture.gameId }, true)
-    const host = document.createElement('div')
-    document.body.append(host)
-    const root = createRoot(host)
-    try {
-      await act(async () => {
-        root.render(<App apiBaseUrl={fixture.url + '/api/v1'} />)
-      })
-      // However long a loaded machine takes.
-      await waitFor(
-        () => document.querySelector('[aria-label="Open scoring menu"]') != null
-      )
-      await press('Open scoring menu')
-      await press('Set Team Rosters')
-      await press('Roster')
-      await press('Mookie Betts,')
+  it('accepts a late Save after Back, rejects an older roster read, recovers refresh failures and clears revoked names', async function () {
+    const failed = 'Unable to refresh the roster.'
+    const saved = (): boolean =>
+      document.querySelector('[aria-label^="Mookie Betts, jersey 15"]') != null
+    await withScoringApp(async fixture => {
+      const traced = (start: string, from = 0): string[] =>
+        fixture.trace.slice(from).filter(line => line.startsWith(start))
+      await openEditor()
+      await openMookie()
       await type('Jersey number', '15')
       fixture.pauseSettings(true)
       await press('Save')
+      await waitFor(
+        () => traced('Pending settings PUT').length > 0,
+        'the save to be held'
+      )
       fixture.pauseRosterReads(true)
       await press('Back')
-      // However long a loaded machine takes.
-      await waitFor(() =>
-        fixture.trace.some(line => line.startsWith('Captured roster GET'))
+      // Both teams', or the later one would be let through below.
+      await waitFor(
+        () =>
+          ['away', 'home'].every(
+            side =>
+              traced(`Captured roster GET /api/v1/teams/${side}/`).length > 0
+          ),
+        'both roster reads to be held'
       )
-      expect(
-        fixture.trace.some(line => line.startsWith('Captured roster GET'))
-      ).equals(true)
-      // Keep the captured stale read held while permitting fresh reads.
+      // Keep the captured stale reads held while permitting fresh ones.
       fixture.pauseRosterReads(false, false)
       fixture.pauseSettings(false)
-      // However long a loaded machine takes.
-      await waitFor(
-        () =>
-          document.querySelector('[aria-label^="Mookie Betts, jersey 15"]') !=
-          null
-      )
-      expect(
-        document.querySelector('[aria-label^="Mookie Betts, jersey 15"]')
-      ).not.equals(null)
+      await waitFor(saved, 'jersey 15 on the roster')
+      const answered = traced('GET /api/v1/teams/').length
+      const held = traced('Captured roster GET').length
       fixture.pauseRosterReads(false)
+      await waitFor(
+        () => traced('GET /api/v1/teams/').length >= answered + held,
+        'the held roster reads to be answered'
+      )
       await settle()
       await settle()
-      expect(
-        document.querySelector('[aria-label^="Mookie Betts, jersey 15"]')
-      ).not.equals(null)
-      await press('Mookie Betts,')
-      fixture.rosterFailure(true)
-      // Back slides the player off before the scorer's refresh answers.
-      await press('Back')
-      await waitFor(
-        () =>
-          document.body.textContent?.includes(
-            'Unable to refresh the roster.'
-          ) === true
-      )
-      expect(document.body.textContent).includes(
-        'Unable to refresh the roster.'
-      )
-      expect(document.body.textContent).includes('Mookie Betts')
-      fixture.rosterFailure(false)
-      await press('Retry loading roster')
-      expect(document.body.textContent).not.includes(
-        'Unable to refresh the roster.'
-      )
-      await fixture.roles([])
-      await press('Mookie Betts,')
-      await press('Back')
-      await waitFor(
-        () => document.body.textContent?.includes('Mookie Betts') === false
-      )
-      expect(
-        document.querySelector('[aria-label^="Mookie B, jersey 15"]')
-      ).not.equals(null)
-    } finally {
-      fixture.pauseSettings(false)
-      fixture.pauseRosterReads(false)
-      await act(async () => {
-        root.unmount()
-      })
-      host.remove()
-      await fixture.close()
-    }
-  })
+      expect(saved(), 'after the older reads').equals(true)
 
-  this.timeout(60000)
-  // Skipped while its keyboard reorder of Aaron Judge is intermittently
-  // dropped under load; integration runs are required on every PR. Fix and
-  // re-enable: https://github.com/TeamStationApp/teamstation/issues/280
-  it.skip('keeps the scoring session, roster draft and Undo across a light Settings save and both history directions', async function () {
-    const fixture = await rosterEditFixture('http://127.0.0.1:1', 0)
+      await openMookie()
+      await settingsShown()
+      fixture.rosterFailure(true)
+      await backToRoster()
+      await waitFor(
+        () => document.body.textContent?.includes(failed) === true,
+        'the failed refresh to be told'
+      )
+      expect(saved(), 'with the refresh failed').equals(true)
+      fixture.rosterFailure(false)
+      const from = fixture.trace.length
+      await press('Retry loading roster')
+      // The press clears the message before anything is read, so its leaving
+      // does not say that the reads succeeded.
+      await waitFor(
+        () =>
+          ['away', 'home'].every(side =>
+            traced(`GET /api/v1/teams/${side}/roster`, from).some(line =>
+              line.includes(' -> 200 ')
+            )
+          ),
+        'both rosters to be read again'
+      )
+      await rosterReady()
+      await settle()
+      await settle()
+      await waitFor(
+        () => !wordsOnPage().includes(failed),
+        'the failure to leave the page'
+      )
+
+      await rosterReady()
+      await fixture.roles([])
+      await openMookie()
+      await backToRoster()
+      await waitFor(() => {
+        const words = wordsOnPage()
+        return (
+          document.querySelector('[aria-label^="Mookie B, jersey 15"]') !=
+            null &&
+          !words.includes('Mookie Betts') &&
+          words.includes('Player settings are unavailable for this team.')
+        )
+      }, 'the public name alone')
+    })
+  })
+  it('keeps the scoring session, roster draft and Undo across a light Settings save and both history directions', async function () {
     // eslint-disable-next-line @typescript-eslint/unbound-method -- Restored below and invoked with the live instance via apply.
     const original = ServerScoringSource.prototype.open
     let opens = 0
@@ -1616,98 +1671,74 @@ describe('actual App scoring player Settings return', function () {
       opens++
       return await original.apply(this, args)
     }
-    showRoute({ name: 'scoreGame', gameId: fixture.gameId }, true)
-    const host = document.createElement('div')
-    document.body.append(host)
-    const root = createRoot(host)
     try {
-      await act(async () => {
-        root.render(<App apiBaseUrl={fixture.url + '/api/v1'} />)
-      })
-      // However long a loaded machine takes.
-      await waitFor(
-        () => document.querySelector('[aria-label="Open scoring menu"]') != null
-      )
-      expect(opens).equals(1)
-      await press('Ball')
-      await press('Open scoring menu')
-      await press('Set Team Rosters')
-      const was = await moveDown('Aaron Judge')
-      await press('Roster')
-      await press('Mookie Betts,')
-      expect(currentRoute()).includes({
-        name: 'player',
-        userId: userIdOfGumbo(100),
-        onTeam: 'away',
-        tab: 'settings'
-      })
-      await waitFor(
-        () =>
-          document.body.textContent?.includes('JERSEY NUMBER') === true &&
-          document.body.textContent.includes('Mookie Betts')
-      )
-      expect(document.body.textContent)
-        .includes('JERSEY NUMBER')
-        .and.includes('Mookie Betts')
-      const scoring = JSON.stringify(fixture.stored())
-      await type('Jersey number', '12')
-      document.dispatchEvent(
-        new window.KeyboardEvent('keydown', { key: 'b', bubbles: true })
-      )
-      // Settings beside a team edits the jersey, positions and hands.
-      await press('Player position SS')
-      await press('Save')
-      expect(JSON.stringify(fixture.stored())).equals(scoring)
-      await press('Back')
-      await settle()
-      expect(currentRoute()).includes({
-        name: 'scoreGame',
-        gameId: fixture.gameId
-      })
-      expect(document.body.textContent).includes('Tap player to edit.')
-      await waitFor(
-        () =>
-          document.querySelector(
-            '[aria-label^="Mookie Betts, jersey 12, bats right, throws right"]'
-          ) != null
-      )
-      expect(
-        document.querySelector(
-          '[aria-label^="Mookie Betts, jersey 12, bats right, throws right"]'
+      await withScoringApp(async fixture => {
+        expect(opens).equals(1)
+        await press('Ball')
+        await waitFor(
+          () => fixture.stored().currentPlay != null,
+          'the pitch to be stored'
         )
-      ).not.equals(null)
-      expect(opens).equals(1)
-      await act(async () => {
-        window.history.forward()
-        await new Promise(resolve => setTimeout(resolve, 100))
+        await press('Open scoring menu')
+        await press('Set Team Rosters')
+        await press('Lineup')
+        const slot = await moveDown('Aaron Judge')
+        await press('Roster')
+        await openMookie()
+        expect(currentRoute()).includes({
+          name: 'player',
+          userId: userIdOfGumbo(100),
+          onTeam: 'away',
+          tab: 'settings'
+        })
+        await settingsShown()
+        const scoring = JSON.stringify(fixture.stored())
+        await type('Jersey number', '12')
+        await act(async () => {
+          document.dispatchEvent(
+            new window.KeyboardEvent('keydown', { key: 'b', bubbles: true })
+          )
+        })
+        // Settings beside a team edits the jersey, positions and hands.
+        await press('Player position SS')
+        await press('Save')
+        await backToRoster()
+        await waitFor(
+          () =>
+            document.querySelector(
+              '[aria-label^="Mookie Betts, jersey 12, bats right, throws right"]'
+            ) != null,
+          'jersey 12 on the roster'
+        )
+        expect(JSON.stringify(fixture.stored())).equals(scoring)
+        expect(opens).equals(1)
+        await act(async () => {
+          window.history.forward()
+        })
+        await waitFor(
+          () => currentRoute().name === 'player',
+          "Forward to the player's page"
+        )
+        expect(currentRoute()).includes({ userId: userIdOfGumbo(100) })
+        await settingsShown()
+        await press('Stats')
+        await backToRoster()
+        await rosterReady()
+        await press('Lineup')
+        await waitFor(
+          () => slotOf('Aaron Judge') != null,
+          "Aaron Judge's row in the lineup"
+        )
+        expect(slotOf('Aaron Judge')).equals(slot)
+        await press('Cancel')
+        await waitFor(
+          () => document.querySelector('[aria-label^="Undo Ball"]') != null,
+          'Undo Ball'
+        )
+        expect(opens).equals(1)
       })
-      await settle()
-      expect(currentRoute()).includes({
-        name: 'player',
-        userId: userIdOfGumbo(100)
-      })
-      await waitFor(
-        () => document.body.textContent?.includes('JERSEY NUMBER') === true
-      )
-      expect(document.body.textContent).includes('JERSEY NUMBER')
-      await press('Stats')
-      await press('Back')
-      await settle()
-      expect(currentRoute()).includes({ name: 'scoreGame' })
-      await press('Lineup')
-      expect(slotOf('Aaron Judge')).not.equals(was)
-      await press('Cancel')
-      expect(document.querySelector('[aria-label^="Undo Ball"]')).not.equals(
-        null
-      )
-      expect(opens).equals(1)
     } finally {
-      await act(async () => {
-        root.unmount()
-      })
-      host.remove()
       ServerScoringSource.prototype.open = original
-      await fixture.close()
     }
   })
   it('fills both lineups once the late rosters are read, and scores a new game', async function () {
