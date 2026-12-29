@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React from 'react'
+import React, { act } from 'react'
 import Animated from 'react-native-reanimated'
 
 import { propsAbove, propsOf } from '../../test/fiberProps'
@@ -47,6 +47,32 @@ describe('parent review cancellation', () => {
     await press('Cancel')
     expect(kept).equals(1)
     expect(broken).equals(0)
+  })
+  it('keeps the relationship on Back or Escape, but not while it is busy', async () => {
+    let kept = 0
+    const draw = async (busy: boolean): Promise<void> => {
+      await redraw(
+        <BreakParentSheet
+          preview={preview}
+          busy={busy}
+          onKeep={() => {
+            kept++
+          }}
+          onBreak={() => {}}
+        />
+      )
+    }
+    const back = async (): Promise<void> => {
+      await act(async () => {
+        propsOf<{ onRequestClose: () => void }>(Modal)[0].onRequestClose()
+      })
+    }
+    await draw(true)
+    await back()
+    expect(kept).equals(0)
+    await draw(false)
+    await back()
+    expect(kept).equals(1)
   })
   for (const { reduced, comes } of [
     { reduced: false, comes: 'slide' },
