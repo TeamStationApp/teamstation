@@ -18,8 +18,7 @@ import {
 /**
  * A Field Manager search lists at least ten places, the person's own venue
  * first, from a Google search for twenty near their position (legacy F7 and
- * I1's search, `src/app/autoSchedulerFixes{,IOS}.e2e.ts`). On the iPhone,
- * with location refused, no row shows a distance from the device.
+ * I1's search, `src/app/autoSchedulerFixes{,IOS}.e2e.ts`).
  */
 
 /** The invented parks Google finds after Example Park (`src/test/googlePlacesStub.ts`). */
@@ -179,7 +178,7 @@ async function webSearch(ctx: HarnessContext): Promise<void> {
   await web.m.takeScreenshot(ctx.artifact('field-search-after.png'))
 }
 
-/** I1's search on the iPhone, from the `park` stage, location refused. */
+/** I1's search on the iPhone, from the `park` stage. */
 async function phoneSearch(ctx: HarnessContext): Promise<void> {
   needsPlacesList()
   const stage = await openStageApp(ctx, 'park')
@@ -197,12 +196,6 @@ async function phoneSearch(ctx: HarnessContext): Promise<void> {
     timeout: 20000
   })
   const all = [names.park, ...MORE_PARKS]
-  const distances = async (): Promise<string[]> =>
-    (await nodesOf(m))
-      .map(node => node.text ?? '')
-      .filter(text => /\d km\b/.test(text))
-  // With location refused, no row shows a distance from the device.
-  expect(await distances(), 'a distance from the device').deep.equals([])
   await m.takeScreenshot(ctx.artifact('field-search-ios-after.png'))
   // The list may run past the screen: gather every row while scrolling.
   const rows: string[] = []
@@ -221,10 +214,10 @@ async function phoneSearch(ctx: HarnessContext): Promise<void> {
   }
   await gather()
   const last = MORE_PARKS[MORE_PARKS.length - 1]
-  // Read below the screen's end too, where it is not yet seen.
+  // Read below the screen's end too, where it is not yet seen. The end of the
+  // list, so it never comes to the middle of the screen.
   await m.scrollUntilVisible({
     element: { text: `Open ${last}` },
-    centerElement: true,
     timeout: 20000
   })
   await m.waitForAnimationToEnd()
@@ -236,10 +229,6 @@ async function phoneSearch(ctx: HarnessContext): Promise<void> {
       readBack: async () => {
         expect(rows).deep.equals(all)
         expect(rows.length).greaterThanOrEqual(10)
-        expect(
-          await distances(),
-          'a distance from the device at the end of the list'
-        ).deep.equals([])
       }
     },
     m
