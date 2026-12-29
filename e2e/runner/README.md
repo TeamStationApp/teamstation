@@ -59,7 +59,8 @@ npm run e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
    names, else Mason's `DEV_SPACE`: see "Stacks") and takes down after; per role a
    free physical device on a Mason node (see "Devices through Mason"), else
    a simulator where the spec allows one,
-   else it waits `deviceWaitMinutes` and blocks (a device another holder
+   else it waits `deviceWaitMinutes` (`deviceWaitBeforeStackMinutes`, 40, for
+   its first device when its stack comes after them) and blocks (a device another holder
    leases between the listing and the run's lease, `DEVICE_IN_USE`, is
    passed over for the next free match, else the role
    goes on as though none had been free), or, for a role `--lease` names,
@@ -443,7 +444,14 @@ commit, params: { seat: 'production' } }` (the seat a string: a branch other tha
   blocked saying so, and a run someone requested is followed. Each (commit, app,
   platform) build is obtained before any device is leased, so no device
   waits idle on Mason, except one the caller already holds (`--lease`): a
-  lone run obtains its own before its first lease,
+  lone run obtains its own before its first lease, and makes its pool stack
+  after its last one, so a run that gets no device makes no stack (the stack
+  comes first when the app is built for it, `teamstation-stack-<platform>`,
+  with `--allow-cloud`, as a cloud phone bills from its lease, or when no
+  place that can hold it has its image yet; a stack that devices wait for
+  goes where its image is, before a VM host without it, and one not up 30
+  minutes after the last device was leased, when one is a shared phone, lets
+  them go and blocks),
   and a sweep obtains every build its Mac items install once, beside its
   stacks, before its Mac pass, and hands them to its runs. One run per
   commit and workflow serves every build of a run, or of a sweep: the
@@ -700,6 +708,23 @@ secret (`<bucket>/<region>`, runner name `devSpace`). With neither, nothing
 is made: `secret devSpace is not among Mason's teamstation-e2e secrets
 (DEV_SPACE)`, exit 2. `--services`' keys are testing secrets, fetched
 from Mason unless handed over on stdin.
+
+A commit's server and web app are built once. The first stack of a commit
+runs `npm run build` and `npm run build.web` and, once it is up, keeps the
+result in the testing Space, `stack-app-builds/<recipe>/<commit>.tgz`
+(`stacks/appBuild.mjs`); a later stack of the commit unpacks it instead, and
+the run's log says which. The machine moves the archive itself, by URLs
+signed for that one object, so it never holds the Space's key. A kept build
+names no stack: its build number is `<version>-e2e-<commit>`, and each stack
+writes its own media origins into the page's policy, and its own version into
+`build.json`, which `/health` answers. A stack with `log-collector`, whose web
+build carries its own DSN, makes its own build and keeps none. A kept build
+that is missing or damaged, or a Space that does not answer (30 seconds, and
+two minutes for the archive), costs only the time to build. Two stacks of a
+commit that come up together each build. A stack that keeps a build removes
+up to 20 older than two days. The recipe names the streamtest image, so a new
+image takes no build made on an older one. Raise the number in
+`appBuildRecipe` when what a build holds, or how it is made, changes.
 
 Each pool name's Caddy certificates (its own and its pages site's, with
 the ACME account) are kept between its stacks as one archive in the
@@ -1243,6 +1268,7 @@ state directory, `~/.config/teamstation-e2e/`. A `local.json` there, or
 
 | Setting                                                                                                              | Value                                                                                                                                                       |
 | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `deviceWaitBeforeStackMinutes`                                                                                       | 40: the wait for the first device of a lone run that makes its stack after its devices (`deviceWaitMinutes` for every other)                                |
 | `browserSlots`, `deviceWaitMinutes`, `leaseSeconds`, `stackSlots`, `simulatorSlots`, `aiBudgetUsd`, `judgeBudgetUsd` | 4, 20, 3600, 3, 2, 1, 1; `--browser-slots` sets a sweep's browser slots                                                                                     |
 | `apps`                                                                                                               | `teamstation-ios` and `teamstation-android`: `app.teamstation.develop`; `teamstation-tvos`: `app.teamstation.tv`                                            |
 | `mailbox`                                                                                                            | the test mailbox                                                                                                                                            |

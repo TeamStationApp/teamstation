@@ -8,6 +8,15 @@ export const RUN_RELEASE_GRACE_MS = 60_000
 /** How long a stopped lone run lets a stack teardown already under way go on past RUN_RELEASE_GRACE_MS before it exits. */
 export const STACK_TEARDOWN_GRACE_MS = 15 * 60_000
 
+/**
+ * How long a run waits for the hub to answer the releases of what it held
+ * before it goes on: a sweep's run past its ceiling, which usually hangs
+ * because the hub stopped answering, and a lone run whose stack is still to
+ * be taken down. The releases stay under way; a sweep's end also releases by
+ * holder any lease still held.
+ */
+export const RELEASE_TIMEOUT_MS = 120_000
+
 /** The exit code of a lone run a signal stopped: 128 and the signal's number. */
 // SIGHUP too: a closed terminal or tmux session, which npm run e2e relays.
 export const SIGNAL_EXIT_CODES = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 }

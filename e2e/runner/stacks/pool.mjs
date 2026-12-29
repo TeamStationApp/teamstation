@@ -48,8 +48,10 @@
 //     a Space name is never reused; Mason's reaper deletes it after its TTL.
 //
 // It deploys teamstation at --ref on the machine: a clone, `npm ci`, the
-// pinned FFmpeg, `npm run build`, `npm run build.web` with this server's media
-// origins, a serverConfig.json checked against the ref's own schema, the
+// pinned FFmpeg, the server and web build an earlier stack of the commit kept
+// in the testing Space, else `npm run build` and `npm run build.web`, kept for
+// the next one once the stack is up (appBuild.mjs), with this server's media
+// origins in its page's policy, a serverConfig.json checked against the ref's own schema, the
 // migrations, the API and the ingest, and, when the ref has
 // e2e/faults/server.ts, the fault server with its Places stand-in between
 // Caddy and the API, given the stack's DATABASE_URL for its seed route and
@@ -191,6 +193,12 @@ import { removeOwnFiles } from '../ownFiles.mjs'
 import { hide, rememberSecret } from '../redact.mjs'
 import { Blocked, remember, spaceKeyOf } from '../secrets.mjs'
 import { stackDomain, stackPool, testingSpace } from '../site.mjs'
+import {
+  appBuildIn,
+  appBuildStep,
+  appBuildStore,
+  keepAppBuildStep
+} from './appBuild.mjs'
 import { BUILDER_PORT, BUILDS_ROUTE, SERVE_ROUTE } from './builder.mjs'
 import { certificatesLocation, certificateStoreOf } from './certStore.mjs'
 import {
@@ -1375,6 +1383,10 @@ create extension if not exists citext;`
 `
 }
 
+/** The commit's own Rust toolchain, which its native builds need. */
+const RUST_TOOLCHAIN =
+  'if [ -d crates/chat-crypto ]; then (cd crates/chat-crypto && rustup toolchain install --no-self-update); fi'
+
 /**
  * What root runs on the machine. It arrives on ssh's stdin and is written to a
  * file of root's alone before it runs, so no secret is ever an argument, and
@@ -1396,6 +1408,8 @@ export function deployScript({
   sections,
   services = [],
   mediaBucket,
+  // The signed URLs of the commit's kept build (appBuild.mjs), `{ get, put }`; without them the stack makes its own.
+  appBuild,
   restarter = RESTARTER.source
 }) {
   // The analytics reader: a role of its own that may read analytics.events alone, as TeamStation's AnalyticsReader checks before each query.
@@ -1413,6 +1427,10 @@ export function deployScript({
   const servicesLine = `  # The services the stack supplies: what the ref's fault server names (mail capture, push capture, …), dictation-model when its stand-ins answer dictation, and each service the stack is brought up with.
   echo "services: $(curl -fsS --max-time 5 http://127.0.0.1:${FAULT_PORT}/__e2e/health | E2E_RUNNING="\${E2E_RUNNING:-}" node -e ${shellQuote(servicesProgram)})"
 `
+  const versionLine = `VERSION="$(node -p 'require("./package.json").version')-e2e-${stamp}-${sha.slice(0, 7)}"`
+  const mediaOriginsLines = `MEDIA_ORIGINS=""
+if [ -f src/deploy/mediaOrigins.mjs ]; then MEDIA_ORIGINS="$(node src/deploy/mediaOrigins.mjs serverConfig.json)"; fi
+echo "media origins: $MEDIA_ORIGINS"`
   return `set -euo pipefail
 # The script itself arrived under umask 077; what it writes is for the services to read.
 umask 022
@@ -1494,8 +1512,7 @@ const config = JSON.parse(require("fs").readFileSync("serverConfig.json", "utf8"
 const unknown = Object.keys(config).filter(key => !(key in asServerConfig.shape))
 if (unknown.length > 0) { console.error("serverConfig.json keys the schema does not name: " + unknown.join(", ")); process.exit(1) }
 asServerConfig(config)'
-if [ -d crates/chat-crypto ]; then (cd crates/chat-crypto && rustup toolchain install --no-self-update); fi
-
+${appBuild == null ? `${RUST_TOOLCHAIN}\n` : ''}
 step "ffmpeg"
 if [ -f scripts/testTools.mjs ] && grep -q "$(cat /opt/ffmpeg/sha256)" scripts/testTools.mjs; then
   install -d .test-tools && cp -a /opt/ffmpeg .test-tools/ffmpeg
@@ -1511,18 +1528,22 @@ decoders=$("$FFMPEG" -hide_banner -decoders)
 grep -q libx265 <<<"$encoders" || { echo "$FFMPEG has no libx265" >&2; exit 1; }
 grep -qw hevc <<<"$decoders" || { echo "$FFMPEG decodes no HEVC" >&2; exit 1; }
 
-step "npm run build"
-VERSION="$(node -p 'require("./package.json").version')-e2e-${stamp}-${sha.slice(0, 7)}"
+${
+  appBuild == null
+    ? `step "npm run build"
+${versionLine}
 # The build number is the deploy's whole version, as deploy.sh makes it: a web release names it, and the log collector keeps a version only when it starts with a digit.
 TS_BUILD_INFO=$(node -e 'const [buildNumber, ref, sha] = process.argv.slice(1); process.stdout.write(JSON.stringify({ app: "TeamStation", version: require("./package.json").version, buildNumber, branch: ref, commit: sha, builtAt: new Date().toISOString() }))' "$VERSION" ${shellQuote(ref)} ${sha})
 export TS_BUILD_INFO
 npm run build
 step "npm run build.web"
-MEDIA_ORIGINS=""
-if [ -f src/deploy/mediaOrigins.mjs ]; then MEDIA_ORIGINS="$(node src/deploy/mediaOrigins.mjs serverConfig.json)"; fi
-echo "media origins: $MEDIA_ORIGINS"
+${mediaOriginsLines}
 TS_MEDIA_ORIGINS="$MEDIA_ORIGINS"${webEnv} npm run build.web
-${prepares}printf '{"version": "%s", "commit": "%s", "deployedAt": "%s"}\\n' "$VERSION" ${sha.slice(0, 7)} "$(date -Iseconds)" >build.json
+`
+    : `${versionLine}
+${mediaOriginsLines}
+${appBuildStep({ sha, get: appBuild.get, toolchain: RUST_TOOLCHAIN })}`
+}${prepares}printf '{"version": "%s", "commit": "%s", "deployedAt": "%s"}\\n' "$VERSION" ${sha.slice(0, 7)} "$(date -Iseconds)" >build.json
 chown -R teamstation:teamstation ${SERVER.app}
 chmod -R g+rX,o-rwx ${SERVER.app}
 
@@ -1624,7 +1645,7 @@ fi
 ${PACK_CERTIFICATES}
 chmod 0600 /root/caddy-certs.tgz
 step "deployed ${sha.slice(0, 7)}"
-`
+${appBuild == null ? '' : keepAppBuildStep({ put: appBuild.put })}`
 }
 
 /**
@@ -1840,6 +1861,23 @@ export function contextOf(deps = {}) {
     }
     return homes
   }
+  const askSpace = testingSpaceOf({
+    env,
+    key: deps.testingSpaceKey,
+    makeSpace: deps.spaceClient,
+    fetchFn: deps.fetchFn
+  })
+  // One client for the certificates and the kept builds; one that could not be made is asked for again.
+  let madeSpace
+  const space = async () => {
+    madeSpace ??= askSpace()
+    try {
+      return await madeSpace
+    } catch (error) {
+      madeSpace = undefined
+      throw error
+    }
+  }
   return {
     env,
     dirs,
@@ -1872,22 +1910,14 @@ export function contextOf(deps = {}) {
     readFile: deps.readFile ?? (file => readFileSync(file, 'utf8')),
     fetchFn: deps.fetchFn ?? fetch,
     // Where each name's certificate archive is kept: the testing Space, else TS_E2E_CERTIFICATES's directory (certStore.mjs).
-    certificates:
-      deps.certificates ??
-      certificateStoreOf({
-        env,
-        space: testingSpaceOf({
-          env,
-          key: deps.testingSpaceKey,
-          makeSpace: deps.spaceClient,
-          fetchFn: deps.fetchFn
-        })
-      })
+    certificates: deps.certificates ?? certificateStoreOf({ env, space }),
+    // The builds earlier stacks kept, by commit, in the testing Space (appBuild.mjs).
+    appBuilds: deps.appBuilds ?? appBuildStore(space)
   }
 }
 
 /**
- * The testing Space's client, for the certificate store: with `key` (the
+ * The testing Space's client, for the certificate store and the kept builds: with `key` (the
  * caller's `testingSpace` testing secret, or a function answering it) when
  * there is one, else with Mason's `testingSpace`, fetched from the Mason
  * target `env` names. Answers a function, asked when the store is first used.
@@ -2040,7 +2070,8 @@ export const nameOf = labels =>
  * made and throws. Answers the handle's path. `options.onLedger(id)` is told
  * the stack's id once its ledger is written, before anything is made; an
  * aborted `options.signal` stops it at its next step, and it takes down what
- * it made as on any failure.
+ * it made as on any failure. `options.onFailed()` is awaited before that
+ * teardown, for what the caller holds only for a stack that comes up.
  */
 export async function up(ctx, options) {
   const stop = () => options.signal?.throwIfAborted()
@@ -2109,6 +2140,11 @@ export async function up(ctx, options) {
     })
   } catch (error) {
     ctx.say(`up failed: ${message(error)}`)
+    try {
+      await options.onFailed?.()
+    } catch (failedError) {
+      ctx.say(message(failedError))
+    }
     ctx.say(`taking ${id} down`)
     try {
       await down(ctx, id)
@@ -2196,11 +2232,16 @@ export const builderOutside = (region, builder) =>
  * free pair, a VM host before a cloud region, whose machines are paid by the
  * hour; then one whose image is there already, else one whose image another
  * run is building, else one to build it in; of several alike, the one with
- * the most free pairs, then the lowest name. `refused` keeps why each place
+ * the most free pairs, then the lowest name. `imageFirst`, for a stack that
+ * devices are held for, puts a place whose image is there before one, a VM
+ * host too, whose image is still to be made. `refused` keeps why each place
  * already found unable to hold the stack is; with no other left, it blocks
  * naming them.
  */
-async function choosePlace(ctx, { pairs, wanted, tried, refused }) {
+async function choosePlace(
+  ctx,
+  { pairs, wanted, tried, refused, imageFirst = false }
+) {
   const places = placesOf(pairs, wanted, tried)
   const open = places.filter(({ names }) => names.length > 0)
   if (open.length === 0) throw noFreeName(ctx, pairs)
@@ -2236,10 +2277,36 @@ async function choosePlace(ctx, { pairs, wanted, tried, refused }) {
     )
   return choices.sort(
     (a, b) =>
+      (imageFirst ? a.rank - b.rank : 0) ||
       (a.host == null) - (b.host == null) ||
       a.rank - b.rank ||
       b.names.length - a.names.length
   )[0]
+}
+
+/**
+ * Whether devices may be leased before the stack is made: a place that can
+ * hold it now has its image, which `up` with `imageFirst` then takes. False,
+ * and said, when every such image is still to be made, which takes longer
+ * than devices are held for, or when no place can hold a stack, which `up`
+ * then blocks on at once. True when Mason could not be asked.
+ */
+export async function stackImageReady(ctx) {
+  try {
+    const pairs = await pairsOf(ctx)
+    const place = await choosePlace(ctx, {
+      pairs,
+      tried: new Set(),
+      refused: new Map(),
+      imageFirst: true
+    })
+    if (place.rank === 0) return true
+    ctx.say(`the stack's image is still to be made in ${place.place}`)
+    return false
+  } catch (error) {
+    ctx.say(`the stack's image was not found: ${message(error)}`)
+    return !(error instanceof Blocked)
+  }
 }
 
 /**
@@ -2250,7 +2317,7 @@ async function choosePlace(ctx, { pairs, wanted, tried, refused }) {
  * host that is full, away, or short of `STACK_DISK_GB`: `placeCannotMake`) or
  * whose free pairs other runs took is left for the next one. `onImage` is called once the first image is ready.
  */
-async function claim(ctx, { onImage, stop, wanted, ...options }) {
+async function claim(ctx, { onImage, stop, wanted, imageFirst, ...options }) {
   const { machines, say } = ctx
   const { id } = options.ledger
   const tried = new Set()
@@ -2261,7 +2328,13 @@ async function claim(ctx, { onImage, stop, wanted, ...options }) {
     const pairs = await pairsOf(ctx)
     namesInPool(ctx, pairs, wanted)
     if (wanted != null) wantedFree(pairs, wanted)
-    const place = await choosePlace(ctx, { pairs, wanted, tried, refused })
+    const place = await choosePlace(ctx, {
+      pairs,
+      wanted,
+      tried,
+      refused,
+      imageFirst
+    })
     const { region, image } = place
     say(
       `the stack is made in ${place.place}, where ${pairsAt(place)} can be used`
@@ -2441,6 +2514,7 @@ async function build(
       ledger,
       size,
       wanted: options.name,
+      imageFirst: options.imageFirst,
       ttlMinutes,
       initScript: initScriptOf(ufwRules('stack', benchIp)),
       onImage: publish,
@@ -2555,16 +2629,18 @@ async function build(
     },
     sections,
     services: asked,
-    mediaBucket: devSpace.bucket
+    mediaBucket: devSpace.bucket,
+    appBuild: await appBuildLinks(ctx, sha, webEnvOf(asked, { site }))
   })
   const deployed = await host.ssh(
-    'umask 077 && cat >/root/e2e-deploy.sh && bash /root/e2e-deploy.sh </dev/null >/root/e2e-deploy.log 2>&1; code=$?; rm -f /root/e2e-deploy.sh; grep -m1 "^faults: " /root/e2e-deploy.log; grep -m1 "^services: " /root/e2e-deploy.log; tail -n 40 /root/e2e-deploy.log; exit $code',
+    'umask 077 && cat >/root/e2e-deploy.sh && bash /root/e2e-deploy.sh </dev/null >/root/e2e-deploy.log 2>&1; code=$?; rm -f /root/e2e-deploy.sh; grep -m1 "^faults: " /root/e2e-deploy.log; grep -m1 "^services: " /root/e2e-deploy.log; grep -m1 "^app build: " /root/e2e-deploy.log; tail -n 40 /root/e2e-deploy.log; exit $code',
     script
   )
   if (deployed.code !== 0)
     throw new Error(
       `the deploy failed:\n${deployed.stdout.trim()}\n${deployed.stderr.trim()}`
     )
+  await sayAppBuild(ctx, sha, appBuildIn(deployed.stdout))
   const faults = /^faults: yes$/m.test(deployed.stdout)
   const replays = await replaying
   // A stack brought up with stream-publisher replays the cameras, or it is not up.
@@ -2935,6 +3011,44 @@ export async function openRtmpBench(ctx, { host, faults, benchIp }) {
       `rtmp-bench: ufw allow for ${address} failed: ${opened.stderr.trim()}`
     )
   return { address }
+}
+
+/**
+ * The signed URLs of the commit's kept build, or undefined for a stack whose
+ * build takes variables of its own (`webEnv`), or when the testing Space
+ * cannot be asked, which is said: such a stack makes its own build.
+ */
+async function appBuildLinks(ctx, sha, webEnv) {
+  if (Object.keys(webEnv).length > 0) return undefined
+  try {
+    const links = await ctx.appBuilds.links(sha)
+    Object.values(links).forEach(rememberSecret)
+    return links
+  } catch (error) {
+    ctx.say(
+      `the kept builds cannot be asked: ${message(error)}; this stack makes its own`
+    )
+    return undefined
+  }
+}
+
+/** Says what the deploy did for its build, and, once one was kept, removes the builds kept long enough; a removal that fails is said. */
+async function sayAppBuild(ctx, sha, build) {
+  if (build == null) return
+  const commit = sha.slice(0, 7)
+  ctx.say(
+    {
+      reused: `the build of ${commit} is one an earlier stack kept`,
+      kept: `built ${commit}, and kept the build for the next stack of it`,
+      made: `built ${commit}; the build was not kept`
+    }[build]
+  )
+  if (build !== 'kept') return
+  try {
+    await ctx.appBuilds.prune(ctx.clock())
+  } catch (error) {
+    ctx.say(`old kept builds were not removed: ${message(error)}`)
+  }
 }
 
 /** Where the deploy script finds a name's kept certificate archive, and packs Caddy's store again. */

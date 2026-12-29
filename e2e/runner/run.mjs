@@ -30,7 +30,12 @@
 //                run, with the services a stack is brought up with that the
 //                spec declares (real-dictation, on the caller's speech and anthropic keys;
 //                google-maps, on the caller's googleMaps key; or both);
-//                its dump worlds restored and migrated
+//                its dump worlds restored and migrated. A run that makes
+//                its own stack and needs a device makes it within step 7,
+//                once its builds are obtained and its devices leased, so
+//                one that gets no device makes none; not when an app is
+//                built for the stack, or --allow-cloud may lease a phone
+//                that bills by the minute
 //   7 devices    per role the device its caller holds a lease on (--lease),
 //                checked again and driven under that lease, which the run
 //                never renews or releases, else
@@ -163,7 +168,7 @@ import {
   TARGET_VARS,
   writeHandover
 } from './handover.mjs'
-import { ABANDONED } from './held.mjs'
+import { ABANDONED, RELEASE_TIMEOUT_MS } from './held.mjs'
 import { HubWatch } from './hubOutage.mjs'
 import { loadCheckout, loadMasonClient, MASON_CLIENT } from './load.mjs'
 import {
@@ -220,6 +225,7 @@ import {
   readLedgers,
   serviceSecrets,
   SIZE,
+  stackImageReady,
   stopStackComingUp,
   up
 } from './stacks/pool.mjs'
@@ -283,6 +289,8 @@ const stampNow = date =>
  * inside the stop's own grace (held.mjs RUN_RELEASE_GRACE_MS).
  */
 export const STACK_STOP_WAIT_MS = 30_000
+/** How long a run holds its devices for a stack that is not up yet, before it lets them go and blocks: a stack whose image is there is up in about 12 minutes, 18 at the slowest. Restoring a scenario's dump worlds comes after it and is not in it. */
+export const STACK_UP_HELD_MS = 30 * 60_000
 
 export const newRunId = (date = new Date(), pid = process.pid) =>
   `${stampNow(date)}-${pid}`
@@ -598,6 +606,7 @@ async function procureRole(
     assigned,
     specFile,
     checkout,
+    waitMinutes,
     maxDevices = {},
     holding = {},
     excluded,
@@ -737,7 +746,7 @@ async function procureRole(
       ? ''
       : ` (excluded: ${[...excluded].join(', ')})`
   return await waitForDevice(take, role.needs, {
-    minutes: config.deviceWaitMinutes,
+    minutes: waitMinutes,
     clock,
     sleep,
     hubs,
@@ -1369,7 +1378,36 @@ async function runScoped(options, deps, containment) {
           `stack ${handle.id}'s machine ${handle.machine} is ${machine?.state ?? "not this key's, or gone"}`
         )
       say(`stack ${handle.id} (${handle.name}) at ${handle.origin}`)
-    } else if (needs.stack === 'isolated') {
+    }
+    // The releases of the devices the run holds, which a stack made after them goes behind (bringUp).
+    const deviceReleases = []
+    // Whether one of them is a physical device this run leased, which other runs wait for: not its caller's, nor a simulator made for it.
+    let holdsShared = false
+    // Waits so long for the hub to answer them and no longer: the stack's teardown comes after, and is not kept from it.
+    const letDevicesGo = async () => {
+      const waitMs = deps.deviceReleaseWaitMs ?? RELEASE_TIMEOUT_MS
+      let timer
+      const late = await Promise.race([
+        Promise.all(
+          deviceReleases.map(release =>
+            release().catch(error =>
+              say(`a device was not released: ${error.message}`)
+            )
+          )
+        ).then(() => false),
+        new Promise(resolve => {
+          timer = setTimeout(() => resolve(true), waitMs)
+        })
+      ])
+      clearTimeout(timer)
+      if (late)
+        say(
+          `the hub did not answer a device's release in ${waitMs / 1000} s: going on without it`
+        )
+    }
+    // Brings up the run's own pool stack.
+    const bringUp = async () => {
+      step = { phase: 'prepare' }
       const label = options.label ?? labelFromBranch(branch ?? '')
       const services = broughtUpWith(needs.services)
       say(
@@ -1415,17 +1453,32 @@ async function runScoped(options, deps, containment) {
         // An up that answers after that: taken down again in finally.
         if (outcome === 'late') letGo = true
       }
-      // A teardown under way: a lone run's stop lets it finish past its release grace (cli.mjs stopOnSignals).
+      // The devices leased before it are let go of first, since taking it down takes a while; each release runs once.
+      const releaseAfterDevices = async () => {
+        if (!made) stopUp.abort()
+        await letDevicesGo()
+        await releaseStack()
+      }
+      // A teardown under way from the stop's first moment, a hub slow to release a device included: a lone run's
+      // stop lets it finish past its release grace (cli.mjs stopOnSignals), so the stack's machine is not left up.
       releases.push(async () => {
-        const work = releaseStack()
+        const work = releaseAfterDevices()
         deps.held?.noteTeardown?.(work)
         await work
       })
-      // The dev Space that holds e2e-fixtures/synthetic: --dev-space's, else Mason's DEV_SPACE; without either, up makes nothing.
-      const devSpace = devSpaceFrom(options.devSpace, secrets)
       say(
         `dev Space: ${options.devSpace == null ? "Mason's DEV_SPACE" : '--dev-space'}`
       )
+      // Devices other runs wait for are let go when the stack they are held for does not come up, and the up stopped at its next step.
+      const heldMs = deps.stackUpHeldMs ?? STACK_UP_HELD_MS
+      let heldTooLong = false
+      let heldTimer
+      if (holdsShared)
+        heldTimer = setTimeout(() => {
+          heldTooLong = true
+          stopUp.abort()
+          letDevicesGo()
+        }, heldMs)
       const upping = (deps.stackUp ?? up)(poolCtx, {
         ref: commit,
         label,
@@ -1434,29 +1487,46 @@ async function runScoped(options, deps, containment) {
         devSpace,
         ...(services.length === 0 ? {} : { services, secrets: stackSecrets }),
         signal: stopUp.signal,
-        onLedger: registered
+        // No device waits for an image to be made while another place has one.
+        imageFirst: deviceReleases.length > 0,
+        onLedger: registered,
+        // A stack that fails is taken down by up itself, which takes minutes: no device waits for that, and it is that failure the run reports, not the limit.
+        onFailed: async () => {
+          clearTimeout(heldTimer)
+          await letDevicesGo()
+        }
       })
       upping.then(
         () => settleUp(((made = true), 'up')),
         () => settleUp(((failedAlone = !stopUp.signal.aborted), 'failed'))
       )
+      const notUp = () =>
+        new Blocked(
+          `the stack was not up ${Math.round(heldMs / 60_000)} minutes after the run's devices were leased, so they were let go; bring one up first (stack up) and name it with --stack`
+        )
       let file
       try {
         file = await upping
       } catch (error) {
+        if (heldTooLong) throw notUp()
         if (stopUp.signal.aborted)
           throw new Blocked('stopped by a signal while its stack came up')
         throw error
+      } finally {
+        clearTimeout(heldTimer)
       }
       await upSettled
       handleFile = file
       handle = JSON.parse(readFileSync(file, 'utf8'))
       registered(handle.id)
       if (letGo) releases.push(takeDown)
+      if (heldTooLong) throw notUp()
       if (stopped())
         throw new Blocked('stopped by a signal while its stack came up')
     }
-    if (handle != null) {
+    // The stack's services checked, and the scenario's worlds restored on it.
+    const readyStack = async () => {
+      if (handle == null) return
       for (const service of needs.services) {
         if (!(handle.services ?? []).includes(service))
           throw new Blocked(`the stack does not supply ${service}`)
@@ -1480,6 +1550,36 @@ async function runScoped(options, deps, containment) {
         signal: deps.held?.abandoned?.signal
       })
       deps.held?.enter?.('setup')
+    }
+    // Phones are few and stacks are not: a run that makes its own stack and needs a device obtains its builds, then leases its
+    // devices, and only then makes the stack, so one that gets no device makes none. The stack comes first when a role's app is
+    // built for it (its seat is the stack's host), when a role may take a cloud phone, which bills from its lease, or when
+    // its image has to be made, which takes longer than a device is held for (below, before the first lease).
+    const ownStack =
+      needs.stack === 'isolated' &&
+      options.stackHandle == null &&
+      options.stack == null
+    // The dev Space that holds e2e-fixtures/synthetic: --dev-space's, else Mason's DEV_SPACE; without either, up makes nothing.
+    // Read before any build or lease, which one that cannot be read would waste.
+    const devSpace = ownStack
+      ? devSpaceFrom(options.devSpace, secrets)
+      : undefined
+    const builtForStack = role => {
+      const suffix = roleSuffix(role)
+      const second = installs[role.role]?.[1]
+      return [
+        kindOf(role.role, suffix),
+        second == null ? undefined : `${second}-${suffix}`
+      ].some(kind => APP_VARIANTS[kind]?.stackSeat === true)
+    }
+    let stackLast =
+      ownStack &&
+      surfaceNeeds.devices.length > 0 &&
+      (config.allowCloud ?? false) === false &&
+      !surfaceNeeds.devices.some(builtForStack)
+    if (!stackLast) {
+      if (ownStack) await bringUp()
+      await readyStack()
     }
 
     // 7 devices, each with its app: the Mason build made at the commit the stack runs (else the checkout's), on --build-ref, else the checkout's branch, else that commit; never develop's.
@@ -1683,6 +1783,17 @@ async function runScoped(options, deps, containment) {
     const holding = {}
     // The cloud phones among them, which the harness is told are cloud.
     const cloudIds = []
+    // Each role's device, held, before the first is attached.
+    const procured = []
+    if (
+      stackLast &&
+      !(await (deps.stackImageReady ?? stackImageReady)(poolCtx))
+    ) {
+      say('the stack comes first, and no device waits for it')
+      stackLast = false
+      await bringUp()
+      await readyStack()
+    }
     for (const role of surfaceNeeds.devices) {
       const byCaller = leasedByCaller.get(role.role)
       const set = byCaller?.device ?? options.assigned?.[role.role]
@@ -1704,6 +1815,12 @@ async function runScoped(options, deps, containment) {
               assigned: options.assigned?.[role.role],
               specFile: resolve(options.file),
               checkout,
+              // The longer wait is for a run that holds nothing, its caller's devices included: one it holds would wait with it.
+              waitMinutes:
+                stackLast && procured.length === 0 && leasedByCaller.size === 0
+                  ? (config.deviceWaitBeforeStackMinutes ??
+                    config.deviceWaitMinutes)
+                  : config.deviceWaitMinutes,
               maxDevices,
               holding,
               excluded,
@@ -1723,6 +1840,7 @@ async function runScoped(options, deps, containment) {
           })
       })
       releases.push(releaseRole)
+      deviceReleases.push(releaseRole)
       if (leased.cloud === true) cloudReleases.push(releaseRole)
       // The key's principal holds every lease this run is granted: a release by label (mesh.mjs releaseLeasesByHolder) matches it.
       // A caller's lease is not the run's grant.
@@ -1737,6 +1855,7 @@ async function runScoped(options, deps, containment) {
       const deviceClass =
         capabilitiesOf(leased.device)?.class ?? needOf(role.needs).class
       const real = leased.created !== true
+      if (real && byCaller == null) holdsShared = true
       if (real && leased.cloud !== true)
         holding[needOf(role.needs).class] =
           (holding[needOf(role.needs).class] ?? 0) + 1
@@ -1758,6 +1877,26 @@ async function runScoped(options, deps, containment) {
         ...(webcamCrop == null ? {} : { webcamCrop })
       }
       if (leased.cloud === true) cloudIds.push(leased.device.id)
+      procured.push({ role, byCaller, leased, deviceClass, real })
+    }
+    if (stackLast) {
+      await bringUp()
+      await readyStack()
+    }
+    for (const { role, byCaller, leased, deviceClass, real } of procured) {
+      // The stack, or a wait for another role's device, took minutes since the caller's lease was checked: it is checked
+      // again before the device is sent anything.
+      if (
+        byCaller != null &&
+        (stackLast || procured.some(other => other.byCaller == null))
+      ) {
+        step = {
+          phase: 'lease',
+          role: role.role,
+          device: leased.device.id
+        }
+        await callerLeases.take(role.role)
+      }
       // A created simulator is made for this run alone: a sweep has no later run to keep from it.
       const on = real
         ? { role: role.role, device: leased.device.id }

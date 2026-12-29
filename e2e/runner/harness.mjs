@@ -16,7 +16,7 @@ import { join } from 'node:path'
 
 import { placementHere } from './browsers.mjs'
 import { DEFAULTS } from './config.mjs'
-import { HeldReleases } from './held.mjs'
+import { HeldReleases, RELEASE_TIMEOUT_MS } from './held.mjs'
 import { EXIT_CODES, runOne } from './run.mjs'
 import { Blocked } from './secrets.mjs'
 import { leasesBrowser } from './sweep/items.mjs'
@@ -26,14 +26,6 @@ export const CEILING_FLOOR_MINUTES = 10
 
 /** How many times its manifest minutes a run may take. */
 export const CEILING_FACTOR = 3
-
-/**
- * How long a run past its ceiling may take to let go of what it held: a run
- * usually hangs because the hub stopped answering, and its releases to that
- * hub may hang too. Past it the sweep goes on; the hub release at the
- * sweep's end lets go of any lease still held by the run's holder.
- */
-export const RELEASE_TIMEOUT_MS = 120_000
 
 /** How long a clear of a stack's fault may take. */
 export const FAULT_CLEAR_TIMEOUT_MS = 15_000
