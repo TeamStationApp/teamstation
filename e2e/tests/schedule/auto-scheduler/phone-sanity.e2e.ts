@@ -45,6 +45,7 @@ import {
 /**
  * The Auto-Scheduler's screens in the phone apps, on the `run-leagues` world:
  * each opens once, whole, and is photographed. The web specs prove the rest.
+ * The build's log is read on a longer build, the `packed-league` world's.
  */
 
 /** The app on the phone, signed in as the leagues' admin. */
@@ -58,9 +59,9 @@ interface Phone {
   photograph: (screen: string) => Promise<void>
 }
 
-async function phoneOf(ctx: HarnessContext): Promise<Phone> {
+async function phoneOf(ctx: HarnessContext, named = WORLD): Promise<Phone> {
   const platform = ctx.surface === 'android-app' ? 'android' : 'ios'
-  const world = await ctx.fixture(WORLD)
+  const world = await ctx.fixture(named)
   const appId = ctx.app(`teamstation-${platform}`)
   const m = await ctx.attach('phone', { platform, appId })
   if (platform === 'android') {
@@ -682,6 +683,148 @@ async function buildWindow(ctx: HarnessContext): Promise<void> {
   )
 }
 
+/** A build long enough on a phone to read its log, a line every few seconds. */
+const LONG_BUILD = 'packed-league'
+
+/**
+ * The build's log, scrolled up while a step runs, stays there until the next
+ * line comes, and then scrolls smoothly back to its foot.
+ */
+async function buildLogScrolledUp(ctx: HarnessContext): Promise<void> {
+  const { m, world, platform, open } = await phoneOf(ctx, LONG_BUILD)
+  await open(`groups/league/${encodeURIComponent(world.ids.league)}/scheduler`)
+  // The grid is a phone's screen down the page; its last row brings them all.
+  for (const text of ['Auto-schedule S6', 'Build schedule'])
+    await m.scrollUntilVisible({
+      element: { text },
+      timeout: 60_000,
+      maxScrolls: 30
+    })
+  await m.tapOn({ text: 'Build schedule' })
+  await m.assertVisible({ text: '.*Finding a schedule.*', timeout: 60_000 })
+  // The box smoothly at its foot after the first steps' lines.
+  await delay(1000)
+  const box = await boxNamed(m, 'schedule-build-log')
+  const { width: wide, height: tall } = await screenOf(m)
+  const across = `${Math.round((100 * (box.x + box.width / 2)) / wide)}%`
+  const down = (part: number): string =>
+    `${across},${Math.round((100 * (box.y + box.height * part)) / tall)}%`
+  const { file } = await recordScreen(
+    m,
+    ctx.runDir,
+    `phone-${platform}-build-log`,
+    async () => {
+      await delay(500)
+      // Slowly, so that it stops where the finger does: three lines up.
+      await m.swipe({ start: down(0.1), end: down(1), duration: 800 })
+      await m.assertVisible({
+        text: '.*Found a schedule with.*',
+        timeout: 120_000
+      })
+      await delay(1500)
+    }
+  )
+  await m.tapOn({ text: 'Cancel' })
+  const seen = await logIn(file, wide, box)
+  const line = box.height / 4
+  const { up, stood, left, moved, between } = wayBack(seen, line)
+  proveLog(
+    ctx,
+    `phone-${platform}-build-log.log`,
+    `a line is ${line.toFixed(1)}, scrolled up by ${up.toFixed(1)}, stood ${Math.round(stood)} ms, ${between} frames in between\n` +
+      seen
+        .slice(left, left + 40)
+        .map(({ ms, top }) => `${Math.round(ms)} ms: ${top.toFixed(1)}`)
+        .join('\n') +
+      '\n'
+  )
+  expect(up, 'the log scrolled up').greaterThan(line)
+  expect(stood, 'how long it stays there, in ms').greaterThan(1000)
+  expect(seen.at(-1)!.top, 'the log back at its foot').lessThan(line / 2)
+  // A jump shows neither, and a fade where it stands no line on its way. An
+  // Android phone's film can have as few as 15 frames a second.
+  expect(moved, 'its first line seen on the way back').equals(true)
+  expect(between, 'the frames on the way back').greaterThan(1)
+}
+
+/** The log in one frame: where its first line in sight starts, and its words. */
+interface LogFrame {
+  ms: number
+  /** How far below the box's top the first line starts. */
+  top: number
+  /** How dark the words are in each row of the box's pixels. */
+  words: number[]
+}
+
+/**
+ * How the log, scrolled up, came back: how far `up` it was and how long it
+ * `stood` there, up to the frame it `left`; whether its first line is seen to
+ * have `moved` before it is at the foot; and the frames in `between` that show
+ * neither the log as it stood nor as it ends.
+ */
+function wayBack(
+  seen: LogFrame[],
+  line: number
+): {
+  up: number
+  stood: number
+  left: number
+  moved: boolean
+  between: number
+} {
+  const up = Math.max(...seen.map(({ top }) => top))
+  const isUp = ({ top }: LogFrame): boolean => top > up - line / 10
+  const left = seen.findLastIndex(isUp)
+  const apart = (a: LogFrame, b: LogFrame): number =>
+    a.words.reduce((sum, dark, y) => sum + Math.abs(dark - b.words[y]), 0)
+  const stand = seen[left]
+  const end = seen.at(-1)!
+  const other = apart(stand, end) / 4
+  const back = seen.slice(left + 1)
+  return {
+    up,
+    stood: stand.ms - seen.find(isUp)!.ms,
+    left,
+    moved: back.some(({ top }) => top > line / 2),
+    between: back.filter(
+      frame => apart(frame, stand) > other && apart(frame, end) > other
+    ).length
+  }
+}
+
+/** The log's `box` in each frame of a film of a screen this `wide`. */
+async function logIn(
+  file: string,
+  wide: number,
+  box: Box
+): Promise<LogFrame[]> {
+  const size = videoSize(file)
+  const scale = size.width / wide
+  const x = (part: number): number =>
+    Math.round((box.x + box.width * part) * scale)
+  const head = Math.round(box.y * scale)
+  const end = Math.round((box.y + box.height) * scale)
+  const times = frameTimes(file).map(seconds => seconds * 1000)
+  const seen: LogFrame[] = []
+  await eachGrayFrame(file, size, ({ data, width }, n) => {
+    const row = (y: number, from: number, to: number): Uint8Array =>
+      data.subarray(y * width + x(from), y * width + x(to))
+    // Where every line has its time or its words.
+    const inked = (y: number): boolean => {
+      const dots = row(y, 0, 0.3)
+      return Math.max(...dots) - Math.min(...dots) > 60
+    }
+    let first = head
+    while (first < end && !inked(first)) first++
+    const words: number[] = []
+    // Past the times, whose seconds go on, and short of the scroll bar.
+    for (let y = head; y < end; y++)
+      words.push(row(y, 0.2, 0.6).reduce((sum, dot) => sum + 255 - dot, 0))
+    seen.push({ ms: times[n], top: (first - head) / scale, words })
+  })
+  return seen
+}
+
 /**
  * The whole screen's size. Android's tree has no box at its root, and cuts
  * the others to the screen; an iPhone's goes on past it.
@@ -1028,7 +1171,7 @@ export default defineHarness({
     'src/app/components/CardSwap.tsx'
   ],
   stack: 'isolated',
-  fixtures: [WORLD],
+  fixtures: [WORLD, LONG_BUILD],
   exclusive: false,
   surfaces: {
     'ios-app': {
@@ -1056,6 +1199,7 @@ export default defineHarness({
     'field-ranks': fieldRanks,
     'practice-steps': practiceSteps,
     'build-window': buildWindow,
+    'build-log-scrolled-up': buildLogScrolledUp,
     'field-manager': fieldManager,
     'preview-turns': previewTurns
   }
