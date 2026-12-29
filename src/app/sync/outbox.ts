@@ -1841,6 +1841,11 @@ export class Outbox {
     })
   }
 
+  /** The file has opened with players this phone made: its listeners hear. */
+  playersOpened(): void {
+    this.notify()
+  }
+
   private notify(): void {
     if (this.listeners.size === 0) return
     this.summary().then(
@@ -1916,7 +1921,7 @@ export class Outbox {
           idempotencyKey: key,
           chain,
           method,
-          path: call.path,
+          path: await this.sentPath(tx, call),
           body: JSON.stringify(body),
           names: namesOf(call),
           lineupRecovery:
@@ -2050,7 +2055,7 @@ export class Outbox {
     try {
       sent = this.options.send(
         method,
-        call.path,
+        row.path,
         sentBody(call, body),
         key,
         request.signal
@@ -3037,6 +3042,21 @@ export class Outbox {
   }
 
   /**
+   * The path `call` is sent to: a game-only player's rename names him in it,
+   * by the server's id once his create has landed.
+   */
+  private async sentPath(
+    tx: CacheTransaction,
+    call: QueuedCall
+  ): Promise<string> {
+    if (call.kind !== 'guestRename') return call.path
+    const userId = withServerIds(call.userId, await this.landedIds(tx))
+    return userId === call.userId
+      ? call.path
+      : `/games/${encodeURIComponent(call.gameId)}/guest-players/${encodeURIComponent(String(userId))}`
+  }
+
+  /**
    * A swap as it is sent, once the writes queued ahead of it have landed.
    * A plain swap names the sides alone. A reset is prepared once, on its
    * first send: with the plays digest and generation of the game's last
@@ -3892,6 +3912,8 @@ export class Outbox {
     /** The key a run is sent under. */
     key?: string
     call?: QueuedCall
+    /** Where it goes (`sentPath`). */
+    path?: string
     body?: unknown
     changed: boolean
     leaseEnds?: number
@@ -4094,7 +4116,13 @@ export class Outbox {
     })
     this.drainSend = { chain: row.chain, done, end }
     if (run.length === 1)
-      return { row, call, body: onTheWire(call, JSON.parse(text)), changed }
+      return {
+        row,
+        call,
+        path: await this.sentPath(tx, call),
+        body: onTheWire(call, JSON.parse(text)),
+        changed
+      }
     const together = mergeRun(run)
     return {
       row,
@@ -4214,7 +4242,7 @@ export class Outbox {
       try {
         const sent = this.options.send(
           methodOf(call),
-          row.path,
+          picked.path ?? row.path,
           sentBody(call, picked.body),
           key,
           request.signal

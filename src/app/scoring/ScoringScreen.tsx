@@ -86,6 +86,8 @@ import { scoringRotation } from '../player/multiCam/orientationLock'
 import { CachingClient, type QueuedSwap } from '../sync/cachingClient'
 import { supersededTag, type TagAcknowledgment } from '../sync/tagRevisions'
 import {
+  planRowsIn,
+  playersMadeBy,
   SERVER_COPY_PENDING,
   useHeldGameControl,
   useOutboxNotice,
@@ -1353,6 +1355,17 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
         onRefreshDetails={quiet => {
           refreshDetails(quiet).catch(() => undefined)
         }}
+        onRosterEntry={(teamId, entry) => {
+          setRosters(held => ({
+            ...held,
+            [teamId]: [
+              ...(held[teamId] ?? []).filter(
+                person => person.userId !== entry.userId
+              ),
+              entry
+            ]
+          }))
+        }}
         music={music}
         resolveSong={props.resolveSong}
         fadeAppleMusic={props.fadeAppleMusic}
@@ -1499,6 +1512,8 @@ function ScoringPanel(props: {
   detailsProblem?: string
   /** `quiet`: behind a sheet already listing the rosters, which stay. */
   onRefreshDetails: (quiet?: boolean) => void
+  /** Somebody was put on a team's roster here: listed before the next read. */
+  onRosterEntry: (teamId: string, entry: RosterEntry) => void
   game: GameSession
   /** Defaults he can read. A side he cannot see is null, and stays the stored order. */
   visibleDefaults: DefaultLineups
@@ -3083,7 +3098,12 @@ function ScoringPanel(props: {
     apply: event => {
       const now = scoringNow.current
       if (planInningWaits(now)) return false
-      if (scoringReducer(now, event) !== now) dispatch(event)
+      const { battingOrder } = now.session.liveData.boxscore.teams[event.side]
+      const own = {
+        ...event,
+        column: planRowsIn(event.column, playersMadeBy(client), battingOrder)
+      }
+      if (scoringReducer(now, own) !== now) dispatch(own)
       return true
     },
     scoring: state
@@ -4737,20 +4757,29 @@ function ScoringPanel(props: {
                   createdGuests.current.push(entry)
                   return entry
                 }}
-                onCreatePlayer={async (teamId, player) =>
-                  await props.client.createRosterPlayer(
+                onCreatePlayer={async (teamId, player) => {
+                  const entry = await props.client.createRosterPlayer(
                     teamId,
                     rosterPlayerBody(player),
                     { background: true }
                   )
-                }
+                  props.onRosterEntry(teamId, entry)
+                  return entry
+                }}
                 client={props.client}
-                onAddExistingRosterPlayer={async (teamId, body, candidate) =>
-                  await props.client.addExistingRosterPlayer(teamId, body, {
-                    background: true,
-                    deviceNames: candidateNames(candidate)
-                  })
-                }
+                onAddExistingRosterPlayer={async (teamId, body, candidate) => {
+                  const answer = await props.client.addExistingRosterPlayer(
+                    teamId,
+                    body,
+                    {
+                      background: true,
+                      deviceNames: candidateNames(candidate)
+                    }
+                  )
+                  if ('entry' in answer)
+                    props.onRosterEntry(teamId, answer.entry)
+                  return answer
+                }}
                 onAddExistingGuest={async (side, body, candidate) => {
                   const answer = await props.client.addExistingGuest(
                     state.session.gamePk,

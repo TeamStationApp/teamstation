@@ -16,6 +16,8 @@ import { layOutAll, preferMotion } from '../../test/gameFormDom'
 import { endModalAnimations } from '../../test/heldSheets'
 import { steadily } from '../../test/steadyClock'
 import { HeldSheet } from '../scoring/useHeldSheet'
+import type { MadePlayer, PlayersMade } from '../sync/cacheStore'
+import { CachingClient } from '../sync/cachingClient'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { GuardiansModal } from './GuardiansModal'
@@ -187,6 +189,295 @@ describe('GuardiansModal', function () {
     })
     root = undefined
   })
+
+  it(
+    'reads the guardians of a player this phone made once they have landed, with what is typed kept, and never offers them as their own',
+    steadily(async () => {
+      const temporary = userIdOfGumbo(5001)
+      const own = userIdOfGumbo(7)
+      let made: PlayersMade = new Map([
+        [5001, { serverId: null, userId: null, cardId: temporary }]
+      ])
+      const listeners = new Set<() => void>()
+      const phone = new CachingClient({
+        baseUrl: 'http://x/api/v1',
+        openCache: async () => {
+          throw new Error('no file')
+        }
+      })
+      const client = Object.assign(phone, fakeClient([g1], [], []), {
+        playersMade: () => made,
+        subscribeOutbox: (listener: () => void) => {
+          listeners.add(listener)
+          return () => {
+            listeners.delete(listener)
+          }
+        },
+        guardians: async (_teamId: string, id: string) => {
+          if (id === temporary) throw new HttpError('unavailable', 'Not yet')
+          return [g1]
+        }
+      }) as unknown as TeamStationClient
+      await render(
+        <GuardiansModal
+          client={client}
+          teamId="t1"
+          playerId={temporary}
+          playerName="Pat P"
+          onClose={() => undefined}
+        />
+      )
+      expect(text()).includes('Cannot load the guardians.')
+      const field = document.querySelector('input')!.getAttribute('aria-label')!
+      await type(field, 'Pat')
+      made = new Map([[5001, { serverId: 7, userId: own, cardId: temporary }]])
+      await act(async () => {
+        for (const listener of [...listeners]) listener()
+        await delay(20)
+      })
+      await settle(400)
+      expect(text()).includes('Gale Guardian')
+      expect(text()).not.includes('Cannot load the guardians.')
+      expect(document.querySelector('input')!.value).equals('Pat')
+      expect(text().split('Pat P'), 'in the title alone').has.length(2)
+    })
+  )
+
+  it(
+    'adds somebody else this phone made by the server’s id, where they landed after the team was read',
+    steadily(async () => {
+      const added: Added[] = []
+      const phone = new CachingClient({
+        baseUrl: 'http://x/api/v1',
+        openCache: async () => {
+          throw new Error('no file')
+        }
+      })
+      // Blair B is on the team as read under the phone's id, 20.
+      const made: PlayersMade = new Map([
+        [
+          20,
+          {
+            serverId: 902,
+            userId: userIdOfGumbo(902),
+            cardId: userIdOfGumbo(20)
+          }
+        ]
+      ])
+      const client = Object.assign(phone, fakeClient([], added, []), {
+        playersMade: () => made
+      }) as unknown as TeamStationClient
+      await render(
+        <GuardiansModal
+          client={client}
+          teamId="t1"
+          playerId={userIdOfGumbo(7)}
+          playerName="Pat P"
+          onClose={() => undefined}
+        />
+      )
+      await type('E-mail address or name', 'bla')
+      await press('Add Blair B')
+      expect(added).deep.equals([
+        { who: { userId: userIdOfGumbo(902) }, kind: 'guardian' }
+      ])
+    })
+  )
+
+  it(
+    'offers neither the player nor a guardian they have under the phone’s ids, while the team is not read again after both landed',
+    steadily(async () => {
+      const own = userIdOfGumbo(7)
+      // Pat P and Blair B are on the team as read under the phone's ids.
+      const waiting = { serverId: null, userId: null }
+      let made: PlayersMade = new Map([
+        [5001, { ...waiting, cardId: userIdOfGumbo(5001) }],
+        [20, { ...waiting, cardId: userIdOfGumbo(20) }]
+      ])
+      const listeners = new Set<() => void>()
+      const phone = new CachingClient({
+        baseUrl: 'http://x/api/v1',
+        openCache: async () => {
+          throw new Error('no file')
+        }
+      })
+      let reads = 0
+      const blair: Guardian = {
+        userId: userIdOfGumbo(902),
+        name: 'Blair B',
+        email: null,
+        kind: 'guardian'
+      }
+      const client = Object.assign(phone, fakeClient([blair], [], []), {
+        playersMade: () => made,
+        subscribeOutbox: (listener: () => void) => {
+          listeners.add(listener)
+          return () => {
+            listeners.delete(listener)
+          }
+        },
+        roster: async () => {
+          if (++reads > 1) throw new HttpError('unavailable', 'No signal')
+          return roster.map(entry =>
+            entry.userId === own
+              ? { ...entry, userId: userIdOfGumbo(5001) }
+              : entry
+          )
+        }
+      }) as unknown as TeamStationClient
+      await render(
+        <GuardiansModal
+          client={client}
+          teamId="t1"
+          playerId={userIdOfGumbo(5001)}
+          playerName="Pat P"
+          onClose={() => undefined}
+        />
+      )
+      made = new Map([
+        [5001, { serverId: 7, userId: own, cardId: userIdOfGumbo(5001) }],
+        [20, { serverId: 902, userId: blair.userId, cardId: userIdOfGumbo(20) }]
+      ])
+      await act(async () => {
+        for (const listener of [...listeners]) listener()
+        await delay(20)
+      })
+      expect(reads, 'the team is asked for again').equals(2)
+      const offered: string[] = []
+      for (const typed of ['pat', 'bl']) {
+        await type('E-mail address or name', typed)
+        await settle(400)
+        for (const { shortName } of roster)
+          if (document.querySelector(`[aria-label="Add ${shortName}"]`) != null)
+            offered.push(shortName)
+      }
+      expect(offered).deep.equals(['Blake C'])
+    })
+  )
+
+  /**
+   * Pat P's sheet on the phone that made them (5001) and Blair B (20), both
+   * still waiting. `answers` gives the team for each read, in order.
+   */
+  async function besideAnother(
+    answers: (read: number) => Promise<typeof roster>,
+    added: Added[] = []
+  ): Promise<{
+    reads: () => number
+    land: (...ids: Array<5001 | 20>) => Promise<void>
+    hear: () => Promise<void>
+  }> {
+    const waiting = { serverId: null, userId: null }
+    const server = { 5001: 7, 20: 20 }
+    let made: PlayersMade = new Map<number, MadePlayer>([
+      [5001, { ...waiting, cardId: userIdOfGumbo(5001) }],
+      [20, { ...waiting, cardId: userIdOfGumbo(20) }]
+    ])
+    const listeners = new Set<() => void>()
+    let reads = 0
+    const phone = new CachingClient({
+      baseUrl: 'http://x/api/v1',
+      openCache: async () => {
+        throw new Error('no file')
+      }
+    })
+    const client = Object.assign(phone, fakeClient([], added, []), {
+      playersMade: () => made,
+      subscribeOutbox: (listener: () => void) => {
+        listeners.add(listener)
+        return () => {
+          listeners.delete(listener)
+        }
+      },
+      roster: async () => await answers(++reads)
+    }) as unknown as TeamStationClient
+    const hear = async (): Promise<void> => {
+      await act(async () => {
+        for (const listener of [...listeners]) listener()
+        await delay(20)
+      })
+    }
+    await render(
+      <GuardiansModal
+        client={client}
+        teamId="t1"
+        playerId={userIdOfGumbo(5001)}
+        playerName="Pat P"
+        onClose={() => undefined}
+      />
+    )
+    return {
+      reads: () => reads,
+      hear,
+      land: async (...ids) => {
+        const next = new Map(made)
+        for (const id of ids)
+          next.set(id, {
+            serverId: server[id],
+            userId: userIdOfGumbo(server[id]),
+            cardId: userIdOfGumbo(id)
+          })
+        made = next
+        await hear()
+      }
+    }
+  }
+  const withoutBlair = roster.filter(entry => entry.shortName !== 'Blair B')
+  const offered = (name: string): boolean =>
+    document.querySelector(`[aria-label="Add ${name}"]`) != null
+
+  it(
+    'offers somebody made beside the player, who lands after them, reading the team once a landing and leaving what is typed and chosen',
+    steadily(async () => {
+      const added: Added[] = []
+      const sheet = await besideAnother(
+        async read => (read < 3 ? withoutBlair : roster),
+        added
+      )
+      await press('Adult family member')
+      await type('E-mail address or name', 'bla')
+      await sheet.land(5001)
+      await settle(200)
+      expect([offered('Blair B'), offered('Blake C')]).deep.equals([
+        false,
+        true
+      ])
+      await sheet.land(20)
+      await settle(200)
+      expect(document.querySelector('input')!.value).equals('bla')
+      expect([offered('Blair B'), offered('Blake C')]).deep.equals([true, true])
+      // The queue tells of much else: that reads nothing.
+      for (let i = 0; i < 3; i++) await sheet.hear()
+      expect(sheet.reads()).equals(3)
+      await press('Add Blair B')
+      expect(added).deep.equals([
+        { who: { userId: userIdOfGumbo(20) }, kind: 'family' }
+      ])
+    })
+  )
+
+  it(
+    'keeps the newer team when an older read answers after it',
+    steadily(async () => {
+      let answerOlder!: (team: typeof roster) => void
+      const older = new Promise<typeof roster>(resolve => {
+        answerOlder = resolve
+      })
+      const sheet = await besideAnother(async read =>
+        read === 2 ? await older : roster
+      )
+      await sheet.land(5001)
+      await sheet.land(20)
+      expect(sheet.reads()).equals(3)
+      await act(async () => {
+        answerOlder(withoutBlair)
+        await delay(20)
+      })
+      await type('E-mail address or name', 'bla')
+      await settle(200)
+      expect([offered('Blair B'), offered('Blake C')]).deep.equals([true, true])
+    })
+  )
 
   it('lists guardians and family with their kind, and removes one', async function () {
     const removed: string[] = []
