@@ -3047,6 +3047,143 @@ describe('motion on the Notifications list', function () {
     })
     expect(pressed).deep.equals(['retry', 'decline link'])
   })
+
+  /**
+   * A list with a refusal open over a request and a chat device's card, whose
+   * decision waits for the test to answer it.
+   */
+  async function refusedByDevice(): Promise<{
+    inbox: Inbox
+    /** How many times the screen told its opener of a decision. */
+    told: () => number
+    /** Answers the decision that is out, or fails it. */
+    answer: (taken: boolean | Error) => Promise<void>
+  }> {
+    const inbox = new Inbox()
+    inbox.rows.pending = [row('p'), row('link', { type: 'chatDeviceApproval' })]
+    const { controller, publish } = approvalsOf()
+    let settle: (taken: boolean | Error) => void = () => undefined
+    controller.decide = async () =>
+      await new Promise<boolean>((resolve, reject) => {
+        settle = taken => {
+          if (taken instanceof Error) reject(taken)
+          else resolve(taken)
+        }
+      })
+    let told = 0
+    await mount(
+      <DeviceApprovalContext.Provider value={controller}>
+        <NotificationsScreen
+          client={inbox.client}
+          onOpen={() => undefined}
+          onDecided={() => {
+            told++
+          }}
+        />
+      </DeviceApprovalContext.Provider>
+    )
+    await publish(waiting('link'))
+    await refuseAgain(inbox, 'The request is busy')
+    return {
+      inbox,
+      told: () => told,
+      answer: async taken => {
+        await act(async () => {
+          settle(taken)
+          await delay(20)
+        })
+      }
+    }
+  }
+  /** Has the request's Accept refused, with `words`. */
+  async function refuseAgain(inbox: Inbox, words: string): Promise<void> {
+    inbox.refusal = new Error(words)
+    await press('Accept Title p.')
+    inbox.refusal = undefined
+    expect(drawn('error-words')?.textContent).equals(words)
+  }
+
+  for (const label of ['Approve Demo phone', 'Decline Demo phone']) {
+    it(
+      `closes a refusal once ${label} is taken, not before`,
+      steadily(async () => {
+        const { inbox, told, answer } = await refusedByDevice()
+        await layOutAll()
+        await press(label)
+        const error = drawn('notifications-error')!
+        expect(around(error).shown).equals(true)
+        expect(told()).equals(0)
+        const { reads } = inbox
+        await answer(true)
+        expect(around(error).shown, 'collapsing').equals(false)
+        await pageStill()
+        expect(drawn('notifications-error')).equals(null)
+        expect(inbox.reads).equals(reads + 1)
+        expect(told()).equals(1)
+      })
+    )
+
+    it(
+      `closes a refusal once ${label} is taken, though its card has already left`,
+      steadily(async () => {
+        const { inbox, told, answer } = await refusedByDevice()
+        await press(label)
+        inbox.rows.pending = [row('p')]
+        await refresh()
+        await pageStill()
+        expect(cards()).deep.equals(['p'])
+        expect(around().shown).equals(true)
+        await answer(true)
+        await pageStill()
+        expect(drawn('notifications-error')).equals(null)
+        expect(told()).equals(1)
+      })
+    )
+
+    for (const words of ['Not now', 'The request is busy'])
+      it(
+        `keeps “${words}”, refused while ${label} is out, when that is taken`,
+        steadily(async () => {
+          const { inbox, told, answer } = await refusedByDevice()
+          await press(label)
+          await refuseAgain(inbox, words)
+          await answer(true)
+          await pageStill()
+          expect(around().shown).equals(true)
+          expect(drawn('error-words')?.textContent).equals(words)
+          expect(told()).equals(1)
+        })
+      )
+
+    it(
+      `keeps a refusal when ${label} fails`,
+      steadily(async () => {
+        const { inbox, told, answer } = await refusedByDevice()
+        await press(label)
+        const { reads } = inbox
+        await answer(new Error('That did not go through.'))
+        await pageStill()
+        expect(drawn('error-words')?.textContent).equals('The request is busy')
+        expect(inbox.reads).equals(reads)
+        expect(told()).equals(0)
+      })
+    )
+
+    it(
+      `keeps a refusal when ${label} finds the request already answered or expired`,
+      steadily(async () => {
+        const { inbox, told, answer } = await refusedByDevice()
+        await press(label)
+        const { reads } = inbox
+        await answer(false)
+        await pageStill()
+        expect(around().shown).equals(true)
+        expect(drawn('error-words')?.textContent).equals('The request is busy')
+        expect(inbox.reads).equals(reads + 1)
+        expect(told()).equals(1)
+      })
+    )
+  }
 })
 
 describe('words that can grow, on a phone', function () {

@@ -16,6 +16,7 @@ import {
   iosPublicRead,
   type PublicNode
 } from '../chat2Maestro'
+import { withReader } from '../readerSession'
 import {
   authenticatedActor,
   type ChatLinkFixture,
@@ -239,7 +240,8 @@ export async function chatLinkUi(
   observer: Awaited<ReturnType<typeof providerFor>>,
   platform: 'ios' | 'android' | 'web',
   emulation?: Emulation,
-  role = 'phone'
+  role = 'phone',
+  size = { width: 880, height: 780 }
 ): Promise<{
   m: ChatDevice
   web?: WebSession
@@ -248,19 +250,23 @@ export async function chatLinkUi(
 }> {
   const web =
     platform === 'web'
-      ? await ctx.browser({ width: 880, height: 780 }, emulation)
+      ? withReader(await ctx.browser(size, emulation))
       : undefined
   const m: ChatDevice = web?.m ?? ctx.attached(role)
   const room = '/chat/' + encodeURIComponent(f.conversationId)
   if (web != null) {
-    await web.page.browserContext().setCookie({
-      name: 'ts_session',
-      value: (await authenticatedActor(f, f.observer, 'browser')).token,
-      domain: new URL(f.origin).hostname,
-      path: '/',
-      httpOnly: true,
-      secure: true,
-      sameSite: 'Lax'
+    await web.m.setCookies({
+      cookies: [
+        {
+          name: 'ts_session',
+          value: (await authenticatedActor(f, f.observer, 'browser')).token,
+          domain: new URL(f.origin).hostname,
+          path: '/',
+          httpOnly: true,
+          secure: true,
+          sameSite: 'Lax'
+        }
+      ]
     })
     await m.grantPermissions({
       origin: f.origin,

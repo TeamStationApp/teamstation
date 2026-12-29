@@ -241,11 +241,16 @@ export class DeviceApprovals {
     })
   }
 
+  /**
+   * Approves or declines a request, and answers whether the server took it:
+   * false when it was already answered or had expired, when another decision
+   * is out, or once stopped. Rejects when the decision fails.
+   */
   decide = async (
     id: string,
     decision: 'approve' | 'decline'
-  ): Promise<void> => {
-    if (!this.active || this.working) return
+  ): Promise<boolean> => {
+    if (!this.active || this.working) return false
     this.releaseHold()
     this.working = true
     const lifetime = this.lifetime
@@ -256,19 +261,20 @@ export class DeviceApprovals {
     this.publish({ busy: id, error: undefined, errorFor: undefined })
     try {
       const record = await readApprovalKeys({ ...this.setup, current })
-      if (!current()) return
+      if (!current()) return false
       if (record == null)
         throw new Error('Open this request on an approved chat device.')
       const links = await this.setup.client.chatLinks()
-      if (!current()) return
+      if (!current()) return false
       const link = links.find(
         link => link.id === id && link.newDevice.id !== record.deviceId
       )
-      if (link == null) return
+      if (link == null) return false
       if (decision === 'approve') await approveLink(this.setup, record, link)
       else await this.setup.client.declineChatLink(id)
+      return true
     } catch (error) {
-      if (!current()) return
+      if (!current()) return false
       if (
         !['linkApproved', 'linkDeclined', 'linkExpired'].includes(
           reasonOf(error) ?? ''
@@ -283,6 +289,7 @@ export class DeviceApprovals {
         })
         throw error
       }
+      return false
     } finally {
       this.working = false
       if (current()) {

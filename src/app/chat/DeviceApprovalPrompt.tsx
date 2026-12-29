@@ -30,7 +30,12 @@ export function useDeviceApprovals(): {
 
 export function DeviceApprovalActions(props: {
   id: string
-  onDecided?: () => void
+  /**
+   * Runs as Approve or Decline is pressed. What it returns runs once the press
+   * is answered, and never when it fails: `taken` is false when the request had
+   * already been answered or had expired.
+   */
+  onDecide?: () => (taken: boolean) => void
   showCode?: boolean
 }): React.ReactElement {
   const { controller, state } = useDeviceApprovals()
@@ -62,9 +67,10 @@ export function DeviceApprovalActions(props: {
   if (link == null)
     return <Text style={styles.muted}>{lstrings.common_loading}</Text>
   const decide = (decision: 'approve' | 'decline'): void => {
+    const answered = props.onDecide?.()
     controller
       ?.decide(props.id, decision)
-      .then(props.onDecided)
+      .then(answered)
       .catch(() => undefined)
   }
   return (

@@ -297,7 +297,12 @@ export function NotificationsScreen({
   const openApproval = useStableCallback((item: Notification): void => {
     onOpen(item.id)
   })
-  const approvalDecided = useStableCallback((): void => {
+  /**
+   * A chat device's Approve or Decline is pressed: answers what to do once it
+   * is answered. One that is taken closes the error open now, as in `dismiss`.
+   */
+  const decideApproval = useStableCallback(() => (taken: boolean): void => {
+    if (taken) closeError(said)
     load().catch(() => undefined)
     onDecided?.()
   })
@@ -358,13 +363,13 @@ export function NotificationsScreen({
           onDecide={decide}
           onOpen={open}
           onOpenApproval={openApproval}
-          onApprovalDecided={approvalDecided}
+          onApprovalDecide={decideApproval}
         />
       </View>
     ),
     [
-      approvalDecided,
       decide,
+      decideApproval,
       deciding,
       dismiss,
       dismissing,
@@ -555,7 +560,7 @@ const NotificationRow = React.memo(function NotificationRow(props: {
   onDecide: (item: Notification, action: Deciding['action']) => Promise<void>
   onOpen: (item: Notification) => void
   onOpenApproval: (item: Notification) => void
-  onApprovalDecided: () => void
+  onApprovalDecide: () => (taken: boolean) => void
 }): React.ReactElement {
   const { item, mode, dismissing, deciding } = props
   const { onUpload: upload, onDismiss: dismiss, onDecide: decide } = props
@@ -577,10 +582,7 @@ const NotificationRow = React.memo(function NotificationRow(props: {
         </Pressable>
         <Text style={styles.status}>{statusLine(item, mode)}</Text>
         {item.canAct && (
-          <CardApproval
-            id={item.requestId}
-            onDecided={props.onApprovalDecided}
-          />
+          <CardApproval id={item.requestId} onDecide={props.onApprovalDecide} />
         )}
       </Card>
     )
@@ -813,9 +815,9 @@ const NotificationRow = React.memo(function NotificationRow(props: {
 /** A device approval's actions on its card, whose height follows theirs. */
 function CardApproval(props: {
   id: string
-  onDecided: () => void
+  onDecide: () => (taken: boolean) => void
 }): React.ReactElement {
-  const { id, onDecided } = props
+  const { id, onDecide } = props
   const { state } = useDeviceApprovals()
   return (
     <Expanding
@@ -824,7 +826,7 @@ function CardApproval(props: {
       resize
       style={wordsAlone(state, id) && roomToGrow()}
     >
-      <DeviceApprovalActions id={id} onDecided={onDecided} />
+      <DeviceApprovalActions id={id} onDecide={onDecide} />
     </Expanding>
   )
 }
@@ -847,7 +849,7 @@ function GuardedApproval(props: {
     const decide: DeviceApprovals['decide'] = async (which, decision) => {
       // Rejected, not resolved: nothing was decided, so nobody is told.
       if (!allowed()) throw new Error('No longer open to an answer')
-      await controller.decide(which, decision)
+      return await controller.decide(which, decision)
     }
     // The same controller in all else.
     return Object.create(controller, {
@@ -856,7 +858,7 @@ function GuardedApproval(props: {
   }, [allowed, controller])
   return (
     <DeviceApprovalContext.Provider value={guarded}>
-      <DeviceApprovalActions id={id} onDecided={onDecided} />
+      <DeviceApprovalActions id={id} onDecide={() => onDecided} />
     </DeviceApprovalContext.Provider>
   )
 }
