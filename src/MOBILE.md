@@ -490,6 +490,31 @@ tools/.venv/bin/python tools/makeFonts.py        # after adding to IconName
 node tools/makeAppIcons.mjs                      # the icon, from the mark's own paths
 ```
 
+## Android's text field
+
+Every `TextInput` on Android is a `SteadyEditText`
+(`android/app/src/main/java/app/teamstation/app/textinput/SteadyTextInput.kt`),
+a subclass of React Native's `ReactEditText`. `MainApplication` registers its
+package first, so it answers for `AndroidTextInput` before React Native's own.
+
+It changes one thing. A few milliseconds after an empty field takes the focus,
+React Native tells it again that it is empty, with `setText(null)`. That resets
+the keyboard's connection, and Android then refuses the letters typed next. The
+subclass skips that call while the field is already empty. An empty string is
+never skipped: Android sets one to apply a password's dots.
+
+**When React Native is upgraded**, `SteadyTextInputTest` says what to do:
+
+- A changed signature fails the build.
+- A changed first set-up fails the test that compares a new field with React
+  Native's own. Copy the change into `SteadyTextInputManager`.
+- If React Native no longer resets an empty field, the test of its own field
+  fails and says that the file can be deleted.
+
+```sh
+(cd android && ./gradlew :app:testDebugUnitTest --tests '*SteadyTextInputTest')
+```
+
 ## Testing
 
 The web app is the thing that must not break, and the shared edits are large

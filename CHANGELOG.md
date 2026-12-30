@@ -459,6 +459,7 @@
 - fixed: On Android, opening a note in the umpire schedule no longer sends the table sideways and leaves the note cut off
 - fixed: On Android, Create Player and Add Another always puts the cursor and keyboard back in First name, and choosing a player to add no longer sometimes leaves the keyboard up over Add to Roster
 - fixed: Tests: the integration tests make their first database before any test's clock starts, and the roster edit tests copy a ready database, so the first test no longer spends its own time on Postgres's first reads from a slow disk
+- fixed: In the Android app, letters typed into a field that has just opened are no longer lost now and then
 
 ## 1.6.2 (2026-12-18)
 
