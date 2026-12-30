@@ -138,7 +138,7 @@ export interface RigScroll {
 const HOVER = /^(Reply|↩|mood|more|•••|Send an emoji|More message actions)(:|$)/
 /** What a message's menu draws; it is eased with the message menu itself. */
 const MENU =
-  /^(Message from |Message actions|settings-pill-button|\[(dialog|menu)\]|(Pin|Unpin|Edit|Delete|Delete for everyone|Report|Report and Block|Block|Copy|Copy text|Cancel|add|＋|\p{Extended_Pictographic}️?)(:|$)|React )/u
+  /^(Message from |Message actions|settings-pill-button|\[(dialog|menu)\]|(Pin|Unpin|Edit|Delete|Delete for everyone|Report|Report and Block|Block|Copy|Copy text|Save to Photos|Copy photo|Download|Cancel|add|＋|\p{Extended_Pictographic}️?)(:|$)|React )/u
 /** What may move sideways in the composer band. */
 const COMPOSER =
   /^(chat-(composer|send|attachment|draft|link-preview|preview|dismiss)|Emoji|mood|send|Attach|Remove |.*\.(jpg|txt|mp4)|https?:)/
@@ -570,6 +570,23 @@ export function paintsNothing(
 }
 
 /**
+ * Whether what a flag says jumped was laid out again in the first of its fade,
+ * or of its room, when nobody sees it: a tile that a prepared photo's own takes
+ * the place of a frame later has no more of its way to show.
+ */
+export function hardlyShown(flag: MotionFlag, samples: MotionSamples): boolean {
+  if (flag.kind !== 'snap') return false
+  const at = flag.frames.at(-1)!
+  return eachOf(flag, id => {
+    if (IN_THE_BAND.test(samples.tracks[id].label)) return false
+    const boxes = boxesOf(id, samples)
+    return [boxes[at - 1], boxes[at]].every(
+      box => box != null && box[4] * box[5] < HARDLY
+    )
+  })
+}
+
+/**
  * Whether what a flag names could not be seen in its frame, before it and
  * after it: wholly out of the history's own view or behind the composer band,
  * or showing no more than a strip above the band. What is clipped away, or has
@@ -595,12 +612,7 @@ export function outOfSight(flag: MotionFlag, samples: MotionSamples): boolean {
       box == null ? [] : [box]
     )
     return (
-      sides.length > 0 &&
-      (sides.every(hidden) ||
-        // Laid out again in the first of its fade, or of its room.
-        (flag.kind === 'snap' &&
-          sides.length === 2 &&
-          sides.every(box => box[4] * box[5] < HARDLY)))
+      sides.length > 0 && (sides.every(hidden) || hardlyShown(flag, samples))
     )
   })
 }
@@ -963,6 +975,7 @@ export function ownFlags(
       fadesAsItCloses(flag, samples) ||
       wrapsInItsCard(flag, samples) ||
       paintsNothing(flag, samples) ||
+      hardlyShown(flag, samples) ||
       withTheOfflineBar(flag, flags, samples)
     )
       return false

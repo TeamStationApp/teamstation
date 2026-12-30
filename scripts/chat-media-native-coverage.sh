@@ -1,14 +1,16 @@
 #!/bin/sh
-# The iPhone's half of a chat video's poster, ChatVideoPosterFrame.m: builds
-# its checks (ios/TeamStationTests/ChatVideoPosterTests.m) for Mac Catalyst
-# with source coverage, runs them against videos made here, and holds the
-# file's changed lines to 90%. Needs macOS with Xcode, ffmpeg, and the base
-# commit in TS_COVERAGE_BASE. The Android half is Gradle's
-# :app:chatVideoPosterCoverage.
+# The iPhone's half of a chat video's poster, ChatVideoPosterFrame.m, and of
+# saving a chat's photos, ChatPhotoSave.m: builds the checks of each
+# (ios/TeamStationTests/ChatVideoPosterTests.m and ChatPhotoSaveTests.m) for
+# Mac Catalyst with source coverage, runs them, the first against videos made
+# here and the second with a photo library of its own, and holds the files'
+# changed lines to 90%. Needs macOS with Xcode, ffmpeg, and the base commit in
+# TS_COVERAGE_BASE. The Android half is Gradle's :app:chatVideoPosterCoverage
+# and :app:chatPhotosCoverage.
 set -eu
 cd "$(dirname "$0")/.."
 : "${TS_COVERAGE_BASE:?the branch base (git merge-base origin/develop HEAD)}"
-out=$(mktemp -d "${TMPDIR:-/tmp}/chat-poster.XXXXXX")
+out=$(mktemp -d "${TMPDIR:-/tmp}/chat-media.XXXXXX")
 echo "Writing to $out"
 video() { ffmpeg -loglevel error -y "$@"; }
 h264="-c:v libx264 -pix_fmt yuv420p -g 300 -sc_threshold 0"
@@ -30,17 +32,25 @@ video -f lavfi -i "color=gray:s=960x960:r=30:d=2,noise=alls=100:allf=t" \
 echo 'not a video' > "$out/broken.mp4"
 
 sdk=$(xcrun --sdk macosx --show-sdk-path)
-xcrun clang -target "$(uname -m)-apple-ios18.0-macabi" -isysroot "$sdk" \
-  -iframework "$sdk/System/iOSSupport/System/Library/Frameworks" \
-  -fobjc-arc -g -O0 -Wall -fprofile-instr-generate -fcoverage-mapping \
-  -framework Foundation -framework AVFoundation -framework CoreMedia \
-  -framework CoreGraphics -framework ImageIO \
-  ios/TeamStation/ChatMedia/ChatVideoPosterFrame.m \
-  ios/TeamStationTests/ChatVideoPosterTests.m -o "$out/checks"
-LLVM_PROFILE_FILE="$out/checks.profraw" "$out/checks" "$out"
-xcrun llvm-profdata merge -sparse "$out/checks.profraw" -o "$out/checks.profdata"
-xcrun llvm-cov export -format=lcov -instr-profile "$out/checks.profdata" \
-  "$out/checks" ios/TeamStation/ChatMedia/ChatVideoPosterFrame.m > "$out/lcov.info"
+# checks <file in ChatMedia> <its checks> <framework…>: builds and runs them,
+# with the folder of the videos, and adds the file's lines to lcov.info
+checks() {
+  file=ios/TeamStation/ChatMedia/$1.m tests=ios/TeamStationTests/$2.m
+  shift 2
+  frameworks=""
+  for framework in "$@"; do frameworks="$frameworks -framework $framework"; done
+  xcrun clang -target "$(uname -m)-apple-ios18.0-macabi" -isysroot "$sdk" \
+    -iframework "$sdk/System/iOSSupport/System/Library/Frameworks" \
+    -fobjc-arc -g -O0 -Wall -fprofile-instr-generate -fcoverage-mapping \
+    -framework Foundation $frameworks "$file" "$tests" -o "$out/checks"
+  LLVM_PROFILE_FILE="$out/checks.profraw" "$out/checks" "$out"
+  xcrun llvm-profdata merge -sparse "$out/checks.profraw" -o "$out/checks.profdata"
+  xcrun llvm-cov export -format=lcov -instr-profile "$out/checks.profdata" \
+    "$out/checks" "$file" >> "$out/lcov.info"
+}
+checks ChatVideoPosterFrame ChatVideoPosterTests \
+  AVFoundation CoreMedia CoreGraphics ImageIO
+checks ChatPhotoSave ChatPhotoSaveTests Photos UniformTypeIdentifiers
 node -e "
 const { readFileSync, writeFileSync } = require('node:fs')
 const { relative, resolve } = require('node:path')

@@ -21,7 +21,7 @@ def sponsorCoverage = System.getenv('TS_SPONSOR_COVERAGE') == '1'
 // The chat's video posters (chatVideoPosterCoverage): Robolectric tests, measured.
 def chatVideoPosterCoverage =
     gradle.startParameter.taskNames.any { it.endsWith('chatVideoPosterCoverage') }
-// Sharing the chat's photos and videos (chatPhotosCoverage): the same.
+// Sharing and saving the chat's photos and videos (chatPhotosCoverage): the same.
 def chatPhotosCoverage =
     gradle.startParameter.taskNames.any { it.endsWith('chatPhotosCoverage') }
 jacoco { toolVersion = '0.8.13' }
@@ -281,7 +281,7 @@ tasks.register('chatVideoPosterCoverage', JacocoReport) {
     }
 }
 
-// Sharing the chat's photos and videos, from their JVM tests.
+// Sharing and saving the chat's photos and videos, from their JVM tests.
 tasks.register('chatPhotosCoverage', JacocoReport) {
     dependsOn 'testDebugUnitTest'
     executionData.from(layout.buildDirectory.file('outputs/unit_test_code_coverage/debugUnitTest/testDebugUnitTest.exec'))
