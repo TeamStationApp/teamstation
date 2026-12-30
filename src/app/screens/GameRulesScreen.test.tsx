@@ -5,6 +5,7 @@ import React, { act } from 'react'
 import type { TeamStationClient } from '../../common/api'
 import type { StoredGameRules } from '../../common/gameRules/stored'
 import type { RuleLevel } from '../../common/gameRules/types'
+import { layOutAll } from '../../test/easedIn'
 import {
   buttons,
   find,
@@ -14,6 +15,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { preferMotion, restoreMotion } from '../../test/heldSheets'
 import { GameRulesScreen } from './GameRulesScreen'
 
 interface Detail {
@@ -141,6 +143,29 @@ describe('Game Rules screen', () => {
     expect(rule('homeRunLimit')).equals(null)
     expect(text()).not.includes(BETWEEN)
   })
+
+  for (const reduced of [false, true])
+    it(`shrinks softball’s settings away with Reduce Motion ${reduced ? 'on' : 'off'}, what is below moving along`, async () => {
+      const putBack = layOutAll()
+      preferMotion(reduced)
+      try {
+        await open(league({ set: 'ipride' }), 'league')
+        await act(async () => {
+          radio(SET, 'Baseball').click()
+        })
+        const leaving = rule('homeRunLimit')?.closest<HTMLElement>(
+          '[aria-hidden="true"]'
+        )
+        expect(leaving, 'on its way out').not.equals(null)
+        expect(leaving?.style.position, 'in its place').not.equals('absolute')
+        expect(parseFloat(leaving?.style.height ?? '')).within(1, 40)
+        await settle(600)
+        expect(rule('homeRunLimit')).equals(null)
+      } finally {
+        restoreMotion()
+        putBack()
+      }
+    })
 
   it('sets a division’s own limit over its league’s, and resets it', async () => {
     const server = division(null, { set: 'ipride', homeRunLimit: 1 })

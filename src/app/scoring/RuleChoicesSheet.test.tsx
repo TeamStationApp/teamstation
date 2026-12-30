@@ -99,6 +99,15 @@ async function click(label: string): Promise<void> {
   await settle()
 }
 
+/** Whether the message stands: not one on its way out, which nobody reads. */
+const asks = (): boolean =>
+  [...document.querySelectorAll('div, span')].some(
+    node =>
+      node.childElementCount === 0 &&
+      node.textContent === MESSAGE &&
+      node.closest('[aria-hidden="true"]') == null
+  )
+
 const radios = (): HTMLElement[] => [
   ...document.querySelectorAll<HTMLElement>('[role="radio"]')
 ]
@@ -209,6 +218,15 @@ describe('the rule choices sheet', function () {
     expect(answered).deep.equals([done])
   })
 
+  it('keeps its button 16 points under the last row', async function () {
+    await sheet(pending(5, 3), async () => answerOf(pending(5, 3, 'own')))
+    const rows = document.querySelector('[data-testid="ruleChoiceHomeRuns"]')!
+    expect(getComputedStyle(rows).marginBottom).equals('16px')
+    expect(
+      rows.nextElementSibling!.contains(byLabel('Start with these rules'))
+    ).equals(true)
+  })
+
   it('posts nothing on Cancel', async function () {
     const posts: HomeRunAnswer[] = []
     const rules = pending(5, 3)
@@ -230,7 +248,7 @@ const json = (status: number, body: unknown): Response =>
   })
 
 describe('the rule choices on the scoring screen', function () {
-  it('says to select the choices, opens its sheet only from Select, and takes the answer, the first pitch waiting for it', async function () {
+  it('says to select the choices, opens its sheet only from Select, and takes the answer at once, the game’s read still to come', async function () {
     const asked = pending(5, 3)
     const chosen = pending(5, 3, 'home')
     const store = memoryStore()
@@ -289,7 +307,7 @@ describe('the rule choices on the scoring screen', function () {
         }}
       />
     )
-    expect(document.body.textContent).includes(MESSAGE)
+    expect(asks()).equals(true)
     expect(byLabel('Start with these rules')).equals(null)
     expect(byLabel('Called Strike')?.getAttribute('aria-disabled')).equals(
       'true'
@@ -300,7 +318,7 @@ describe('the rule choices on the scoring screen', function () {
     await fadeDone(act)
     expect(byLabel('Start with these rules')).equals(null)
     expect(posts).deep.equals([])
-    expect(document.body.textContent).includes(MESSAGE)
+    expect(asks()).equals(true)
     await click('Select')
     await click("Home team's limit — 5 each")
     await click('Start with these rules')
@@ -308,15 +326,25 @@ describe('the rule choices on the scoring screen', function () {
     await fadeDone(act)
     expect(posts).deep.equals([{ homeRuns: 'home' }])
     expect(byLabel('Start with these rules')).equals(null)
-    // Answered, though the game has not read its new rules yet: the toast
-    // does not come back to ask again in between.
-    expect(document.body.textContent).not.includes(MESSAGE)
+    // Answered, though the read of the game has yet to end: the toast is
+    // gone and the first pitch is taken.
+    expect(asks()).equals(false)
+    expect(byLabel('Called Strike')?.getAttribute('aria-disabled')).not.equals(
+      'true'
+    )
+    await click('Called Strike')
+    expect(byLabel('Undo Called Strike')).not.equals(null)
     release()
     await settle()
     await fadeDone(act)
-    expect(document.body.textContent).not.includes(MESSAGE)
-    expect(byLabel('Called Strike')?.getAttribute('aria-disabled')).not.equals(
-      'true'
+    // The read takes nothing back: the pitch is there, and saved.
+    expect(asks()).equals(false)
+    expect(byLabel('Undo Called Strike')).not.equals(null)
+    const saved = (await store.load('g1')).currentPlay as unknown as {
+      playEvents: Array<{ isPitch?: boolean }>
+    }
+    expect(saved.playEvents.filter(event => event.isPitch === true)).has.length(
+      1
     )
   })
 
@@ -376,6 +404,10 @@ describe('the rule choices on the scoring screen', function () {
       />
     )
     expect(byLabel('Start with these rules')).equals(null)
+    // While it asks, no pitch is taken.
+    expect(byLabel('Called Strike')?.getAttribute('aria-disabled')).equals(
+      'true'
+    )
     await click('Select')
     const offered = radios().map(each => each.getAttribute('aria-label'))
     expect(offered).has.length(3)
@@ -443,7 +475,7 @@ describe('the rule choices on the scoring screen', function () {
     )
     expect(byLabel('Start with these rules')).equals(null)
     expect(byLabel('Select')).equals(null)
-    expect(document.body.textContent).not.includes(MESSAGE)
+    expect(asks()).equals(false)
   })
 
   /** The scoring screen on a game not begun, whose rules the test changes. */
@@ -457,6 +489,8 @@ describe('the rule choices on the scoring screen', function () {
     posts: unknown[]
     /** Another device answers: the server tells every open screen. */
     elsewhere: (rules: GameRulesForGame) => Promise<void>
+    /** From here the game's read never ends, or ends as the test says. */
+    hold: () => () => Promise<void>
   }> {
     const store = memoryStore()
     let served = first
@@ -472,12 +506,13 @@ describe('the rule choices on the scoring screen', function () {
       setup,
       rules: served
     })
+    let held = Promise.resolve()
     const reading = {
       ...store,
-      load: async (gameId: string) => ({
-        ...(await store.load(gameId)),
-        context: context()
-      })
+      load: async (gameId: string) => {
+        await held
+        return { ...(await store.load(gameId)), context: context() }
+      }
     }
     const posts: unknown[] = []
     const client = testCachingClient({
@@ -525,6 +560,17 @@ describe('the rule choices on the scoring screen', function () {
     await settle()
     return {
       posts,
+      hold: () => {
+        let release: () => void = () => undefined
+        held = new Promise(resolve => {
+          release = resolve
+        })
+        return async () => {
+          release()
+          await settle()
+          await fadeDone(act)
+        }
+      },
       elsewhere: async rules => {
         served = rules
         await act(async () => {
@@ -540,18 +586,31 @@ describe('the rule choices on the scoring screen', function () {
 
   it('loses the message, and the open sheet with a row chosen, when another device answers, sending nothing', async function () {
     const game = await open(pending(5, 3))
-    expect(document.body.textContent).includes(MESSAGE)
+    expect(asks()).equals(true)
     await click('Select')
     await click('Lower limit — 3 each')
     await game.elsewhere(pending(5, 3, 'own'))
     expect(byLabel('Start with these rules')).equals(null)
-    expect(document.body.textContent).not.includes(MESSAGE)
+    expect(asks()).equals(false)
     expect(game.posts).deep.equals([])
+  })
+
+  it('keeps the message for as long as the pitch buttons wait, the game’s read after another device’s answer never ending', async function () {
+    const game = await open(pending(5, 3))
+    const dead = (): boolean =>
+      byLabel('Called Strike')?.getAttribute('aria-disabled') === 'true'
+    const release = game.hold()
+    await game.elsewhere(pending(5, 3, 'own'))
+    expect(asks()).equals(true)
+    expect(dead()).equals(true)
+    await release()
+    expect(asks()).equals(false)
+    expect(dead()).equals(false)
   })
 
   it('gives way to the next message, a pitcher still missing', async function () {
     const game = await open(pending(5, 3), { pitcher: false })
-    expect(document.body.textContent).includes(MESSAGE)
+    expect(asks()).equals(true)
     expect(document.body.textContent).not.includes('Assign a pitcher')
     await game.elsewhere(pending(5, 3, 'own'))
     expect(document.body.textContent).includes('Assign a pitcher')
@@ -559,7 +618,7 @@ describe('the rule choices on the scoring screen', function () {
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 400))
     })
-    expect(document.body.textContent).not.includes(MESSAGE)
+    expect(asks()).equals(false)
     expect(document.body.textContent).includes('Assign a pitcher')
   })
 
@@ -590,16 +649,28 @@ describe('the rule choices on the scoring screen', function () {
             rules: asked
           })
         if (path === '/games/g1/events') return json(200, empty)
+        // Keeps score for both, so the phone holds their full-name rosters
+        // alone: a plain one read with no connection is not there.
+        if (path === '/me/roles')
+          return json(200, {
+            teams: {
+              [gameFixture.awayTeamId]: ['scorekeeper'],
+              [gameFixture.homeTeamId]: ['scorekeeper']
+            },
+            guardianOf: []
+          })
+        for (const [teamId, firstId] of [
+          [gameFixture.awayTeamId, 1],
+          [gameFixture.homeTeamId, 10]
+        ] as const) {
+          if (path === `/teams/${teamId}/roster?includeFullNames=true`)
+            return json(200, scoringRoster(firstId))
+        }
         return json(404, { code: 'notFound', message: 'Not found' })
       }
     })
-    client.roster = async teamId =>
-      scoringRoster(teamId === gameFixture.awayTeamId ? 1 : 10)
     client.gameLineups = async () =>
       ({ digest: 'D0' }) as unknown as GameLineupsResponse
-    // The game's page read it, before the connection went.
-    await client.game('g1')
-    await client.gameEvents('g1')
     const kept = new Map<string, string>()
     await mount(
       <ScoringScreen
@@ -624,7 +695,7 @@ describe('the rule choices on the scoring screen', function () {
       />
     )
     await settle()
-    expect(document.body.textContent).includes(MESSAGE)
+    expect(asks()).equals(true)
     online = false
     await click('Select')
     await click('Lower limit — 3 each')
@@ -633,7 +704,7 @@ describe('the rule choices on the scoring screen', function () {
     await fadeDone(act)
     expect(document.querySelector('[role="alert"]')).equals(null)
     expect(byLabel('Start with these rules')).equals(null)
-    expect(document.body.textContent).not.includes(MESSAGE)
+    expect(asks()).equals(false)
     expect((await client.game('g1')).rules).deep.equals(pending(5, 3, 'lower'))
     expect(byLabel('Called Strike')?.getAttribute('aria-disabled')).not.equals(
       'true'
@@ -669,7 +740,7 @@ describe('the rule choices on the scoring screen', function () {
   ] as const)
     it(`says nothing about rules with ${name}`, async function () {
       await open(rules, options)
-      expect(document.body.textContent).not.includes(MESSAGE)
+      expect(asks()).equals(false)
       expect(byLabel('Select')).equals(null)
       expect(byLabel('Start with these rules')).equals(null)
       expect(document.body.textContent).not.match(/All rules|Rule choices/)

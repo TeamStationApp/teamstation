@@ -150,7 +150,7 @@ export function GameRulesScreen({
         onChange={setDraft}
       />
       <View>
-        <Reveal shown={saveError !== ''}>
+        <Reveal eases shown={saveError !== ''}>
           <Text accessibilityRole="alert" style={styles.error}>
             {saveError}
           </Text>
@@ -262,7 +262,11 @@ function RulesEditor({
           onReset={resetOf('set')}
         />
       </View>
-      <Reveal shown={isSoftball(rules)} style={[styles.page, styles.after]}>
+      <Reveal
+        eases
+        shown={isSoftball(rules)}
+        style={[styles.page, styles.after]}
+      >
         {isSoftball(rules) && (
           <>
             <View style={styles.section}>

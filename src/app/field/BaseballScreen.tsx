@@ -644,7 +644,6 @@ function DonePill({
 
 /** Immersive scoring surface, with one fixed responsive camera. */
 export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
-  // The Undo button, while its history is drawn: open, and on its way out.
   const [historyBounds, setHistoryBounds] = useState<HistoryBounds | null>(null)
   /** Where the popup opened, kept while it goes back into the button. */
   const historyDrawn = useLastDefined(historyBounds)
@@ -662,11 +661,11 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
   } = useHoldSelection()
   const { onHistoryClose } = props
   const closeHistory = useCallback(() => {
-    setHistoryOpen(false)
+    setHistoryBounds(null)
     onHistoryClose?.()
   }, [onHistoryClose])
   useMenuEscape(
-    historyOpen && props.suspended !== true,
+    historyBounds != null && props.suspended !== true,
     closeHistory,
     `Undo ${props.historyLabel ?? ''}`
   )
@@ -749,12 +748,10 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
           visible={historyVisible}
           onDismiss={handleHistoryGone}
           viewport={{ width: viewportWidth, height: viewportHeight }}
+          fieldWidth={frame?.fieldWidth ?? viewportWidth}
           bounds={historyDrawn}
           rows={(props.historyRows ?? []).slice(-6)}
           onClose={closeHistory}
-          onGone={() => {
-            setHistoryBounds(null)
-          }}
           onSelect={target => {
             closeHistory()
             props.onTagSelect?.(target)
@@ -998,7 +995,6 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                         : `Undo ${props.historyLabel}`
                     }
                     ref={undoButton}
-                    testID="scoring-undo"
                     disabled={props.historyLabel == null}
                     delayLongPress={500}
                     onPressIn={handleUndoPressIn}
@@ -1012,7 +1008,6 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                             undoButton.current?.measureInWindow(
                               (x, y, width, height) => {
                                 setHistoryBounds({ x, y, width, height })
-                                setHistoryOpen(true)
                               }
                             )
                           }
@@ -1074,7 +1069,7 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                     >
                       <StripLine
                         enabled={
-                          !historyOpen &&
+                          historyBounds == null &&
                           props.suspended !== true &&
                           props.historyLabel != null
                         }
@@ -1094,7 +1089,7 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                       />
                       <StripLine
                         enabled={
-                          !historyOpen &&
+                          historyBounds == null &&
                           props.suspended !== true &&
                           props.historyLabel != null
                         }
@@ -1129,7 +1124,7 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                       <PhoneFade key={kind} disabled={disabled}>
                         <Pressable
                           accessibilityRole="button"
-                          accessibilityLabel={label}
+                          accessibilityLabel={pitchFaces?.[kind].label ?? label}
                           disabled={disabled}
                           onPress={() => {
                             props.onPitch(kind)
@@ -1142,7 +1137,10 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                           }}
                         >
                           <ControlBackdrop kind={kind} />
-                          <ControlFace kind={kind} />
+                          <ControlFace
+                            kind={kind}
+                            face={pitchFaces?.[kind].face}
+                          />
                         </Pressable>
                       </PhoneFade>
                     )

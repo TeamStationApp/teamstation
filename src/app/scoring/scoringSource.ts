@@ -581,6 +581,8 @@ export class ServerScoringSource implements ScoringSource {
     const standIn = new Set(options?.standInSides ?? [])
     let currentGame = game
     let rosters = { away, home }
+    // The teams they are of.
+    let rostersOf = { away: game.awayTeamId, home: game.homeTeamId }
     let first = true
     // The defaults shape only a new game: one with records is rebuilt from
     // them, whatever the defaults say now. As the scoring screen opens,
@@ -617,13 +619,41 @@ export class ServerScoringSource implements ScoringSource {
         const readTeams = async (game: GameDetail): Promise<void> => {
           currentGame = game
           if (held.wanting.length > 0) lateDefaults = askDefaults(client, game)
+          // An answer given with no connection moves the rules, and no pitch
+          // is taken until they are read in. Whoever manages a roster may
+          // have only its full-name copy on the phone, which this read does
+          // not find: a side keeps the roster it has, or goes on standing in.
+          const rulesMoved =
+            JSON.stringify(game.rules ?? BASEBALL_GAME_RULES) !==
+            JSON.stringify(held.context.rules)
+          const fresh: Side[] = []
+          const read = async (
+            side: Side,
+            teamId: string
+          ): Promise<RosterEntry[]> => {
+            try {
+              const roster = await client.roster(teamId)
+              fresh.push(side)
+              return roster
+            } catch (error: unknown) {
+              if (
+                rulesMoved &&
+                teamId === rostersOf[side] &&
+                error instanceof HttpError &&
+                error.code === 'offline'
+              )
+                return rosters[side]
+              throw error
+            }
+          }
           const [away, home] = await Promise.all([
-            client.roster(game.awayTeamId),
-            client.roster(game.homeTeamId)
+            read('away', game.awayTeamId),
+            read('home', game.homeTeamId)
           ])
           rosters = { away, home }
-          // Both rosters are read now: no side stands in any longer.
-          standIn.clear()
+          rostersOf = { away: game.awayTeamId, home: game.homeTeamId }
+          // A side whose roster is read stands in no longer.
+          for (const side of fresh) standIn.delete(side)
         }
         const later = !first
         if (later) await readTeams(await client.game(gameId))
@@ -678,11 +708,28 @@ export class ServerScoringSource implements ScoringSource {
               ? {}
               : await lateDefaults()
             : undefined
-        // Asked again after the wait: the scorer may have acted during it.
-        if (swapped || (read != null && mayFill())) {
-          let wanting: Side[] = []
-          if (read == null) defaults = await defaultsOf(client, currentGame)
-          else {
+        // Or the game's rules are not the ones the session holds (a first
+        // pitch locked others, or another scorer answered first): it folds
+        // with the rules read. While plays of the game wait on this device,
+        // those are the rules they were scored under, whatever the game's
+        // are: played again under others they could come out otherwise.
+        const rules =
+          (await client.scoredRules(gameId)) ??
+          currentGame.rules ??
+          BASEBALL_GAME_RULES
+        const rulesMoved =
+          JSON.stringify(rules) !== JSON.stringify(held.context.rules)
+        // Asked again after the waits: the scorer may have acted during them.
+        const fills = read != null && mayFill()
+        if (swapped || fills || rulesMoved) {
+          // New rules alone leave each side its default, or its wait for one.
+          let { wanting, filled } = held
+          if (swapped || fills) {
+            wanting = []
+            filled = true
+          }
+          if (swapped) defaults = await defaultsOf(client, currentGame)
+          else if (fills) {
             // The same teams: a default nobody answered for this time is
             // still the one last read. One the coach has cleared is none.
             defaults = {
@@ -698,22 +745,37 @@ export class ServerScoringSource implements ScoringSource {
             home: currentGame.homeTeamId,
             away: currentGame.awayTeamId,
             wanting,
-            filled: true,
+            filled,
             context: context(
               currentGame,
               rosters.away,
               rosters.home,
               defaults,
-              false
+              false,
+              rules
             )
           }
-          if (!swapped)
+          if (fills)
             options?.onDefaults?.(defaults, wanting.length > 0, {
               [currentGame.awayTeamId]: rosters.away,
               [currentGame.homeTeamId]: rosters.home
             })
         }
         return { ...stored, context: held.context }
+      },
+      contextUnder: rules => {
+        held = {
+          ...held,
+          context: context(
+            currentGame,
+            rosters.away,
+            rosters.home,
+            defaults,
+            false,
+            rules
+          )
+        }
+        return held.context
       },
       save: async (gameId, change, handoff) =>
         await client.saveGameEvents(

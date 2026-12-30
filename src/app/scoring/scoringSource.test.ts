@@ -5,16 +5,26 @@ import {
   asGameDetail,
   asRosterEntry,
   type DefaultLineup,
+  type GameDetail,
   type LineupPerson,
   type RosterEntry,
   TeamStationClient
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import { answeredRules, rulesForGame } from '../../common/gameRules/forGame'
 import type { ScoringAction } from '../../common/scoring/actions'
-import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
+import { BASEBALL_GAME_RULES, rulesOf } from '../../common/scoring/gameRules'
 import {} from '../../common/scoring/gumbo'
-import { ScoringSession } from '../../common/scoring/session'
-import type { DefaultLineups } from '../../common/scoring/startingSetup'
+import {
+  type SaveChange,
+  ScoringSession,
+  type SessionLog
+} from '../../common/scoring/session'
+import {
+  appearedIn,
+  type DefaultLineups,
+  reconcileRoster
+} from '../../common/scoring/startingSetup'
 import {
   type Position,
   POSITIONS,
@@ -22,7 +32,7 @@ import {
   type Side
 } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
-import { softballGame } from '../../test/softballRules'
+import { ipride, softballGame } from '../../test/softballRules'
 import { deviceStorage } from '../platform/deviceStorage'
 import { startingSetup, teamsOf } from './developmentSession'
 import {
@@ -244,6 +254,118 @@ describe('the server scoring source with default lineups (U12)', function () {
     // A reload reads the roster: the side is reconciled with it as today.
     await opened.reload()
     expect(opened.state.liveData.boxscore.teams.away.players).not.includes(102)
+  })
+
+  it('takes up rules answered with no connection on the rosters it has, and leaves any other read that finds no roster to the connection', async () => {
+    const asked = rulesForGame({
+      homeRules: ipride({ homeRunLimit: 5 }),
+      awayRules: ipride({ homeRunLimit: 3 }),
+      between: 'choose'
+    })
+    const store = memoryStore()
+    const { client: fake } = client(async () => none, store)
+    let read: GameDetail = { ...game, rules: asked }
+    fake.game = async () => read
+    fake.scoredRules = async () => undefined
+    let failure: Error | undefined
+    fake.roster = async id => {
+      if (failure != null) throw failure
+      return id === game.awayTeamId ? away : home
+    }
+    const session = await new ServerScoringSource(fake).open(read, away, home)
+    const lineups = [order(session, 'away'), order(session, 'home')]
+    const pendingNow = (): unknown => rulesOf(session.state).pending
+    const failed = async (): Promise<unknown> =>
+      await session.reload().then(
+        () => undefined,
+        (error: unknown) => error
+      )
+    expect(pendingNow()).deep.equals(['homeRuns'])
+
+    // The rules as they were: nothing here waits for the read.
+    failure = new HttpError('offline', 'No signal')
+    expect(await failed()).equals(failure)
+
+    // Answered: a server's refusal still fails the read, no signal does not.
+    read = { ...read, rules: answeredRules(asked, 'lower') }
+    failure = new HttpError('internal', 'Down')
+    expect(await failed()).equals(failure)
+    expect(pendingNow()).deep.equals(['homeRuns'])
+    failure = new HttpError('offline', 'No signal')
+    expect(await session.reload()).equals(true)
+    expect(pendingNow()).deep.equals([])
+    expect([order(session, 'away'), order(session, 'home')]).deep.equals(
+      lineups
+    )
+    expect(session.apply({ type: 'pitch', call: 'B' }).problems).deep.equals([])
+  })
+
+  describe('the scorer’s own answer, on a link that is up and answers nothing', () => {
+    const asked = rulesForGame({
+      homeRules: ipride({ homeRunLimit: 5 }),
+      awayRules: ipride({ homeRunLimit: 3 }),
+      between: 'choose'
+    })
+    const chosen = answeredRules(asked, 'lower')
+    const opened = async (): Promise<{
+      session: ScoringSession
+      read: { game: GameDetail; hangs: boolean; asked: number }
+    }> => {
+      const { client: fake } = client(async () => none, memoryStore())
+      const read = { game: { ...game, rules: asked }, hangs: false, asked: 0 }
+      fake.game = async () => {
+        read.asked++
+        return read.hangs ? await new Promise(() => undefined) : read.game
+      }
+      fake.scoredRules = async () => undefined
+      fake.roster = async id => (id === game.awayTeamId ? away : home)
+      const session = await new ServerScoringSource(fake).open(
+        read.game,
+        away,
+        home
+      )
+      return { session, read }
+    }
+
+    it('is in the session at once, with its lineups, and a pitch is taken before the read ends', async () => {
+      const { session, read } = await opened()
+      const lineups = [order(session, 'away'), order(session, 'home')]
+      read.hangs = true
+      const reading = session.reload()
+      expect(session.takeRules(chosen)).equals(true)
+      expect(rulesOf(session.state)).deep.equals(chosen)
+      expect([order(session, 'away'), order(session, 'home')]).deep.equals(
+        lineups
+      )
+      expect(session.apply({ type: 'pitch', call: 'B' }).problems).deep.equals(
+        []
+      )
+      await session.flush()
+      expect(session.pending).equals(0)
+      expect(read.asked).equals(1)
+      expect(
+        await Promise.race([reading, Promise.resolve('still reading')])
+      ).equals('still reading')
+    })
+
+    it('stays when the read says the same, and gives way when another scorer answered first', async () => {
+      const { session, read } = await opened()
+      expect(session.takeRules(chosen)).equals(true)
+      read.game = { ...read.game, rules: chosen }
+      expect(await session.reload()).equals(false)
+      expect(rulesOf(session.state)).deep.equals(chosen)
+      const theirs = answeredRules(asked, 'higher')
+      read.game = { ...read.game, rules: theirs }
+      expect(await session.reload()).equals(true)
+      expect(rulesOf(session.state)).deep.equals(theirs)
+    })
+
+    it('asks again when the server never took it', async () => {
+      const { session } = await opened()
+      expect(session.takeRules(chosen)).equals(true)
+      expect(await session.reload()).equals(true)
+      expect(rulesOf(session.state)).deep.equals(asked)
+    })
   })
 
   it('passes over a stored roster nobody scored, before a stand-in side’s roster is read and after', async () => {
@@ -954,7 +1076,8 @@ describe('a late side’s default lineup', function () {
     const other = await ScoringSession.open(store, game.id, {
       gamePk: game.id,
       teams: teamsOf(game),
-      setup: startingSetup(game, away, home)
+      setup: startingSetup(game, away, home),
+      rules: BASEBALL_GAME_RULES
     })
     other.apply({ type: 'pitch', call: 'B' })
     await other.flush()

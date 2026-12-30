@@ -26,7 +26,8 @@ import {
  * limit is chosen, so the visitors' first home run counts and their second is
  * the out that ends the inning, at once: its notice leaves by itself, or on a
  * tap, and Undo takes the out back. In a wide window the held Undo's list
- * ends inside the field. Every change is read back from the server.
+ * ends inside the field. Every change is read back from the server. Each
+ * checkpoint looks at the scorer's own screen, not the one opened last.
  */
 
 const NOTICE = noticeOf('Over the home-run limit — batter out, inning over.')
@@ -102,14 +103,18 @@ async function atGameStart(
       await answered()
       await second.gone(CHOICES_MESSAGE)
     })
-  await ctx.checkpoint('answered', {
-    expect: [{ text: `^${CHOICES_MESSAGE}$`, absent: true }],
-    readBack: async () => {
-      const { rules } = await sw.rules('cVsA')
-      expect(rules).deep.include({ pending: [], answer: 'home' })
-      expect(rules.homeRunLimit).deep.equals({ home: 1, away: 1 })
-    }
-  })
+  await ctx.checkpoint(
+    'answered',
+    {
+      expect: [{ text: `^${CHOICES_MESSAGE}$`, absent: true }],
+      readBack: async () => {
+        const { rules } = await sw.rules('cVsA')
+        expect(rules).deep.include({ pending: [], answer: 'home' })
+        expect(rules.homeRunLimit).deep.equals({ home: 1, away: 1 })
+      }
+    },
+    f.m
+  )
   return second
 }
 
@@ -119,15 +124,19 @@ async function choose(ctx: HarnessContext, f: SoftballField): Promise<void> {
     await f.tap('Select')
     await f.shown(HOME_LIMIT)
   })
-  await ctx.checkpoint('rule-choices', {
-    expect: [
-      { text: '^Each team its own.*' },
-      { text: "^Home team's limit — 1 each.*" },
-      { text: '^Higher limit — 5 each.*' },
-      // The lower limit is the home team's, so it is offered once.
-      { text: '^Lower limit.*', absent: true }
-    ]
-  })
+  await ctx.checkpoint(
+    'rule-choices',
+    {
+      expect: [
+        { text: '^Each team its own.*' },
+        { text: "^Home team's limit — 1 each.*" },
+        { text: '^Higher limit — 5 each.*' },
+        // The lower limit is the home team's, so it is offered once.
+        { text: '^Lower limit.*', absent: true }
+      ]
+    },
+    f.m
+  )
   await f.frame(frameName(ctx, 'rule-choices.png'))
   await moves(f, 'choices-marked', async () => {
     await f.tapMatching(/^Higher limit — 5 each/)
@@ -171,6 +180,10 @@ async function wideHistory(
   ctx: HarnessContext,
   f: SoftballField
 ): Promise<void> {
+  // The other scorer's updates, listed in the side column, hide at once under
+  // anything that opens: put away first, they are no part of what is judged.
+  await f.tap('Dismiss scoring updates')
+  await f.gone('Dismiss scoring updates')
   await filmed(ctx, f, 'undo-list', async () => {
     await moves(f, 'wide-history-opens', async () => {
       await f.holdUndo()
@@ -262,29 +275,38 @@ async function inningEndingOut(ctx: HarnessContext): Promise<void> {
     path: ctx.artifact(frameName(ctx, 'hr-limit-notice-after.png'))
   })
   await f.gone(NOTICE)
-  await ctx.checkpoint('inning-over', {
-    expect: [{ text: '^Over the home-run limit.*', absent: true }],
-    readBack: async () => {
-      await expectBoard(sw, { half: 'Bottom', runs: { away: 1, home: 0 } })
-    }
-  })
+  await ctx.checkpoint(
+    'inning-over',
+    {
+      expect: [{ text: '^Over the home-run limit.*', absent: true }],
+      readBack: async () => {
+        await expectBoard(sw, { half: 'Bottom', runs: { away: 1, home: 0 } })
+      }
+    },
+    f.m
+  )
 
   await undoHomeRun(f)
-  await ctx.checkpoint('hr-undo', {
-    readBack: async () => {
-      await expectBoard(sw, {
-        half: 'Top',
-        outs: 0,
-        runs: { away: 1, home: 0 }
-      })
-    }
-  })
+  await ctx.checkpoint(
+    'hr-undo',
+    {
+      readBack: async () => {
+        await expectBoard(sw, {
+          half: 'Top',
+          outs: 0,
+          runs: { away: 1, home: 0 }
+        })
+      }
+    },
+    f.m
+  )
   await f.frame(frameName(ctx, 'hr-undo-after.png'))
 
   await filmed(ctx, f, 'over-limit', async () => {
     const placed = await f.bounds('Ball')
     await overLimit()
     const shownAt = Date.now()
+    let goneAt = Infinity
     // It lies in the strip at the foot of the window and moves nothing.
     expect(await f.bounds('Ball'), 'the pitch buttons stay').deep.equals(placed)
     await moves(
@@ -293,10 +315,12 @@ async function inningEndingOut(ctx: HarnessContext): Promise<void> {
       async () => {
         await f.m.tapOn({ id: 'scoringRuleNotice' })
         await f.gone(NOTICE, 3000)
+        // Before the frames after it are sampled, which takes its own time.
+        goneAt = Date.now()
       },
       { of: /scoringRuleNotice|Over the home-run limit/ }
     )
-    expect(Date.now() - shownAt, 'it left on the tap').lessThan(4500)
+    expect(goneAt - shownAt, 'it left on the tap').lessThan(4500)
     await expectBoard(sw, { half: 'Bottom', runs: { away: 1, home: 0 } })
     await undoHomeRun(f)
     await expectBoard(sw, { half: 'Top', outs: 0, runs: { away: 1, home: 0 } })

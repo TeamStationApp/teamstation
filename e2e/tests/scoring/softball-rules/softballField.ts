@@ -15,8 +15,7 @@ import type { ScoringAction } from '../../../../src/common/scoring/actions'
 import type { ScoringSession } from '../../../../src/common/scoring/session'
 import type { GameState } from '../../../../src/common/scoring/state'
 import type { FixtureManifest } from '../../../core/fixtures'
-import type { MasonPage } from '../../../core/masonPage'
-import { checkMotion } from '../../../core/motion'
+import { type Accepted, checkMotion } from '../../../core/motion'
 import { eventually } from '../../../core/readback'
 import type { HarnessContext } from '../../../core/spec'
 import { recordScreen } from '../../../core/video'
@@ -713,16 +712,34 @@ export async function single(
 }
 
 /**
+ * Boxes that draw nothing, around a line of the Undo strip and around the
+ * More menu's rows: only a box of that name with no words in it is passed
+ * over, and the words and rows in it are judged.
+ */
+const EMPTY_BOXES: Accepted[] = [
+  { name: 'More scoring actions' },
+  { name: 'scoring-control-label-viewport' },
+  { name: 'scoring-control-label-motion' },
+  { name: 'scoring-undo-description-viewport' },
+  { name: 'scoring-undo-description-motion' }
+]
+
+/**
  * Makes a change with every animation frame sampled, in a browser: it is
  * drawn on its way and nothing jumps (`core/motion`). Elsewhere it is only
  * made. `of` names what the change is about, where the field moves with it:
- * a pitch sends its players about.
+ * a pitch sends its players about. `renamed` is a control whose accessible
+ * name alone gives way to another: its words are judged.
  */
 export async function moves(
   f: SoftballField,
   label: string,
   act: () => Promise<unknown>,
-  { reducedMotion = false, of }: { reducedMotion?: boolean; of?: RegExp } = {}
+  {
+    reducedMotion = false,
+    of,
+    renamed
+  }: { reducedMotion?: boolean; of?: RegExp; renamed?: string } = {}
 ): Promise<void> {
   if (!f.web) {
     await act()
@@ -732,7 +749,11 @@ export async function moves(
     dir: f.sw.ctx.artifact('motion'),
     reducedMotion,
     strip: false,
-    ignore: UNSEEN_BOXES
+    ignore: [
+      ...UNSEEN_BOXES,
+      ...EMPTY_BOXES,
+      ...(renamed == null ? [] : [{ name: renamed }])
+    ]
   })
   expect(report.changed, `${label}: the change was sampled`).equals(true)
   expect(
@@ -765,7 +786,7 @@ export async function openGameReduced(
 ): Promise<void> {
   await openReduced(
     f.m,
-    f.app.web!.page as unknown as MasonPage,
+    f.app.web!.web,
     f.sw.ctx.stack.origin.replace(/\/+$/, ''),
     `/games/${f.sw.ids[game]}/score`
   )
