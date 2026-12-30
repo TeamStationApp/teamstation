@@ -422,9 +422,12 @@ describe('umpire schedule pages', () => {
     await press(label)
     expect(listProps().alwaysRenderKeys).deep.equals(['game-3'])
     const before = listProps().extraData
+    const drawn = rowsDrawn()
     await fill('Navy')
-    // Rows read the editor from here, which a mounted row is drawn again for.
-    expect(listProps().extraData).not.equals(before)
+    // The field holds its own text, so typing draws no row again.
+    expect(listProps().extraData).equals(before)
+    expect(rowsDrawn()).equals(drawn)
+    expect(document.querySelector('input')!.value).equals('Navy')
     await act(async () => {
       reachEnd()
     })
