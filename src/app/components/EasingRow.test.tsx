@@ -24,17 +24,25 @@ const leaf = (words: string): Element | undefined =>
     node => node.children.length === 0 && node.textContent === words
   )
 
-/** What the nearest `Expanding` around `words` was given of its motion. */
-function given(words: string): Record<string, unknown> {
+/** The props of the nearest `Expanding` around `words`. */
+function propsAround(words: string): Record<string, unknown> {
   const node = leaf(words)
   if (node == null) throw Error('Missing ' + words)
   const props = fiberPath(node).findLast(
     fiber => (fiber as { type?: unknown }).type === Expanding
   )?.memoizedProps
   if (props == null) throw Error('No Expanding around ' + words)
-  const { open, gentle, gentleClose, closesAsItOpens } = props
+  return props
+}
+
+/** What the nearest `Expanding` around `words` was given of its motion. */
+function given(words: string): Record<string, unknown> {
+  const { open, gentle, gentleClose, closesAsItOpens } = propsAround(words)
   return { open, gentle, gentleClose, closesAsItOpens }
 }
+
+/** The height the nearest `Expanding` around `words` was told. */
+const heightGiven = (words: string): unknown => propsAround(words).height
 
 /** The height the row holding `words` is drawn at now. */
 function heightOf(words: string): number {
@@ -166,6 +174,20 @@ describe('rows that come and go', function () {
     await mount(row(true))
     await redraw(row(false))
     expect(given('Row').open, 'not known').eq(true)
+  })
+
+  it('gives a row that grows in no height, and one that leaves its own', async function () {
+    const row = (open: boolean, appear: boolean): React.ReactElement => (
+      <EasingRow open={open} appear={appear} height={100}>
+        <Text>Row</Text>
+      </EasingRow>
+    )
+    await mount(row(true, true))
+    expect(heightGiven('Row')).eq(undefined)
+    await unmount()
+    await mount(row(true, false))
+    await redraw(row(false, false))
+    expect(heightGiven('Row')).eq(100)
   })
 
   it('closes a row from the height it is given, with no layout reported', async function () {

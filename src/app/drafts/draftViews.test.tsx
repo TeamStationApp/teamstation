@@ -4539,7 +4539,7 @@ describe('the draft eases each change on the UI thread (M5)', () => {
     for (const id of ['draft-started-block', 'draft-counts', 'draft-settings'])
       expect(expanding(id).props.ms, id).eq(ms)
     // The commands and the order preview ease a change of their own height.
-    expect(expanding('draft-commands').props.resize).eq(true)
+    expect(expanding('draft-commands').props.resize).eq('gentle')
     // Final pick and the next team swap at one ms.
     const swap = expandingsIn('draft-turn-block').filter(
       one => one.props.ms != null
@@ -5297,6 +5297,57 @@ describe('the draft eases each change on the UI thread (M5)', () => {
     expect(motionOf(opening)).deep.eq({ open: true, ...clock })
     expect(motionOf(leaving)).deep.eq({ open: false, ...clock })
     expect(leaving.props.height).greaterThan(0)
+  })
+
+  it('closes a player removed in setup in the shorter time, with no pick’s row beside it', async () => {
+    const b = board()
+    b.state = 'setup'
+    const poll = await mountPolled(reading(b))
+    b.players = b.players.filter(p => p.userId !== 'frank')
+    b.version++
+    await poll()
+    const leaving = await soon(() =>
+      expandingsIn('draft-pool-available-rows').find(
+        one => one.props.open === false
+      )
+    )
+    expect(motionOf(leaving)).deep.eq({
+      open: false,
+      gentle: true,
+      gentleClose: true,
+      even: false
+    })
+  })
+
+  it('moves what stands around the pool on the clock of a pick’s rows', async () => {
+    const b = board()
+    picked(b)
+    await mountPolled(reading(b))
+    const clock = (id: string): Record<string, unknown> => {
+      const { gentle, gentleClose, closesAsItOpens, resize } =
+        expanding(id).props
+      return { gentle, gentleClose, closesAsItOpens, resize }
+    }
+    const none = {
+      gentle: undefined,
+      gentleClose: undefined,
+      closesAsItOpens: undefined,
+      resize: undefined
+    }
+    expect(clock('draft-your-turn-motion')).deep.eq({
+      ...none,
+      gentle: true,
+      closesAsItOpens: true
+    })
+    expect(clock('draft-turn-block')).deep.eq({
+      ...none,
+      gentleClose: true,
+      closesAsItOpens: true
+    })
+    for (const id of ['draft-final-pick', 'draft-next-team'])
+      expect(clock(id), id).deep.eq({ ...none, gentle: true })
+    for (const id of ['draft-commands', 'draft-picks-shown'])
+      expect(clock(id), id).deep.eq({ ...none, resize: 'gentle' })
   })
 
   it('grows a pick into the shown picked players and into the history on one slow start', async () => {

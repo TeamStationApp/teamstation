@@ -652,7 +652,7 @@ async function picks(ctx: HarnessContext): Promise<void> {
       const [above, picked] = order.slice(-2)
       const turn = made.length + 1
       const stays = made.map((id, at) => rowOf(at + 1, id))
-      await reveal(run, { css: poolRow(picked) })
+      await reveal(run, { css: turn === 1 ? poolRow(picked) : HISTORY })
       await atRest(run)
       await inView(run, [
         poolRow(above),
