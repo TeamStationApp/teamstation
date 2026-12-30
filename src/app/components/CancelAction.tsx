@@ -9,6 +9,7 @@ export function CancelAction({
   label = 'Cancel',
   accessibilityLabel,
   disabled,
+  lit = false,
   testID,
   onPress
 }: {
@@ -16,6 +17,8 @@ export function CancelAction({
   label?: string
   accessibilityLabel?: string
   disabled?: boolean
+  /** Full strength though disabled: a `DisabledFade` around it dims it. */
+  lit?: boolean
   /** For a device test that taps this action by id. */
   testID?: string
   onPress: () => void
@@ -27,7 +30,7 @@ export function CancelAction({
       accessibilityLabel={accessibilityLabel}
       kind="text"
       textColor={destructivePrimary ? theme.linkTextColor : theme.dangerColor}
-      style={{ alignSelf: 'center' }}
+      style={[{ alignSelf: 'center' }, lit && { opacity: 1 }]}
       disabled={disabled}
       testID={testID}
       onPress={onPress}

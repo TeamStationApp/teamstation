@@ -1,4 +1,5 @@
 import React, {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -33,10 +34,13 @@ import type { GroupRef } from '../../common/groupCreation'
 import { ChatOverlayPortal } from '../chat/ChatOverlayHost'
 import { bindPopupKeys } from '../chat/chatWebInteractions'
 import { TextField } from '../components'
+import { CrossFade } from '../components/CrossFade'
 import { GrowPresence } from '../components/GrowPresence'
 import { useHeaderSlot } from '../components/headerSlot'
 import { PersonSearchRow } from '../components/PersonSearchRow'
 import { EASE_OUT } from '../components/presenceMotion'
+import { Reveal } from '../components/Reveal'
+import { Swapped } from '../components/Swapped'
 import { useHardwareBack } from '../hooks/useHardwareBack'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -60,6 +64,7 @@ interface Results {
   at: Place
 }
 
+const FAILED = 'Accounts could not load. Type again to retry.'
 /** How long after a page's last scroll its results look where the field is. */
 const SETTLE_MS = 120
 /** The field and the scroll are read a moment apart: this far off is the same. */
@@ -69,13 +74,14 @@ const MOVE = {
   easing: EASE_OUT,
   reduceMotion: ReduceMotion.Never
 }
+const FIT = { ...MOVE, duration: 220 }
 /** The middle of the field's foot. */
 const FOOT = ['50%', 0] as const
 
 const same = (a: Place, b: Place): boolean =>
   a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
 
-export function PeopleAccountSearch({
+export const PeopleAccountSearch = memo(function PeopleAccountSearch({
   client,
   group,
   selected,
@@ -104,6 +110,7 @@ export function PeopleAccountSearch({
   )
   const field = useRef<React.ComponentRef<typeof View>>(null)
   const input = useRef<React.ComponentRef<typeof TextInput>>(null)
+  const list = useRef<React.ComponentRef<typeof ScrollView>>(null)
   const begin = useLatestRequest()
   const viewport = useWindowDimensions()
   const isOpen = results != null
@@ -119,6 +126,8 @@ export function PeopleAccountSearch({
   /** How far the panel stands from `from`, less the page's scroll. */
   const shift = useSharedValue(0)
   const shifted = useRef(0)
+  /** Whether the panel has been drawn open since the last one had gone. */
+  const stood = useRef(false)
   const open = useSharedValue(false)
   const settling = useSharedValue(0)
 
@@ -129,6 +138,7 @@ export function PeopleAccountSearch({
         shift.value = 0
       }
       last.current = to
+      live.current.isOpen = true
       setDrawn(true)
       setResults(old =>
         old?.from === to.from && same(old.at, to.at) ? old : to
@@ -168,21 +178,24 @@ export function PeopleAccountSearch({
     },
     [scrolled, shift, show]
   )
-  const gone = useCallback(() => {
-    const { current: to } = next
-    next.current = undefined
-    last.current = undefined
-    if (to != null) show(to)
-    else setDrawn(false)
-  }, [show])
   const close = useCallback(() => {
     begin()
     next.current = undefined
+    // At once: what is told of a keyboard or a scroll before the next render
+    // would open them again.
+    live.current.isOpen = false
     setResults(undefined)
+    // Opened and closed with no render between, there is no panel to go, and
+    // so none to say that it has.
+    if (!stood.current) {
+      last.current = undefined
+      setDrawn(false)
+    }
   }, [begin])
 
   useLayoutEffect(() => {
     open.value = isOpen
+    if (isOpen) stood.current = true
   }, [isOpen, open])
   const settled = useCallback(() => {
     if (!live.current.isOpen) return
@@ -203,6 +216,21 @@ export function PeopleAccountSearch({
       })
     })
   }, [close, headerHeight, place])
+  const gone = useCallback(() => {
+    stood.current = false
+    // Opened again since, with no render yet to tell the panel.
+    if (live.current.isOpen) return
+    const { current: to } = next
+    next.current = undefined
+    last.current = undefined
+    if (to == null) {
+      setDrawn(false)
+      return
+    }
+    show(to)
+    // The page may have scrolled while they waited, with nothing open to hear.
+    settled()
+  }, [settled, show])
   useAnimatedReaction(
     () => scrolled.value,
     (now, before) => {
@@ -282,15 +310,19 @@ export function PeopleAccountSearch({
   }, [close, place])
   useEffect(close, [viewport.width, viewport.height, close])
   const search = (value: string): void => {
+    // iOS gives a field's text again some time after its last key. Its results
+    // stay as they are: a tap on an account would be lost to the message.
+    if (value === query && isOpen && status !== FAILED) return
     setQuery(value)
-    const current = begin()
     setRows([])
     setStatus('Searching…')
     if (value.trim() === '' || disabled) {
-      next.current = undefined
-      setResults(undefined)
+      close()
       return
     }
+    const current = begin()
+    // The next accounts are read from the first.
+    list.current?.scrollTo({ y: 0, animated: false })
     field.current?.measureInWindow((x, y, width, height) => {
       if (current()) place({ x, y, width, height })
     })
@@ -313,7 +345,7 @@ export function PeopleAccountSearch({
         () => {
           if (current()) {
             setRows([])
-            setStatus('Accounts could not load. Type again to retry.')
+            setStatus(FAILED)
           }
         }
       )
@@ -321,6 +353,21 @@ export function PeopleAccountSearch({
   again.current = () => {
     if (query !== '') search(query)
   }
+  // From the field's foot to a little above the keyboard. It stands at once in
+  // a panel that opens, and eases when the field or the keyboard has moved.
+  const most =
+    results == null
+      ? undefined
+      : Math.max(0, live.current.foot - results.at.y - results.at.height - 12)
+  const from = results?.from
+  const tallest = useSharedValue(0)
+  const fittedTo = useRef<Results['from']>(undefined)
+  useLayoutEffect(() => {
+    if (most == null || from == null) return
+    tallest.value = fittedTo.current === from ? withTiming(most, FIT) : most
+    fittedTo.current = from
+  }, [most, from, tallest])
+  const fitted = useAnimatedStyle(() => ({ maxHeight: tallest.value }))
   // While it goes the panel is drawn as it last was (`GrowPresence`).
   const at = results?.at
   return (
@@ -341,8 +388,11 @@ export function PeopleAccountSearch({
           maxLength={100}
         />
       </View>
-      {selected.length > 0 && (
-        <View style={styles.pills}>
+      <Reveal shown={selected.length > 0} resizes>
+        <CrossFade
+          of={selected.map(({ userId }) => userId).join(' ')}
+          style={styles.pills}
+        >
           {selected.map(row => (
             <Pressable
               key={row.userId}
@@ -360,8 +410,8 @@ export function PeopleAccountSearch({
               </View>
             </Pressable>
           ))}
-        </View>
-      )}
+        </CrossFade>
+      </Reveal>
       {drawn && (
         <ChatOverlayPortal modal={false}>
           <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
@@ -427,43 +477,41 @@ export function PeopleAccountSearch({
                       position: 'absolute',
                       top: results.from.y + results.from.height,
                       left: results.from.x,
-                      width: results.from.width,
-                      maxHeight: Math.max(
-                        0,
-                        Math.min(
-                          viewport.height,
-                          keyboardTop ?? viewport.height
-                        ) -
-                          results.at.y -
-                          results.at.height -
-                          12
-                      )
+                      width: results.from.width
                     }
                   }
-                  contentStyle={styles.results}
+                  contentStyle={[styles.results, fitted]}
                 >
-                  <ScrollView keyboardShouldPersistTaps="always">
-                    {status !== '' ? (
-                      <Text style={styles.message}>{status}</Text>
-                    ) : rows.length === 0 ? (
-                      <Text style={styles.message}>No accounts match</Text>
-                    ) : (
-                      rows.map(row => (
-                        <PersonSearchRow
-                          key={row.userId}
-                          userId={row.userId}
-                          name={row.displayName}
-                          avatarUrl={row.avatarUrl}
-                          affiliations={row.affiliations}
-                          accessibilityLabel={`Select ${row.displayName}`}
-                          onPress={() => {
-                            close()
-                            setQuery('')
-                            onChange([...selected, row])
-                          }}
-                        />
-                      ))
-                    )}
+                  <ScrollView ref={list} keyboardShouldPersistTaps="always">
+                    <Swapped
+                      swapKey={
+                        status !== ''
+                          ? status
+                          : rows.map(({ userId }) => userId).join(' ')
+                      }
+                    >
+                      {status !== '' ? (
+                        <Text style={styles.message}>{status}</Text>
+                      ) : rows.length === 0 ? (
+                        <Text style={styles.message}>No accounts match</Text>
+                      ) : (
+                        rows.map(row => (
+                          <PersonSearchRow
+                            key={row.userId}
+                            userId={row.userId}
+                            name={row.displayName}
+                            avatarUrl={row.avatarUrl}
+                            affiliations={row.affiliations}
+                            accessibilityLabel={`Select ${row.displayName}`}
+                            onPress={() => {
+                              close()
+                              setQuery('')
+                              onChange([...selected, row])
+                            }}
+                          />
+                        ))
+                      )}
+                    </Swapped>
                   </ScrollView>
                 </GrowPresence>
               </Animated.View>
@@ -473,7 +521,7 @@ export function PeopleAccountSearch({
       )}
     </>
   )
-}
+})
 
 const getStyles = cacheStyles((theme: Theme) => ({
   pills: {

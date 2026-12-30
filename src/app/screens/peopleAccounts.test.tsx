@@ -12,11 +12,13 @@ import {
 
 import { asAddedPerson, TeamStationClient } from '../../common/api'
 import { userIdOfGumbo } from '../../common/userId'
-import { pass } from '../../test/easedIn'
+import { crossed, reads } from '../../test/crossFadeDom'
+import { expectCrosses, expectEases, layOutAll, pass } from '../../test/easedIn'
 import {
   fill,
   find,
   mount,
+  preferMotion,
   press,
   settle,
   text,
@@ -113,12 +115,47 @@ async function openResultsOn(
     console.error = originalError
   }
 }
+/** Types into `input`, with no render waited for. */
+const enter = (input: HTMLInputElement, value: string): void => {
+  Object.getOwnPropertyDescriptor(
+    window.HTMLInputElement.prototype,
+    'value'
+  )!.set!.call(input, value)
+  input.dispatchEvent(new window.Event('input', { bubbles: true }))
+}
 const panel = (): HTMLElement | null =>
   document.querySelector('[data-testid="account-search-results"]')
 
 /** Whether it is on show, and not on its way out. */
 const isOpen = (): boolean =>
   panel() != null && panel()!.getAttribute('aria-hidden') !== 'true'
+
+/** The greatest height the results may have, as they are drawn. */
+const mostHeight = (): number =>
+  parseFloat((panel()!.firstElementChild as HTMLElement).style.maxHeight)
+
+/**
+ * The height of what eases around what says `words`: 'auto' while nothing
+ * does, and undefined with no such words. One `Reveal` stands in another. The
+ * copy Reanimated fades out is passed over: jsdom never ends its fade.
+ */
+function easing(words: string): string | undefined {
+  let node = [...document.querySelectorAll<HTMLElement>('*')].findLast(
+    one =>
+      one.children.length === 0 &&
+      one.textContent?.includes(words) === true &&
+      one.closest('[style*="FadeOut"]') == null
+  )
+  let found: string | undefined
+  while (node != null) {
+    // A `Reveal` names its margins, which nothing of a set height here does.
+    const { height, marginTop } = node.style
+    if (marginTop !== '' && height.endsWith('px')) return height
+    if (height === 'auto') found = height
+    node = node.parentElement ?? undefined
+  }
+  return found
+}
 
 /** Closed, the panel takes no touch while it shrinks, and is then gone. */
 async function panelGone(): Promise<void> {
@@ -153,17 +190,22 @@ describe('account selection screen', () => {
   })
   /** The search on a page that scrolls, its answers held back. */
   async function searchOn(
-    os: 'web' | 'android',
+    os: 'web' | 'android' | 'ios',
     work: (seen: {
       input: HTMLInputElement
       asked: string[]
-      answer: () => Promise<void>
+      /** Lets the answers go, and waits for what they bring to rest. */
+      answer: (rests?: boolean) => Promise<void>
       /** The foot of the panel and of its field, as they are drawn. */
       feet: () => { panel: number; field: number }
       /** Moves the field with no scroll. */
       nudge: (by: number) => void
       commits: () => number
       keyboard: (top?: number) => Promise<void>
+      /** The same, with no time passed after it. */
+      keyboardNow: (top: number) => Promise<void>
+      /** A new height, and then away, with no render between. */
+      keyboardGoes: (top: number) => Promise<void>
       /** Scrolls it to each place in turn, 5 ms apart. */
       scrollPage: (...places: number[]) => Promise<void>
     }) => Promise<void>
@@ -235,13 +277,13 @@ describe('account selection screen', () => {
       await work({
         input,
         asked,
-        answer: async () => {
+        answer: async (rests = true) => {
           const now = held
           held = []
           await act(async () => {
             for (const go of now) go()
           })
-          await settle()
+          if (rests) await settle()
         },
         feet: () => {
           const node = panel()!
@@ -263,6 +305,22 @@ describe('account selection screen', () => {
               callback({ endCoordinates: { screenY: at } })
           })
           await settle()
+        },
+        keyboardNow: async at => {
+          await act(async () => {
+            for (const callback of heard.get('keyboardDidShow') ?? [])
+              callback({ endCoordinates: { screenY: at } })
+          })
+        },
+        keyboardGoes: async at => {
+          await act(async () => {
+            for (const callback of heard.get('keyboardDidShow') ?? [])
+              callback({ endCoordinates: { screenY: at } })
+            for (const callback of heard.get('keyboardDidHide') ?? [])
+              callback({ endCoordinates: { screenY: 800 } })
+            // The first one's measure is told meanwhile.
+            await new Promise(resolve => setTimeout(resolve, 20))
+          })
         },
         scrollPage: async (...places) => {
           await act(async () => {
@@ -406,6 +464,268 @@ describe('account selection screen', () => {
     })
   )
 
+  it(
+    'leaves open results as they are when their own words are given again, unless they failed',
+    steadily(async () => {
+      await searchOn('ios', async seen => {
+        const again = async (): Promise<void> => {
+          await act(async () => {
+            seen.input.blur()
+          })
+          await act(async () => {
+            seen.input.focus()
+          })
+        }
+        await fill('Search users', 'M')
+        await settle()
+        expect(isOpen()).equals(true)
+        const asked = seen.asked.length
+        await again()
+        expect(seen.asked.length, 'while it searches').equals(asked)
+        await seen.answer()
+        const row = find('Select Mookie B')
+        expect(row).not.equals(undefined)
+        await again()
+        expect(seen.asked.length, 'with its accounts up').equals(asked)
+        expect(find('Select Mookie B'), 'the same row').equals(row)
+      })
+      const api = client()
+      let asked = 0
+      api.searchPeopleAccounts = async () => {
+        asked++
+        throw new Error('offline')
+      }
+      await mount(
+        <AddPeopleScreen
+          client={api}
+          group={group}
+          scopeName="Demo"
+          onDone={() => {}}
+          onCancel={() => {}}
+        />
+      )
+      await fill('Search users', 'M')
+      await settle()
+      expect(text()).contains('Accounts could not load')
+      const input = document.querySelector<HTMLInputElement>(
+        '[aria-label="Search users"]'
+      )!
+      const before = asked
+      await act(async () => {
+        input.blur()
+      })
+      await act(async () => {
+        input.focus()
+      })
+      await settle()
+      expect(asked - before, 'a failed search is tried again').equals(1)
+    })
+  )
+
+  /** Everything `tall` high, with motion on, on a page of no accounts yet. */
+  async function motions(
+    work: (
+      /** The heights `words` is drawn at through `change`, to `tall` high. */
+      heights: (
+        words: string,
+        change: () => Promise<void>,
+        tall?: number
+      ) => Promise<number[]>,
+      /** Lets the answers go, and waits for what they bring to rest. */
+      answer: (rests?: boolean) => Promise<void>
+    ) => Promise<void>
+  ): Promise<void> {
+    const proto = window.HTMLElement.prototype
+    const parent = Object.getOwnPropertyDescriptor(proto, 'offsetParent')!
+    const high = Object.getOwnPropertyDescriptor(proto, 'offsetHeight')!
+    let tall = 40
+    Object.defineProperty(proto, 'offsetParent', {
+      configurable: true,
+      get: () => document.body
+    })
+    Object.defineProperty(proto, 'offsetHeight', {
+      configurable: true,
+      get: () => tall
+    })
+    try {
+      await searchOn('web', async seen => {
+        await work(async (words, change, to = 40) => {
+          tall = to
+          await change()
+          const drawn: number[] = []
+          for (let turn = 0; turn < 40; turn++) {
+            const height = easing(words)
+            if (height != null && height !== 'auto')
+              drawn.push(parseFloat(height))
+            await pass(16)
+          }
+          return drawn
+        }, seen.answer)
+      })
+    } finally {
+      Object.defineProperty(proto, 'offsetParent', parent)
+      Object.defineProperty(proto, 'offsetHeight', high)
+    }
+  }
+  const between = (heights: number[], from: number, to: number): void => {
+    expect(
+      heights.filter(height => height > from && height < to).length,
+      `between ${from} and ${to}: ${heights.join(' ')}`
+    ).greaterThan(1)
+  }
+
+  // U7
+  it(
+    'eases the chosen accounts, the invalid addresses and the buttons as they change',
+    steadily(async () => {
+      await motions(async (heights, answer) => {
+        const choose = async (name: string): Promise<void> => {
+          await fill('Search users', name)
+          await answer()
+        }
+        await choose('Mookie')
+        between(
+          await heights('Mookie B ×', async () => {
+            await press('Select Mookie B')
+          }),
+          0,
+          40
+        )
+        expect(easing('Mookie B ×')).equals('auto')
+        await choose('Mike')
+        // A second line of pills, then one line again.
+        between(
+          await heights(
+            'Mike T ×',
+            async () => {
+              await press('Select Mike T')
+            },
+            96
+          ),
+          40,
+          96
+        )
+        between(
+          await heights('Mookie B ×', async () => {
+            await press('Remove Mike T')
+          }),
+          40,
+          96
+        )
+        between(
+          await heights('Mookie B ×', async () => {
+            await press('Remove Mookie B')
+          }),
+          0,
+          40
+        )
+        expect(easing('Mookie B ×')).equals(undefined)
+        between(
+          await heights('Invalid addresses', async () => {
+            await fill('E-mail addresses', 'bad')
+          }),
+          0,
+          40
+        )
+        between(
+          await heights(
+            'Invalid addresses',
+            async () => {
+              await fill('E-mail addresses', 'bad, worse, and-worse')
+            },
+            80
+          ),
+          40,
+          80
+        )
+        const fade = (): string =>
+          getComputedStyle(find('Add people')!.parentElement!).opacity
+        await expectCrosses(fade, async () => {
+          await fill('E-mail addresses', 'good@example.test')
+        })
+        await pass(400)
+        expect(text()).not.contains('Invalid addresses')
+      })
+    })
+  )
+  it(
+    'eases a role’s fixed line in and out',
+    steadily(async () => {
+      await motions(async heights => {
+        const line = 'Admins can do all of this'
+        const flip = async (): Promise<void> => {
+          await act(async () => {
+            document
+              .querySelector<HTMLInputElement>(
+                'input[aria-label="Team admin"]'
+              )!
+              .click()
+          })
+        }
+        between(await heights(line, flip), 0, 40)
+        between(await heights(line, flip), 0, 40)
+        expect(text()).not.contains(line)
+      })
+    })
+  )
+
+  // U6
+  it(
+    'eases the results’ height from their message to the accounts, and back',
+    steadily(async () => {
+      await motions(async (heights, answer) => {
+        await fill('Search users', 'M')
+        await pass(400)
+        between(
+          await heights(
+            'Mookie B',
+            async () => {
+              await answer(false)
+            },
+            120
+          ),
+          40,
+          120
+        )
+        await pass(400)
+        between(
+          await heights('Searching…', async () => {
+            await fill('Search users', 'Mo')
+          }),
+          40,
+          120
+        )
+      })
+    })
+  )
+  it(
+    'eases the results from their message to the accounts, and to a new greatest height',
+    steadily(async () => {
+      await searchOn('android', async seen => {
+        await act(async () => {
+          seen.input.focus()
+        })
+        await seen.keyboard(700)
+        await fill('Search users', 'M')
+        await pass(400)
+        const first = mostHeight()
+        const gaveWay = await crossed(
+          seen.answer,
+          reads('Searching…'),
+          reads('Select Mookie B')
+        )
+        expect(gaveWay, 'the message gives way to the accounts').equals(true)
+        await seen.keyboardNow(640)
+        await pass(48)
+        expect(mostHeight())
+          .lessThan(first)
+          .and.greaterThan(first - 60)
+        await pass(400)
+        expect(mostHeight()).equals(first - 60)
+      })
+    })
+  )
+
   // U3
   for (const os of ['android', 'web'] as const)
     it(
@@ -417,10 +737,12 @@ describe('account selection screen', () => {
           })
           await fill('Search users', 'M')
           await seen.answer()
-          const high = (): number => parseFloat(panel()!.style.maxHeight)
+          const high = (): number => mostHeight()
           const first = high()
           await seen.scrollPage(200)
           await pass(250)
+          // Drawn at its new place, it has eased to its new height.
+          await pass(300)
           expect(high() - first).equals(200)
           const { panel: at, field } = seen.feet()
           expect(at).closeTo(field, 1)
@@ -470,6 +792,153 @@ describe('account selection screen', () => {
         expect(seen.commits(), 'closed').equals(closed)
         await seen.answer()
         expect(panel()).equals(null)
+      })
+    })
+  )
+
+  it(
+    'keeps results closed by hardware Back closed through a scroll',
+    steadily(async () => {
+      // eslint-disable-next-line @typescript-eslint/unbound-method -- Restored below.
+      const listen = BackHandler.addEventListener
+      let back: (() => boolean | null | undefined) | undefined
+      BackHandler.addEventListener = (_event, handler) => {
+        back = () => handler({ type: 'hardwareBackPress', timeStamp: 0 })
+        return { remove: () => undefined }
+      }
+      try {
+        await searchOn('android', async seen => {
+          await act(async () => {
+            seen.input.focus()
+          })
+          await fill('Search users', 'M')
+          await seen.answer()
+          await act(async () => {
+            back!()
+          })
+          for (const to of [60, 90]) await seen.scrollPage(to)
+          await pass(250)
+          await panelGone()
+        })
+      } finally {
+        BackHandler.addEventListener = listen
+      }
+    })
+  )
+  it(
+    'does not put closed results back for what was heard of the keyboard as it went',
+    steadily(async () => {
+      await searchOn('android', async seen => {
+        await act(async () => {
+          seen.input.focus()
+        })
+        await seen.keyboard(700)
+        await fill('Search users', 'M')
+        await seen.answer()
+        expect(isOpen()).equals(true)
+        await seen.keyboardGoes(640)
+        await panelGone()
+      })
+    })
+  )
+
+  it(
+    'draws results opened again just as the last ones finish going',
+    steadily(async () => {
+      await searchOn('web', async seen => {
+        await fill('Search users', 'M')
+        await seen.answer()
+        await fill('Search users', '')
+        expect(isOpen()).equals(false)
+        // No render from the letter until the old panel has gone.
+        await act(async () => {
+          enter(seen.input, 'Mo')
+          await new Promise(resolve => setTimeout(resolve, 400))
+        })
+        await seen.answer()
+        expect(isOpen()).equals(true)
+        expect(find('Select Mookie B')).not.equals(undefined)
+      })
+    })
+  )
+  it(
+    'opens results that waited for the last ones to go around the field as it stands by then',
+    steadily(async () => {
+      await searchOn('web', async seen => {
+        await fill('Search users', 'M')
+        await seen.answer()
+        await fill('Search users', '')
+        seen.nudge(-100)
+        await fill('Search users', 'Mo')
+        // Measured, and waiting.
+        await pass(10)
+        expect(isOpen()).equals(false)
+        await seen.scrollPage(40)
+        expect(isOpen()).equals(false)
+        await seen.answer()
+        await pass(50)
+        expect(isOpen()).equals(true)
+        const { field, panel: foot } = seen.feet()
+        expect(field).equals(548 - 140)
+        expect(foot).equals(field)
+        // What closes them begins above the field and under it.
+        const [above, under] = [
+          ...document.querySelectorAll<HTMLElement>(
+            '[aria-label="Close account results"]'
+          )
+        ].map(node => node.style)
+        expect(parseFloat(above.height)).equals(field - 48)
+        expect(parseFloat(under.top)).equals(field)
+      })
+    })
+  )
+  it(
+    'searches again after results that waited were given up as they opened',
+    steadily(async () => {
+      await searchOn('android', async seen => {
+        await act(async () => {
+          seen.input.focus()
+        })
+        await fill('Search users', 'M')
+        await seen.answer()
+        await fill('Search users', '')
+        seen.nudge(-100)
+        await fill('Search users', 'Mo')
+        await pass(10)
+        // They wait for the panel that goes; the focus does not.
+        expect(isOpen()).equals(false)
+        await act(async () => {
+          seen.input.blur()
+        })
+        await seen.answer()
+        await pass(200)
+        expect(panel()).equals(null)
+        seen.nudge(40)
+        await act(async () => {
+          seen.input.focus()
+        })
+        await seen.answer()
+        await pass(200)
+        expect(isOpen()).equals(true)
+        expect(find('Select Mookie B')).not.equals(undefined)
+      })
+    })
+  )
+  it(
+    'starts a new search’s accounts at the first, wherever the last were scrolled to',
+    steadily(async () => {
+      await searchOn('web', async seen => {
+        await fill('Search users', 'M')
+        await seen.answer()
+        let list = find('Select Mookie B')!
+        while (getComputedStyle(list).overflowY !== 'auto')
+          list = list.parentElement!
+        expect(panel()!.contains(list), 'the panel’s own').equals(true)
+        list.scrollTop = 96
+        await fill('Search users', 'Mo')
+        await seen.answer(false)
+        expect(list.isConnected).equals(true)
+        expect(list.scrollTop).equals(0)
       })
     })
   )
@@ -575,7 +1044,7 @@ describe('account selection screen', () => {
       )
       await fill('Search users', 'Demo')
       await settle()
-      expect(Number.parseFloat(panel()!.style.maxHeight)).equals(168)
+      expect(mostHeight()).equals(168)
       await press('Select Demo4 Person')
       expect(text()).contains('Demo4 Person ×')
       await act(async () => {
@@ -583,7 +1052,7 @@ describe('account selection screen', () => {
       })
       await fill('Search users', 'Dem')
       await settle()
-      expect(Number.parseFloat(panel()!.style.maxHeight)).equals(128)
+      expect(mostHeight()).equals(128)
       await act(async () => {
         callbacks.get('keyboardDidHide')!({})
       })
@@ -649,7 +1118,7 @@ describe('account selection screen', () => {
         )
         await fill('Search users', 'M')
         await settle()
-        expect(Number.parseFloat(panel()!.style.maxHeight)).equals(168)
+        expect(mostHeight()).equals(168)
         // The keyboard's own strip can change its frame after the last key,
         // with the field where it was: the results stay, bounded above it.
         await act(async () => {
@@ -658,7 +1127,7 @@ describe('account selection screen', () => {
         await settle()
         expect(panel()).not.equals(null)
         expect(find('Select Mookie B')).not.equals(undefined)
-        expect(Number.parseFloat(panel()!.style.maxHeight)).equals(128)
+        expect(mostHeight()).equals(128)
         // The frame changes again, after another key, with the keyboard and
         // the field where they were: the results are not drawn again.
         const before = commits
@@ -667,7 +1136,7 @@ describe('account selection screen', () => {
         })
         await settle()
         expect(commits).equals(before)
-        expect(Number.parseFloat(panel()!.style.maxHeight)).equals(128)
+        expect(mostHeight()).equals(128)
       } finally {
         await unmount()
         Object.defineProperty(Platform, 'OS', {
@@ -842,6 +1311,71 @@ describe('account selection screen', () => {
     api.addPerson = async () => asAddedPerson({ added: false })
     await press('Add people')
   })
+  it(
+    'eases a failed send’s lines in, and out again as the next send starts',
+    steadily(async () => {
+      const restore = layOutAll(40)
+      const undo = preferMotion(false)
+      const api = client()
+      let answer: (() => void) | undefined
+      api.addPerson = async () => {
+        await new Promise<void>(resolve => {
+          answer = resolve
+        })
+        throw new Error('Try this address again')
+      }
+      try {
+        await mount(
+          <AddPeopleScreen
+            client={api}
+            group={group}
+            scopeName="Demo"
+            onDone={() => {}}
+            onCancel={() => {}}
+          />
+        )
+        // The line of an invalid address has the page hear of motion.
+        await fill('E-mail addresses', 'retry')
+        await pass(300)
+        await fill('E-mail addresses', 'retry@example.test')
+        await pass(300)
+        // Cancel's dark is its fade's alone, and not twice over.
+        await expectCrosses(
+          () => getComputedStyle(find('Cancel')!.parentElement!).opacity,
+          async () => {
+            await press('Add people')
+          }
+        )
+        expect(getComputedStyle(find('Cancel')!).opacity).equals('1')
+        for (const words of ['Try this address again', '1 failed']) {
+          const say = (): HTMLElement | null =>
+            [...document.querySelectorAll<HTMLElement>('*')].find(
+              one =>
+                one.children.length === 0 &&
+                one.textContent?.includes(words) === true
+            ) ?? null
+          await expectEases({
+            find: say,
+            side: 'marginTop',
+            gap: 16,
+            reduced: false,
+            show: async () => {
+              await act(async () => {
+                answer?.()
+              })
+            },
+            // Sent again, with no answer yet.
+            hide: async () => {
+              await press('Add people')
+            }
+          })
+        }
+      } finally {
+        undo()
+        restore()
+      }
+    })
+  )
   it('ignores stale results and dismissal, and presents no-match and error states', async () => {
     const api = client()
     let resolveOld: ((rows: Array<typeof first>) => void) | undefined

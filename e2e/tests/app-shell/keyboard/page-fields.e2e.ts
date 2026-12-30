@@ -963,6 +963,125 @@ async function resultsBox(m: any): Promise<Box | undefined> {
   return panel == null ? undefined : boxOf(panel)
 }
 
+/** Whether a node says `words`, or starts with them. */
+const says = (node: Node, words: string): boolean =>
+  (node.accessibilityText ?? '').startsWith(words) ||
+  (node.text ?? '').startsWith(words)
+
+/**
+ * What Add People brings and takes away as it is filled in: a chosen
+ * account, the line of an invalid address, the lines of roles that Admin
+ * fixes, and the error and notice of a send the stack refuses. The
+ * recordings show each easing in and out.
+ */
+async function chosenAndSent(
+  stage: Stage,
+  world: FixtureManifest,
+  first: string,
+  search: () => Promise<Box>
+): Promise<void> {
+  const { ctx, m, dp } = stage
+  const pill = { text: `Remove ${world.ids.member0Name}` }
+  const gone = async (selector: object): Promise<void> => {
+    await m.extendedWaitUntil({ notVisible: selector, timeout: 10000 })
+  }
+  await record(stage, 'chosen-account', async () => {
+    await m.tapOn({ text: first })
+    await m.assertVisible({ ...pill, timeout: 10000 })
+    // The panel keeps its id while it shrinks.
+    await gone({ id: 'account-search-results' })
+    await pause(REST_MS)
+    await prove(ctx, m, 'chosen-account.png')
+    const under = boxOf((await nodesOf(m)).find(node => says(node, pill.text)))
+    const box = await search()
+    expect(under!.y, 'the account stands under the field').gte(
+      box.y + box.height
+    )
+    await m.tapOn(pill)
+    await gone(pill)
+  })
+
+  const invalid = { text: '.*Invalid addresses: invalid-address.*' }
+  const fixed = { text: 'Admins can do all of this' }
+  const submit = { id: 'add-people-submit' }
+  const address = `refused-${world.nonce}@example.test`
+  const refused = { text: `${address}: .*` }
+  const notice = { text: 'Added 0, invited 0, 1 failed' }
+  const fail = `fail_invite_${world.nonce}`
+  const sql = stackSql(ctx)
+  // Of this scenario's own address alone.
+  await sql(
+    `create function ${fail}() returns trigger language plpgsql as $$begin if new.for_email='${address}' then perform pg_sleep(2); raise exception 'Synthetic invitation write failure'; end if; return new; end$$`
+  )
+  try {
+    await sql(
+      `create trigger ${fail} before insert on invites for each row execute function ${fail}()`
+    )
+    await record(stage, 'add-people-messages', async () => {
+      const emails = async (): Promise<Box> =>
+        fieldsOf(await settled(m)).reduce((a, b) =>
+          b.height > a.height ? b : a
+        )
+      // Near the header first: the line stands under the field and its hint,
+      // all of which then show above the keyboard.
+      const under = headerFoot(stage, await settled(m))
+      for (let turn = 0; turn < 6; turn++) {
+        const by = (under + 40 * dp - (await emails()).y) / dp
+        if (Math.abs(by) <= 12) break
+        await drag(stage, Math.max(-250, Math.min(250, by)), { from: 0.5 })
+      }
+      await tapBox(m, await emails())
+      await keyboardFrame(m)
+      await type(m, 'invalid-address')
+      await m.assertVisible({ ...invalid, timeout: 10000 })
+      await pause(REST_MS)
+      await prove(ctx, m, 'invalid-address.png')
+      await m.eraseText({ characters: 'invalid-address'.length })
+      await gone(invalid)
+      await type(m, address)
+      await m.back()
+      await keyboardGone(m)
+
+      await m.scrollUntilVisible({
+        element: { text: 'Team admin' },
+        direction: 'DOWN',
+        centerElement: true
+      })
+      await m.tapOn({ text: 'Team admin' })
+      await m.assertVisible({ ...fixed, timeout: 10000 })
+      await pause(REST_MS)
+      await prove(ctx, m, 'roles-fixed.png')
+      await m.tapOn({ text: 'Team admin' })
+      await gone(fixed)
+
+      await m.scrollUntilVisible({ element: submit, direction: 'DOWN' })
+      await toPageEnd(stage)
+      await m.tapOn(submit)
+      await m.assertVisible({ ...refused, timeout: 15000 })
+      await m.assertVisible(notice)
+      await pause(REST_MS)
+      await prove(ctx, m, 'send-refused.png')
+      await toPageEnd(stage)
+      await m.tapOn(submit)
+      // Gone while the stack still holds its answer back.
+      await pause(700)
+      const waiting = await nodesOf(m)
+      for (const text of [notice.text, `${address}: `])
+        expect(
+          waiting.some(node => says(node, text)),
+          `${text} while the next send runs`
+        ).equals(false)
+      await m.assertVisible({ ...refused, timeout: 15000 })
+      await m.assertVisible(notice)
+      // No checkpoint here: it fails on any 500, and both sends got one.
+      await m.assertVisible(submit)
+    })
+  } finally {
+    await sql(`drop trigger if exists ${fail} on invites`)
+    await sql(`drop function ${fail}()`)
+  }
+}
+
 /**
  * Add People's results come up at their field's foot for a tap in the field
  * with text in it: with the page moving the field clear of the header, and
@@ -1012,7 +1131,7 @@ async function searchResults(ctx: HarnessContext): Promise<void> {
       for (let turn = 0; turn < 8; turn++) {
         const by = (under - 24 * dp - box.y) / dp
         if (Math.abs(by) <= 8) break
-        await drag(stage, Math.max(-250, Math.min(250, by)), { from: 0.6 })
+        await drag(stage, Math.max(-250, Math.min(250, by)), { from: 0.5 })
         box = await field()
       }
       expect(box.y, 'the field is partly behind the header').lessThan(under)
@@ -1031,6 +1150,7 @@ async function searchResults(ctx: HarnessContext): Promise<void> {
     await ctx.checkpoint('results-at-field', {
       expect: [{ text: first }, { id: 'account-search-results' }]
     })
+    await chosenAndSent(stage, world, first, field)
   } finally {
     keep(stage, 'search-results')
   }

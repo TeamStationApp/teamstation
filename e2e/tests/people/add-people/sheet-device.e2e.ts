@@ -15,6 +15,7 @@ import {
   missingPeople,
   resultRows,
   rowInside,
+  rowToSwipe,
   secondLinePoint,
   swipeUpFromRow,
   textFields,
@@ -258,8 +259,8 @@ export default defineHarness({
       // reached by scrolling the panel itself.
       await search(phone, prefix)
       await m.assertVisible({ text: `Select ${name(0)}`, timeout: 15000 })
-      // Short, slow swipes from the second row, which sits right under the
-      // field, until the fifth row is inside the panel. The legacy swiped
+      // Short, slow swipes from a row near the field with a run above it
+      // (`rowToSwipe`), until the fifth row is inside the panel. The legacy swiped
       // from the panel's foot; on a cloud Pixel the panel was gone after
       // that swipe, and again after one from the second row whose panel
       // stood clear of the keyboard. A cloud phone's driver lets go while
@@ -267,7 +268,9 @@ export default defineHarness({
       // waits out the scroll itself and reads twice, since the Android
       // driver can keep a removed portal node in one read. Each pass notes
       // the panel's and the search field's boxes: a field that moved means
-      // the page scrolled under the panel, which closes it.
+      // the page scrolled, and took the panel along. Once the scroll has
+      // settled, the panel closes only if the field is out of sight or has
+      // lost the focus.
       const seen: string[] = []
       // Milliseconds since the search showed its first row, so the notes
       // say when the panel was last read open.
@@ -290,11 +293,11 @@ export default defineHarness({
         pass++
       ) {
         const rows = resultRows(panel)
-        const row = (rows[1] ?? rows[0])?.bounds
+        const row = rowToSwipe(panel)
         if (panel?.bounds == null || row == null) break
         const swipe = swipeUpFromRow(row, panel.bounds)
         seen.push(
-          `${at()} pass ${pass}: panel ${JSON.stringify(panel.bounds)}, ${rows.length} rows, field ${await fieldBox()}, swipe ${JSON.stringify(swipe)}`
+          `${at()} pass ${pass}: panel ${JSON.stringify(panel.bounds)}, ${rows.length} rows at ${rows.map(each => each.bounds!.y).join(' ')}, field ${await fieldBox()}, swipe ${JSON.stringify(swipe)}`
         )
         await m.swipe({ ...swipe, duration: 1500 })
         await m.waitForAnimationToEnd()
