@@ -441,22 +441,22 @@ async function oneAnglePlayer(ctx: HarnessContext): Promise<void> {
     }
   }
   /**
-   * Taps the picture's open control, and answers the one tile's first reading
-   * and how long, in seconds, the page had it ready by then: it plays on while
-   * the reading makes its way to the browser.
+   * Taps the picture's open control, and answers where the one tile was when
+   * the page first had it ready, which the page itself notes: it plays on
+   * while a reading makes its way to the browser.
    */
-  const openPlayer = async (): Promise<{ t: number; played: number }> => {
+  const openPlayer = async (): Promise<number> => {
     // A first tap only reveals hidden controls (develop 44b04fbc7); whether
     // they showed is read from whether the player opened, and a second tap
     // inside the reveal opens it.
     const square = '#root [data-testid="gameVideoOpen"]'
     await page.evaluate(
       `(() => {
-        window.__readyAt = null
+        window.__openedAt = null
         const timer = setInterval(() => {
           const v = ${GRID_VIDEOS}
-          if (v.length !== 1 || v[0].readyState < 2) return
-          window.__readyAt = performance.now()
+          if (v.length !== 1 || v[0].readyState < 2 || v[0].seeking) return
+          window.__openedAt = v[0].currentTime
           clearInterval(timer)
         }, 50)
       })()`
@@ -471,12 +471,10 @@ async function oneAnglePlayer(ctx: HarnessContext): Promise<void> {
         () => false
       )
     if (!opened) await tapIn(web, await rectOf(page, square))
-    await page.waitForFunction(`window.__readyAt != null`, {
+    await page.waitForFunction(`window.__openedAt != null`, {
       timeout: 60_000
     })
-    return (await page.evaluate(
-      `({ t: ${GRID_VIDEOS}[0].currentTime, played: (performance.now() - window.__readyAt) / 1000 })`
-    )) as { t: number; played: number }
+    return (await page.evaluate(`window.__openedAt`)) as number
   }
   const closePlayer = async (): Promise<number> => {
     const [tile] = await tiles()
@@ -536,10 +534,7 @@ async function oneAnglePlayer(ctx: HarnessContext): Promise<void> {
     const { width, height } = await inWindow()
     const windowed = { width, height }
     const opened = await openPlayer()
-    expect(opened.t, `${game.id} opens at the inline time`).within(
-      before.t - 0.5,
-      before.t + 0.5 + opened.played
-    )
+    expect(opened, `${game.id} opens at the inline time`).closeTo(before.t, 0.5)
     await pause(3000)
     const [playingTile] = await tiles()
     expect(playingTile.paused, `${game.id} playing`).equals(false)
