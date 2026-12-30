@@ -79,6 +79,29 @@ export function centredArtwork(
   return undefined
 }
 
+/**
+ * Artwork (a badge) stands at the top of its row: it has a size, lies within
+ * the row, and its top is within 1 px of `inset` below the row's top.
+ */
+export function atRowTop(
+  row: Box,
+  art: Box,
+  { inset, label = 'the artwork' }: { inset: number; label?: string }
+): string | undefined {
+  if (art.width <= 0 || art.height <= 0) return `${label} is not drawn`
+  if (
+    art.left < row.left ||
+    right(art) > right(row) ||
+    art.top < row.top ||
+    bottom(art) > bottom(row)
+  )
+    return `${label} spills out of its row`
+  const off = art.top - row.top - inset
+  if (Math.abs(off) > CENTRE_TOLERANCE)
+    return `${label} is ${px(Math.abs(off))} ${off < 0 ? 'above' : 'below'} its row's top line`
+  return undefined
+}
+
 /** `#1565c0` → `rgb(21, 101, 192)`, as `getComputedStyle` writes a colour. */
 export function rgbOf(hex: string): string {
   const match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex)

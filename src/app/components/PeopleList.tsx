@@ -186,8 +186,13 @@ export function PersonRow({
           ? undefined
           : `#${person.jersey.trim()}`
       }
+      // None when there is nothing to say: the badge of a row with no second
+      // line may go under the name.
       detailContent={
-        <PersonAffiliationLine affiliations={person.affiliations} />
+        person.affiliations == null ||
+        person.affiliations === '' ? undefined : (
+          <PersonAffiliationLine affiliations={person.affiliations} />
+        )
       }
       onPress={onPress}
     />
