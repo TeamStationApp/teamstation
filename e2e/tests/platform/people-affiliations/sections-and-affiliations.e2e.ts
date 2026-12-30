@@ -7,16 +7,13 @@ import {
   type WebSession
 } from '../../../core/spec'
 import { scriptLiteral } from '../../../rigs/pageScript'
-import {
-  type Box,
-  centredArtwork,
-  pillBesideCount
-} from '../../../rigs/platform/geometry'
+import { atRowTop, pillBesideCount } from '../../../rigs/platform/geometry'
 import {
   bodyText,
   byLabel,
   exactly,
   openPath,
+  signedInBrowser,
   stackSql,
   tapNamed,
   waitForLocation,
@@ -27,6 +24,8 @@ import {
   affiliationsBelowAddEmail,
   affiliationsInView,
   affiliationsText,
+  type BadgeRow,
+  badgeRows,
   centreAffiliations,
   hasLabel,
   leafCount,
@@ -57,24 +56,71 @@ async function seed(ctx: HarnessContext): Promise<{
   return { world, name: base => `${base} ${world.nonce}` }
 }
 
-/** Every badge reading `label` in a row that opens a person, with its row, as boxes. */
-async function badgesInRows(
-  web: WebSession,
-  label: string
-): Promise<Array<{ badge: Box; row: Box }>> {
-  const answer = (await web.m.evalBrowserScript({
-    script: `const box = node => {
-        const { left, top, width, height } = node.getBoundingClientRect()
-        return { left, top, width, height }
+/** Scrolls the leaf reading exactly `text` to just below the page's top bar. */
+async function scrollBelowBar(web: WebSession, text: string): Promise<void> {
+  await web.m.evalBrowserScript({
+    script: `const node = [...document.querySelectorAll('*')].find(candidate =>
+        candidate.childElementCount === 0 &&
+        candidate.textContent === ${scriptLiteral(text)})
+      if (node !== undefined) {
+        node.style.scrollMarginTop = '80px'
+        node.scrollIntoView({ block: 'start' })
       }
-      return JSON.stringify(
-        [...document.querySelectorAll('[data-testid="settings-pill-badge"]')]
-          .filter(badge => badge.textContent === ${scriptLiteral(label)})
-          .map(badge => ({ badge, row: badge.closest('[role="button"]') }))
-          .filter(({ row }) => row !== null)
-          .map(({ badge, row }) => ({ badge: box(badge), row: box(row) })))`
-  })) as { data?: unknown }
-  return JSON.parse(String(answer.data)) as Array<{ badge: Box; row: Box }>
+      return true`
+  })
+}
+
+/** A row's inset, the app's `cardContentInsetRem`: where its content starts. */
+const ROW_INSET = 16
+
+/** Gives a person of the world another name, as the lists read it. */
+async function rename(
+  ctx: HarnessContext,
+  userId: string,
+  first: string,
+  last: string
+): Promise<void> {
+  await stackSql(
+    ctx,
+    'update users set first_name = $2, last_name = $3, display_name = $4 where id = $1',
+    [userId, first, last, `${first} ${last}`]
+  )
+}
+
+/** The row of `title` among the rows with a badge reading `label`. */
+async function badgeRowOf(
+  web: WebSession,
+  label: string,
+  title: string
+): Promise<BadgeRow> {
+  const rows = await badgeRows(web, label)
+  const row = rows.find(each => each.title === title)
+  expect(row, `${title}'s row, with a ${label} badge`).not.equals(undefined)
+  return row!
+}
+
+/** The badge is under the name, from the name's left edge, and whole. */
+function expectBadgeUnder({ title, name, badge, badgeCut }: BadgeRow): void {
+  expect(badge.top, `${title}'s badge, below the name`).gte(
+    name.top + name.height
+  )
+  expect(badge.left, `${title}'s badge, from the name's left edge`).closeTo(
+    name.left,
+    1
+  )
+  expect(badgeCut, `${title}'s badge is cut`).equals(false)
+}
+
+/** The badge is at the row's upper right, right of the name, and whole. */
+function expectBadgeBeside(found: BadgeRow): void {
+  const { title, row, name, badge, badgeCut } = found
+  expect(
+    atRowTop(row, badge, { inset: ROW_INSET, label: `${title}'s badge` })
+  ).equals(undefined)
+  expect(badge.left, `${title}'s badge, right of the name`).gte(
+    name.left + name.width
+  )
+  expect(badgeCut, `${title}'s badge is cut`).equals(false)
 }
 
 export default defineHarness({
@@ -84,6 +130,7 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/components/PeopleList.tsx',
+    'src/app/components/ListRow.tsx',
     'src/app/components/AffiliationList.tsx',
     'src/app/components/SectionHeader.tsx',
     'src/app/components/PersonAffiliationLine.tsx',
@@ -162,16 +209,96 @@ export default defineHarness({
             await hasLabel(web, `Add Staff to ${name('Demo Regular')}`)
           ).equals(true)
           // The league's administrator is one here too, and says so in a
-          // badge on the middle of the row.
-          const badges = await badgesInRows(web, 'League admin')
-          expect(badges, 'rows with a League admin badge').not.deep.equals([])
-          for (const { badge, row } of badges)
-            expect(
-              centredArtwork(row, badge, { label: 'the League admin badge' })
-            ).equals(undefined)
+          // badge at the row's upper right.
+          const rows = await badgeRows(web, 'League admin')
+          expect(rows, 'rows with a League admin badge').not.deep.equals([])
+          for (const row of rows) expectBadgeBeside(row)
         },
         golden: await worldGolden(web, world)
       })
+    },
+
+    /**
+     * At 320 px a League admin badge goes under a name it does not fit
+     * beside, and a name too long even for its own line is cut above its
+     * whole badge. A row with a role line keeps its badge at the upper right
+     * and cuts the name. At 402 px a badge that fits is beside its name.
+     */
+    'badge-under-name': async ctx => {
+      const { world } = await seed(ctx)
+      const { bystander, member } = world.accounts
+      // Two longer names, given before anybody signs in and reads a list.
+      await rename(ctx, bystander.userId, 'Vladimir', 'Guerrero')
+      await rename(ctx, member.userId, 'Christian', 'Encarnacion-Strand')
+      const divisionPeople = peoplePath('division', world.ids.divisionA)
+      const web = await signedInBrowser(ctx, 'leagueAdmin', {
+        width: 320,
+        height: 874
+      })
+      await openPath(ctx, web, divisionPeople)
+      await waitForText(web, 'Christian Encarnacion-Strand')
+      // The picture holds the Admins and the Spectators.
+      await scrollBelowBar(web, 'ADMINS')
+      await web.m.waitForAnimationToEnd()
+      await web.m.takeScreenshot({
+        path: ctx.artifact('division-people-320.png')
+      })
+      await ctx.checkpoint('badges-under-names', {
+        expect: [{ text: 'Babe Ruth' }, { text: 'Vladimir Guerrero' }],
+        readBack: async () => {
+          for (const title of ['Babe Ruth', 'Vladimir Guerrero']) {
+            const found = await badgeRowOf(web, 'League admin', title)
+            expectBadgeUnder(found)
+            expect(found.nameCut, `${title} is cut`).equals(false)
+            // A row of one line is 72 px tall.
+            expect(found.row.height - 72, `${title}'s row, taller by`).within(
+              8,
+              14
+            )
+          }
+          const longest = await badgeRowOf(
+            web,
+            'League spectator',
+            'Christian Encarnacion-Strand'
+          )
+          expectBadgeUnder(longest)
+          expect(longest.nameCut, 'the longest name is cut').equals(true)
+        }
+      })
+
+      await openPath(ctx, web, peoplePath('team', world.ids.teamA))
+      await waitForText(web, 'Tim Raines')
+      await scrollBelowBar(web, 'STAFF')
+      await web.m.waitForAnimationToEnd()
+      await web.m.takeScreenshot({ path: ctx.artifact('team-people-320.png') })
+      await ctx.checkpoint('badge-beside-role', {
+        expect: [{ text: 'Coach · Scorekeeper' }],
+        readBack: async () => {
+          const found = await badgeRowOf(web, 'Division coach', 'Tim Raines')
+          expectBadgeBeside(found)
+          expect(found.nameCut, 'Tim Raines is cut').equals(true)
+        }
+      })
+
+      const wider = await signedInBrowser(ctx, 'leagueAdmin', {
+        width: 402,
+        height: 874
+      })
+      await openPath(ctx, wider, divisionPeople)
+      await waitForText(wider, 'Babe Ruth')
+      await wider.m.waitForAnimationToEnd()
+      await ctx.checkpoint(
+        'badge-beside-name',
+        {
+          expect: [{ text: 'Babe Ruth' }],
+          readBack: async () => {
+            const found = await badgeRowOf(wider, 'League admin', 'Babe Ruth')
+            expectBadgeBeside(found)
+            expect(found.nameCut, 'Babe Ruth is cut').equals(false)
+          }
+        },
+        wider.m
+      )
     },
 
     'team-adds-beside-counts': async ctx => {

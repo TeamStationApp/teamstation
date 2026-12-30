@@ -1,9 +1,10 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
-import { Switch } from 'react-native'
+import { Switch, Text, View } from 'react-native'
 import Animated from 'react-native-reanimated'
 
+import { userIdOfGumbo } from '../../common/userId'
 import { copyOf } from '../../test/fadingCopy'
 import { propsOf } from '../../test/fiberProps'
 import { steadily } from '../../test/steadyClock'
@@ -266,47 +267,168 @@ describe('ListRow', () => {
     expect(row.hasAttribute('aria-describedby')).equals(false)
   })
 
+  const NAME = 'Mookie Betts'
+  const PERSON = { userId: userIdOfGumbo(1) }
+  const BADGE = '[data-testid="settings-pill-badge"]'
+
+  /** The element whose own text is `words`. */
+  const saying = (words: string): Element => {
+    const found = [...document.querySelectorAll('*')].find(
+      node => node.childElementCount === 0 && node.textContent === words
+    )
+    if (found == null) throw new Error(`nothing says ${words}`)
+    return found
+  }
+
   /** The row drawing `props`, and its badge. */
   const drawn = async (
     props: Partial<ListRowProps>
   ): Promise<{ row: Element; badge: Element | null }> => {
-    await render(<ListRow title="Mookie Betts" {...props} />)
-    const title = [...document.querySelectorAll('*')].find(
-      node =>
-        node.childElementCount === 0 && node.textContent === 'Mookie Betts'
+    await render(
+      <View testID="host">
+        <ListRow title={NAME} {...props} />
+      </View>
     )
-    // The title's column sits straight in the row.
-    const row = title?.parentElement?.parentElement
-    if (row == null) throw new Error('no row')
-    return {
-      row,
-      badge: row.querySelector('[data-testid="settings-pill-badge"]')
-    }
+    const row = document.querySelector(
+      '[data-testid="host"]'
+    )!.firstElementChild!
+    return { row, badge: row.querySelector(BADGE) }
   }
 
-  for (const [kind, onPress] of [
-    ['a row that opens something', () => undefined],
-    ['a row that opens nothing', undefined]
-  ] as const)
-    it(`centres a badge in ${kind}`, async () => {
+  const SECOND_LINES: ReadonlyArray<[string, Partial<ListRowProps>]> = [
+    ['a row with no person', {}],
+    ['a person with a subtitle', { person: PERSON, subtitle: 'Coach' }],
+    ['a person with a detail', { person: PERSON, detail: 'Two teams' }],
+    [
+      'a person with detail content',
+      { person: PERSON, detailContent: <Text>Guardian of Mookie</Text> }
+    ]
+  ]
+  for (const [kind, props] of SECOND_LINES)
+    for (const [press, onPress] of [
+      ['that opens something', () => undefined],
+      ['that opens nothing', undefined]
+    ] as const)
+      it(`keeps a badge at the upper right of ${kind} ${press}`, async () => {
+        const { row, badge } = await drawn({
+          badgeLabel: 'League admin',
+          onPress,
+          ...props
+        })
+        expect(badge?.textContent).equals('League admin')
+        // Straight in the row, at its top, as the row centres the rest.
+        expect(badge!.parentElement).equals(row)
+        expect(getComputedStyle(badge!).alignSelf).equals('flex-start')
+        expect(getComputedStyle(row).alignItems).equals('center')
+      })
+
+  it('holds a person’s name and badge in one box that wraps, with no second line', async () => {
+    for (const onPress of [() => undefined, undefined]) {
       const { row, badge } = await drawn({
+        person: PERSON,
         badgeLabel: 'League admin',
         onPress
       })
-      expect(getComputedStyle(row).alignItems).equals('center')
-      expect(badge?.textContent).equals('League admin')
-      // The badge keeps to the top of whatever holds it, so it is held in a
-      // box of its own, which the row centres.
       const box = badge!.parentElement!
-      expect(box, 'the badge is not straight in the row').not.equals(row)
       expect(box.parentElement).equals(row)
-      expect(box.childElementCount).equals(1)
-      expect(['', 'auto']).includes(getComputedStyle(box).alignSelf)
-    })
+      const boxStyle = getComputedStyle(box)
+      expect(boxStyle.flexDirection).equals('row')
+      expect(boxStyle.flexWrap).equals('wrap')
+      expect(boxStyle.alignSelf).equals('stretch')
+      expect(boxStyle.alignContent).equals('stretch')
+      expect(getComputedStyle(badge!).alignSelf).equals('flex-start')
 
-  it('holds no box for a badge it does not have', async () => {
-    const { row, badge } = await drawn({})
-    expect(badge).equals(null)
-    expect(row.childElementCount).equals(1)
+      const name = saying(NAME)
+      const line = name.parentElement!
+      expect([...box.children]).deep.equals([line, badge])
+      for (const node of [line, name]) {
+        const style = getComputedStyle(node)
+        expect(style.flexBasis).equals('auto')
+        expect(style.minWidth).equals('0px')
+      }
+      // In the apps, Yoga takes a line that shrinks as 0 wide, so its badge
+      // never wraps, and one whose name grows as the box's width, so its
+      // badge always does.
+      const lineStyle = getComputedStyle(line)
+      expect([lineStyle.flexGrow, lineStyle.flexShrink]).deep.equals(['1', '0'])
+      expect(lineStyle.justifyContent).equals('space-between')
+      const words = getComputedStyle(name)
+      expect([words.flexGrow, words.flexShrink]).deep.equals(['0', '1'])
+      expect(getComputedStyle(line).maxWidth).equals('100%')
+      // One line, cut with an ellipsis.
+      expect(words.whiteSpace).equals('nowrap')
+      expect(words.textOverflow).equals('ellipsis')
+      await unmount()
+      document.body.replaceChildren()
+    }
   })
+
+  it('keeps a number between the name and the badge', async () => {
+    const number = { badgeLabel: 'League admin', trailing: '#12' }
+    const wrapped = await drawn({ person: PERSON, ...number })
+    const line = wrapped.badge!.previousElementSibling!
+    expect([...line.children]).deep.equals([saying(NAME), saying('#12')])
+    await unmount()
+    document.body.replaceChildren()
+
+    const { row, badge } = await drawn({
+      person: PERSON,
+      subtitle: 'SS',
+      ...number
+    })
+    expect(saying('#12').parentElement).equals(row)
+    expect(saying('#12').nextElementSibling).equals(badge)
+  })
+
+  it('has no wrapping box and no holder for a badge a person does not have', async () => {
+    const { row, badge } = await drawn({ person: PERSON })
+    expect(badge).equals(null)
+    // The picture and the name's column.
+    expect(row.childElementCount).equals(2)
+    const line = saying(NAME).parentElement!
+    expect(line.parentElement!.parentElement).equals(row)
+    expect(getComputedStyle(line.parentElement!).flexWrap).equals('nowrap')
+  })
+
+  // A browser drops a press whose target is gone by the time it ends.
+  const BADGED = { badgeLabel: 'League admin' }
+  const CHANGES: ReadonlyArray<
+    [string, Partial<ListRowProps>, Partial<ListRowProps>]
+  > = [
+    ['a badge comes', {}, BADGED],
+    ['a badge goes', BADGED, {}],
+    ['a subtitle comes under a badge', BADGED, { ...BADGED, subtitle: 'SS' }],
+    ['a subtitle goes from a badge', { ...BADGED, subtitle: 'SS' }, BADGED],
+    ['a second line comes', {}, { detail: 'Two teams' }],
+    ['a second line goes', { detail: 'Two teams' }, {}],
+    [
+      'an affiliation line comes under a badge',
+      BADGED,
+      { ...BADGED, detailContent: <Text>Guardian of Mookie</Text> }
+    ],
+    ['a number comes beside a badge', BADGED, { ...BADGED, trailing: '#12' }],
+    [
+      'a badge goes from beside a number',
+      { ...BADGED, trailing: '#12' },
+      { trailing: '#12' }
+    ]
+  ]
+  for (const [change, before, after] of CHANGES)
+    for (const fadeMuted of [false, true])
+      it(`keeps a person’s name mounted when ${change}${fadeMuted ? ', in a row that fades' : ''}`, async () => {
+        const row = (props: Partial<ListRowProps>): React.ReactElement => (
+          <ListRow
+            title={NAME}
+            person={PERSON}
+            fadeMuted={fadeMuted}
+            onPress={() => undefined}
+            {...props}
+          />
+        )
+        await render(row(before))
+        const name = saying(NAME)
+        await rerender(row(after))
+        expect(name.isConnected).equals(true)
+        expect(saying(NAME)).equals(name)
+      })
 })
