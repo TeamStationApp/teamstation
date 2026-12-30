@@ -16,6 +16,20 @@ export function useSceneShown(): boolean {
   return useContext(SceneShownContext)
 }
 
+const SceneCoveredContext = createContext(false)
+
+/** Given by the stack navigator's scene slot, per scene. */
+export const SceneCoveredProvider = SceneCoveredContext.Provider
+
+/**
+ * Whether this screen is kept out of sight beneath the top: false while it
+ * still slides out, which `useSceneShown` says no to already. What may only
+ * change unseen waits for this.
+ */
+export function useSceneCovered(): boolean {
+  return useContext(SceneCoveredContext)
+}
+
 /**
  * How many times this screen has come back from under another: 0 until then.
  * A screen stays mounted beneath the one pushed over it, so a load that ought

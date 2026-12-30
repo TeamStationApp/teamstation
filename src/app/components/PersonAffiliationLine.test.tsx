@@ -1,8 +1,9 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React from 'react'
-import { View } from 'react-native'
+import React, { act } from 'react'
+import { Pressable, ScrollView, View } from 'react-native'
 
+import { propsOf } from '../../test/fiberProps'
 import { mount, unmount } from '../../test/gameFormDom'
 import { type Theme, useTheme } from '../theme/ThemeContext'
 import { PersonAffiliationLine } from './PersonAffiliationLine'
@@ -76,6 +77,32 @@ describe('the person affiliation line', () => {
     const colour = (id: string): string => getComputedStyle(line(id)!).color
     expect(colour('muted')).not.equals(colour('plain'))
     expect(colour('plain')).equals(computed(theme!.secondaryTextColor))
+  })
+
+  it('leaves a tap on it to its row, with the keyboard up too', async () => {
+    let presses = 0
+    await mount(
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Choose Mookie B"
+        onPress={() => {
+          presses++
+        }}
+      >
+        <PersonAffiliationLine affiliations="Demo Owls" testID="line" />
+      </Pressable>
+    )
+    // A scroll view with another setting keeps the tap that closes a
+    // keyboard, and the row never hears it.
+    expect(
+      propsOf<{ keyboardShouldPersistTaps?: string }>(ScrollView).map(
+        props => props.keyboardShouldPersistTaps
+      )
+    ).deep.equals(['always'])
+    await act(async () => {
+      line('line')!.click()
+    })
+    expect(presses).equals(1)
   })
 
   it('draws nothing for an empty line or none', async () => {

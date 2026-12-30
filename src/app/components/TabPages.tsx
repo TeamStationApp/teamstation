@@ -28,6 +28,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
+import { useTheme } from '../theme/ThemeContext'
 import { useContentInset } from './contentInset'
 import { coveredPage } from './coveredPage'
 import { REVERSE_HOLD_MS, useMountOrder } from './mountOrder'
@@ -36,6 +37,14 @@ import { readNow } from './readNow'
 import { useMotionPreference } from './useMotionPreference'
 
 export const PAGE_MS = 280
+
+/**
+ * How far below the pages a browser still draws, in rem. The container cuts
+ * what overflows it, and the last card's shadow falls past its page's end: a
+ * hero card's (`GameHeroCard`, `ChildCard`), the longest, falls 0.25 rem and
+ * blurs over 0.75 more.
+ */
+const SHADOW_ROOM_REM = 1
 
 const PageActiveContext = createContext(true)
 const PageMovesContext = createContext(false)
@@ -360,6 +369,7 @@ export function TabPages(props: TabPagesProps): React.ReactElement {
   const keepHead = fill && props.keepHead === true
   const bleed = props.bleed ?? !fill
   const reduced = useMotionPreference()
+  const theme = useTheme()
   const inset = useContentInset()
   const window = useWindowDimensions()
   const [width, setWidth] = useState(0)
@@ -579,6 +589,10 @@ export function TabPages(props: TabPagesProps): React.ReactElement {
   // Pills inside a `fill` page: their pages are its content, and move with it.
   const carried = useSlideStyle()
   const carrier = useContext(PageSlideContext)?.role
+  // Padded and given straight back, so that nothing after the pages moves. A
+  // `fill` page scrolls inside itself, and ends in its own scroller.
+  const room =
+    Platform.OS === 'web' && !fill ? theme.rem(SHADOW_ROOM_REM) : undefined
 
   return (
     <Animated.View
@@ -598,6 +612,7 @@ export function TabPages(props: TabPagesProps): React.ReactElement {
           paddingLeft: inset.left,
           paddingRight: inset.right
         },
+        room != null && { paddingBottom: room, marginBottom: -room },
         !fill && carried,
         leavingHeight != null && { minHeight: leavingHeight }
       ]}

@@ -4,6 +4,18 @@
     <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
         <!-- Customize your theme here. -->
         <item name="android:editTextBackground">@drawable/rn_edit_text_material</item>
+        <item name="switchStyle">@style/AppSwitch</item>
+    </style>
+
+    <!--
+      The app's cards keep their colours in dark mode, but AppCompat's switch
+      does not: its off track turns white, which a white card hides. These
+      tints hold in both modes. A colour a screen gives a switch wins over them.
+    -->
+    <style name="AppSwitch" parent="Widget.AppCompat.CompoundButton.Switch">
+        <item name="trackTint">@color/switch_track</item>
+        <item name="thumbTint">@color/switch_thumb</item>
+        <item name="thumbTintMode">multiply</item>
     </style>
 
     <!--

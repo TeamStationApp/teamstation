@@ -1,5 +1,6 @@
 import type { ChatPendingLink } from '../../common/api'
 import type { GameSocket } from '../../common/gameSocket'
+import { lstrings } from '../locales/strings'
 import {
   approveLink,
   type ChatSetup,
@@ -28,7 +29,10 @@ export interface ApprovalState {
   ready: boolean
   /** A read for this account has finished, successfully or not. */
   settled: boolean
+  /** The request being answered. */
   busy?: string
+  /** The device key it is answered for. */
+  busyKey?: string
   /** The last decision that failed, shown only on that request. */
   error?: string
   errorFor?: string
@@ -241,11 +245,19 @@ export class DeviceApprovals {
     })
   }
 
+  /**
+   * Approves or declines a request, and answers whether the server took it:
+   * false when it was already answered or had expired, when another decision
+   * is out, or once stopped. Rejects when the decision fails.
+   *
+   * `shownKey` is the device key the request is drawn with.
+   */
   decide = async (
     id: string,
-    decision: 'approve' | 'decline'
-  ): Promise<void> => {
-    if (!this.active || this.working) return
+    decision: 'approve' | 'decline',
+    shownKey?: string
+  ): Promise<boolean> => {
+    if (!this.active || this.working) return false
     this.releaseHold()
     this.working = true
     const lifetime = this.lifetime
@@ -253,22 +265,31 @@ export class DeviceApprovals {
       this.active &&
       lifetime === this.lifetime &&
       this.setup.current?.() !== false
-    this.publish({ busy: id, error: undefined, errorFor: undefined })
+    this.publish({
+      busy: id,
+      busyKey: shownKey,
+      error: undefined,
+      errorFor: undefined
+    })
     try {
       const record = await readApprovalKeys({ ...this.setup, current })
-      if (!current()) return
+      if (!current()) return false
       if (record == null)
         throw new Error('Open this request on an approved chat device.')
       const links = await this.setup.client.chatLinks()
-      if (!current()) return
+      if (!current()) return false
       const link = links.find(
         link => link.id === id && link.newDevice.id !== record.deviceId
       )
-      if (link == null) return
-      if (decision === 'approve') await approveLink(this.setup, record, link)
-      else await this.setup.client.declineChatLink(id)
+      if (link == null) return false
+      if (decision === 'approve') {
+        if (link.newDevice.boxPublicKey !== shownKey)
+          throw new Error(lstrings.chat_approval_code_changed)
+        await approveLink(this.setup, record, link)
+      } else await this.setup.client.declineChatLink(id)
+      return true
     } catch (error) {
-      if (!current()) return
+      if (!current()) return false
       if (
         !['linkApproved', 'linkDeclined', 'linkExpired'].includes(
           reasonOf(error) ?? ''
@@ -283,6 +304,7 @@ export class DeviceApprovals {
         })
         throw error
       }
+      return false
     } finally {
       this.working = false
       if (current()) {
@@ -290,7 +312,7 @@ export class DeviceApprovals {
         await this.refreshing?.catch(() => undefined)
         if (current()) {
           await this.refresh().catch(() => undefined)
-          if (current()) this.publish({ busy: undefined })
+          if (current()) this.publish({ busy: undefined, busyKey: undefined })
         }
       }
     }

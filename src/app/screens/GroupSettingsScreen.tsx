@@ -3,6 +3,7 @@ import { Text, View } from 'react-native'
 import Animated from 'react-native-reanimated'
 
 import type { TeamStationClient } from '../../common/api'
+import { isRefusal } from '../../common/errors'
 import type { GroupRef } from '../../common/groupCreation'
 import type { GroupDetail, PublicGroup } from '../../common/publicGroups'
 import { seasonPeriodLabel } from '../../common/seasonTimeFrames'
@@ -51,6 +52,9 @@ import { seasonDates, SeasonPicker } from './SeasonPicker'
 /** Between the page's sections. */
 const PAGE_GAP_REM = 1.25
 
+/** A name as the server stores it: each run of spaces is one. */
+const asStored = (name: string): string => name.trim().replace(/\s+/g, ' ')
+
 export function GroupSettingsScreen({
   client,
   groupRef,
@@ -94,6 +98,13 @@ export function GroupSettingsScreen({
   const [photo, setPhoto] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // A refused name, and why, said under its field.
+  const [nameSaid, setNameError] = useState<{ name: string; why: string }>()
+  // A name save got no answer, so which name is stored is not known until one
+  // is answered: any name can be saved, and a read leaves the field alone. A
+  // read settles nothing, as the phone answers with its own copy when offline.
+  const [nameInDoubt, setNameInDoubt] = useState(false)
+  const doubted = useRef(false)
   // A refused time frame, said under its row rather than at the foot.
   const [frameSaid, setFrameError] = useState('')
   // A refused move into or out of a season, said under the season row.
@@ -142,6 +153,10 @@ export function GroupSettingsScreen({
   const working = useRef(false)
   const begin = useLatestRequest()
   const beginSave = useLatestRequest()
+  const doubtName = (doubt: boolean): void => {
+    doubted.current = doubt
+    setNameInDoubt(doubt)
+  }
   // A team promoted, or a request decided, on a screen pushed over this one.
   // A name being edited is kept: only one left as it was follows the read.
   const reveals = useSceneReveals()
@@ -151,6 +166,9 @@ export function GroupSettingsScreen({
       lastGroup.current = identity
       lastName.current = undefined
       setName('')
+      setNameError(undefined)
+      doubted.current = false
+      setNameInDoubt(false)
       setDetail(undefined)
       working.current = false
       setBusy(false)
@@ -166,13 +184,20 @@ export function GroupSettingsScreen({
         if (!current()) return
         setDetail(value)
         const previousName = lastName.current
-        setName(current =>
-          previousName == null || current === previousName
-            ? value.group.name
-            : current
-        )
+        if (!doubted.current)
+          setName(current =>
+            previousName == null || current === previousName
+              ? value.group.name
+              : current
+          )
         lastName.current = value.group.name
         setError('')
+        // The name was stored after all: only the save's answer was lost. The
+        // name read last time, read again, does not say so.
+        if (value.group.name !== previousName)
+          setNameError(said =>
+            said?.name === value.group.name ? undefined : said
+          )
       },
       (error: unknown) => {
         if (current())
@@ -193,25 +218,43 @@ export function GroupSettingsScreen({
     const current = beginSave()
     setBusy(true)
     setError('')
+    setNameError(undefined)
     setFrameError('')
     setSeasonError('')
+    const nameBefore = lastName.current
+    const saved = (): void => {
+      onChanged?.()
+      setRevision(value => value + 1)
+      if (fields.name != null) {
+        doubtName(false)
+        onNotice?.('Name saved')
+      }
+    }
     try {
       await client.updateGroup(
         { kind: detail.group.kind, id: detail.group.id },
         fields
       )
-      if (current()) {
-        onChanged?.()
-        setRevision(value => value + 1)
-        if (fields.name != null) onNotice?.('Name saved')
-      }
+      if (current()) saved()
     } catch (error) {
-      if (current())
+      if (current()) {
+        if (fields.name != null && !isRefusal(error)) {
+          // A read brought the name while its save was out: it was stored.
+          if (
+            lastName.current !== nameBefore &&
+            lastName.current === asStored(fields.name)
+          ) {
+            saved()
+            return
+          }
+          doubtName(true)
+        }
         refused(
           error instanceof Error
             ? error.message
             : 'Settings could not be saved. Retry.'
         )
+      }
       throw error
     } finally {
       if (current()) {
@@ -335,7 +378,12 @@ export function GroupSettingsScreen({
                     <TextField
                       label="Name"
                       value={name}
-                      onChangeText={setName}
+                      onChangeText={text => {
+                        setName(text)
+                        setNameError(undefined)
+                      }}
+                      error={nameSaid?.why}
+                      announceError
                       disabled={busy}
                     />
                     <Button
@@ -344,10 +392,13 @@ export function GroupSettingsScreen({
                       disabled={
                         busy ||
                         name.trim() === '' ||
-                        name.trim() === detail.group.name
+                        (name.trim() === detail.group.name && !nameInDoubt)
                       }
                       onPress={() => {
-                        update({ name }).catch(() => undefined)
+                        update({ name }, why => {
+                          // As the server would store it.
+                          setNameError({ name: asStored(name), why })
+                        }).catch(() => undefined)
                       }}
                     />
                   </View>

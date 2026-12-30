@@ -99,18 +99,17 @@ async function safetyNumber(
 ): Promise<string> {
   await go(devices, device, `/chat/${conversationId}/members`)
   // Another device of this person asking to link puts its prompt over the
-  // page; reading history answers nothing, so it is put off with Later.
-  if (
-    (await device.page.$('[data-testid="chat-device-approval-prompt"]')) != null
-  ) {
-    await pressText(device, 'Later')
-    await until(
-      'the approval prompt to go',
-      async () =>
-        (await device.page.$('[data-testid="chat-device-approval-prompt"]')) ==
-        null
+  // page; reading history is no answer to it, so Later is pressed until the
+  // prompt has gone.
+  await until('the approval prompt to go', async () => {
+    if (
+      (await device.page.$('[data-testid="chat-device-approval-prompt"]')) ==
+      null
     )
-  }
+      return true
+    await pressText(device, 'Later').catch(() => undefined)
+    return false
+  })
   // The row on the scene on top: a covered scene stays mounted beneath it.
   const row = `[aria-label^="Safety words with ${name}, "]`
   // The members list loads after the page: wait for the row, up to a while.

@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
-import { defineHarness } from '../../../core/spec'
+import { keyboardShowing } from '../../../core/keyboard'
+import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   aboveKeyboard,
   appOf,
@@ -13,27 +14,31 @@ import {
   typeKeys
 } from '../../../rigs/app/keyboardDock'
 import { pointAtStack } from '../../../rigs/app/pointAtStack'
+import { secondLinePoint } from '../../../rigs/people/addPeopleLogic'
 
 /**
  * Add Player on a phone or tablet draws Search's own field, docked at the
  * bottom: focused, it rides up with the keyboard while the scene's header
  * stays where it was, and Add to Roster's form keeps its jersey field and
- * its button above the keyboard. Signs in as the `search` world's coach,
- * who may add players to the world's Demo Hawks, opens that team from Home
- * and then its settings, and clears the app's state before and after,
- * leaving the phone signed out; a clear forgets the stack, so the app is
- * pointed back at it after. Adds nobody.
+ * its button above the keyboard. With the keyboard up, a tap on the second
+ * line of a player found opens Add to Roster for them. Signs in as the
+ * `search` world's coach, who may add players to the world's Demo Hawks,
+ * opens that team from Home and then its settings, and clears the app's state
+ * before and after, leaving the phone signed out; a clear forgets the stack,
+ * so the app is pointed back at it after. Adds nobody.
  */
 export default defineHarness({
   id: 'people/add-existing/add-player-device',
   title:
-    'Add Player’s field rides the keyboard on a phone while its header stays put, and Add to Roster stays above it',
+    'Add Player’s field rides the keyboard on a phone while its header stays put, a player’s second line takes a tap over it, and Add to Roster stays above it',
   kind: 'e2e',
   covers: [
     'src/app/screens/AddPlayerScene.tsx',
     'src/app/screens/KeyboardForm.native.tsx',
     'src/app/screens/SearchFieldDock.tsx',
     'src/app/components/SearchField.tsx',
+    'src/app/components/CandidateCard.tsx',
+    'src/app/scoring/UndoTicker.tsx',
     'src/app/components/keyboardControllerOwner.native.ts'
   ],
   stack: 'isolated',
@@ -60,35 +65,7 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     keyboard: async ctx => {
-      const world = await ctx.fixture('search')
-      const account = world.accounts.coach
-      const teamName = `Demo Hawks ${world.nonce}`
-      const ios = platformOf(ctx) === 'ios'
-      const appId = appOf(ctx)
-      const device = await ctx.attach('phone', {
-        platform: platformOf(ctx),
-        appId
-      })
-      try {
-        await signIn(device, ios, account, appId, ctx.stack.origin)
-        await prove(ctx, device, `${platformOf(ctx)}-signed-in.png`)
-        // Home lists the account's teams: the team, then its settings.
-        await tapRow(device, teamName)
-        await device.tapOn({ text: 'Manage', timeout: 15000 })
-        await device.assertVisible({
-          text: 'Player Name Privacy',
-          timeout: 30000
-        })
-        await prove(ctx, device, `${platformOf(ctx)}-team-settings.png`)
-        await tapRow(device, 'Add Player')
-        await new Promise(resolve => setTimeout(resolve, 2000))
-        await prove(ctx, device, `${platformOf(ctx)}-add-player.png`)
-        await device.assertVisible({
-          id: 'Player search field',
-          timeout: 15000
-        })
-        await device.assertVisible({ id: 'search-dock', timeout: 5000 })
-
+      await inAddPlayer(ctx, async (device, ios) => {
         const rest = await boxes(device)
         await device.tapOn({ id: 'search-field-input' })
         await typeKeys(device, ios, 'A')
@@ -194,13 +171,86 @@ export default defineHarness({
           }
         })
         await device.tapOn({ text: 'Cancel' })
-      } finally {
-        // Signed out again, as the other phone scenarios expect.
-        await device.launchApp({ appId, stopApp: true, clearState: true })
-      }
+      })
+    },
+    'second-line-tap': async ctx => {
+      await inAddPlayer(ctx, async (device, ios) => {
+        // A player of another team in the division, so their line names it.
+        await device.tapOn({ id: 'search-field-input' })
+        await typeKeys(device, ios, 'Hawkins')
+        await device.assertVisible({ text: 'Choose LaTroy.*', timeout: 15000 })
+        await new Promise(resolve => setTimeout(resolve, 1500))
+        const row = flatten((await device.hierarchy()) as Node)
+          .filter(node =>
+            (node.accessibilityText ?? node.text ?? '').startsWith(
+              'Choose LaTroy'
+            )
+          )
+          .map(boxOf)
+          .find((box): box is Box => box != null)
+        if (row == null) throw new Error('No LaTroy card on screen')
+        expect(await keyboardShowing(device), 'the keyboard is up').equals(true)
+        await prove(ctx, device, `${platformOf(ctx)}-second-line-before.png`)
+        const point = secondLinePoint(row)
+        await device.tapOn({ point: `${point.x},${point.y}` })
+        await device.assertVisible({ text: 'Add to Roster', timeout: 10000 })
+        await device.waitForAnimationToEnd()
+        await prove(ctx, device, `${platformOf(ctx)}-second-line-after.png`)
+        await ctx.checkpoint('second-line-opens-the-player', {
+          expect: [
+            { text: 'Add to Roster' },
+            { text: 'LaTroy.*' },
+            { text: 'Choose LaTroy.*', absent: true }
+          ]
+        })
+        await device.tapOn({ text: 'Cancel' })
+      })
     }
   }
 })
+
+/**
+ * Runs `steps` in Demo Hawks' Add Player, opened by the team's coach, and
+ * leaves the phone signed out.
+ */
+async function inAddPlayer(
+  ctx: HarnessContext,
+  steps: (device: any, ios: boolean) => Promise<void>
+): Promise<void> {
+  const world = await ctx.fixture('search')
+  const account = world.accounts.coach
+  const teamName = `Demo Hawks ${world.nonce}`
+  const ios = platformOf(ctx) === 'ios'
+  const appId = appOf(ctx)
+  const device = await ctx.attach('phone', {
+    platform: platformOf(ctx),
+    appId
+  })
+  try {
+    await signIn(device, ios, account, appId, ctx.stack.origin)
+    await prove(ctx, device, `${platformOf(ctx)}-signed-in.png`)
+    // Home lists the account's teams: the team, then its settings.
+    await tapRow(device, teamName)
+    await device.tapOn({ text: 'Manage', timeout: 15000 })
+    await device.assertVisible({
+      text: 'Player Name Privacy',
+      timeout: 30000
+    })
+    await prove(ctx, device, `${platformOf(ctx)}-team-settings.png`)
+    await tapRow(device, 'Add Player')
+    await new Promise(resolve => setTimeout(resolve, 2000))
+    await prove(ctx, device, `${platformOf(ctx)}-add-player.png`)
+    await device.assertVisible({
+      id: 'Player search field',
+      timeout: 15000
+    })
+    await device.assertVisible({ id: 'search-dock', timeout: 5000 })
+    await steps(device, ios)
+  } finally {
+    // Signed out again, as the other phone scenarios expect.
+    await device.launchApp({ appId, stopApp: true, clearState: true })
+  }
+}
 
 /** Signs in with a password from a cleared app, pointed back at the stack. */
 async function signIn(

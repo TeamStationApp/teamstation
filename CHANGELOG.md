@@ -14,6 +14,12 @@
 - changed: Tests: the two unit test jobs share the test files by how long they take, and start the slowest first, so neither runs close to its time limit
 - changed: Test infrastructure: most web tests of the scoreboard pages, and those of sponsors, chat history recovery, blocking in chat and dictated plays read their pages through Mason's own steps, so they run on the shared mesh browsers
 - changed: Test infrastructure: the schedule tests read their pages through Mason's own steps, so the Auto-Scheduler, field, venue, division, practice, league teams and sponsor tests run on the shared mesh browsers, and a read Mason cannot serve yet names its Mason gap
+- fixed: A name that League, Team or Division Settings could not save says why under the Name field, instead of only at the foot of the page, and on a phone a screen reader says it too
+- fixed: After a name save in League, Team or Division Settings that got no answer, the old name can be saved again
+- fixed: In a browser, the last card of a page's tab shows its whole shadow, instead of having it cut off along the bottom
+- fixed: On an Android phone in dark mode, a switch that is off shows its track, instead of its knob alone
+- fixed: With the keyboard up, a tap on the second line of a person in a list, such as Add People's results, chooses them, instead of only closing the keyboard
+- fixed: A line of words too long for its place, such as the one under a person's name, travels back to its start, instead of jumping there, and keeps its place while its screen slides away
 - fixed: Adding an existing player from Set Team Rosters or Coach Game says who was notified once the add reaches the server, also when the add was made offline
 - fixed: On a tablet or computer, Coach Game's confirmations stand above its Cancel and Save Rosters buttons instead of over them
 - changed: On a player's page, the cards stand a little farther apart, the same distance as the page's side margins on a phone
@@ -64,6 +70,11 @@
 - fixed: Notifications stays where it is scrolled to when Pending, Sent or History is pressed, and eases to its place when the new list is too short for it, instead of jumping to the top
 - fixed: Notifications keeps saying why an answer was refused until another answer is taken or the list is asked for again, instead of losing it a moment later
 - fixed: In a browser, the last card of Notifications shows its whole shadow, instead of having it cut off along the bottom
+- changed: The device approval dialog opens with no button focused, with its heading first
+- fixed: Notifications stops saying why an earlier answer was refused once a chat device is approved or declined on its card
+- fixed: Approve and Decline on a chat device's request no longer jump when pressed or when an error shows, and the request no longer turns into "Loading…" as it closes
+- fixed: with two chat devices waiting for approval, the prompt fades from the first to the second instead of switching at once
+- fixed: On Android, a screen reader starts on the device approval dialog's heading and reads each of its lines in turn
 - fixed: Notifications says a list is empty below the reason its last request could not be answered
 - fixed: Notifications and a single notice draw all their text in the app's font, and so does the line a long list shows when its next page cannot load
 - fixed: Team, League and Division management in settings have a line between their rows

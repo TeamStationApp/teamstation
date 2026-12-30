@@ -25,9 +25,11 @@ import {
 import {
   DeviceApprovalActions,
   DeviceApprovalContext,
-  useDeviceApprovals
+  type ShownApproval,
+  useDeviceApprovals,
+  useShownApproval
 } from '../chat/DeviceApprovalPrompt'
-import type { ApprovalState, DeviceApprovals } from '../chat/deviceApprovals'
+import type { DeviceApprovals } from '../chat/deviceApprovals'
 import { Button, Card, Screen } from '../components'
 import { EasedButton } from '../components/EasedButton'
 import { Expanding } from '../components/Expanding'
@@ -297,7 +299,12 @@ export function NotificationsScreen({
   const openApproval = useStableCallback((item: Notification): void => {
     onOpen(item.id)
   })
-  const approvalDecided = useStableCallback((): void => {
+  /**
+   * A chat device's Approve or Decline is pressed: answers what to do once it
+   * is answered. One that is taken closes the error open now, as in `dismiss`.
+   */
+  const decideApproval = useStableCallback(() => (taken: boolean): void => {
+    if (taken) closeError(said)
     load().catch(() => undefined)
     onDecided?.()
   })
@@ -358,13 +365,13 @@ export function NotificationsScreen({
           onDecide={decide}
           onOpen={open}
           onOpenApproval={openApproval}
-          onApprovalDecided={approvalDecided}
+          onApprovalDecide={decideApproval}
         />
       </View>
     ),
     [
-      approvalDecided,
       decide,
+      decideApproval,
       deciding,
       dismiss,
       dismissing,
@@ -555,7 +562,7 @@ const NotificationRow = React.memo(function NotificationRow(props: {
   onDecide: (item: Notification, action: Deciding['action']) => Promise<void>
   onOpen: (item: Notification) => void
   onOpenApproval: (item: Notification) => void
-  onApprovalDecided: () => void
+  onApprovalDecide: () => (taken: boolean) => void
 }): React.ReactElement {
   const { item, mode, dismissing, deciding } = props
   const { onUpload: upload, onDismiss: dismiss, onDecide: decide } = props
@@ -577,10 +584,7 @@ const NotificationRow = React.memo(function NotificationRow(props: {
         </Pressable>
         <Text style={styles.status}>{statusLine(item, mode)}</Text>
         {item.canAct && (
-          <CardApproval
-            id={item.requestId}
-            onDecided={props.onApprovalDecided}
-          />
+          <CardApproval id={item.requestId} onDecide={props.onApprovalDecide} />
         )}
       </Card>
     )
@@ -813,18 +817,20 @@ const NotificationRow = React.memo(function NotificationRow(props: {
 /** A device approval's actions on its card, whose height follows theirs. */
 function CardApproval(props: {
   id: string
-  onDecided: () => void
+  onDecide: () => (taken: boolean) => void
 }): React.ReactElement {
-  const { id, onDecided } = props
-  const { state } = useDeviceApprovals()
+  const { id, onDecide } = props
+  const shown = useShownApproval(id)
+  const resizeOn = useApprovalKey(shown)
   return (
     <Expanding
       testID="notification-approval"
       open
       resize
-      style={wordsAlone(state, id) && roomToGrow()}
+      resizeOn={resizeOn}
+      style={wordsAlone(shown) && roomToGrow()}
     >
-      <DeviceApprovalActions id={id} onDecided={onDecided} />
+      <DeviceApprovalActions id={id} onDecide={onDecide} shown={shown} />
     </Expanding>
   )
 }
@@ -836,18 +842,19 @@ function CardApproval(props: {
  */
 function GuardedApproval(props: {
   id: string
+  shown: ShownApproval
   allowed: () => boolean
   onDecided: () => void
 }): React.ReactElement {
-  const { id, onDecided } = props
+  const { id, shown, onDecided } = props
   const allowed = useStableCallback(props.allowed)
   const controller = useContext(DeviceApprovalContext)
   const guarded = useMemo((): DeviceApprovals | undefined => {
     if (controller == null) return undefined
-    const decide: DeviceApprovals['decide'] = async (which, decision) => {
+    const decide: DeviceApprovals['decide'] = async (...args) => {
       // Rejected, not resolved: nothing was decided, so nobody is told.
       if (!allowed()) throw new Error('No longer open to an answer')
-      await controller.decide(which, decision)
+      return await controller.decide(...args)
     }
     // The same controller in all else.
     return Object.create(controller, {
@@ -856,17 +863,25 @@ function GuardedApproval(props: {
   }, [allowed, controller])
   return (
     <DeviceApprovalContext.Provider value={guarded}>
-      <DeviceApprovalActions id={id} onDecided={onDecided} />
+      <DeviceApprovalActions id={id} onDecide={() => onDecided} shown={shown} />
     </DeviceApprovalContext.Provider>
   )
 }
 
-/** Whether `DeviceApprovalActions` shows words alone for `id`, and no button. */
-function wordsAlone(state: ApprovalState, id: string): boolean {
-  if (!state.settled) return true
-  return state.ready
-    ? !state.links.some(link => link.id === id)
-    : state.readError == null
+/** Whether `DeviceApprovalActions` shows words alone, and no button. */
+const wordsAlone = (shown: ShownApproval): boolean =>
+  shown.kind === 'loading' || shown.kind === 'notApproved'
+
+/**
+ * The `resizeOn` of a block that holds `DeviceApprovalActions`: its height
+ * eases as they show something else, while an error that opens over a request's
+ * buttons eases itself, and would be followed late. With Reduce Motion on that
+ * error comes and goes at once, and the block eases every change.
+ */
+function useApprovalKey(shown: ShownApproval): string | undefined {
+  const { reducedMotion } = useStateMotion()
+  if (reducedMotion) return undefined
+  return shown.kind === 'unread' ? `unread ${shown.error}` : shown.kind
 }
 
 /**
@@ -934,6 +949,8 @@ function NotificationDetail({
   const ms = useNoticeMs()
   const { state: approvals } = useDeviceApprovals()
   const [item, setItem] = useState<Notification | undefined>()
+  const shownApproval = useShownApproval(item?.requestId ?? '')
+  const approvalKey = useApprovalKey(shownApproval)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [readUnavailable, setReadUnavailable] = useState(false)
@@ -1109,11 +1126,13 @@ function NotificationDetail({
                 <NoticePart
                   testID="notice-approval"
                   resize
-                  wordsAlone={wordsAlone(approvals, item.requestId)}
+                  resizeOn={approvalKey}
+                  wordsAlone={wordsAlone(shownApproval)}
                   open={item.canAct && !readUnavailable}
                 >
                   <GuardedApproval
                     id={item.requestId}
+                    shown={shownApproval}
                     allowed={approvable}
                     onDecided={() => {
                       load().catch(() => undefined)
@@ -1240,11 +1259,13 @@ function NoticePart(props: {
   open: boolean
   /** Whether a change of its own height eases too. */
   resize?: boolean
+  /** With `resize`, what it shows, as one key: see `Expanding`. */
+  resizeOn?: string
   /** With `resize`, whether it holds no button now: see `roomToGrow`. */
   wordsAlone?: boolean
   children: React.ReactNode
 }): React.ReactElement {
-  const { testID, open, resize, wordsAlone = false, children } = props
+  const { testID, open, resize, resizeOn, wordsAlone = false, children } = props
   const ms = useNoticeMs()
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -1255,6 +1276,7 @@ function NoticePart(props: {
       ms={ms}
       gentle
       resize={resize}
+      resizeOn={resizeOn}
       gap={theme.rem(CARD_GAP_REM)}
       style={[!open && NO_PRESS, wordsAlone && roomToGrow()]}
     >

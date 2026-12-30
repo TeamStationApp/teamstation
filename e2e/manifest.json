@@ -3386,6 +3386,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/components/TextField.tsx",
         "src/app/screens/AddPeopleScreen.tsx",
         "src/app/screens/GroupPeoplePage.tsx",
         "src/app/screens/ManagePlayers.tsx",
@@ -3433,6 +3434,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/components/TextField.tsx",
         "src/app/screens/AddPeopleScreen.tsx",
         "src/app/screens/GroupPeoplePage.tsx",
         "src/app/screens/ManagePlayers.tsx",
@@ -3480,6 +3482,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/components/TextField.tsx",
         "src/app/screens/AddPeopleScreen.tsx",
         "src/app/screens/GroupPeoplePage.tsx",
         "src/app/screens/ManagePlayers.tsx",
@@ -3527,6 +3530,55 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/components/TextField.tsx",
+        "src/app/screens/AddPeopleScreen.tsx",
+        "src/app/screens/GroupPeoplePage.tsx",
+        "src/app/screens/ManagePlayers.tsx",
+        "src/app/screens/InviteSpectatorsScreen.tsx",
+        "src/app/screens/ParentOrganizations.tsx",
+        "src/app/screens/PlaceholderTeamForm.tsx",
+        "src/server/routes/manage.ts",
+        "src/server/routes/invites.ts",
+        "src/server/routes/groups.ts",
+        "src/app/screens/GroupScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "settings-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "mail-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-garbage",
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "account/settings/team-settings",
+      "file": "e2e/tests/account/settings/team-settings.e2e.ts"
+    },
+    {
+      "id": "account/settings/team-settings#refused-name",
+      "title": "A team’s settings save its name, add and manage its people and links, and leave a parent after review",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/components/TextField.tsx",
         "src/app/screens/AddPeopleScreen.tsx",
         "src/app/screens/GroupPeoplePage.tsx",
         "src/app/screens/ManagePlayers.tsx",
@@ -3574,6 +3626,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/components/TextField.tsx",
         "src/app/screens/AddPeopleScreen.tsx",
         "src/app/screens/GroupPeoplePage.tsx",
         "src/app/screens/ManagePlayers.tsx",
@@ -3621,6 +3674,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/components/TextField.tsx",
         "src/app/screens/AddPeopleScreen.tsx",
         "src/app/screens/GroupPeoplePage.tsx",
         "src/app/screens/ManagePlayers.tsx",
@@ -8487,6 +8541,74 @@
       "file": "e2e/tests/app-shell/lists/long-lists-phone.e2e.ts"
     },
     {
+      "id": "app-shell/lists/tab-page-end#desktop",
+      "title": "The last card of a tab page shows its whole shadow in a browser, and pages that slide are still cut off at the sides",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/TabPages.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "app-shell/lists/tab-page-end",
+      "file": "e2e/tests/app-shell/lists/tab-page-end.e2e.ts"
+    },
+    {
+      "id": "app-shell/lists/tab-page-end#phone",
+      "title": "The last card of a tab page shows its whole shadow in a browser, and pages that slide are still cut off at the sides",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/TabPages.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "app-shell/lists/tab-page-end",
+      "file": "e2e/tests/app-shell/lists/tab-page-end.e2e.ts"
+    },
+    {
       "id": "app-shell/maps/frame-policy#event-map-leaflet",
       "title": "The field, venue and event maps draw in their sandboxed frame under the page policy, and a frame that cannot start shows a panel",
       "kind": "e2e",
@@ -11554,14 +11676,15 @@
       "file": "e2e/tests/app-shell/search/pill-device.e2e.ts"
     },
     {
-      "id": "app-shell/search/result-lines#ticker-and-pills",
-      "title": "Search rows keep their kind pill and draw long associations on one panning line; Add players draws the same line with no pill",
+      "id": "app-shell/search/result-lines#line-returns",
+      "title": "Search rows keep their kind pill and draw long associations on one line that pans to its end and back; Add players draws the same line with no pill",
       "kind": "e2e",
       "covers": [
         "src/app/components/SearchResultRow.tsx",
         "src/app/components/PersonAffiliationLine.tsx",
         "src/app/screens/SearchScreen.tsx",
-        "src/app/assessments/PoolSearch.tsx"
+        "src/app/assessments/PoolSearch.tsx",
+        "src/app/scoring/UndoTicker.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -11581,7 +11704,45 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 6,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "app-shell/search/result-lines",
+      "file": "e2e/tests/app-shell/search/result-lines.e2e.ts"
+    },
+    {
+      "id": "app-shell/search/result-lines#ticker-and-pills",
+      "title": "Search rows keep their kind pill and draw long associations on one line that pans to its end and back; Add players draws the same line with no pill",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/SearchResultRow.tsx",
+        "src/app/components/PersonAffiliationLine.tsx",
+        "src/app/screens/SearchScreen.tsx",
+        "src/app/assessments/PoolSearch.tsx",
+        "src/app/scoring/UndoTicker.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
       "guards": [],
       "faults": [
         "wrong-data"
@@ -11805,6 +11966,104 @@
       "sendsNoMail": true,
       "spec": "app-shell/settings/cards",
       "file": "e2e/tests/app-shell/settings/cards.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/dark-phone-android#dark-cards",
+      "title": "On an Android phone in dark mode and in light, a switch that is off shows its track, on white cards and on dark ones",
+      "kind": "e2e",
+      "covers": [
+        "android/app/src/main/res/values/styles.xml",
+        "android/app/src/main/res/color/switch_track.xml",
+        "android/app/src/main/res/color/switch_thumb.xml",
+        "src/app/components/settings/SettingToggleRow.tsx",
+        "src/app/scoring/EditRosterList.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/ParentChooser.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "existing-player"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "appearance"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [
+        "wrong-data"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/dark-phone-android",
+      "file": "e2e/tests/app-shell/settings/dark-phone-android.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/dark-phone-android#off-switch",
+      "title": "On an Android phone in dark mode and in light, a switch that is off shows its track, on white cards and on dark ones",
+      "kind": "e2e",
+      "covers": [
+        "android/app/src/main/res/values/styles.xml",
+        "android/app/src/main/res/color/switch_track.xml",
+        "android/app/src/main/res/color/switch_thumb.xml",
+        "src/app/components/settings/SettingToggleRow.tsx",
+        "src/app/scoring/EditRosterList.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/ParentChooser.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "existing-player"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "appearance"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [
+        "wrong-data"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/dark-phone-android",
+      "file": "e2e/tests/app-shell/settings/dark-phone-android.e2e.ts"
     },
     {
       "id": "app-shell/settings/one-filled-pill#age-sheet",
@@ -27405,6 +27664,7 @@
       "title": "A new browser asks to read the chats, and an approved one declines or approves it",
       "kind": "e2e",
       "covers": [
+        "src/app/screens/NotificationsScreen.tsx",
         "src/app/chat/DeviceApprovalPrompt.tsx",
         "src/app/chat/deviceApprovals.ts",
         "src/app/chat/LinkDeviceScreen.tsx",
@@ -27415,7 +27675,8 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "device-approval"
+        "device-approval",
+        "group-review"
       ],
       "exclusive": false,
       "surfaces": {
@@ -27444,6 +27705,7 @@
       "title": "A new browser asks to read the chats, and an approved one declines or approves it",
       "kind": "e2e",
       "covers": [
+        "src/app/screens/NotificationsScreen.tsx",
         "src/app/chat/DeviceApprovalPrompt.tsx",
         "src/app/chat/deviceApprovals.ts",
         "src/app/chat/LinkDeviceScreen.tsx",
@@ -27454,7 +27716,49 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "device-approval"
+        "device-approval",
+        "group-review"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "messaging/device-approval/approval-prompt",
+      "file": "e2e/tests/messaging/device-approval/approval-prompt.e2e.ts"
+    },
+    {
+      "id": "messaging/device-approval/approval-prompt#refusal-closes",
+      "title": "A new browser asks to read the chats, and an approved one declines or approves it",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/chat/DeviceApprovalPrompt.tsx",
+        "src/app/chat/deviceApprovals.ts",
+        "src/app/chat/LinkDeviceScreen.tsx",
+        "src/app/chat/ChatDevicesScreen.tsx",
+        "src/app/chat/thisDevice.ts",
+        "src/app/chat/engine/links.ts",
+        "src/server/routes/chatKeys.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "device-approval",
+        "group-review"
       ],
       "exclusive": false,
       "surfaces": {
@@ -35829,13 +36133,72 @@
     },
     {
       "id": "people/add-existing/add-player-device#keyboard",
-      "title": "Add Player’s field rides the keyboard on a phone while its header stays put, and Add to Roster stays above it",
+      "title": "Add Player’s field rides the keyboard on a phone while its header stays put, a player’s second line takes a tap over it, and Add to Roster stays above it",
       "kind": "e2e",
       "covers": [
         "src/app/screens/AddPlayerScene.tsx",
         "src/app/screens/KeyboardForm.native.tsx",
         "src/app/screens/SearchFieldDock.tsx",
         "src/app/components/SearchField.tsx",
+        "src/app/components/CandidateCard.tsx",
+        "src/app/scoring/UndoTicker.tsx",
+        "src/app/components/keyboardControllerOwner.native.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "search"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "people/add-existing/add-player-device",
+      "file": "e2e/tests/people/add-existing/add-player-device.e2e.ts"
+    },
+    {
+      "id": "people/add-existing/add-player-device#second-line-tap",
+      "title": "Add Player’s field rides the keyboard on a phone while its header stays put, a player’s second line takes a tap over it, and Add to Roster stays above it",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AddPlayerScene.tsx",
+        "src/app/screens/KeyboardForm.native.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
+        "src/app/components/SearchField.tsx",
+        "src/app/components/CandidateCard.tsx",
+        "src/app/scoring/UndoTicker.tsx",
         "src/app/components/keyboardControllerOwner.native.ts"
       ],
       "stack": "isolated",
@@ -36088,13 +36451,75 @@
       "file": "e2e/tests/people/add-people/sheet.e2e.ts"
     },
     {
-      "id": "people/add-people/sheet-device#select-above-keyboard",
-      "title": "Add People’s account results stay above the keyboard on a phone, scroll to their fifth row, and add the accounts chosen",
+      "id": "people/add-people/sheet-device#second-line-tap",
+      "title": "Add People’s account results stay above the keyboard on a phone, scroll to their fifth row, take a tap on either of a person’s lines, and add the accounts chosen",
       "kind": "e2e",
       "covers": [
         "src/app/screens/AddPeopleScreen.tsx",
         "src/app/screens/PeopleAccountSearch.tsx",
         "src/app/chat/ChatOverlayHost.tsx",
+        "src/app/scoring/UndoTicker.tsx",
+        "src/server/users/peopleCandidates.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "add-people"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved",
+        "wrong-data",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "people/add-people/sheet-device",
+      "file": "e2e/tests/people/add-people/sheet-device.e2e.ts"
+    },
+    {
+      "id": "people/add-people/sheet-device#select-above-keyboard",
+      "title": "Add People’s account results stay above the keyboard on a phone, scroll to their fifth row, take a tap on either of a person’s lines, and add the accounts chosen",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AddPeopleScreen.tsx",
+        "src/app/screens/PeopleAccountSearch.tsx",
+        "src/app/chat/ChatOverlayHost.tsx",
+        "src/app/scoring/UndoTicker.tsx",
         "src/server/users/peopleCandidates.ts"
       ],
       "stack": "isolated",

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  A switch's track: AppCompat's own colour while it is on, and a see-through
+  mid grey while it is off, which shows on a white card and on a dark one.
+  Neither the phone's dark mode nor its light one changes the grey.
+-->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_enabled="false" android:color="#33808080" />
+    <item android:state_checked="true" android:alpha="0.3" android:color="?attr/colorControlActivated" />
+    <item android:color="#99808080" />
+</selector>

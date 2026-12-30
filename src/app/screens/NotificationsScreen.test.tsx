@@ -3016,50 +3016,194 @@ describe('motion on the Notifications list', function () {
     expect(cards()).deep.equals(order)
   })
 
-  it('eases a device approval’s card between what its actions show, and takes their presses', async function () {
+  it(
+    'eases a device approval’s card between what its actions show, and takes their presses',
+    steadily(async () => {
+      const inbox = new Inbox()
+      inbox.rows.pending = [
+        row('link', { type: 'chatDeviceApproval' }),
+        row('b')
+      ]
+      const { controller, publish, pressed } = approvalsOf()
+      await mount(
+        <DeviceApprovalContext.Provider value={controller}>
+          {screen(inbox)}
+        </DeviceApprovalContext.Provider>
+      )
+      const actions = (): HTMLElement => drawn('notification-approval')!
+      /** Tells the block its content is now `height` high. */
+      const sized = async (height: number): Promise<void> => {
+        layOut(actions().firstElementChild!, 300, height)
+        await wait(40)
+      }
+      const eases = async (from: number, to: number): Promise<void> => {
+        await sized(to)
+        expect(moving('notification-approval')).equals(true)
+        expect(parseFloat(actions().style.height)).within(
+          Math.min(from, to) + 0.01,
+          Math.max(from, to) - 0.01
+        )
+        await pageStill()
+        // At rest it is as high as its content by layout alone.
+        expect(actions().style.height).equals('auto')
+      }
+      expect(actions().textContent).equals('Loading…')
+      await sized(20)
+      await pageStill()
+      expect(moving('notification-approval')).equals(false)
+      await publish({ settled: true, readError: 'The approvals went away' })
+      expect(actions().textContent).includes('The approvals went away')
+      await eases(20, 80)
+      await act(async () => {
+        actions().querySelector<HTMLElement>('[role="button"]')!.click()
+        await delay(20)
+      })
+      await publish(waiting('link'))
+      await eases(80, 140)
+      await act(async () => {
+        actions().querySelectorAll<HTMLElement>('[role="button"]')[1].click()
+        await delay(20)
+      })
+      expect(pressed).deep.equals(['retry', 'decline link'])
+    })
+  )
+
+  /**
+   * A list with a refusal open over a request and a chat device's card, whose
+   * decision waits for the test to answer it.
+   */
+  async function refusedByDevice(): Promise<{
+    inbox: Inbox
+    /** How many times the screen told its opener of a decision. */
+    told: () => number
+    /** Answers the decision that is out, or fails it. */
+    answer: (taken: boolean | Error) => Promise<void>
+  }> {
     const inbox = new Inbox()
-    inbox.rows.pending = [row('link', { type: 'chatDeviceApproval' }), row('b')]
-    const { controller, publish, pressed } = approvalsOf()
+    inbox.rows.pending = [row('p'), row('link', { type: 'chatDeviceApproval' })]
+    const { controller, publish } = approvalsOf()
+    let settle: (taken: boolean | Error) => void = () => undefined
+    controller.decide = async () =>
+      await new Promise<boolean>((resolve, reject) => {
+        settle = taken => {
+          if (taken instanceof Error) reject(taken)
+          else resolve(taken)
+        }
+      })
+    let told = 0
     await mount(
       <DeviceApprovalContext.Provider value={controller}>
-        {screen(inbox)}
+        <NotificationsScreen
+          client={inbox.client}
+          onOpen={() => undefined}
+          onDecided={() => {
+            told++
+          }}
+        />
       </DeviceApprovalContext.Provider>
     )
-    const actions = (): HTMLElement => drawn('notification-approval')!
-    /** Tells the block its content is now `height` high. */
-    const sized = async (height: number): Promise<void> => {
-      layOut(actions().firstElementChild!, 300, height)
-      await wait(20)
-    }
-    const eases = async (from: number, to: number): Promise<void> => {
-      await sized(to)
-      expect(moving('notification-approval')).equals(true)
-      expect(parseFloat(actions().style.height)).within(
-        Math.min(from, to) + 0.01,
-        Math.max(from, to) - 0.01
-      )
-      await pageStill()
-      expect(actions().style.height).equals(`${to}px`)
-    }
-    expect(actions().textContent).equals('Loading…')
-    await sized(20)
-    await pageStill()
-    expect(moving('notification-approval')).equals(false)
-    await publish({ settled: true, readError: 'The approvals went away' })
-    expect(actions().textContent).includes('The approvals went away')
-    await eases(20, 80)
-    await act(async () => {
-      actions().querySelector<HTMLElement>('[role="button"]')!.click()
-      await delay(20)
-    })
     await publish(waiting('link'))
-    await eases(80, 140)
-    await act(async () => {
-      actions().querySelectorAll<HTMLElement>('[role="button"]')[1].click()
-      await delay(20)
-    })
-    expect(pressed).deep.equals(['retry', 'decline link'])
-  })
+    await refuseAgain(inbox, 'The request is busy')
+    return {
+      inbox,
+      told: () => told,
+      answer: async taken => {
+        await act(async () => {
+          settle(taken)
+          await delay(20)
+        })
+      }
+    }
+  }
+  /** Has the request's Accept refused, with `words`. */
+  async function refuseAgain(inbox: Inbox, words: string): Promise<void> {
+    inbox.refusal = new Error(words)
+    await press('Accept Title p.')
+    inbox.refusal = undefined
+    expect(drawn('error-words')?.textContent).equals(words)
+  }
+
+  for (const label of ['Approve Demo phone', 'Decline Demo phone']) {
+    it(
+      `closes a refusal once ${label} is taken, not before`,
+      steadily(async () => {
+        const { inbox, told, answer } = await refusedByDevice()
+        await layOutAll()
+        await press(label)
+        const error = drawn('notifications-error')!
+        expect(around(error).shown).equals(true)
+        expect(told()).equals(0)
+        const { reads } = inbox
+        await answer(true)
+        expect(around(error).shown, 'collapsing').equals(false)
+        await pageStill()
+        expect(drawn('notifications-error')).equals(null)
+        expect(inbox.reads).equals(reads + 1)
+        expect(told()).equals(1)
+      })
+    )
+
+    it(
+      `closes a refusal once ${label} is taken, though its card has already left`,
+      steadily(async () => {
+        const { inbox, told, answer } = await refusedByDevice()
+        await press(label)
+        inbox.rows.pending = [row('p')]
+        await refresh()
+        await pageStill()
+        expect(cards()).deep.equals(['p'])
+        expect(around().shown).equals(true)
+        await answer(true)
+        await pageStill()
+        expect(drawn('notifications-error')).equals(null)
+        expect(told()).equals(1)
+      })
+    )
+
+    for (const words of ['Not now', 'The request is busy'])
+      it(
+        `keeps “${words}”, refused while ${label} is out, when that is taken`,
+        steadily(async () => {
+          const { inbox, told, answer } = await refusedByDevice()
+          await press(label)
+          await refuseAgain(inbox, words)
+          await answer(true)
+          await pageStill()
+          expect(around().shown).equals(true)
+          expect(drawn('error-words')?.textContent).equals(words)
+          expect(told()).equals(1)
+        })
+      )
+
+    it(
+      `keeps a refusal when ${label} fails`,
+      steadily(async () => {
+        const { inbox, told, answer } = await refusedByDevice()
+        await press(label)
+        const { reads } = inbox
+        await answer(new Error('That did not go through.'))
+        await pageStill()
+        expect(drawn('error-words')?.textContent).equals('The request is busy')
+        expect(inbox.reads).equals(reads)
+        expect(told()).equals(0)
+      })
+    )
+
+    it(
+      `keeps a refusal when ${label} finds the request already answered or expired`,
+      steadily(async () => {
+        const { inbox, told, answer } = await refusedByDevice()
+        await press(label)
+        const { reads } = inbox
+        await answer(false)
+        await pageStill()
+        expect(around().shown).equals(true)
+        expect(drawn('error-words')?.textContent).equals('The request is busy')
+        expect(inbox.reads).equals(reads + 1)
+        expect(told()).equals(1)
+      })
+    )
+  }
 })
 
 describe('words that can grow, on a phone', function () {
@@ -3147,7 +3291,7 @@ describe('words that can grow, on a phone', function () {
           await pageStill()
           expect(roomy(id), `${id}, with its buttons`).equals(false)
           await publish({ links: [] })
-          expect(roomy(id), `${id}, decided`).equals(phone)
+          expect(roomy(id), `${id}, decided`).equals(false)
           await act(async () => root?.unmount())
           document.body.replaceChildren()
         })
@@ -3612,4 +3756,259 @@ describe('motion on a single notice', function () {
     expect(parts()).deep.equals([])
     expect(text()).includes('Approved')
   })
+})
+
+describe('a chat device’s request while it is answered', function () {
+  let putBack: () => void = () => undefined
+  afterEach(function () {
+    putBack()
+  })
+
+  const FAILED = 'That did not go through.'
+  const APPROVE = 'Approve Demo phone'
+  const DECLINE = 'Decline Demo phone'
+  /** The block that holds the actions: on the list’s card, and on a notice. */
+  const hosts = ['notification-approval', 'notice-approval'] as const
+
+  interface Shown extends ReturnType<typeof approvalsOf> {
+    block: () => HTMLElement
+    /** Tells the block its content is now `height` high, and looks a frame on. */
+    sized: (height: number) => Promise<void>
+    /** The server has the request answered, and the screen reads it again. */
+    answered: () => Promise<void>
+  }
+
+  /** The screen that holds `host`, with one device waiting. */
+  async function show(host: (typeof hosts)[number]): Promise<Shown> {
+    putBack = preferMotion(false)
+    let item: Notification = {
+      ...invitation,
+      requestId: 'link',
+      type: 'chatDeviceApproval'
+    }
+    const client = {
+      notifications: async () => ({
+        items: item.canAct ? [item] : [],
+        hasPending: false,
+        nextCursor: null
+      }),
+      notification: async () => item,
+      viewNotification: async () => undefined
+    } as unknown as TeamStationClient
+    const approvals = approvalsOf()
+    await mount(
+      <DeviceApprovalContext.Provider value={approvals.controller}>
+        {host === 'notice-approval' ? (
+          <NotificationDetailScreen
+            id="link"
+            client={client}
+            onChanged={() => undefined}
+          />
+        ) : (
+          <NotificationsScreen client={client} onOpen={() => undefined} />
+        )}
+      </DeviceApprovalContext.Provider>
+    )
+    const block = (): HTMLElement => drawn(host)!
+    expect(block().textContent).equals('Loading…')
+    return {
+      ...approvals,
+      block,
+      sized: async height => {
+        layOut(block().firstElementChild!, 300, height)
+        await wait(20)
+      },
+      answered: async () => {
+        item = { ...item, status: 'accepted', canAct: false }
+        await refresh()
+      }
+    }
+  }
+  /** What holds Approve, or Decline, in the row of the two. */
+  const cell = (label: string): HTMLElement => button(label).parentElement!
+  const code = (): HTMLElement | null =>
+    document.querySelector('[aria-label^="Code "]')
+  const line = (words: string): HTMLElement | undefined =>
+    [...document.querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+      node => node.textContent === words
+    )
+  /** The motion around a line of the actions. */
+  const easeOf = (words: string): RevealProps =>
+    propsAbove<RevealProps>(line(words)!, Reveal)[0]
+  /** The box that grows and shrinks around a line of the actions. */
+  const boxOf = (words: string): HTMLElement =>
+    line(words)!.parentElement!.parentElement!
+  /** Past the time in which a height still counts as the last change's. */
+  const settled = async (): Promise<void> => {
+    await wait(520)
+    await pageStill()
+  }
+  const busy = { busy: 'link', error: undefined, errorFor: undefined }
+  const failed = { busy: undefined, error: FAILED, errorFor: 'link' }
+
+  for (const host of hosts) {
+    for (const [label, asked] of [
+      [APPROVE, 'approve link'],
+      [DECLINE, 'decline link']
+    ])
+      it(
+        `holds its buttons still while ${label} is out, on ${host}`,
+        steadily(async () => {
+          const { publish, pressed } = await show(host)
+          await publish(waiting('link'))
+          layOut(cell(APPROVE), 84, 36)
+          await press(label)
+          expect(pressed).deep.equals([asked])
+          await publish(busy)
+          expect(cell(APPROVE).style.minWidth).equals('84px')
+          expect(button(APPROVE).getAttribute('aria-busy')).equals('true')
+          // The spinner’s own width is not what it is held at.
+          layOut(cell(APPROVE), 40, 36)
+          expect(cell(APPROVE).style.minWidth).equals('84px')
+          expect(button(DECLINE).textContent).equals('Decline')
+          await publish(failed)
+          expect(cell(APPROVE).style.minWidth).equals('')
+        })
+      )
+
+    for (const [what, open, shut] of [
+      ['a failed decision', failed, busy],
+      ['a failed read', { readError: FAILED }, { readError: undefined }]
+    ] as const)
+      it(
+        `eases the error of ${what} in and out, on ${host}`,
+        steadily(async () => {
+          const { publish, sized, block } = await show(host)
+          await sized(20)
+          await publish(waiting('link'))
+          await sized(140)
+          expect(moving(host), 'the request').equals(true)
+          expect(parseFloat(block().style.height)).within(20.01, 139.99)
+          await settled()
+
+          await publish(open)
+          expect(easeOf(FAILED).shown).equals(true)
+          expect(easeOf(FAILED).gapAfter).equals(getTheme().rem(0.5))
+          layOut(line(FAILED)!, 300, 28)
+          await wait(40)
+          expect(parseFloat(boxOf(FAILED).style.height)).within(0.01, 27.99)
+          // The block goes with it by layout, rather than easing after it.
+          await sized(150)
+          expect(moving(host), 'the error').equals(false)
+          expect(block().style.height).equals('auto')
+          await settled()
+
+          await publish(shut)
+          expect(easeOf(FAILED).shown).equals(false)
+          expect(line(FAILED)!.textContent).equals(FAILED)
+          await pageStill()
+          expect(line(FAILED)).equals(undefined)
+        })
+      )
+
+    it(
+      `keeps its code and buttons until it has gone, on ${host}`,
+      steadily(async () => {
+        const { publish, pressed, block, answered } = await show(host)
+        await publish(waiting('link'))
+        await layOutAll()
+        const digits = code()!.textContent!
+        await publish(busy)
+        /** The request as it was while it was decided. */
+        const stands = (when: string): void => {
+          expect(block().textContent, when).includes(digits)
+          expect(block().textContent, when).not.includes('Loading…')
+          for (const label of [APPROVE, DECLINE])
+            expect(
+              button(label).getAttribute('aria-disabled'),
+              `${label}, ${when}`
+            ).equals('true')
+          expect(button(APPROVE).getAttribute('aria-busy'), when).equals('true')
+          expect(cell(APPROVE).style.minWidth, when).equals('300px')
+        }
+        await publish({ links: [] })
+        stands('off the list')
+        await publish({ busy: undefined })
+        stands('no longer busy')
+        await tap(APPROVE)
+        await tap(DECLINE)
+        expect(pressed).deep.equals([])
+        await answered()
+        stands('collapsing')
+        await pageStill()
+        expect(drawn(host)).equals(null)
+      })
+    )
+
+    it(
+      `keeps its spinner while another request is answered, on ${host}`,
+      steadily(async () => {
+        const { publish } = await show(host)
+        await publish(waiting('link'))
+        await layOutAll()
+        await publish({ ...busy, busyKey: b64(new Uint8Array(32)) })
+        await publish({ links: [] })
+        await publish({ busy: undefined, busyKey: undefined })
+        for (const [when, next] of [
+          ['another is answered', { busy: 'other', busyKey: 'b2ther' }],
+          ['that one is done', { busy: undefined, busyKey: undefined }]
+        ] as const) {
+          await publish(next)
+          expect(button(APPROVE).getAttribute('aria-busy'), when).equals('true')
+          expect(cell(APPROVE).style.minWidth, when).equals('300px')
+        }
+      })
+    )
+
+    it(
+      `draws new digits with their buttons at rest, on ${host}`,
+      steadily(async () => {
+        const { publish } = await show(host)
+        await publish(waiting('link'))
+        await publish({ ...busy, busyKey: b64(new Uint8Array(32)) })
+        const [link] = waiting('link').links!
+        const boxPublicKey = b64(new Uint8Array(32).fill(1))
+        await publish({
+          links: [{ ...link, newDevice: { ...link.newDevice, boxPublicKey } }]
+        })
+        const gone: Partial<ApprovalState> = { links: [] }
+        for (const [when, next] of [
+          ['off the list', gone],
+          ['no longer busy', { busy: undefined, busyKey: undefined }]
+        ] as const) {
+          await publish(next)
+          expect(button(APPROVE).getAttribute('aria-busy'), when).not.equals(
+            'true'
+          )
+          expect(button(APPROVE).textContent, when).equals('Approve')
+        }
+      })
+    )
+
+    it(
+      `keeps a request answered elsewhere, with no spinner, on ${host}`,
+      steadily(async () => {
+        const { publish, pressed, block } = await show(host)
+        await publish(waiting('link'))
+        const digits = code()!.textContent!
+        await publish({ links: [] })
+        expect(block().textContent).includes(digits)
+        expect(block().textContent).not.includes('Loading…')
+        expect(button(APPROVE).textContent).equals('Approve')
+        expect(button(APPROVE).getAttribute('aria-busy')).not.equals('true')
+        await tap(APPROVE)
+        await tap(DECLINE)
+        expect(pressed).deep.equals([])
+      })
+    )
+
+    it(
+      `says Loading… for a request it has not seen listed, on ${host}`,
+      steadily(async () => {
+        const { publish, block } = await show(host)
+        await publish(waiting('other'))
+        expect(block().textContent).equals('Loading…')
+      })
+    )
+  }
 })

@@ -11,6 +11,10 @@ import { type HeldClock, holdClock } from '../../test/heldClock'
 import { windowSize } from '../../test/tessTestKit'
 import { PillButton } from '../components/PillTabs'
 import {
+  SceneCoveredProvider,
+  SceneShownProvider
+} from '../components/sceneShown'
+import {
   BaseballScreen,
   type BaseballScreenProps
 } from '../field/BaseballScreen'
@@ -280,30 +284,35 @@ describe('the Undo strip, between its states', () => {
   /** Draws the strip, and looks at its first frame before another is drawn. */
   async function draw(
     changes: Partial<BaseballScreenProps>,
-    firstFrame: () => void = () => undefined
+    firstFrame: () => void = () => undefined,
+    scene: 'top' | 'outgoing' | 'covered' = 'top'
   ): Promise<void> {
     await act(async () => {
       flushSync(() => {
         root!.render(
-          <ThemeProvider>
-            <BaseballScreen
-              field={{
-                players: [],
-                selected: '',
-                onSelect: () => undefined,
-                view: 'home',
-                zoom: 1
-              }}
-              onMenu={() => undefined}
-              onUndo={() => {
-                undos++
-              }}
-              onPitch={() => undefined}
-              canPitch
-              summary="Game"
-              {...changes}
-            />
-          </ThemeProvider>
+          <SceneShownProvider value={scene === 'top'}>
+            <SceneCoveredProvider value={scene === 'covered'}>
+              <ThemeProvider>
+                <BaseballScreen
+                  field={{
+                    players: [],
+                    selected: '',
+                    onSelect: () => undefined,
+                    view: 'home',
+                    zoom: 1
+                  }}
+                  onMenu={() => undefined}
+                  onUndo={() => {
+                    undos++
+                  }}
+                  onPitch={() => undefined}
+                  canPitch
+                  summary="Game"
+                  {...changes}
+                />
+              </ThemeProvider>
+            </SceneCoveredProvider>
+          </SceneShownProvider>
         )
       })
       firstFrame()
@@ -666,6 +675,32 @@ describe('the Undo strip, between its states', () => {
     await frame(1000)
     await frame(500)
     expect(travelled(long)).within(at - 30, at - 5)
+  })
+
+  it('holds words that have travelled while the scorer slides out, and starts them over once it is covered', async () => {
+    const long = 'Altuve scores; Alvarez to third; Betts to second'
+    const words = told('Bregman walks', long)
+    begin(false)
+    await draw(words)
+    await layOut(SECONDARY, 100, 220)
+    await frame()
+    await frame(1000)
+    await frame(1000)
+    await frame(1000)
+    const at = travelled(long)
+    expect(at, 'travelled').within(-60, -10)
+    await draw(words, undefined, 'outgoing')
+    expect(travelled(long), 'first frame').equals(at)
+    await frame(500)
+    expect(travelled(long), 'sliding out').equals(at)
+    await draw(words, undefined, 'covered')
+    await frame()
+    expect(travelled(long), 'covered').equals(0)
+    await draw(words)
+    await looks()
+    await frame(1000)
+    await frame(500)
+    expect(travelled(long), 'a round from its start').within(-30, -5)
   })
 
   it('follows Reduce Motion once for each line, however often its words change', async () => {

@@ -385,6 +385,79 @@ describe('tab pages', function () {
     })
   })
 
+  describe('room for the last card’s shadow', function () {
+    const os = Platform.OS
+    const container = (key: string): HTMLElement => frame(key)!.parentElement!
+    const only = (
+      props: Partial<React.ComponentProps<typeof TabPages>>
+    ): React.ReactElement => (
+      <TabPages page="team" index={0} {...props}>
+        <Page name="team" />
+      </TabPages>
+    )
+    /** Takes the pages down, for the next ones to mount afresh. */
+    const clear = async (): Promise<void> => {
+      await act(async () => {
+        root!.unmount()
+      })
+      root = undefined
+      host.remove()
+    }
+
+    afterEach(() => {
+      Platform.OS = os
+    })
+
+    it('is padded below the pages and given back, with their bleed and without it', async function () {
+      for (const bleed of [undefined, true, false]) {
+        await render(only({ bleed }))
+        const { paddingBottom, marginBottom } = getComputedStyle(
+          container('team')
+        )
+        expect(paddingBottom, String(bleed)).equals('16px')
+        expect(marginBottom, String(bleed)).equals('-16px')
+        await clear()
+      }
+    })
+
+    it('leaves the pages cut off at the container’s edges', async function () {
+      for (const [props, cut] of [
+        [{}, 'hidden'],
+        [{ sticky: true }, 'clip']
+      ] as const) {
+        await render(only(props))
+        const style = getComputedStyle(container('team'))
+        const shown = JSON.stringify(props)
+        expect(style.overflowX, shown).equals(cut)
+        expect(style.overflowY, shown).equals(cut)
+        expect(style.paddingBottom, shown).equals('16px')
+        await clear()
+      }
+    })
+
+    it('is not given to a page that scrolls inside itself', async function () {
+      for (const keepHead of [false, true]) {
+        await render(only({ fill: true, keepHead }))
+        const { style } = container('team')
+        expect(style.paddingBottom).equals('')
+        expect(style.marginBottom).equals('')
+        await clear()
+      }
+    })
+
+    it('is a browser’s alone: a phone’s pages end where they did', async function () {
+      for (const phone of ['ios', 'android'] as const)
+        for (const bleed of [true, false]) {
+          Platform.OS = phone
+          await render(only({ bleed }))
+          const { style } = container('team')
+          expect(style.paddingBottom, phone).equals('')
+          expect(style.marginBottom, phone).equals('')
+          await clear()
+        }
+    })
+  })
+
   describe('kept pages', function () {
     const kept = (page: string, index: number): React.ReactElement => (
       <TabPages page={page} index={index} keep>

@@ -9,6 +9,7 @@ import {
   missingPeople,
   resultRows,
   rowInside,
+  secondLinePoint,
   swipeUpFromRow,
   textFields,
   userIdsIn,
@@ -54,6 +55,26 @@ describe('addPeopleLogic', function () {
         { x: 10, y: 150, width: 200, height: 300 }
       )
     ).deep.equals({ startX: 110, startY: 300, endX: 110, endY: 162 })
+  })
+
+  it('finds the second line of a row, below the name, in either platform’s units', function () {
+    // A row as an Android phone's tree draws it, and the same one in points.
+    const row = { x: 102, y: 835, width: 876, height: 231 }
+    const name = { x: 312, y: 883, width: 618, height: 69 }
+    const line = { x: 312, y: 958, width: 618, height: 60 }
+    for (const unit of [1, 3]) {
+      const box = (of: typeof row): typeof row => ({
+        x: of.x / unit,
+        y: of.y / unit,
+        width: of.width / unit,
+        height: of.height / unit
+      })
+      const { x, y } = secondLinePoint(box(row))
+      expect(Number.isInteger(x) && Number.isInteger(y)).equals(true)
+      expect(y).greaterThan(box(name).y + box(name).height)
+      expect(y).within(box(line).y, box(line).y + box(line).height)
+      expect(x).within(box(line).x, box(line).x + box(line).width / 2)
+    }
   })
 
   it('lists the panel’s rows in order and says which lie inside it', function () {

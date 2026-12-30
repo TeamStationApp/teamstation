@@ -28,6 +28,8 @@ export type Provider = Awaited<ReturnType<typeof providerFor>>
 
 export interface ApprovalWorld {
   f: ChatLinkFixture
+  /** The approver's own team. */
+  teamId: string
   /** The approver's direct conversation with Lou. */
   conversationId: string
   /** The division's Announcements chat. */
@@ -71,7 +73,10 @@ export async function approvalWorld(
   }
   const conversationId = world.ids.conversation
   const divisionConversationId = world.ids.divisionConversation
-  assert(conversationId != null && divisionConversationId != null)
+  const teamId = world.ids.team
+  assert(
+    teamId != null && conversationId != null && divisionConversationId != null
+  )
   return {
     f: {
       origin: ctx.stack.origin,
@@ -81,6 +86,7 @@ export async function approvalWorld(
       sender: { actor: 'lou', keyFile: join(keysDir, 'lou.json') },
       conversationId
     },
+    teamId,
     conversationId,
     divisionConversationId,
     lou: shortLabel(people.lou),
@@ -122,16 +128,24 @@ export function platformOf(ctx: HarnessContext): ChatPlatform {
 /**
  * The approver's chat on this surface, signed in and approved by the
  * approver's provider, opened at their conversation with Lou. A browser
- * reads it in a phone-sized window.
+ * reads it in a window of `size`, a phone's by default.
  */
 export async function approvedChat(
   ctx: HarnessContext,
   w: ApprovalWorld,
-  approver: Provider
+  approver: Provider,
+  size = PHONE_WINDOW
 ): Promise<{ m: ChatDevice; web?: WebSession; platform: ChatPlatform }> {
   const platform = platformOf(ctx)
-  const ui = await chatLinkUi(ctx, w.f, approver, platform)
-  if (ui.web != null) await ui.web.resize(PHONE_WINDOW)
+  const ui = await chatLinkUi(
+    ctx,
+    w.f,
+    approver,
+    platform,
+    undefined,
+    undefined,
+    size
+  )
   await ui.enter()
   return { m: ui.m, web: ui.web, platform }
 }
@@ -145,9 +159,16 @@ export async function unapprovedBrowser(
   w: ApprovalWorld,
   approver: Provider
 ): Promise<{ m: ChatDevice; web: WebSession }> {
-  const ui = await chatLinkUi(ctx, w.f, approver, 'web')
+  const ui = await chatLinkUi(
+    ctx,
+    w.f,
+    approver,
+    'web',
+    undefined,
+    undefined,
+    PHONE_WINDOW
+  )
   assert(ui.web != null)
-  await ui.web.resize(PHONE_WINDOW)
   return { m: ui.m, web: ui.web }
 }
 

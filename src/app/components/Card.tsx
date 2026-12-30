@@ -17,6 +17,8 @@ export interface CardProps {
   accent?: boolean
   style?: StyleProp<ViewStyle>
   testID?: string
+  /** As a view's: `no` leaves the card out of what TalkBack sees, not what is in it. */
+  importantForAccessibility?: ViewProps['importantForAccessibility']
   /**
    * So a screen can watch where this card is as the page scrolls.
    *
@@ -40,6 +42,7 @@ export function Card(props: CardProps): React.ReactElement {
     <View
       ref={ref}
       testID={testID}
+      importantForAccessibility={props.importantForAccessibility}
       // A card somebody is watching the position of must survive Android's
       // view flattening, which folds away any view that only groups its
       // children — and a folded view has no position to measure.

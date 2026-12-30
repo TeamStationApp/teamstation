@@ -4,8 +4,10 @@ import { PNG } from 'pngjs'
 
 import {
   type CardBox,
+  fadingRows,
   pixelsBelow,
   shadowDepths,
+  shadowReach,
   widestApart
 } from './cardShadowLogic'
 
@@ -62,6 +64,27 @@ describe('a card’s bottom shadow in a screenshot', function () {
     expect(shadowDepths(none)).deep.equals([0, 0, 0])
     expect(widestApart(none, above)).equals(13)
     expect(widestApart(pixelsBelow(shot(2), 40, lower), above)).equals(8)
+  })
+
+  it('counts the rows a shadow takes to fade', function () {
+    const whole = pixelsBelow(shot(0), 40, upper)
+    expect(fadingRows(whole)).deep.equals([7, 7, 7])
+    expect(fadingRows(pixelsBelow(shot(2), 40, lower))).deep.equals([2, 2, 2])
+    expect(fadingRows(pixelsBelow(shot(0), 40, lower))).deep.equals([0, 0, 0])
+  })
+
+  it('reads how far below its box a computed shadow draws', function () {
+    expect(shadowReach('none')).equals(0)
+    expect(shadowReach('rgba(28, 35, 24, 0.1) 0px 2px 6px 0px')).equals(8)
+    expect(
+      shadowReach(
+        'rgba(0, 0, 0, 0.2) 0px 1px 2px 0px, rgb(1, 2, 3) 0px 4px 12px -1.5px'
+      )
+    ).equals(14.5)
+    // One drawn wholly above the box, or inside it, draws nothing below.
+    expect(shadowReach('rgb(0, 0, 0) 0px -9px 4px 0px')).equals(0)
+    expect(shadowReach('rgb(0, 0, 0) 0px 9px 4px 0px inset')).equals(0)
+    expect(() => shadowReach('0 2px 6px red')).throws(/Not a computed/)
   })
 
   it('refuses a card with no room below it in the window', function () {
