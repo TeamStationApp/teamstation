@@ -80,6 +80,7 @@ export function MotionListCard({
             appear={row.appear}
             settles
             poised={index === first}
+            gentle
             closesAsItOpens
           >
             {index > 0 && <CardDivider />}
@@ -175,6 +176,7 @@ function NearRows({
         appear={joins}
         settles
         poised={index === first}
+        gentle
         closesAsItOpens
       >
         {shows ? (

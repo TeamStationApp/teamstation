@@ -164,6 +164,46 @@ describe('a view that grows open and collapses shut', function () {
       }
     })
 
+  // A phone reports a layout some frames after it has drawn it. Here it never
+  // comes, so whatever height shows was measured.
+  for (const platform of ['ios', 'android', 'web'] as const)
+    it(`on ${platform}, ${platform === 'web' ? 'waits for its layout however it closes' : 'opens before its layout is reported where it closes as it opens, and no other does'}`, async function () {
+      const { OS } = Platform
+      const was = Object.getOwnPropertyDescriptor(
+        HTMLElement.prototype,
+        'offsetHeight'
+      )!
+      const views = (open: boolean): React.ReactElement => (
+        <>
+          <Expanding testID="pair" open={open} gentle closesAsItOpens>
+            <Text>One of a pair</Text>
+          </Expanding>
+          <Expanding testID="alone" open={open} gentle>
+            <Text>Alone</Text>
+          </Expanding>
+        </>
+      )
+      const tall = (id: string): number => parseFloat(drawn(id)!.style.height)
+      try {
+        Platform.OS = platform
+        Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+          configurable: true,
+          get: () => 40
+        })
+        await draw(views(false))
+        await draw(views(true))
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 60))
+        })
+        if (platform === 'web') expect(tall('pair')).eq(0)
+        else expect(tall('pair')).within(0.5, 39.5)
+        expect(tall('alone')).eq(0)
+      } finally {
+        Platform.OS = OS
+        Object.defineProperty(HTMLElement.prototype, 'offsetHeight', was)
+      }
+    })
+
   it('answers for its outer view through `ref` and `onLayout`, each time it is open', async function () {
     const ref = React.createRef<React.ComponentRef<typeof View>>()
     const tops: number[] = []

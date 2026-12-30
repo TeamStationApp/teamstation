@@ -7,6 +7,7 @@ import type { FixtureManifest } from '../../core/fixtures'
 import { pageFor, REQUEST_HOLD_GAP } from '../../core/masonGap'
 import {
   checkMotion,
+  type MotionFlag,
   type MotionReport,
   type MotionSamples,
   seriesOf
@@ -84,6 +85,12 @@ export interface EaseOptions {
    * other distance, edge or element stands, and so does a second one.
    */
   scrollbarOf?: string
+  /**
+   * One flag that must come, by its kind, its edge and its one element: a
+   * fault older than this branch, not fixed here. The check fails without
+   * it, and on a second one.
+   */
+  known?: { kind: MotionFlag['kind']; edge: string; element: string }
 }
 
 /** How high the scrollbar under the scroller `id` is, 0 when it has none. */
@@ -184,7 +191,17 @@ export async function eased(
             (f.kind === 'pop-out' || f.kind === 'pop-in') &&
             sweptByEdge(samplesOf(report), f, clippedBy)
         )
-  const flags = report.flags.filter(f => !swept.includes(f) && f !== barred)
+  const { known } = options
+  const older = report.flags.find(
+    f =>
+      f.kind === known?.kind &&
+      f.edge === known.edge &&
+      f.elements.length === 1 &&
+      f.elements[0] === known.element
+  )
+  const flags = report.flags.filter(
+    f => !swept.includes(f) && f !== barred && f !== older
+  )
   run.log.push(
     `${label}: changed ${String(report.changed)}, frames ${report.frames}, ` +
       `frame ms median ${report.frameMs.median} max ${report.frameMs.max}, ` +
@@ -196,6 +213,7 @@ export async function eased(
       (barred === undefined
         ? ''
         : `\n  accepted, the scrollbar of ${scrollbarOf} ${barGrew > 0 ? 'coming' : 'going'} (${Math.abs(barGrew)} px): ${barred.detail}`) +
+      (older === undefined ? '' : `\n  known, older: ${older.detail}`) +
       (options.ignore === undefined
         ? ''
         : `\n  ignored, older shared components: ${options.ignore.map(String).join(', ')}`) +
@@ -203,6 +221,8 @@ export async function eased(
   )
   writeFileSync(run.file, run.log.join('\n') + '\n')
   expect(report.changed, `${label}: the change was sampled`).eq(true)
+  if (known !== undefined)
+    expect(older, `${label}: the known ${known.element} flag`).not.eq(undefined)
   expect(
     flags.map(f => `${f.kind}: ${f.detail}`),
     `${label}: flags (${report.report})`
