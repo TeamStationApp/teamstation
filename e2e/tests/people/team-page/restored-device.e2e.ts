@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs'
+
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
@@ -21,8 +23,10 @@ import {
   named,
   type Node,
   percentOf,
+  rowHeight,
   tapStep,
-  viewportOf
+  viewportOf,
+  wordsOf
 } from '../../../rigs/people/restoredDeviceLogic'
 import { signOutFromAccount } from '../../../rigs/people/signOutPhone'
 
@@ -53,8 +57,12 @@ async function keyboardAway(
 }
 
 const WORLD = 'team-restoration'
-/** The most a badge's middle may sit off its row's, in the tree's own unit. */
+/**
+ * A badge at its row's top is above the row's middle by more than this, and
+ * one under the name makes its row taller by more, in the tree's own unit.
+ */
 const BADGE_OFF = 2
+const LONG_NAME = 'Christian Encarnacion-Strand'
 /** What a visitor's Stats says in place of its players' figures. */
 const MEMBERS_ONLY = '.*member of this team to see individual player stats.*'
 /** The sign-in page's title, which a signed-out app opens on. */
@@ -381,13 +389,34 @@ async function homeShell(ctx: HarnessContext): Promise<void> {
 /**
  * N2: management behind the gear, its rows divided, Back leaving a typed name
  * unsaved, a name saved on its own and the page back on its tab; a visitor's
- * sections; and the division's People, a badge on the middle of its row.
+ * sections; and two divisions' People, a badge beside a short name at its
+ * row's upper right, and under a name it does not fit beside.
  */
 async function gearManagement(ctx: HarnessContext): Promise<void> {
   const p = await signedIn(ctx)
   const { m, ids, hawks } = p
+  // The schedule can open at its next game, the hero scrolled away. Android
+  // finds a text within a longer one, and "Demo Managed Field" is on screen
+  // then: the gear is matched whole.
+  const manage = async (): Promise<void> => {
+    await m.scrollUntilVisible({
+      element: { text: '^Manage$' },
+      direction: 'UP',
+      centerElement: true,
+      timeout: 15000
+    })
+    await p.tap('Manage')
+  }
+  // Below the fold on a short screen once the hero is back in view.
+  const pendingGame = async (): Promise<void> => {
+    await m.scrollUntilVisible({
+      element: { text: 'Pending approval' },
+      timeout: 15000
+    })
+  }
   await p.visit(`teams/${ids.teamA}?tab=schedule`)
-  await p.tap('Manage')
+  await p.show(hawks)
+  await manage()
   // The management section can start below the fold on a short screen, and
   // an Android tree holds only what is on it: down to it; input finds the
   // name field above it.
@@ -398,11 +427,23 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
   // The whole card, for its picture: a phone's tree has no node for the
   // dividers between its rows.
   await m.scrollUntilVisible({
-    element: { text: 'Create Invite Link' },
+    element: { text: 'Create Player' },
     centerElement: true,
     timeout: 15000
   })
   await m.waitForAnimationToEnd()
+  // Android stops as soon as its last row is on screen, under the tab bar.
+  const card = (await m.hierarchy()) as Node
+  const last = boundsOf(card, 'Create Player')
+  const screen = viewportOf(card)
+  if (
+    last != null &&
+    screen != null &&
+    last.y + last.height > screen.height * 0.85
+  ) {
+    await m.swipe({ start: '50%,65%', end: '50%,45%', duration: 800 })
+    await m.waitForAnimationToEnd()
+  }
   await ctx.checkpoint(
     'team-management',
     {
@@ -419,15 +460,15 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
   await keyboardAway(m)
   await p.back()
   await p.show(hawks)
-  await p.show('Pending approval')
-  await p.tap('Manage')
+  await pendingGame()
+  await manage()
   await p.input('Name', 'Demo Renamed Hawks')
   await keyboardAway(m)
   await p.tap('Save name')
   await p.show('Name saved')
   await p.back()
   await p.show('Demo Renamed Hawks')
-  await p.show('Pending approval')
+  await pendingGame()
   await ctx.checkpoint(
     'renamed',
     {
@@ -441,7 +482,7 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
     },
     m
   )
-  await p.tap('Manage')
+  await manage()
   await p.input('Name', hawks)
   await keyboardAway(m)
   await p.tap('Save name')
@@ -464,33 +505,94 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
     { expect: [{ text: MEMBERS_ONLY }] },
     m
   )
-  // The league's administrator is one in its division too, and a badge says so.
+  // The league's administrator is one in its divisions too, and a badge says
+  // so. A name short enough for every phone, before a list of his is read.
+  const rename = async (first: string, last: string): Promise<void> => {
+    const control = ctx.stack.control
+    if (control == null)
+      throw new BlockedError(
+        'this stack has no control routes to rename a person through'
+      )
+    await control.sql(
+      'UPDATE users SET first_name = $2, last_name = $3, display_name = $4 WHERE id = $1',
+      [p.world.accounts.admin.userId, first, last, `${first} ${last}`]
+    )
+  }
+  await rename('Ty', 'Cobb')
   await p.visit(`groups/division/${ids.divisionA}?tab=people`)
   await p.show('ADMINS')
+  // The whole label: the header's account button bears the name too.
   await m.scrollUntilVisible({
-    element: { text: '.*Babe Ruth.*' },
+    element: { text: '^Ty Cobb$' },
     centerElement: true,
     timeout: 15000
   })
   await m.waitForAnimationToEnd()
+  // iOS reads a row as one button, with no node for its badge: there the row's
+  // height, below, tells a badge under the name from one beside it.
+  let besideHeight: number | undefined
+  const measured: string[] = []
+  const measure = (tree: Node, name: string): number | undefined => {
+    const height = rowHeight(tree, name)
+    const badge = buttonAround(tree, 'League admin')
+    measured.push(
+      `${name}: row height ${height ?? 'not found'}, badge ${
+        badge == null ? 'not in the tree' : JSON.stringify(badge)
+      }`
+    )
+    writeFileSync(ctx.artifact('badge-rows.log'), measured.join('\n') + '\n')
+    return height
+  }
+  await m.takeScreenshot({ path: ctx.artifact('badge-beside-name.png') })
   await ctx.checkpoint(
     'division-people',
     {
-      expect: [{ text: '.*Babe Ruth.*' }],
+      expect: [{ text: '^Ty Cobb$' }],
       readBack: async () => {
-        const drawn = buttonAround(
-          (await m.hierarchy()) as Node,
-          'League admin'
-        )
-        // iOS reads a row as one button, with no node for its badge: there
-        // the checkpoint's picture alone shows where the badge sits.
+        const tree = (await m.hierarchy()) as Node
+        besideHeight = measure(tree, 'Ty Cobb')
+        expect(besideHeight, "the short name's row").not.equals(undefined)
+        const drawn = buttonAround(tree, 'League admin')
         if (drawn == null && ctx.surface === 'ios-app') return
         expect(drawn, 'the League admin badge in its row').not.equals(undefined)
         const middle = ({ y, height }: Bounds): number => y + height / 2
         expect(
-          middle(drawn!.text) - middle(drawn!.button),
-          "the badge's middle, from its row's"
-        ).within(-BADGE_OFF, BADGE_OFF)
+          middle(drawn!.button) - middle(drawn!.text),
+          "the badge's middle, above its row's"
+        ).greaterThan(BADGE_OFF)
+      }
+    },
+    m
+  )
+  // A name no phone has room for beside the badge, on a list not read before.
+  await rename('Christian', 'Encarnacion-Strand')
+  await p.visit(`groups/division/${ids.playoffs}?tab=people`)
+  await p.show('ADMINS')
+  await m.scrollUntilVisible({
+    element: { text: `^${LONG_NAME}$` },
+    centerElement: true,
+    timeout: 15000
+  })
+  await m.waitForAnimationToEnd()
+  await m.takeScreenshot({ path: ctx.artifact('badge-under-name.png') })
+  await ctx.checkpoint(
+    'badge-under-name',
+    {
+      expect: [{ text: `^${LONG_NAME}$` }],
+      readBack: async () => {
+        const tree = (await m.hierarchy()) as Node
+        expect(
+          measure(tree, LONG_NAME),
+          "the long name's row, taller by its badge's line"
+        ).greaterThan(besideHeight! + BADGE_OFF)
+        const drawn = buttonAround(tree, 'League admin')
+        if (drawn == null && ctx.surface === 'ios-app') return
+        expect(drawn, 'the League admin badge in its row').not.equals(undefined)
+        const name = wordsOf(tree, LONG_NAME)
+        expect(name, 'the name in its row').not.equals(undefined)
+        expect(drawn!.text.y, 'the badge, below the name').gte(
+          name!.y + name!.height
+        )
       }
     },
     m

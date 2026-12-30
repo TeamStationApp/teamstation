@@ -71,15 +71,19 @@ async function rosterSections(ctx: HarnessContext): Promise<void> {
   )
   expect(page).not.includes('COACHES')
   expect(page).not.includes('OTHER MEMBERS')
-  // Each row's text, by its name, and whether it is a button: the row around
-  // the name's own text.
+  // Each row's text, by its name, and whether it is a button: the nearest box
+  // around the name's own text that holds the person's picture too.
   const rows = (
     await admin.web.evaluate(() =>
       [...document.querySelectorAll('div, span')]
         .filter(node => node.children.length === 0)
         .map(node => {
-          const found = node.parentElement
-          const row = found === null ? null : found.parentElement
+          let row = node.parentElement
+          while (
+            row !== null &&
+            row.querySelector('[data-testid="emblem"]') === null
+          )
+            row = row.parentElement
           return {
             name: node.textContent,
             text: row === null ? '' : row.textContent,
