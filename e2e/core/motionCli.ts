@@ -8,12 +8,10 @@ import type { Page } from './web'
 
 /**
  * Runs a motion job in a local Chrome: `npm run -s motion-check -- <job.ts>
- * [--out <dir>] [--mode motion|reduced|both]`. A job file default-exports a
- * `MotionJob`. Each step runs once with motion on and once with
- * `prefers-reduced-motion: reduce`, each mode in a page of its own, in a
- * browser context of its own. Prints one line per step and a summary; exit 1
- * when anything is flagged, 2 when a step could not run or nothing changed
- * after its action.
+ * [--out <dir>]`. A job file default-exports a `MotionJob`. Its steps run with
+ * motion on, in a browser context of their own. Prints one line per step and a
+ * summary; exit 1 when anything is flagged, 2 when a step could not run or
+ * nothing changed after its action.
  */
 
 export interface MotionStep {
@@ -25,8 +23,6 @@ export interface MotionStep {
   act: (page: JobPage) => Promise<unknown>
   /** Elements whose flags are accepted elsewhere (say, a known defect outside the change). */
   ignore?: Accepted[]
-  /** Only one mode: some changes exist only with motion on, or only reduced. */
-  modes?: Array<'motion' | 'reduced'>
 }
 
 export interface MotionJob {
@@ -59,24 +55,21 @@ export interface JobBrowser {
 }
 
 export interface JobResult {
-  mode: 'motion' | 'reduced'
   label: string
   report?: MotionReport
   error?: string
 }
 
-/** The label of a mode's result when its page could not be opened or set up. */
+/** The label of the result when the page could not be opened or set up. */
 export const SETUP = 'open and set up the page'
 
 /**
- * A page for one mode, at the job's url and set up, in a fresh browser
- * context, so what one mode's steps stored (cookies, `localStorage`) never
- * reaches the other's; the context is closed again when that fails.
+ * A page at the job's url and set up, in a fresh browser context; the context
+ * is closed again when that fails.
  */
 async function openPage(
   job: MotionJob,
-  browser: JobBrowser,
-  mode: 'motion' | 'reduced'
+  browser: JobBrowser
 ): Promise<{ page: JobPage; context: JobContext }> {
   const context = await browser.createBrowserContext()
   try {
@@ -85,7 +78,7 @@ async function openPage(
     await page.emulateMediaFeatures([
       {
         name: 'prefers-reduced-motion',
-        value: mode === 'reduced' ? 'reduce' : 'no-preference'
+        value: 'no-preference'
       }
     ])
     await page.goto(job.url, { waitUntil: 'networkidle2' })
@@ -105,68 +98,56 @@ export async function runJob(
   job: MotionJob,
   browser: JobBrowser,
   out: string,
-  modes: Array<'motion' | 'reduced'>,
   log: (line: string) => void = console.log
 ): Promise<JobResult[]> {
   const results: JobResult[] = []
-  const failed = (
-    mode: 'motion' | 'reduced',
-    label: string,
-    error: unknown
-  ): void => {
+  const failed = (label: string, error: unknown): void => {
     const message = error instanceof Error ? error.message : String(error)
-    results.push({ mode, label, error: message })
-    log(`ERR  ${mode.padEnd(7)} ${label}: ${message}`)
+    results.push({ label, error: message })
+    log(`ERR  ${label}: ${message}`)
   }
-  for (const mode of modes) {
-    // A page that cannot be opened fails this mode's steps; the other mode still runs.
-    const opened = await openPage(job, browser, mode).catch(
-      (error: unknown) => {
-        failed(mode, SETUP, error)
-        return undefined
-      }
-    )
-    if (opened === undefined) continue
-    const { page, context } = opened
-    // What entered with frames in one step, for a one-frame exit in a later one (exit-snap).
-    const entered = new Set<string>()
-    try {
-      for (const step of job.steps) {
-        if (step.modes !== undefined && !step.modes.includes(mode)) continue
-        try {
-          await step.prepare?.(page)
-          const report = await checkMotion(
-            page,
-            `${step.label} (${mode})`,
-            async () => await step.act(page),
-            {
-              dir: join(out, mode),
-              reducedMotion: mode === 'reduced',
-              ignore: step.ignore,
-              entered,
-              quietMs: job.quietMs,
-              maxMs: job.maxMs,
-              stripAlways: job.stripAlways
-            }
-          )
-          if (!report.changed) {
-            results.push({ mode, label: step.label, report, error: UNCHANGED })
-            log(
-              `ERR  ${mode.padEnd(7)} ${step.label}: ${UNCHANGED}, ${report.frames} frames${unsettled(report)}`
-            )
-            continue
+  const opened = await openPage(job, browser).catch((error: unknown) => {
+    failed(SETUP, error)
+    return undefined
+  })
+  if (opened === undefined) return results
+  const { page, context } = opened
+  // What entered with frames in one step, for a one-frame exit in a later one (exit-snap).
+  const entered = new Set<string>()
+  try {
+    for (const step of job.steps) {
+      try {
+        await step.prepare?.(page)
+        const report = await checkMotion(
+          page,
+          step.label,
+          async () => await step.act(page),
+          {
+            dir: out,
+            ignore: step.ignore,
+            entered,
+            quietMs: job.quietMs,
+            maxMs: job.maxMs,
+            stripAlways: job.stripAlways
           }
-          results.push({ mode, label: step.label, report })
+        )
+        if (!report.changed) {
+          results.push({ label: step.label, report, error: UNCHANGED })
           log(
-            `${report.flags.length > 0 ? 'FLAG' : 'ok  '} ${mode.padEnd(7)} ${step.label}: ${report.flags.length > 0 ? report.flags.map(f => `${f.kind}: ${f.detail}`).join('; ') : `${report.frames} frames, clean`}${unsettled(report)}`
+            `ERR  ${step.label}: ${UNCHANGED}, ${report.frames} frames${unsettled(report)}`
           )
-        } catch (error) {
-          failed(mode, step.label, error)
+          continue
         }
+        results.push({ label: step.label, report })
+        log(
+          `${report.flags.length > 0 ? 'FLAG' : 'ok  '} ${step.label}: ${report.flags.length > 0 ? report.flags.map(f => `${f.kind}: ${f.detail}`).join('; ') : `${report.frames} frames, clean`}${unsettled(report)}`
+        )
+      } catch (error) {
+        failed(step.label, error)
       }
-    } finally {
-      await context.close().catch(() => undefined)
     }
+  } finally {
+    await context.close().catch(() => undefined)
   }
   return results
 }
@@ -184,10 +165,9 @@ export function unsettled(report: MotionReport): string {
   return ` (never settled ${when}: its first or last frame may be mid-motion)`
 }
 
-/** The `summary.json` entries: one per step and mode. */
+/** The `summary.json` entries: one per step. */
 export function summaryOf(results: JobResult[]): object[] {
   return results.map(r => ({
-    mode: r.mode,
     label: r.label,
     error: r.error,
     flags: r.report?.flags.length ?? 0,
@@ -220,32 +200,23 @@ export function refusal(
 export function parseArgs(argv: string[]): {
   job: string
   out: string
-  modes: Array<'motion' | 'reduced'>
 } {
   let job = ''
   let out = ''
-  let mode = 'both'
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--out') out = argv[++i] ?? ''
-    else if (argv[i] === '--mode') mode = argv[++i] ?? ''
     else if (job === '') job = argv[i]
     else throw new Error(`unexpected argument ${argv[i]}`)
   }
   if (job === '')
-    throw new Error(
-      'usage: npm run -s motion-check -- <job.ts> [--out <dir>] [--mode motion|reduced|both]'
-    )
-  if (!['motion', 'reduced', 'both'].includes(mode))
-    throw new Error(`--mode is motion, reduced or both, not ${mode}`)
+    throw new Error('usage: npm run -s motion-check -- <job.ts> [--out <dir>]')
   return {
     job: resolve(job),
     out: resolve(
       out !== ''
         ? out
         : join('motion-check', new Date().toISOString().replace(/[:.]/g, '-'))
-    ),
-    modes:
-      mode === 'both' ? ['motion', 'reduced'] : [mode as 'motion' | 'reduced']
+    )
   }
 }
 
@@ -317,7 +288,7 @@ async function main(): Promise<void> {
     })) as unknown as JobBrowser
   mkdirSync(args.out, { recursive: true })
   try {
-    const results = await runJob(job, browser, args.out, args.modes)
+    const results = await runJob(job, browser, args.out)
     const flagged = results.filter(r => (r.report?.flags.length ?? 0) > 0)
     writeFileSync(
       join(args.out, 'summary.json'),

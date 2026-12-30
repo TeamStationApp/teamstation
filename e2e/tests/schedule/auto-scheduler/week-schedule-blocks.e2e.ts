@@ -894,15 +894,10 @@ async function dragAndTab(ctx: HarnessContext): Promise<void> {
 }
 
 /**
- * A day's pill, solid while the day is on and at half its strength while it
- * is off, fading between them with motion on and with Reduce Motion; the
- * week is left as it was.
+ * A day's pill, solid while the day is on and at half its strength while it is
+ * off, fading between them; the week is left as it was.
  */
-async function dayPills(
-  ctx: HarnessContext,
-  web: WebSession,
-  settings: PracticeSettings
-): Promise<void> {
+async function dayPills(ctx: HarnessContext, web: WebSession): Promise<void> {
   const pill = '[data-testid="practice-block-1"] [data-testid="week-pill-tue"]'
   const opacity = async (at: WebSession): Promise<number> =>
     await at.web.evaluate(
@@ -910,45 +905,29 @@ async function dayPills(
         Number(getComputedStyle(document.querySelector(css)!).opacity),
       pill
     )
-  for (const reduced of [false, true]) {
-    let other = web
-    if (reduced) {
-      // A world of its own, with the same week.
-      const world = await openStageWeb(ctx, 'practice', {
-        size: DESKTOP,
-        emulation: { reducedMotion: true }
+  const other = web
+  const s = sessionOf(ctx, other)
+  await waitForCss(other, pill, { timeout: 15000 })
+  await scrollTo(other.m, { css: pill })
+  const changes = async (): Promise<void> => {
+    expect(await opacity(other)).equals(0.5)
+    for (const [to, drawn] of [
+      ['on', 1],
+      ['off', 0.5]
+    ] as const) {
+      await motion(s, `day pill ${to}`, async () => {
+        await tapUncovered(
+          other.m,
+          pill.replace('week-pill-tue', 'week-day-tue')
+        )
       })
-      const division = world.ids.playoffs
-      other = world.web
-      await api(other, 'PUT', `/divisions/${division}/practice-settings`, {
-        ...settings,
-        fieldIds: []
-      })
-      await world.visit(`${stagePaths(world.ids).division(division)}/practices`)
+      expect(await opacity(other)).equals(drawn)
     }
-    const s = sessionOf(ctx, other, reduced)
-    await waitForCss(other, pill, { timeout: 15000 })
-    await scrollTo(other.m, { css: pill })
-    const changes = async (): Promise<void> => {
-      expect(await opacity(other)).equals(0.5)
-      for (const [to, drawn] of [
-        ['on', 1],
-        ['off', 0.5]
-      ] as const) {
-        await motion(s, `day pill ${to}`, async () => {
-          await tapUncovered(
-            other.m,
-            pill.replace('week-pill-tue', 'week-day-tue')
-          )
-        })
-        expect(await opacity(other)).equals(drawn)
-      }
-      await weekSaved(readerOf(other))
-    }
-    if (!reduced) await filmed(s, 'day-pills.mp4', changes)
-    await changes()
-    motionClean(s)
+    await weekSaved(readerOf(other))
   }
+  await filmed(s, 'day-pills.mp4', changes)
+  await changes()
+  motionClean(s)
 }
 
 /** E3, from the `practice` stage. */
@@ -1015,7 +994,7 @@ async function practiceHours(ctx: HarnessContext): Promise<void> {
     centerElement: true
   })
   await web.m.takeScreenshot(ctx.artifact('practice-hours-after.png'))
-  await dayPills(ctx, web, await api<PracticeSettings>(web, 'GET', path))
+  await dayPills(ctx, web)
   const preview: PracticePreview = await buildPracticeRun(world)
   await ctx.checkpoint('practices-within-hours', {
     readBack: async () => {

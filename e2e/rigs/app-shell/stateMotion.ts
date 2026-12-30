@@ -43,10 +43,10 @@ const runs = new WeakMap<
 >()
 
 /**
- * Runs a scenario's two passes, with motion and with Reduce Motion, and
- * fails on what they find: no change flagged, and each seen. A run that finds
- * anything is made once more, on a world of its own, and only what is found
- * both times fails the scenario (`foundTwice`); the rest is written down.
+ * Runs a scenario and fails on what its checks find: no change flagged, and
+ * each seen. A run that finds anything is made once more, on a world of its
+ * own, and only what is found both times fails the scenario (`foundTwice`); the
+ * rest is written down.
  */
 export function judged(
   passes: (ctx: HarnessContext) => Promise<void>
@@ -67,23 +67,18 @@ export function judged(
       `${JSON.stringify({ first, second, both }, null, 2)}\n`
     )
     expect(
-      both.map(at => `${at.pass} ${at.label}: ${at.detail}`),
+      both.map(at => `${at.label}: ${at.detail}`),
       'motion flags, found twice'
     ).deep.equals([])
   }
 }
 
-/** The motion checks of one pass over a page, with motion or without. */
-export function motionPass(
-  ctx: HarnessContext,
-  web: WebSession,
-  reduced: boolean
-): MotionPass {
+/** The motion checks of one pass over a page. */
+export function motionPass(ctx: HarnessContext, web: WebSession): MotionPass {
   // A browser with no page to sample is Blocked here, before any step.
   const page = pageFor(web, MOTION_FRAMES_GAP)
   const reports: MotionReport[] = []
   const { found, again } = runs.get(ctx) ?? { found: [], again: false }
-  const pass: MotionFinding['pass'] = reduced ? 'reduced' : 'moving'
   // Scrollbars overlay the page and scroll anchoring is off, as on a phone:
   // a page that grows past the window moves nothing sideways.
   const overlay = async (on: boolean): Promise<void> => {
@@ -107,19 +102,13 @@ export function motionPass(
     moves: async (label, act, ignore = []) => {
       await overlay(true)
       try {
-        const report = await checkMotion(
-          page,
-          reduced ? `${label}-reduced` : label,
-          act,
-          {
-            dir: join(ctx.artifact('motion'), again ? 'again' : '.'),
-            reducedMotion: reduced,
-            stripAlways: true,
-            // A dialog's modal is a transparent frame the size of the window,
-            // there at once while what it holds fades or slides.
-            ignore: ['[dialog]', ...ignore]
-          }
-        )
+        const report = await checkMotion(page, label, act, {
+          dir: join(ctx.artifact('motion'), again ? 'again' : '.'),
+          stripAlways: true,
+          // A dialog's modal is a transparent frame the size of the window,
+          // there at once while what it holds fades or slides.
+          ignore: ['[dialog]', ...ignore]
+        })
         reports.push(report)
         return report
       } finally {
@@ -128,7 +117,7 @@ export function motionPass(
     },
     done: () => {
       for (const report of reports) {
-        const at = { pass, label: report.label }
+        const at = { label: report.label }
         for (const { kind, elements, detail } of report.flags)
           for (const element of elements)
             found.push({ ...at, kind, element, detail })

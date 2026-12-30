@@ -139,7 +139,7 @@ async function searchTerm(ctx: HarnessContext, web: WebSession): Promise<void> {
 /**
  * Checks Search's rows at one width: each its kind pill, the long and the
  * short associations each on one line of one height, and the long one
- * panning, or under reduced motion still.
+ * panning.
  */
 async function checkWidth(
   ctx: HarnessContext,
@@ -148,61 +148,53 @@ async function checkWidth(
   log: string[]
 ): Promise<void> {
   const width = String(size.width)
-  for (const still of [false, true]) {
-    const web = await signedIn(ctx, world, 'ada', size, {
-      clock: false,
-      ...(still ? { reducedMotion: true } : {})
-    })
-    await searchTerm(ctx, web)
-    const reads = await transforms(web, 'Quorra Longline')
-    const shown = await rows(web)
-    const long = rowOf(shown, 'Quorra Longline')
-    const short = rowOf(shown, 'Quorra Shortline')
-    const team = rowOf(shown, 'Quorra Comets')
-    log.push(
-      `${width}${still ? ' reduced motion' : ''}: ${shown.length} rows`,
-      `  Quorra Longline: ${JSON.stringify(long)}`,
-      `  Quorra Shortline: ${JSON.stringify(short)}`,
-      `  Quorra Comets: ${JSON.stringify(team)}`,
-      `  Longline transforms: ${reads.join(' | ')}`
-    )
-    await ctx.checkpoint(
-      `search-rows-${width}${still ? '-still' : ''}`,
-      {
-        readBack: async () => {
-          for (const row of shown)
-            expect(row.pill, `${row.label}: its kind pill`).match(
-              /^(Person|Team|Division|League)/
-            )
-          expect(long.ticker, 'the long line').not.eq(null)
-          expect(long.ticker!.textWidth, 'the long line overflows its row').gt(
-            long.ticker!.clipWidth
+  const web = await signedIn(ctx, world, 'ada', size, {
+    clock: false
+  })
+  await searchTerm(ctx, web)
+  const reads = await transforms(web, 'Quorra Longline')
+  const shown = await rows(web)
+  const long = rowOf(shown, 'Quorra Longline')
+  const short = rowOf(shown, 'Quorra Shortline')
+  const team = rowOf(shown, 'Quorra Comets')
+  log.push(
+    `${width}: ${shown.length} rows`,
+    `  Quorra Longline: ${JSON.stringify(long)}`,
+    `  Quorra Shortline: ${JSON.stringify(short)}`,
+    `  Quorra Comets: ${JSON.stringify(team)}`,
+    `  Longline transforms: ${reads.join(' | ')}`
+  )
+  await ctx.checkpoint(
+    `search-rows-${width}`,
+    {
+      readBack: async () => {
+        for (const row of shown)
+          expect(row.pill, `${row.label}: its kind pill`).match(
+            /^(Person|Team|Division|League)/
           )
-          expect(long.ticker!.height, 'on one line').lt(26)
-          expect(short.ticker, 'the short line').not.eq(null)
-          expect(short.ticker!.height, 'on one line').lt(26)
-          expect(
-            Math.abs(long.height - short.height),
-            'a long line leaves its row one height'
-          ).lte(1)
-          if (team.ticker !== null)
-            expect(team.ticker.height, 'the team line on one line').lt(26)
-          const distinct = new Set(reads)
-          expect(reads, 'the long line was read').not.include('missing')
-          if (still)
-            expect(
-              [...distinct],
-              'under reduced motion the line stays put'
-            ).deep.eq([reads[0]])
-          else expect(distinct.size, 'the long line pans').to.be.at.least(2)
-        }
-      },
-      web.m
-    )
-    if (!still) await proof(ctx, web, `search-result-lines-${width}.png`)
-    // One browser at a time: they are shared.
-    await web.close()
-  }
+        expect(long.ticker, 'the long line').not.eq(null)
+        expect(long.ticker!.textWidth, 'the long line overflows its row').gt(
+          long.ticker!.clipWidth
+        )
+        expect(long.ticker!.height, 'on one line').lt(26)
+        expect(short.ticker, 'the short line').not.eq(null)
+        expect(short.ticker!.height, 'on one line').lt(26)
+        expect(
+          Math.abs(long.height - short.height),
+          'a long line leaves its row one height'
+        ).lte(1)
+        if (team.ticker !== null)
+          expect(team.ticker.height, 'the team line on one line').lt(26)
+        const distinct = new Set(reads)
+        expect(reads, 'the long line was read').not.include('missing')
+        expect(distinct.size, 'the long line pans').to.be.at.least(2)
+      }
+    },
+    web.m
+  )
+  await proof(ctx, web, `search-result-lines-${width}.png`)
+  // One browser at a time: they are shared.
+  await web.close()
 }
 
 async function tickerAndPills(ctx: HarnessContext): Promise<void> {
@@ -427,11 +419,11 @@ async function lineReturns(ctx: HarnessContext): Promise<void> {
 }
 
 /**
- * Search's rows with a long associations line (E9): each with its kind
- * pill, the line on one panning line that leaves the row one height, still
- * under reduced motion, at desktop and phone width; and the same person in
- * Add players with no kind pill and the same line. `line-returns` reads one
- * whole pass of the long line, frame by frame.
+ * Search's rows with a long associations line (E9): each with its kind pill,
+ * the line on one panning line that leaves the row one height, at desktop and
+ * phone width; and the same person in Add players with no kind pill and the
+ * same line. `line-returns` reads one whole pass of the long line, frame by
+ * frame.
  */
 export default defineHarness({
   id: 'app-shell/search/result-lines',

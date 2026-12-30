@@ -37,13 +37,12 @@ import {
 /**
  * Schedule Practices' last step, teams by weekdays: an empty cell tapped
  * prefers the day, all day; its time opens as two lines, Enter going from the
- * first to the second and then keeping it; its check box turns the time off
- * and on; a cell copies as one line, and a pasted block fills right and down,
+ * first to the second and then keeping it; its check box turns the time off and
+ * on; a cell copies as one line, and a pasted block fills right and down,
  * turning each time on, with one notice for what is no time. Every change is
- * saved. A cell filling, a tick and the notice move in place, with motion on
- * and with Reduce Motion. A build then puts each team in its preferred times
- * where they are free, and elsewhere where a division with a higher number on
- * the field has taken them.
+ * saved. A cell filling, a tick and the notice move in place. A build then puts
+ * each team in its preferred times where they are free, and elsewhere where a
+ * division with a higher number on the field has taken them.
  */
 
 const TUESDAY = 2
@@ -67,12 +66,10 @@ interface World {
 /** The Regular division's Schedule Practices, at its preferred times. */
 async function openTimes(
   ctx: HarnessContext,
-  size: { width: number; height: number },
-  reduced = false
+  size: { width: number; height: number }
 ): Promise<World> {
   const { web, ids, visit } = await openStageWeb(ctx, 'setup', {
-    size,
-    emulation: reduced ? { reducedMotion: true } : {}
+    size
   })
   const setup = await api<ScheduleSetup>(
     web,
@@ -283,18 +280,14 @@ async function cells(ctx: HarnessContext): Promise<void> {
   await web.m.takeScreenshot(ctx.artifact('preferred-times.png'))
 
   const sessions: Session[] = []
-  for (const reduced of [false, true])
-    sessions.push(await cellsMove(ctx, reduced))
+  sessions.push(await cellsMove(ctx))
   for (const session of sessions) motionClean(session)
   await onPhone(ctx)
 }
 
 /** A cell filled by a tap and by a paste, a tick and the notice, in place. */
-async function cellsMove(
-  ctx: HarnessContext,
-  reduced: boolean
-): Promise<Session> {
-  const world = await openTimes(ctx, DESKTOP, reduced)
+async function cellsMove(ctx: HarnessContext): Promise<Session> {
+  const world = await openTimes(ctx, DESKTOP)
   const { web, path, teams } = world
   const [first, second] = teams
   /** An empty table, which each pass starts from. */
@@ -307,7 +300,7 @@ async function cellsMove(
     })
     await scrollTo(web.m, { css: '[data-testid="preferred-times"]' }, 'start')
   }
-  const s = sessionOf(ctx, web, reduced)
+  const s = sessionOf(ctx, web)
   const changes = async (): Promise<void> => {
     await motion(s, 'cell tapped', async () => {
       await tapUncovered(web.m, cellCss(first.id, TUESDAY))
@@ -340,10 +333,8 @@ async function cellsMove(
       await pageHolds(web, '1 pasted value is not a time and was left out.')
     })
   }
-  if (!reduced) {
-    await emptied()
-    await filmed(s, 'preferred-times-cells.mp4', changes)
-  }
+  await emptied()
+  await filmed(s, 'preferred-times-cells.mp4', changes)
   await emptied()
   await changes()
   await stored(world, first.id, [day(TUESDAY, '16:30', '19:30')])

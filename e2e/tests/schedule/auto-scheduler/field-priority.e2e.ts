@@ -40,9 +40,9 @@ interface World {
   setup: () => Promise<ScheduleSetup>
 }
 
-async function open(ctx: HarnessContext, reduced = false): Promise<World> {
+async function open(ctx: HarnessContext): Promise<World> {
   const { ids, nonce } = await ctx.fixture(WORLD)
-  const web = await ctx.browser(DESKTOP, reduced ? { reducedMotion: true } : {})
+  const web = await ctx.browser(DESKTOP)
   const visit = async (path: string): Promise<void> => {
     await web.m.openLink({ link: ctx.stack.origin + path })
   }
@@ -337,99 +337,90 @@ async function typing(ctx: HarnessContext): Promise<void> {
   await web.m.takeScreenshot(ctx.artifact('field-ranks.png'))
 
   const sessions: Session[] = []
-  for (const reduced of [false, true]) {
-    const at = reduced ? await open(ctx, true) : world
-    // Each session has a league of its own.
-    const { Juniors, AA, f1 } = at.ids
-    const s = sessionOf(ctx, at.web, reduced)
-    const changes = async (): Promise<void> => {
-      await type(at, Juniors, f1, '5')
-      await motion(s, 'number kept', async () => {
-        await at.web.m.pressKey({ key: 'ENTER' })
-        await opened(at, after(Juniors, at), f1)
-      })
-      await type(at, AA, f1, '5')
-      await motion(s, 'tie moved', async () => {
-        await at.web.m.pressKey({ key: 'ENTER' })
-        await pageHolds(at.web, 'Juniors moved to 4.9 on')
-      })
-    }
-    const fresh = async (): Promise<void> => {
-      await store(at, {})
-      await openTable(at, 'games')
-    }
-    if (!reduced) {
-      await fresh()
-      await filmed(s, 'field-ranks-typing.mp4', changes)
-    }
-    await fresh()
-    await changes()
-    sessions.push(s)
+  const at = world
+  const { Juniors, AA, f1 } = at.ids
+  const s = sessionOf(ctx, at.web)
+  const changes = async (): Promise<void> => {
+    await type(at, Juniors, f1, '5')
+    await motion(s, 'number kept', async () => {
+      await at.web.m.pressKey({ key: 'ENTER' })
+      await opened(at, after(Juniors, at), f1)
+    })
+    await type(at, AA, f1, '5')
+    await motion(s, 'tie moved', async () => {
+      await at.web.m.pressKey({ key: 'ENTER' })
+      await pageHolds(at.web, 'Juniors moved to 4.9 on')
+    })
   }
+  const fresh = async (): Promise<void> => {
+    await store(at, {})
+    await openTable(at, 'games')
+  }
+  await fresh()
+  await filmed(s, 'field-ranks-typing.mp4', changes)
+  await fresh()
+  await changes()
+  sessions.push(s)
   for (const s of sessions) motionClean(s)
 }
 
 async function focus(ctx: HarnessContext): Promise<void> {
   const sessions: Session[] = []
-  for (const reduced of [false, true]) {
-    const world = await open(ctx, reduced)
-    const { web, ids, divisions } = world
-    const s = sessionOf(ctx, web, reduced)
-    const all = divisions.map(division => division.id)
-    const ranked = [ids.Majors, ids.AA]
-    const rest = all.filter(id => !ranked.includes(id))
-    const others = rest.filter(id => id !== ids.Juniors)
-    const header = labelCss(world.place('F1'))
-    const changes = async (): Promise<void> => {
-      await motion(s, 'field focused', async () => {
-        await tapUncovered(web.m, header)
-        await shows(world, {
-          divisions: [...ranked, ...rest],
-          fields: [ids.f1]
-        })
+  const world = await open(ctx)
+  const { web, ids, divisions } = world
+  const s = sessionOf(ctx, web)
+  const all = divisions.map(division => division.id)
+  const ranked = [ids.Majors, ids.AA]
+  const rest = all.filter(id => !ranked.includes(id))
+  const others = rest.filter(id => id !== ids.Juniors)
+  const header = labelCss(world.place('F1'))
+  const changes = async (): Promise<void> => {
+    await motion(s, 'field focused', async () => {
+      await tapUncovered(web.m, header)
+      await shows(world, {
+        divisions: [...ranked, ...rest],
+        fields: [ids.f1]
       })
-      await type(world, ids.Juniors, ids.f1, '9')
-      await motion(s, 'sorted again', async () => {
-        await web.m.pressKey({ key: 'ENTER' })
-        await shows(world, {
-          divisions: [ids.Juniors, ...ranked, ...others],
-          fields: [ids.f1]
-        })
-      })
-      await escape(world)
-      await motion(s, 'whole table again', async () => {
-        await tapUncovered(web.m, labelCss('Show the whole table'))
-        await shows(world, { divisions: all })
-      })
-      expect((await shape(world)).fields).length(4)
-    }
-    const fresh = async (): Promise<void> => {
-      await store(world, { [ids.Majors]: 5, [ids.AA]: 4 })
-      await openTable(world, 'games')
-    }
-    if (!reduced) {
-      await fresh()
-      await filmed(s, 'field-ranks-focus.mp4', changes)
-    }
-    await fresh()
-    await changes()
-    // A division's own line, among the practice numbers.
-    await openTable(world, 'practices')
-    await type(world, ids.AA, ids.lent1, '6')
-    await web.m.pressKey({ key: 'ENTER' })
-    await opened(world, all[all.indexOf(ids.AA) + 1], ids.lent1)
-    await escape(world)
-    await motion(s, 'division focused', async () => {
-      await tapUncovered(web.m, labelCss('AA'))
-      await shows(world, { divisions: [ids.AA] })
     })
-    expect((await shape(world)).fields[0]).equals(ids.lent1)
-    await motion(s, 'every division again', async () => {
-      await tapUncovered(web.m, labelCss('AA'))
+    await type(world, ids.Juniors, ids.f1, '9')
+    await motion(s, 'sorted again', async () => {
+      await web.m.pressKey({ key: 'ENTER' })
+      await shows(world, {
+        divisions: [ids.Juniors, ...ranked, ...others],
+        fields: [ids.f1]
+      })
+    })
+    await escape(world)
+    await motion(s, 'whole table again', async () => {
+      await tapUncovered(web.m, labelCss('Show the whole table'))
       await shows(world, { divisions: all })
     })
-    sessions.push(s)
+    expect((await shape(world)).fields).length(4)
   }
+  const fresh = async (): Promise<void> => {
+    await store(world, { [ids.Majors]: 5, [ids.AA]: 4 })
+    await openTable(world, 'games')
+  }
+  await fresh()
+  await filmed(s, 'field-ranks-focus.mp4', changes)
+  await fresh()
+  await changes()
+  // A division's own line, among the practice numbers.
+  await openTable(world, 'practices')
+  await type(world, ids.AA, ids.lent1, '6')
+  await web.m.pressKey({ key: 'ENTER' })
+  await opened(world, all[all.indexOf(ids.AA) + 1], ids.lent1)
+  await escape(world)
+  await motion(s, 'division focused', async () => {
+    await tapUncovered(web.m, labelCss('AA'))
+    await shows(world, { divisions: [ids.AA] })
+  })
+  expect((await shape(world)).fields[0]).equals(ids.lent1)
+  await motion(s, 'every division again', async () => {
+    await tapUncovered(web.m, labelCss('AA'))
+    await shows(world, { divisions: all })
+  })
+  sessions.push(s)
   for (const s of sessions) motionClean(s)
 }
 

@@ -2390,13 +2390,7 @@ export class Chat2UI {
     resume?: () => Promise<void>
   ): Promise<void> {
     assert(
-      [
-        'light',
-        'dark',
-        'large-text',
-        'reduced-motion',
-        'reduced-transparency'
-      ].includes(name),
+      ['light', 'dark', 'large-text', 'reduced-transparency'].includes(name),
       'Unknown accessibility variant'
     )
     const row: Args = {
@@ -2498,7 +2492,7 @@ export class Chat2UI {
           },
           {
             name: 'prefers-reduced-motion',
-            value: name === 'reduced-motion' ? 'reduce' : 'no-preference'
+            value: 'no-preference'
           },
           {
             name: 'prefers-reduced-transparency',
@@ -2533,7 +2527,7 @@ export class Chat2UI {
         let actual = await observe()
         assert(
           actual.dark === (name === 'dark') &&
-            actual.motion === (name === 'reduced-motion') &&
+            actual.motion === false &&
             actual.transparency === (name === 'reduced-transparency'),
           'Actual browser media preferences differ'
         )

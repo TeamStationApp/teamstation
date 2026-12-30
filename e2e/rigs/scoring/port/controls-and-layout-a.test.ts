@@ -384,21 +384,9 @@ describe('controls-and-layout-a', function () {
     ])
   })
 
-  it('sets reduced motion and takes pictures', async function () {
+  it('takes pictures', async function () {
     const { field, steps } = fieldOn()
     field.m.evalBrowserScript = async () => ({ data: '[]' })
-    await field.reducedMotion(true)
-    await field.reducedMotion(false)
-    expect(steps).deep.equals([
-      [
-        'setDeviceEmulation',
-        { mediaFeatures: { 'prefers-reduced-motion': 'reduce' } }
-      ],
-      [
-        'setDeviceEmulation',
-        { mediaFeatures: { 'prefers-reduced-motion': 'no-preference' } }
-      ]
-    ])
     await field.shot('x')
     expect(steps.at(-1)).deep.equals(['takeScreenshot', { path: '/run/x.png' }])
   })

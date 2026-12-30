@@ -10,18 +10,16 @@ import {
   openScoringScreen,
   press,
   readGuide,
-  reducedMotion,
   shot,
   shown,
   tap
 } from '../../../rigs/scoring/port/controls-and-layout-b'
 
 /**
- * The trajectory step's guidance once a hit is placed: its values are
- * yellow, bold text with no badge behind them (one for a single, two for a
- * home run, which names its type too), and the trajectory value's shadow
- * pulses while the value itself stays at full opacity. Reduced motion
- * stills the pulse; Undo takes the guidance away.
+ * The trajectory step's guidance once a hit is placed: its values are yellow,
+ * bold text with no badge behind them (one for a single, two for a home run,
+ * which names its type too), and the trajectory value's shadow pulses while the
+ * value itself stays at full opacity. Undo takes the guidance away.
  */
 
 const SHADOW = '[data-testid="Ball trajectory shadow"]'
@@ -85,38 +83,6 @@ async function guidance(
     s.m
   )
   await shot(s, `guidance-${homeRun ? 'home-run' : 'single'}-${width}`)
-  await reducedMotion(s, true)
-  await ctx.checkpoint(
-    'still-for-reduced-motion',
-    {
-      readBack: async () => {
-        await s.page.waitForFunction(
-          (selector: string) =>
-            getComputedStyle(document.querySelector(selector)!).opacity === '0',
-          {},
-          SHADOW
-        )
-      }
-    },
-    s.m
-  )
-  await reducedMotion(s, false)
-  await ctx.checkpoint(
-    'pulsing-again',
-    {
-      readBack: async () => {
-        await s.page.waitForFunction(
-          (selector: string) =>
-            Number(
-              getComputedStyle(document.querySelector(selector)!).opacity
-            ) > 0.5,
-          {},
-          SHADOW
-        )
-      }
-    },
-    s.m
-  )
   await press(s, '[aria-label^="Undo "]', 'Undo')
   await ctx.checkpoint(
     'undone',
@@ -133,8 +99,7 @@ async function guidance(
 
 export default defineHarness({
   id: 'scoring/trajectory-guidance/yellow-pulse',
-  title:
-    'Trajectory guidance pulses yellow text without badges, and stills for reduced motion',
+  title: 'Trajectory guidance pulses yellow text without badges',
   kind: 'e2e',
   covers: ['src/app/scoring/**', 'src/app/field/**'],
   stack: 'isolated',

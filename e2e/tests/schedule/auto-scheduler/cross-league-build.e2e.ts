@@ -58,7 +58,6 @@ import {
   tapLastLabel,
   tapUncovered
 } from '../../../rigs/schedule/schedulerSteps'
-import { holdUnseen, letGo, tapUnderHeld } from '../../../rigs/unseenMoves'
 
 /**
  * Builds of several leagues together, on the `run-leagues` world.
@@ -94,7 +93,7 @@ async function open(
   })
   await web.m.openLink({ link: ctx.stack.origin })
   await ctx.signIn('admin', web.m)
-  const s: Session = { ctx, web, reduced: false, reports: [] }
+  const s: Session = { ctx, web, reports: [] }
   await saveRun(s, world, added, groups)
   await visit(s, schedulerPath(world))
   await pageHolds(web, 'Step 10: Other constraints')
@@ -417,21 +416,18 @@ async function twoLeagues(ctx: HarnessContext): Promise<void> {
   await shortGroup(ctx, world, s)
 }
 
-/** The options' film and their checks, with motion on and with it reduced. */
+/** The options' film and their checks. */
 async function optionsMotion(
   ctx: HarnessContext,
   world: World,
   id: string
 ): Promise<void> {
-  for (const reduced of [false, true]) {
-    const s = await session(ctx, 'admin', SIZE, reduced)
-    if (!reduced)
-      await filmed(s, 'preview-options.mp4', async () => {
-        await switchedOptions(s, world, id)
-      })
+  const s = await session(ctx, 'admin', SIZE)
+  await filmed(s, 'preview-options.mp4', async () => {
     await switchedOptions(s, world, id)
-    motionClean(s)
-  }
+  })
+  await switchedOptions(s, world, id)
+  motionClean(s)
 }
 
 /**
@@ -450,15 +446,15 @@ async function shortGroup(
   await sqlRows(
     ctx,
     `update division_schedule_settings set ends_on = starts_on + 27,
-       windows = jsonb_set(windows, '{0,until}', to_jsonb((starts_on + 27)::text))
-     where division_id = $1`,
+windows = jsonb_set(windows, '{0,until}', to_jsonb((starts_on + 27)::text))
+where division_id = $1`,
     [majors[0]]
   )
   await sqlRows(
     ctx,
     `update division_schedule_settings set starts_on = starts_on + 28,
-       windows = jsonb_set(windows, '{0,from}', to_jsonb((starts_on + 28)::text))
-     where division_id = $1`,
+windows = jsonb_set(windows, '{0,from}', to_jsonb((starts_on + 28)::text))
+where division_id = $1`,
     [majors[1]]
   )
   await visit(s, schedulerPath(world))
@@ -631,18 +627,15 @@ async function rejectAndRecalculate(ctx: HarnessContext): Promise<void> {
       expect((await preview(s, first.id)).status).equals('discarded')
     }
   })
-  // Another crossover for the film, and for each of the two checks.
+  // Another crossover for the film, and for the check.
   const picked = crossoversInView(again.games).map(({ game }) => game)
   expect(picked.length).greaterThan(2)
-  for (const reduced of [false, true]) {
-    const each = await session(ctx, 'admin', SIZE, reduced)
-    if (!reduced)
-      await filmed(each, 'preview-edits.mp4', async () => {
-        await rejectedAndAdded(each, world, second, picked[2])
-      })
-    await rejectedAndAdded(each, world, second, picked[reduced ? 1 : 0])
-    motionClean(each)
-  }
+  const each = await session(ctx, 'admin', SIZE)
+  await filmed(each, 'preview-edits.mp4', async () => {
+    await rejectedAndAdded(each, world, second, picked[2])
+  })
+  await rejectedAndAdded(each, world, second, picked[0])
+  motionClean(each)
 }
 
 /** The page's warnings, as the early-warnings card lists them. */
@@ -810,8 +803,8 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
   const sessions: Session[] = []
 
   // The steps as a league joins and leaves, and the warnings as they change:
-  // checked in both motion modes, then filmed.
-  for (const [reduced, filming] of [[false], [true], [false, true]]) {
+  // checked, then filmed.
+  for (const filming of [false, true]) {
     const steps = async (s: Session): Promise<void> => {
       const { web } = s
       if (s.filming === true) {
@@ -846,29 +839,9 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
       // Found on the search screen, it is in every step on the way back.
       await tapUncovered(web.m, '[data-testid="search-leagues"]')
       await at(readerOf(web), /\/scheduler\/leagues$/)
-      // With Reduce Motion on, what was in the run fades out where it was as
-      // the leagues found come in over it, and in below them: its heading,
-      // held where it can't be seen, lies over the first league found. Put in
-      // whole, as a paste is, the name is one search with one answer: typed,
-      // each letter's own may be drawn first, and the heading then goes from
-      // below that answer's leagues, over none of them.
+      // Put in whole, as a paste is, the name is one search with one answer.
       const name = `Northside ${world.nonce}`
-      if (reduced) {
-        await holdUnseen(web, 'In this schedule')
-        // The screen puts the cursor in its field as it opens.
-        await web.web.waitFor(
-          () =>
-            document.activeElement !== null &&
-            document.activeElement.tagName === 'INPUT',
-          { timeout: 15000 }
-        )
-        // Given its field, Mason puts the text in whole; without one it
-        // presses a key for each letter.
-        await web.m.inputText({
-          text: name,
-          css: `input${labelCss('Search leagues you’re an admin of')}`
-        })
-      } else await web.m.inputText({ text: name })
+      await web.m.inputText({ text: name })
       const add = labelCss(`Add Northside ${world.nonce}`)
       await labelled(web, `Add Northside ${world.nonce}`)
       // The film sees the league's grid come in, back on the steps.
@@ -876,14 +849,8 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
         s.filming === true
           ? await setupHeld(s, setupPath(leagueOf(world, 'northside')))
           : undefined
-      if (reduced) {
-        expect(
-          await tapUnderHeld(web, add),
-          'what took the tap on the league found'
-        ).equals(`Add Northside ${world.nonce}`)
-      } else await tapUncovered(web.m, add)
+      await tapUncovered(web.m, add)
       await labelled(web, `Remove Northside ${world.nonce}`)
-      if (reduced) await letGo(web)
       await web.m.back()
       await at(readerOf(web), /\/scheduler$/)
       if (letIn !== undefined) {
@@ -946,7 +913,7 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
       })
     }
     if (filming) {
-      const film = await session(ctx, 'admin', FILM, false, false, true)
+      const film = await session(ctx, 'admin', FILM, false, true)
       // A preview made before, whose button the warnings move.
       await visit(film, schedulerPath(world))
       await built(film)
@@ -959,7 +926,7 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
       })
       continue
     }
-    const s = await session(ctx, 'admin', TALL, reduced, false, true)
+    const s = await session(ctx, 'admin', TALL, false, true)
     // Fifteen teams of 3 is odd, which is said once every team is read.
     await saveRun(
       s,

@@ -1015,7 +1015,7 @@ async function scrolledTabs(
       },
       { only: PAINTED }
     )
-    const wrong = thumbProblem(await thumb(), tab, true)
+    const wrong = thumbProblem(await thumb(), tab)
     if (wrong != null)
       walk.changes.push({
         label: `${label}: the highlight`,

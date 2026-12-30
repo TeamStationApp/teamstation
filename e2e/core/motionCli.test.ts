@@ -82,7 +82,7 @@ function fakeBrowser(
 }
 
 describe('motionCli', () => {
-  it('runs each step in each mode and reports its flags', async () => {
+  it('runs each step and reports its flags', async () => {
     const { browser, log } = fakeBrowser(true)
     const lines: string[] = []
     const out = mkdtempSync(join(tmpdir(), 'motion-job-'))
@@ -96,41 +96,26 @@ describe('motionCli', () => {
             label: 'remove',
             prepare: async () => log.push('prepare'),
             act: async () => log.push('act')
-          },
-          {
-            label: 'only reduced',
-            modes: ['reduced'],
-            act: async () => log.push('act2')
           }
         ]
       },
       browser,
       out,
-      ['motion', 'reduced'],
       line => lines.push(line)
     )
     expect(
-      results.map(r => `${r.mode} ${r.label} ${r.report?.flags.length}`)
-    ).to.deep.equal([
-      'motion remove 1',
-      'reduced remove 1',
-      'reduced only reduced 1'
-    ])
+      results.map(r => `${r.label} ${r.report?.flags.length}`)
+    ).to.deep.equal(['remove 1'])
     expect(log.filter(l => l.startsWith('media'))).to.deep.equal([
-      'media no-preference',
-      'media reduce'
+      'media no-preference'
     ])
     expect(log).to.include(`viewport ${JSON.stringify(viewport)}`)
-    // Each mode in a fresh browser context, closed after its steps.
+    // In a fresh browser context, closed after the steps.
     expect(log.filter(l => /^(goto|close)/.test(l))).to.deep.equal([
       'goto http://localhost/x in 1',
-      'close 1',
-      'goto http://localhost/x in 2',
-      'close 2'
+      'close 1'
     ])
-    expect(lines[0]).to.match(
-      /^FLAG motion {2}remove: snap: a's top jumped 400 px/
-    )
+    expect(lines[0]).to.match(/^FLAG remove: snap: a's top jumped 400 px/)
     expect(exitCode(results)).to.equal(1)
   })
 
@@ -171,7 +156,6 @@ describe('motionCli', () => {
         },
         browser,
         out,
-        ['motion'],
         () => undefined
       )
       expect(result.report?.flags).to.deep.equal([])
@@ -194,21 +178,19 @@ describe('motionCli', () => {
       },
       browser,
       out,
-      ['motion'],
       line => lines.push(line)
     )
     expect(lines[0]).to.equal(
-      'ok   motion  spin: 3 frames, clean (never settled before or after the action: its first or last frame may be mid-motion)'
+      'ok   spin: 3 frames, clean (never settled before or after the action: its first or last frame may be mid-motion)'
     )
     expect(summaryOf(results)).to.deep.equal([
       {
-        mode: 'motion',
         label: 'spin',
         error: undefined,
         flags: 0,
         settled: { before: false, after: false },
         changed: true,
-        report: join(out, 'motion', 'spin-motion.json'),
+        report: join(out, 'spin.json'),
         strip: undefined
       }
     ])
@@ -233,11 +215,10 @@ describe('motionCli', () => {
       },
       browser,
       out,
-      ['motion'],
       line => lines.push(line)
     )
     expect(exitCode(clean)).to.equal(0)
-    expect(lines[0]).to.match(/^ok {3}motion {2}ok: 3 frames, clean/)
+    expect(lines[0]).to.match(/^ok {3}ok: 3 frames, clean/)
     const broken = await runJob(
       {
         url: 'u',
@@ -253,7 +234,6 @@ describe('motionCli', () => {
       },
       browser,
       out,
-      ['motion'],
       line => lines.push(line)
     )
     expect(broken[0].error).to.equal('no button')
@@ -273,7 +253,6 @@ describe('motionCli', () => {
       },
       browser,
       out,
-      ['motion'],
       line => lines.push(line)
     )
     expect(thrown[0].error).to.equal('plain')
@@ -297,13 +276,12 @@ describe('motionCli', () => {
       },
       browser,
       mkdtempSync(join(tmpdir(), 'motion-job-')),
-      ['motion'],
       line => lines.push(line)
     )
     expect(results[0].error).to.equal(UNCHANGED)
     expect(results[0].report?.changed).to.equal(false)
     expect(lines).to.deep.equal([
-      `ERR  motion  tap the disabled save: ${UNCHANGED}, 3 frames`
+      `ERR  tap the disabled save: ${UNCHANGED}, 3 frames`
     ])
     expect(summaryOf(results)[0]).to.include({
       error: UNCHANGED,
@@ -336,7 +314,6 @@ describe('motionCli', () => {
       },
       browser,
       mkdtempSync(join(tmpdir(), 'motion-job-')),
-      ['motion'],
       () => undefined
     )
     expect(results.map(r => r.report?.flags.map(f => f.kind))).to.deep.equal([
@@ -345,50 +322,39 @@ describe('motionCli', () => {
     ])
   })
 
-  it('reports a page it could not set up and still runs the other mode', async () => {
+  it('reports a page it could not set up, and runs no step on it', async () => {
     const { browser, log } = fakeBrowser(false)
     const lines: string[] = []
-    let opened = 0
     const results = await runJob(
       {
         url: 'u',
         quietMs: 0,
         setup: async () => {
-          if (opened++ === 0) throw new Error('sign-in failed')
+          throw new Error('sign-in failed')
         },
         steps: [{ label: 'ok', act: async () => undefined }]
       },
       browser,
       mkdtempSync(join(tmpdir(), 'motion-job-')),
-      ['motion', 'reduced'],
       line => lines.push(line)
     )
-    expect(
-      results.map(r => `${r.mode} ${r.label} ${r.error ?? 'ran'}`)
-    ).to.deep.equal([`motion ${SETUP} sign-in failed`, 'reduced ok ran'])
-    expect(lines[0]).to.equal(`ERR  motion  ${SETUP}: sign-in failed`)
-    // The failed mode's context is closed at once, the other's after its steps.
-    expect(log.filter(l => l.startsWith('close'))).to.deep.equal([
-      'close 1',
-      'close 2'
+    expect(results.map(r => `${r.label} ${r.error ?? 'ran'}`)).to.deep.equal([
+      `${SETUP} sign-in failed`
     ])
+    expect(lines[0]).to.equal(`ERR  ${SETUP}: sign-in failed`)
+    expect(log.filter(l => l.startsWith('close'))).to.deep.equal(['close 1'])
     expect(exitCode(results)).to.equal(2)
   })
 
   it('reads its arguments', () => {
-    const a = parseArgs(['job.ts', '--out', 'o', '--mode', 'reduced'])
+    const a = parseArgs(['job.ts', '--out', 'o'])
     expect(a).to.deep.equal({
       job: resolve('job.ts'),
-      out: resolve('o'),
-      modes: ['reduced']
+      out: resolve('o')
     })
-    expect(parseArgs(['job.ts']).modes).to.deep.equal(['motion', 'reduced'])
     expect(parseArgs(['job.ts']).out).to.match(/motion-check\//)
     expect(() => parseArgs([])).to.throw(/usage/)
     expect(() => parseArgs(['a', 'b'])).to.throw(/unexpected argument b/)
-    expect(() => parseArgs(['a', '--mode', 'x'])).to.throw(
-      /--mode is motion, reduced or both/
-    )
   })
 
   it('refuses a Mac unless overridden', () => {

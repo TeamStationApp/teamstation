@@ -11,25 +11,3 @@ export function strengthOf(node: Element): number {
   }
   return strength
 }
-
-/**
- * Watches the page from now on for `changed`, and answers how strongly `node`
- * was drawn as it first was: nothing until then.
- */
-export function strengthAtChange(
-  changed: () => boolean,
-  node: () => Element
-): () => number | undefined {
-  let seen: number | undefined
-  const observer = new window.MutationObserver(() => {
-    if (!changed()) return
-    observer.disconnect()
-    seen = strengthOf(node())
-  })
-  observer.observe(document.body, {
-    subtree: true,
-    childList: true,
-    characterData: true
-  })
-  return () => seen
-}

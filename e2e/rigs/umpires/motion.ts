@@ -6,10 +6,9 @@ import type { HarnessContext, WebSession } from '../../core/spec'
 
 /**
  * How a scenario makes its state changes: `off` performs each and lets the
- * page come to rest; `normal` and `reduced` perform it inside `checkMotion`,
- * the second by Reduce Motion's rules.
+ * page come to rest; `normal` performs it inside `checkMotion`.
  */
-export type Motion = 'off' | 'normal' | 'reduced'
+export type Motion = 'off' | 'normal'
 
 export interface StateChanges {
   /** Makes one state change; `label` names its report and strip. */
@@ -41,14 +40,12 @@ export function stateChanges(
       clean: () => {}
     }
   const page = pageFor(web, MOTION_FRAMES_GAP)
-  const reduced = motion === 'reduced'
   const reports: MotionReport[] = []
   return {
     change: async (label, act, ignore = []) => {
       reports.push(
-        await checkMotion(page, reduced ? `${label} (reduced)` : label, act, {
+        await checkMotion(page, label, act, {
           dir: ctx.artifact('motion'),
-          reducedMotion: reduced,
           stripAlways: true,
           ignore
         })

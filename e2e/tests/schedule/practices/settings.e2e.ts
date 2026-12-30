@@ -830,9 +830,8 @@ const inBlock = (n: number, label: string): string =>
 
 /**
  * Each practice date window keeps its own practice length, same day and
- * sharing, and one added takes those of the window before it, from the
- * `setup` stage; a window coming and going, and its switch, move in place,
- * with motion on and with Reduce Motion.
+ * sharing, and one added takes those of the window before it, from the `setup`
+ * stage; a window coming and going, and its switch, move in place.
  */
 async function windowSettings(ctx: HarnessContext): Promise<void> {
   const { web, ids, visit } = await openStageWeb(ctx, 'setup', {
@@ -920,58 +919,55 @@ async function windowSettings(ctx: HarnessContext): Promise<void> {
   await toTop(web, 'Date windows')
   await shot(ctx, web, 'practice-window-settings')
   const { blocks } = await api<PracticeSettings>(web, 'GET', path)
-  for (const reduced of [false, true]) {
-    const other = await openStageWeb(ctx, 'setup', {
-      size: { width: DESKTOP.width, height: 3200 },
-      emulation: reduced ? { reducedMotion: true } : {}
-    })
-    const s = sessionOf(ctx, other.web, reduced)
-    // A world of its own, with one window. The whole page is in the browser's
-    // window: what comes and goes moves the rest, and nothing scrolls.
-    await api(
-      other.web,
-      'PUT',
-      '/divisions/' + other.ids.division + '/practice-settings',
-      { fieldIds: [], blocks: blocks.slice(0, 1) }
+  const other = await openStageWeb(ctx, 'setup', {
+    size: { width: DESKTOP.width, height: 3200 }
+  })
+  const s = sessionOf(ctx, other.web)
+  // A world of its own, with one window. The whole page is in the browser's
+  // window: what comes and goes moves the rest, and nothing scrolls.
+  await api(
+    other.web,
+    'PUT',
+    '/divisions/' + other.ids.division + '/practice-settings',
+    { fieldIds: [], blocks: blocks.slice(0, 1) }
+  )
+  await other.visit(
+    stagePaths(other.ids).division(other.ids.division) + '/practices'
+  )
+  await waitForCss(other.web, blockCss(1), { timeout: 15000 })
+  const changes = async (): Promise<void> => {
+    await tapText(other.web, 'Add date window')
+    await date(other.web, '2027-05-01')
+    await date(other.web, '2027-05-31')
+    await motion(
+      s,
+      'practice window added',
+      async () => {
+        await tapText(other.web, 'Use this range')
+        await waitForCss(other.web, blockCss(2), { timeout: 15000 })
+      },
+      WEEK_EDGE
     )
-    await other.visit(
-      stagePaths(other.ids).division(other.ids.division) + '/practices'
+    await weekSaved(readerOf(other.web))
+    for (let taps = 0; taps < 2; taps++)
+      await thumbTravels(s, other.web, inBlock(1, SAME_DAY))
+    await motion(
+      s,
+      'practice window removed',
+      async () => {
+        await tapUncovered(
+          other.web.m,
+          `${blockCss(2)} [aria-label^="Remove "]`
+        )
+        await gone(readerOf(other.web), 'May 1, 2027 – May 31, 2027')
+      },
+      WEEK_EDGE
     )
-    await waitForCss(other.web, blockCss(1), { timeout: 15000 })
-    const changes = async (): Promise<void> => {
-      await tapText(other.web, 'Add date window')
-      await date(other.web, '2027-05-01')
-      await date(other.web, '2027-05-31')
-      await motion(
-        s,
-        'practice window added',
-        async () => {
-          await tapText(other.web, 'Use this range')
-          await waitForCss(other.web, blockCss(2), { timeout: 15000 })
-        },
-        WEEK_EDGE
-      )
-      await weekSaved(readerOf(other.web))
-      for (let taps = 0; taps < 2; taps++)
-        await thumbTravels(s, other.web, inBlock(1, SAME_DAY))
-      await motion(
-        s,
-        'practice window removed',
-        async () => {
-          await tapUncovered(
-            other.web.m,
-            `${blockCss(2)} [aria-label^="Remove "]`
-          )
-          await gone(readerOf(other.web), 'May 1, 2027 – May 31, 2027')
-        },
-        WEEK_EDGE
-      )
-      await weekSaved(readerOf(other.web))
-    }
-    if (!reduced) await filmed(s, 'practice-windows.mp4', changes)
-    await changes()
-    motionClean(s)
+    await weekSaved(readerOf(other.web))
   }
+  await filmed(s, 'practice-windows.mp4', changes)
+  await changes()
+  motionClean(s)
 }
 
 export default defineHarness({

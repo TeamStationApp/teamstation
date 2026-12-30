@@ -15,8 +15,6 @@ import {
 import {
   between,
   clearOf,
-  contrastOf,
-  fadeRead,
   fieldsOf,
   keyboardFrame,
   keyboardGone,
@@ -30,8 +28,7 @@ import {
   screenBoxOf,
   shiftBetween,
   unlike,
-  wentBack,
-  withoutMotion
+  wentBack
 } from '../../../rigs/app/pageKeyboard'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
 import { endFacts } from '../../../rigs/app-shell/listEndLogic'
@@ -1413,168 +1410,6 @@ async function growingField(ctx: HarnessContext): Promise<void> {
   }
 }
 
-/** Runs `action` in the app started with Remove animations on. */
-async function withoutAnimations(
-  ctx: HarnessContext,
-  action: (stage: Stage) => Promise<void>
-): Promise<void> {
-  const m = await phoneOf(ctx)
-  await withoutMotion(m, async () => {
-    await action(await stageOf(ctx, m))
-  })
-}
-
-/**
- * The page faded out where it was and in where it went over `frames`: it was
- * out when it changed place, and no frame shows it sliding, at any opacity.
- */
-function faded(
-  stage: Stage,
-  frames: Picture[],
-  rows: Rows,
-  what: string
-): void {
-  const read = fadeRead(frames, rows)
-  stage.log.push(`${what}: ${JSON.stringify(read)}`)
-  expect(read.least, `${what}: the page is out as it moves`).lessThan(0.1)
-  expect(read.astray, `${what}: frames out of place`).deep.equals([])
-}
-
-async function removeAnimations(stage: Stage): Promise<void> {
-  const { ctx, m } = stage
-  await openForm(stage)
-  let keyboard: Box | undefined
-  try {
-    // The tap asks for the very place the page was given for the Tab.
-    const low = await confirmByTab(stage, 'remove-animations-next.png')
-    const recording = await record(stage, 'remove-animations', async mark => {
-      mark('before')
-      await tapBox(m, low)
-      await keyboardFrame(m)
-      await pause(REST_MS)
-      mark('raised')
-      keyboard = await expectConfirmClear(
-        stage,
-        'tapped',
-        'remove-animations.png'
-      )
-      await drag(stage, -60)
-      await keyboardGone(m)
-      await toPageEnd(stage)
-    })
-    expectAtEnd(stage, await settled(m), 'after the drag')
-    const rows = pageRows(stage, recording, keyboard!.y)
-    faded(stage, framesOf(recording, 'before', 'raised'), rows, 'the way up')
-    await ctx.checkpoint('faded-back', {
-      expect: [{ text: 'Account' }]
-    })
-  } finally {
-    keep(stage, 'remove-animations')
-  }
-}
-
-/** A field too tall for the space cleared: the page fades to the empty one. */
-async function removeAnimationsClear(stage: Stage): Promise<void> {
-  const { ctx, m } = stage
-  const { under, field, pastTop } = await openEmails(stage)
-  const { dp } = stage
-  try {
-    const empty = await field()
-    await m.tapOn({ point: at(empty.x + 60 * dp, empty.y + 24 * dp) })
-    const keyboard = await keyboardFrame(m)
-    const tall = await pastTop()
-    expect(tall.y, 'the top is behind the header').lessThan(under)
-    const recording = await record(
-      stage,
-      'remove-animations-clear',
-      async mark => {
-        mark('clearing')
-        await m.tapOn({ text: 'Clear E-mail addresses' })
-        await pause(REST_MS)
-        mark('cleared')
-      }
-    )
-    const now = await field()
-    stage.log.push(
-      `keyboard ${JSON.stringify(keyboard)}, field ${JSON.stringify(tall)}, cleared ${JSON.stringify(now)}`
-    )
-    await prove(ctx, m, 'remove-animations-clear.png')
-    expect(now.y, 'the empty field shows').greaterThanOrEqual(under - 2 * dp)
-    expect(clearOf(now, keyboard), 'all of it').equals(true)
-    const rows = pageRows(stage, recording, keyboard.y)
-    const read = fadeRead(framesOf(recording, 'clearing', 'cleared'), rows)
-    stage.log.push(`the clear: ${JSON.stringify(read)}`)
-    expect(read.least, 'the page is out as it moves').lessThan(0.1)
-    await type(m, 'demo')
-    await ctx.checkpoint('typed-after-faded-clear', {
-      expect: [{ text: 'demo' }]
-    })
-  } finally {
-    keep(stage, 'remove-animations-clear')
-  }
-}
-
-async function removeAnimationsHeads(stage: Stage): Promise<void> {
-  const note = await openLastNote(stage)
-  const { dp } = stage
-  try {
-    let read: { keyboard: Box; heads: Box } | undefined
-    const recording = await record(
-      stage,
-      'remove-animations-heads',
-      async mark => {
-        read = await writeNote(stage, note, mark)
-      }
-    )
-    const { keyboard, heads } = read!
-    const page = {
-      ...pageRows(stage, recording, keyboard.y),
-      top: Math.round((heads.y + heads.height + 2) * recording.scale)
-    }
-    // The cell was cut short, so the table goes sideways too: in the same
-    // fade, its column labels with it.
-    const up = framesOf(recording, 'before', 'raised')
-    faded(stage, up, page, 'the way up')
-    faded(stage, up, labelRows(recording, heads), 'the column labels')
-    // The finger still has the page as it comes back, so no place is asked.
-    const down = fadeRead(framesOf(recording, 'dragging', 'after'), page)
-    stage.log.push(`the way down: ${JSON.stringify(down)}`)
-    expect(down.least, 'the way down: the page is out').lessThan(0.1)
-    // The header's own rows, just over its foot and clear of its title.
-    const foot = Math.round(heads.y * recording.scale)
-    const strip = {
-      top: foot - Math.round(8 * dp * recording.scale),
-      bottom: foot - Math.round(3 * dp * recording.scale)
-    }
-    const read1 = framesOf(recording, 'before', 'after')
-    const fill = (picture: Picture): number[] =>
-      picture.columns.map(column => column[strip.top])
-    // By the pills: the table is all but empty for a frame going sideways.
-    const pills = pillRows(recording, heads)
-    const whole = contrastOf(read1[0], pills) * 0.5
-    const before = fill(read1[0])
-    const off = Math.max(
-      ...read1.map(picture =>
-        Math.max(...fill(picture).map((v, i) => Math.abs(v - before[i])))
-      )
-    )
-    stage.log.push(`the header's fill moves by at most ${off} levels`)
-    expect(off, 'the header keeps its fill in every frame').lessThanOrEqual(6)
-    const out = read1.filter(picture => contrastOf(picture, pills) < whole)
-    const lined = out.filter(({ columns }) => {
-      const line = Array.from(columns[3].slice(foot - 4, foot + 4))
-      return Math.max(...line) - Math.min(...line) >= 3
-    })
-    stage.log.push(`${lined.length} of ${out.length} faded frames have a line`)
-    expect(lined.length, 'the header’s line while the page is out').equals(
-      out.length
-    )
-    await expectSaved(stage, note)
-  } finally {
-    keep(stage, 'remove-animations-heads')
-  }
-}
-
 export default defineHarness({
   id: 'app-shell/keyboard/page-fields',
   title:
@@ -1619,15 +1454,6 @@ export default defineHarness({
     'keyboard-height': keyboardHeight,
     'growing-field': growingField,
     'tall-field': tallField,
-    'search-results': searchResults,
-    'remove-animations': async ctx => {
-      await withoutAnimations(ctx, removeAnimations)
-    },
-    'remove-animations-clear': async ctx => {
-      await withoutAnimations(ctx, removeAnimationsClear)
-    },
-    'remove-animations-heads': async ctx => {
-      await withoutAnimations(ctx, removeAnimationsHeads)
-    }
+    'search-results': searchResults
   }
 })

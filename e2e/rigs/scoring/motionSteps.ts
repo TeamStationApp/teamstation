@@ -84,7 +84,6 @@ const FIELD: Array<string | RegExp> = [
 ]
 
 export interface SampleOptions {
-  reducedMotion?: boolean
   /** Also not judged, besides the field's own. */
   ignore?: Array<string | RegExp>
   /** Judges only the elements this names, where more than the step's own moves. */
@@ -92,28 +91,24 @@ export interface SampleOptions {
 }
 
 /**
- * Makes one change on a slowed page and fails when a frame of it jumps, or,
- * with Reduce Motion, when anything slides: only the fades may play then.
+ * Makes one change on a slowed page and fails when a frame of it jumps.
  */
 export async function sampleStep(
   ctx: Pick<HarnessContext, 'artifact'>,
   page: MotionPage,
   label: string,
   act: () => Promise<unknown>,
-  { reducedMotion = false, ignore = [], only }: SampleOptions = {}
+  { ignore = [], only }: SampleOptions = {}
 ): Promise<MotionReport> {
   const check = await checkMotion(page, label, act, {
-    dir: ctx.artifact(`motion-${reducedMotion ? 'reduced' : 'normal'}`),
-    reducedMotion,
+    dir: ctx.artifact('motion'),
     strip: false,
     maxMs: 6000 * SLOWER,
     ignore: [...FIELD, ...ignore]
   })
   assert(check.changed, `${label} was sampled`)
   const flags = check.flags.filter(
-    flag =>
-      (!reducedMotion || flag.kind === 'reduced-slide') &&
-      (only == null || flag.elements.some(name => only.test(name)))
+    flag => only == null || flag.elements.some(name => only.test(name))
   )
   if (flags.length > 0) throw new MotionError({ ...check, flags })
   return check

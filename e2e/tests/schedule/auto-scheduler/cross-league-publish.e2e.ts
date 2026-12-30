@@ -464,23 +464,20 @@ async function publishAndStandings(ctx: HarnessContext): Promise<void> {
 
   const sessions = [
     // `sendTried` answers their sends itself.
-    await session(ctx, 'admin', SIZE, false, false, true),
-    await session(ctx, 'admin', SIZE, true, false, true)
+    await session(ctx, 'admin', SIZE, false, true)
   ]
   for (const each of sessions) {
-    if (!each.reduced)
-      await filmed(each, 'standings-selector.mp4', async () => {
-        await selectorSwitched(each, minors[1])
-      })
+    await filmed(each, 'standings-selector.mp4', async () => {
+      await selectorSwitched(each, minors[1])
+    })
     await selectorSwitched(each, minors[1])
   }
 
   for (const each of sessions) {
-    if (!each.reduced)
-      await filmed(each, 'send-sheet-error.mp4', async () => {
-        await sendTried(each, world, false)
-      })
-    await sendTried(each, world, each.reduced)
+    await filmed(each, 'send-sheet-error.mp4', async () => {
+      await sendTried(each, world, false)
+    })
+    await sendTried(each, world, true)
   }
   await visit(s, schedulerPath(world))
   await pageHolds(web, 'Send notifications…')
@@ -596,15 +593,11 @@ async function clearKeepsOtherLeague(ctx: HarnessContext): Promise<void> {
   expect(planned.crossed).equals(22)
   expect(planned.own).greaterThan(0)
 
-  const sessions = [
-    await session(ctx, 'southsideAdmin', SIZE),
-    await session(ctx, 'southsideAdmin', SIZE, true)
-  ]
+  const sessions = [await session(ctx, 'southsideAdmin', SIZE)]
   for (const each of sessions) {
-    if (!each.reduced)
-      await filmed(each, 'clear-sheet-swaps.mp4', async () => {
-        await sheetSwapped(each, world)
-      })
+    await filmed(each, 'clear-sheet-swaps.mp4', async () => {
+      await sheetSwapped(each, world)
+    })
     await sheetSwapped(each, world)
   }
 

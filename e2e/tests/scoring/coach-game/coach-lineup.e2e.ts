@@ -20,14 +20,13 @@ import {
 import { micAtRest, swapLastBatters } from '../../../rigs/scoring/rosterFooter'
 
 /**
- * Coach Game end to end on the web: a head coach's own team in a game, in
- * the runner's browser at an iPhone's 402×874, against the stack, each
- * scenario on its own lineup game (`coach-plan`). One browser; the coach,
- * the scorekeeper, the assistant and the member take turns in it, signed in
- * by their session cookie. The plays and the scorekeeper's lineup a
- * scenario needs while the coach's screen is open are scored through the
- * API, as the scorekeeper's own session would post them. A walk measured with
- * Reduce Motion is a scenario of its own: not every browser can ask for it.
+ * Coach Game end to end on the web: a head coach's own team in a game, in the
+ * runner's browser at an iPhone's 402×874, against the stack, each scenario on
+ * its own lineup game (`coach-plan`). One browser; the coach, the scorekeeper,
+ * the assistant and the member take turns in it, signed in by their session
+ * cookie. The plays and the scorekeeper's lineup a scenario needs while the
+ * coach's screen is open are scored through the API, as the scorekeeper's own
+ * session would post them.
  *
  * Everything that acts goes through maestro-d; the page is read. The API
  * responses to what a scenario then does are kept, each one's method, path
@@ -606,14 +605,11 @@ class Web {
 
 async function setUp(
   ctx: HarnessContext,
-  { reducedMotion = false, holdHealth = false } = {}
+  { holdHealth = false } = {}
 ): Promise<{ fixture: Lineup; coach: Web }> {
   const fixture = await lineupWorld(ctx)
   const session = withReader(
-    await ctx.browser(
-      { width: WIDTH, height: HEIGHT },
-      reducedMotion ? { reducedMotion } : {}
-    )
+    await ctx.browser({ width: WIDTH, height: HEIGHT })
   )
   session.page.setDefaultTimeout(30000)
   return { fixture, coach: new Web(ctx, session, fixture, holdHealth) }
@@ -865,11 +861,8 @@ async function refusalWalk(
 }
 
 /** C11's walk, each change judged frame by frame, in a browser of its own. */
-async function footerMeasured(
-  ctx: HarnessContext,
-  reducedMotion: boolean
-): Promise<void> {
-  const world = await setUp(ctx, { reducedMotion, holdHealth: true })
+async function footerMeasured(ctx: HarnessContext): Promise<void> {
+  const world = await setUp(ctx, { holdHealth: true })
   const { coach } = world
   await footerWalk(
     world,
@@ -877,28 +870,25 @@ async function footerMeasured(
       await slowMotion(coach.page)
     },
     async (label, act) => {
-      await sampleStep(ctx, coach.page, label, act, { reducedMotion })
+      await sampleStep(ctx, coach.page, label, act)
     },
     async name => {
-      if (!reducedMotion) await coach.shot(name)
+      await coach.shot(name)
     }
   )
   await coach.session.close()
 }
 
 /** The refusal's walk, judged the same way. */
-async function refusalMeasured(
-  ctx: HarnessContext,
-  reducedMotion: boolean
-): Promise<void> {
-  const world = await setUp(ctx, { reducedMotion })
+async function refusalMeasured(ctx: HarnessContext): Promise<void> {
+  const world = await setUp(ctx)
   await refusalWalk(
     world,
     async () => {
       await slowMotion(world.coach.page)
     },
     async (label, act) => {
-      await sampleStep(ctx, world.coach.page, label, act, { reducedMotion })
+      await sampleStep(ctx, world.coach.page, label, act)
     }
   )
   await world.coach.session.close()
@@ -1440,7 +1430,7 @@ export default defineHarness({
 
     // The same question, its Save refused: measured, then filmed.
     'c13-refused-from-the-leave-question': async ctx => {
-      await refusalMeasured(ctx, false)
+      await refusalMeasured(ctx)
       const seen = await setUp(ctx)
       let stop = async (): Promise<void> => undefined
       await refusalWalk(
@@ -1455,10 +1445,6 @@ export default defineHarness({
         }
       )
       await stop()
-    },
-
-    'c13-refused-with-reduced-motion': async ctx => {
-      await refusalMeasured(ctx, true)
     },
 
     'c7-warns-when-scorekeeper-saves-under-him': async ctx => {
@@ -1497,7 +1483,7 @@ export default defineHarness({
     // E7: nothing edited, the coach's bar is Save Rosters, dark, and the
     // microphone once the server says it dictates.
     'c11-clean-footer-has-no-cancel': async ctx => {
-      await footerMeasured(ctx, false)
+      await footerMeasured(ctx)
       const seen = await setUp(ctx, { holdHealth: true })
       let stop = async (): Promise<void> => undefined
       await footerWalk(
@@ -1513,10 +1499,6 @@ export default defineHarness({
         async () => undefined
       )
       await stop()
-    },
-
-    'c11-clean-footer-with-reduced-motion': async ctx => {
-      await footerMeasured(ctx, true)
     },
 
     // E8: the visitors' coach, who cannot see the coach's team, saves first

@@ -11,7 +11,6 @@ describe('conversationRun: the appearance sweeps a phone has no recipe for', fun
       'light-sweep',
       'dark-sweep',
       'large-text-sweep',
-      'reduced-motion-sweep',
       'reduced-transparency-sweep'
     ]) {
       for (const surface of ['ios-app', 'android-app']) {

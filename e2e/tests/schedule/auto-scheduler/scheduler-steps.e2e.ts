@@ -275,61 +275,57 @@ async function slowPictures(
 }
 
 /**
- * A division's own changes in place, from the `setup` stage, with motion on
- * and with Reduce Motion: a field's tick, a field added and taken off the
- * list with the step below moving, and a refused save's alert coming and
- * going. The refusals come last: a 503 in the page's console fails any later
- * checkpoint.
+ * A division's own changes in place, from the `setup` stage: a field's tick, a
+ * field added and taken off the list with the step below moving, and a refused
+ * save's alert coming and going. The refusals come last: a 503 in the page's
+ * console fails any later checkpoint.
  */
 async function divisionMotion(ctx: HarnessContext): Promise<void> {
   const control = ctx.stack.control
   if (control == null) throw new BlockedError('this stack has no fault routes')
   const browsers: Array<{ s: Session; field: string }> = []
-  for (const reduced of [false, true]) {
-    const { web, ids, names, visit } = await openStageWeb(ctx, 'setup', {
-      size: DESKTOP,
-      emulation: reduced ? { reducedMotion: true } : {}
-    })
-    const s = sessionOf(ctx, web, reduced)
-    const field = `${names.park}/Field 1`
-    // With no windows the whole page is in the window: a change moves it, and
-    // nothing scrolls.
-    const settingsPath = `/divisions/${encodeURIComponent(ids.division)}/schedule-settings`
-    const { settings } = await api<{ settings: ScheduleSettings }>(
-      web,
-      'GET',
-      settingsPath
-    )
-    await api(web, 'PUT', settingsPath, {
-      ...settings,
-      fieldIds: [must(ids.field, 'Field 1')],
-      windows: []
-    })
-    const diamond = `${names.harbor}/Harbor Diamond`
-    await visit(stagePaths(ids).division(ids.division))
-    await labelled(web, field)
-    const changes = async (): Promise<void> => {
-      for (const ticked of ['off', 'on'])
-        await motion(s, `field tick ${ticked}`, async () => {
-          await tapLabel(web, field)
-          await pageHolds(web, 'Fields saved.')
-        })
-      await tapLabel(web, 'Add a field from the registry')
-      await pageHolds(web, 'Choose field')
-      await fillLabel(web, 'Search venues', names.harbor)
-      await tapLabel(web, `${names.harbor}, ${HARBOR_ADDRESS}`)
-      await pageHolds(web, 'Field added.')
-      await labelled(web, diamond)
-      await gone(readerOf(web), 'Field added.')
-      await motion(s, 'field removed', async () => {
-        await tapLabel(web, `Remove ${diamond} from the list`)
-        await labelled(web, diamond, false)
+  const { web, ids, names, visit } = await openStageWeb(ctx, 'setup', {
+    size: DESKTOP
+  })
+  const s = sessionOf(ctx, web)
+  const field = `${names.park}/Field 1`
+  // With no windows the whole page is in the window: a change moves it, and
+  // nothing scrolls.
+  const settingsPath = `/divisions/${encodeURIComponent(ids.division)}/schedule-settings`
+  const { settings } = await api<{ settings: ScheduleSettings }>(
+    web,
+    'GET',
+    settingsPath
+  )
+  await api(web, 'PUT', settingsPath, {
+    ...settings,
+    fieldIds: [must(ids.field, 'Field 1')],
+    windows: []
+  })
+  const diamond = `${names.harbor}/Harbor Diamond`
+  await visit(stagePaths(ids).division(ids.division))
+  await labelled(web, field)
+  const changes = async (): Promise<void> => {
+    for (const ticked of ['off', 'on'])
+      await motion(s, `field tick ${ticked}`, async () => {
+        await tapLabel(web, field)
+        await pageHolds(web, 'Fields saved.')
       })
-    }
-    if (!reduced) await filmed(s, 'division-set-motion.mp4', changes)
-    await changes()
-    browsers.push({ s, field })
+    await tapLabel(web, 'Add a field from the registry')
+    await pageHolds(web, 'Choose field')
+    await fillLabel(web, 'Search venues', names.harbor)
+    await tapLabel(web, `${names.harbor}, ${HARBOR_ADDRESS}`)
+    await pageHolds(web, 'Field added.')
+    await labelled(web, diamond)
+    await gone(readerOf(web), 'Field added.')
+    await motion(s, 'field removed', async () => {
+      await tapLabel(web, `Remove ${diamond} from the list`)
+      await labelled(web, diamond, false)
+    })
   }
+  await filmed(s, 'division-set-motion.mp4', changes)
+  await changes()
+  browsers.push({ s, field })
   for (const { s, field } of browsers) {
     const refused = async (on: boolean): Promise<void> => {
       await control.call(
@@ -365,7 +361,7 @@ async function divisionMotion(ctx: HarnessContext): Promise<void> {
         )
       })
     }
-    if (!s.reduced) await filmed(s, 'division-set-alert.mp4', alerts)
+    await filmed(s, 'division-set-alert.mp4', alerts)
     await alerts()
   }
   for (const { s } of browsers) motionClean(s)

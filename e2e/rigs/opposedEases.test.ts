@@ -90,7 +90,6 @@ describe('opposedEases', () => {
     const places = card([100, 200], [90, 224])
     const others: MotionFlag[] = [
       snap(100, 90, { edge: 'top' }),
-      snap(300, 314, { kind: 'reduced-slide' }),
       snap(300, 314, { elements: ['interleague-table'] }),
       snap(300, 314, { elements: [CARD, 'interleague-table'] }),
       snap(300, 314, { from: undefined }),

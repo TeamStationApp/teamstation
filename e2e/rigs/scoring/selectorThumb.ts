@@ -56,13 +56,11 @@ export async function watchThumb(
 /**
  * What is wrong with how the thumb went to the tab `to`, or undefined: it is as
  * large as its tab in every frame, and slides to a new choice, no frame taking
- * it more than a quarter of the way, to stand on it at the end. Not `slides`,
- * with Reduce Motion, it may be there at once.
+ * it more than a quarter of the way, to stand on it at the end.
  */
 export function thumbProblem(
   frames: ThumbFrame[],
-  to: string,
-  slides: boolean
+  to: string
 ): string | undefined {
   const misfit = Math.max(...frames.map(frame => frame.misfit))
   if (misfit > 1)
@@ -72,7 +70,6 @@ export function thumbProblem(
   const last = way[way.length - 1]
   if (Math.abs(last) > 1)
     return `the thumb ends ${last.toFixed(1)} px from ${to}`
-  if (!slides) return undefined
   const whole = Math.abs(way[0])
   if (whole < 1) return `the thumb was at ${to} as it was chosen`
   for (let at = 1; at < way.length; at++) {

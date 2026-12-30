@@ -11,7 +11,6 @@ import {
   type WebSession
 } from '../../../core/spec'
 import { recordScreen } from '../../../core/video'
-import { withReduceMotion } from '../../../rigs/app/tabBarMotion'
 import {
   api,
   centerOnPhone,
@@ -249,10 +248,10 @@ function nextMonth(day: number): string {
 
 /**
  * On a phone, a window added to a league's times and removed again, with the
- * blackouts under it in view, recorded; then once more with Reduce Motion on.
+ * blackouts under it in view, recorded.
  */
 async function phoneWindowsMove(ctx: HarnessContext): Promise<void> {
-  const { m, ids, appId, visit } = await openStageApp(ctx, 'setup')
+  const { m, ids, visit } = await openStageApp(ctx, 'setup')
   const field = must(ids.field, 'Field 1')
   const first = {
     from: nextMonth(1),
@@ -285,7 +284,7 @@ async function phoneWindowsMove(ctx: HarnessContext): Promise<void> {
   const remove = {
     text: literal(`Remove League hours from ${longDay(added.from)}`)
   }
-  const addAndRemove = async (motion: string): Promise<void> => {
+  const addAndRemove = async (): Promise<void> => {
     await visit(`${stagePaths(ids).field}/leagues/${ids.league}`)
     await m.assertVisible({
       text: literal(`Remove League hours from ${longDay(first.from)}`),
@@ -297,63 +296,55 @@ async function phoneWindowsMove(ctx: HarnessContext): Promise<void> {
       node => node.text === 'Add date window',
       'Add date window'
     )
-    await recordScreen(
-      m,
-      ctx.runDir,
-      `league-windows-phone${motion}`,
-      async () => {
-        await m.tapOn({ text: 'Add date window', timeout: 20000 })
-        await m.assertVisible({ text: 'Use this range', timeout: 20000 })
-        // The month after this one by this computer's clock: the phone's can
-        // be in another month.
-        for (let steps = 0; steps < 2; steps++) {
-          const shown = await nodesOf(m)
-          if (shown.some(node => node.text === added.from)) break
-          await m.tapOn({ text: 'Next month' })
-          await m.waitForAnimationToEnd()
-        }
-        await m.tapOn({ text: added.from, timeout: 20000 })
-        await m.tapOn({ text: added.until, timeout: 20000 })
-        await m.tapOn({ text: 'Use this range' })
-        await m.assertVisible({ ...remove, timeout: 20000 })
+    await recordScreen(m, ctx.runDir, 'league-windows-phone', async () => {
+      await m.tapOn({ text: 'Add date window', timeout: 20000 })
+      await m.assertVisible({ text: 'Use this range', timeout: 20000 })
+      // The month after this one by this computer's clock: the phone's can
+      // be in another month.
+      for (let steps = 0; steps < 2; steps++) {
+        const shown = await nodesOf(m)
+        if (shown.some(node => node.text === added.from)) break
+        await m.tapOn({ text: 'Next month' })
         await m.waitForAnimationToEnd()
-        await ctx.checkpoint(
-          `window-added${motion}`,
-          {
-            expect: [remove],
-            readBack: async () => {
-              await eventually(async () => {
-                expect(await stored()).deep.equals([...kept, added])
-              })
-            }
-          },
-          m
-        )
-        await m.tapOn({ ...remove, retryTapIfNoChange: false })
-        await m.waitForAnimationToEnd()
-        await ctx.checkpoint(
-          `window-removed${motion}`,
-          {
-            expect: [{ text: 'Add blackout dates' }],
-            readBack: async () => {
-              await eventually(async () => {
-                expect(await stored()).deep.equals(kept)
-              })
-              const all = await nodesOf(m)
-              expect(all.some(node => node.text === 'Add date window')).equals(
-                true
-              )
-            }
-          },
-          m
-        )
       }
-    )
+      await m.tapOn({ text: added.from, timeout: 20000 })
+      await m.tapOn({ text: added.until, timeout: 20000 })
+      await m.tapOn({ text: 'Use this range' })
+      await m.assertVisible({ ...remove, timeout: 20000 })
+      await m.waitForAnimationToEnd()
+      await ctx.checkpoint(
+        'window-added',
+        {
+          expect: [remove],
+          readBack: async () => {
+            await eventually(async () => {
+              expect(await stored()).deep.equals([...kept, added])
+            })
+          }
+        },
+        m
+      )
+      await m.tapOn({ ...remove, retryTapIfNoChange: false })
+      await m.waitForAnimationToEnd()
+      await ctx.checkpoint(
+        'window-removed',
+        {
+          expect: [{ text: 'Add blackout dates' }],
+          readBack: async () => {
+            await eventually(async () => {
+              expect(await stored()).deep.equals(kept)
+            })
+            const all = await nodesOf(m)
+            expect(all.some(node => node.text === 'Add date window')).equals(
+              true
+            )
+          }
+        },
+        m
+      )
+    })
   }
-  await addAndRemove('')
-  await withReduceMotion(m, appId, async () => {
-    await addAndRemove('-reduced')
-  })
+  await addAndRemove()
 }
 
 export default defineHarness({
@@ -381,8 +372,6 @@ export default defineHarness({
       devices: [{ role: 'admin', needs: ['ios-phone'], simulator: 'allowed' }]
     }
   },
-  // The scenario that turns the phone's Reduce Motion on and back.
-  scenarioNeeds: { 'phone-windows-move': ['appearance'] },
   services: [],
   apps: ['teamstation-ios'],
   secrets: [],

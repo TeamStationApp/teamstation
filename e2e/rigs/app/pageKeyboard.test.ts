@@ -6,8 +6,6 @@ import {
   between,
   clearOf,
   columnOf,
-  contrastOf,
-  fadeRead,
   fieldsOf,
   iphoneKeyboardTop,
   keyboardFrame,
@@ -23,8 +21,7 @@ import {
   screenBoxOf,
   shiftBetween,
   shownFrame,
-  wentBack,
-  withoutMotion
+  wentBack
 } from './pageKeyboard'
 
 const box = (x: number, y: number, width: number, height: number): any => ({
@@ -218,65 +215,6 @@ describe('what a phone’s tree says of a page', function () {
   })
 })
 
-describe('a phone with its animations removed', function () {
-  const phone = (
-    fail?: (name: string) => Error | undefined
-  ): { calls: string[]; command: (n: string, a: object) => Promise<void> } => {
-    const calls: string[] = []
-    return {
-      calls,
-      command: async (name, args) => {
-        calls.push(`${name} ${JSON.stringify(args)}`)
-        const error = fail?.(name)
-        if (error != null) throw error
-      }
-    }
-  }
-  const SET =
-    'setDeviceEmulation {"mediaFeatures":{"prefers-reduced-motion":"reduce"}}'
-  const RESET = 'resetDeviceEmulation {}'
-  const thrownBy = async (run: Promise<void>): Promise<unknown> =>
-    await run.then(
-      () => undefined,
-      (error: unknown) => error
-    )
-
-  it('has them removed for the action, and put back after it', async () => {
-    const m = phone()
-    await withoutMotion(m, async () => {
-      m.calls.push('action')
-    })
-    expect(m.calls).deep.equals([SET, 'action', RESET])
-  })
-  it('puts them back after an action, or a setting, that failed', async () => {
-    const m = phone()
-    const lost = new Error('lost')
-    const failed = withoutMotion(m, async () => {
-      throw lost
-    })
-    expect(await thrownBy(failed)).equals(lost)
-    expect(m.calls).deep.equals([SET, RESET])
-    const late = new Error('timed out')
-    const slow = phone(name =>
-      name === 'setDeviceEmulation' ? late : undefined
-    )
-    const unset = withoutMotion(slow, async () => {
-      slow.calls.push('action')
-    })
-    expect(await thrownBy(unset)).equals(late)
-    expect(slow.calls).deep.equals([SET, RESET])
-  })
-  it('says so when they were not put back', async () => {
-    const stuck = new Error('stuck')
-    const m = phone(name =>
-      name === 'resetDeviceEmulation' ? stuck : undefined
-    )
-    expect(await thrownBy(withoutMotion(m, async () => undefined))).equals(
-      stuck
-    )
-  })
-})
-
 describe('what a page did in a recording', function () {
   const ROWS = { top: 20, bottom: 220 }
   /** A page of uneven stripes, scrolled `up` rows, `shown` of its contrast. */
@@ -332,95 +270,6 @@ describe('what a page did in a recording', function () {
     expect(wentBack([0, 10, 4, 20], 1)).equals(6)
     expect(wentBack([20, 10, 0], -1)).equals(0)
     expect(wentBack([20, 0, 12], -1)).equals(12)
-  })
-
-  const read = (...frames: Picture[]): ReturnType<typeof fadeRead> =>
-    fadeRead(frames, ROWS)
-  const out = picture(0, 0)
-
-  it('reads a fade between two places', () => {
-    expect(contrastOf(out, ROWS)).equals(0)
-    expect(
-      read(picture(0), picture(0, 0.5), out, picture(30, 0.5), picture(30))
-    ).deep.equals({ faded: 3, least: 0, astray: [] })
-  })
-
-  it('says a page that snaps, or snaps half faded, was never out', () => {
-    expect(read(picture(0), picture(30)).least).equals(1)
-    const half = read(
-      picture(0),
-      picture(0, 0.6),
-      picture(30, 0.6),
-      picture(30)
-    )
-    expect(half.least).within(0.5, 0.7)
-  })
-
-  it('finds a slide, whole or part of the way out or in', () => {
-    const whole = read(...[0, 10, 20, 30].map(up => picture(up)))
-    expect(whole.least).greaterThan(0.9)
-    expect(whole.astray).not.deep.equals([])
-    expect(
-      read(picture(0), picture(10, 0.5), out, picture(30, 0.5), picture(30))
-        .astray
-    ).deep.equals([1])
-    expect(
-      read(picture(0), picture(0, 0.5), out, picture(20, 0.5), picture(30))
-        .astray
-    ).deep.equals([3])
-    expect(
-      read(picture(0), picture(0, 0.5), out, picture(15), picture(30)).astray
-    ).deep.equals([3])
-  })
-
-  it('leaves out the frames at a place where the rows show nothing', () => {
-    const faint = picture(0, 0.02)
-    // The page's own colour, not that of the band the rows are in.
-    const other: Picture = {
-      at: 0,
-      columns: picture(0, 0.01).columns.map(column => column.map(v => v - 20))
-    }
-    expect(
-      read(faint, other, out, picture(30, 0.5), picture(30)).astray
-    ).deep.equals([])
-    expect(
-      read(faint, other, out, picture(20, 0.5), picture(30)).astray
-    ).deep.equals([3])
-    // What little is left of them as the page is out says nothing of the fade.
-    const rest = picture(0, 0.01)
-    expect(contrastOf(rest, ROWS)).greaterThan(contrastOf(faint, ROWS) / 10)
-    expect(read(faint, rest, picture(30, 0.5), picture(30)).least).lessThan(0.1)
-    expect(read(picture(30), rest, faint).least).lessThan(0.1)
-    // Nothing at first: the way in is held against the page when it is out.
-    const gone: Picture = {
-      at: 0,
-      columns: other.columns.map(column => column.map(v => v - 60))
-    }
-    const back: Picture = {
-      at: 0,
-      columns: picture(30).columns.map((column, i) =>
-        column.map((v, y) => Math.round((v + gone.columns[i][y]) / 2))
-      )
-    }
-    expect(read(out, out, gone, back, picture(30)).astray).deep.equals([])
-  })
-
-  it('finds a page that comes back where it was, and then snaps', () => {
-    expect(
-      read(picture(0), out, picture(0, 0.5), picture(0), picture(30)).astray
-    ).deep.equals([2, 3])
-  })
-
-  it('takes a place with more in it, on its way in, as that place', () => {
-    const first = picture(0, 0.5)
-    expect(read(first, out, picture(30, 0.7), picture(30))).deep.equals({
-      faded: 2,
-      least: 0,
-      astray: []
-    })
-    expect(read(first, out, picture(15, 0.7), picture(30)).astray).deep.equals([
-      2
-    ])
   })
 
   it('takes the frames between two times', () => {

@@ -1,6 +1,5 @@
 /** What one change was flagged for, on one element. */
 export interface MotionFinding {
-  pass: 'moving' | 'reduced'
   /** The change, as the scenario names it. */
   label: string
   /** The kind of flag, or `still` for a change no frame saw. */
@@ -12,8 +11,8 @@ export interface MotionFinding {
 /** The run's own marks in a name (a world's nonce), which differ each time. */
 const NONCE = /\b(?=[0-9a-f]*\d)[0-9a-f]{6,}\b/g
 
-const keyOf = ({ pass, label, kind, element }: MotionFinding): string =>
-  [pass, label, kind, element.replace(NONCE, '*')].join('\n')
+const keyOf = ({ label, kind, element }: MotionFinding): string =>
+  [label, kind, element.replace(NONCE, '*')].join('\n')
 
 /**
  * What was found both times a scenario ran. A change that snaps does so

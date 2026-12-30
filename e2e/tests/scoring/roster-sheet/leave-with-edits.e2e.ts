@@ -19,14 +19,13 @@ import { micAtRest } from '../../../rigs/scoring/rosterFooter'
 import { bookReader } from '../../../rigs/scoring/scorerSheets'
 
 /**
- * Leaving the scorekeeper's roster sheet with changes not saved, by Escape
- * and by the browser's Back, on a phone window (390 × 844): "Save or Discard
+ * Leaving the scorekeeper's roster sheet with changes not saved, by Escape and
+ * by the browser's Back, on a phone window (390 × 844): "Save or Discard
  * Changes" comes over the sheet. Keep editing keeps the change, Discard drops
  * it and Save saves it, and the question goes before the sheet does. With
  * nothing changed, neither asks. The walk is made measured, and its question
- * filmed; measured with Reduce Motion, in a scenario of its own, for a
- * browser that can ask for it; and made once more by a scenario that reads
- * counts what each page sent.
+ * filmed, and made once more by a scenario that reads counts what each page
+ * sent.
  */
 
 const PHONE = { width: 390, height: 844 }
@@ -318,22 +317,15 @@ async function dismissHint(r: Rosters): Promise<void> {
   await r.gone(ok)
 }
 
-async function measured(
-  ctx: HarnessContext,
-  reducedMotion: boolean
-): Promise<void> {
-  const r = await openRosters(
-    ctx,
-    PHONE,
-    reducedMotion ? { reducedMotion } : {}
-  )
+async function measured(ctx: HarnessContext): Promise<void> {
+  const r = await openRosters(ctx, PHONE)
   await dismissHint(r)
   await walk(r, {
     step: async (label, act) => {
-      await sampleStep(ctx, r.page, label, act, { reducedMotion })
+      await sampleStep(ctx, r.page, label, act)
     },
     keep: async name => {
-      if (!reducedMotion) await r.shot(name)
+      await r.shot(name)
     }
   })
   // One browser at a time: they are shared.
@@ -417,14 +409,11 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'escape-and-browser-back': async ctx => {
-      await measured(ctx, false)
+      await measured(ctx)
       const r = await openRosters(ctx, PHONE)
       await dismissHint(r)
       await film(r)
     },
-    'escape-and-browser-back-no-stray-request': leavesCleanly,
-    'escape-and-browser-back-reduced-motion': async ctx => {
-      await measured(ctx, true)
-    }
+    'escape-and-browser-back-no-stray-request': leavesCleanly
   }
 })

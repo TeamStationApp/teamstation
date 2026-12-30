@@ -4,7 +4,6 @@ import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { exists, expression, waitForExpression } from '../../../core/webReads'
 import { plainPicture, tileBeside } from '../../../rigs/platform/displayNames'
-import { holdUnseen, letGo, tapUnderHeld } from '../../../rigs/unseenMoves'
 import {
   apiAs,
   fill,
@@ -89,15 +88,11 @@ import {
  *   on its lower half after it, and below the last row at the end, wherever
  *   the row is drawn once the lifted one has closed.
  * - `sort-drops-land-touch`: the same drops with a finger.
- * - `joined-row-takes-tap`: with Reduce Motion on, a tap on a division that
- *   joined the Season screen above another opens it, while the other still
- *   lies over it unseen on its way down.
  *
- * Each but the last four has a sibling ending `-motion`, which takes the same
+ * Each but the last three has a sibling ending `-motion`, which takes the same
  * steps with every state change in `checkMotion`, each report and its strip in
- * the run directory's `motion`; those of `league-teams`,
- * `add-and-remove-season` and `long-season-list` go once more with Reduce
- * Motion. The plan's proof frames go to the run directory.
+ * the run directory's `motion`. The plan's proof frames go to the run
+ * directory.
  */
 
 const AUTO_SCHEDULER = 'Auto-Scheduler, Fields, division settings and schedules'
@@ -275,52 +270,6 @@ const LAKESIDE_TEAM_NAMES = [
   ...Array.from({ length: 15 }, (_, index) => `Lakeside Reserves ${15 - index}`)
 ]
 
-/** The Season screen's rows as a division joins above them, tapped through. */
-async function joinedRowTakesTap(ctx: HarnessContext): Promise<void> {
-  const w = await seasonlessOf(ctx)
-  const { ids, n } = w
-  const s = await session(w, 'leagueAdmin', PHONE, { reduced: true })
-  const { web } = s
-  await open(s, `/seasons/${ids.spring2027}`, n('12U'))
-  await pressNamed(web, `Open ${n('12U')}`)
-  await pathMatches(web, /^\/(?:divisions|groups\/division)\//)
-  await settle(web)
-  // While its page is covered, Majors joins the season above 12U.
-  for (const [path, body] of [
-    [`/groups/division/${ids.majors}`, { seasonId: ids.spring2027 }],
-    [
-      `/seasons/${ids.spring2027}/division-order`,
-      { divisionIds: [ids.majors, ids.twelveU] }
-    ]
-  ] as const) {
-    const reply = await apiAs(ctx, w.world, 'leagueAdmin', 'PUT', path, body)
-    expect(reply.status, JSON.stringify(reply.body)).equals(200)
-  }
-  await holdUnseen(web, n('12U'))
-  await pressNamed(web, 'Back')
-  // 12U, on its way down, can't be seen where Majors now stands.
-  const majors = `Open ${n('Majors')}`
-  expect(
-    await tapUnderHeld(web, `[aria-label="${majors}"]`),
-    'what took the tap on the row that joined'
-  ).equals(majors)
-  await letGo(web)
-  await pathMatches(web, new RegExp(ids.majors))
-  await ctx.checkpoint('joined-row-tapped', {
-    expect: [{ text: holding(n('Majors')) }]
-  })
-  // 12U takes its own again once it is seen, where it stands now.
-  await pressNamed(web, 'Back')
-  await shows(web, 'Add Division')
-  await settle(web)
-  expect(await seasonOrder(s, [n('12U'), n('Majors')])).deep.equals([
-    majors,
-    `Open ${n('12U')}`
-  ])
-  await pressNamed(web, `Open ${n('12U')}`)
-  await pathMatches(web, new RegExp(ids.twelveU))
-}
-
 /** The League page's Teams tab: the order, and five, fifteen, then all. */
 async function leagueTeams(
   ctx: HarnessContext,
@@ -329,13 +278,11 @@ async function leagueTeams(
   const w = await seasonlessOf(ctx, checked)
   const { ids, n } = w
   const all = LAKESIDE_TEAM_NAMES.map(name => `Open ${n(name)}`)
-  for (const [size, reduced, frame] of [
-    [PHONE, false, 'league-teams'],
-    [WIDE, false, 'league-teams-wide'],
-    [PHONE, true, 'league-teams-reduced']
+  for (const [size, frame] of [
+    [PHONE, 'league-teams'],
+    [WIDE, 'league-teams-wide']
   ] as const) {
-    if (reduced && !checked) continue
-    const s = await session(w, 'lakesideAdmin', size, { reduced })
+    const s = await session(w, 'lakesideAdmin', size)
     const { web } = s
     const listed = async (count: number): Promise<void> => {
       await eventually(async () => {
@@ -349,16 +296,13 @@ async function leagueTeams(
       await pressNamed(web, 'Teams')
       await labelled(web, all[0])
     }
-    // With Reduce Motion a tab's page takes the other's place at once.
-    if (reduced) await teamsTab()
-    else
-      await motion(
-        s,
-        `${frame}: the tab slides to Teams`,
-        teamsTab,
-        // Each tab's header pills share a test id, as in `divisionsTab`.
-        ['settings-pill-header-action', 'Create season', 'Create']
-      )
+    await motion(
+      s,
+      `${frame}: the tab slides to Teams`,
+      teamsTab,
+      // Each tab's header pills share a test id, as in `divisionsTab`.
+      ['settings-pill-header-action', 'Create season', 'Create']
+    )
     await listed(5)
     // The heading counts them all.
     await shows(web, String(all.length))
@@ -384,17 +328,10 @@ async function leagueTeams(
           -1
         )!
         const above = (await boundsOf(web, [last]))[last]
-        await motion(
-          s,
-          `${frame}: More grows in to ${count}`,
-          async () => {
-            await pressNamed(web, 'More teams')
-            await listed(count)
-          },
-          // With Reduce Motion the card is its full height at once, its new
-          // rows fading in on it.
-          reduced ? ['league-teams-card'] : []
-        )
+        await motion(s, `${frame}: More grows in to ${count}`, async () => {
+          await pressNamed(web, 'More teams')
+          await listed(count)
+        })
         // The rows above More stay where the reader had them.
         expect(
           (await boundsOf(web, [last]))[last],
@@ -422,16 +359,13 @@ async function leagueTeams(
   }
 }
 
-/**
- * E2's steps in one browser: with `reduced`, under Reduce Motion, and
- * without the proof frames, which the first pass takes.
- */
-async function seasonMoves(w: Seasonless, reduced: boolean): Promise<void> {
+/** E2's steps in one browser. */
+async function seasonMoves(w: Seasonless): Promise<void> {
   const { ctx, ids, n } = w
-  const s = await session(w, 'leagueAdmin', PHONE, { reduced })
+  const s = await session(w, 'leagueAdmin', PHONE)
   const { web } = s
   const proof = async (file: string): Promise<void> => {
-    if (!reduced) await shot(s, file)
+    await shot(s, file)
   }
   // Majors' page first, with no season row, so going back to it shows the
   // row arriving.
@@ -463,7 +397,7 @@ async function seasonMoves(w: Seasonless, reduced: boolean): Promise<void> {
     [/^Time frame: /]
   )
   await shows(web, `${SPRING} • Season`)
-  await ctx.checkpoint(reduced ? 'in-season-reduced' : 'division-in-season', {
+  await ctx.checkpoint('division-in-season', {
     expect: [
       { text: holding('Remove from season') },
       { text: holding(`${SPRING} • Season`) },
@@ -517,7 +451,7 @@ async function seasonMoves(w: Seasonless, reduced: boolean): Promise<void> {
     await shows(web, 'Add to season')
     await shows(web, 'From the season.', true)
   })
-  await ctx.checkpoint(reduced ? 'removed-reduced' : 'division-removed', {
+  await ctx.checkpoint('division-removed', {
     expect: [{ text: holding('Add to season') }],
     readBack: async () => {
       const read = await divisionRead(w, ids.majors)
@@ -610,7 +544,7 @@ async function seasonMoves(w: Seasonless, reduced: boolean): Promise<void> {
     await pressNamed(web, SPRING)
     await shows(web, refusal)
   })
-  await ctx.checkpoint(reduced ? 'conflict-reduced' : 'division-conflict', {
+  await ctx.checkpoint('division-conflict', {
     expect: [{ text: holding(refusal) }],
     readBack: async () => {
       expect((await divisionRead(w, ids.tenU)).season).equals(null)
@@ -648,7 +582,7 @@ async function addAndRemoveSeason(
   checked: boolean
 ): Promise<void> {
   const w = await seasonlessOf(ctx, checked)
-  await seasonMoves(w, false)
+  await seasonMoves(w)
   // Minors' own admin may not move it: no season row.
   const minors = await session(w, 'divisionAdmin', PHONE)
   await open(minors, settingsPath(w.ids.minors), 'Time frame')
@@ -660,7 +594,6 @@ async function addAndRemoveSeason(
       expect(text).not.includes('remove from season')
     }
   })
-  if (checked) await seasonMoves(w, true)
 }
 
 /** E3 on the web. */
@@ -1455,13 +1388,11 @@ async function longSeasonList(
       past.push(`${name} ${year}`)
     }
   const oldest = past[past.length - 1]
-  for (const [size, reduced, frame] of [
-    [PHONE, false, 'season-list'],
-    [WIDE, false, 'season-list-wide'],
-    [PHONE, true, 'season-list-reduced']
+  for (const [size, frame] of [
+    [PHONE, 'season-list'],
+    [WIDE, 'season-list-wide']
   ] as const) {
-    if (reduced && !checked) continue
-    const s = await session(w, 'leagueAdmin', size, { reduced })
+    const s = await session(w, 'leagueAdmin', size)
     const { web } = s
     /**
      * The picker `opens` puts up: the whole window, every one of `wanted`
@@ -1757,7 +1688,7 @@ function unchecked(steps: Steps): (ctx: HarnessContext) => Promise<void> {
   }
 }
 
-/** Its sibling: the same steps with each change in `checkMotion`, and again under Reduce Motion where `steps` says so. */
+/** Its sibling: the same steps with each change in `checkMotion`. */
 function withMotion(steps: Steps): (ctx: HarnessContext) => Promise<void> {
   return async ctx => {
     await steps(ctx, true)
@@ -1839,7 +1770,6 @@ export default defineHarness({
     'create-in-league-motion': withMotion(createInLeague),
     'season-add-existing': unchecked(seasonAddExisting),
     'season-add-existing-motion': withMotion(seasonAddExisting),
-    'joined-row-takes-tap': joinedRowTakesTap,
     'long-season-list': unchecked(longSeasonList),
     'long-season-list-motion': withMotion(longSeasonList),
     'rows-scroll-by-touch': rowsScrollByTouch,

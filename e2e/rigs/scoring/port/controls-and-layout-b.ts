@@ -1,5 +1,4 @@
 import type { FixtureManifest } from '../../../core/fixtures'
-import { emulateMedia } from '../../../core/meshSession'
 import { BlockedError } from '../../../core/result'
 import type { HarnessContext, WebSession } from '../../../core/spec'
 import type { Page } from '../../../core/web'
@@ -259,13 +258,6 @@ export async function resize(
   await s.page.evaluate(
     'new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))'
   )
-}
-
-/** The browser's motion setting, as a person sets it on their device. */
-export async function reducedMotion(s: Screen, on: boolean): Promise<void> {
-  await emulateMedia(s.m, {
-    'prefers-reduced-motion': on ? 'reduce' : 'no-preference'
-  })
 }
 
 /** The value of `body`, run in the page with the field's three.js state in scope. */

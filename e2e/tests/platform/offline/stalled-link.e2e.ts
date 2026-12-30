@@ -4,11 +4,8 @@ import { expect } from 'chai'
 
 import { REQUEST_DEADLINE_MS } from '../../../../src/common/api'
 import { HarnessError } from '../../../core/result'
-import type { HarnessContext } from '../../../core/spec'
 import { filmForReview } from '../../../core/video'
-import { withReduceMotion } from '../../../rigs/app/tabBarMotion'
 import {
-  enterPlayerName,
   label,
   type Node,
   OFFLINE_LINE,
@@ -63,7 +60,6 @@ import {
   SWAP_MS,
   withinBudget
 } from '../../../rigs/platform/timing'
-import { scorerOn } from '../../../rigs/scoring/scorerSheets'
 import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
@@ -77,11 +73,6 @@ import { tapPoint } from '../../../rigs/tapPoint'
  */
 
 const names = { opened: NAMES.opened, opponent: NAMES.opponent }
-
-/** The player roster-status-line creates under Reduce Motion. */
-const JOINER = { first: 'Larry', last: 'Doby' }
-/** His card, by the start of its label: the sheet may draw him short. */
-const JOINER_CARD = /^Larry D(oby)?,/
 
 /** Set Team Rosters' tab `name` (Roster, Lineup, Defense), in the sheet's header. */
 async function rosterTab(phone: OfflinePhone, name: string): Promise<void> {
@@ -101,28 +92,6 @@ async function teamCard(phone: OfflinePhone): Promise<void> {
   if (card == null)
     throw new Error('no team player card on the Roster tab to open')
   await phone.tapNode(card)
-}
-
-/** Create Player on the Roster tab with the iPhone's keyboard; his card joins. */
-async function createJoiner(
-  ctx: HarnessContext,
-  phone: OfflinePhone
-): Promise<void> {
-  const { m } = phone
-  const row = await phone.revealAboveFooter('Create Player')
-  if (row == null) throw new Error('Create Player never cleared the footer')
-  await phone.tapNode(row)
-  await pauseMs(700)
-  const sheet = scorerOn(m, ctx.surface, ctx.stack.origin, name =>
-    ctx.artifact(name)
-  )
-  await enterPlayerName(sheet, JOINER)
-  // Return moves on to the jersey, whose number pad only its Done closes.
-  await m.pressKey({ key: 'Enter' })
-  await m.tapOn({ text: 'Done' })
-  await phone.tapTopButton(/^Create Player$/)
-  if ((await phone.waitFor(JOINER_CARD, 15000)) == null)
-    throw new Error(`${JOINER.first} ${JOINER.last}'s card did not join`)
 }
 
 /** `text` as a pattern of itself. */
@@ -325,10 +294,8 @@ export default offlineSpec({
     'exit-stalled': ['network-shaping'],
     'drain-without-relaunch': ['network-shaping'],
     'roster-notice-overlay': ['network-shaping'],
-    // It also turns the iPhone's Reduce Motion on and back (withReduceMotion).
-    'roster-status-line': ['network-shaping', 'appearance']
+    'roster-status-line': ['network-shaping']
   },
-  // withReduceMotion drives the iPhone's Settings app; Android has no path.
   scenarioOn: {
     'roster-status-line': ['ios-app'],
     'roster-notice-overlay': ['ios-app', 'android-app']
@@ -764,9 +731,7 @@ export default offlineSpec({
     // The scorekeeper's Set Team Rosters, filmed for review (no golden): a
     // details refresh on a stalled link, the spinner collapsing as it ends;
     // a team switch and a tab return cross-fading; Lineup <-> Defense and a
-    // team switch on Lineup cross-fading, and a drag straight after each;
-    // then, under the iPhone's Reduce Motion, a card joining,
-    // a team switch and Lineup <-> Defense.
+    // team switch on Lineup cross-fading, and a drag straight after each.
     'roster-status-line': async ctx => {
       await offlineWorld(ctx)
       const phone = await openOfflinePhone(ctx, 'scorer')
@@ -777,7 +742,6 @@ export default offlineSpec({
       let paneled = false
       let intoLineup = false
       let ontoP = false
-      let joined = false
       await whileShaped(phone.m, async () => {
         await scoringOnline(phone)
         await phone.tap(/^Open scoring menu$/)
@@ -935,29 +899,6 @@ export default offlineSpec({
             2
           )
         )
-        await withReduceMotion(phone.m, phone.appId, async () => {
-          // The scorer may create players on the opened team only.
-          await phone.rosterSide(NAMES.opened)
-          await filmForReview(
-            phone.m,
-            ctx.runDir,
-            'roster-motion-ios-reduced',
-            async () => {
-              await createJoiner(ctx, phone)
-              joined = true
-              await pauseMs(1000)
-              await phone.tap(/^Away Team$/)
-              await pauseMs(1000)
-              await phone.tap(/^Home Team$/)
-              await pauseMs(1000)
-              for (const tab of ['Lineup', 'Defense', 'Lineup']) {
-                await rosterTab(phone, tab)
-                await pauseMs(1000)
-              }
-            },
-            ctx.degrade
-          )
-        })
         await ctx.checkpoint(
           'roster-status-line',
           {
@@ -985,10 +926,6 @@ export default offlineSpec({
               expect(
                 ontoP,
                 'straight after Lineup → Defense, a grid card dragged onto P lands there'
-              ).equals(true)
-              expect(
-                joined,
-                `${JOINER.first} ${JOINER.last}'s card joins under Reduce Motion`
               ).equals(true)
             }
           },

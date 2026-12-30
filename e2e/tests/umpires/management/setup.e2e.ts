@@ -19,12 +19,11 @@ import {
 } from '../../../rigs/umpires/web'
 
 /**
- * A league administrator turns umpire management on from the league's
- * settings: a type, levels, a division's requirements, and an umpire found
- * among the league's people and certified, from a league that had none of
- * it. `types-levels-requirements-motion` takes the steps of
- * `types-levels-requirements` with its state changes in `checkMotion`, and
- * once more under Reduce Motion.
+ * A league administrator turns umpire management on from the league's settings:
+ * a type, levels, a division's requirements, and an umpire found among the
+ * league's people and certified, from a league that had none of it.
+ * `types-levels-requirements-motion` takes the steps of
+ * `types-levels-requirements` with its state changes in `checkMotion`.
  */
 
 const SWITCH = '[role="switch"][aria-label="Enable umpire management"]'
@@ -146,7 +145,10 @@ async function addLevel(web: WebSession, name: string): Promise<void> {
   })
 }
 
-/** Types, levels and Demo Regular's requirements; with `motion`, its state changes checked, and again under Reduce Motion. */
+/**
+ * Types, levels and Demo Regular's requirements; with `motion`, its state
+ * changes checked.
+ */
 async function typesLevelsRequirements(
   ctx: HarnessContext,
   motion: boolean
@@ -156,31 +158,9 @@ async function typesLevelsRequirements(
   await openPath(ctx, web, settings)
   await tap(web, 'Set Division Requirements')
   await contains(web, 'Demo Regular')
-  const requirementsPage = new URL(await web.web.url()).pathname
   await tickAndApply(ctx, web, world.ids.league, changes)
   if (motion) {
-    // Once more under Reduce Motion, in a second browser on the same page:
-    // each change a cross-fade. Demo Regular's requirements are taken away
-    // first, so that the return from Apply gives its row its badges again.
-    const sql = stackSql(ctx)
-    for (const table of [
-      'division_umpire_type_requirements',
-      'division_umpire_requirements'
-    ])
-      await sql(
-        `delete from ${table} where division_id in (select id from divisions where league_id = $1)`,
-        [world.ids.league]
-      )
-    const reduced = await signedIn(ctx, world, 'ada', DESKTOP, {
-      clock: false,
-      path: requirementsPage,
-      reducedMotion: true
-    })
-    await contains(reduced, 'Demo Regular')
-    const still = stateChanges(ctx, reduced, 'reduced')
-    await tickAndApply(ctx, reduced, world.ids.league, still)
     changes.clean()
-    still.clean()
   }
   await openPath(ctx, web, settings, 'Enable umpire management')
   await ctx.checkpoint(

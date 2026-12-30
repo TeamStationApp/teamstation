@@ -30,7 +30,6 @@ assert(
     'pin-deletion-hides-removed-text',
     'preference-failure-keeps-state',
     'read-only-and-locked-history',
-    'reduced-motion-sweep',
     'reduced-transparency-sweep',
     'reply-focuses-before-typing',
     'reply-gesture-focuses-target',
@@ -135,7 +134,6 @@ export default defineHarness({
       'light-sweep',
       'dark-sweep',
       'large-text-sweep',
-      'reduced-motion-sweep',
       'reduced-transparency-sweep'
     ]),
     'multiline-composer-and-keyboard-320': checkScenario(

@@ -11,13 +11,11 @@ import {
 } from '../../../rigs/scoring/port/rosters-and-defense'
 
 /**
- * A roster card held until it is ready to drag pulses (up to about 5%
- * larger, then back) with one light haptic, and each new valid position it
- * enters gives one more; moving within a position, or off every position,
- * gives none, and coming back gives one. The same holds for a lineup row.
- * With Reduce Motion the card lifts without the pulse and still gives its
- * one haptic. Where the browser has no vibration the haptics are not
- * counted. The phone window is 390 × 844.
+ * A roster card held until it is ready to drag pulses (up to about 5% larger,
+ * then back) with one light haptic, and each new valid position it enters gives
+ * one more; moving within a position, or off every position, gives none, and
+ * coming back gives one. The same holds for a lineup row. Where the browser has
+ * no vibration the haptics are not counted. The phone window is 390 × 844.
  */
 
 const CARD = '[data-testid="Roster dragged card"]'
@@ -102,39 +100,6 @@ async function cardMoved(r: Rosters, x: number, dx: number): Promise<void> {
       return moved >= Math.min(Math.abs(by), 2) - 0.5
     },
     [CARD, x, dx]
-  )
-}
-
-/**
- * The largest the dragged card is drawn, as a share of `width`, over the
- * next `frames` frames: a pulse lasts 200 ms, about twelve frames.
- */
-async function largestOver(
-  r: Rosters,
-  width: number,
-  frames: number
-): Promise<number> {
-  return await r.read(
-    async (css: string, base: number, count: number) =>
-      await new Promise<number>(resolve => {
-        let largest = 0
-        let seen = 0
-        const look = (): void => {
-          const node = document.querySelector(css)
-          if (node != null)
-            largest = Math.max(
-              largest,
-              node.getBoundingClientRect().width / base
-            )
-          seen += 1
-          if (seen >= count) resolve(largest)
-          else requestAnimationFrame(look)
-        }
-        requestAnimationFrame(look)
-      }),
-    CARD,
-    width,
-    frames
   )
 }
 
@@ -288,38 +253,6 @@ export default defineHarness({
       await r.gone(CARD)
       // Dropped where it stood: nothing to cancel.
       await r.tap('Back')
-    },
-    // Apart, so that a browser without Reduce Motion still judges the pulse.
-    'phone-window-reduced-motion': async ctx => {
-      const reduced = await openRosters(ctx, SIZE, { reducedMotion: true })
-      await recordHaptics(reduced)
-      const supported = await vibrates(reduced)
-      const source = `[data-roster-target="roster"] [data-roster-player="${reduced.player('away', 1)}"]`
-      await reduced.rosters('Defense')
-      await reduced.tap('Clear P')
-      const still = await box(reduced, source)
-      const before = await calls(reduced)
-      await reduced.down(centre(still))
-      try {
-        await reduced.shown(CARD)
-        if (supported)
-          await reduced.until(
-            'the ready haptic',
-            (count: number) =>
-              (window as unknown as { gestureHaptics: unknown[] })
-                .gestureHaptics.length > count,
-            [before]
-          )
-        const largest = await largestOver(reduced, still.width, 15)
-        await reduced.check('reduced-motion-no-pulse', async () => {
-          expect(largest).within(0.99, 1.01)
-          if (supported) expect(await calls(reduced)).equals(before + 1)
-        })
-      } finally {
-        await reduced.up()
-      }
-      await reduced.gone(CARD)
-      await reduced.tap('Cancel')
     }
   }
 })

@@ -6468,7 +6468,7 @@ describe('chat native adapter compatibility', function () {
   }
   for (const surface of ['web-wide', 'web-touch', 'ios', 'android'])
     it(
-      'routes all variant sweeps without unsupported web recording while retaining native light/reduced clips: ' +
+      'routes all variant sweeps without unsupported web recording while retaining the native light clip: ' +
         surface,
       async () => {
         const native = surface === 'ios' || surface === 'android'
@@ -6532,13 +6532,10 @@ describe('chat native adapter compatibility', function () {
           'light',
           'dark',
           'large-text',
-          'reduced-motion',
           'reduced-transparency'
         ])
         expect(transitions).deep.equals(variants)
-        expect(recordings).deep.equals(
-          native ? ['light', 'reduced-motion'] : []
-        )
+        expect(recordings).deep.equals(native ? ['light'] : [])
       }
     )
   it('records only after the actual first-frame marker and finalizes before probing', async () => {

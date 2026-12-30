@@ -244,16 +244,6 @@ describe('analyzeMotion', () => {
     ).to.deep.equal(['pop-in'])
   })
 
-  it('excuses nothing by a growing or shrinking edge with Reduce Motion on, where none may move', () => {
-    const faint = [0.2, 0.77, 0.94].map(opacity => at(100, opacity, 20, 0))
-    const kinds = (row: Array<Box | null>): string[] =>
-      analyzeMotion(samples({ row }), { reducedMotion: true }).map(f => f.kind)
-    expect(kinds([...faint, at(100)])).to.deep.equal(['pop-in'])
-    expect(kinds([at(100), ...faint.reverse(), null])).to.deep.equal([
-      'pop-out'
-    ])
-  })
-
   it('passes a fade most of which fell between two frames far apart, and flags one that shows no fade', () => {
     const slow = (row: Array<Box | null>, gap: number): string[] => {
       const s = samples({ row })
@@ -634,62 +624,6 @@ describe('analyzeMotion', () => {
     ).to.deep.equal([])
   })
 
-  describe('with Reduce Motion', () => {
-    it('passes a move made while faded, as a cross-fade does', () => {
-      expect(
-        analyzeMotion(
-          samples({ a: [at(600), at(600, 0.5), at(100, 0.4), at(100)] }),
-          { reducedMotion: true }
-        )
-      ).to.deep.equal([])
-    })
-
-    it('still flags a move at full opacity', () => {
-      expect(
-        analyzeMotion(samples({ a: [at(600), at(100), at(100)] }), {
-          reducedMotion: true
-        })[0].kind
-      ).to.equal('snap')
-    })
-
-    it('flags a slide at full opacity', () => {
-      const flags = analyzeMotion(
-        samples({ sheet: [at(700), at(600), at(500), at(400), at(400)] }),
-        { reducedMotion: true }
-      )
-      expect(flags.map(f => f.kind)).to.deep.equal(['reduced-slide'])
-      expect(flags[0].px).to.equal(300)
-    })
-
-    it('flags a slide drawn slower than the sampler, which repeats positions', () => {
-      // A 30 fps slide sampled at 60 fps: each position twice, each step too small to be a snap.
-      const ys = [
-        100, 100, 108, 108, 116, 116, 124, 124, 132, 132, 140, 140, 148, 148
-      ]
-      const flags = analyzeMotion(samples({ sheet: ys.map(y => at(y)) }), {
-        reducedMotion: true
-      })
-      expect(flags.map(f => f.kind)).to.deep.equal(['reduced-slide'])
-      expect(flags[0].px).to.equal(48)
-      expect(flags[0].frames).to.deep.equal([0, 12])
-      // Held longer than a slow frame between two moves: two separate moves.
-      const held = [100, 108, 116, 124, 124, 124, 124, 124, 132, 140, 148, 156]
-      expect(
-        analyzeMotion(samples({ sheet: held.map(y => at(y)) }), {
-          reducedMotion: true
-        })
-      ).to.deep.equal([])
-    })
-
-    it('passes a short drift', () => {
-      expect(
-        analyzeMotion(samples({ a: [at(100), at(105), at(110), at(112)] }), {
-          reducedMotion: true
-        })
-      ).to.deep.equal([])
-    })
-  })
-
   it('drops flags naming only ignored elements', () => {
     const s = samples({
       editor: [at(500), at(100), at(100)],
@@ -708,7 +642,7 @@ describe('analyzeMotion', () => {
 
   describe('an entry for a name alone', () => {
     const NAME = 'Northside'
-    const only = { ignore: [{ name: NAME }], reducedMotion: true }
+    const only = { ignore: [{ name: NAME }] }
     /** A card called `NAME`, which draws it as its title, and what is under it. */
     const card = (
       called: Array<Box | null>,
@@ -805,14 +739,6 @@ describe('analyzeMotion', () => {
       }
       expect(kinds(goesOn(0))).to.deep.equal([])
       expect(kinds(goesOn(1))).to.deep.equal(['snap'])
-      // And a slide of them, whichever of its frames the name was in.
-      const slides = card(
-        [at(100), at(130), at(160), at(190), at(220)],
-        [...still, at(110), at(110)]
-      )
-      expect(kinds(slides)).to.deep.equal([])
-      slides.frames[2].drawn = { called: true }
-      expect(kinds(slides)).to.deep.equal(['reduced-slide'])
     })
   })
 

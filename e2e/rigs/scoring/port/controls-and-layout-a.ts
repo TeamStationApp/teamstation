@@ -1,5 +1,4 @@
 import type { FixtureManifest } from '../../../core/fixtures'
-import { emulateMedia } from '../../../core/meshSession'
 import { BlockedError } from '../../../core/result'
 import type { HarnessContext, WebSession } from '../../../core/spec'
 import type { Page } from '../../../core/web'
@@ -342,13 +341,6 @@ export class ScoringField {
         await this.m.pointerUp({ ...type })
       }
     }
-  }
-
-  /** Sets the browser's reduced-motion preference, as the viewer's system would. */
-  async reducedMotion(on: boolean): Promise<void> {
-    await emulateMedia(this.session.m, {
-      'prefers-reduced-motion': on ? 'reduce' : 'no-preference'
-    })
   }
 
   /** A picture of the screen in the run directory. */
