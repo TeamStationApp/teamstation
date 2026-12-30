@@ -232,6 +232,19 @@ tasks.register('chatKeysCoverage', JacocoReport) {
     }
 }
 
+// The text field's lines (SteadyTextInput.kt) and its registration, from their JVM tests.
+tasks.register('steadyTextInputCoverage', JacocoReport) {
+    dependsOn 'testDebugUnitTest'
+    executionData.from(layout.buildDirectory.file('outputs/unit_test_code_coverage/debugUnitTest/testDebugUnitTest.exec'))
+    executionData.from(layout.buildDirectory.file('jacoco/testDebugUnitTest.exec'))
+    sourceDirectories.from(file('src/main/java'))
+    classDirectories.from(fileTree(layout.buildDirectory.dir('tmp/kotlin-classes/debug')) {
+        include 'app/teamstation/app/textinput/**'
+        include 'app/teamstation/app/MainApplication*'
+    })
+    reports { xml.required = true }
+}
+
 // The browser bridge's JUnit coverage, plus optional execution data from the selected device.
 tasks.register('chatBrowserCoverage', JacocoReport) {
     dependsOn 'testDebugUnitTest'

@@ -16,6 +16,7 @@ import app.teamstation.app.push.PushPackage
 import app.teamstation.app.qrscanner.QrScannerPackage
 import app.teamstation.app.sponsormedia.SponsorMediaPackage
 import app.teamstation.app.stream.PhoneStreamPackage
+import app.teamstation.app.textinput.SteadyTextInputPackage
 import app.teamstation.app.video.LivePlaylistPatience
 import app.teamstation.app.walkup.DictationMicrophonePackage
 import app.teamstation.app.walkup.WalkUpMusicPackage
@@ -38,6 +39,8 @@ class MainApplication : Application(), ReactApplication {
 
   internal fun reactPackages(): List<ReactPackage> =
     PackageList(this).packages.apply {
+      // Ahead of React Native's own, whose text field it answers for.
+      add(0, SteadyTextInputPackage())
       // Expo's modules are linked by `expo-autolinking`, not by React
       // Native's autolinking, so they are added by hand.
       add(ExpoModulesPackage())
