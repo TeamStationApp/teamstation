@@ -27,7 +27,6 @@ import {
   easeOutCubic,
   ENTER_MS,
   EXIT_MS,
-  FRAME_MS,
   REDUCED_MS,
   STALL_MS,
   steadyTiming,
@@ -205,6 +204,11 @@ export function Expanding({
    */
   const [pin, setPin] = useState<number | null>(null)
   const pinned = useRef(false)
+  /**
+   * With a `gentle` resize, how much of its time has gone since another key
+   * came, 0 to 1, on the clock of whatever else that change moves.
+   */
+  const gone = useSharedValue(0)
   /** The content's height, laid out while pinned: what it eases to next. */
   const pending = useRef<number | undefined>(undefined)
   const [pinnedOn, setPinnedOn] = useState(resizeOn)
@@ -323,8 +327,8 @@ export function Expanding({
   /**
    * Eases from the height it shows to `height`. A content that changes on
    * every frame, as a row in it grows or collapses, moves the height on with it.
-   * `late` is how long after the change it starts: a `gentle` one makes that
-   * up, so it runs beside, and ends with, what the change moved at once.
+   * `late` is how much of its time went before it could start, 0 to 1: a
+   * `gentle` one joins there, and ends with what the change moved at once.
    */
   const ease = (height: number, late = 0): void => {
     easedOn.current = keyed.current
@@ -334,9 +338,8 @@ export function Expanding({
     held.value = steadyTiming(
       height,
       {
-        duration: resize === 'gentle' ? enterMs - late : enterMs,
-        easing:
-          resize === 'gentle' ? easeInOutFrom(late / enterMs) : easeOutCubic
+        duration: enterMs * (1 - late),
+        easing: resize === 'gentle' ? easeInOutFrom(late) : easeOutCubic
       },
       finished => {
         'worklet'
@@ -352,6 +355,13 @@ export function Expanding({
   useLayoutEffect(() => {
     if (pin !== null) {
       pinned.current = true
+      if (resize === 'gentle') {
+        gone.value = 0
+        gone.value = steadyTiming(1, {
+          duration: enterMs,
+          easing: Easing.linear
+        })
+      }
       if (Platform.OS === 'web') {
         // On the page's one thread the view is drawn at it early in the next
         // frame, before what asks for that frame after it.
@@ -374,8 +384,8 @@ export function Expanding({
     const height = pending.current
     pending.current = undefined
     if (height === undefined) rest()
-    // The pin took a frame to hand over.
-    else ease(height, FRAME_MS)
+    // The pin took a frame or more to hand over.
+    else ease(height, resize === 'gentle' ? Math.min(gone.value, 0.5) : 0)
     // Only a pin that comes or goes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pin])

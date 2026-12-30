@@ -182,7 +182,7 @@ async function inView(run: MotionRun, parts: string[]): Promise<void> {
           ]
     })
   }, parts)
-  expect(out, 'parts out of view').deep.eq([])
+  expect(out, `parts out of view: ${out.join('; ')}`).deep.eq([])
 }
 
 /** The selector of a player's row in the pool. */
@@ -743,7 +743,8 @@ async function lastPick(
   }
   const BLOCK = '[data-testid="draft-turn-block"]'
   const stays = [oldest, 'Draft settings']
-  await reveal(run, { css: HISTORY })
+  // Its top, for the pool's row above it is to be on the screen too.
+  await reveal(run, { css: `${HISTORY} [role="tablist"]` })
   await atRest(run)
   await inView(run, [poolRow(order[0]), ...stays])
   const label = 'the pick that empties the pool takes the turn away'

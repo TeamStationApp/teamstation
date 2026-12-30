@@ -51,7 +51,7 @@ export function easeInOutCubic(t: number): number {
 }
 
 /** One frame of a page or screen that keeps up, in milliseconds. */
-export const FRAME_MS = 1000 / 60
+const FRAME_MS = 1000 / 60
 /** The most of an animation one frame may use up: 30 frames a second. */
 const FRAME_CAP_MS = 34
 
