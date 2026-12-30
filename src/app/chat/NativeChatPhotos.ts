@@ -1,6 +1,13 @@
 import type { CodegenTypes, TurboModule } from 'react-native'
 import { TurboModuleRegistry } from 'react-native'
 
+/** A photo's file in the app's cache, and what the library calls it. */
+export interface SavedPhoto {
+  path: string
+  name: string
+  contentType: string
+}
+
 export interface Spec extends TurboModule {
   /**
    * Opens the system's share sheet on a file in the app's cache, and answers
@@ -22,5 +29,12 @@ export interface Spec extends TurboModule {
    * anything. Not until it is told so.
    */
   allowCopy: (allowed: boolean) => void
+  /**
+   * Whether photos may be added to the library. An iPhone asks the person the
+   * first time, for adding alone.
+   */
+  requestSave: () => Promise<boolean>
+  /** Adds the photos to the library, in this order: all of them, or none. */
+  savePhotos: (photos: SavedPhoto[]) => Promise<void>
 }
 export default TurboModuleRegistry.get<Spec>('TSChatPhotos')

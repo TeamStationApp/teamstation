@@ -300,7 +300,8 @@ describe('the live-origin Space fixture', function () {
   })
 
   it('lists and deletes recordings larger than the whole-file read limit', async function () {
-    this.timeout(60000)
+    // Two gigabytes are read for its hash.
+    this.timeout(180000)
     const prefix = 'videos/vid_large/'
     const key = `${prefix}video.mp4`
     await mkdir(join(dir, prefix), { recursive: true })
