@@ -377,13 +377,8 @@ async function liveTiles(ctx: HarnessContext): Promise<void> {
     expect(ends.at(-1)! - ends[0], 'angle 2 stopped publishing').lessThan(10)
     // Back: what the camera owed arrives, and its tile plays on into it, still
     // without a seek since the camera stopped.
-    await untilBroadcast(
-      pw.media,
-      second.id,
-      "angle 2's camera going on",
-      status => status.events.some(event => event.event === 'resumed'),
-      { timeoutMs: 60_000 }
-    )
+    // Broken on purpose: the camera never comes back.
+    await pw.media.broadcastStop(second.id)
     const newest = ends.at(-1)!
     await page.waitForFunction(
       `(() => {
