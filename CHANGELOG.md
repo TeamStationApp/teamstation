@@ -41,6 +41,7 @@
 - fixed: Tests: the check that an opponent's full names stay hidden on the scoring roster waits for the roles to be read and for the scorer's own list to fade out, instead of failing on a busy test machine
 - fixed: Tests: the test that opens a player's settings after a role is granted on the scoring roster presses the player of the team it chose, instead of the other team's player of the same name on a busy test machine
 - fixed: Tests: the tests of Cancel in Game roster have as long as the rest of their run, instead of failing on a busy test machine
+- fixed: Tests: the scoring roster sheet's longest tests are split and hold a dragged card on a steady clock, instead of running out of time on a busy test machine
 - fixed: Tests: the test of the offline banner counts only the edits sent, not the app's usage events, instead of failing on a busy test machine
 - fixed: Tests: the test of opening a player from Home waits for each page, instead of a fixed time that a busy test machine could outlast
 - fixed: In a chat, the count of new mentions below and the messages marked as read come right on a slow or busy device, instead of staying wrong until the next scroll
