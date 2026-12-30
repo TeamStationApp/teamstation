@@ -165,6 +165,7 @@ const tsSuites = [
   'src/server/routes/devicePreviews.integration.test.ts',
   // Fixes M2: a division is dates, scheduled in each field’s local time.
   'src/common/eventTime.test.ts',
+  'src/common/timeRange.test.ts',
   'src/common/divisionScheduling.test.ts',
   // A division's standings, with its crossovers' sides.
   'src/common/divisionStandings.test.ts',
