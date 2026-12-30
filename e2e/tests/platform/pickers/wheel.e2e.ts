@@ -392,9 +392,10 @@ export default defineHarness({
       else if (ctx.surface === 'android-app')
         await pinToPixel(p.m, 'Player Name Privacy.*', {
           header: ['Back'],
-          // Where the pinned pictures have it, in pixels: 676 on the cloud
-          // phone's taller screen.
-          drawnAt: phoneScreen(await p.nodes())?.height === 2424 ? 676 : 578
+          // Where the pinned pictures have it, in pixels: 676 on the taller
+          // screens, where the page ends before the row gets up to 578.
+          drawnAt:
+            (phoneScreen(await p.nodes())?.height ?? 0) >= 2400 ? 676 : 578
         })
       // Under the dialog no mask reaches the coach's avatar, tinted from his
       // id: its place is read while the page is still in the tree.
@@ -450,25 +451,27 @@ export default defineHarness({
           await p.tapId('player-name-privacy-1')
           await p.tapId('player-name-privacy-2')
         }
-        await ctx.checkpoint('privacy-open', {
-          expect: [{ text: 'Show players as.*' }, { text: 'Use' }],
-          readBack: async () => {
-            if (p.web == null) return
-            // The button's shadow reaches 11 px past it.
-            for (const [side, room] of Object.entries(await roomOfUse(p.web)))
-              expect(room, `the room ${side} of Use`).at.least(16)
-          },
-          golden: {
-            ...(await p.golden()),
-            ...(avatar == null
-              ? {}
-              : {
-                  excludeAndroidStatusBar: true,
-                  exclude: [avatar],
-                  reason:
-                    'the phone moves its own navigation buttons a few pixels from time to time, to spare its screen'
-                })
-          }
+        await onItsLayout(p, async () => {
+          await ctx.checkpoint('privacy-open', {
+            expect: [{ text: 'Show players as.*' }, { text: 'Use' }],
+            readBack: async () => {
+              if (p.web == null) return
+              // The button's shadow reaches 11 px past it.
+              for (const [side, room] of Object.entries(await roomOfUse(p.web)))
+                expect(room, `the room ${side} of Use`).at.least(16)
+            },
+            golden: {
+              ...(await p.golden()),
+              ...(avatar == null
+                ? {}
+                : {
+                    excludeAndroidStatusBar: true,
+                    exclude: [avatar],
+                    reason:
+                      'the phone moves its own navigation buttons a few pixels from time to time, to spare its screen'
+                  })
+            }
+          })
         })
         await p.tap('Use')
       }
