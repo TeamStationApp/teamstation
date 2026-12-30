@@ -1260,7 +1260,7 @@ export function LeagueDraftScreen({
               <Expanding
                 testID="draft-turn-block"
                 open={currentTeam != null}
-                gentleClose
+                gentle
                 closesAsItOpens
                 gap={columnGap}
               >

@@ -194,10 +194,11 @@ export function DraftSort({
   return (
     <>
       {/* What comes beside Sort may take a second line: the row's height
-          eases to it. Sort itself never moves in the row, so it has no
+          eases to it, in and out as a pick's rows do, for the pill comes
+          with the first pick. Sort itself never moves in the row, so it has no
           layout transition: on a phone that would also ease the moves the
           page makes around the row, and leave Sort behind them. */}
-      <Expanding open resize testID="draft-sort-row">
+      <Expanding open resize="gentle" testID="draft-sort-row">
         <View style={styles.row}>
           <Button
             testID="draft-sort-options"

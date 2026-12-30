@@ -62,9 +62,13 @@ const PILL_FILL = ['segmented-pill-fill']
 /**
  * The history's own pills draw the highlight at no width too, until their
  * strip is measured: older than this branch. The first pick brings them in
- * with the section, so it is skipped in that check alone.
+ * with the section, so that check expects this one flag.
  */
-const TEAM_PILL = ['glass-tab-pill']
+const TEAM_PILL = {
+  kind: 'snap',
+  edge: 'right',
+  element: 'glass-tab-pill'
+} as const
 const SEARCH = '[data-testid="draft-player-search"] input'
 /**
  * A pressed `Button` swaps its label for its spinner, and back, in one
@@ -669,7 +673,7 @@ async function picks(ctx: HarnessContext): Promise<void> {
           await poolRows(run.web, 'available', order.slice(0, -1))
           await contains(run.web, rowOf(turn, picked))
         },
-        { ignore: made.length === 0 ? [...PILL_FILL, ...TEAM_PILL] : [] }
+        made.length === 0 ? { ignore: PILL_FILL, known: TEAM_PILL } : {}
       )
       made.push(picked)
       await inView(run, [
@@ -679,9 +683,85 @@ async function picks(ctx: HarnessContext): Promise<void> {
         'Draft settings'
       ])
       straight(run, report, label, [...stays, 'Draft settings'])
+      if (turn === 1) await ownFirstPick(run, board)
     }
+    await lastPick(run, board, made.length, rowOf(1, made[0]))
     await run.web.close()
   })
+}
+
+/**
+ * With the pill of the team on turn chosen, which has no picks yet, its first
+ * pick swaps "No picks yet." for a card, and its undo swaps them back. Leaves
+ * every team's picks shown, as it found them.
+ */
+async function ownFirstPick(run: MotionRun, board: string): Promise<void> {
+  const NONE = 'No picks yet.'
+  const chosen = (name: string): string => `${HISTORY} ${tab(name)}`
+  const order = await poolOrder(run)
+  const picked = order[order.length - 1]
+  await reveal(run, { css: HISTORY })
+  await tapCss(run, chosen('Draft Eagles'))
+  await contains(run.web, NONE)
+  await atRest(run)
+  await inView(run, [poolRow(picked), NONE, 'Draft settings'])
+  const label = 'a team’s first pick under its own pill'
+  const report = await eased(run, label, async () => {
+    await pickByApi(run.web, board, picked, 'picks-own')
+    await poolRows(run.web, 'available', order.slice(0, -1))
+    await lacks(run, NONE)
+  })
+  await inView(run, ['Draft settings'])
+  straight(run, report, label, ['Draft settings'])
+  const back = 'that pick undone under its own pill'
+  const undone = await eased(run, back, async () => {
+    await undoByApi(run.web, board, 'picks-own')
+    await poolRows(run.web, 'available', order)
+    await contains(run.web, NONE)
+  })
+  await inView(run, ['Draft settings'])
+  straight(run, undone, back, ['Draft settings'])
+  await tapCss(run, chosen('All'))
+  await lacks(run, NONE)
+}
+
+/**
+ * The pick that empties the pool ends the draft, and the turn goes from
+ * above the pool; undone, the turn opens again.
+ */
+async function lastPick(
+  run: MotionRun,
+  board: string,
+  made: number,
+  oldest: string
+): Promise<void> {
+  let order = await poolOrder(run)
+  for (let turn = made + 1; order.length > 1; turn++) {
+    await pickByApi(run.web, board, order[order.length - 1], `picks-${turn}`)
+    order = order.slice(0, -1)
+    await poolRows(run.web, 'available', order)
+  }
+  const BLOCK = '[data-testid="draft-turn-block"]'
+  const stays = [oldest, 'Draft settings']
+  await reveal(run, { css: HISTORY })
+  await atRest(run)
+  await inView(run, [poolRow(order[0]), ...stays])
+  const label = 'the pick that empties the pool takes the turn away'
+  const report = await eased(run, label, async () => {
+    await pickByApi(run.web, board, order[0], 'picks-last')
+    await poolRows(run.web, 'available', [])
+    await element(run.web, BLOCK, true)
+  })
+  await inView(run, stays)
+  straight(run, report, label, stays)
+  const back = 'that pick undone brings the turn back'
+  const undone = await eased(run, back, async () => {
+    await undoByApi(run.web, board, 'picks-last')
+    await poolRows(run.web, 'available', order)
+    await element(run.web, BLOCK)
+  })
+  await inView(run, stays)
+  straight(run, undone, back, stays)
 }
 
 /**
@@ -2056,7 +2136,8 @@ async function narrowSort(ctx: HarnessContext): Promise<void> {
       await run.web.page.setViewport(SMALLEST)
       await reveal(run, { css: '[data-testid="draft-sort-options"]' })
       await atRest(run)
-      await eased(
+      const beside = first(room.players[1].name)
+      const wrapped = await eased(
         run,
         'the pill takes its own line at 320',
         async () => {
@@ -2074,6 +2155,8 @@ async function narrowSort(ctx: HarnessContext): Promise<void> {
           ]
         }
       )
+      if (!reduced)
+        straight(run, wrapped, 'the pill takes its own line', [beside])
       const fits = async (web: WebSession, width: number): Promise<void> => {
         const on = { ...run, web }
         await reveal(on, { css: '[data-testid="draft-sort-options"]' })

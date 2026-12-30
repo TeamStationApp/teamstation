@@ -4580,7 +4580,7 @@ describe('the draft eases each change on the UI thread (M5)', () => {
     b.nextTeamId = null
     close = await mountAssessment(screen(reading(b)))
     expect(expanding('draft-turn-block').props.open).eq(false)
-    expect(expanding('draft-turn-block').props.gentleClose).eq(true)
+    expect(expanding('draft-turn-block').props.gentle).eq(true)
     expect(expanding('draft-commands').props.resize).eq('gentle')
   })
 
@@ -4718,7 +4718,7 @@ describe('the draft eases each change on the UI thread (M5)', () => {
     const b = board()
     picked(b)
     close = await mountAssessment(screen(reading(b)))
-    expect(expanding('draft-sort-row').props.resize).eq(true)
+    expect(expanding('draft-sort-row').props.resize).eq('gentle')
     const sort = document.querySelector('[data-testid="draft-sort-options"]')!
     const row = document.querySelector('[data-testid="draft-sort-row"]')!
     const path = fiberPath(sort)
@@ -5341,12 +5341,12 @@ describe('the draft eases each change on the UI thread (M5)', () => {
     })
     expect(clock('draft-turn-block')).deep.eq({
       ...none,
-      gentleClose: true,
+      gentle: true,
       closesAsItOpens: true
     })
     for (const id of ['draft-final-pick', 'draft-next-team'])
       expect(clock(id), id).deep.eq({ ...none, gentle: true })
-    for (const id of ['draft-commands', 'draft-picks-shown'])
+    for (const id of ['draft-commands', 'draft-sort-row', 'draft-picks-shown'])
       expect(clock(id), id).deep.eq({ ...none, resize: 'gentle' })
   })
 
