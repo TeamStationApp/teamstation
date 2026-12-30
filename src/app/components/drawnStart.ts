@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { Platform } from 'react-native'
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
 /**
  * Frames a change waits on the phones before it moves. What changes is drawn
@@ -14,6 +15,33 @@ export const START_FRAMES = 4
 /** Frames a change waits before it eases: `START_FRAMES`, or none on the web. */
 export const startFrames = (): number =>
   Platform.OS === 'web' ? 0 : START_FRAMES
+
+/**
+ * Runs `move` once `frames` frames have been drawn, counted by the thread that
+ * draws. A phone that is busy with a large commit draws none for a while, and
+ * the frames the app counts (`useDrawnStart`) go by meanwhile: what follows
+ * would be drawn in one with what it was to follow. The function returned
+ * drops it.
+ */
+export function afterDrawn(frames: number, move: () => void): () => void {
+  let on = true
+  const tell = (): void => {
+    if (on) move()
+  }
+  scheduleOnUI(() => {
+    'worklet'
+    let left = frames
+    const look = (): void => {
+      left--
+      if (left > 0) requestAnimationFrame(look)
+      else scheduleOnRN(tell)
+    }
+    requestAnimationFrame(look)
+  })
+  return () => {
+    on = false
+  }
+}
 
 /** Starts a motion once its commits are drawn. */
 export interface DrawnStart {
