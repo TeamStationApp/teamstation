@@ -512,6 +512,7 @@ export function DraftPool({
                     factsOf={factsOf}
                     place={place}
                     heights={heights}
+                    paired={board.state !== 'setup'}
                     onOpen={openDetails}
                   />
                 </StateCrossFade>
@@ -540,6 +541,7 @@ export function DraftPool({
                     factsOf={factsOf}
                     place={place}
                     heights={heights}
+                    paired={board.state !== 'setup'}
                     onOpen={openDetails}
                   />
                 </StateCrossFade>
@@ -691,6 +693,7 @@ function PoolRows({
   factsOf,
   place,
   heights,
+  paired,
   onOpen
 }: {
   rows: DraftPlayerRatings[]
@@ -699,6 +702,8 @@ function PoolRows({
   factsOf: (player: DraftPlayerRatings) => PoolFacts
   place: PagePlace
   heights: RowHeights
+  /** Whether a row that goes does so beside a pick's, once the draft started. */
+  paired: boolean
   /** Opens a player's details; the same function on every render. */
   onOpen: (userId: string) => void
 }): React.ReactElement {
@@ -720,7 +725,10 @@ function PoolRows({
     room = 0
   }
   for (const { key, item, open, appear } of kept) {
-    const shows = above >= near.from && above < near.to
+    // One leaving from under the last row stands where the next would, which
+    // may be just past those drawn: it fades out with what it showed.
+    const shows =
+      above >= near.from && (open ? above < near.to : above <= near.to)
     if (open) above++
     const lined = item.sources.length > 0
     const height = heights.of(key, lined)
@@ -742,6 +750,7 @@ function PoolRows({
         lined={lined}
         scope={shows ? scope : ''}
         heights={heights}
+        paired={paired}
         onOpen={onOpen}
       />
     )
@@ -765,6 +774,7 @@ const PoolRow = React.memo(function PoolRow({
   lined,
   scope,
   heights,
+  paired,
   onOpen
 }: {
   userId: string
@@ -780,14 +790,23 @@ const PoolRow = React.memo(function PoolRow({
   lined: boolean
   scope: string
   heights: RowHeights
+  /** Whether what takes it away moves something below on a row's clock. */
+  paired: boolean
   onOpen: (userId: string) => void
 }): React.ReactElement {
   // Taken away, it goes on showing what it last showed.
   const shown = useRef(drawn)
   if (open || shown.current == null) shown.current = drawn
   return (
-    // Gently: as an undone pick brings a row back, the pick's own closes below.
-    <EasingRow open={open} appear={appear} gentle>
+    // Gently, and beside a pick's row on its clock: a pick made takes this one
+    // away as its own opens below, and one undone brings it back.
+    <EasingRow
+      open={open}
+      appear={appear}
+      gentle
+      closesAsItOpens={paired}
+      height={heights.of(userId, lined)}
+    >
       {drawn == null || shown.current == null ? (
         <View style={{ height: blank }} />
       ) : (
