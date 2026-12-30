@@ -61,6 +61,45 @@ async function read(
   }))
 }
 
+/**
+ * How far behind its newest footage each of the first two tiles plays, on
+ * average over two of the live playlist's four-second segments. At any one
+ * moment it is up to a segment more or less: it falls as the tile plays, and
+ * jumps when the player lists the next segment, which the two tiles do a
+ * little apart. The page takes the readings, so none waits on the browser.
+ */
+async function meanBehind(web: PlayerWeb): Promise<Array<number | null>> {
+  await web.page.evaluate(`(() => {
+    const from = performance.now()
+    const readings = []
+    window.__meanBehind = null
+    const timer = setInterval(() => {
+      if (performance.now() - from >= 8000) {
+        clearInterval(timer)
+        window.__meanBehind = [0, 1].map(index =>
+          readings.length < 40 || readings.some(one => one[index] == null)
+            ? null
+            : readings.reduce((sum, one) => sum + one[index], 0) / readings.length
+        )
+        return
+      }
+      const tiles = ${GRID_VIDEOS}
+      readings.push([0, 1].map(index => {
+        const v = tiles[index]
+        return v == null || v.seekable.length === 0
+          ? null
+          : v.seekable.end(v.seekable.length - 1) - v.currentTime
+      }))
+    }, 100)
+  })()`)
+  await web.page.waitForFunction(`window.__meanBehind != null`, {
+    timeout: 30_000
+  })
+  return (await web.page.evaluate(`window.__meanBehind`)) as Array<
+    number | null
+  >
+}
+
 async function playlists(ctx: HarnessContext): Promise<void> {
   const pw = await playerWorld(ctx)
   const V = await liveGame(pw)
@@ -277,9 +316,7 @@ async function liveTiles(ctx: HarnessContext): Promise<void> {
     )
 
     const opening = (await read(web)).slice(0, 2)
-    const behind = opening.map(one =>
-      one.seekableEnd == null ? null : one.seekableEnd - one.currentTime
-    )
+    const behind = await meanBehind(web)
     pw.say('E7 opening', { behind, walls: opening.map(one => one.wall) })
     for (const [index, gap] of behind.entries())
       expect(gap, `tile ${index + 1} behind its newest`).closeTo(45, 3)
