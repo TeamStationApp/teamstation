@@ -73,6 +73,7 @@
 - fixed: Tests: some of the chat's tests of keeping a reader's place and of holding a message no longer fail on a busy test machine
 - fixed: Tests: the dictation button's tests run on a clock that moves only from one timer to the next, so a stall on a busy test machine no longer lets a reconnect in before the test looks
 - fixed: Tests: 29 of the app's test files no longer set time limits below the run's 20 seconds, so a test there that is only slow passes on a busy test machine, and one that hangs still fails
+- fixed: Tests: the check that the phone apps' Babel setup takes every app file shares the files among four processes, so it no longer runs out of time on a slow test machine
 - fixed: In the phone apps, buttons draw their icons whole, instead of losing a sliver off the bottom of icons such as Share and the settings gear
 - changed: On the web, what fades in place of something else, such as an icon, a label or a message, slows to a stop instead of fading at a constant rate
 - changed: Test infrastructure: a test can set reduced motion and a phone's safe-area insets on a shared mesh browser through Mason's own emulation
