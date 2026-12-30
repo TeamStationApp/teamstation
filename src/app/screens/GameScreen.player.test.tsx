@@ -710,9 +710,10 @@ describe("the videos page's picture and the full-screen player (U12)", function 
 
   it('in the app, opens a highlight only on the video it was chosen on', async function () {
     asApp()
-    // v1, the highlight's, never becomes playable; v2 does at once.
+    // v1, the highlight's, is live with nothing to play yet, which leaves the
+    // other angles free; v2 plays at once.
     const view = await page(
-      [videoOf('v1', START), videoOf('v2', START)],
+      [{ ...videoOf('v1', START), status: 'live' }, videoOf('v2', START)],
       {
         initialVideoId: 'v1',
         startAtSec: 120,
@@ -722,7 +723,7 @@ describe("the videos page's picture and the full-screen player (U12)", function 
       {
         playback: async videoId =>
           videoId === 'v1'
-            ? await new Promise<Playback>(() => undefined)
+            ? { ...playable(videoId), url: null, unavailable: true }
             : playable(videoId)
       }
     )
@@ -739,42 +740,6 @@ describe("the videos page's picture and the full-screen player (U12)", function 
     })
     expect(view.changes.filter(change => change.from != null)).length(0)
     // And the highlight is dropped, so it does not wait for a way back to v1.
-    expect(view.changes).deep.includes({ highlightUntil: null })
-  })
-
-  it('in the app, drops a highlight chosen on another page once Videos is left before its address has come', async function () {
-    asApp()
-    let answer = (): void => undefined
-    const address = new Promise<void>(resolve => {
-      answer = resolve
-    })
-    const view = await page(
-      [videoOf('v1', START)],
-      {
-        initialVideoId: 'v1',
-        startAtSec: 120,
-        autoPlay: true,
-        highlightUntil: 128
-      },
-      {
-        playback: async videoId => {
-          await address
-          return playable(videoId)
-        }
-      }
-    )
-    await act(async () => {
-      document
-        .querySelector<HTMLElement>(
-          '[aria-label="Game sections"] [aria-label="Box score"]'
-        )!
-        .click()
-    })
-    await act(async () => {
-      answer()
-      await new Promise(resolve => setTimeout(resolve, 30))
-    })
-    expect(view.changes.filter(change => change.from != null)).length(0)
     expect(view.changes).deep.includes({ highlightUntil: null })
   })
 
@@ -1696,6 +1661,9 @@ describe('a game’s highlights (U26)', function () {
     document.querySelector<HTMLElement>(
       `[aria-label="Play highlight: ${title}"]`
     )!
+  /** A row's background, on the box in it that dims with it. */
+  const drawnAs = (title: string): string =>
+    (row(title).firstElementChild as HTMLElement).style.backgroundColor
   const titles = (): string[] =>
     [
       ...document.querySelectorAll<HTMLElement>(
@@ -1722,30 +1690,32 @@ describe('a game’s highlights (U26)', function () {
       expect(listProps().numColumns).equals(columns)
       const video = inline()
       drive(video, 0)
-      const unmarked = row('First single').className
+      const unmarked = drawnAs('First single')
       await act(async () => {
         row('Second single').click()
       })
       expect(listProps().extraData).deep.equals({
         activeEventId: 'e2',
+        highlightsWait: false,
         signedIn: true,
         // The game's start, which the rows' times are read from: none here.
         zeroMs: null
       })
-      expect(row('Second single').className).not.equals(unmarked)
-      expect(row('First single').className).equals(unmarked)
+      expect(drawnAs('Second single')).not.equals(unmarked)
+      expect(drawnAs('First single')).equals(unmarked)
       expect(video.currentTime).equals(240)
       await act(async () => {
         row('Third single').click()
       })
       expect(listProps().extraData).deep.equals({
         activeEventId: 'e3',
+        highlightsWait: false,
         signedIn: true,
         // The game's start, which the rows' times are read from: none here.
         zeroMs: null
       })
-      expect(row('Second single').className).equals(unmarked)
-      expect(row('Third single').className).not.equals(unmarked)
+      expect(drawnAs('Second single')).equals(unmarked)
+      expect(drawnAs('Third single')).not.equals(unmarked)
       expect(video.currentTime).equals(360)
     })
 
@@ -2052,33 +2022,6 @@ describe('a browser that decodes H.264 and not HEVC (U10)', function () {
     })
     expect(document.body.textContent).includes(lstrings.video_not_supported)
     expect(inline()).equals(null)
-  })
-
-  it('plays heard a highlight chosen before a live video’s codec is known', async function () {
-    let ready = false
-    await page(
-      [starting(null)],
-      {},
-      {
-        highlight: true,
-        playback: async videoId =>
-          ready
-            ? { ...playable(videoId), codecs: 'avc1' }
-            : await noFilesYet(videoId)
-      }
-    )
-    await act(async () => {
-      document
-        .querySelector<HTMLElement>(
-          '[aria-label="Play highlight: Selected single"]'
-        )!
-        .click()
-    })
-    ready = true
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 2100))
-    })
-    expect(inline().muted).equals(false)
   })
 
   it('says a live HEVC video cannot play here before its address is known', async function () {
@@ -2636,6 +2579,23 @@ describe('the videos page on the game clock (M4)', function () {
           .click()
       })
     }
+    /** Which of the highlight's row and the angles' tabs cannot be pressed. */
+    const held = (): { highlight: boolean; angles: boolean[] } => {
+      const off = (one: Element | null): boolean =>
+        one?.getAttribute('aria-disabled') === 'true'
+      return {
+        highlight: off(
+          document.querySelector(
+            '[aria-label="Play highlight: Selected single"]'
+          )
+        ),
+        angles: [
+          ...document.querySelectorAll(
+            '[aria-label="Camera angles"] [role="tab"]'
+          )
+        ].map(off)
+      }
+    }
     const withHighlight = (
       seconds: number,
       more: Parameters<typeof page>[2] = {}
@@ -2771,148 +2731,75 @@ describe('the videos page on the game clock (M4)', function () {
       at(video, 130)
     })
 
-    it(`opens at a highlight, or another angle, chosen before the address has come, opened ${as}`, async function () {
-      for (const [chosen, sec, from] of [
-        // An older link's seconds, taken along by the wall time they are: 100 s
-        // into `a` is 10 s into `b`.
-        ['angle', 10, { startAtSec: 100 }],
-        ['highlight', 155, { gameAt: 100 }],
-        ['angle', 70, { gameAt: 100 }]
-      ] as const) {
-        let answer = (): void => undefined
-        const address = new Promise<void>(resolve => {
-          answer = resolve
+    it(`holds the highlights and the angles until the address has come, opened ${as}`, async function () {
+      let answer = (): void => undefined
+      const address = new Promise<void>(resolve => {
+        answer = resolve
+      })
+      await open(
+        { gameAt: 100 },
+        withHighlight(125, {
+          playback: async videoId => {
+            await address
+            return playable(videoId)
+          }
         })
-        await open(
-          from,
-          withHighlight(125, {
-            playback: async videoId => {
-              await address
-              return playable(videoId)
-            }
-          })
-        )
-        if (chosen === 'highlight') await highlight()
-        else await pick(1)
-        await act(async () => {
-          answer()
-        })
-        await pause(50)
-        const video = player()
-        await loaded(video)
-        expect(video.currentTime).closeTo(sec, 0.01)
-        if (chosen === 'highlight') {
-          expect(video.paused).equals(false)
-          // Heard, as one chosen with the address in is.
-          expect(video.muted).equals(false)
-        } else at(video, sec)
-        await act(async () => {
-          root?.unmount()
-        })
-        root = undefined
-        document.body.replaceChildren()
-        forgetGameClocks()
-      }
-    })
-
-    it(`in the app, opens the player on a highlight chosen before the address has come, once it has, opened ${as}`, async function () {
-      asApp()
-      for (const then of [
-        'stays',
-        'angle',
-        'left',
-        'back',
-        'covered',
-        'angles'
-      ] as const) {
-        let answer = (): void => undefined
-        const address = new Promise<void>(resolve => {
-          answer = resolve
-        })
-        const view = await open(
-          { gameAt: 100 },
-          withHighlight(125, {
-            playback: async videoId => {
-              await address
-              return playable(videoId)
-            }
-          })
-        )
-        await highlight()
-        expect(view.changes).deep.equals([])
-        if (then === 'angle') await pick(1)
-        if (then === 'left') await section('Box score')
-        if (then === 'back') await view.rerender({ initialTab: 'boxScore' })
-        if (then === 'angles') await view.rerender({ angles: ['a', 'b'] })
-        if (then === 'covered') {
-          sceneShown = false
-          await view.rerender({})
-        }
-        await act(async () => {
-          answer()
-        })
-        await pause(50)
-        if (then === 'left') await section('Videos')
-        if (then === 'back') await view.rerender({ initialTab: 'watch' })
-        if (then === 'angles') await view.rerender({ angles: undefined })
-        sceneShown = true
-        await view.rerender({})
-        const opened = view.changes.filter(one => one.from != null)
-        // Not for a viewer who has gone on to anything else.
-        expect(opened.length, then).equals(then === 'stays' ? 1 : 0)
-        if (then === 'stays')
-          expect(opened[0].from).deep.include({
-            videoId: 'a',
-            wallMs: Z + 125_000,
-            untilWallMs: Z + 133_000
-          })
-        // Once: the page covered and shown again opens nothing more.
-        await covered(view)
-        expect(view.changes.filter(one => one.from != null).length).equals(
-          opened.length
-        )
-        await act(async () => {
-          root?.unmount()
-        })
-        root = undefined
-        document.body.replaceChildren()
-        forgetGameClocks()
-      }
-    })
-
-    it(`comes back where it was, ${as}, when Back leaves Videos and Forward returns`, async function () {
-      const view = await open({})
-      const first = player()
-      await loaded(first)
-      first.currentTime = 100
-      if (plays) await first.play()
-      else first.pause()
-      await view.rerender({ initialTab: 'boxScore' })
-      await pause(400)
-      await view.rerender({ initialTab: 'watch' })
+      )
+      expect(held()).deep.equals({
+        highlight: true,
+        angles: [true, true, true]
+      })
+      // Pressed all the same, neither does anything.
+      await highlight()
+      await pick(1)
+      await act(async () => {
+        answer()
+      })
+      await pause(50)
+      expect(held()).deep.equals({
+        highlight: false,
+        angles: [false, false, false]
+      })
       const video = player()
-      expect(video).not.equals(first)
       await loaded(video)
-      at(video, 100)
+      at(video, 130)
+      await highlight()
+      expect(video.currentTime).closeTo(155, 0.01)
     })
 
-    it(`moves on, ${as}, from the moment left, when Back returns before Videos has slid away`, async function () {
-      const undo = preferMotion(false)
-      try {
-        const view = await open({ gameAt: 75 })
-        const video = player()
-        await loaded(video)
-        await waitToLand()
-        expect(notice()).not.equals(null)
-        await section('Box score')
-        await view.rerender({ initialTab: 'boxScore' })
-        await view.rerender({ initialTab: 'watch' })
-        expect(inline(), 'the same player').equals(video)
-        const left = label()
-        await back()
-        expect(label()).not.equals(left)
-      } finally {
-        undo()
+    it(`leaves the angles free where the camera has nothing to play yet, and the highlights too where it cannot be read, opened ${as}`, async function () {
+      for (const how of ['pending', 'failed'] as const) {
+        await page(
+          [{ ...a, status: 'live', durationSec: null }, b],
+          { initialVideoId: 'a', autoPlay: plays },
+          {
+            startAt: START,
+            highlight: true,
+            playback: async videoId => {
+              if (videoId === 'b') return playable(videoId)
+              if (how === 'failed') throw new Error('no signal')
+              return { ...playable(videoId), url: null, unavailable: true }
+            }
+          }
+        )
+        await pause(30)
+        expect(held()).deep.equals({
+          highlight: how === 'pending',
+          angles: [false, false, false]
+        })
+        await pick(1)
+        await pause(30)
+        expect(inline()).not.equals(null)
+        expect(held()).deep.equals({
+          highlight: false,
+          angles: [false, false, false]
+        })
+        await act(async () => {
+          root?.unmount()
+        })
+        root = undefined
+        document.body.replaceChildren()
+        forgetGameClocks()
       }
     })
 
@@ -2942,6 +2829,66 @@ describe('the videos page on the game clock (M4)', function () {
         expect(playing.length > 0).equals(plays)
       } finally {
         Object.defineProperty(media, 'play', play)
+      }
+    })
+
+    it(`moves on, ${as}, from the moment left, when Back returns before Videos has slid away`, async function () {
+      const undo = preferMotion(false)
+      try {
+        const view = await open({ gameAt: 75 })
+        const video = player()
+        await loaded(video)
+        await waitToLand()
+        expect(notice()).not.equals(null)
+        await section('Box score')
+        await view.rerender({ initialTab: 'boxScore' })
+        await view.rerender({ initialTab: 'watch' })
+        expect(inline(), 'the same player').equals(video)
+        const left = label()
+        await back()
+        expect(label()).not.equals(left)
+      } finally {
+        undo()
+      }
+    })
+
+    it(`stays paused after a live game is left and come back to before it had loaded, opened ${as}`, async function () {
+      const undo = preferMotion(false)
+      const media = window.HTMLMediaElement.prototype
+      const play = Object.getOwnPropertyDescriptor(media, 'play')!
+      try {
+        const view = await page(
+          [{ ...a, status: 'live', durationSec: null }],
+          { initialVideoId: 'a', autoPlay: false },
+          { startAt: START }
+        )
+        const first = player({ end: 300 })
+        if (plays) await first.play()
+        // There and back before the tab has slid away: the same player.
+        await section('Box score')
+        await view.rerender({ initialTab: 'boxScore' })
+        await view.rerender({ initialTab: 'watch' })
+        expect(inline(), 'the same player').equals(first)
+        await loaded(first)
+        await act(async () => {
+          first.pause()
+        })
+        // Away by the address alone, and back to a player of its own.
+        await view.rerender({ initialTab: 'boxScore' })
+        await pause(400)
+        let played = 0
+        media.play = async () => {
+          played += 1
+        }
+        await view.rerender({ initialTab: 'watch' })
+        await pause(400)
+        const video = inline()
+        expect(video).not.equals(first)
+        await loaded(video)
+        expect(played).equals(0)
+      } finally {
+        Object.defineProperty(media, 'play', play)
+        undo()
       }
     })
 

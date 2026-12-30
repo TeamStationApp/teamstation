@@ -28,14 +28,21 @@ const DIM = { ...LIGHT, duration: 120 }
  */
 export function DisabledFade({
   disabled,
+  fromLit = false,
   style,
   children
 }: {
   disabled: boolean
+  /**
+   * Mounted disabled, it eases down from lit. For content with glass in it,
+   * such as a tab strip's pill: iOS may never draw glass made under a dimmed
+   * parent.
+   */
+  fromLit?: boolean
   style?: StyleProp<ViewStyle>
   children: React.ReactNode
 }): React.ReactElement {
-  const opacity = useSharedValue(disabled ? DARK : 1)
+  const opacity = useSharedValue(disabled && !fromLit ? DARK : 1)
   useLayoutEffect(() => {
     opacity.value = withTiming(disabled ? DARK : 1, disabled ? DIM : LIGHT)
   }, [disabled, opacity])

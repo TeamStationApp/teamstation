@@ -64,6 +64,7 @@ import {
   NO_INSET,
   useContentInset
 } from '../components/contentInset'
+import { DisabledFade } from '../components/DisabledFade'
 import { EventTagText } from '../components/EventTagText'
 import { GivesWay } from '../components/GivesWay'
 import type { HeroReplayButtonProps } from '../components/HeroReplayButton'
@@ -566,8 +567,6 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   /** The tab chosen, before the next draw: the last one is still leaving. */
   const tabNow = useRef(tab)
   tabNow.current = tab
-  /** What a tab the address chose does to the video, before it is drawn. */
-  const followTab = useRef<(next: Tab) => void>(() => undefined)
   /** An explicit Videos entry requests play once its source is ready. */
   const watchPlayRequest = useRef<string | null>(null)
   const explicitSelection = useRef(requestedTab != null)
@@ -583,7 +582,6 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       fallbackTab.current.tab === requestedTab
     fallbackTab.current = null
     explicitSelection.current = requestedTab != null && !fellBack
-    followTab.current(requestedTab ?? 'info')
     setTab(requestedTab ?? 'info')
   }, [requestedTab, gameId])
 
@@ -1511,6 +1509,22 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         : playbackUrl == null
           ? 'unavailable'
           : undefined
+  /**
+   * A highlight waits for the video's address while one is on its way:
+   * chosen before it, it would have nothing to play in. Where none is, the
+   * row still says what the play was. A viewer whose page asks for none (a
+   * guest, a non-member) is told why instead.
+   */
+  const highlightsWait =
+    video != null &&
+    props.signedIn === true &&
+    !nonMemberView &&
+    notice === 'gettingReady'
+  /**
+   * The other angles wait only for the first answer. A camera with nothing to
+   * play yet is one the viewer may want to leave.
+   */
+  const anglesWait = highlightsWait && playback == null
 
   /**
    * What the playhead should do the next time a source is attached.
@@ -1579,7 +1593,6 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     watchPlayRequest.current = null
     setResumeAt(undefined)
     playAfterAddress.current = false
-    openLater.current = null
     viewerWants.current = false
   }, [gameId])
   /**
@@ -1651,12 +1664,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     // Its address is still being asked for: the resume waits for that.
     if (waits == null && playerRef.current == null) {
       const resume = resumeAtRef.current
-      const { videoId: id } = placeFor.current
-      if (resume != null) return resume.videoId === id ? resume : null
-      // An older link's seconds wait in the address until the attach.
-      const linkAt = startAtSecRef.current ?? 0
-      return id != null && linkAt > 0 && !startedFromLink.current
-        ? { videoId: id, sec: linkAt, playing: autoPlayRef.current !== false }
+      return resume?.videoId === placeFor.current.videoId
+        ? (resume ?? null)
         : null
     }
     if (waits == null || waits.opens != null) return null
@@ -1706,6 +1715,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   )
   /** The wall time it is on its way to, for the card's label and line. */
   const holdWall = useCallback((): number | null => {
+    // Nothing on its way in the player that is up: the picture's own.
+    if (landing.current == null && playAttached.current != null) return null
     const resume = resumeAtRef.current
     return resume?.videoId === placeFor.current.videoId
       ? (resume?.wallMs ?? null)
@@ -2376,6 +2387,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     // be noise.
     const start = (): void => {
       stop()
+      // Joined: a wish kept for a return that needed no new player is done.
+      playAfterAddress.current = false
       if (plays) play()
       resumed()
     }
@@ -2411,10 +2424,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     const current = video
     // The viewer has chosen another camera: a highlight still waiting to open
     // is not for it, nor for its own camera once they come back to it.
-    if (next.id !== current?.id) {
-      openLater.current = null
-      if (props.highlightUntil != null) onAngles?.({ highlightUntil: null })
-    }
+    if (props.highlightUntil != null && next.id !== current?.id)
+      onAngles?.({ highlightUntil: null })
     const goal = headedTo()
     if (
       current == null ||
@@ -2469,8 +2480,6 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           ? { videoId: next.id, wallMs, openSec: sec, playing }
           : { videoId: next.id, wallMs, playing }
     )
-    // Taken along: the link's own seconds are not this angle's.
-    if (player == null) startedFromLink.current = true
     setVideo(next)
     // The address names the angle, so it has to follow the angle. Without
     // this it went on naming the one you switched away from, and copying the
@@ -2520,38 +2529,6 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     })
   }
 
-  /**
-   * A highlight chosen in the app before its video's address had come: the
-   * full-screen player opens on it once that has.
-   */
-  const openLater = useRef<Highlight | null>(null)
-
-  /**
-   * Where a play begins and ends in the selected angle, through the angle's
-   * mapping where it follows the recording's own wall clocks (its timeline or
-   * its stream's dates); where it has only its start, the server's placement
-   * of the play in it, which its anchors made.
-   */
-  const secondsOf = (
-    highlight: Highlight
-  ): { startSec: number; endSec?: number } => {
-    const mapping = video == null ? null : inlineMapping(video)
-    const placedBy = (at: number | undefined, fallback: number): number =>
-      at == null ||
-      mapping == null ||
-      mapping.source === 'start' ||
-      mapping.source === 'media'
-        ? fallback
-        : (mapping.secAt(at) ?? fallback)
-    return {
-      startSec: placedBy(highlight.startWallMs, highlight.startOffsetSec),
-      endSec:
-        highlight.endOffsetSec == null
-          ? undefined
-          : placedBy(highlight.endWallMs, highlight.endOffsetSec)
-    }
-  }
-
   const jumpTo = (highlight: Highlight): void => {
     if (props.signedIn === null) return
     if (nonMemberView || !props.signedIn) {
@@ -2560,10 +2537,24 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     }
     setActiveEventId(highlight.eventId)
     setChosen(highlight)
-    openLater.current = null
-    // The play's own moment, the same on every angle.
+    // The play's own moment, the same on every angle, through the selected
+    // angle's mapping where it follows the recording's own wall clocks (its
+    // timeline or its stream's dates); where it has only its start, the
+    // server's placement of the play in it, which its anchors made.
     const wallMs = highlight.startWallMs
-    const { startSec, endSec } = secondsOf(highlight)
+    const mapping = video == null ? null : inlineMapping(video)
+    const placedBy = (at: number | undefined, fallback: number): number =>
+      at == null ||
+      mapping == null ||
+      mapping.source === 'start' ||
+      mapping.source === 'media'
+        ? fallback
+        : (mapping.secAt(at) ?? fallback)
+    const startSec = placedBy(wallMs, highlight.startOffsetSec)
+    const endSec =
+      highlight.endOffsetSec == null
+        ? undefined
+        : placedBy(highlight.endWallMs, highlight.endOffsetSec)
     // The address follows, so the moment somebody is looking at is the moment
     // they can send to somebody else.
     if (video != null) onMoment?.(video.id, momentOf(video, wallMs, startSec))
@@ -2583,7 +2574,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       wallMs != null &&
       cardRef.current?.parkAt(wallMs, true) === true
     if (player != null && !parks) seekTo(player, startSec)
-    if (video != null && (take != null || player == null)) {
+    if (video != null && take != null) {
       const there: Resume = {
         videoId: video.id,
         ...(wallMs == null || video.startAt == null
@@ -2591,28 +2582,13 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           : { wallMs, placedSec: highlight.startOffsetSec }),
         playing:
           !highlightOpensFullScreen() ||
-          (waits != null
-            ? landingPlays(waits)
-            : player != null
-              ? !player.paused
-              : (headedTo()?.playing ?? autoPlayRef.current === true))
+          (waits == null ? player?.paused === false : landingPlays(waits))
       }
-      if (take != null) take(there, 'other', startSec)
-      else {
-        // Its address is still on its way: it opens there.
-        startedFromLink.current = true
-        setResumeAt(there)
-      }
+      take(there, 'other', startSec)
     }
     // Only when it can play here at all, as the picture's own tap: otherwise
     // the player opens on a picture that can only say it cannot.
-    if (unsupported) return
-    // Its address on its way, it is heard, or opens, as it would be later.
-    if (playback?.url == null) {
-      if (highlightOpensFullScreen()) openLater.current = highlight
-      else setCardSound(true)
-      return
-    }
+    if (playback?.url == null || !playable) return
     // In the app, watched in the full-screen player from the play on, which
     // closes at the highlight's end. In a browser, in the picture, where it is.
     if (highlightOpensFullScreen()) {
@@ -2646,8 +2622,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     latestJump.current(highlight)
   }, [])
   const highlightExtraData = useMemo(
-    () => ({ activeEventId, signedIn: props.signedIn, zeroMs }),
-    [activeEventId, props.signedIn, zeroMs]
+    () => ({ activeEventId, highlightsWait, signedIn: props.signedIn, zeroMs }),
+    [activeEventId, highlightsWait, props.signedIn, zeroMs]
   )
   const renderHighlight = useCallback(
     (highlight: Highlight) => (
@@ -2655,11 +2631,11 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         highlight={highlight}
         zeroMs={zeroMs}
         active={highlight.eventId === activeEventId}
-        disabled={props.signedIn === null}
+        disabled={props.signedIn === null || highlightsWait}
         onJump={jump}
       />
     ),
-    [activeEventId, jump, props.signedIn, zeroMs]
+    [activeEventId, highlightsWait, jump, props.signedIn, zeroMs]
   )
 
   // A highlight chosen on another page opens here straight into the player in
@@ -2682,37 +2658,16 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     highlightVideo.current ??= initialVideoId
     highlightAt.current ??= startAtSec
   }
-  // One waiting for its address is not for a viewer who has moved on: to
-  // another tab, the angles or a page over this one.
   useEffect(() => {
-    if (standDown || picking || tab !== 'watch') openLater.current = null
-  }, [standDown, picking, tab])
-  useEffect(() => {
-    if (video == null || standDown || playback?.url == null) return
-    // One chosen in the list since, while this address was on its way.
-    const tapped = openLater.current
-    openLater.current = null
-    if (tapped != null && playable) {
-      const { startSec, endSec } = secondsOf(tapped)
-      openPlayer(startSec, endSec, {
-        wallMs: tapped.startWallMs,
-        untilWallMs: tapped.endWallMs
-      })
-      return
-    }
-    if (highlightUntil == null || !playable) return
+    if (highlightUntil == null || video == null || standDown) return
     if (video.id !== highlightVideo.current) return
+    if (playback?.url == null || !playable) return
     // The web plays it in the picture, which the page already opens at the
     // highlight and plays: there is no full screen to open, only the frame
     // to take it off — once its video is here, as the app's open is, and not
     // while the shell is still putting this page in the history, which an
     // update in place then would overwrite.
     if (!highlightOpensFullScreen()) {
-      onAngles?.({ highlightUntil: null })
-      return
-    }
-    // The viewer has left Videos: it is not opened over another tab.
-    if (tabNow.current !== 'watch') {
       onAngles?.({ highlightUntil: null })
       return
     }
@@ -2906,59 +2861,12 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           ? theme.djActionColor
           : theme.pillActiveBackground
 
-  /**
-   * Leaving the video unmounts it, so where it had got to is written down
-   * here and picked up by the attach that follows the remount. Without this
-   * you came back to the start of the game, which is a poor reward for having
-   * looked at the box score.
-   */
-  const leaveVideos = (): void => {
-    const player = playerRef.current
-    if (player == null || video == null) return
-    // Still joining a live stream, it joins it on the return, playing as it
-    // was to: a browser's Back asks for no play of its own.
-    if (landing.current?.opens === 'live') {
-      playAfterAddress.current = viewerWants.current || !player.paused
-      setResumeAt(undefined)
-      return
-    }
-    // One still on its way goes on there after the return. A parked card's
-    // moment is its cursor's, not the paused picture's: the return parks it
-    // there again.
-    const held = cardRef.current?.parked() ?? null
-    setResumeAt(
-      headedTo() ??
-        (held == null
-          ? {
-              videoId: video.id,
-              sec: player.currentTime,
-              playing: !player.paused
-            }
-          : { videoId: video.id, wallMs: held.wallMs, playing: held.playing })
-    )
-  }
-
-  /**
-   * The picture goes on by itself where the tab comes back to the outgoing
-   * one's still-mounted player: nothing attaches to take the resume.
-   */
-  const goOn = (): void => {
-    playAfterAddress.current = false
-    if (landing.current == null) setResumeAt(undefined)
-    else landing.current.look()
-  }
-
-  // Back and Forward change the tab with no press: the same is kept.
-  followTab.current = next => {
-    const was = tabNow.current
-    if (was === next) return
-    tabNow.current = next
-    if (was === 'watch') leaveVideos()
-    else if (next === 'watch' && playAttached.current != null) goOn()
-  }
-
   const selectSection = (next: Tab): void => {
     watchPlayRequest.current = next === 'watch' ? gameId : null
+    // Leaving the video unmounts it, so where it had got to is written
+    // down here and picked up by the attach that follows the remount.
+    // Without this you came back to the start of the game, which is a
+    // poor reward for having looked at the box score.
     const player = playerRef.current
     tabNow.current = next
     if (next === 'watch') {
@@ -2971,10 +2879,34 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         watchPlayRequest.current = null
         viewerWants.current = true
         playAttached.current()
-        goOn()
+        // Nothing attaches to take the resume: it goes on by itself.
+        playAfterAddress.current = false
+        if (landing.current == null) setResumeAt(undefined)
+        else landing.current.look()
       }
     }
-    if (next !== 'watch') leaveVideos()
+    if (next !== 'watch' && player != null && video != null) {
+      // A parked card's moment is its cursor's, not the paused picture's:
+      // the return parks it there again.
+      // One still on its way goes on there after the return.
+      const held = cardRef.current?.parked() ?? null
+      const goal = headedTo()
+      // Still joining a live stream, it joins it on the return, playing as
+      // it was to: a browser's Back asks for no play of its own.
+      if (landing.current?.opens === 'live')
+        playAfterAddress.current = viewerWants.current || !player.paused
+      setResumeAt(
+        goal != null || landing.current?.opens === 'live'
+          ? (goal ?? undefined)
+          : held == null
+            ? {
+                videoId: video.id,
+                sec: player.currentTime,
+                playing: !player.paused
+              }
+            : { videoId: video.id, wallMs: held.wallMs, playing: held.playing }
+      )
+    }
     explicitSelection.current = true
     fallbackTab.current = null
     selectTab(next)
@@ -3501,37 +3433,40 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
             setPickerHeight(event.nativeEvent.layout.height)
           }}
         >
-          <PillTabs
-            bleed={false}
-            tabs={[
-              ...game.videos.map(item => {
-                const name = pickerNames.get(item.id) ?? item.title
-                return {
-                  id: item.id,
-                  label:
-                    item.status === 'ready' || item.status === 'live'
-                      ? name
-                      : `${name} ${lstrings.game_video_gone_suffix}`
+          <DisabledFade disabled={anglesWait} fromLit>
+            <PillTabs
+              bleed={false}
+              disabled={anglesWait}
+              tabs={[
+                ...game.videos.map(item => {
+                  const name = pickerNames.get(item.id) ?? item.title
+                  return {
+                    id: item.id,
+                    label:
+                      item.status === 'ready' || item.status === 'live'
+                        ? name
+                        : `${name} ${lstrings.game_video_gone_suffix}`
+                  }
+                }),
+                // Last, after the angles themselves: it is not another camera,
+                // it is all of them at once. Not for a non-member, who is shown
+                // no video.
+                ...(nonMemberView
+                  ? []
+                  : [{ id: ALL_ANGLES, label: lstrings.angles_open }])
+              ]}
+              selected={video?.id ?? ''}
+              onSelect={id => {
+                if (id === ALL_ANGLES) {
+                  if (anglesOffered) setPicking(true)
+                  else setAnglesUnavailable(true)
+                  return
                 }
-              }),
-              // Last, after the angles themselves: it is not another camera,
-              // it is all of them at once. Not for a non-member, who is shown
-              // no video.
-              ...(nonMemberView
-                ? []
-                : [{ id: ALL_ANGLES, label: lstrings.angles_open }])
-            ]}
-            selected={video?.id ?? ''}
-            onSelect={id => {
-              if (id === ALL_ANGLES) {
-                if (anglesOffered) setPicking(true)
-                else setAnglesUnavailable(true)
-                return
-              }
-              playVideo(id)
-            }}
-            accessibilityLabel="Camera angles"
-          />
+                playVideo(id)
+              }}
+              accessibilityLabel="Camera angles"
+            />
+          </DisabledFade>
         </GlassView>
       ) : null}
     </View>
@@ -3978,33 +3913,33 @@ const HighlightRow = memo(function HighlightRow(props: {
       disabled={disabled}
       accessibilityState={{ disabled, busy: disabled }}
       testID={`game-highlight-${highlight.eventId}`}
-      style={[
-        styles.highlight,
-        active ? styles.highlightActive : undefined,
-        disabled ? { opacity: 0.5 } : undefined
-      ]}
       onPress={() => {
         onJump(highlight)
       }}
     >
-      <VideoPoster
-        uri={highlight.stillUrl}
-        time={
-          highlight.startWallMs != null && zeroMs != null
-            ? gameLabel(highlight.startWallMs - zeroMs)
-            : timecode(highlight.startOffsetSec)
-        }
-      />
-      <EventTagText
-        text={highlight.title}
-        fillRow
-        tag={highlight.tag}
-        numberOfLines={2}
-        style={[
-          styles.highlightTitle,
-          highlight.isScoringPlay ? styles.scoring : undefined
-        ]}
-      />
+      <DisabledFade
+        disabled={disabled}
+        style={[styles.highlight, active ? styles.highlightActive : undefined]}
+      >
+        <VideoPoster
+          uri={highlight.stillUrl}
+          time={
+            highlight.startWallMs != null && zeroMs != null
+              ? gameLabel(highlight.startWallMs - zeroMs)
+              : timecode(highlight.startOffsetSec)
+          }
+        />
+        <EventTagText
+          text={highlight.title}
+          fillRow
+          tag={highlight.tag}
+          numberOfLines={2}
+          style={[
+            styles.highlightTitle,
+            highlight.isScoringPlay ? styles.scoring : undefined
+          ]}
+        />
+      </DisabledFade>
     </Pressable>
   )
 })

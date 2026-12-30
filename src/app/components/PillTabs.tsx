@@ -63,6 +63,11 @@ export interface PillTabsProps<Id extends string = string> {
    * with the same tabs starts its pill in place.
    */
   handover?: string
+  /**
+   * No tab can be chosen just now. It draws no different by itself: a strip
+   * that waits is dimmed by the `DisabledFade` around it.
+   */
+  disabled?: boolean
 }
 
 /**

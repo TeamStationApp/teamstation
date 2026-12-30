@@ -76,7 +76,8 @@ export function GlassTabs<Id extends string = string>(
     bleed = true,
     dense = false,
     stacked = false,
-    handover
+    handover,
+    disabled = false
   } = props
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -466,6 +467,7 @@ export function GlassTabs<Id extends string = string>(
               small={small}
               dense={dense}
               reduced={reduced}
+              disabled={disabled}
               placed={placedFor}
               pill={pill}
               events={rowEvents}
@@ -552,12 +554,13 @@ const GlassTab = React.memo(function GlassTab(props: {
   small: boolean
   dense: boolean
   reduced: boolean
+  disabled: boolean
   /** Whether the strip has placed its pill yet. */
   placed: React.RefObject<string | undefined>
   pill: PillValues
   events: RowEvents
 }): React.ReactElement {
-  const { id, label, shown, selected, small, dense, events } = props
+  const { id, label, shown, selected, small, dense, disabled, events } = props
   const styles = getStyles(useTheme())
   const faces = {
     label,
@@ -576,7 +579,8 @@ const GlassTab = React.memo(function GlassTab(props: {
       <Pressable
         // One on its way out is no longer one of the tabs.
         accessibilityRole={shown ? 'tab' : 'none'}
-        accessibilityState={{ selected }}
+        accessibilityState={disabled ? { selected, disabled } : { selected }}
+        disabled={disabled}
         aria-selected={shown ? selected : undefined}
         accessibilityLabel={label}
         onLayout={(event: LayoutChangeEvent) => {
