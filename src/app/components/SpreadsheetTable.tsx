@@ -231,7 +231,7 @@ export function SpreadsheetCells({
  * focus. It stops trying once it is no longer `wanted`, or by the function
  * returned.
  */
-function focusWhenShown(
+export function focusWhenShown(
   node: Input | Button | null,
   wanted: () => boolean
 ): () => void {

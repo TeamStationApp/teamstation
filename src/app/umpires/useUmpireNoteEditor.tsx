@@ -1,4 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react'
 import {
   type NativeSyntheticEvent,
   Platform,
@@ -10,6 +16,10 @@ import {
 import type { TeamStationClient } from '../../common/api'
 import type { UmpireLevel } from '../../common/umpires'
 import type { UmpireGameRow } from '../../common/umpireSchedule'
+import { START_FRAMES, useDrawnStart } from '../components/drawnStart'
+import { InPlaceFade } from '../components/InPlaceFade'
+import { Reveal } from '../components/Reveal'
+import { focusWhenShown, useOpening } from '../components/SpreadsheetTable'
 import { useStableCallback } from '../hooks/useStableCallback'
 import { SheetCellInput, useUmpireStyles } from './shared'
 import { useUnsavedWarning } from './UmpireSelector'
@@ -38,40 +48,37 @@ export function nextNoteCell(
   }
 }
 interface Edit extends NoteCell {
+  /** Which opening of a note this is, counted from the editor's first. */
+  opening: number
   before: string
   value: string
 }
 
-/** Where the open note's field puts what is typed in it. */
-interface NoteDraft {
-  /** What is typed so far. */
-  read: () => string
-  /** Takes a new text; false while the note is being saved. */
-  write: (text: string) => boolean
-}
+type Field = React.ComponentRef<typeof TextInput>
 
 /**
- * The open note's field, which holds the text it shows. The list hands a row
- * its new cells a commit late: a field shown the editor's text would be set
- * back to the one before the last letter.
+ * What the cells ask of the editor, the same object for as long as it lives.
+ * A field that has closed is still drawn while it fades out, when the next
+ * note may be open: each names its own opening, and one that is not the open
+ * one is answered nothing and changes nothing.
  */
-function NoteInput({
-  draft,
-  ...props
-}: Omit<
-  React.ComponentProps<typeof SheetCellInput>,
-  'value' | 'onChangeText'
-> & { draft: NoteDraft }): React.ReactElement {
-  const [text, setText] = useState(draft.read)
-  return (
-    <SheetCellInput
-      {...props}
-      value={text}
-      onChangeText={typed => {
-        if (draft.write(typed)) setText(typed)
-      }}
-    />
-  )
+interface NoteEditor {
+  /** Opens a note, saving the one that is open. */
+  open: (cell: NoteCell) => void
+  isOpen: (opening: number) => boolean
+  /** What is typed so far. */
+  read: (opening: number) => string
+  /** Takes a new text; false while the note is being saved. */
+  write: (opening: number, text: string) => boolean
+  /**
+   * Takes the note's field, to focus again after a failed save, until the
+   * function returned is called.
+   */
+  hold: (opening: number, field: Field | null) => () => void
+  focused: (opening: number, field: Field) => void
+  blurred: (opening: number) => void
+  navigate: (opening: number, direction: 'down' | 'next' | 'previous') => void
+  discard: (opening: number) => void
 }
 
 /**
@@ -87,7 +94,6 @@ interface WebInput {
 const webInput = (node: unknown): node is WebInput =>
   typeof (node as Partial<WebInput> | null)?.select === 'function'
 
-/** One editor per grid; a blur and the following click share the same save. */
 /**
  * Selects a web input's whole text now, and once more after the focus if
  * nothing has been typed and the selection fell back to a caret, as Safari
@@ -109,6 +115,198 @@ function selectOnWeb(node: unknown): void {
   }, 0)
 }
 
+/**
+ * The open note's field, which holds the text it shows. The list hands a row
+ * its new cells a commit late: a field shown the editor's text would be set
+ * back to the one before the last letter.
+ */
+function NoteInput({
+  editor,
+  opening,
+  saving,
+  ...props
+}: Pick<
+  React.ComponentProps<typeof SheetCellInput>,
+  'accessibilityLabel' | 'testID' | 'style'
+> & {
+  editor: NoteEditor
+  opening: number
+  saving: boolean
+}): React.ReactElement {
+  const [text, setText] = useState(() => editor.read(opening))
+  const field = useRef<Field>(null)
+  useLayoutEffect(() => editor.hold(opening, field.current), [editor, opening])
+  useEffect(() => {
+    // `autoFocus` has focused it. A browser may refuse one just drawn; asked
+    // again, a phone would only be sent a second request.
+    if (Platform.OS !== 'web') return
+    return focusWhenShown(field.current, () => editor.isOpen(opening))
+  }, [editor, opening])
+  return (
+    <SheetCellInput
+      {...props}
+      ref={field}
+      value={text}
+      onChangeText={typed => {
+        if (editor.write(opening, typed)) setText(typed)
+      }}
+      autoFocus
+      // On the web the whole note is selected as it takes focus, in
+      // `onFocus`: react-native-web's own select runs a timer later, so
+      // keys typed before it were selected and typed over.
+      selectTextOnFocus={Platform.OS !== 'web'}
+      maxLength={2000}
+      editable={!saving}
+      autoCapitalize="sentences"
+      autoCorrect={false}
+      submitBehavior="submit"
+      returnKeyType="next"
+      onFocus={event => {
+        // The event's own input: on mount it focuses before its ref is set.
+        if (Platform.OS === 'web') selectOnWeb(event.target)
+        if (field.current != null) editor.focused(opening, field.current)
+      }}
+      onBlur={() => {
+        editor.blurred(opening)
+      }}
+      onSubmitEditing={() => {
+        if (Platform.OS !== 'web') editor.navigate(opening, 'down')
+      }}
+      {...(Platform.OS === 'web'
+        ? {
+            onKeyPress: (event: NativeSyntheticEvent<unknown>) => {
+              const key = event.nativeEvent as {
+                key: string
+                shiftKey?: boolean
+                isComposing?: boolean
+                keyCode?: number
+              }
+              if (key.isComposing === true || key.keyCode === 229) return
+              if (!['Enter', 'Tab', 'Escape'].includes(key.key)) return
+              event.preventDefault()
+              event.stopPropagation()
+              if (key.key === 'Escape') editor.discard(opening)
+              else
+                editor.navigate(
+                  opening,
+                  key.key === 'Enter'
+                    ? 'down'
+                    : key.shiftKey === true
+                      ? 'previous'
+                      : 'next'
+                )
+            }
+          }
+        : {})}
+    />
+  )
+}
+
+/** The least height a note's button and its field have, in points. */
+const CELL_HEIGHT = 48
+
+/**
+ * A note of a schedule that can be edited: its text, a button that opens it,
+ * or its field. Each fades into the other, and a new text into the next, and
+ * the row eases to a new height. Memoized on its own note, so that a move
+ * draws only the cell that closes and the one that opens.
+ */
+const NoteCellView = React.memo(function NoteCellView({
+  editor,
+  game,
+  type,
+  label,
+  text,
+  opening,
+  saving
+}: {
+  editor: NoteEditor
+  game: string
+  type: string
+  /** Which note it is, for a screen reader. */
+  label: string
+  /** The saved note. */
+  text: string
+  /** The opening that has it open; none while it is shut. */
+  opening?: number
+  saving: boolean
+}): React.ReactElement {
+  const s = useUmpireStyles()
+  const open = opening != null
+  const cell = useRef({
+    /** The text drawn while it is shut. */
+    drawn: text,
+    /** Whether it stands at a height in pixels on a phone, to ease from. */
+    sized: open,
+    /** Whether a new text waits to be drawn. */
+    waits: false,
+    /** Its height as last laid out shut. */
+    height: CELL_HEIGHT
+  }).current
+  if (open) {
+    cell.sized = true
+    cell.waits = false
+    cell.drawn = text
+  } else if (cell.drawn !== text && !cell.waits) {
+    // A phone's cell first stands at its height, still with its old text, for
+    // the new one to ease from. Every cell standing so from the start would
+    // be styled again in each commit of the page.
+    if (Platform.OS === 'web' || cell.sized) cell.drawn = text
+    else {
+      cell.sized = true
+      cell.waits = true
+    }
+  }
+  const { drawn, sized, waits } = cell
+  const [, redraw] = useState(0)
+  const start = useDrawnStart()
+  useEffect(() => {
+    if (!waits) return
+    start.begin(START_FRAMES, () => {
+      cell.waits = false
+      redraw(count => count + 1)
+    })
+    return start.drop
+  }, [cell, start, waits])
+  const field = useOpening(open)
+  return (
+    <Reveal swaps resizes={sized}>
+      <InPlaceFade id={open ? field : `value:${drawn}`}>
+        {open ? (
+          <NoteInput
+            editor={editor}
+            opening={opening}
+            saving={saving}
+            accessibilityLabel={label}
+            testID={`umpire-note-input-${game}-${type}`}
+            style={{ minHeight: Math.max(cell.height, CELL_HEIGHT) }}
+          />
+        ) : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={label}
+            testID={`umpire-note-${game}-${type}`}
+            style={{
+              minHeight: CELL_HEIGHT,
+              justifyContent: 'center',
+              width: '100%'
+            }}
+            onLayout={event => {
+              cell.height = event.nativeEvent.layout.height
+            }}
+            onPress={() => {
+              editor.open({ game, type })
+            }}
+          >
+            <Text style={s.tableText}>{drawn}</Text>
+          </Pressable>
+        )}
+      </InPlaceFade>
+    </Reveal>
+  )
+})
+
+/** One editor per grid; a blur and the following click share the same save. */
 export function useUmpireNoteEditor({
   client,
   scope,
@@ -124,7 +322,7 @@ export function useUmpireNoteEditor({
   types: UmpireLevel[]
   editable: boolean
   onSaved: (cell: NoteCell, value: string) => void
-  onFocus?: (input: React.ComponentRef<typeof TextInput>) => void
+  onFocus?: (input: Field) => void
 }): {
   cell: (game: UmpireGameRow, type: UmpireLevel) => React.ReactElement
   finish: () => Promise<boolean>
@@ -138,7 +336,9 @@ export function useUmpireNoteEditor({
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const active = useRef<Edit | undefined>(undefined)
-  const input = useRef<React.ComponentRef<typeof TextInput>>(null)
+  const openings = useRef(0)
+  // The open note's field, once it is drawn.
+  const input = useRef<Field | null>(null)
   const pending = useRef<Promise<boolean> | undefined>(undefined)
   const current = useRef(scope)
   const mounted = useRef(true)
@@ -230,7 +430,8 @@ export function useUmpireNoteEditor({
     )
       return
     const value = game.umpireNotes[cell.type] ?? ''
-    update({ ...cell, before: value, value })
+    input.current = null
+    update({ ...cell, opening: ++openings.current, before: value, value })
   }
   const move = async (cell?: NoteCell): Promise<void> => {
     if (await finish()) {
@@ -249,123 +450,74 @@ export function useUmpireNoteEditor({
       )
     ).catch(() => undefined)
   }
+  const isOpen = (opening: number): boolean =>
+    active.current?.opening === opening
   // A row is drawn again only when what its cells show changes, so a cell
   // reaches the editor's latest workings through these.
-  const moveTo = useStableCallback(move)
-  const navigateTo = useStableCallback(navigate)
-  const discardEdit = useStableCallback(discard)
-  const blurred = useStableCallback((): void => {
-    if (error === '') finish().catch(() => undefined)
+  const openNote = useStableCallback((cell: NoteCell): void => {
+    const held = active.current
+    // A second tap, before the first one's field is drawn.
+    if (held?.game === cell.game && held.type === cell.type) return
+    move(cell).catch(() => undefined)
   })
-  const focused = useStableCallback(
-    (into: React.ComponentRef<typeof TextInput>): void => {
-      onFocus?.(into)
+  const navigateFrom = useStableCallback(
+    (...[opening, direction]: Parameters<NoteEditor['navigate']>): void => {
+      if (isOpen(opening)) navigate(direction)
     }
   )
-  const [draft] = useState<NoteDraft>(() => ({
-    read: () => active.current?.value ?? '',
-    write: value => {
-      if (pending.current != null || active.current == null) return false
-      update({ ...active.current, value })
+  const discardEdit = useStableCallback((opening: number): void => {
+    if (isOpen(opening)) discard()
+  })
+  const blurred = useStableCallback((opening: number): void => {
+    if (isOpen(opening) && error === '') finish().catch(() => undefined)
+  })
+  const focused = useStableCallback((opening: number, into: Field): void => {
+    if (isOpen(opening)) onFocus?.(into)
+  })
+  const [editor] = useState<NoteEditor>(() => ({
+    open: openNote,
+    isOpen,
+    read: opening => (isOpen(opening) ? active.current!.value : ''),
+    write: (opening, value) => {
+      if (pending.current != null || !isOpen(opening)) return false
+      update({ ...active.current!, value })
       setError('')
       return true
-    }
+    },
+    hold: (opening, field) => {
+      if (isOpen(opening)) input.current = field
+      return () => {
+        if (input.current === field) input.current = null
+      }
+    },
+    focused,
+    blurred,
+    navigate: navigateFrom,
+    discard: discardEdit
   }))
   // Which note is open, without its text: typing draws no row again.
   const openGame = edit?.game
   const openType = edit?.type
+  const opening = edit?.opening
   const cell = useCallback(
     (game: UmpireGameRow, type: UmpireLevel): React.ReactElement => {
-      const label = `${type.name}, ${game.home} vs ${game.away}, ${game.date}`
-      if (openGame === game.id && openType === type.id && editable)
-        return (
-          <NoteInput
-            key={`${game.id}:${type.id}`}
-            ref={input}
-            accessibilityLabel={`Edit ${label}`}
-            testID={`umpire-note-input-${game.id}-${type.id}`}
-            draft={draft}
-            autoFocus
-            // On the web the whole note is selected as it takes focus, in
-            // `onFocus`: react-native-web's own select runs a timer later, so
-            // keys typed before it were selected and typed over.
-            selectTextOnFocus={Platform.OS !== 'web'}
-            maxLength={2000}
-            editable={!saving}
-            autoCapitalize="sentences"
-            autoCorrect={false}
-            submitBehavior="submit"
-            returnKeyType="next"
-            onFocus={event => {
-              // The event's own input: on mount it focuses before its ref
-              // is set.
-              if (Platform.OS === 'web') selectOnWeb(event.target)
-              if (input.current != null) focused(input.current)
-            }}
-            onBlur={blurred}
-            onSubmitEditing={() => {
-              if (Platform.OS !== 'web') navigateTo('down')
-            }}
-            {...(Platform.OS === 'web'
-              ? {
-                  onKeyPress: (event: NativeSyntheticEvent<unknown>) => {
-                    const key = event.nativeEvent as {
-                      key: string
-                      shiftKey?: boolean
-                      isComposing?: boolean
-                      keyCode?: number
-                    }
-                    if (key.isComposing === true || key.keyCode === 229) return
-                    if (!['Enter', 'Tab', 'Escape'].includes(key.key)) return
-                    event.preventDefault()
-                    event.stopPropagation()
-                    if (pending.current != null) return
-                    if (key.key === 'Escape') {
-                      discardEdit()
-                    } else
-                      navigateTo(
-                        key.key === 'Enter'
-                          ? 'down'
-                          : key.shiftKey === true
-                            ? 'previous'
-                            : 'next'
-                      )
-                  }
-                }
-              : {})}
-          />
-        )
-      if (!editable)
-        return (
-          <Text style={s.tableText}>{game.umpireNotes[type.id] ?? ''}</Text>
-        )
+      const text = game.umpireNotes[type.id] ?? ''
+      if (!editable) return <Text style={s.tableText}>{text}</Text>
+      const open = openGame === game.id && openType === type.id
       return (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Edit ${label}`}
-          testID={`umpire-note-${game.id}-${type.id}`}
-          style={{ minHeight: 48, justifyContent: 'center', width: '100%' }}
-          onPress={() => {
-            moveTo({ game: game.id, type: type.id }).catch(() => undefined)
-          }}
-        >
-          <Text style={s.tableText}>{game.umpireNotes[type.id] ?? ''}</Text>
-        </Pressable>
+        <NoteCellView
+          key={`${game.id}:${type.id}`}
+          editor={editor}
+          game={game.id}
+          type={type.id}
+          label={`Edit ${type.name}, ${game.home} vs ${game.away}, ${game.date}`}
+          text={text}
+          opening={open ? opening : undefined}
+          saving={open && saving}
+        />
       )
     },
-    [
-      blurred,
-      discardEdit,
-      draft,
-      editable,
-      focused,
-      moveTo,
-      navigateTo,
-      openGame,
-      openType,
-      s,
-      saving
-    ]
+    [editable, editor, openGame, opening, openType, s, saving]
   )
   return {
     finish,
