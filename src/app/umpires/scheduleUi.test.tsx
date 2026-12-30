@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Linking, Platform } from 'react-native'
+import { Keyboard, Linking, Platform } from 'react-native'
 
 import { TeamStationClient, type UmpireSchedulePage } from '../../common/api'
 import type { UmpireAvailability } from '../../common/umpires'
@@ -10,6 +10,7 @@ import {
   UMPIRE_RANK_SYMBOLS,
   type UmpireSchedule
 } from '../../common/umpireSchedule'
+import { firstStanding } from '../../test/fadingCopy'
 import { reachEnd, reportAnchor } from '../../test/PagedListStandIn'
 import { pageOfUmpireSchedule } from '../../test/pageOf'
 import { fixturePositions, fixtureTypes } from '../../test/umpireTypes'
@@ -32,6 +33,9 @@ import {
   withAvailability
 } from './UmpireScheduleScreen'
 import { UmpireSignup } from './UmpireSignup'
+/** The open note's field, not one that is fading out. */
+const field = (): HTMLInputElement => firstStanding<HTMLInputElement>('input')!
+
 describe('scheduleUi.test.tsx', () => {
   let root: Root | undefined
   async function mount(node: React.ReactElement): Promise<void> {
@@ -315,7 +319,19 @@ describe('scheduleUi.test.tsx', () => {
     expect(reveal).to.be.a('function')
     const revealed: unknown[][] = []
     const os = Platform.OS
+    const was = Object.getOwnPropertyDescriptors(Keyboard)
+    const shown: Array<() => void> = []
     try {
+      Keyboard.metrics = () => ({
+        screenX: 0,
+        screenY: -10,
+        width: 375,
+        height: 300
+      })
+      Keyboard.addListener = (name: string, hear: () => void) => {
+        if (name === 'keyboardDidShow') shown.push(hear)
+        return { remove: () => undefined }
+      }
       await press(label)
       // Only for the focus: drawn as a phone, the page's scroller is another.
       Platform.OS = 'ios'
@@ -323,8 +339,14 @@ describe('scheduleUi.test.tsx', () => {
         revealed.push(args)
       }
       await act(async () => {
-        const input = document.querySelector('input')!
+        const input = field()
         input.dispatchEvent(new window.FocusEvent('focusin', { bubbles: true }))
+      })
+      // Where the keyboard comes to is known only once it is up.
+      expect(revealed).length(0)
+      await act(async () => {
+        for (const hear of shown) hear()
+        await new Promise(resolve => setTimeout(resolve, 20))
       })
       expect(revealed).length(1)
       expect(revealed[0].slice(1)).deep.equals([16, true])
@@ -357,7 +379,7 @@ describe('scheduleUi.test.tsx', () => {
       header.scroll = () => undefined
       const focusAt = async (x: number, width: number): Promise<void> => {
         await act(async () => {
-          const input = document.querySelector('input')!
+          const input = field()
           Object.assign(input, {
             measureLayout: (
               _from: unknown,
@@ -408,11 +430,14 @@ describe('scheduleUi.test.tsx', () => {
       expect(sent).deep.equals([350, 200, 590])
     } finally {
       Platform.OS = os
+      // The web's has none to put back.
+      delete (Keyboard as { metrics?: unknown }).metrics
+      Object.defineProperties(Keyboard, was)
       scroll.scrollResponderScrollNativeHandleToKeyboard = reveal
     }
     const fill = async (value: string): Promise<void> => {
       await act(async () => {
-        const n = document.querySelector('input')!
+        const n = field()
         Object.getOwnPropertyDescriptor(
           window.HTMLInputElement.prototype,
           'value'
@@ -433,9 +458,9 @@ describe('scheduleUi.test.tsx', () => {
     await press('Schedule filters')
     expect(document.body.textContent).contains('Note unavailable')
     expect(document.body.textContent).not.contains('Apply filters')
-    expect(document.querySelector('input')!.value).equals('Gold')
+    expect(field().value).equals('Gold')
     await press('Discard note changes')
-    expect(document.querySelector('input')).equals(null)
+    expect(field()).equals(null)
     expect(document.body.textContent).not.contains('Note unavailable')
     await press('Schedule filters')
     expect(document.body.textContent).contains('Apply filters')
