@@ -7104,6 +7104,259 @@
       "file": "e2e/tests/app-shell/keyboard/page-fields.e2e.ts"
     },
     {
+      "id": "app-shell/keyboard/typed-letters#note-crossing",
+      "title": "What is typed into a field that has just opened on a phone is what is saved, and an umpire note fades into its field and back",
+      "kind": "e2e",
+      "covers": [
+        "android/app/src/main/java/app/teamstation/app/textinput/SteadyTextInput.kt",
+        "android/app/src/main/java/app/teamstation/app/MainApplication.kt",
+        "src/app/umpires/useUmpireNoteEditor.tsx",
+        "src/app/umpires/UmpireScheduleScreen.tsx",
+        "src/app/umpires/shared.tsx",
+        "src/app/components/InPlaceFade.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/StickySectionLayout.native.tsx",
+        "src/app/components/TextField.tsx",
+        "src/app/components/drawnStart.ts",
+        "src/app/components/revealAboveKeyboard.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android",
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 24,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/keyboard/typed-letters",
+      "file": "e2e/tests/app-shell/keyboard/typed-letters.e2e.ts"
+    },
+    {
+      "id": "app-shell/keyboard/typed-letters#note-in-sight",
+      "title": "What is typed into a field that has just opened on a phone is what is saved, and an umpire note fades into its field and back",
+      "kind": "e2e",
+      "covers": [
+        "android/app/src/main/java/app/teamstation/app/textinput/SteadyTextInput.kt",
+        "android/app/src/main/java/app/teamstation/app/MainApplication.kt",
+        "src/app/umpires/useUmpireNoteEditor.tsx",
+        "src/app/umpires/UmpireScheduleScreen.tsx",
+        "src/app/umpires/shared.tsx",
+        "src/app/components/InPlaceFade.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/StickySectionLayout.native.tsx",
+        "src/app/components/TextField.tsx",
+        "src/app/components/drawnStart.ts",
+        "src/app/components/revealAboveKeyboard.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android",
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 24,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/keyboard/typed-letters",
+      "file": "e2e/tests/app-shell/keyboard/typed-letters.e2e.ts"
+    },
+    {
+      "id": "app-shell/keyboard/typed-letters#self-focusing-fields",
+      "title": "What is typed into a field that has just opened on a phone is what is saved, and an umpire note fades into its field and back",
+      "kind": "e2e",
+      "covers": [
+        "android/app/src/main/java/app/teamstation/app/textinput/SteadyTextInput.kt",
+        "android/app/src/main/java/app/teamstation/app/MainApplication.kt",
+        "src/app/umpires/useUmpireNoteEditor.tsx",
+        "src/app/umpires/UmpireScheduleScreen.tsx",
+        "src/app/umpires/shared.tsx",
+        "src/app/components/InPlaceFade.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/StickySectionLayout.native.tsx",
+        "src/app/components/TextField.tsx",
+        "src/app/components/drawnStart.ts",
+        "src/app/components/revealAboveKeyboard.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android",
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 24,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/keyboard/typed-letters",
+      "file": "e2e/tests/app-shell/keyboard/typed-letters.e2e.ts"
+    },
+    {
+      "id": "app-shell/keyboard/typed-letters#umpire-note",
+      "title": "What is typed into a field that has just opened on a phone is what is saved, and an umpire note fades into its field and back",
+      "kind": "e2e",
+      "covers": [
+        "android/app/src/main/java/app/teamstation/app/textinput/SteadyTextInput.kt",
+        "android/app/src/main/java/app/teamstation/app/MainApplication.kt",
+        "src/app/umpires/useUmpireNoteEditor.tsx",
+        "src/app/umpires/UmpireScheduleScreen.tsx",
+        "src/app/umpires/shared.tsx",
+        "src/app/components/InPlaceFade.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/StickySectionLayout.native.tsx",
+        "src/app/components/TextField.tsx",
+        "src/app/components/drawnStart.ts",
+        "src/app/components/revealAboveKeyboard.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android",
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 24,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/keyboard/typed-letters",
+      "file": "e2e/tests/app-shell/keyboard/typed-letters.e2e.ts"
+    },
+    {
       "id": "app-shell/lists/home-window#five-teams",
       "title": "Home shows five rows of a longer list, with More and Less, kept across a reload",
       "kind": "e2e",
