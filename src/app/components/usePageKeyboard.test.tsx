@@ -54,8 +54,6 @@ interface Field {
   h: number
   /** The test id of the band it is in, which a transform pins. */
   band?: string
-  /** How far a scroller in the page, around it, has scrolled. */
-  scrolled?: number
 }
 
 type Listener = () => void
@@ -142,6 +140,17 @@ describe('a page’s side of Android’s keyboard', function () {
   const shift = (id: string): number =>
     Number(/translateY\(([^p]+)px/.exec(byId(id)?.style.transform)?.[1] ?? 0)
   const scroller = (): HTMLElement => columnNode().parentElement!.parentElement!
+  /** How far the scrollers between `node` and the page have scrolled. */
+  const scrolledIn = (node: HTMLElement): number => {
+    let sum = 0
+    for (
+      let at = node.parentElement;
+      at != null && at !== columnNode();
+      at = at.parentElement
+    )
+      sum += at.scrollTop
+    return sum
+  }
   const opacity = (): number => {
     const value = columnNode().style.opacity
     return value === '' ? 1 : Number(value)
@@ -227,7 +236,7 @@ describe('a page’s side of Android’s keyboard', function () {
             top:
               field.y +
               (committed[field.band ?? ''] ?? 0) -
-              (field.scrolled ?? 0) -
+              scrolledIn(this) -
               scroller().scrollTop,
             left: 0,
             width: 300,
@@ -1574,22 +1583,72 @@ describe('a page’s side of Android’s keyboard', function () {
       await leavesPinned(band)
     })
 
-    it('leaves the page for a button that shows in a scroller of its own', async () => {
-      // The second stands a fraction of a point under the header's foot.
-      fields = {
-        photo: { y: 1300, h: 48, scrolled: 900 },
-        edge: { y: 1300, h: 48, scrolled: 1300 - HEADER + 0.4 }
-      }
+    /** A scroller of its own in the page, `to` down, and what it holds. */
+    const drawInner = async (
+      to: number,
+      children: React.ReactNode
+    ): Promise<HTMLElement> => {
       await draw(
         <Screen>
-          <View testID="photo" />
-          <View testID="edge" />
+          <View testID="inner">{children}</View>
         </Screen>
       )
+      const inner = byId('inner')
+      Object.defineProperties(inner, {
+        scrollHeight: { configurable: true, value: 3000 },
+        clientHeight: { configurable: true, value: 390 }
+      })
+      inner.scrollTop = to
+      return inner
+    }
+
+    it('leaves the page for a button that shows in a scroller of its own', async () => {
+      fields = { photo: { y: 1300, h: 48 } }
+      const inner = await drawInner(900, <View testID="photo" />)
       await takeButton('photo')
-      await takeButton('edge')
+      // A fraction of a point under the header's foot.
+      inner.scrollTop = 1300 - HEADER + 0.4
+      await takeButton('photo')
       expect(asked).deep.equals([])
       expect(scroller().scrollTop).equals(0)
+    })
+
+    // U10
+    for (const down of [0, 540, 1140])
+      it(`brings a button partly behind the bar just clear of it, in a scroller ${down} down`, async () => {
+        fields = { part: { y: 760 + down, h: 48 } }
+        await drawInner(down, <View testID="part" />)
+        await takeButton('part')
+        const { top } = byId('part').getBoundingClientRect()
+        expect(top + 48).closeTo(barTop(), 1)
+        expect(scroller().scrollTop).closeTo(760 + 48 - barTop(), 1)
+      })
+
+    // U11
+    it('brings a button behind the header to its foot, in a scroller of its own', async () => {
+      fields = { part: { y: 1340, h: 48 } }
+      await drawInner(1000, <View testID="part" />)
+      await act(async () => {
+        scrollTo(300)
+      })
+      await takeButton('part')
+      expect(byId('part').getBoundingClientRect().top).equals(HEADER)
+    })
+
+    // U12
+    it('counts what a scroller of its own has scrolled since its field took the focus', async () => {
+      fields = { note: { y: 700, h: 48 } }
+      const inner = await drawInner(0, <TextInput testID="note" />)
+      await focus('note')
+      await show(500)
+      expect(asked).deep.equals([296])
+      forget()
+      inner.scrollTop = 100
+      await grow('note', 24)
+      expect(asked, 'clear still, 100 higher').deep.equals([])
+      await grow('note', 100)
+      expect(asked).deep.equals([320])
+      expect(foot('note') - 100).equals(500 - GAP)
     })
 
     // U8
@@ -2108,6 +2167,50 @@ describe('a page’s side of Android’s keyboard', function () {
       expect(asked).length(1)
       expect(own).equals(0)
     })
+
+    // U12
+    for (const down of [900, 0])
+      it(`is brought there with its field, and kept there, ${down === 0 ? 'reading no scroll where nothing scrolls around it' : 'in a scroller 900 down'}`, async () => {
+        fields = { [END]: { y: 700 + down, h: 48 }, message: { y: 0, h: TALL } }
+        await draw(
+          <Screen>
+            <View testID="inner">
+              <WeekScheduleBlocks
+                value={[{ weekday: 1, start: '09:00', end: '17:00' }]}
+                onChange={() => undefined}
+                scrollToKeyboard={() => undefined}
+              />
+            </View>
+          </Screen>
+        )
+        let reads = 0
+        Object.defineProperties(byId('inner'), {
+          scrollHeight: { configurable: true, value: down === 0 ? 390 : 3000 },
+          clientHeight: { configurable: true, value: 390 },
+          scrollTop: {
+            configurable: true,
+            get: () => {
+              reads++
+              return down
+            }
+          }
+        })
+        await focus(END)
+        await show(500)
+        expect(foot(END) - down).equals(500 - GAP)
+        await refuse(END, '25')
+        expect(foot('message') - down).equals(500 - KEYBOARD_GAP)
+        // What is above it eases taller: one look for each layout.
+        for (let time = 0; time < 5; time++) {
+          reads = 0
+          fields[END] = { ...fields[END], y: fields[END].y + 10 }
+          under(END)
+          content += 10
+          await rest()
+          expect(reads).equals(down === 0 ? 0 : 1)
+          expect(foot('message') - down).equals(500 - KEYBOARD_GAP)
+        }
+      })
 
     it('is brought above the keyboard with its field each time, and no more once it goes', async () => {
       await week({ [END]: { y: 700, h: 48 } }, TALL)

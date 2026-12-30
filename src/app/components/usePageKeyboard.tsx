@@ -92,6 +92,9 @@ type Scroller = React.ComponentRef<typeof ScrollView>
 interface HostNode {
   parentElement: HostNode | null
   nodeName: string
+  scrollTop: number
+  scrollHeight: number
+  clientHeight: number
 }
 
 /**
@@ -503,6 +506,24 @@ function belongsTo(input: Host | Input, column: HostNode | null): boolean {
 }
 
 /**
+ * The scrollers of their own between `view` and the page's column, wherever
+ * each is scrolled to now: the nodes with more in them than they show.
+ */
+function scrollersAround(
+  view: Host | Input,
+  column: HostNode | null
+): HostNode[] {
+  const found: HostNode[] = []
+  if (column == null) return found
+  let node = (view as unknown as HostNode).parentElement
+  while (node != null && node !== column) {
+    if (node.scrollHeight > node.clientHeight) found.push(node)
+    node = node.parentElement
+  }
+  return found
+}
+
+/**
  * How the page goes there. With Reduce Motion it fades, or, where the text
  * being typed would blink, is there by a step. A step is made at once, or in
  * what is left of a move that is on its way.
@@ -554,6 +575,9 @@ function pageKeys(parts: Parts): {
   let line: number | undefined
   /** The last tap in a field, until a focus takes it or the keyboard goes. */
   let tap: { field: unknown; y: number } | undefined
+
+  /** What was last looked at since a focus, and the scrollers around it. */
+  let around: { view: Host | Input; scrollers: HostNode[] } | undefined
 
   /** The message that must show with a field, while it has one. */
   let below: { field: Input; message: Parameters<ShowWith>[1] } | undefined
@@ -896,6 +920,16 @@ function pageKeys(parts: Parts): {
   }
 
   /**
+   * How far the scrollers around `view` have scrolled. They are found once
+   * for a focus: a look at each frame reads only those, and most have none.
+   */
+  const scrolledAround = (view: Host | Input): number => {
+    if (around?.view !== view)
+      around = { view, scrollers: scrollersAround(view, page.column) }
+    return around.scrollers.reduce((sum, node) => sum + node.scrollTop, 0)
+  }
+
+  /**
    * `view`'s place in the page, how far its message hangs below it, and what
    * shows of the page, then `seek`. A move that fades is made by `again`, once
    * the page is out: by then the view may stand elsewhere, or the keyboard may
@@ -923,11 +957,14 @@ function pageKeys(parts: Parts): {
             if (!attached || !still()) return
             if (view === input) stood = y
             const aim = aimed(tall, hangs)
+            // A layout's place leaves out what a scroller has scrolled.
+            const past = scrolledAround(view)
             scheduleOnUI(
               seek,
               {
                 ...aim,
-                y,
+                y: y - past,
+                was: aim.was == null ? undefined : aim.was - past,
                 pageTop,
                 limit: Math.min(aim.limit, pageTop + tallness),
                 end: Math.max(0, content - tallness)
@@ -1137,6 +1174,7 @@ function pageKeys(parts: Parts): {
   }
 
   const focus = (event?: NativeSyntheticEvent<unknown>): void => {
+    around = undefined
     const field = TextInput.State.currentlyFocusedInput() as Input | null
     const target = event?.target as unknown as Partial<Host> | undefined
     if (field == null) {
