@@ -329,10 +329,11 @@ export async function emulateSafeArea(
     )
 }
 
-/** A page's size in CSS pixels. */
+/** A page's size in CSS pixels, and whether it is laid out as a phone's (`Emulation.phoneLayout`). */
 export interface PageSize {
   width: number
   height: number
+  mobile?: boolean
 }
 
 /** Mason's step that sizes a browser's page (Mason 2.15). */
@@ -382,8 +383,8 @@ function resizeGap(why: string): string {
  * Sizes a Mason browser's page through Mason's `setViewport`, which returns
  * once the page has the size: its layout, points, screenshots and media
  * queries follow. What `setDeviceEmulation` set (touch, zone, motion) stays,
- * and the page is not laid out as a phone's browser would (`mobile`), as
- * Mason's touch does not either. A page that did not take the size in Mason's
+ * and the page is laid out as a phone's only when the size says `mobile`:
+ * Mason's touch alone does not do that. A page that did not take the size in Mason's
  * own wait, or was too busy to answer, is sent it again for 10 s. After that
  * one that answers and kept another size is Blocked `mason-gap:browser-resize`
  * with Mason's error, and so is a client, daemon or device without the step
@@ -405,7 +406,11 @@ export async function resizePage(
     keptReadMs?: number
   } = {}
 ): Promise<void> {
-  const value = { width: size.width, height: size.height }
+  const value = {
+    width: size.width,
+    height: size.height,
+    ...(size.mobile === true ? { mobile: true } : {})
+  }
   const until = clock() + RESIZE_MS
   for (;;) {
     try {

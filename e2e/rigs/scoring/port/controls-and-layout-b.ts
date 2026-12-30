@@ -46,8 +46,14 @@ export interface Rect {
 export interface OpenOptions extends WatchOptions {
   /** The window; 1200×900 when not given. */
   size?: Size
-  /** A phone's touch screen: the page is mobile and takes touches. */
+  /**
+   * A phone's touch screen: the page takes touches. Only a local browser's
+   * page is laid out as a phone's by it; a row that needs that layout on any
+   * browser asks for `phoneLayout`.
+   */
   touch?: boolean
+  /** Lays the page out as a phone's: `Emulation.phoneLayout`. */
+  phoneLayout?: boolean
   /** How the away team's first batter, Jordan K., bats. */
   bats?: 'switch' | 'left' | 'right'
   /** The away team's name, in place of Owls. */
@@ -108,7 +114,8 @@ export async function openScoringScreen(
   const size = options.size ?? { width: 1200, height: 900 }
   const { session, page } = await openScoringBrowser(ctx, size, {
     observeNetwork: options.observeNetwork,
-    ...(options.touch === true ? { touch: size } : {})
+    ...(options.touch === true ? { touch: size } : {}),
+    phoneLayout: options.phoneLayout
   })
   const { m } = session
   page.setDefaultTimeout(15000)

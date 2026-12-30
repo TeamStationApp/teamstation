@@ -96,6 +96,20 @@ describe('resizing a web session', function () {
       ]
     ])
   })
+
+  it('keeps a phone’s layout at every size', async function () {
+    const { sent, page } = recorder()
+    await deviceMetricsResizer(page, { phoneLayout: true })({
+      width: 430,
+      height: 932
+    })
+    expect(sent).deep.equals([
+      [
+        'Emulation.setDeviceMetricsOverride',
+        { width: 430, height: 932, deviceScaleFactor: 1, mobile: true }
+      ]
+    ])
+  })
 })
 
 describe('the window a harness browser opens at', function () {
@@ -145,6 +159,23 @@ describe('the window a harness browser opens at', function () {
         { width: 390, height: 844, deviceScaleFactor: 1, mobile: false }
       ]
     ])
+  })
+
+  it('lays a session out as a phone’s when it asks for that, widest or not', async function () {
+    for (const widest of [undefined, { width: 1440, height: 900 }]) {
+      const { sent, page } = recorder()
+      await openAtRequestedSize(
+        page,
+        { width: 390, height: 844 },
+        { widest, phoneLayout: true }
+      )
+      expect(sent).deep.equals([
+        [
+          'Emulation.setDeviceMetricsOverride',
+          { width: 390, height: 844, deviceScaleFactor: 1, mobile: true }
+        ]
+      ])
+    }
   })
 
   it('leaves every other session, and a touch session, as it opened', async function () {

@@ -3225,7 +3225,8 @@ describe('the harness entry', function () {
         [{}, [SIZE], { width: 500, height: 800 }],
         [{ widest: { width: 1600, height: 900 } }, []],
         [{ touch: SIZE }, []],
-        [{ touch: phone }, [phone]]
+        [{ touch: phone }, [phone]],
+        [{ phoneLayout: true }, [{ ...SIZE, mobile: true }]]
       ]
       for (const [emulation, opened, drawn = SIZE] of cases) {
         const name = JSON.stringify([emulation, drawn])
@@ -3243,7 +3244,7 @@ describe('the harness entry', function () {
             expect(sent, name).deep.equals(opened)
             const { deviceClass } = web
             await web.resize({ width: 1440, height: 900 })
-            expect(page).deep.equals({ width: 1440, height: 900 })
+            expect(page).deep.include({ width: 1440, height: 900 })
             expect(web.deviceClass).equals(deviceClass)
             expect(deviceClass).contains('1280x800')
           }),
@@ -3269,7 +3270,11 @@ describe('the harness entry', function () {
         expect(attached[0].extra, name).deep.equals({ windowSize: '1280x800' })
         expect(sent, name).deep.equals([
           ...opened,
-          { width: 1440, height: 900 }
+          {
+            width: 1440,
+            height: 900,
+            ...('phoneLayout' in emulation ? { mobile: true } : {})
+          }
         ])
         expect(calls.at(-1)).equals('release browser-generic-1@node-m')
       }

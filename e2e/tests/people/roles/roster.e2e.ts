@@ -45,8 +45,9 @@ async function teamRoles(
  * opens (a player's page, anybody else's profile), each name in full, and
  * Spectators holds the team's own members with no role, then a member of
  * its league and one of its division, each pilled with the level; Followers
- * holds the two who follow the team. The team card's place and gear share
- * its right-hand column without touching, on this phone and a narrow one.
+ * holds the two who follow the team. The team card's place, kind and gear
+ * share its right-hand column without touching, on this phone and a narrow
+ * one.
  */
 async function rosterSections(ctx: HarnessContext): Promise<void> {
   const world = await guardiansWorld(ctx)
@@ -163,7 +164,7 @@ async function rosterSections(ctx: HarnessContext): Promise<void> {
     },
     admin.m
   )
-  // The place and the gear share the card's right-hand column without
+  // The place, the kind and the gear share the card's right-hand column without
   // touching, and the team's name keeps its words whole, on this phone and
   // on a narrow one.
   for (const size of [PHONE, NARROW])
@@ -171,7 +172,7 @@ async function rosterSections(ctx: HarnessContext): Promise<void> {
       await cardColumn(admin, size, ids.teamAName),
       `${size.width} wide`
     ).deep.equals({
-      parts: ['1st Place', 'settings'],
+      parts: ['1st Place', 'Team', 'settings'],
       overlaps: [],
       brokenWords: []
     })

@@ -1367,12 +1367,14 @@ async function runScenarioInRun(
         const device = m
         // The window opens at the size asked for, and a touch may ask the page another, as on the CDP path. A page the hub drew at any other size is sized too.
         const page = emulation.touch ?? size
+        const mobile = emulation.phoneLayout === true
         const drawn = await viewportOf(device)
         if (
-          drawn != null &&
-          (drawn.width !== page.width || drawn.height !== page.height)
+          mobile ||
+          (drawn != null &&
+            (drawn.width !== page.width || drawn.height !== page.height))
         ) {
-          await resizePage(device, page)
+          await resizePage(device, { ...page, mobile })
         }
         // A browser already running in the zone asked, by any of its names, serves it as it is; any other is set to it through Mason, then read again.
         if (
@@ -1410,7 +1412,7 @@ async function runScenarioInRun(
           },
           deviceClass: meshBrowserClass(leased.version, size, leased.features),
           resize: async to => {
-            await resizePage(device, to)
+            await resizePage(device, { ...to, mobile })
           },
           close
         }
