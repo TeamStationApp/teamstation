@@ -81,6 +81,8 @@ run(
     'sucrase/register',
     '-r',
     './src/test/scoringDomSetup.cjs',
+    '--timeout',
+    '20000',
     'lib/scoring-tests.cjs',
     '--grep',
     'event tag UI|scoring UI updates|scoring screen field wiring|local scoring controls|saving from the scoring screen|scoring slide-up sheets|scoring shell and exit|actual game scoring entry|scoring entry on the phones|game actions preserve box score and videos|the game page.s card|the box score|a DJ Game row|the DJ Game button|the Score Game pill|the app, the Score Game screen and the dashboard'

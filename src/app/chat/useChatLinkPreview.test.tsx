@@ -107,7 +107,6 @@ afterEach(async () => {
 })
 
 describe('chat link preview drafts', function () {
-  this.timeout(8000)
   const url = 'https://example.org/team'
   it('keeps ready data and dismissal per draft and clears it after delivery', async () => {
     let reads = 0

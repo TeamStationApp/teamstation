@@ -46,7 +46,6 @@ async function eases(id: string, heights: number[]): Promise<void> {
 }
 
 describe('what draws the roster editor again', function () {
-  this.timeout(10000)
   afterEach(async () => {
     await unmount()
   })

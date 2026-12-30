@@ -523,7 +523,6 @@ describe('success confirmation toast', () => {
     expect(timers[0].canceled).equals(true)
   })
   it('announces white text on blue glass and fades after five seconds', async function () {
-    this.timeout(8000)
     const host = document.createElement('div')
     document.body.append(host)
     root = createRoot(host)

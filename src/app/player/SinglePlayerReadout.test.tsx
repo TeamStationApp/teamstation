@@ -95,7 +95,6 @@ describe('the single player’s readout', function () {
   })
 
   it('shows the page’s own state and the last six events, and lets go when it goes', async function () {
-    this.timeout(5000)
     const media = new FakeMedia()
     const host = document.createElement('div')
     document.body.appendChild(host)

@@ -564,7 +564,6 @@ describe('the phone drop menu', function () {
     })
 
     it('scrolls while a finger is held near either end, and chooses the row brought under it', async function () {
-      this.timeout(10000)
       const { menu, chosen, scroller } = await opened(230, {
         y: 0,
         height: 690

@@ -877,8 +877,6 @@ describe('the chat gate', function () {
 })
 
 describe('a conversation', function () {
-  this.timeout(10000)
-
   async function open(
     shown: ConversationView,
     over: Partial<{
@@ -1713,8 +1711,6 @@ describe('the emoji picker', function () {
 })
 
 describe('starting a direct message', function () {
-  this.timeout(10000)
-
   class FakeDms {
     calls: string[] = []
     adultsFor: string[] | undefined
@@ -2032,8 +2028,6 @@ describe('starting a direct message', function () {
 })
 
 describe('members, approvals and safety numbers', function () {
-  this.timeout(10000)
-
   it('lists members with their affiliation lines, approves a reset identity, and shows a safety number', async function () {
     const engine = new FakeEngine()
     engine.views.set(

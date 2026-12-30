@@ -499,7 +499,6 @@ describe('stack navigator', function () {
     })
 
     it('springs a drag back, usable, when its pop stays undecided past the cap', async function () {
-      this.timeout(15000)
       let popped = 0
       const controls = createRef<StackDragControls>()
       const realTimeout = setTimeout

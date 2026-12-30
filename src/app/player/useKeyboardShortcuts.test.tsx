@@ -66,8 +66,6 @@ const wait = async (ms: number): Promise<void> => {
 }
 
 describe('the keys in the full-screen player (U16)', function () {
-  this.timeout(5000)
-
   it('skips ten seconds on a tapped Right, when it comes up', async function () {
     const did = await keys()
     await key('keydown', 'ArrowRight')
@@ -112,7 +110,6 @@ describe('the keys in the full-screen player (U16)', function () {
   })
 
   it('ends a crawl only by the key that started it', async function () {
-    this.timeout(5000)
     const did = await keys()
     // Up holds a crawl; a Right held under it starts and ends nothing.
     await key('keydown', 'ArrowUp')

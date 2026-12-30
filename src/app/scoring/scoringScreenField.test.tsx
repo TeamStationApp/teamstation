@@ -3316,7 +3316,6 @@ describe('scoring screen field wiring', function () {
     expect(props().summary).to.be.a('string')
   })
   it('assigns current defense from the field, reuses placeholder quantity and dismisses complete warnings', async function () {
-    this.timeout(10000)
     const session = scoringSession(gameFixture)
     const home = session.liveData.boxscore.teams.home
     home.players = home.players.slice(0, 8)
@@ -3634,7 +3633,6 @@ describe('scoring screen field wiring', function () {
     )
   for (const persistent of [false, true])
     it(`creates named and placeholder bench players through the same picker and persists them (${persistent})`, async function () {
-      this.timeout(10000)
       const initial = scoringSession(gameFixture)
       initial.liveData.boxscore.teams.home.defense.P = null
       const store = memoryStore()

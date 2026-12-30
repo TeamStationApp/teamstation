@@ -209,7 +209,7 @@ describe('the declared age answer', () => {
     const answer = await requestDeclaredAge('')
     expect(answer).deep.equals({ status: 'unavailable' })
     expect(calls).equals(11)
-  }).timeout(10000)
+  })
 
   it('treats a missing native module as unsupported', async () => {
     Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' })

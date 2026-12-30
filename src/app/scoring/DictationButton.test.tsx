@@ -676,7 +676,6 @@ describe('the dictation control', function () {
     )
 
   it('reopens a dropped socket after one second, then two, key terms first', async function () {
-    this.timeout(10000)
     const h = harness()
     await h.render()
     const first = await enable(h)
@@ -719,7 +718,6 @@ describe('the dictation control', function () {
   })
 
   it('ignores a close from a socket that has already been replaced', async function () {
-    this.timeout(10000)
     const h = harness()
     await h.render()
     const first = await enable(h)
@@ -842,7 +840,6 @@ describe('the dictation control', function () {
   })
 
   it('ignores an open and a frame from a socket that is no longer current', async function () {
-    this.timeout(10000)
     const h = harness()
     await h.render()
     const first = await enable(h)
@@ -921,7 +918,6 @@ describe('the dictation control', function () {
   })
 
   it('shows the button once a failed health check succeeds, asked again when the network is back', async function () {
-    this.timeout(5000)
     let calls = 0
     const h = harness(fresh(), {
       health: async () => {

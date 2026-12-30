@@ -498,7 +498,6 @@ describe("the event card's press grid (U14)", function () {
 
   for (const visibleAtStart of [false, true])
     it(`uses current visibility for a virtual click after a canceled ${visibleAtStart ? 'visible' : 'hidden'} fullscreen press`, async function () {
-      this.timeout(5000)
       const c = await card()
       const open = document.querySelector<HTMLElement>(
         '[data-testid="gameVideoOpen"]'
@@ -536,7 +535,6 @@ describe("the event card's press grid (U14)", function () {
     })
 
   it('consumes a hidden fullscreen pointer hold after its revealed controls expire', async function () {
-    this.timeout(5000)
     const c = await card()
     const open = document.querySelector<HTMLElement>(
       '[data-testid="gameVideoOpen"]'
@@ -567,7 +565,6 @@ describe("the event card's press grid (U14)", function () {
   })
 
   it('clears keyboard permission when focus leaves before activation', async function () {
-    this.timeout(5000)
     const c = await card()
     const open = document.querySelector<HTMLElement>(
       '[data-testid="gameVideoOpen"]'
@@ -913,7 +910,6 @@ describe("the event card's press grid (U14)", function () {
   })
 
   it('keeps the slow motion badge clear of the full-screen icon while it is held', async function () {
-    this.timeout(5000)
     const c = await card()
     await c.press(W * 0.5, 10)
     const layer = document.querySelector('[data-testid="gameVideoZones"]')!
@@ -958,7 +954,6 @@ describe("the event card's press grid (U14)", function () {
   })
 
   it('plays slow for as long as fast forward is held, and opens full screen from the top right', async function () {
-    this.timeout(5000)
     const c = await card()
     await c.press(W - 5, H * 0.5, 700)
     // Put back as it was found once the finger lifts.

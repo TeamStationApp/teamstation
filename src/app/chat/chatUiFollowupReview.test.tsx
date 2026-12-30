@@ -3502,7 +3502,6 @@ describe('deep list delayed geometry freshness', function () {
 
 describe('deep list anchor fallback and overlapping measurements', function () {
   it('falls back to the saved raw offset after unavailable measurements and recovers when the mounted row becomes measurable', async function () {
-    this.timeout(5000)
     const pending = await returningList(true, 240, {
       id: 'cnv_return_3',
       relativeY: 30

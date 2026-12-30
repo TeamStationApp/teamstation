@@ -967,7 +967,6 @@ describe("a division's Orgs tab", function () {
   })
 
   it('reads its group for Leave, Join, Add to and Remove from season, and for no game', async function () {
-    this.timeout(COALESCE_MS * 5)
     const shown = await followed(orgsSummary, 'in')
     // As the page opened, and on the acknowledgement; no more.
     expect(shown.reads()).equals(2)

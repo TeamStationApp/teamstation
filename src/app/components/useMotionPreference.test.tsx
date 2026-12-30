@@ -101,7 +101,6 @@ describe('live motion preference and guidance shadow', () => {
     expect(removed).equals(2)
   })
   it('keeps yellow bold foreground text while pulsing only the hidden shadow and stops on preference changes', async function () {
-    this.timeout(5000)
     observe()
     AccessibilityInfo.isReduceMotionEnabled = async () => false
     for (const theme of [tsBallpark, tsDark]) {

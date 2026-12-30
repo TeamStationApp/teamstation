@@ -122,7 +122,6 @@ class FakeReports {
 describe('reported chat messages (site administrators)', function () {
   // The Shell reads the account's chat age on mount: confirmed here.
   confirmedChatAgeHooks()
-  this.timeout(10000)
 
   it('shows verified and unverified reports, and resolves one', async function () {
     const client = new FakeReports([
@@ -270,7 +269,6 @@ describe('reported chat messages (site administrators)', function () {
 describe('reported chat messages in the app', function () {
   // The Shell reads the account's chat age on mount: confirmed here.
   confirmedChatAgeHooks()
-  this.timeout(15000)
   const originalFetch = globalThis.fetch
   const heldIndexedDB = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB')
 

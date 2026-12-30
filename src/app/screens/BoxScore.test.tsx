@@ -246,7 +246,6 @@ describe('a non-member’s box score', function () {
     expect(host.textContent).not.includes('Batting —')
   })
   it('shows the line score by inning, then the members-only message, readably, and asks for no tables', async function () {
-    this.timeout(10000)
     const { container, asked } = await nonMemberBoxScore()
     const text = container.textContent ?? ''
     const message =
@@ -271,7 +270,6 @@ describe('a non-member’s box score', function () {
 
 describe('the box score', function () {
   it('draws the line score’s frozen names, and the cell above them, on the card’s white', async function () {
-    this.timeout(10000)
     const container = await boxScore()
     const card = rgb(tsBallpark.cardBackgroundColor)
     for (const name of ['Owls', 'Hawks']) {
@@ -287,7 +285,6 @@ describe('the box score', function () {
   })
 
   it('keeps the page colour behind a batting table’s frozen names', async function () {
-    this.timeout(10000)
     const container = await boxScore()
     const [alex] = frozen(container, 'Alex L')
     expect(alex, 'frozen Alex L').not.equals(undefined)
@@ -300,7 +297,6 @@ describe('the box score', function () {
   })
 
   it('keeps every table’s names outside its sideways scroll, and its figures in it', async function () {
-    this.timeout(10000)
     const container = await boxScore([BLAIR])
     for (const name of ['Owls', 'Alex L', 'Blair']) {
       const [cell] = frozen(container, name)
@@ -333,7 +329,6 @@ describe('the box score', function () {
   })
 
   it('omits a table with no lines and keeps the batting that has them', async function () {
-    this.timeout(10000)
     const container = await boxScore()
     const text = container.textContent ?? ''
     expect(text).includes('Batting — Owls')
@@ -345,7 +340,6 @@ describe('the box score', function () {
   })
 
   it('keeps pitching when that side has a line, and still omits the empty side', async function () {
-    this.timeout(10000)
     const container = await boxScore([BLAIR])
     const text = container.textContent ?? ''
     expect(text).includes('Batting — Owls')
@@ -356,7 +350,6 @@ describe('the box score', function () {
     expect(text).not.includes('No individual lines')
   })
   it('shows a withdrawn line under its placeholder name, with nobody behind it', async function () {
-    this.timeout(10000)
     const withdrawn = asPitchingRow({
       ...BLAIR,
       userId: null,
@@ -370,7 +363,6 @@ describe('the box score', function () {
     expect(text).includes('Blair')
   })
   it('preserves batting appearance order for both sides and player links', async function () {
-    this.timeout(10000)
     const rows = ['away', 'home'].flatMap((teamId, side) =>
       [0, 1].map(i =>
         asBattingRow({

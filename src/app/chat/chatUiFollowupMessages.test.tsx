@@ -3522,7 +3522,6 @@ describe('chat follow-up conversation message integration', function () {
     ['manual-overlap', true]
   ] as const) {
     it(`preserves the reading anchor when an empty older page removes the paging header (${cancelAt ?? 'no cancellation'}, layout first: ${layoutBeforeResolution})`, async function () {
-      this.timeout(10000)
       const cancel = cancelAt != null && cancelAt !== 'manual-overlap'
       if (root != null) {
         await act(async () => {
