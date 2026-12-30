@@ -65,6 +65,7 @@ import {
 } from '../../../rigs/framingDrag'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { tapPoint } from '../../../rigs/tapPoint'
+import { readMemberSearch } from './memberSearch'
 
 /** A chat engine acting for one fixture person, with that person's own API session. */
 export interface ConversationPeer {
@@ -8055,48 +8056,9 @@ export class Scenarios {
           'Duplicate-name current members required'
         )
         await ui.text('Search members')
-        const webSearch = !ui.native
-          ? async (): Promise<Json> => {
-              const selector =
-                '[data-testid="chat-picker-content"] input[aria-label="Search members"]'
-              const state = await ui.dom(
-                'const fields=document.querySelectorAll(' +
-                  scriptLiteral(selector) +
-                  ');const n=fields[0];return {count:fields.length,value:n?.value,focused:document.activeElement===n,connected:n?.isConnected,start:n?.selectionStart,end:n?.selectionEnd}'
-              )
-              assert.equal(
-                state.count,
-                1,
-                'Unique actual member Search required'
-              )
-              assert.equal(
-                state.focused,
-                true,
-                'Member Search must retain focus'
-              )
-              assert.equal(
-                state.connected,
-                true,
-                'Member Search must remain connected'
-              )
-              const session = need(
-                ui.cdp,
-                'Owned browser inspection session required'
-              )
-              const { root } = await session.send('DOM.getDocument', {
-                depth: 0
-              })
-              const { nodeId } = await session.send('DOM.querySelector', {
-                nodeId: root.nodeId,
-                selector
-              })
-              assert(nodeId > 0, 'Actual member Search DOM node required')
-              const { node } = await session.send('DOM.describeNode', {
-                nodeId
-              })
-              return { ...state, backendNodeId: node.backendNodeId }
-            }
-          : undefined
+        const webSearch = ui.native
+          ? undefined
+          : async () => await readMemberSearch(ui)
         const beforeSearch = await webSearch?.()
         await ui.append(first.search)
         if (ui.native) {
@@ -8171,8 +8133,8 @@ export class Scenarios {
             'Search selection must remain collapsed'
           )
           assert.equal(
-            afterSearch.backendNodeId,
-            beforeSearch!.backendNodeId,
+            afterSearch.element,
+            beforeSearch!.element,
             'Typing must retain the same actual Search node'
           )
           this.observations.push({
