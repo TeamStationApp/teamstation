@@ -1,7 +1,13 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { centredArtwork, pillBesideCount, rgbOf, tileTint } from './geometry'
+import {
+  atRowTop,
+  centredArtwork,
+  pillBesideCount,
+  rgbOf,
+  tileTint
+} from './geometry'
 
 describe('geometry', function () {
   describe('pillBesideCount', function () {
@@ -96,6 +102,43 @@ describe('geometry', function () {
       expect(
         centredArtwork(pill, { left: 10, top: 10, width: 20, height: 0 })
       ).equals('the artwork is not drawn')
+    })
+  })
+
+  describe('atRowTop', function () {
+    const row = { left: 0, top: 100, width: 300, height: 83 }
+    const badge = (top: number, left = 180): typeof row => ({
+      left,
+      top,
+      width: 100,
+      height: 24
+    })
+
+    it('passes a badge at the inset, and within 1 px of it', function () {
+      for (const top of [116, 115, 117])
+        expect(atRowTop(row, badge(top), { inset: 16 })).equals(undefined)
+    })
+
+    it('names a badge that is centred, above, outside or not drawn', function () {
+      expect(
+        atRowTop(row, badge(129.5), { inset: 16, label: 'League admin' })
+      ).equals("League admin is 13.5px below its row's top line")
+      expect(atRowTop(row, badge(110), { inset: 16 })).equals(
+        "the artwork is 6px above its row's top line"
+      )
+      for (const outside of [
+        badge(98),
+        badge(170),
+        badge(116, -1),
+        badge(116, 201)
+      ])
+        expect(atRowTop(row, outside, { inset: 16 })).equals(
+          'the artwork spills out of its row'
+        )
+      for (const size of [{ width: 0 }, { height: 0 }])
+        expect(atRowTop(row, { ...badge(116), ...size }, { inset: 16 })).equals(
+          'the artwork is not drawn'
+        )
     })
   })
 
