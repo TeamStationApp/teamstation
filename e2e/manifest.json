@@ -22073,6 +22073,351 @@
       "file": "e2e/tests/messaging/chat/opens-after-sign-in.e2e.ts"
     },
     {
+      "id": "messaging/chat/photo-actions#capture",
+      "title": "A message’s photos are saved to a phone, and copied or downloaded in a browser, from its menu",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/MessageMenu.tsx",
+        "src/app/chat/chatModel.ts",
+        "src/app/chat/chatPhotoModel.ts",
+        "src/app/chat/chatPhotos.ts",
+        "src/app/chat/chatPhotos.native.ts",
+        "src/app/chat/usePhotoActions.ts",
+        "src/app/chat/NativeChatPhotos.ts",
+        "ios/TeamStation/ChatMedia/ChatPhotos.mm",
+        "ios/TeamStation/ChatMedia/ChatPhotoSave.*",
+        "ios/TeamStation/Info.plist",
+        "android/app/src/main/java/app/teamstation/app/chat/ChatPhotosModule.kt",
+        "android/app/src/main/java/app/teamstation/app/chat/ChatPhotoSave.kt"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "web-chat"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "messaging/chat/photo-actions",
+      "file": "e2e/tests/messaging/chat/photo-actions.e2e.ts"
+    },
+    {
+      "id": "messaging/chat/photo-actions#desktop-copy-and-download",
+      "title": "A message’s photos are saved to a phone, and copied or downloaded in a browser, from its menu",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/MessageMenu.tsx",
+        "src/app/chat/chatModel.ts",
+        "src/app/chat/chatPhotoModel.ts",
+        "src/app/chat/chatPhotos.ts",
+        "src/app/chat/chatPhotos.native.ts",
+        "src/app/chat/usePhotoActions.ts",
+        "src/app/chat/NativeChatPhotos.ts",
+        "ios/TeamStation/ChatMedia/ChatPhotos.mm",
+        "ios/TeamStation/ChatMedia/ChatPhotoSave.*",
+        "ios/TeamStation/Info.plist",
+        "android/app/src/main/java/app/teamstation/app/chat/ChatPhotosModule.kt",
+        "android/app/src/main/java/app/teamstation/app/chat/ChatPhotoSave.kt"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "web-chat"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "messaging/chat/photo-actions",
+      "file": "e2e/tests/messaging/chat/photo-actions.e2e.ts"
+    },
+    {
+      "id": "messaging/chat/photo-actions#phone-browser-download",
+      "title": "A message’s photos are saved to a phone, and copied or downloaded in a browser, from its menu",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/MessageMenu.tsx",
+        "src/app/chat/chatModel.ts",
+        "src/app/chat/chatPhotoModel.ts",
+        "src/app/chat/chatPhotos.ts",
+        "src/app/chat/chatPhotos.native.ts",
+        "src/app/chat/usePhotoActions.ts",
+        "src/app/chat/NativeChatPhotos.ts",
+        "ios/TeamStation/ChatMedia/ChatPhotos.mm",
+        "ios/TeamStation/ChatMedia/ChatPhotoSave.*",
+        "ios/TeamStation/Info.plist",
+        "android/app/src/main/java/app/teamstation/app/chat/ChatPhotosModule.kt",
+        "android/app/src/main/java/app/teamstation/app/chat/ChatPhotoSave.kt"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "web-chat"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "messaging/chat/photo-actions",
+      "file": "e2e/tests/messaging/chat/photo-actions.e2e.ts"
+    },
+    {
+      "id": "messaging/chat/photo-actions#photos-refused",
+      "title": "A message’s photos are saved to a phone, and copied or downloaded in a browser, from its menu",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/MessageMenu.tsx",
+        "src/app/chat/chatModel.ts",
+        "src/app/chat/chatPhotoModel.ts",
+        "src/app/chat/chatPhotos.ts",
+        "src/app/chat/chatPhotos.native.ts",
+        "src/app/chat/usePhotoActions.ts",
+        "src/app/chat/NativeChatPhotos.ts",
+        "ios/TeamStation/ChatMedia/ChatPhotos.mm",
+        "ios/TeamStation/ChatMedia/ChatPhotoSave.*",
+        "ios/TeamStation/Info.plist",
+        "android/app/src/main/java/app/teamstation/app/chat/ChatPhotosModule.kt",
+        "android/app/src/main/java/app/teamstation/app/chat/ChatPhotoSave.kt"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "web-chat"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "messaging/chat/photo-actions",
+      "file": "e2e/tests/messaging/chat/photo-actions.e2e.ts"
+    },
+    {
+      "id": "messaging/chat/photo-actions#save-stopped-by-block",
+      "title": "A message’s photos are saved to a phone, and copied or downloaded in a browser, from its menu",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/MessageMenu.tsx",
+        "src/app/chat/chatModel.ts",
+        "src/app/chat/chatPhotoModel.ts",
+        "src/app/chat/chatPhotos.ts",
+        "src/app/chat/chatPhotos.native.ts",
+        "src/app/chat/usePhotoActions.ts",
+        "src/app/chat/NativeChatPhotos.ts",
+        "ios/TeamStation/ChatMedia/ChatPhotos.mm",
+        "ios/TeamStation/ChatMedia/ChatPhotoSave.*",
+        "ios/TeamStation/Info.plist",
+        "android/app/src/main/java/app/teamstation/app/chat/ChatPhotosModule.kt",
+        "android/app/src/main/java/app/teamstation/app/chat/ChatPhotoSave.kt"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "web-chat"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "messaging/chat/photo-actions",
+      "file": "e2e/tests/messaging/chat/photo-actions.e2e.ts"
+    },
+    {
+      "id": "messaging/chat/photo-actions#save-to-photos",
+      "title": "A message’s photos are saved to a phone, and copied or downloaded in a browser, from its menu",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/MessageMenu.tsx",
+        "src/app/chat/chatModel.ts",
+        "src/app/chat/chatPhotoModel.ts",
+        "src/app/chat/chatPhotos.ts",
+        "src/app/chat/chatPhotos.native.ts",
+        "src/app/chat/usePhotoActions.ts",
+        "src/app/chat/NativeChatPhotos.ts",
+        "ios/TeamStation/ChatMedia/ChatPhotos.mm",
+        "ios/TeamStation/ChatMedia/ChatPhotoSave.*",
+        "ios/TeamStation/Info.plist",
+        "android/app/src/main/java/app/teamstation/app/chat/ChatPhotosModule.kt",
+        "android/app/src/main/java/app/teamstation/app/chat/ChatPhotoSave.kt"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "web-chat"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "messaging/chat/photo-actions",
+      "file": "e2e/tests/messaging/chat/photo-actions.e2e.ts"
+    },
+    {
       "id": "messaging/conversation/appearance-variants#dark-sweep",
       "title": "Light, dark, large text, reduced motion and reduced transparency keep the conversation usable",
       "kind": "e2e",
