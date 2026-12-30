@@ -6998,6 +6998,17 @@
               "simulator": "never"
             }
           ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
         }
       },
       "services": [],

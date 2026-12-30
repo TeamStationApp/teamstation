@@ -15,7 +15,6 @@ import {
   proveLog
 } from '../../../rigs/app/keyboardDock'
 import {
-  between,
   keyboardGone,
   type Picture,
   picturesOf,
@@ -25,13 +24,18 @@ import {
 } from '../../../rigs/app/pageKeyboard'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
 import {
+  DELETE_KEY,
   expectAllKept,
+  filmBetween,
+  firstChange,
   gapsBetween,
   keyPlaces,
   keysOf,
   type Mix,
   mixOf,
+  onShowIn,
   partly,
+  pathLine,
   pictureAt,
   type Round,
   roundsReport,
@@ -126,6 +130,19 @@ async function press(
   }
   if (!keys.has(keyboard)) await readKeys(stage, keyboard)
   for (const box of keysOf(keys.get(keyboard)!, text)) await tapBox(m, box)
+}
+
+/** Presses the delete key once, where the focus is. */
+async function pressDelete(stage: Stage): Promise<void> {
+  const { m, ios, keys } = stage
+  if (!ios) {
+    await m.pressKey({ key: 'backspace' })
+    return
+  }
+  if (!keys.has('letters')) await readKeys(stage, 'letters')
+  const box = keys.get('letters')!.get(DELETE_KEY)
+  if (box == null) throw new Error('no delete key on the iPhone’s keyboard')
+  await tapBox(m, box)
 }
 
 /** The umpires' schedule in an app started afresh. */
@@ -411,6 +428,8 @@ const LONG_TOP = 275
 const REST_MS = 1600
 /** How far, in seconds, a recording may run behind the time it was asked for. */
 const LATE = 1.2
+/** The most of a cell that may be neither text in a frame read as a fade. */
+const NEITHER = 0.1
 
 interface Notes {
   world: FixtureManifest
@@ -466,12 +485,12 @@ const filmed = (
   { pictures, marks }: Film,
   from: string,
   to: string
-): Picture[] => between(pictures, marks[from] - LATE, marks[to] - LATE)
+): Picture[] => filmBetween(pictures, marks[from] - LATE, marks[to] - LATE)
 
 /** A long note, two short ones by it, and a shut one a refresh replaces. */
 async function noteCrossing(ctx: HarnessContext): Promise<void> {
   const stage = await stageOf(ctx)
-  const { m } = stage
+  const { m, ios } = stage
   const { world, type, games } = await seedNotes(ctx)
   const sql = stackSql(ctx)
   const [above, long, second, third, , fifth] = games.slice(LONG_AT - 1)
@@ -485,20 +504,38 @@ async function noteCrossing(ctx: HarnessContext): Promise<void> {
   await toNotes(m)
   const first = await nodesOf(m)
   const screen = screenBoxOf(first)
-  const dp = barScale(first)
+  // An iPhone's hierarchy is in points, and has no capsule to measure.
+  const dp = ios ? 1 : barScale(first)
   if (dp == null) throw new Error('no tab bar on the schedule')
 
-  /** A note's box, shut or open, and the text its field holds if it is open. */
+  const noteId = (game: string, open: boolean): string =>
+    `umpire-note-${open ? 'input-' : ''}${game}-${type}`
+  /** A note's box, and whether it is open. */
   const find = (
     nodes: Node[],
     game: string
-  ): { box: Box; open: boolean; text?: string } | undefined => {
+  ): { box: Box; open: boolean } | undefined => {
     for (const open of [true, false]) {
-      const id = `umpire-note-${open ? 'input-' : ''}${game}-${type}`
+      const id = noteId(game, open)
       const node = nodes.find(one => one.id === id && boxOf(one) != null)
-      if (node != null) return { box: boxOf(node)!, open, text: node.text }
+      if (node != null) return { box: boxOf(node)!, open }
     }
     return undefined
+  }
+  /** What an open note's field holds. */
+  const heldBy = async (game: string): Promise<string> => {
+    const id = noteId(game, true)
+    if (ios) {
+      // An iPhone's nodes give a field's label for its text.
+      const value = await readTextField(m, id)
+      if (value == null) throw new Error('no value of the open note to read')
+      return value
+    }
+    const field = (await nodesOf(m)).find(one => one.id === id)
+    if (field == null) throw new Error('no open note on the screen')
+    // Android lists an empty field by its label.
+    const text = field.text ?? ''
+    return text.startsWith('Edit Uniform, ') ? '' : text
   }
   const boxes = async (): Promise<Record<string, Box>> => {
     const nodes = await nodesOf(m)
@@ -514,7 +551,9 @@ async function noteCrossing(ctx: HarnessContext): Promise<void> {
   }
   /** A slow drag by `dy` dp, down the page when negative, with no fling. */
   const drag = async (dy: number, ms = 900): Promise<void> => {
-    const x = Math.round(screen.x + screen.width / 2)
+    // On an iPhone by the last column, which has no text: a drag that starts
+    // on an open field there could move its caret and not the page.
+    const x = Math.round(screen.x + screen.width * (ios ? 0.88 : 0.5))
     const y = screen.y + screen.height * (dy < 0 ? 0.7 : 0.35)
     await m.swipe({
       startX: x,
@@ -546,13 +585,12 @@ async function noteCrossing(ctx: HarnessContext): Promise<void> {
   /** Types `text` in place of what an open note holds. */
   const replace = async (game: string, text: string): Promise<void> => {
     for (let turn = 0; ; turn++) {
-      const held = find(await nodesOf(m), game)?.text ?? ''
-      // An empty field is listed by its label.
-      if (held === '' || held.startsWith('Edit Uniform, ')) break
+      const held = await heldBy(game)
+      if (held === '') break
       if (turn === 4) throw new Error(`the note still holds ${held}`)
       // A note opens with its whole text selected, which one key deletes.
       // `eraseText` alone has left letters behind on a phone.
-      if (turn === 0) await m.pressKey({ key: 'backspace' })
+      if (turn === 0) await pressDelete(stage)
       else await m.eraseText({ characters: held.length })
     }
     await press(stage, text)
@@ -568,6 +606,13 @@ async function noteCrossing(ctx: HarnessContext): Promise<void> {
   const said: Record<string, number> = {}
   const mark = (name: string): void => {
     said[name] = Date.now()
+  }
+  if (ios) {
+    // An iPhone sends its screen only while something reads it and for some
+    // seconds after: started cold, the film could begin later than `LATE`.
+    await m.startRecording({ path: 'note-crossing-warm-up' })
+    await pause(2000)
+    await m.stopRecording({ path: 'note-crossing-warm-up' })
   }
   const { file, startedAtMs } = await recordScreen(
     m,
@@ -586,9 +631,9 @@ async function noteCrossing(ctx: HarnessContext): Promise<void> {
       )
       mark('second')
       const moved = await open(find(opened, second)!.box, second)
-      const field = find(moved, second)!
-      say(`the short note opened with ${field.text}`)
-      expect(field.text, 'its own text').equals(shortNote(LONG_AT + 1))
+      const holds = await heldBy(second)
+      say(`the short note opened with ${holds}`)
+      expect(holds, 'its own text').equals(shortNote(LONG_AT + 1))
       expect(find(moved, long)!.open, 'the long note is shut').equals(false)
       await prove(ctx, m, 'second-note-open.png')
       await replace(second, 'Masks')
@@ -621,27 +666,39 @@ async function noteCrossing(ctx: HarnessContext): Promise<void> {
     }
   )
 
+  const marks = Object.fromEntries(
+    Object.entries(said).map(([name, ms]) => [name, (ms - startedAtMs) / 1000])
+  )
+  const stretches = [
+    ['long', 'second'],
+    ['saving', 'saved'],
+    ...texts.map((_, n) => [`umpire${n}`, `replaced${n}`])
+  ]
+  // Only the frames that are read: an iPhone's film, at 60 a second for some
+  // minutes, would take over a gigabyte.
   const { pictures, height } = await picturesOf(
     file,
-    sharesAcross(rest.long, screen, 12)
-  )
-  const film: Film = {
-    pictures,
-    scale: height / screen.height,
-    marks: Object.fromEntries(
-      Object.entries(said).map(([name, ms]) => [
-        name,
-        (ms - startedAtMs) / 1000
+    sharesAcross(rest.long, screen, 12),
+    onShowIn([
+      [0, marks.long],
+      ...stretches.map(([from, to]): [number, number] => [
+        marks[from] - LATE,
+        marks[to] - LATE
       ])
-    ),
-    screen
-  }
-  say(`${pictures.length} frames, ${JSON.stringify(film.marks)}`)
+    ])
+  )
+  const film: Film = { pictures, scale: height / screen.height, marks, screen }
+  say(`${pictures.length} frames read, ${JSON.stringify(marks)}`)
   const page: Rows = {
     top: Math.round(screen.height * 0.2 * film.scale),
     bottom: Math.round(screen.height * 0.88 * film.scale)
   }
   const dots = dp * film.scale
+  // The page is at rest until the long note is tapped. A film that shows it
+  // change sooner than `LATE` allows began too late for its marks to be used.
+  const changed = firstChange(pictures, page)
+  say(`the film first changes at ${changed}`)
+  expect(changed, 'the note opening in the film').greaterThan(marks.long - LATE)
   /** Where a row is in each frame between two marks, by its look at the first. */
   const follow = (
     box: Box,
@@ -649,10 +706,14 @@ async function noteCrossing(ctx: HarnessContext): Promise<void> {
     to: string
   ): Array<number | undefined> =>
     topsOf(filmed(film, from, to), shown(film, from), rowsOf(film, box), page)
+  // An iPhone is filmed at 60 frames a second, which put 10 places in the move
+  // of a row like these; a Pixel at some 5 to 20, where one may be all.
+  const places = ios ? 3 : 1
   /** That a path goes from one place to another through others. */
   const travels = (path: number[], what: string): void => {
-    say(`${what}: ${path.join(' ')}`)
-    expect(path.length, `${what}: frames`).greaterThan(1)
+    say(`${what}: ${pathLine(path)}`)
+    // The first is what stood there as the stretch began.
+    expect(path.length, `${what}: frames`).greaterThan(2)
     expect(
       Math.abs(path[path.length - 1] - path[0]),
       `${what}: how far it went`
@@ -660,7 +721,7 @@ async function noteCrossing(ctx: HarnessContext): Promise<void> {
     expect(
       placesBetween(path, 2).length,
       `${what}: places in between`
-    ).greaterThanOrEqual(1)
+    ).greaterThanOrEqual(places)
   }
 
   // By the row above and the row below: the drag moves the page as well.
@@ -668,8 +729,8 @@ async function noteCrossing(ctx: HarnessContext): Promise<void> {
     follow(rest.above, 'long', 'second'),
     follow(rest.second, 'long', 'second')
   )
-  say(`as the long note opens: ${opening.join(' ')}`)
-  expect(opening.length, 'frames of the note opening').greaterThan(1)
+  say(`as the long note opens: ${pathLine(opening)}`)
+  expect(opening.length, 'frames of the note opening').greaterThan(2)
   expect(
     Math.max(...opening) - Math.min(...opening),
     'no row moves as a note opens'
@@ -700,15 +761,20 @@ async function noteCrossing(ctx: HarnessContext): Promise<void> {
       mixOf(frame, old, next, cell)
     )
     say(
-      `replaced ${n + 1}, old and new: ${read
-        .map(mix => `${mix.old.toFixed(2)}/${mix.next.toFixed(2)}`)
+      `replaced ${n + 1}, old, new and neither: ${read
+        .map(({ old: a, next: b, other }) =>
+          [a, b, other].map(share => share.toFixed(2)).join('/')
+        )
         .join(' ')}`
     )
+    // The edge of the sheet's shade crosses the cell too, and is neither
+    // text; the frames of a fade have read 0.02 of that at most.
+    const fades = read.filter(({ other }) => other < NEITHER)
     expect(
-      read.some(mix => partly(mix.next)),
+      fades.some(mix => partly(mix.next)),
       `replaced ${n + 1}: the new text comes through a fade`
     ).equals(true)
-    mixes.push(...read)
+    mixes.push(...fades)
   }
   expect(
     mixes.some(mix => partly(mix.old) && partly(mix.next)),
@@ -756,8 +822,6 @@ export default defineHarness({
   faults: ['api-500', 'api-hang', 'not-saved', 'app-crash'],
   manual: false,
   sendsNoMail: true,
-  // An iPhone's note is drawn the same way; its recording is not read here.
-  scenarioOn: { 'note-crossing': ['android-app'] },
   scenarios: {
     'umpire-note': umpireNote,
     'self-focusing-fields': selfFocusingFields,

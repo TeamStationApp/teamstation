@@ -2,15 +2,20 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import type { Node } from './keyboardDock'
-import type { Picture } from './pageKeyboard'
+import { type Picture, picturesOf } from './pageKeyboard'
 import {
   countRounds,
+  DELETE_KEY,
   expectAllKept,
+  filmBetween,
+  firstChange,
   gapsBetween,
   keyPlaces,
   keysOf,
   mixOf,
+  onShowIn,
   partly,
+  pathLine,
   pictureAt,
   type Round,
   roundsReport,
@@ -43,7 +48,8 @@ function phone(letters: string): Node[] {
     })),
     { type: 'Key', text: 'shift', bounds: box(0, 700, 45) },
     { type: 'Key', text: 'x', bounds: box(100, 760, 190) },
-    { type: 'Key', text: 'z' }
+    { type: 'Key', text: 'z' },
+    { type: 'Key', id: 'delete', text: 'delete', bounds: box(340, 668, 44) }
   ]
 }
 
@@ -82,9 +88,10 @@ function over(a: Picture, b: Picture, level = 240): Picture {
 describe('letters typed into a field that has just opened', function () {
   it('R1 finds one place for each letter and digit key of an iPhone, and names one that is missing', function () {
     const places = keyPlaces(phone(ALL))
-    expect([...places.keys()].sort().join('')).equals(
-      '0123456789abcdefghijklmnopqrstuvwxyz'
+    expect([...places.keys()].sort()).deep.equals(
+      [...Array.from('0123456789abcdefghijklmnopqrstuvwxyz'), DELETE_KEY].sort()
     )
+    expect(places.get(DELETE_KEY)).deep.equals(box(340, 668, 44))
     // The keys, not the page's own letters, nor a wide or a nameless one.
     expect(places.get('a')).deep.equals(box(0, 614))
     expect(places.get('4')).deep.equals(box(9 * 39, 668))
@@ -98,7 +105,7 @@ describe('letters typed into a field that has just opened', function () {
     expect(() => keysOf(letters, 'We4')).throws('no key "4"')
     // By its id, where a key has no text.
     const byId = phone('q').map(({ text, ...node }) => ({ ...node, id: text }))
-    expect([...keyPlaces(byId).keys()]).deep.equals(['q'])
+    expect([...keyPlaces(byId).keys()]).deep.equals(['q', DELETE_KEY])
   })
 
   const kept: Round = { typed: 'Navyb', saved: 'Navyb', ms: 26000 }
@@ -167,6 +174,17 @@ describe('letters typed into a field that has just opened', function () {
       true,
       false
     ])
+    // Neither text: the shade of a sheet over half the cell, its edge in it.
+    const shaded: Picture = {
+      at: 0,
+      columns: old.columns.map(column =>
+        column.map((v, y) => (y < 25 ? v : v - 110))
+      )
+    }
+    for (const frame of [old, both, drawn('navy field', dim)])
+      expect(mixOf(frame, old, next, rows).other).closeTo(0, 0.01)
+    expect(mixOf(shaded, old, next, rows).other).greaterThan(0.5)
+    expect(mixOf(drawn(''), old, next, rows).other).equals(0)
     expect(() => mixOf(old, old, old, rows)).throws('look the same')
     expect(() => mixOf(old, old, drawn(''), rows)).throws('shows nothing')
   })
@@ -201,5 +219,71 @@ describe('letters typed into a field that has just opened', function () {
     expect(
       sharesAcross({ x: 100, y: 0, width: 200, height: 48 }, screen, 2)
     ).deep.equals([0.375, 0.625])
+  })
+
+  it('R7 keeps the frames on show in a span, with the one it starts on', function () {
+    const wanted = onShowIn([
+      [2, 4],
+      [9, 10]
+    ])
+    // A still screen's one frame, drawn at 1, stands until the next at 3.
+    const times = [0, 1, 3, 4, 4.5, 8, 11]
+    expect(
+      times.filter((at, n) => wanted(at, times[n + 1] ?? Infinity))
+    ).deep.equals([1, 3, 4, 8])
+    const film = [1, 3, 4, 8].map(at => drawn('a', { at }))
+    const at = (from: number, to: number): number[] =>
+      filmBetween(film, from, to).map(picture => picture.at)
+    expect(at(2, 4)).deep.equals([1, 3, 4])
+    expect(at(3, 4)).deep.equals([3, 4])
+    expect(at(9, 10)).deep.equals([8])
+    // From before the film's first frame, which is not told twice.
+    expect(at(0, 3)).deep.equals([1, 3])
+  })
+
+  it('R8 reads a recording whole, or only the frames wanted, each at its own time', async function () {
+    const size = { width: 8, height: 2 }
+    const film = {
+      videoSize: () => size,
+      frameTimes: () => [0, 1, 3],
+      eachGrayFrame: async (
+        _file: string,
+        _size: typeof size,
+        onFrame: (frame: typeof size & { data: Uint8Array }, n: number) => void
+      ) => {
+        for (const n of [0, 1, 2])
+          onFrame({ ...size, data: new Uint8Array(16).fill(n * 10) }, n)
+        return 3
+      }
+    }
+    const read = async (...wanted: Array<[number, number]>): Promise<unknown> =>
+      (
+        await picturesOf(
+          'film.mp4',
+          [0.5],
+          wanted.length === 0 ? undefined : onShowIn(wanted),
+          film
+        )
+      ).pictures.map(({ at, columns }) => [at, ...columns[0]])
+    expect(await read()).deep.equals([
+      [0, 0, 0],
+      [1, 10, 10],
+      [3, 20, 20]
+    ])
+    expect(await read([2, 2.5])).deep.equals([[1, 10, 10]])
+    // The last frame stands to the end.
+    expect(await read([8, 9])).deep.equals([[3, 20, 20]])
+  })
+
+  it('R9 tells when a film first changes, and logs a path by its places', function () {
+    const rows = { top: 0, bottom: 60 }
+    const film = [0, 1, 2].map(at =>
+      drawn(at < 2 ? 'gate' : 'gate by the plate', { at })
+    )
+    expect(firstChange(film, rows)).equals(2)
+    expect(firstChange(film.slice(0, 2), rows)).equals(undefined)
+    expect(firstChange(film, { top: 30, bottom: 60 })).equals(undefined)
+    expect(pathLine([415, 415, 415, 326, 257, 257])).equals('415x3 326 257x2')
+    expect(pathLine([])).equals('')
   })
 })

@@ -1,6 +1,11 @@
 import type { Box, Node } from './keyboardDock'
 import { boxOf } from './keyboardDock'
-import { iphoneKeyboardTop, type Picture, type Rows } from './pageKeyboard'
+import {
+  iphoneKeyboardTop,
+  type Picture,
+  type Rows,
+  unlike
+} from './pageKeyboard'
 
 /**
  * What the typed-letters scenarios work out for themselves: where an iPhone's
@@ -9,13 +14,16 @@ import { iphoneKeyboardTop, type Picture, type Rows } from './pageKeyboard'
  * reaches a phone.
  */
 
-/** The widest a letter's or a digit's key is on an iPhone, in points. */
+/** The widest a letter's, a digit's or the delete key is on an iPhone, in points. */
 const KEY_WIDTH = 60
+
+/** The key that takes letters away, as an iPhone's tree names it. */
+export const DELETE_KEY = 'delete'
 
 /**
  * Where the letter and digit keys of the keyboard an iPhone shows are, by
- * their small letter: Mason's own typing brings up no keyboard there, so a
- * test of the keyboard taps its keys.
+ * their small letter, and its delete key: Mason's own typing brings up no
+ * keyboard there, so a test of the keyboard taps its keys.
  */
 export function keyPlaces(nodes: Node[]): Map<string, Box> {
   const top = iphoneKeyboardTop(nodes)
@@ -24,7 +32,8 @@ export function keyPlaces(nodes: Node[]): Map<string, Box> {
     const name = (node.text ?? node.id ?? '').toLowerCase()
     const box = boxOf(node)
     if (box == null || box.y < top || box.width >= KEY_WIDTH) continue
-    if (/^[a-z0-9]$/.test(name) && !places.has(name)) places.set(name, box)
+    if ((/^[a-z0-9]$/.test(name) || name === DELETE_KEY) && !places.has(name))
+      places.set(name, box)
   }
   return places
 }
@@ -98,6 +107,52 @@ export function pictureAt(pictures: Picture[], at: number): Picture {
   return pictures.findLast(picture => picture.at <= at) ?? pictures[0]
 }
 
+/**
+ * Which frames of a recording are on the screen at some time in one of
+ * `spans`, in seconds: by when a frame was drawn and when the next one was. A
+ * phone draws none while its screen is still, so the one a span starts on may
+ * be from long before it.
+ */
+export const onShowIn =
+  (spans: Array<[number, number]>) =>
+  (at: number, until: number): boolean =>
+    spans.some(([from, to]) => at <= to && until > from)
+
+/** What the screen showed from one time to another, from the frame it started on. */
+export function filmBetween(
+  pictures: Picture[],
+  from: number,
+  to: number
+): Picture[] {
+  const first = pictureAt(pictures, from)
+  return [
+    first,
+    ...pictures.filter(({ at }) => at > Math.max(from, first.at) && at <= to)
+  ]
+}
+
+/** When `rows` first showed something else than in the first picture, if ever. */
+export function firstChange(
+  pictures: Picture[],
+  rows: Rows
+): number | undefined {
+  // The same rows read under 2 in recordings, and any others over 12.
+  return pictures.find(picture => unlike(pictures[0], picture, rows) > 4)?.at
+}
+
+/** A path as it is logged: each place once, with how many frames it held. */
+export function pathLine(path: number[]): string {
+  const held: Array<{ at: number; frames: number }> = []
+  for (const at of path) {
+    const last = held.at(-1)
+    if (last?.at === at) last.frames++
+    else held.push({ at, frames: 1 })
+  }
+  return held
+    .map(({ at, frames }) => (frames === 1 ? `${at}` : `${at}x${frames}`))
+    .join(' ')
+}
+
 /** The brightness most of `rows` has: what the text there stands on. */
 function ground(picture: Picture, rows: Rows): number {
   const levels = picture.columns
@@ -110,6 +165,8 @@ function ground(picture: Picture, rows: Rows): number {
 export interface Mix {
   old: number
   next: number
+  /** How much of what it shows is neither text: 0 nothing, 1 all of it. */
+  other: number
 }
 
 /**
@@ -129,6 +186,7 @@ export function mixOf(
   let on = 0
   let fo = 0
   let fn = 0
+  let ff = 0
   frame.columns.forEach((column, i) => {
     for (let y = rows.top; y < rows.bottom; y++) {
       const f = column[y] - grounds[0]
@@ -139,12 +197,15 @@ export function mixOf(
       on += o * n
       fo += f * o
       fn += f * n
+      ff += f * f
     }
   })
   const apart = oo * nn - on * on
   if (apart < 1e-6 * oo * nn || oo === 0 || nn === 0)
     throw new Error('the two texts look the same, or one shows nothing')
-  return { old: (fo * nn - fn * on) / apart, next: (fn * oo - fo * on) / apart }
+  const a = (fo * nn - fn * on) / apart
+  const b = (fn * oo - fo * on) / apart
+  return { old: a, next: b, other: ff === 0 ? 0 : 1 - (a * fo + b * fn) / ff }
 }
 
 /** Whether a share is neither none nor all, beyond what a film's noise makes. */
