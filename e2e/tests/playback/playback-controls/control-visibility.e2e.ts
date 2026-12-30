@@ -5,6 +5,7 @@ import {
   type HarnessContext,
   type HarnessScenario
 } from '../../../core/spec'
+import { recordPage } from '../../../core/video'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   type Box,
@@ -27,7 +28,7 @@ import {
  * layouts: the controls show for a tap and hide after a while, a tap or a
  * drag on hidden controls only shows them, and a live video alone offers
  * Jump to present. Every tap, drag and key is maestro-d's; the page is only
- * read. The pointer reads as a finger's (`playerBeforeLoad`'s
+ * read. The pointer reads as a finger's (`playerScript`'s
  * `touchPointer`), so placing a tap does not first hover-reveal the
  * controls; down, up and drags still travel through the real UI.
  */
@@ -108,13 +109,29 @@ async function session(
   return { pw, s: await playerWeb(pw, width, height, { touchPointer: true }) }
 }
 
+/** Runs `act` while the page is recorded to the run's `file`. */
+async function recorded(
+  ctx: HarnessContext,
+  s: PlayerWeb,
+  file: string,
+  act: () => Promise<void>
+): Promise<void> {
+  const recording = await recordPage(s, ctx.artifact(file))
+  try {
+    await act()
+  } catch (error) {
+    await recording.stopAfterFailure()
+    throw error
+  }
+  await recording.stop()
+}
+
 async function videosAutoplay(ctx: HarnessContext): Promise<void> {
   const { pw, s } = await session(ctx, 402, 874)
   const { games } = await recordedGames(pw, ['S'], { quick: true })
   const live = await liveGame(pw)
   try {
     const S = games.S!
-    await s.m.startRecording({ path: ctx.artifact('videos-autoplay.mp4') })
     const select = async (label: string): Promise<void> => {
       const selector = `[aria-label="Game sections"] [aria-label="${label}"]`
       await s.page.waitForSelector(selector)
@@ -129,7 +146,7 @@ async function videosAutoplay(ctx: HarnessContext): Promise<void> {
       )
       return (await state(s, false)).time
     }
-    try {
+    await recorded(ctx, s, 'videos-autoplay.mp4', async () => {
       await open(s, `/games/${S.id}?tab=boxScore`)
       await pause(1000)
       await select('Videos')
@@ -151,9 +168,7 @@ async function videosAutoplay(ctx: HarnessContext): Promise<void> {
       await open(s, `/games/${live.id}?tab=boxScore`)
       await select('Videos')
       await advancing()
-    } finally {
-      await s.m.stopRecording()
-    }
+    })
   } finally {
     await live.stop()
   }
@@ -267,8 +282,7 @@ async function liveJump(ctx: HarnessContext): Promise<void> {
         `document.querySelector('[data-testid="jumpToPresent"]') != null`
       )
     ).equals(false)
-    await s.m.startRecording({ path: ctx.artifact('playback-controls.mp4') })
-    try {
+    await recorded(ctx, s, 'playback-controls.mp4', async () => {
       for (const full of [false, true]) {
         await open(
           s,
@@ -323,9 +337,7 @@ async function liveJump(ctx: HarnessContext): Promise<void> {
           full ? 'live-fullscreen-after.png' : 'live-videos-after.png'
         )
       }
-    } finally {
-      await s.m.stopRecording()
-    }
+    })
   } finally {
     await V.stop()
   }
