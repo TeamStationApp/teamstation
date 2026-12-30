@@ -45,6 +45,10 @@ Pills (`SegmentedPill`, `PillTabs`) are for two to four mutually exclusive
 choices that sit on a single line and never wrap, such as the event type
 (Game, Practice, Other) or a screen's tabs.
 
+The one exception is a draft's Pick history: its strip has All and then a pill
+for each team, however many there are, because the product owner asked for it
+there. It stays on one line and scrolls sideways.
+
 Every `PillTabs` strip is the glass tab strip: bare labels and one pill that
 slides to the selected tab and takes its width. On iOS the pill is
 interactive Liquid Glass tinted the strip's green, lifting while it travels or
@@ -103,7 +107,8 @@ the thumb and right above the keyboard it opens.
   browser has no keyboard to rise over and a pointer is not a thumb. The
   Search tab is the example.
 
-Search (`SearchScreen`), Add Player (`AddPlayerScene`, `AddSeasonPlayerScene`)
+Search (`SearchScreen`), Add Player (`AddPlayerScene`), Add players and a
+season's Players (`PoolSearch`)
 and the screen that finds a group to link (`GroupLinkScreen`: Add existing
 division, Join a division and every management relationship) are the examples.
 `ScoringPlayerSearchField` (scoring colours, in `ExistingPlayerSheet`) is an
@@ -250,7 +255,8 @@ and touch targets at least 48 points.
 Use green for adding/enabling and red for removing/ending. Destructive actions
 open a confirmation modal; opening or cancelling it must not change the item.
 Use `ActionRow` and `ActionList` for these collections, with
-`GroupRelationshipRow` for groups. Navigation and the destructive action are
+`GroupRelationshipRow` for groups. Rows that leave while the card is on show
+stand in a `MotionListCard` inside `CardThemeScope` instead. Navigation and the destructive action are
 separate touch targets. The confirmation names the item and the relationship,
 keeps failed writes retryable, blocks duplicate submissions, and ignores a
 completion after the user leaves its owning group or person. This includes
@@ -329,6 +335,17 @@ Stats restrictions use the same message and blue login/membership action inline
 under the public stats (the inning box score or team division performance). Do not
 open a warning modal for stats. Keep team selection, request errors and pending
 confirmation inline too; signing in returns to the same stats tab.
+
+## A table wider than the reading column
+
+A table with more columns than the reading column holds may go on past it, to
+the right, while everything else on the page keeps the column's width. It
+grows only as far as its columns need, and no farther than the pane's edge less
+the column's own side margin (`useRoomBesideColumn` and `useColumnSide` in
+`Screen.tsx`). What still does not fit scrolls sideways inside the table, never
+the page. A column that can be hidden counts while it is hidden, so showing it
+moves nothing else. The draft's player table is the example; at phone width
+there is no room beside the column and the table is as wide as the rest.
 
 ## Text in compact table cells
 

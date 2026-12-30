@@ -383,6 +383,15 @@ describe('approved games and shared schedule ownership', function () {
       104
     )
     expect(forbidden.status).equals(403)
+    // The guest plays only where its own divisions put it, before and after.
+    const participations = async (): Promise<unknown[]> =>
+      await f.h.db
+        .selectFrom('division_teams')
+        .selectAll()
+        .where('team_id', '=', f.teamA)
+        .orderBy('division_id')
+        .execute()
+    const played = await participations()
     const id = await send()
     expect(
       await f.h.db
@@ -393,13 +402,7 @@ describe('approved games and shared schedule ownership', function () {
     ).length(0)
     const approved = await accept(id)
     expect(approved.status).equals('accepted')
-    expect(
-      await f.h.db
-        .selectFrom('division_teams')
-        .selectAll()
-        .where('team_id', '=', f.teamA)
-        .execute()
-    ).length(0)
+    expect(await participations()).deep.equals(played)
     for (const route of [
       `/teams/${f.teamA}`,
       `/teams/${f.teamB}`,

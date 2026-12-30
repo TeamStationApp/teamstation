@@ -1,4 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react'
 import {
   KeyboardAvoidingView,
   Platform,
@@ -196,6 +202,15 @@ function ScalingPickerDialog(props: DrawnDialogProps): React.ReactElement {
   const styles = getStyles(theme)
   const motion = useStateMotion()
   const present = usePresence(visible)
+  // Closing, on the web, the body is drawn once more before it goes, in the
+  // same frame: Reanimated reads where a view leaves from only as it is drawn,
+  // and what is in this one may have grown or shrunk since, which would move
+  // it all as it starts to leave.
+  const [open, setOpen] = useState(visible)
+  useLayoutEffect(() => {
+    setOpen(visible)
+  }, [visible])
+  const drawn = visible || (open && Platform.OS === 'web')
   const dim = useSharedValue(0)
   useEffect(() => {
     dim.value = motion.timing(visible ? 1 : 0)
@@ -223,7 +238,7 @@ function ScalingPickerDialog(props: DrawnDialogProps): React.ReactElement {
         style={styles.clearBackdrop}
         behavior={avoidingBehavior()}
       >
-        {visible && (
+        {drawn && (
           <Animated.View
             ref={body}
             accessibilityViewIsModal={!covered}

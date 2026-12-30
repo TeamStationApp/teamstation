@@ -7,6 +7,7 @@ import React, {
   useState
 } from 'react'
 import { Platform, Pressable, Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import {
   asDivisionGame,
@@ -68,6 +69,7 @@ import { SegmentedPill } from '../components/SegmentedPill'
 import { StatisticsTable } from '../components/StatisticsTable'
 import { StickySectionLayout } from '../components/StickySectionLayout'
 import { TabPages } from '../components/TabPages'
+import { useReducedSwap } from '../components/useReducedSwap'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useNoticedRead } from '../hooks/useNoticedRead'
 import { type PagedRows, usePagedList } from '../hooks/usePagedList'
@@ -765,6 +767,12 @@ export function DivisionPresentation(
     },
     { danger: true, cancelLabel: 'Cancel' }
   )
+  // What a review that could not be read said, above the teams. With Reduce
+  // Motion they take it inside one fade, rather than jumping.
+  const { drawn: breakError, fade: teamsFade } = useReducedSwap(
+    breaker.error,
+    breaker.error
+  )
   const divisionRef: GroupRef = { kind: 'division', id: division.id }
   const childTeamIds = new Set(
     (publicDetail?.children ?? [])
@@ -1137,12 +1145,15 @@ export function DivisionPresentation(
             </View>
           )}
           {tab === 'teams' && !loading && (
-            <View style={styles.section}>
-              {breaker.error !== '' && (
+            <Animated.View style={[styles.section, teamsFade]}>
+              <Reveal
+                shown={breakError !== ''}
+                gapAfter={theme.rem(theme.spaceMdRem)}
+              >
                 <Text accessibilityRole="alert" style={styles.error}>
-                  {breaker.error}
+                  {breakError}
                 </Text>
-              )}
+              </Reveal>
               {mayView ? (
                 <>
                   {(teamActions != null ||
@@ -1216,7 +1227,7 @@ export function DivisionPresentation(
                   )}
                 </>
               )}
-            </View>
+            </Animated.View>
           )}
           {tab === 'chats' && (
             <ChatLinks
@@ -1265,7 +1276,7 @@ export function DivisionPresentation(
           choices={[
             {
               label: 'Team this division manages',
-              detail: `${division.name} becomes the team's parent; its administrators manage the team.`,
+              detail: `${division.name} becomes the team's parent: its administrators manage the team, and the team plays in ${division.name}.`,
               onPress: () => {
                 management.onAddTeam('parent')
               }
@@ -1291,7 +1302,7 @@ export function DivisionPresentation(
           choices={[
             {
               label: 'Team',
-              detail: `A team managed by ${division.name}.`,
+              detail: `A team managed by ${division.name} that plays in it.`,
               onPress: management.onCreateTeam
             },
             {

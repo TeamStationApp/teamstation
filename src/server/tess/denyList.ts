@@ -40,10 +40,11 @@ const CHAT_IS_SEALED =
 
 /**
  * Everything Tess may not reach. An API key with every permission reaches
- * none of it either (`KEPT_REFUSED` in `auth/apiKeyFamilies.ts`), and
- * `denyList.test.ts` holds this list to that one. These belong to the person
- * and never to a machine acting for them: how they sign in, their own age,
- * deleting the account, its keys, and what their devices do, the keys and
+ * none of it either (`KEPT_REFUSED` in `auth/apiKeyFamilies.ts`), but for
+ * other people's accounts, which a node administrator's key may read and
+ * change; `denyList.test.ts` holds this list to that one. These belong to the
+ * person and never to a machine acting for them: how they sign in, their own
+ * age, deleting the account, its keys, and what their devices do, the keys and
  * sealed messages of their chats among it (`chatTools.ts` is her way into
  * those). Everything
  * else is open to her as it is to them: each route's own checks decide, and

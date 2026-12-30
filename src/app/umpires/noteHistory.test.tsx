@@ -12,11 +12,12 @@ it('restores browser history on a rejected note save and leaves only after succe
   let accepted = false
   const routes: Route[] = []
   const check = async (): Promise<boolean> => accepted
+  const held = (): typeof check => check
   const onRoute = (route: Route): void => {
     routes.push(route)
   }
   function Harness({ guarded = true }: { guarded?: boolean }): null {
-    useBrowserBack(onRoute, guarded ? check : undefined)
+    useBrowserBack(onRoute, guarded ? held : undefined)
     return null
   }
   const host = document.createElement('div')

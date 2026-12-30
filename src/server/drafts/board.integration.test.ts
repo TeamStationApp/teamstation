@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
@@ -337,6 +339,34 @@ describe('current assessment results in a separate draft pool', function () {
       'code',
       'badRequest'
     )
+  })
+  it('answers a receipt an older client left, whose player was made before matches were reviewed', async () => {
+    const name = { firstName: 'Rod', lastName: 'Carew' }
+    await f.h.db
+      .insertInto('creation_idempotency')
+      .values({
+        user_id: admin.userId,
+        key: JSON.stringify(['draft-player', id, 'old-form']),
+        body_hash: createHash('sha256')
+          .update(JSON.stringify(name))
+          .digest('hex'),
+        response: JSON.stringify({ userId: p })
+      })
+      .execute()
+    const before = (await board(admin)).players.length
+    const sent = { version, action: 'addPlayer', operationId: 'old-form' }
+    expect(
+      (await editDraftSetup(f.h.db, admin, f.leagueA, id, { ...sent, name }))
+        .userId
+    ).eq(p)
+    expect(
+      await editDraftSetup(f.h.db, admin, f.leagueA, id, {
+        ...sent,
+        name,
+        createDistinct: true
+      }).catch((e: unknown) => e)
+    ).property('code', 'conflict')
+    expect((await board(admin)).players).length(before)
   })
   it('collects both imported identities under their shared survivor while keeping the original two source links', async () => {
     const other = userIdOfGumbo(104)
@@ -1060,6 +1090,26 @@ describe('current assessment results in a separate draft pool', function () {
       'notFound'
     )
     await denied(edit({ action: 'teams', teamIds: [f.teamB] }), 'badRequest')
+    // Playing in the division is not enough for another league's team.
+    await f.h.db
+      .insertInto('division_teams')
+      .values({ team_id: f.teamB, division_id: f.divisionA })
+      .execute()
+    const RULE =
+      'cannot be drafted for. A team must play in a division of this season, and belong to this league or be managed by that division.'
+    for (const [teamIds, named] of [
+      [[f.teamB], 'Demo Eagles'],
+      [[f.teamA, f.standaloneTeam, f.teamB], 'Demo Visitors and Demo Eagles'],
+      [['tem_gone'], 'A team that no longer exists'],
+      [['tem_gone', f.teamB], 'Demo Eagles and a team that no longer exists']
+    ] as const) {
+      const refused = await edit({ action: 'teams', teamIds }).then(
+        () => null,
+        (err: unknown) => err
+      )
+      expect(refused).property('status', 400)
+      expect(refused).property('message', `${named} ${RULE}`)
+    }
     await denied(
       previewImport(f.h.db, admin, f.leagueA, id, {
         assessmentIds: ['absent']

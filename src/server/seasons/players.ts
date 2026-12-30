@@ -1,10 +1,12 @@
 import { type Kysely, type RawBuilder, sql, type Transaction } from 'kysely'
 
 import { badRequest, conflict, notFound } from '../../common/errors'
-import type {
-  SeasonPlayer,
-  SeasonPlayerPage,
-  SeasonRef
+import {
+  SEASON_CHOICE_MAX,
+  type SeasonPlayer,
+  type SeasonPlayerPage,
+  type SeasonRef,
+  TOO_MANY_CHOSEN
 } from '../../common/seasons'
 import { lockPlayerEdits } from '../admin/people'
 import type { Actor } from '../auth/sessions'
@@ -94,7 +96,7 @@ export function seasonPeople(
  * planner from reading every account instead), and merged ones by the index
  * that holds them alone, which `merged_into is not null` names.
  */
-function accountsOf(userIds: readonly string[]): RawBuilder<unknown> {
+export function accountsOf(userIds: readonly string[]): RawBuilder<unknown> {
   return sql`
     risen(id, asked) as (
       select asked, asked from unnest(${[...new Set(userIds)]}::text[]) asked
@@ -170,21 +172,27 @@ export async function enrollInSeason(
 }
 
 /**
- * Takes back what `enrollInSeason` added, under every account the person has
- * had. Whether there was a row; a place on a team of the season is not one.
+ * Takes back what `enrollInSeason` added, under every account these people
+ * have had, in one statement. Answers whom there was a row of, by the ids
+ * they were asked by; a place on a team of the season is not one.
  */
 export async function removeFromSeason(
   trx: Transaction<Database>,
   seasonId: string,
-  userId: string
-): Promise<boolean> {
-  const { rows } = await sql`
-    with recursive ${accountsOf([userId])}
-    delete from season_players
-      where season_id = ${seasonId}
-        and user_id in (select id from accounts)
-      returning user_id`.execute(trx)
-  return rows.length > 0
+  userIds: readonly string[]
+): Promise<Set<string>> {
+  if (userIds.length === 0) return new Set()
+  const { rows } = await sql<{ asked: string }>`
+    with recursive ${accountsOf(userIds)},
+    gone as (
+      delete from season_players
+        where season_id = ${seasonId}
+          and user_id in (select id from accounts)
+        returning user_id
+    )
+    select distinct a.asked from accounts a
+      join gone g on g.user_id = a.id`.execute(trx)
+  return new Set(rows.map(row => row.asked))
 }
 
 /**
@@ -252,19 +260,28 @@ export async function passClaim(
 }
 
 /**
- * Takes somebody added straight to the season out of it, as its page's Remove
- * does. Refused while a draft of the season has them picked, or while a team
- * of it has them; nothing is done for somebody who is not in it.
+ * Takes people added straight to the season out of it, all or none, in the
+ * same statements however many there are. Refused while a draft of the season
+ * has one of them picked, or while a team of it has one who was not added;
+ * nothing is done for somebody who is not in it. `refusal` words a refusal
+ * about the first of them it holds for, and by default says it as it is.
+ * Answers whom it took out, by the ids they were asked by.
  */
 export async function takeOutOfSeason(
   trx: Transaction<Database>,
   seasonId: string,
-  userId: string
-): Promise<void> {
+  userIds: readonly string[],
+  refusal: (userId: string, reason: string) => Promise<string> = async (
+    _userId,
+    reason
+  ) => reason
+): Promise<string[]> {
   await lockSeasonPicks(trx, seasonId)
   await lockPlayerEdits(trx)
-  const draft = (await pickedInSeason(trx, seasonId, [userId])).get(userId)
-  if (draft != null) {
+  const picked = await pickedInSeason(trx, seasonId, userIds)
+  const held = userIds.find(userId => picked.has(userId))
+  if (held != null) {
+    const draft = picked.get(held)!
     const { state } = await trx
       .selectFrom('league_drafts')
       .select('state')
@@ -272,14 +289,23 @@ export async function takeOutOfSeason(
       .executeTakeFirstOrThrow()
     // A published draft's picks can no longer be undone.
     throw conflict(
-      state === 'published'
-        ? `Picked in ${draft.name}, which is published`
-        : `Picked in ${draft.name}. Undo that pick first`
+      await refusal(
+        held,
+        state === 'published'
+          ? `Picked in ${draft.name}, which is published`
+          : `Picked in ${draft.name}. Undo that pick first`
+      )
     )
   }
-  if (await removeFromSeason(trx, seasonId, userId)) return
-  if ((await inSeason(trx, seasonId, [userId])).has(userId))
-    throw conflict('Remove them from their team instead')
+  const removed = await removeFromSeason(trx, seasonId, userIds)
+  const left = userIds.filter(userId => !removed.has(userId))
+  const rostered = await inSeason(trx, seasonId, left)
+  const playing = left.find(userId => rostered.has(userId))
+  if (playing != null)
+    throw conflict(
+      await refusal(playing, 'Remove them from their team instead')
+    )
+  return [...removed]
 }
 
 /** The season's teams each of these people plays on, by team name. */
@@ -378,9 +404,6 @@ export function offeredPeople(
 /** Who of those offered to add: these people, or everybody but these. */
 export type SeasonChoice = { playerIds: string[] } | { exceptIds: string[] }
 
-/** The most ids one add names, of those to add or to leave out. */
-export const SEASON_CHOICE_MAX = 5000
-
 /**
  * What an add from the season asks for: `{ playerIds }`, or
  * `{ all: true, exceptIds }` for everybody offered at that moment.
@@ -393,10 +416,7 @@ export function seasonChoiceOf(body: Record<string, unknown>): SeasonChoice {
       value.some(id => typeof id !== 'string' || id === '')
     )
       throw badRequest('Choose each player by id')
-    if (value.length > SEASON_CHOICE_MAX)
-      throw badRequest(
-        `Choose at most ${SEASON_CHOICE_MAX.toLocaleString('en-US')} players at a time`
-      )
+    if (value.length > SEASON_CHOICE_MAX) throw badRequest(TOO_MANY_CHOSEN)
     return [...new Set(value as string[])]
   }
   if (all === true) {

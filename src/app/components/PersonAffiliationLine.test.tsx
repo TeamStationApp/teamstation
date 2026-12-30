@@ -61,6 +61,23 @@ describe('the person affiliation line', () => {
     expect(getComputedStyle(line('line')!).color).equals(computed('#123456'))
   })
 
+  it('takes a muted row’s colour at once when drawn so', async () => {
+    await mount(
+      <View>
+        <Probe />
+        <PersonAffiliationLine affiliations="Demo Owls" muted testID="muted" />
+        <PersonAffiliationLine
+          affiliations="Demo Owls"
+          muted={false}
+          testID="plain"
+        />
+      </View>
+    )
+    const colour = (id: string): string => getComputedStyle(line(id)!).color
+    expect(colour('muted')).not.equals(colour('plain'))
+    expect(colour('plain')).equals(computed(theme!.secondaryTextColor))
+  })
+
   it('draws nothing for an empty line or none', async () => {
     await mount(
       <View testID="host">

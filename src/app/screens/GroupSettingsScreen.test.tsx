@@ -9,6 +9,7 @@ import type { GroupRef } from '../../common/groupCreation'
 import { DEFAULT_PLAYING_TIME_RULES } from '../../common/playingTimeRules'
 import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
 import { formatDateRange } from '../../common/seasonTimeFrames'
+import { strengthAtChange, strengthOf } from '../../test/fadeWatch'
 import { propsAbove, propsOf } from '../../test/fiberProps'
 import { buttons, filledButtons } from '../../test/filledButtons'
 import {
@@ -721,6 +722,50 @@ describe('group settings identity and individual saves', () => {
     })
     expect(notices).deep.equals([])
   })
+  it('with Reduce Motion, says a parent’s review could not be read inside the page’s own fade', async () => {
+    const f = fixture()
+    const own = await f.client.group({ kind: 'team', id: 'canonical' })
+    f.client.group = async () => ({
+      ...own,
+      parents: [
+        asPublicGroup({
+          kind: 'league',
+          id: 'harbor',
+          name: 'Harbor League',
+          imageUrl: null,
+          locality: null
+        })
+      ]
+    })
+    let refuse = true
+    f.client.parentPreview = async actions => {
+      if (refuse) throw new Error('No signal. Retry.')
+      return { actions, effects: actions, expected: {}, explanation: [] }
+    }
+    const line = (): Element | null => document.querySelector('[role="alert"]')
+    const card = (): Element =>
+      document.querySelector('[data-testid="parent-organizations-card"]')!
+    await mount(
+      <GroupSettingsScreen
+        client={f.client}
+        groupRef={{ kind: 'team', id: 'canonical' }}
+      />
+    )
+    await settle(300)
+    for (const refused of [true, false]) {
+      refuse = refused
+      const strength = strengthAtChange(
+        () => (line() != null) === refused,
+        card
+      )
+      await press('Leave Harbor League')
+      await settle(200)
+      await settle(400)
+      expect(line() != null).equals(refused)
+      expect(strength()).lessThan(0.05)
+      expect(strengthOf(card())).equals(1)
+    }
+  })
   it('loads a new visit instead of carrying its predecessor’s draft or pending save', async () => {
     const f = fixture()
     const original = await f.client.group({ kind: 'team', id: 'canonical' })
@@ -843,6 +888,65 @@ describe('group settings identity and individual saves', () => {
       await unmount()
     }
   })
+  for (const kind of ['team', 'division'] as const)
+    it(`says on a ${kind} that management ends, with both names, and closes each row the pair had`, async () => {
+      const f = fixture(kind)
+      const own = await f.client.group({ kind, id: 'canonical' })
+      const other = asPublicGroup({
+        kind: kind === 'team' ? 'division' : 'team',
+        id: 'pair',
+        name: 'Spring Weekends',
+        locality: null,
+        imageUrl: null
+      })
+      let ended = false
+      f.client.group = async () => ({
+        ...own,
+        parents: kind === 'team' && !ended ? [other] : [],
+        participatingDivisions: kind === 'team' && !ended ? [other] : [],
+        children: kind === 'division' && !ended ? [other] : [],
+        competingTeams: kind === 'division' && !ended ? [other] : []
+      })
+      f.client.endParticipation = async () => {
+        ended = true
+      }
+      await mount(
+        <GroupSettingsScreen
+          client={f.client}
+          groupRef={{ kind, id: 'canonical' }}
+          onRequest={() => {}}
+        />
+      )
+      if (kind === 'team') {
+        expect(text()).includes(
+          'Leaving a division that manages the team also ends its management. Scheduled games stay as they are.'
+        )
+        expect(find('Leave Spring Weekends')).not.equals(undefined)
+      }
+      await press(
+        kind === 'team'
+          ? 'Leave division Spring Weekends'
+          : 'End participation for Spring Weekends'
+      )
+      expect(text()).includes(
+        kind === 'team'
+          ? 'Spring Weekends also stops managing Bluebirds, and its administrators lose their access to the team. Scheduled games stay as they are.'
+          : 'Bluebirds also stops managing Spring Weekends, and its administrators lose their access to the team. Scheduled games stay as they are.'
+      )
+      await act(async () => {
+        document
+          .querySelector<HTMLElement>(
+            `[data-testid="confirm-${kind === 'team' ? 'division-departure' : 'participation-end'}"]`
+          )!
+          .click()
+      })
+      await settle(600)
+      expect(text())
+        .not.includes('Spring Weekends')
+        .and.not.includes('DIVISION PARTICIPATIONS')
+        .and.not.includes('PARENT ORGANIZATIONS')
+        .and.not.includes('PARTICIPATING TEAMS')
+    })
   for (const kind of ['team', 'division', 'league'] as const)
     it(`shows ${kind} identity and saves the name without leaving settings`, async () => {
       const f = fixture(kind)

@@ -278,12 +278,14 @@ describe('a division linked to a league through PUT /parent-links', function () 
       'message',
       'Choose a season of this league'
     )
+    // The Hawks play in Demo Regular already, which manages them.
     await f.h.db
       .insertInto('division_teams')
-      .values([
-        { team_id: f.teamA, division_id: f.divisionA, active: true },
-        { team_id: f.teamA, division_id: f.standaloneDivision, active: true }
-      ])
+      .values({
+        team_id: f.teamA,
+        division_id: f.standaloneDivision,
+        active: true
+      })
       .execute()
     const asked = await datedRequest('upgrade-season-conflict')
     const twice = await link([action('attach', FALL)])

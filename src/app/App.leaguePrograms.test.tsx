@@ -10,7 +10,7 @@ import { userIdOfGumbo } from '../common/userId'
 import { fieldExample } from '../test/assessmentExamples'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
 import { FakeSearchServer } from '../test/fakeSearchSocket'
-import { find, press, settle } from '../test/gameFormDom'
+import { buttons, find, press, settle } from '../test/gameFormDom'
 import { App, underSeason } from './App'
 import { parseRoute, routePath } from './navigation/routes'
 import { screenIdentity } from './navigation/screenIdentity'
@@ -45,13 +45,22 @@ describe('league assessment and draft navigation', () => {
   let originalFetch: typeof fetch | undefined
   /** Record reads that fail, by the end of their address; else they answer. */
   let refused: string[] = []
+  /** The draft its address answers. */
+  let board: object = winter
   /** Holds each record's read until it is let go. */
   let held: Promise<void> | undefined
+  /** Whether the assessment's players have ratings. */
+  let rated = true
+  /** What was sent to change anything on an assessment, by its method. */
+  let writes: string[] = []
   const address = (): string =>
     window.location.pathname + window.location.search
   async function open(path: string, server?: FakeSearchServer): Promise<void> {
     const example = fieldExample()
     example.assessment.season = SPRING
+    if (!rated)
+      for (const player of example.players)
+        for (const observation of player.observations) observation.versions = {}
     proto.whoAmI = async () =>
       asSessionUser({
         id: userIdOfGumbo(101),
@@ -104,6 +113,9 @@ describe('league assessment and draft navigation', () => {
             ? input.href
             : input.url
       ).split('?')[0]
+      const method = init?.method ?? 'GET'
+      if (method !== 'GET' && path.includes('/assessments/'))
+        writes.push(method)
       if (/\/(assessments|drafts)\/[^/]+(\/results)?$/.test(path)) {
         await held
         if (refused.some(end => path.endsWith(end)))
@@ -125,7 +137,7 @@ describe('league assessment and draft navigation', () => {
             : path.endsWith('/drafts')
               ? { canAdmin: true, season: SPRING, drafts: [] }
               : path.endsWith('/drafts/winter')
-                ? winter
+                ? board
                 : undefined
       return body === undefined
         ? await originalFetch!(input, init)
@@ -149,7 +161,10 @@ describe('league assessment and draft navigation', () => {
     host?.remove()
     root = undefined
     refused = []
+    board = winter
     held = undefined
+    rated = true
+    writes = []
     if (originalFetch != null) globalThis.fetch = originalFetch
     originalFetch = undefined
     window.history.replaceState(null, '', '/')
@@ -318,6 +333,110 @@ describe('league assessment and draft navigation', () => {
       expect(window.location.pathname).eq(
         '/groups/league/league/assessments/' + parent
       )
+    })
+  for (const [what, path, name, rows] of [
+    [
+      'an assessment',
+      '/groups/league/league/assessments/sat/players/add',
+      'Ted Williams',
+      []
+    ],
+    [
+      'a draft',
+      '/groups/league/league/drafts/winter',
+      'Hank Aaron',
+      ['Add player manually']
+    ]
+  ] as const)
+    it(`asks before a Back loses unsaved switches on ${what}’s Add players`, async () => {
+      board = {
+        ...winter,
+        players: [
+          {
+            userId: 'usr_aaron',
+            name: 'Hank Aaron',
+            sources: [],
+            combined: {},
+            notes: []
+          }
+        ]
+      }
+      await open(path, new FakeSearchServer())
+      for (const row of rows) {
+        await press(row)
+        await settle(400)
+      }
+      await act(async () => {
+        document
+          .querySelector<HTMLElement>(`input[aria-label="Remove ${name}"]`)!
+          .click()
+      })
+      await settle(50)
+      await press('Back')
+      await settle(400)
+      expect(document.body.textContent).contains('Leave without saving?')
+      expect(address()).eq(path)
+      await press('Keep editing')
+      await settle(400)
+      expect(document.body.textContent).not.contains('Leave without saving?')
+      expect(address()).eq(path)
+      await press('Back')
+      await settle(400)
+      await press('Leave')
+      // The dialog goes, then the move is made.
+      for (let step = 0; step < 24; step++) await settle(50)
+      expect(address()).not.eq(path)
+    })
+  for (const choice of ['Keep editing', 'Leave'] as const)
+    it(`asks alone while a Save reads what to confirm, and ${choice === 'Leave' ? 'writes nothing once left' : 'then confirms'}`, async () => {
+      const path = '/groups/league/league/assessments/sat/players/add'
+      const removes = 'Remove Ted Williams?'
+      const question = 'Leave without saving?'
+      // Leave has nothing to confirm: only the answer stands before the write.
+      rated = choice !== 'Leave'
+      await open(path, new FakeSearchServer())
+      await act(async () => {
+        document
+          .querySelector<HTMLElement>(
+            'input[aria-label="Remove Ted Williams"]'
+          )!
+          .click()
+      })
+      let letGo = (): void => undefined
+      held = new Promise(resolve => {
+        letGo = resolve
+      })
+      // The live Save: a disabled copy, hidden from assistive tech, is under it.
+      await act(async () => {
+        buttons()
+          .find(
+            node =>
+              node.textContent === 'Save' &&
+              node.closest('[aria-hidden="true"]') === null
+          )!
+          .click()
+      })
+      await press('Back')
+      await settle(400)
+      expect(document.body.textContent).contains(question)
+      await act(async () => {
+        letGo()
+      })
+      await settle(400)
+      // iOS would drop the second of two dialogs, and neither would answer.
+      expect(document.body.textContent).contains(question)
+      expect(document.body.textContent).not.contains(removes)
+      await press(choice)
+      for (let step = 0; step < 24; step++) await settle(50)
+      expect(document.body.textContent).not.contains(question)
+      if (choice === 'Leave') {
+        expect(address()).not.eq(path)
+        expect(document.body.textContent).not.contains(removes)
+      } else {
+        expect(address()).eq(path)
+        expect(document.body.textContent).contains(removes)
+      }
+      expect(writes).deep.eq([])
     })
   it('restores the assessment detail as the parent of a cold results link', async () => {
     await open('/groups/league/league/assessments/sat/results')

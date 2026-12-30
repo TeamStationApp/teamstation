@@ -262,9 +262,12 @@ describe('upgraded ownership reads and current competition projections', functio
       await f.h.request('GET', `/divisions?team=${f.teamA}`, undefined, 101)
     ).json()) as Array<{ id: string }>
     expect(filtered.map(division => division.id)).not.includes(f.divisionB)
+    // Demo Tournament manages Demo Eagles, so they still play there.
     expect(
-      (await host.group({ kind: 'division', id: f.divisionB })).competingTeams
-    ).length(0)
+      (
+        await host.group({ kind: 'division', id: f.divisionB })
+      ).competingTeams.map(team => team.id)
+    ).deep.equals([f.teamB])
     expect(
       (
         await f.h.request(

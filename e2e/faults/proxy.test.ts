@@ -463,6 +463,46 @@ describe("the fault proxy's request rules", function () {
     }
   }).timeout(10000)
 
+  it('answers a read without the fields a rule leaves out, whole and with no tag to ask by, then as it came', async function () {
+    const asked: Array<string | undefined> = []
+    const season = { id: 'sea_1', canManage: true, canOpenDrafts: true }
+    const api = createServer((req, res) => {
+      asked.push(req.headers['if-none-match'])
+      res.writeHead(200, { 'content-type': 'application/json', etag: '"v1"' })
+      res.end(JSON.stringify(season))
+    })
+    await new Promise<void>(resolve => api.listen(0, '127.0.0.1', resolve))
+    const rules = new RequestRules()
+    const proxy = await startFaultProxy({
+      target: `http://127.0.0.1:${(api.address() as AddressInfo).port}`,
+      rules
+    })
+    try {
+      rules.install({
+        class: 'season-read',
+        action: 'without',
+        fields: ['canOpenDrafts'],
+        times: 1
+      })
+      const read = async (): Promise<Response> =>
+        await fetch(`${proxy.url}/api/v1/seasons/sea_1`, {
+          headers: { 'if-none-match': '"v1"' }
+        })
+      const short = await read()
+      expect(await short.json()).deep.equals({ id: 'sea_1', canManage: true })
+      expect(short.headers.get('etag')).equals(null)
+      const whole = await read()
+      expect(await whole.json()).deep.equals(season)
+      expect(whole.headers.get('etag')).equals('"v1"')
+      expect(asked).deep.equals([undefined, '"v1"'])
+      expect(proxy.injections, 'no fault was named').deep.equals([])
+    } finally {
+      await proxy.close()
+      api.closeAllConnections()
+      api.close()
+    }
+  }).timeout(10000)
+
   it('leaves a request whose client closes while its person is looked up', async function () {
     const api = await upstream()
     const rules = new RequestRules()

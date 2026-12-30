@@ -466,7 +466,7 @@ async function rendered(
   const parent = await name(action.parent)
   return {
     title: `${child} invited to ${parent}`,
-    description: `${sender} from ${organization} requested a management parent relationship. This shares permissions and preserves competition memberships and every game. ${terms.preview.explanation.join(' ')}`
+    description: `${sender} from ${organization} requested a management parent relationship. This shares permissions and preserves every game. ${terms.preview.explanation.join(' ')}`
   }
 }
 

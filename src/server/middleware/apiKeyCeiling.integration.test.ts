@@ -11,8 +11,13 @@ import {
   asApiKey
 } from '../../common/apiKeys'
 import { makeId } from '../../common/ids'
+import { asSeasonPlayer } from '../../common/seasons'
 import { userIdOfGumbo } from '../../common/userId'
-import { type AccountHarness, accountHarness } from '../../test/accountHarness'
+import {
+  type AccountHarness,
+  accountHarness,
+  accountTestPicture
+} from '../../test/accountHarness'
 import {
   type GuardianFixture,
   guardianFixture
@@ -25,6 +30,7 @@ import { liveRoutes } from '../routes/live'
 import { seasonRoutes } from '../routes/seasons'
 import { sponsorRoutes } from '../routes/sponsors'
 import { timeRoutes } from '../routes/time'
+import { TESS_HEADER } from './withAuth'
 
 /**
  * The ceiling on a user API key, on the routes the server really mounts:
@@ -222,6 +228,253 @@ describe('the API key ceiling', function () {
       await status('GET', league, 104)
     )
     expect(await status('GET', league, coach)).not.equals(200)
+  })
+
+  it('reads a player’s birth date in a league with league read, and saves it with write', async function () {
+    const path = `/leagues/${f.leagueA}/player-registrations/${userIdOfGumbo(201)}`
+    const saving = { birthDate: '2015-08-16', version: 0 }
+    const reader = await keyFor(101, ['league:read'])
+    const before = await f.h.request('GET', path, undefined, reader)
+    expect(before.status, await before.clone().text()).equals(200)
+    expect(await before.json()).deep.equals({ birthDate: null, version: 0 })
+    await refusal('PUT', path, reader, saving)
+    const writer = await keyFor(101, ['league:write'])
+    const saved = await f.h.request('PUT', path, saving, writer)
+    expect(saved.status, await saved.clone().text()).equals(200)
+    const kept = { birthDate: '2015-08-16', version: 1 }
+    expect(await saved.json()).deep.equals(kept)
+    expect(
+      await (await f.h.request('GET', path, undefined, reader)).json()
+    ).deep.equals(kept)
+    // Every other area together does not reach it.
+    const others = await keyFor(
+      101,
+      API_KEY_AREAS.filter(area => area !== 'league').map(
+        area => `${area}:write` as const
+      )
+    )
+    await refusal('GET', path, others)
+    await refusal('PUT', path, others, { birthDate: null, version: 1 })
+    // Ichiro coaches in the league and does not run it: his key is told
+    // what he is.
+    const coach = await keyFor(104, ['league:write'])
+    for (const [method, body] of [
+      ['GET', undefined],
+      ['PUT', { birthDate: null, version: 1 }]
+    ] as const) {
+      const signedIn = await f.h.request(method, path, body, 104)
+      const withKey = await f.h.request(method, path, body, coach)
+      expect(signedIn.status, method).equals(403)
+      expect(withKey.status, method).equals(403)
+      expect(await withKey.text(), method).equals(await signedIn.text())
+    }
+    expect(
+      await (await f.h.request('GET', path, undefined, 101)).json()
+    ).deep.equals(kept)
+  })
+
+  it('makes a player in a season and saves its players with league write, birth date included', async function () {
+    await f.h.db
+      .insertInto('seasons')
+      .values({
+        id: 'szn_ceiling',
+        league_id: f.leagueA,
+        name: 'Demo Autumn',
+        starts_on: '2027-09-01',
+        ends_on: '2027-11-30',
+        timezone: 'UTC'
+      })
+      .execute()
+    const path = '/seasons/szn_ceiling/players'
+    const body = {
+      name: {
+        firstName: 'Satchel',
+        lastName: 'Paige',
+        birthDate: '2015-08-16'
+      },
+      operationId: 'key-form'
+    }
+    const reader = await keyFor(101, ['league:read'])
+    await refusal('POST', path, reader, body)
+    await refusal('PATCH', path, reader, { add: [], remove: [] })
+    const writer = await keyFor(101, ['league:write'])
+    const made = await f.h.request('POST', path, body, writer)
+    expect(made.status, await made.clone().text()).equals(201)
+    const { userId } = asSeasonPlayer(await made.json())
+    expect(
+      await (
+        await f.h.request(
+          'GET',
+          `/leagues/${f.leagueA}/player-registrations/${userId}`,
+          undefined,
+          reader
+        )
+      ).json()
+    ).deep.equals({ birthDate: '2015-08-16', version: 1 })
+    const saved = await f.h.request(
+      'PATCH',
+      path,
+      { add: [], remove: [userId] },
+      writer
+    )
+    expect(await saved.json()).deep.equals({ added: [], removed: [userId] })
+    // A coach's key can do no more than the coach.
+    const coach = await keyFor(104, ['league:write'])
+    expect(await status('POST', path, coach, body)).equals(403)
+    expect(
+      await status('PATCH', path, coach, { add: [userId], remove: [] })
+    ).equals(403)
+    await f.h.db.deleteFrom('seasons').where('id', '=', 'szn_ceiling').execute()
+  })
+
+  it('reads and changes other people’s accounts with a node administrator’s people key, and nobody else’s', async function () {
+    const raines = userIdOfGumbo(106)
+    const user = `/users/${raines}`
+    // Whether Tess is let in, as she is without any key.
+    const routes: Array<[string, string, unknown, boolean]> = [
+      ['GET', '/users?view=directory&q=raines', undefined, false],
+      ['GET', '/users?view=administration&query=raines', undefined, true],
+      ['GET', `${user}/account`, undefined, false],
+      ['GET', `${user}/administration`, undefined, false],
+      ['PUT', `${user}/account/name`, { displayName: 'Rock Raines' }, false],
+      ['PUT', `${user}/account/photo`, { image: accountTestPicture }, false],
+      ['DELETE', `${user}/account/photo`, undefined, false],
+      [
+        'PUT',
+        `${user}/account/catalog-picture`,
+        { catalogId: 'baseball' },
+        false
+      ],
+      ['PATCH', `${user}/administration`, { isNodeAdmin: true }, true],
+      ['PATCH', `${user}/administration`, { isNodeAdmin: false }, true]
+    ]
+    const others = await keyFor(
+      105,
+      API_KEY_AREAS.filter(area => area !== 'people').map(
+        area => `${area}:write` as const
+      )
+    )
+    const reader = await keyFor(105, ['people:read'])
+    const writer = await keyFor(105, ['people:write'])
+    const leagueAdmin = await keyFor(101, ['people:write'])
+    const machine = makeToken()
+    await f.h.db
+      .insertInto('api_tokens')
+      .values({
+        id: makeId('apiToken'),
+        user_id: userIdOfGumbo(105),
+        label: 'Distributor',
+        token_hash: hashToken(machine)
+      })
+      .execute()
+    for (const [method, path, body, tess] of routes) {
+      const label = `${method} ${path}`
+      // Refused before the route without the permission.
+      await refusal(method, path, others, body)
+      if (method !== 'GET') await refusal(method, path, reader, body)
+      // A league's administrator is told what they are, by their key too.
+      const signedIn = await f.h.request(method, path, body, 101)
+      const withKey = await f.h.request(method, path, body, leagueAdmin)
+      expect(signedIn.status, label).equals(403)
+      expect(withKey.status, label).equals(403)
+      expect(await withKey.text(), label).equals(await signedIn.text())
+      // A machine token is refused, and Tess is where she was.
+      expect(await status(method, path, machine, body), label).equals(403)
+      const asTess = await fetch(`${f.h.origin}/api/v1${path}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${f.h.tokens.get(105) ?? ''}`,
+          'content-type': 'application/json',
+          [TESS_HEADER]: '1'
+        },
+        body: body === undefined ? undefined : JSON.stringify(body)
+      })
+      expect(asTess.status, `${label} by Tess`).equals(tess ? 200 : 403)
+      // The node administrator's own key does it, and reads what they read.
+      const answer = await f.h.request(
+        method,
+        path,
+        body,
+        method === 'GET' ? reader : writer
+      )
+      expect(answer.status, label).equals(200)
+      if (method === 'GET')
+        expect(await answer.json(), label).deep.equals(
+          await (await f.h.request(method, path, body, 105)).json()
+        )
+    }
+    const account = (await (
+      await f.h.request('GET', `${user}/account`, undefined, reader)
+    ).json()) as Record<string, unknown> & { user: { displayName: string } }
+    expect(account.user.displayName).equals('Rock Raines')
+    expect(account.passwordParameters).equals(null)
+    expect(account).not.have.property('newPasswordSalt')
+    const kept = await f.h.db
+      .selectFrom('users')
+      .select(['is_admin', 'picture_catalog_id'])
+      .where('id', '=', raines)
+      .executeTakeFirstOrThrow()
+    expect(kept).deep.equals({
+      is_admin: false,
+      picture_catalog_id: 'baseball'
+    })
+  })
+
+  it('is told nothing of how the password is kept, whatever it asks of the account', async function () {
+    const key = await keyFor(101, ['account:read', 'account:write'])
+    const answered = async (
+      as: number | string,
+      method: string,
+      path: string,
+      body?: unknown
+    ): Promise<Record<string, unknown>> => {
+      const response = await f.h.request(method, path, body, as)
+      expect(response.status, path).equals(200)
+      return (await response.json()) as Record<string, unknown>
+    }
+    const { emails, user } = (await answered(101, 'GET', '/me/account')) as {
+      emails: Array<{ id: string }>
+      user: { displayName: string }
+    }
+    for (const [method, path, body] of [
+      ['GET', '/me/account', undefined],
+      ['PUT', '/me/account/name', { displayName: user.displayName }],
+      ['PUT', '/me/account/emails/primary', { emailId: emails[0].id }]
+    ] as const) {
+      const { passwordParameters, newPasswordSalt, ...rest } = await answered(
+        101,
+        method,
+        path,
+        body
+      )
+      // The person signed in themselves needs both to change their password.
+      expect(passwordParameters, path).not.equals(undefined)
+      expect(newPasswordSalt, path).a('string')
+      // Their key gets all the rest of it, and neither of these.
+      expect(await answered(key, method, path, body), path).deep.equals(rest)
+    }
+  })
+
+  it('finds the people its owner may, with people read', async function () {
+    const search = `/users?forGroupKind=team&forGroupId=${f.teamA}&q=mike`
+    const guarded = '/users?guardedBy=me'
+    for (const [person, path] of [
+      [101, search],
+      [104, search],
+      [106, guarded]
+    ] as const) {
+      const key = await keyFor(person, ['people:read'])
+      const signedIn = await f.h.request('GET', path, undefined, person)
+      const withKey = await f.h.request('GET', path, undefined, key)
+      expect(withKey.status, `${person} ${path}`).equals(signedIn.status)
+      expect(await withKey.json(), `${person} ${path}`).deep.equals(
+        await signedIn.json()
+      )
+      expect(signedIn.status, `${person} ${path}`).equals(
+        person === 104 ? 403 : 200
+      )
+      await refusal('GET', path, await keyFor(person, ['team:write']))
+    }
   })
 
   it('claims a venue and renames its field with venue write', async function () {
@@ -426,11 +679,11 @@ describe('the API key ceiling', function () {
       ['PUT', `/people/${userIdOfGumbo(201)}/age`],
       ['PUT', `/manage/league/${f.leagueA}/safesport`],
       ['POST', `/teams/${f.teamA}/players/${userIdOfGumbo(201)}/guardians`],
-      ['POST', '/relationship-requests'],
       ['GET', '/chat/conversations'],
       ['POST', '/chat/conversations/cnv_1/messages'],
       ['GET', '/admin/chat/reports'],
-      ['GET', '/users'],
+      ['GET', '/node/logins'],
+      ['GET', '/node/sessions'],
       ['GET', '/node/settings'],
       ['POST', '/analytics/events'],
       ['GET', '/push/web-key'],

@@ -899,8 +899,10 @@ function Shell(props: AppProps): React.ReactElement {
   const scoringLeave = useRef<(() => Promise<boolean>) | undefined>(undefined)
   const {
     register: registerUmpireLeave,
-    check: checkUmpireLeave,
+    registerQuestion: registerLeaveQuestion,
+    current: heldLeaveCheck,
     pending: popPending,
+    asking: popAsking,
     guard: guardUmpireLeave
   } = useUmpireLeaveGuard()
   const scoringRefresh = useRef<ScoringSettingsRefresh | undefined>(undefined)
@@ -2092,11 +2094,7 @@ function Shell(props: AppProps): React.ReactElement {
     },
     [chatListNavigation, goToRoute, intend]
   )
-  useBrowserBack(
-    goFromAddress,
-    top?.name === 'umpireSchedule' ? checkUmpireLeave : undefined,
-    discardChatHistoryFrom
-  )
+  useBrowserBack(goFromAddress, heldLeaveCheck, discardChatHistoryFrom)
 
   const captureChatLeave = useCallback(
     (change: () => void, once?: string): void => {
@@ -3138,6 +3136,8 @@ function Shell(props: AppProps): React.ReactElement {
         key={top.seasonId}
         client={client}
         seasonId={top.seasonId}
+        onBack={pop}
+        onBeforeLeave={registerLeaveQuestion}
       />
     ) : top.name === 'seasonSettings' ? (
       <SeasonSettingsScreen
@@ -3236,6 +3236,7 @@ function Shell(props: AppProps): React.ReactElement {
           })
         }}
         onBack={pop}
+        onBeforeLeave={registerLeaveQuestion}
       />
     ) : top.name === 'leagueDrafts' ? (
       <LeagueDraftScreen
@@ -3248,6 +3249,7 @@ function Shell(props: AppProps): React.ReactElement {
           push({ name: 'leagueDrafts', leagueId: top.leagueId, recordId })
         }}
         onBack={pop}
+        onBeforeLeave={registerLeaveQuestion}
         userId={signedInAs ?? ''}
         onAssessment={recordId => {
           push({ name: 'leagueAssessments', leagueId: top.leagueId, recordId })
@@ -5040,6 +5042,7 @@ function Shell(props: AppProps): React.ReactElement {
                           }
                           predictiveBackNow={predictiveBackNow}
                           popPending={popPending}
+                          popAsking={popAsking}
                           headerHeight={headerHeight}
                           navigationHeight={
                             isWide || sidebarWidth > 0 ? 0 : navigationHeight

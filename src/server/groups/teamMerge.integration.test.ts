@@ -5,7 +5,8 @@ import { userIdOfGumbo } from '../../common/userId'
 import {
   demoLocality,
   type GroupFixture,
-  groupFixture
+  groupFixture,
+  seasonOfLeagueA
 } from '../../test/groupFixtures'
 import { actor } from '../../test/groupFixtures'
 import { mergeTeams } from '../admin/mergeTeams'
@@ -199,6 +200,73 @@ describe('parent-safe team identity merging', function () {
       { division_id: f.standaloneDivision, team_id: 'mergeUnleaguedA' },
       { division_id: 'mergeOtherStandalone', team_id: 'mergeUnleaguedB' }
     ])
+  })
+  it('counts a division that manages a team as one it plays in, in the dry run too', async () => {
+    await seasonOfLeagueA(f)
+    const made = await f.h.request(
+      'POST',
+      '/teams',
+      {
+        name: 'Demo Same Identity',
+        locality: demoLocality,
+        parent: { kind: 'division', id: f.playoffs },
+        idempotencyKey: 'managed-counts'
+      },
+      101
+    )
+    const other = ((await made.json()) as { id: string }).id
+    // Managed by Demo Playoffs and playing nowhere: made before management
+    // meant playing, and left so by the upgrade. No route makes it now.
+    await f.h.db
+      .deleteFrom('division_teams')
+      .where('team_id', '=', other)
+      .execute()
+    const refusal = async (
+      fromTeamId: string,
+      intoTeamId: string,
+      apply: boolean
+    ): Promise<unknown> =>
+      await mergeTeams(f.h.db, { fromTeamId, intoTeamId, apply }).then(
+        () => null,
+        (error: unknown) => error
+      )
+    for (const apply of [false, true]) {
+      // Demo Hawks play in Demo Regular, of the same season.
+      expect(await refusal(f.teamA, other, apply)).deep.include({
+        status: 409,
+        message: 'This team already plays in Demo Playoffs this season'
+      })
+      expect(await refusal(other, f.teamA, apply)).deep.include({
+        status: 409,
+        message: 'This team already plays in Demo Regular this season'
+      })
+    }
+    // A survivor in that state by itself is for an administrator to settle.
+    await f.h.db
+      .insertInto('division_teams')
+      .values({ team_id: other, division_id: f.divisionA })
+      .execute()
+    await f.h.db
+      .insertInto('teams')
+      .values({
+        id: 'mergeSpare',
+        name: 'Demo Spare',
+        kind: 'external',
+        custodian_type: 'division',
+        custodian_id: f.divisionA
+      })
+      .execute()
+    for (const apply of [false, true])
+      expect(await refusal('mergeSpare', other, apply)).property('status', 409)
+    expect(
+      (
+        await f.h.db
+          .selectFrom('teams')
+          .select('id')
+          .where('merged_into', 'is not', null)
+          .execute()
+      ).map(row => row.id)
+    ).deep.equals([])
   })
   it('unions compatible parents, direct roles and overlapping active competition without dropping administration', async () => {
     const response = await f.h.request(

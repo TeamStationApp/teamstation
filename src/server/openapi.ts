@@ -289,7 +289,7 @@ const legacyClientHashesSchema = {
 
 const accountResponse = {
   description:
-    'The account identity, password status and accepted email addresses. An answer to Tess leaves out `passwordParameters` and `newPasswordSalt`',
+    'The account identity, password status and accepted email addresses. An answer to Tess or to an API key leaves out `passwordParameters` and `newPasswordSalt`',
   content: {
     'application/json': {
       schema: {
@@ -4234,7 +4234,7 @@ export function openApiDocument(version: string): OpenApiDocument {
           summary:
             'A node administrator reads another account as its owner would, without its password',
           description:
-            'For User Management’s Account page. A signed-in node administrator only: machines, Tess and API keys get 403. `hasPassword` is false and no password parameters or salt are sent. A merged, deleted or switched-off account is 404.',
+            'For User Management’s Account page. A node administrator only. An administrator’s API key needs `people:read`; a machine token and Tess get 403. `hasPassword` is false and no password parameters or salt are sent. A merged, deleted or switched-off account is 404.',
           security: [{ bearer: [] }],
           parameters: [targetUser],
           responses: {
@@ -4249,7 +4249,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         put: {
           summary: 'A node administrator saves another account’s name',
           description:
-            'As `PUT /me/account/name` does for the person, with the same body; audited under the administrator.',
+            'As `PUT /me/account/name` does for the person, with the same body; audited under the administrator. An administrator’s API key needs `people:write`; a machine token and Tess get 403.',
           security: [{ bearer: [] }],
           parameters: [targetUser],
           requestBody: {
@@ -4283,7 +4283,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         put: {
           summary: 'A node administrator stores another account’s picture',
           description:
-            'As `PUT /me/account/photo` does for the person, with the same body.',
+            'As `PUT /me/account/photo` does for the person, with the same body. An administrator’s API key needs `people:write`; a machine token and Tess get 403.',
           security: [{ bearer: [] }],
           parameters: [targetUser],
           requestBody: {
@@ -4308,6 +4308,8 @@ export function openApiDocument(version: string): OpenApiDocument {
         },
         delete: {
           summary: 'A node administrator sets another account back to initials',
+          description:
+            'An administrator’s API key needs `people:write`; a machine token and Tess get 403.',
           security: [{ bearer: [] }],
           parameters: [targetUser],
           responses: {
@@ -4322,6 +4324,8 @@ export function openApiDocument(version: string): OpenApiDocument {
         put: {
           summary:
             'A node administrator chooses a shared picture for another account',
+          description:
+            'An administrator’s API key needs `people:write`; a machine token and Tess get 403.',
           security: [{ bearer: [] }],
           parameters: [targetUser],
           requestBody: {
@@ -5151,7 +5155,11 @@ export function openApiDocument(version: string): OpenApiDocument {
             'is 409, and nothing is made. Otherwise, in one transaction, a ' +
             'regular team is made, put in the division, and given the ids, and ' +
             'the answer is 201 with the division and whether this call made ' +
-            'it, or `division: null` for a standalone team.',
+            'it, or `division: null` for a standalone team.\n\n' +
+            '**With an `idempotencyKey`** the body is the app\u2019s own, and ' +
+            'takes a `parent` league or division instead of `division`. A ' +
+            'team made with a division as its `parent` is managed by it and ' +
+            'plays in it.',
           security: [{ bearer: [] }],
           requestBody: {
             required: true,
@@ -8454,9 +8462,9 @@ export function openApiDocument(version: string): OpenApiDocument {
       '/users/{userId}/administration': {
         get: {
           summary:
-            'A signed-in node administrator reads one account: every address, its last use, and every team, division and league it belongs to, holds a role on or follows',
+            'A node administrator reads one account: every address, its last use, and every team, division and league it belongs to, holds a role on or follows',
           description:
-            'Across every row merged into the account. Each affiliation is `{kind, id, name, roles}`, teams first, then divisions, then leagues, by name; roles are any of admin, head coach, coach, assistant, scorekeeper, songkeeper, videographer, player, member and following, in that order. A team’s owner or manager is its admin. Merged-away teams are left out. A merged or unknown account is 404.',
+            'Across every row merged into the account. Each affiliation is `{kind, id, name, roles}`, teams first, then divisions, then leagues, by name; roles are any of admin, head coach, coach, assistant, scorekeeper, songkeeper, videographer, player, member and following, in that order. A team’s owner or manager is its admin. Merged-away teams are left out. A merged or unknown account is 404. An administrator’s API key needs `people:read`; a machine token and Tess get 403.',
           security: [{ bearer: [] }],
           parameters: [
             {
@@ -8475,7 +8483,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         },
         patch: {
           summary:
-            'A human node administrator changes node role or reversible account suspension',
+            'A node administrator changes node role or reversible account suspension',
           security: [{ bearer: [] }],
           parameters: [
             {
@@ -8502,7 +8510,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             }
           },
           description:
-            'Requires node authority, preserves identity/history, protects the final active node and every last active direct group administrator. Suspension revokes sessions and machine tokens; reactivation requires a new sign-in. Audited without credentials.',
+            'Requires node authority, preserves identity/history, protects the final active node and every last active direct group administrator. Suspension revokes sessions and machine tokens; reactivation requires a new sign-in. Audited without credentials. An administrator’s API key needs `people:write`; a machine token gets 403.',
           responses: {
             200: { description: 'Account state changed' },
             400: errorResponse,
@@ -8533,12 +8541,13 @@ export function openApiDocument(version: string): OpenApiDocument {
             'is the players you are a guardian of, sorted by short name, ' +
             'each with empty `externalIds`; any other `guardedBy` is 400, ' +
             'and so is `guardedBy` beside `externalId`. ' +
-            'With view=administration, a signed-in node ' +
+            'With view=administration, a node ' +
             'administrator instead receives account identity and node/suspension ' +
             'state, filtered by query (name or verified email, at most 120 ' +
             'characters). This view requires no externalId and does not alter ' +
             'the default identity-lookup response. ' +
-            'With view=directory, a signed-in node administrator searches ' +
+            'With view=directory, a node administrator (or an API key of ' +
+            'theirs, but no machine token or Tess) searches ' +
             'open accounts by name or any address, and receives at most 10 ' +
             '`{userId, displayName, avatarUrl, email, affiliations}`: `email` ' +
             'is the address that matched, else the primary, and ' +
@@ -8577,7 +8586,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             'one already, nor a visiting team’s players. A page of a search ' +
             'may be empty and still have a `nextCursor`. It takes `q`, ' +
             '`after` and `limit` alone (400 beside any other filter); 403 ' +
-            'for anybody else, 404 for a season there is not.',
+            'for anybody else, 404 for a season there is not. ' +
+            'An API key needs `people:read`, and finds whom its owner would.',
           security: [{ bearer: [] }],
           parameters: [
             {
@@ -8644,7 +8654,7 @@ export function openApiDocument(version: string): OpenApiDocument {
               in: 'query',
               schema: { type: 'string', enum: ['administration', 'directory'] },
               description:
-                'Omitted: existing external-ID lookup. administration: human node administrator account view. directory: User Management’s people search for a human node administrator, which takes only q and limit.'
+                'Omitted: existing external-ID lookup. administration: node administrator account view. directory: User Management’s people search for a node administrator, which takes only q and limit.'
             },
             {
               name: 'query',

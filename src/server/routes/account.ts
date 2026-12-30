@@ -34,7 +34,7 @@ import {
   confirmPasswordReset,
   requestPasswordReset
 } from '../account/passwordReset'
-import { requireSignedInNodeAdmin } from '../admin/nodeAdministration'
+import { requireOwnNodeAdmin } from '../admin/nodeAdministration'
 import {
   createPasswordRecord,
   matchingClientHash,
@@ -44,7 +44,7 @@ import {
   sameCredential
 } from '../auth/passwords'
 import { checkLimits, type LimitRule, recordAttempts } from '../auth/rateLimit'
-import { isApiToken, isMachine } from '../auth/sessions'
+import { isApiToken, isHumanSession, isMachine } from '../auth/sessions'
 import { recheckDmsOf } from '../chat/dms'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
@@ -147,9 +147,9 @@ async function lockAccount(
 }
 
 /**
- * The caller's own account, as they are answered it. Tess can never change a
- * password, so she is told whether there is one and nothing of how it is
- * kept.
+ * The caller's own account, as they are answered it. Only the person signed in
+ * themselves changes a password, so Tess and an API key are told whether there
+ * is one and nothing of how it is kept.
  */
 async function readOwnAccount(
   db: Kysely<Database>,
@@ -160,7 +160,7 @@ async function readOwnAccount(
     Partial<AccountSettings>
 > {
   const account = await readAccount(db, accountId(req), options)
-  if (req.actor?.viaTess !== true) return account
+  if (req.actor != null && isHumanSession(req.actor)) return account
   const { passwordParameters: _kept, newPasswordSalt: _new, ...told } = account
   return told
 }
@@ -218,18 +218,18 @@ function personId(req: Request): string {
 
 /**
  * The account a node administrator is changing from User Management: open,
- * not merged away and not deleted. Only an administrator signed in
- * themselves may, never a machine, Tess or an API key.
+ * not merged away and not deleted. Only an administrator may, signed in or by
+ * an API key of theirs, never a machine token or Tess.
  */
 export async function administeredId(
   db: Kysely<Database>,
   req: Request
 ): Promise<string> {
   if (req.actor == null) throw unauthorized()
-  await requireSignedInNodeAdmin(
+  await requireOwnNodeAdmin(
     db,
     req.actor,
-    'Only a node administrator, signed in, can change another account'
+    'Only a node administrator can change another account'
   )
   const userId = cleanBody(asUserId, req.params.userId)
   const user = await db
@@ -298,7 +298,8 @@ async function limit(
  * A signed-in person's own account, and never a machine token's. Tess may
  * read and change it for them, once they confirm (`accountId`), but not their
  * password or their own age, nor delete it (`personId`). A node
- * administrator's changes to somebody else's are for a person alone.
+ * administrator's changes to somebody else's are theirs, or an API key of
+ * theirs, and never a machine token's or Tess's (`administeredId`).
  */
 export function accountRoutes(
   db: Kysely<Database>,

@@ -291,7 +291,12 @@ describe('selected ownership coverage', () => {
 })
 
 describe('ownership preflight reads', () => {
-  /** Replies for one preflight; `read` records which parent table it read. */
+  /** A managed team that does not play: listed, and nothing to hold up. */
+  const skipped = { teamId: 't', divisionId: 'u', playsInDivisionIds: ['s'] }
+  /**
+   * Replies for one preflight; `read` records which parent table it read, and
+   * each read of the teams that do not play.
+   */
   function replies(ready: boolean, read: string[]) {
     return (query: { sql: string }): unknown[] => {
       const text = query.sql
@@ -303,6 +308,10 @@ describe('ownership preflight reads', () => {
         return []
       if (text.includes('from "system_settings"'))
         return ready ? [{ value: true }] : []
+      if (text.includes('"playsInDivisionIds"')) {
+        read.push('managedOnly')
+        return [skipped]
+      }
       for (const table of ['division_team_parents', 'division_teams'])
         if (text.includes(`from "${table}"`)) {
           read.push(table)
@@ -335,17 +344,19 @@ describe('ownership preflight reads', () => {
       expect(report.parents).deep.equals([
         { teamId: 't', divisionId: 's', leagueId: 'l' }
       ])
+      expect(report.managedOnly).deep.equals([skipped])
     })
-    expect(read).deep.equals(['division_teams'])
+    expect(read).deep.equals(['division_teams', 'managedOnly'])
   })
   it('reads the chosen parents after the cutover and applies nothing again', async () => {
     const read: string[] = []
     await withQueryReplies(replies(true, read), async db => {
-      expect(await ownershipPreflight(db, { dryRun: false })).property(
-        'alreadyApplied',
-        true
-      )
+      expect(await ownershipPreflight(db, { dryRun: false })).deep.include({
+        ready: true,
+        alreadyApplied: true,
+        managedOnly: [skipped]
+      })
     })
-    expect(read).deep.equals(['division_team_parents'])
+    expect(read).deep.equals(['division_team_parents', 'managedOnly'])
   })
 })

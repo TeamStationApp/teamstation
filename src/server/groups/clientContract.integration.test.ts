@@ -359,10 +359,14 @@ describe('group and inbox client contracts over real HTTP', function () {
       (await f.h.request('GET', '/node/ownership-preflight', undefined, 101))
         .status
     ).equals(403)
-    expect(
-      (await f.h.request('GET', '/node/ownership-preflight', undefined, 105))
-        .status
-    ).equals(200)
+    const report = await f.h.request(
+      'GET',
+      '/node/ownership-preflight',
+      undefined,
+      105
+    )
+    expect(report.status).equals(200)
+    expect(await report.json()).deep.include({ ready: false, managedOnly: [] })
     expect(
       (
         await f.h.request('POST', '/teams', {
@@ -400,7 +404,11 @@ describe('group and inbox client contracts over real HTTP', function () {
       105
     )
     expect(resolved.status, await resolved.clone().text()).equals(200)
-    expect(await resolved.json()).property('ready', true)
+    expect(await resolved.json()).deep.include({
+      ready: true,
+      alreadyApplied: false,
+      managedOnly: []
+    })
     expect(
       (
         await f.h.request('POST', '/teams', {

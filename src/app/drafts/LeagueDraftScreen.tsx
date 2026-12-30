@@ -38,10 +38,8 @@ import {
   teamOnTurn
 } from '../../common/leagueDrafts'
 import type { SeasonRef } from '../../common/seasons'
-import {
-  type NewLeaguePlayer,
-  RegistrationMatchRows
-} from '../assessments/PlayerRegistrationDialog'
+import { PlayerMatchReview } from '../assessments/PlayerMatchReview'
+import type { NewLeaguePlayer } from '../assessments/PlayerRegistrationDialog'
 import { PoolSearch } from '../assessments/PoolSearch'
 import { useLeagueSearchField } from '../assessments/useLeagueSearchField'
 import {
@@ -58,8 +56,10 @@ import type { IconName } from '../components/Icon'
 import { LeagueAgeCutoffRow } from '../components/LeagueAgeCutoffRow'
 import { MotionListCard } from '../components/MotionListCard'
 import { DialogStack, PickerDialog } from '../components/PickerDialog'
-import { usePagePlace } from '../components/rowWindow'
+import { PillTabs } from '../components/PillTabs'
+import { type PagePlace, usePagePlace } from '../components/rowWindow'
 import { useSceneShown } from '../components/sceneShown'
+import { useColumnSide, useRoomBesideColumn } from '../components/Screen'
 import { anchorShare, holdScrollAnchor } from '../components/scrollAnchor'
 import { SearchField } from '../components/SearchField'
 import { SettingSegmentRow } from '../components/settings/SettingSegmentRow'
@@ -88,6 +88,7 @@ import { randomUuid } from '../stream/randomUuid'
 import { StoredFirst } from '../sync/storedFirst'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
+import { DraftDivisionPicker } from './DraftDivisionPicker'
 import { DraftImports } from './DraftImports'
 import { DraftMetrics } from './DraftMetrics'
 import { DraftPool, DraftSourceSummary } from './DraftPool'
@@ -107,7 +108,6 @@ interface ManualRegistration {
   name: NewLeaguePlayer
   operationId: string
   matches: DraftPlayerMatch[]
-  choice?: DraftPlayerChoice
 }
 
 function draftPlayerMatches(error: unknown): DraftPlayerMatch[] | undefined {
@@ -147,6 +147,23 @@ export const sameBoard = (a: DraftBoard | null, b: DraftBoard): boolean =>
   JSON.stringify({ ...a, token: null }) ===
     JSON.stringify({ ...b, token: null })
 
+/** What a `teams` write sends: the order, and who may pick by proxy. */
+const teamsData = (
+  teams: DraftTeam[]
+): { teamIds: string[]; proxyTeamIds: string[] } => ({
+  teamIds: teams.map(t => t.teamId),
+  proxyTeamIds: teams.filter(t => t.allowProxy).map(t => t.teamId)
+})
+
+/** A team just added to a draft, before the board that has it is read. */
+const addedTeam = ({ id, name }: { id: string; name: string }): DraftTeam => ({
+  teamId: id,
+  name,
+  managerId: null,
+  managerName: null,
+  allowProxy: false
+})
+
 export interface LeagueDraftProps {
   client: TeamStationClient
   leagueId: string
@@ -159,6 +176,8 @@ export interface LeagueDraftProps {
   onOpen: (id: string) => void
   onAssessment: (id: string) => void
   onBack: () => void
+  /** Holds the shell's moves until the check given it accepts. */
+  onBeforeLeave?: (check: () => Promise<boolean>) => () => void
   /** Opens a team's own page. */
   onOpenTeam?: (teamId: string, name: string) => void
 }
@@ -172,6 +191,7 @@ export function LeagueDraftScreen({
   onOpen,
   onAssessment,
   onBack,
+  onBeforeLeave,
   onOpenTeam
 }: LeagueDraftProps): React.ReactElement {
   const api = client.drafts
@@ -212,6 +232,7 @@ export function LeagueDraftScreen({
   } | null>(null)
   const [section, setSection] = useState<
     | 'teams'
+    | 'division'
     | 'players'
     | 'season'
     | 'import'
@@ -407,27 +428,14 @@ export function LeagueDraftScreen({
   }
   const chooseManualPlayer = (choice: DraftPlayerChoice): void => {
     if (manual == null) return
-    const { name, operationId, matches } = manual
-    const chosen: ManualRegistration = { name, operationId, matches, choice }
-    setManual(chosen)
+    // A failed write leaves every match open to choose again.
+    const { name, operationId } = manual
     run(async () => {
-      try {
-        await addManualPlayer(name, operationId, choice)
-      } catch (error) {
-        // A failed write leaves every match open to choose again; the error
-        // still shows.
-        setManual(current =>
-          current === chosen ? { name, operationId, matches } : current
-        )
-        throw error
-      }
+      await addManualPlayer(name, operationId, choice)
     })
   }
   const saveTeams = async (teams: DraftTeam[]): Promise<void> => {
-    await setup('teams', {
-      teamIds: teams.map(t => t.teamId),
-      proxyTeamIds: teams.filter(t => t.allowProxy).map(t => t.teamId)
-    })
+    await setup('teams', teamsData(teams))
   }
   /** A dropped or moved row, or a proxy switch: one `teams` write. */
   const changeTeams = (teams: DraftTeam[]): void => {
@@ -505,6 +513,10 @@ export function LeagueDraftScreen({
   const swapHoldMs = MOVE_MS * 2
   // Where the page stands over the pool, which draws the rows near the screen.
   const poolPlace = usePagePlace(page.scrollProps.ref, poolAnchor)
+  // And over the pick history, which draws its rows the same way.
+  const historyBlock = useRef<React.ComponentRef<typeof View>>(null)
+  const historyPlace = usePagePlace(page.scrollProps.ref, historyBlock)
+  const picksShown = useRef<PicksShown>({})
   useSwapAnchor(
     page,
     poolAnchor,
@@ -668,6 +680,7 @@ export function LeagueDraftScreen({
       <PoolSearch
         key={JSON.stringify([userId, leagueId, recordId, section])}
         client={client}
+        onBeforeLeave={onBeforeLeave}
         leagueId={leagueId}
         seasonId={board.season.id}
         role={team ? 'team' : 'player'}
@@ -709,13 +722,7 @@ export function LeagueDraftScreen({
             // One write: those kept in their places, those added last.
             await saveTeams([
               ...board.teams.filter(t => !gone.has(t.teamId)),
-              ...added.map(p => ({
-                name: p.name,
-                teamId: p.id,
-                managerId: null,
-                managerName: null,
-                allowProxy: false
-              }))
+              ...added.map(addedTeam)
             ])
             return
           }
@@ -777,6 +784,45 @@ export function LeagueDraftScreen({
           }
         }}
         onCreate={team ? undefined : addManualPlayer}
+      />
+    )
+  } else if (
+    section === 'division' &&
+    board.canAdmin &&
+    board.state === 'setup'
+  ) {
+    body = section
+    content = (
+      <DraftDivisionPicker
+        key={JSON.stringify([userId, leagueId, recordId])}
+        client={client}
+        leagueId={leagueId}
+        board={board}
+        onAdd={async division => {
+          const held = new Set(board.teams.map(t => t.teamId))
+          try {
+            await api.setup(
+              leagueId,
+              board.id,
+              board.version,
+              'teams',
+              // Those in the draft keep their places.
+              teamsData([
+                ...board.teams,
+                ...division.teams.filter(t => !held.has(t.id)).map(addedTeam)
+              ])
+            )
+          } catch (e) {
+            // Somebody else changed it: the next press has its new version.
+            await load().catch(() => undefined)
+            throw e
+          }
+          // They are added: a read that fails now is the page's own error.
+          await load().catch(fail)
+        }}
+        onBack={() => {
+          setSection(null)
+        }}
       />
     )
   } else if (
@@ -958,13 +1004,15 @@ export function LeagueDraftScreen({
     const counts = `${remaining} available · ${accepted.length} picked`
     content = (
       <View style={{ flex: 1 }}>
-        <RosterPageScrollView
+        <DraftPageScroller
           page={page}
           testID="draft-page"
-          onScroll={poolPlace.handleScroll}
+          onScroll={event => {
+            poolPlace.handleScroll(event)
+            historyPlace.handleScroll(event)
+          }}
           onScrollBeginDrag={search.handleScrollBeginDrag}
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ gap: theme.rem(0.7) }}
         >
           <UmpireHeading>{board.name}</UmpireHeading>
           <StateCrossFade id={board.state}>
@@ -1110,6 +1158,13 @@ export function LeagueDraftScreen({
               {board.canAdmin && (
                 <ListCard>
                   <ListRow
+                    title="Add teams from division"
+                    titleNumberOfLines={2}
+                    onPress={() => {
+                      setSection('division')
+                    }}
+                  />
+                  <ListRow
                     title="Add teams"
                     onPress={() => {
                       setSection('teams')
@@ -1147,12 +1202,7 @@ export function LeagueDraftScreen({
                           board.id,
                           board.version,
                           'teams',
-                          {
-                            teamIds: remaining.map(v => v.teamId),
-                            proxyTeamIds: remaining
-                              .filter(v => v.allowProxy)
-                              .map(v => v.teamId)
-                          }
+                          teamsData(remaining)
                         )
                         if (current()) await load()
                       }
@@ -1384,11 +1434,19 @@ export function LeagueDraftScreen({
             />
           </View>
           <Expanding
+            ref={historyBlock}
             testID="draft-pick-history"
             open={accepted.length > 0}
             gap={columnGap}
+            solid
+            onLayout={historyPlace.handleLayout}
           >
-            <PickHistory board={board} />
+            <PickHistory
+              key={board.id}
+              board={board}
+              place={historyPlace.place}
+              kept={picksShown}
+            />
           </Expanding>
           <Expanding
             testID="draft-settings"
@@ -1405,7 +1463,7 @@ export function LeagueDraftScreen({
             />
           </Expanding>
           {search.clearance}
-        </RosterPageScrollView>
+        </DraftPageScroller>
         {search.dock}
       </View>
     )
@@ -1449,7 +1507,12 @@ export function LeagueDraftScreen({
           />
         </View>
       </Expanding>
-      <StateCrossFade id={body} fill layerTestID={id => 'draft-body-' + id}>
+      <StateCrossFade
+        id={body}
+        fill
+        glass
+        layerTestID={id => 'draft-body-' + id}
+      >
         {content}
       </StateCrossFade>
       {removal.sheet}
@@ -1520,60 +1583,32 @@ export function LeagueDraftScreen({
           }}
         >
           {shownManual != null && (
-            <DialogStack>
-              <UmpireHeading>Choose the player to add</UmpireHeading>
-              <RegistrationMatchRows
-                matches={shownManual.matches}
-                disabled={match =>
-                  busy ||
-                  (shownManual.choice != null &&
-                    (!('matchUserId' in shownManual.choice) ||
-                      shownManual.choice.matchUserId !== match.userId))
-                }
-                onChoose={match => {
-                  chooseManualPlayer({
-                    matchUserId: match.userId,
-                    registrationVersion: match.registrationVersion
-                  })
-                }}
-                onFind={() => {
-                  setManual(null)
-                }}
-                findDisabled={busy || shownManual.choice != null}
-              />
-              {shownManual.name.birthDate != null && (
-                <Text style={s.text}>
-                  Registration birth date · {shownManual.name.birthDate}
-                </Text>
-              )}
-              <Button
-                kind="secondary"
-                label="Create a different player with this name"
-                disabled={
-                  busy ||
-                  (shownManual.choice != null &&
-                    !('createDistinct' in shownManual.choice))
-                }
-                onPress={() => {
-                  chooseManualPlayer({ createDistinct: true })
-                }}
-              />
-              <Expanding
-                testID="draft-dialog-error"
-                open={error !== ''}
-                gap={theme.rem(1)}
-              >
-                <Text accessibilityRole="alert" style={s.error}>
-                  {error}
-                </Text>
-              </Expanding>
-              <CancelAction
-                disabled={busy}
-                onPress={() => {
-                  setManual(null)
-                }}
-              />
-            </DialogStack>
+            <PlayerMatchReview
+              heading="Choose the player to add"
+              matches={shownManual.matches}
+              birthDate={shownManual.name.birthDate}
+              disabled={() => busy}
+              onChoose={match => {
+                chooseManualPlayer({
+                  matchUserId: match.userId,
+                  registrationVersion: match.registrationVersion
+                })
+              }}
+              onFind={() => {
+                setManual(null)
+              }}
+              findDisabled={busy}
+              onCreate={() => {
+                chooseManualPlayer({ createDistinct: true })
+              }}
+              createDisabled={busy}
+              error={error}
+              errorTestID="draft-dialog-error"
+              onCancel={() => {
+                setManual(null)
+              }}
+              cancelDisabled={busy}
+            />
           )}
         </PickerDialog>
       )}
@@ -1935,6 +1970,34 @@ const pickOrderLabels: Record<DraftPickOrder, string> = {
   round_robin: 'Round robin'
 }
 
+/**
+ * The board's page. It scrolls from edge to edge of its pane, so the pool's
+ * table can go on past the reading column; its padding keeps the rest in the
+ * column. It alone reads how wide the pane is, so a window or a divider being
+ * dragged draws the scroller again and nothing it holds.
+ */
+function DraftPageScroller(
+  props: Omit<
+    React.ComponentProps<typeof RosterPageScrollView>,
+    'style' | 'contentContainerStyle'
+  >
+): React.ReactElement {
+  const theme = useTheme()
+  const side = useColumnSide()
+  const beside = side.right + useRoomBesideColumn()
+  return (
+    <RosterPageScrollView
+      {...props}
+      style={{ marginLeft: -side.left, marginRight: -beside }}
+      contentContainerStyle={{
+        gap: theme.rem(0.7),
+        paddingLeft: side.left,
+        paddingRight: beside
+      }}
+    />
+  )
+}
+
 /** The league's age cutoff, as league settings draws it. */
 function CutoffRow({
   client,
@@ -1984,39 +2047,99 @@ function PickOrderRow({
   )
 }
 
+/** The pill that lists every team's picks. */
+const ALL_PICKS = 'all'
+
+/** The team whose picks were last chosen in each draft, by the draft's id. */
+type PicksShown = Record<string, string | undefined>
+
 /**
- * The picks that stand, latest first. Drawn again only for a new board, not
- * for each letter of a search or a dialog: it grows to the whole pool.
+ * The picks that stand, latest first: everybody's, or one team's. Drawn again
+ * only for a new board or another pill, not for each letter of a search or a
+ * dialog, and only near the screen: it grows to the whole pool.
  */
 const PickHistory = React.memo(function PickHistory({
-  board
+  board,
+  place,
+  kept
 }: {
   board: DraftBoard
+  /** Where the page stands over the section. */
+  place: PagePlace
+  /** Holds the choice while the section is gone, as with no pick standing. */
+  kept: React.RefObject<PicksShown>
 }): React.ReactElement {
   const s = useUmpireStyles()
   const theme = useTheme()
+  const [chosen, setChosen] = useState(kept.current[board.id] ?? ALL_PICKS)
+  const choose = useCallback(
+    (id: string): void => {
+      kept.current[board.id] = id
+      setChosen(id)
+    },
+    [kept, board.id]
+  )
   const players = new Map(board.players.map(p => [p.userId, p.name]))
   const teams = new Map(board.teams.map(t => [t.teamId, t.name]))
+  // A team that leaves the draft takes its pill with it.
+  const left = chosen !== ALL_PICKS && !teams.has(chosen)
+  useEffect(() => {
+    if (left) choose(ALL_PICKS)
+  }, [left, choose])
+  const shown = left ? ALL_PICKS : chosen
+  const picks = board.picks
+    .filter(
+      p => p.undoneAt == null && (shown === ALL_PICKS || p.teamId === shown)
+    )
+    .reverse()
+  const listKey = shown + (picks.length === 0 ? ':none' : '')
   return (
     <View style={{ gap: theme.rem(0.7) }}>
       <Text style={[s.text, s.tableHeading]}>Pick history</Text>
-      <MotionListCard testID="draft-pick-history-rows" rests>
-        {board.picks
-          .filter(p => p.undoneAt == null)
-          .reverse()
-          .map(p => (
-            <ListRow
-              key={p.id}
-              title={p.turn + '. ' + (players.get(p.playerId) ?? 'Player')}
-              subtitle={teams.get(p.teamId)}
-              detail={
-                p.proxy
-                  ? 'Confirmed by admin proxy'
-                  : 'Confirmed by Manager/Head Coach'
-              }
-            />
-          ))}
-      </MotionListCard>
+      {/* Outside the lists' cross-fade: its glass is never drawn faint. */}
+      <PillTabs
+        accessibilityLabel="Picks shown"
+        stacked
+        tabs={[
+          { id: ALL_PICKS, label: 'All' },
+          ...board.teams.map(t => ({ id: t.teamId, label: t.name }))
+        ]}
+        selected={shown}
+        onSelect={choose}
+      />
+      {/* Another list eases the height once; a pick or an undo in the one
+          shown moves its own row, and the wrapper with it. */}
+      <Expanding testID="draft-picks-shown" open resize resizeOn={listKey}>
+        <StateCrossFade id={listKey}>
+          {picks.length === 0 ? (
+            <Text style={s.hint}>No picks yet.</Text>
+          ) : (
+            <MotionListCard
+              testID="draft-pick-history-rows"
+              rests
+              near={{
+                place,
+                rowHeight: theme.rem(shown === ALL_PICKS ? 4 : 3)
+              }}
+            >
+              {picks.map(p => (
+                <ListRow
+                  key={p.id}
+                  title={p.turn + '. ' + (players.get(p.playerId) ?? 'Player')}
+                  subtitle={
+                    shown === ALL_PICKS ? teams.get(p.teamId) : undefined
+                  }
+                  detail={
+                    p.proxy
+                      ? 'Confirmed by admin proxy'
+                      : 'Confirmed by Manager/Head Coach'
+                  }
+                />
+              ))}
+            </MotionListCard>
+          )}
+        </StateCrossFade>
+      </Expanding>
     </View>
   )
 })

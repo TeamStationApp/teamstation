@@ -1,7 +1,12 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { asParentActions, asParentPreview } from './groupLinks'
+import {
+  asParentActions,
+  asParentPreview,
+  noticeWithoutEffects,
+  startsPlaying
+} from './groupLinks'
 
 const division = { kind: 'division', id: 'div_regular' }
 const league = { kind: 'league', id: 'lea_metro' }
@@ -88,5 +93,33 @@ describe('parent actions', () => {
     expect(preview.actions).deep.equals([{ ...attach, seasonId: 'szn_spring' }])
     expect(preview.effects).deep.equals([attach])
     expect(preview.expected['season:szn_spring']).equals('lea_metro')
+  })
+})
+
+describe('the notice of a batch that changed no parent', () => {
+  const dates =
+    'Regular reference time frame: Mar 1, 2027 – May 31, 2027 (UTC).'
+  const kept = 'Rosters, games and results are preserved.'
+
+  it('says which teams now play in the division', () => {
+    const hawks = startsPlaying('Hawks', 'Regular')
+    expect(hawks).equals('Hawks also plays in Regular.')
+    expect(noticeWithoutEffects([hawks, kept, dates])).equals(hawks)
+    expect(
+      noticeWithoutEffects([hawks, startsPlaying('Owls', 'Regular'), kept])
+    ).equals('Hawks also plays in Regular. Owls also plays in Regular.')
+  })
+
+  it('says nothing changed when no team starts playing', () => {
+    for (const explanation of [
+      [],
+      [
+        'Only management permissions change. Competition memberships, rosters, games and results are preserved.',
+        dates
+      ]
+    ])
+      expect(noticeWithoutEffects(explanation)).equals(
+        'No management connections changed'
+      )
   })
 })

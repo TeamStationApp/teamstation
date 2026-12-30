@@ -191,6 +191,24 @@ describe('the API document', function () {
       'integer'
     )
   })
+  it('describes one ownership report, and whether the cutover was applied before', () => {
+    const { get, post } = (
+      openApiDocument('0.0.0').paths as Record<string, any>
+    )['/node/ownership-preflight']
+    const [review, applied] = [get, post].map(
+      method => method.responses[200].content['application/json'].schema
+    )
+    expect(review.required).to.include.members(['leftDivisions', 'managedOnly'])
+    expect(review.properties).not.to.have.property('alreadyApplied')
+    expect(applied).deep.equals({
+      ...review,
+      required: [...review.required, 'alreadyApplied'],
+      properties: {
+        ...review.properties,
+        alreadyApplied: { type: 'boolean' }
+      }
+    })
+  })
   it('lets an assessment move only to open or closed, with no reviewed definitions', () => {
     const document = openApiDocument('0.0.0')
     const one = (document.paths as Record<string, any>)[
@@ -232,6 +250,22 @@ describe('the API document', function () {
       associations: { type: 'string' }
     })
     expect(players.properties.players.items.properties).deep.eq(person)
+    // The divisions draft setup adds teams from.
+    const divisions = answer(
+      paths['/leagues/{leagueId}/drafts/{draftId}/divisions'].get
+    )
+    const division = divisions.properties.divisions.items.properties
+    expect(Object.keys(division)).deep.eq([
+      'id',
+      'name',
+      'logoUrl',
+      'leaguePictureUrl',
+      'teams'
+    ])
+    expect(division.teams.items.properties).deep.eq({
+      id: { type: 'string' },
+      name: { type: 'string' }
+    })
   })
 
   it('publishes the optional retry interval for Tess confirmations and history', () => {
@@ -819,7 +853,7 @@ describe('the API document', function () {
       paths['/seasons/{seasonId}/division-order'].put.description
     ).includes('keeps its position')
     const players = paths['/seasons/{seasonId}/players']
-    expect(Object.keys(players).sort()).deep.equals(['get', 'post'])
+    expect(Object.keys(players).sort()).deep.equals(['get', 'patch', 'post'])
     expect(
       players.get.parameters.map(
         (parameter: { name: string }) => parameter.name
@@ -835,11 +869,26 @@ describe('the API document', function () {
     expect(
       players.get.responses[200].content['application/json'].schema.required
     ).deep.equals(['items', 'nextCursor', 'prevCursor', 'anchorId', 'counts'])
-    expect(schemaOf(players.post).required).deep.equals(['userId'])
+    expect(
+      schemaOf(players.post).oneOf.map(
+        (body: { required: string[] }) => body.required
+      )
+    ).deep.equals([['userId'], ['name', 'operationId']])
+    expect(schemaOf(players.patch).required).deep.equals(['add', 'remove'])
+    expect(players.patch.parameters[1]).deep.include({
+      name: 'Idempotency-Key',
+      in: 'header',
+      required: false
+    })
     expect(Object.keys(players.post.responses)).includes.members(['200', '201'])
     const removal = paths['/seasons/{seasonId}/players/{userId}'].delete
     expect(removal.description).includes('409')
-    for (const operation of [players.get, players.post, removal]) {
+    for (const operation of [
+      players.get,
+      players.post,
+      players.patch,
+      removal
+    ]) {
       expect(operation.security).deep.equals([{ bearer: [] }])
       expect(operation.description).includes('administrators')
       expect(Object.keys(operation.responses)).includes.members([

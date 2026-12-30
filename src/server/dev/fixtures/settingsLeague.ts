@@ -1,7 +1,9 @@
 import type { Kysely } from 'kysely'
 
 import { makeId } from '../../../common/ids'
+import { atomic } from '../../db/atomic'
 import type { Database } from '../../db/database'
+import { addManagement } from '../../groups/participation'
 import { ensureGumboId, insertUser } from '../../users/insertUser'
 import {
   createAccount,
@@ -213,10 +215,11 @@ async function insertTeam(
     })
     .execute()
   if (values.parentDivision != null)
-    await db
-      .insertInto('division_team_parents')
-      .values({ team_id: id, division_id: values.parentDivision })
-      .execute()
+    await atomic(db, async trx => {
+      await addManagement(trx, [
+        { teamId: id, divisionId: values.parentDivision! }
+      ])
+    })
   return id
 }
 
@@ -410,6 +413,12 @@ async function seedGroups(
         joined_at: new Date('2027-01-01T00:00:00Z'),
         active: true
       })
+      // The division that manages the team has it playing already.
+      .onConflict(oc =>
+        oc
+          .columns(['division_id', 'team_id'])
+          .doUpdateSet(eb => ({ joined_at: eb.ref('excluded.joined_at') }))
+      )
       .execute()
   await addMember(db, teamA, people.player.userId, true)
   const events = await insertEvents(db, teamA)

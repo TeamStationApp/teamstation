@@ -1025,25 +1025,29 @@ describe('deleting an account', function () {
       .insertInto('teams')
       .values({ id: 'tem_solo', name: 'Demo Owls' })
       .execute()
-    const admin = async (id: string): Promise<void> => {
+    const admin = async (id: string, team = 'tem_solo'): Promise<void> => {
       await h.db
         .insertInto('scope_roles')
         .values({
           id: makeId('scopeRole'),
           user_id: id,
           scope_type: 'team',
-          scope_id: 'tem_solo',
+          scope_id: team,
           role: 'admin'
         })
         .execute()
     }
     await admin(first.id)
     // Also the only administrator of a second team, both as its admin and as
-    // its owner: one refusal names every team, each once.
+    // its owner, and of a third: one refusal names every team, each once.
     await h.db
       .insertInto('teams')
-      .values({ id: 'tem_duo', name: 'Demo Larks' })
+      .values([
+        { id: 'tem_duo', name: 'Demo Larks' },
+        { id: 'tem_trio', name: 'Demo Wrens' }
+      ])
       .execute()
+    await admin(first.id, 'tem_trio')
     await h.db
       .insertInto('scope_roles')
       .values({
@@ -1067,7 +1071,7 @@ describe('deleting an account', function () {
     const refused = await h.request('DELETE', ROOT, undefined, first.session)
     expect(refused.status).equals(409)
     expect(((await refused.json()) as { message: string }).message).equals(
-      'Add another administrator to Demo Larks and Demo Owls before deleting your account'
+      'Add another administrator to Demo Larks, Demo Owls and Demo Wrens before deleting your account'
     )
     // Nothing was written: still signed in, still the administrator.
     expect(await status(first.session)).equals(200)
@@ -1077,10 +1081,11 @@ describe('deleting an account', function () {
         .select('id')
         .where('user_id', '=', first.id)
         .execute()
-    ).length(2)
+    ).length(3)
 
     const second = await person('Ernie Banks', 'ernie@example.test', proof)
     await admin(second.id)
+    await admin(second.id, 'tem_trio')
     await h.db
       .insertInto('scope_roles')
       .values({

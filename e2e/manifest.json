@@ -17181,13 +17181,124 @@
       "file": "e2e/tests/league/draft/dialogs.e2e.ts"
     },
     {
+      "id": "league/draft/division-teams#add-from-division",
+      "title": "A league administrator adds every team of one division to a draft in setup with one press",
+      "kind": "e2e",
+      "covers": [
+        "src/app/drafts/DraftDivisionPicker.tsx",
+        "src/app/drafts/LeagueDraftScreen.tsx",
+        "src/common/leagueDraftClient.ts",
+        "src/server/drafts/divisions.ts",
+        "src/server/drafts/setup.ts",
+        "src/server/assessments/candidates.ts",
+        "src/server/seasons/seasons.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "season-players"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "not-saved",
+        "wrong-data",
+        "hidden-element"
+      ],
+      "manual": false,
+      "spec": "league/draft/division-teams",
+      "file": "e2e/tests/league/draft/division-teams.e2e.ts"
+    },
+    {
       "id": "league/draft/large-pool-motion#pick-and-toggle",
       "title": "A pick, a pool toggle and a search keystroke on a 300-player live draft on an Android phone, recorded, their repeated frames counted for a comparison with the base on the same phone",
       "kind": "e2e",
       "covers": [
         "src/app/drafts/DraftPool.tsx",
         "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/components/Expanding.tsx"
+        "src/app/components/Expanding.tsx",
+        "src/app/components/MotionListCard.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 25,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "league/draft/large-pool-motion",
+      "file": "e2e/tests/league/draft/large-pool-motion.e2e.ts"
+    },
+    {
+      "id": "league/draft/large-pool-motion#pills",
+      "title": "A pick, a pool toggle and a search keystroke on a 300-player live draft on an Android phone, recorded, their repeated frames counted for a comparison with the base on the same phone",
+      "kind": "e2e",
+      "covers": [
+        "src/app/drafts/DraftPool.tsx",
+        "src/app/drafts/LeagueDraftScreen.tsx",
+        "src/app/components/Expanding.tsx",
+        "src/app/components/MotionListCard.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -18272,6 +18383,70 @@
       "file": "e2e/tests/league/draft/native-team-setup.e2e.ts"
     },
     {
+      "id": "league/draft/pick-history-teams#pills",
+      "title": "A draft’s Pick history lists every team’s picks or one team’s, by a strip of pills that keeps its choice as picks come and go",
+      "kind": "e2e",
+      "covers": [
+        "src/app/drafts/LeagueDraftScreen.tsx",
+        "src/app/components/MotionListCard.tsx",
+        "src/app/components/rowWindow.ts",
+        "src/app/components/StateCrossFade.tsx",
+        "src/app/components/Expanding.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "hidden-element",
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "league/draft/pick-history-teams",
+      "file": "e2e/tests/league/draft/pick-history-teams.e2e.ts"
+    },
+    {
       "id": "league/draft/proxy-select#card-and-select",
       "title": "The your-turn card and Select player show together for the manager on the turn or an admin who may pick for that team, and for no one else",
       "kind": "e2e",
@@ -18568,12 +18743,110 @@
       "file": "e2e/tests/league/draft/team-setup.e2e.ts"
     },
     {
+      "id": "league/draft/wide-table#fills-the-window",
+      "title": "A draft’s player table fills a wide window up to its last column, and the rest of the page keeps the reading width",
+      "kind": "e2e",
+      "covers": [
+        "src/app/drafts/DraftPool.tsx",
+        "src/app/drafts/LeagueDraftScreen.tsx",
+        "src/app/components/Screen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [
+        "hidden-element"
+      ],
+      "manual": false,
+      "spec": "league/draft/wide-table",
+      "file": "e2e/tests/league/draft/wide-table.e2e.ts"
+    },
+    {
       "id": "league/season/tools#phone",
-      "title": "Player Assessments and Draft stand at the bottom of a season for whoever may open one, and nowhere on the league",
+      "title": "Player Assessments, Draft and then the Auto-Scheduler end a season, each for whoever may open it, and nowhere on the league",
       "kind": "e2e",
       "covers": [
         "src/app/screens/SeasonScreen.tsx",
         "src/app/screens/SeasonPlayersScreen.tsx",
+        "src/app/assessments/PoolSearch.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/server/assessments/access.ts",
+        "src/server/assessments/programs.ts",
+        "src/server/groups/publicSummary.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "season-players"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "league/season/tools",
+      "file": "e2e/tests/league/season/tools.e2e.ts"
+    },
+    {
+      "id": "league/season/tools#programs-arrive",
+      "title": "Player Assessments, Draft and then the Auto-Scheduler end a season, each for whoever may open it, and nowhere on the league",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/SeasonPlayersScreen.tsx",
+        "src/app/assessments/PoolSearch.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/server/assessments/access.ts",
         "src/server/assessments/programs.ts",
@@ -18629,11 +18902,12 @@
     },
     {
       "id": "league/season/tools#who-sees",
-      "title": "Player Assessments and Draft stand at the bottom of a season for whoever may open one, and nowhere on the league",
+      "title": "Player Assessments, Draft and then the Auto-Scheduler end a season, each for whoever may open it, and nowhere on the league",
       "kind": "e2e",
       "covers": [
         "src/app/screens/SeasonScreen.tsx",
         "src/app/screens/SeasonPlayersScreen.tsx",
+        "src/app/assessments/PoolSearch.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/server/assessments/access.ts",
         "src/server/assessments/programs.ts",
@@ -37147,6 +37421,147 @@
       "manual": false,
       "spec": "people/groups/links",
       "file": "e2e/tests/people/groups/links.e2e.ts"
+    },
+    {
+      "id": "people/groups/managed-team-plays#create-and-draft",
+      "title": "A team a division manages plays in it, one that plays elsewhere in the season is refused by name, and leaving ends both",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/BreakParentSheet.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/DivisionParticipations.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/ParentOrganizations.tsx",
+        "src/app/screens/ParticipationList.tsx",
+        "src/app/screens/useBreakParent.tsx",
+        "src/server/drafts/setup.ts",
+        "src/server/groups/createGroup.ts",
+        "src/server/groups/participation.ts",
+        "src/server/groups/relationships.ts",
+        "src/server/groups/requests.ts",
+        "src/server/routes/groups.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "not-saved",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "people/groups/managed-team-plays",
+      "file": "e2e/tests/people/groups/managed-team-plays.e2e.ts"
+    },
+    {
+      "id": "people/groups/managed-team-plays#end-both",
+      "title": "A team a division manages plays in it, one that plays elsewhere in the season is refused by name, and leaving ends both",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/BreakParentSheet.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/DivisionParticipations.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/ParentOrganizations.tsx",
+        "src/app/screens/ParticipationList.tsx",
+        "src/app/screens/useBreakParent.tsx",
+        "src/server/drafts/setup.ts",
+        "src/server/groups/createGroup.ts",
+        "src/server/groups/participation.ts",
+        "src/server/groups/relationships.ts",
+        "src/server/groups/requests.ts",
+        "src/server/routes/groups.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "not-saved",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "people/groups/managed-team-plays",
+      "file": "e2e/tests/people/groups/managed-team-plays.e2e.ts"
+    },
+    {
+      "id": "people/groups/managed-team-plays#link-existing",
+      "title": "A team a division manages plays in it, one that plays elsewhere in the season is refused by name, and leaving ends both",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/BreakParentSheet.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/DivisionParticipations.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/ParentOrganizations.tsx",
+        "src/app/screens/ParticipationList.tsx",
+        "src/app/screens/useBreakParent.tsx",
+        "src/server/drafts/setup.ts",
+        "src/server/groups/createGroup.ts",
+        "src/server/groups/participation.ts",
+        "src/server/groups/relationships.ts",
+        "src/server/groups/requests.ts",
+        "src/server/routes/groups.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "not-saved",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "people/groups/managed-team-plays",
+      "file": "e2e/tests/people/groups/managed-team-plays.e2e.ts"
     },
     {
       "id": "people/guardians/requests#invite-first",
@@ -61256,7 +61671,11 @@
               ],
               "simulator": "allowed"
             }
-          ]
+          ],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
         }
       },
       "services": [],
@@ -62253,19 +62672,75 @@
       "file": "e2e/tests/schedule/seasons/season-picker-device.e2e.ts"
     },
     {
-      "id": "schedule/seasons/season-players#hidden-from-others",
-      "title": "A season’s players: its league’s admin lists everybody once, searches, adds a player from the league and takes them back; nobody else sees a name or a count, on the web",
+      "id": "schedule/seasons/season-players#create-player",
+      "title": "A season’s players: its league’s admin lists everybody once, searches, adds and takes back players in one Save, and creates one; nobody else sees a name or a count, on the web",
       "kind": "e2e",
       "covers": [
         "src/app/screens/SeasonPlayersScreen.tsx",
-        "src/app/screens/AddSeasonPlayerScene.tsx",
-        "src/app/screens/PersonSearchScene.tsx",
+        "src/app/assessments/PoolSearch.tsx",
+        "src/app/assessments/PlayerMatchReview.tsx",
+        "src/app/assessments/PlayerRegistrationDialog.tsx",
         "src/app/screens/AddPlayerScene.tsx",
         "src/app/screens/SeasonScreen.tsx",
         "src/app/components/CandidateCard.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/server/routes/seasons.ts",
         "src/server/seasons/players.ts",
+        "src/server/seasons/createPlayer.ts",
+        "src/server/seasons/savePlayers.ts",
+        "src/server/users/seasonCandidates.ts",
+        "src/server/users/namePages.ts",
+        "src/migrate/migrations/158seasonPlayers.ts",
+        "src/server/dev/fixtures/seasonPlayers.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "season-players",
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "schedule/seasons/season-players",
+      "file": "e2e/tests/schedule/seasons/season-players.e2e.ts"
+    },
+    {
+      "id": "schedule/seasons/season-players#hidden-from-others",
+      "title": "A season’s players: its league’s admin lists everybody once, searches, adds and takes back players in one Save, and creates one; nobody else sees a name or a count, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/SeasonPlayersScreen.tsx",
+        "src/app/assessments/PoolSearch.tsx",
+        "src/app/assessments/PlayerMatchReview.tsx",
+        "src/app/assessments/PlayerRegistrationDialog.tsx",
+        "src/app/screens/AddPlayerScene.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/components/CandidateCard.tsx",
+        "src/app/components/InPlaceFade.tsx",
+        "src/server/routes/seasons.ts",
+        "src/server/seasons/players.ts",
+        "src/server/seasons/createPlayer.ts",
+        "src/server/seasons/savePlayers.ts",
         "src/server/users/seasonCandidates.ts",
         "src/server/users/namePages.ts",
         "src/migrate/migrations/158seasonPlayers.ts",
@@ -62304,18 +62779,21 @@
     },
     {
       "id": "schedule/seasons/season-players#list-add-remove",
-      "title": "A season’s players: its league’s admin lists everybody once, searches, adds a player from the league and takes them back; nobody else sees a name or a count, on the web",
+      "title": "A season’s players: its league’s admin lists everybody once, searches, adds and takes back players in one Save, and creates one; nobody else sees a name or a count, on the web",
       "kind": "e2e",
       "covers": [
         "src/app/screens/SeasonPlayersScreen.tsx",
-        "src/app/screens/AddSeasonPlayerScene.tsx",
-        "src/app/screens/PersonSearchScene.tsx",
+        "src/app/assessments/PoolSearch.tsx",
+        "src/app/assessments/PlayerMatchReview.tsx",
+        "src/app/assessments/PlayerRegistrationDialog.tsx",
         "src/app/screens/AddPlayerScene.tsx",
         "src/app/screens/SeasonScreen.tsx",
         "src/app/components/CandidateCard.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/server/routes/seasons.ts",
         "src/server/seasons/players.ts",
+        "src/server/seasons/createPlayer.ts",
+        "src/server/seasons/savePlayers.ts",
         "src/server/users/seasonCandidates.ts",
         "src/server/users/namePages.ts",
         "src/migrate/migrations/158seasonPlayers.ts",
@@ -62354,18 +62832,21 @@
     },
     {
       "id": "schedule/seasons/season-players#list-add-remove-motion",
-      "title": "A season’s players: its league’s admin lists everybody once, searches, adds a player from the league and takes them back; nobody else sees a name or a count, on the web",
+      "title": "A season’s players: its league’s admin lists everybody once, searches, adds and takes back players in one Save, and creates one; nobody else sees a name or a count, on the web",
       "kind": "e2e",
       "covers": [
         "src/app/screens/SeasonPlayersScreen.tsx",
-        "src/app/screens/AddSeasonPlayerScene.tsx",
-        "src/app/screens/PersonSearchScene.tsx",
+        "src/app/assessments/PoolSearch.tsx",
+        "src/app/assessments/PlayerMatchReview.tsx",
+        "src/app/assessments/PlayerRegistrationDialog.tsx",
         "src/app/screens/AddPlayerScene.tsx",
         "src/app/screens/SeasonScreen.tsx",
         "src/app/components/CandidateCard.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/server/routes/seasons.ts",
         "src/server/seasons/players.ts",
+        "src/server/seasons/createPlayer.ts",
+        "src/server/seasons/savePlayers.ts",
         "src/server/users/seasonCandidates.ts",
         "src/server/users/namePages.ts",
         "src/migrate/migrations/158seasonPlayers.ts",

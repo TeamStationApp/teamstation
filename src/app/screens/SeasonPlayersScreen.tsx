@@ -1,92 +1,118 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { StyleSheet, Text, View } from 'react-native'
-import Animated from 'react-native-reanimated'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { Text, View } from 'react-native'
 
-import type { TeamStationClient } from '../../common/api'
+import type { RosterCandidate, TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
-import { type SeasonPlayer, seasonTeamsLine } from '../../common/seasons'
+import { isRecord } from '../../common/groupCreation'
 import {
-  DangerText,
-  ListCard,
-  PersonEmblem,
-  Screen,
-  SectionHeader
-} from '../components'
-import { ActionRow, CardThemeScope } from '../components/ActionRow'
-import { InPlaceFade } from '../components/InPlaceFade'
-import { PagedList } from '../components/PagedList'
-import { PagedListEmpty, PagedListEnd } from '../components/PagedListEnd'
-import { FADE_IN, FADE_OUT, useGoneRow } from '../components/presenceMotion'
-import { Reveal } from '../components/Reveal'
-import { useSceneShown } from '../components/sceneShown'
+  asSeasonPlayerMatch,
+  type SeasonPlayer,
+  type SeasonPlayerMatch,
+  seasonTeamsLine
+} from '../../common/seasons'
 import {
-  useColumnSide,
-  useDockBottom,
-  useScreenBottom
-} from '../components/Screen'
-import { SEARCH_FIELD_HEIGHT, SearchField } from '../components/SearchField'
-import { useConfirmedAction } from '../components/useConfirmedAction'
-import { useMotionPreference } from '../components/useMotionPreference'
-import { useReducedSwap } from '../components/useReducedSwap'
-import { useTitleHandoff } from '../components/useTitleHandoff'
-import { useDebouncedValue } from '../hooks/useDebouncedValue'
-import { usePagedList } from '../hooks/usePagedList'
-import { useReadSignal } from '../hooks/useReadSignal'
-import { CANDIDATE_DEBOUNCE_MS } from '../hooks/useRosterCandidates'
-import { useStableCallback } from '../hooks/useStableCallback'
-import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
-import { AddSeasonPlayerScene } from './AddSeasonPlayerScene'
-import { dismissKeyboard } from './SearchDock'
-import {
-  SearchFieldClearance,
-  SearchFieldDock,
-  searchFieldOnTop
-} from './SearchFieldDock'
+  type PoolChoice,
+  type PoolList,
+  type PoolPerson,
+  PoolSearch,
+  type RemovalWarning
+} from '../assessments/PoolSearch'
+import { Screen } from '../components'
+import { StateCrossFade } from '../components/StateCrossFade'
+import { randomUuid } from '../stream/randomUuid'
+import { useTheme } from '../theme/ThemeContext'
+import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
+import { searchFieldOnTop } from './SearchFieldDock'
 
 export interface SeasonPlayersScreenProps {
   client: TeamStationClient
   seasonId: string
+  /** Leaves the screen: after Save, or on Cancel. */
+  onBack: () => void
+  /** Holds the shell's moves until the check given it accepts. */
+  onBeforeLeave?: (check: () => Promise<boolean>) => () => void
 }
 
-/** The most rows the server answers in one read. */
-const LARGEST_PAGE = 100
+/** The players one read of the whole season answers: the server's most. */
+const LIST_PAGE = 100
+/** The players one read of a search answers, of the season or the league. */
+const SEARCH_PAGE = 50
 /** The most characters of a name the server takes. */
 const QUERY_MAX = 100
-/** A row's height before it has been measured. */
-const ROW_HEIGHT = 84
-const NOBODY: ReadonlySet<string> = new Set()
-const playerId = (player: SeasonPlayer): string => player.userId
+
+/**
+ * Where a search goes on: among the season's players, then among the league's
+ * others. Null is the end of one, and empty its start.
+ */
+interface SearchPlace {
+  season: string | null
+  league: string | null
+}
+
+interface PeoplePage {
+  items: PoolPerson[]
+  nextCursor: string | null
+}
+
+function personOf(player: SeasonPlayer): PoolPerson {
+  return {
+    id: player.userId,
+    name: player.name,
+    avatarUrl: player.avatarUrl,
+    associations: seasonTeamsLine(player.teams),
+    added: true,
+    // Whoever is there by a team alone leaves by that team.
+    removable: player.added
+  }
+}
+
+function personOffered(candidate: RosterCandidate): PoolPerson {
+  return {
+    id: candidate.userId,
+    name: candidate.shortName,
+    avatarUrl: candidate.avatarUrl,
+    associations: candidate.affiliations,
+    added: false,
+    removable: true
+  }
+}
+
+/** The players of the same name a refused create answers, if it does. */
+function matchesOf(error: unknown): SeasonPlayerMatch[] | undefined {
+  if (!(error instanceof HttpError) || !isRecord(error.details)) return
+  const { matches } = error.details
+  if (!Array.isArray(matches)) return
+  try {
+    return matches.map(match => asSeasonPlayerMatch(match))
+  } catch {
+    return undefined
+  }
+}
 
 /**
  * Everybody in a season, for its league's administrators: whoever plays on
  * one of its teams and whoever was added straight to it, each once, by name.
- * They search it, add people of the league to it, and take back those added.
+ * It is the Add Players screen of assessments and drafts (`PoolSearch`): they
+ * search the season and the rest of the league, switch people on and off, and
+ * Save sends it all as one request. Creating a player writes at once.
  */
 export function SeasonPlayersScreen({
   client,
-  seasonId
+  seasonId,
+  onBack,
+  onBeforeLeave
 }: SeasonPlayersScreenProps): React.ReactElement {
+  const s = useUmpireStyles()
   const theme = useTheme()
-  const styles = getStyles(theme)
-  const handoff = useTitleHandoff('Players')
-  const top = searchFieldOnTop()
-  const bottom = useDockBottom()
-  const pageBottom = useScreenBottom()
-  const side = useColumnSide()
-  const sceneShown = useSceneShown()
-  const [dockHeight, setDockHeight] = useState(SEARCH_FIELD_HEIGHT)
   const [name, setName] = useState('')
   const [total, setTotal] = useState<number>()
-  const [query, setQuery] = useState('')
-  const asked = useDebouncedValue(
-    query.trim().slice(0, QUERY_MAX),
-    CANDIDATE_DEBOUNCE_MS
-  )
-  const [adding, setAdding] = useState(false)
-  /** Added while the scene is up: they grow in once it is closed. */
-  const joined = useRef(new Set<string>())
-  /** Taken back, whose rows are closing. */
-  const [leaving, setLeaving] = useState(NOBODY)
+  const [refused, setRefused] = useState(false)
+  /** Of those read, whoever is on a team of the season. */
+  const rostered = useRef(new Set<string>())
+  /** The league's first page of a search, read before its place in the list. */
+  const ahead = useRef<{ q: string; page: PeoplePage }>(undefined)
+  /** The last Save sent, and its key: the same changes go again under it. */
+  const sent = useRef<{ changes: string; key: string }>(undefined)
 
   useEffect(() => {
     let current = true
@@ -102,116 +128,70 @@ export function SeasonPlayersScreen({
     }
   }, [client, seasonId])
 
-  const signal = useReadSignal(`${seasonId} ${asked}`)
-  const list = usePagedList<SeasonPlayer>({
-    listKey: `${seasonId} ${asked}`,
-    keyOf: playerId,
-    largestPage: LARGEST_PAGE,
-    read: useCallback(
-      async (cursor, count) => {
+  const read = useCallback<PoolList['read']>(
+    async (text, after, signal) => {
+      const q = text.slice(0, QUERY_MAX)
+      const season = async (cursor: string): Promise<PeoplePage> => {
         const page = await client.seasonPlayers(seasonId, {
-          q: asked,
-          cursor: cursor ?? undefined,
-          limit: count,
-          signal: signal()
+          q,
+          cursor: cursor === '' ? undefined : cursor,
+          limit: q === '' ? LIST_PAGE : SEARCH_PAGE,
+          signal
         })
         if (page.total != null) setTotal(page.total)
-        return page
-      },
-      [client, seasonId, asked, signal]
-    )
-  })
-  const { rows, loadMore, refresh, refreshHeld, remove, update } = list
-  const refused = list.error instanceof HttpError && list.error.status === 403
-  const confirmation = useConfirmedAction(client, seasonId, {
-    keepDrawn: true
-  })
-  const { open } = confirmation
-
-  /** Counts and reads those added. */
-  const take = (count: number): void => {
-    // Nobody offered was in the season, so each one is one more.
-    setTotal(held => (held == null ? held : held + count))
-    ;(rows.length === 0 ? refresh() : refreshHeld()).catch(() => undefined)
-  }
-  const close = (): void => {
-    setAdding(false)
-    if (joined.current.size > 0) take(joined.current.size)
-  }
-  const add = useStableCallback((userId: string): void => {
-    joined.current.add(userId)
-    // The scene was closed while they were being added.
-    if (!adding) take(1)
-  })
-
-  // With Reduce Motion a row does not close: the list fades out as it stood,
-  // and back in without it.
-  const reduced = useMotionPreference(true)
-  const [dropped, setDropped] = useState(0)
-  const drop = useCallback(
-    (userId: string): void => {
-      remove(userId)
-      setDropped(count => count + 1)
-      // They may be added again, and then stand here again.
-      setLeaving(held => {
-        const next = new Set(held)
-        next.delete(userId)
-        return next
-      })
-    },
-    [remove]
-  )
-  const gone = useGoneRow(drop)
-  // Once nobody is left, the list gives way to the words for that instead.
-  const { drawn, fade } = useReducedSwap(
-    rows,
-    rows.length === 0 ? undefined : String(dropped)
-  )
-
-  const takeBack = useCallback(
-    (player: SeasonPlayer): void => {
-      const rostered = player.teams.length > 0
-      open({
-        title: `Remove ${player.name} from this season?`,
-        detail: rostered
-          ? 'They stay in the season while they are on one of its teams.'
-          : 'They leave the season’s players. You can add them again.',
-        label: `Remove ${player.name}`,
-        fallback: 'The player could not be removed. Try again.',
-        run: async current => {
-          await client.removeSeasonPlayer(seasonId, player.userId)
-          if (!current()) return
-          if (rostered) {
-            update(player.userId, held => ({ ...held, added: false }))
-            return
-          }
-          setTotal(held => (held == null ? held : held - 1))
-          if (reduced) drop(player.userId)
-          else setLeaving(held => new Set(held).add(player.userId))
+        for (const player of page.items)
+          if (player.teams.length > 0) rostered.current.add(player.userId)
+        return { ...page, items: page.items.map(personOf) }
+      }
+      const league = async (cursor: string): Promise<PeoplePage> => {
+        if (after != null && cursor === '' && ahead.current?.q === q)
+          return ahead.current.page
+        const page = await client.seasonCandidates(seasonId, {
+          q,
+          after: cursor === '' ? undefined : cursor,
+          limit: SEARCH_PAGE,
+          signal
+        })
+        return { ...page, items: page.items.map(personOffered) }
+      }
+      try {
+        if (q === '') return await season(after ?? '')
+        const at: SearchPlace =
+          after == null ? { season: '', league: '' } : JSON.parse(after)
+        // The first page of each is asked at once. The league's is kept for
+        // its turn when the season has more of its own to show before it.
+        const [own, others] = await Promise.all([
+          at.season == null ? null : season(at.season),
+          at.season == null || after == null ? league(at.league ?? '') : null
+        ])
+        const more = own?.nextCursor ?? null
+        if (after == null && others != null && !signal.aborted)
+          ahead.current = { q, page: others }
+        const next: SearchPlace = {
+          season: more,
+          league: more != null || others == null ? '' : others.nextCursor
         }
-      })
+        return {
+          items: [
+            ...(own?.items ?? []),
+            ...(more == null ? (others?.items ?? []) : [])
+          ],
+          nextCursor:
+            next.season == null && next.league == null
+              ? null
+              : JSON.stringify(next)
+        }
+      } catch (error) {
+        if (!(error instanceof HttpError && error.status === 403)) throw error
+        // The whole page says so, and the list keeps its words as it goes.
+        setRefused(true)
+        return await new Promise(() => undefined)
+      }
     },
-    [client, drop, open, reduced, seasonId, update]
-  )
-  const row = useCallback(
-    (player: SeasonPlayer) => (
-      <PlayerRow
-        player={player}
-        shown={!leaving.has(player.userId)}
-        joined={joined.current}
-        busy={confirmation.busy}
-        onGone={gone}
-        onRemove={takeBack}
-      />
-    ),
-    [confirmation.busy, gone, leaving, takeBack]
-  )
-  const extraData = useMemo(
-    () => ({ busy: confirmation.busy, leaving }),
-    [confirmation.busy, leaving]
+    [client, seasonId]
   )
 
-  const line = [
+  const subtitle = [
     ...(name === '' ? [] : [name]),
     ...(total == null
       ? []
@@ -219,242 +199,85 @@ export function SeasonPlayersScreen({
           `${total.toLocaleString('en-US')} ${total === 1 ? 'player' : 'players'}`
         ])
   ].join(' · ')
-  const state =
-    drawn.length > 0
-      ? `players ${asked}`
-      : list.loading
-        ? 'loading'
-        : list.error != null
-          ? 'failed'
-          : `nobody ${asked}`
-  const field = (
-    <SearchField
-      testID="Season player search"
-      placeholder="Search players"
-      value={query}
-      onChangeText={setQuery}
-      autoCapitalize="words"
-    />
-  )
   return (
-    <View style={styles.fill}>
-      <Screen
-        pagedList
-        onScroll={handoff.handleScroll}
-        onScrollBeginDrag={top ? undefined : dismissKeyboard}
-      >
-        <View style={styles.page}>
-          <View style={styles.head}>
-            <View ref={handoff.ref} collapsable={false}>
-              <Text accessibilityRole="header" style={styles.title}>
-                Players
-              </Text>
-            </View>
-            <InPlaceFade id={line}>
-              <Text style={styles.line}>{line === '' ? ' ' : line}</Text>
-            </InPlaceFade>
-          </View>
-          <InPlaceFade id={refused ? 'refused' : 'players'}>
-            {refused ? (
-              <Text accessibilityRole="alert" style={styles.line}>
-                Only this league’s administrators can see a season’s players.
-              </Text>
-            ) : (
-              <View style={styles.page}>
-                <SectionHeader
-                  title="In this season"
-                  awaitsActions
-                  actions={
-                    total == null
-                      ? undefined
-                      : [
-                          {
-                            label: 'Add Player',
-                            accessibilityLabel: 'Add Player to this season',
-                            onPress: () => {
-                              joined.current.clear()
-                              setAdding(true)
-                            }
-                          }
-                        ]
-                  }
-                />
-                {top && field}
-                <InPlaceFade id={state}>
-                  {drawn.length > 0 ? (
-                    <Animated.View style={fade}>
-                      <PagedList
-                        data={drawn}
-                        keyOf={playerId}
-                        renderItem={row}
-                        extraData={extraData}
-                        estimatedItemSize={ROW_HEIGHT}
-                        footer={<PagedListEnd list={list} />}
-                        onEndReached={() => {
-                          loadMore().catch(() => undefined)
-                        }}
-                      />
-                    </Animated.View>
-                  ) : (
-                    <PagedListEmpty
-                      list={list}
-                      loadingLabel="Loading players"
-                      failure="The players could not load."
-                      none={
-                        <Text style={styles.line}>
-                          {asked === ''
-                            ? 'No players in this season yet'
-                            : `No players match “${asked}”.`}
-                        </Text>
-                      }
-                    />
-                  )}
-                </InPlaceFade>
-              </View>
-            )}
-          </InPlaceFade>
-          {/* The last row clears the floating dock, and the keyboard. */}
-          {!top && !refused && (
-            <SearchFieldClearance
-              dockHeight={dockHeight}
-              under={bottom - pageBottom}
-            />
-          )}
-        </View>
-      </Screen>
-      {!top && !refused && (
-        <Animated.View
-          entering={FADE_IN}
-          exiting={FADE_OUT}
-          pointerEvents="box-none"
-          style={StyleSheet.absoluteFill}
-        >
-          <SearchFieldDock
-            bottom={bottom}
-            active={sceneShown}
-            side={side}
-            field={field}
-            onHeight={setDockHeight}
-          />
-        </Animated.View>
-      )}
-      <AddSeasonPlayerScene
-        client={client}
-        seasonId={seasonId}
-        visible={adding}
-        onAdded={add}
-        onClose={close}
-      />
-      {confirmation.sheet}
-    </View>
-  )
-}
-
-/**
- * One player, in a card of their own. The gap under the card is inside its
- * `Reveal`, so it closes with the row. Remove is for whoever was added
- * straight to the season; taken back while on one of its teams, they keep
- * their row and it fades where it stood. Its room stays, as their teams
- * beside it would wrap anew in the wider row and change its height.
- */
-function PlayerRow({
-  player,
-  shown,
-  joined,
-  busy,
-  onGone,
-  onRemove
-}: {
-  player: SeasonPlayer
-  shown: boolean
-  /** Those just added, each until their row has been drawn. */
-  joined: Set<string>
-  busy: boolean
-  onGone: (userId: string) => void
-  onRemove: (player: SeasonPlayer) => void
-}): React.ReactElement {
-  const theme = useTheme()
-  const styles = getStyles(theme)
-  const { userId, name, teams, added } = player
-  const [appear] = useState(() => joined.has(userId))
-  useEffect(() => {
-    joined.delete(userId)
-  }, [joined, userId])
-  // Whether Remove has stood here, to fade away; its size as it stood.
-  const removable = useRef(added)
-  if (added) removable.current = true
-  const room = useRef<{ width: number; height: number } | undefined>(undefined)
-  return (
-    <Reveal
-      shown={shown}
-      appear={appear}
-      onGone={() => {
-        onGone(userId)
+    <Screen
+      scroll={false}
+      contentStyle={{
+        flex: 1,
+        gap: theme.rem(0.6),
+        ...(!searchFieldOnTop() && !refused && { paddingBottom: 0 })
       }}
     >
-      <View style={styles.card}>
-        <CardThemeScope>
-          <ListCard>
-            <ActionRow
-              title={name}
-              detail={seasonTeamsLine(teams)}
-              leading={
-                <PersonEmblem
-                  userId={userId}
-                  name={name}
-                  uri={player.avatarUrl}
-                />
+      <StateCrossFade fill id={refused ? 'refused' : 'players'}>
+        {refused ? (
+          <View style={{ gap: theme.rem(0.45) }}>
+            <UmpireHeading>Players</UmpireHeading>
+            <Text accessibilityRole="alert" style={s.hint}>
+              Only this league’s administrators can see a season’s players.
+            </Text>
+          </View>
+        ) : (
+          <PoolSearch
+            client={client}
+            onBeforeLeave={onBeforeLeave}
+            role="player"
+            title="Players"
+            subtitle={subtitle}
+            createLabel="Add to season"
+            list={{ read, nobody: 'No players in this season yet' }}
+            onBack={onBack}
+            onDone={async ({ added, removed }) => {
+              const body = {
+                add: added.map(player => player.id),
+                remove: removed.map(player => player.id)
               }
-              end={
-                removable.current ? (
-                  <InPlaceFade
-                    id={added ? 'remove' : 'none'}
-                    anchor="end"
-                    style={added ? undefined : room.current}
-                  >
-                    {added ? (
-                      <View
-                        onLayout={event => {
-                          const { width, height } = event.nativeEvent.layout
-                          room.current = { width, height }
-                        }}
-                      >
-                        <DangerText
-                          label="Remove"
-                          accessibilityLabel={`Remove ${name} from this season`}
-                          disabled={busy}
-                          style={styles.remove}
-                          onPress={() => {
-                            onRemove(player)
-                          }}
-                        />
-                      </View>
-                    ) : null}
-                  </InPlaceFade>
-                ) : undefined
+              const changes = JSON.stringify(body)
+              if (sent.current?.changes !== changes)
+                sent.current = { changes, key: randomUuid() }
+              await client.saveSeasonPlayers(seasonId, body, sent.current.key)
+            }}
+            confirmRemoval={async removed =>
+              stayWarning(
+                removed.filter(player => rostered.current.has(player.id))
+              )
+            }
+            onCreate={async (player, operationId, choice) => {
+              try {
+                const made = await client.createSeasonPlayer(seasonId, {
+                  name: player,
+                  operationId,
+                  ...choice
+                })
+                if (made.teams.length > 0) rostered.current.add(made.userId)
+                // Nobody in the season already can be chosen, so it is one more.
+                setTotal(held => (held == null ? held : held + 1))
+                return { person: personOf(made) }
+              } catch (error) {
+                const matches = matchesOf(error)
+                if (matches == null) throw error
+                return { matches }
               }
-            />
-          </ListCard>
-        </CardThemeScope>
-      </View>
-    </Reveal>
+            }}
+          />
+        )}
+      </StateCrossFade>
+    </Screen>
   )
 }
 
-const getStyles = cacheStyles((theme: Theme) => ({
-  fill: { flex: 1 },
-  page: { gap: theme.rem(theme.spaceMdRem) },
-  head: { gap: theme.rem(0.25) },
-  title: {
-    fontSize: theme.rem(1.5),
-    color: theme.primaryTextColor,
-    fontFamily: theme.semiBoldTextFont
-  },
-  line: {
-    fontFamily: theme.regularTextFont,
-    fontSize: theme.rem(0.875),
-    color: theme.secondaryTextColor
-  },
-  card: { paddingBottom: theme.rem(theme.spaceSmRem) },
-  remove: { minWidth: 48, alignItems: 'center' as const }
-}))
+/** What Save asks before it takes back people a team of the season has. */
+function stayWarning(choices: PoolChoice[]): RemovalWarning | null {
+  if (choices.length === 0) return null
+  return {
+    title:
+      choices.length === 1
+        ? `Remove ${choices[0].name} from this season?`
+        : `Remove ${choices.length} players from this season?`,
+    message:
+      (choices.length === 1
+        ? ''
+        : choices.map(player => player.name).join(', ') + '. ') +
+      'They stay in the season while they are on one of its teams.',
+    choices
+  }
+}

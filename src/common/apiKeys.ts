@@ -51,7 +51,8 @@ export const API_KEY_AREA_LABELS: Record<
   umpire: { title: 'Umpire management' },
   people: {
     title: 'People and roles',
-    subtext: 'Add or remove people, roles, and invites'
+    subtext:
+      'People, roles, invites, and requests, which also set guardians and move teams and divisions; for site administrators, everyone’s accounts'
   },
   venue: {
     title: 'Venues and fields',

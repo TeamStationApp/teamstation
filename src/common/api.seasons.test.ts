@@ -9,11 +9,25 @@ interface Call {
   body: unknown
 }
 
-function client(answer: unknown): { api: TeamStationClient; calls: Call[] } {
+function client(answer: unknown): {
+  api: TeamStationClient
+  calls: Call[]
+  /** The headers of each call. */
+  headers: Array<Record<string, string>>
+} {
   const calls: Call[] = []
+  const headers: Array<Record<string, string>> = []
   const api = new TeamStationClient({
     baseUrl: '/api/v1',
-    fetch: (async (url: unknown, init?: { method?: string; body?: string }) => {
+    fetch: (async (
+      url: unknown,
+      init?: {
+        method?: string
+        body?: string
+        headers?: Record<string, string>
+      }
+    ) => {
+      headers.push(init?.headers ?? {})
       calls.push({
         url: String(url),
         method: init?.method ?? 'GET',
@@ -22,7 +36,7 @@ function client(answer: unknown): { api: TeamStationClient; calls: Call[] } {
       return new Response(JSON.stringify(answer), { status: 200 })
     }) as unknown as typeof fetch
   })
-  return { api, calls }
+  return { api, calls, headers }
 }
 
 const summary = {
@@ -104,6 +118,43 @@ describe('api client seasons', () => {
         body: { fromSeasonId: 'szn_fall', idempotencyKey: 'copy-fall-1' }
       }
     ])
+  })
+
+  it('makes a season’s player by name, and saves many changes in one request', async () => {
+    const player = {
+      userId: 'usr_hank',
+      name: 'Hank Aaron',
+      avatarUrl: null,
+      teams: [],
+      added: true
+    }
+    const made = client(player)
+    const body = {
+      name: { firstName: 'Hank', lastName: 'Aaron', birthDate: '2014-08-16' },
+      operationId: 'form-1',
+      createDistinct: true as const
+    }
+    expect(await made.api.createSeasonPlayer('szn spring', body)).deep.equals(
+      player
+    )
+    expect(made.calls).deep.equals([
+      { url: '/api/v1/seasons/szn%20spring/players', method: 'POST', body }
+    ])
+    const changes = { add: ['usr_hank'], remove: ['usr_babe', 'usr_lou'] }
+    const saved = client({ added: changes.add, removed: changes.remove })
+    expect(
+      await saved.api.saveSeasonPlayers('szn_spring', changes)
+    ).deep.equals({ added: changes.add, removed: changes.remove })
+    expect(saved.calls).deep.equals([
+      {
+        url: '/api/v1/seasons/szn_spring/players',
+        method: 'PATCH',
+        body: changes
+      }
+    ])
+    expect(saved.headers[0]).not.have.property('idempotency-key')
+    await saved.api.saveSeasonPlayers('szn_spring', changes, 'save-1')
+    expect(saved.headers[1]).property('idempotency-key', 'save-1')
   })
 
   it('deletes a season, whatever the answer holds', async () => {

@@ -200,7 +200,7 @@ export function backFromScoringPlayer(origin?: number): boolean {
 export function useBrowserBack(
   onRoute: (route: Route, onHandled?: (accepted: boolean) => void) => void,
   // The shell checks before leaving and reports rejection through onHandled.
-  _beforeLeave?: () => Promise<boolean>,
+  _beforeLeave?: () => (() => Promise<boolean>) | undefined,
   beforeNewHistory?: (position: number) => void
 ): void {
   useEffect(() => {

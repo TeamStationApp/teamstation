@@ -47,10 +47,10 @@ import { AssessmentEntry } from './AssessmentEntry'
 import { AssessmentPeople, NAMES_ALONE_MS } from './AssessmentPeople'
 import { AssessmentResultsView } from './AssessmentResultsView'
 import type { EntryCell } from './entryQueue'
+import { PlayerMatchReview } from './PlayerMatchReview'
 import {
   type PlayerDetails,
-  PlayerRegistrationDialog,
-  RegistrationMatchRows
+  PlayerRegistrationDialog
 } from './PlayerRegistrationDialog'
 import {
   type PoolChoice,
@@ -148,6 +148,8 @@ interface Props {
   onSeason?: (seasonId: string) => void
   onOpen: (id: string, page: AssessmentPage) => void
   onBack: () => void
+  /** Holds the shell's moves until the check given it accepts. */
+  onBeforeLeave?: (check: () => Promise<boolean>) => () => void
 }
 export function LeagueAssessmentsScreen({
   client,
@@ -158,7 +160,8 @@ export function LeagueAssessmentsScreen({
   userId,
   onSeason,
   onOpen,
-  onBack
+  onBack,
+  onBeforeLeave
 }: Props): React.ReactElement {
   const api = client.assessments
   useRunPage()
@@ -853,6 +856,7 @@ export function LeagueAssessmentsScreen({
       <PoolSearch
         key={JSON.stringify([userId, leagueId, recordId, page])}
         client={client}
+        onBeforeLeave={onBeforeLeave}
         leagueId={leagueId}
         role={isPlayer ? 'player' : 'assessor'}
         selected={(isPlayer ? info.players : info.assessors).map(p => ({
@@ -1219,35 +1223,30 @@ away once the assessment is closed. */}
       </StateCrossFade>
       {shownMatch != null && (
         <PickerDialog visible={matchChoice != null} onClose={dismissMatch}>
-          <DialogStack>
-            <UmpireHeading>Choose the player to enroll</UmpireHeading>
-            <RegistrationMatchRows
-              matches={shownMatch.review.matches}
-              disabled={m =>
-                busy ||
-                (enrollment.current?.chunk != null &&
-                  enrollment.current.chunk.decisions[0].userId !== m.userId)
-              }
-              onChoose={m => {
-                chooseMatch('match', m.userId)
-              }}
-              onFind={dismissMatch}
-              findDisabled={busy || enrollment.current?.chunk != null}
-            />
-            <Button
-              kind="secondary"
-              label="Create a different player with this name"
-              disabled={
-                busy ||
-                enrollment.current?.chunk?.decisions[0].action === 'match'
-              }
-              onPress={() => {
-                chooseMatch('create')
-              }}
-            />
-            {dialogError()}
-            <CancelAction disabled={busy} onPress={dismissMatch} />
-          </DialogStack>
+          <PlayerMatchReview
+            heading="Choose the player to enroll"
+            matches={shownMatch.review.matches}
+            disabled={m =>
+              busy ||
+              (enrollment.current?.chunk != null &&
+                enrollment.current.chunk.decisions[0].userId !== m.userId)
+            }
+            onChoose={m => {
+              chooseMatch('match', m.userId)
+            }}
+            onFind={dismissMatch}
+            findDisabled={busy || enrollment.current?.chunk != null}
+            onCreate={() => {
+              chooseMatch('create')
+            }}
+            createDisabled={
+              busy || enrollment.current?.chunk?.decisions[0].action === 'match'
+            }
+            error={error}
+            errorTestID="assessment-dialog-error"
+            onCancel={dismissMatch}
+            cancelDisabled={busy}
+          />
         </PickerDialog>
       )}
       {shownCreate != null && (

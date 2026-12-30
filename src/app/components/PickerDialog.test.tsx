@@ -4,6 +4,7 @@ import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { KeyboardAvoidingView, Platform, ScrollView, Text } from 'react-native'
 
+import { layOutEach } from '../../test/revealDom'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
 import { type KeptDialog, PickerDialog, useKeptDialog } from './PickerDialog'
 import { EXIT_MS, stateMotion } from './stateMotion'
@@ -126,6 +127,40 @@ describe('a dialog kept as it leaves', function () {
 })
 
 describe('the picker dialog', function () {
+  it('leaves from where it stands, though what is in it grew since it was last drawn', async function () {
+    let tall = 200
+    const putBack = layOutEach(() => tall)
+    try {
+      root = createRoot(
+        document.body.appendChild(document.createElement('div'))
+      )
+      const render = async (visible: boolean): Promise<void> => {
+        await act(async () => {
+          root!.render(
+            <ThemeProvider>
+              <PickerDialog visible={visible} onClose={() => undefined}>
+                <Text testID="picked">A calendar</Text>
+              </PickerDialog>
+            </ThemeProvider>
+          )
+        })
+      }
+      await render(true)
+      tall = 330
+      await render(false)
+      const heights: string[] = []
+      for (
+        let at = document.querySelector<HTMLElement>('[data-testid="picked"]');
+        at != null;
+        at = at.parentElement
+      )
+        if (at.style.height !== '') heights.push(at.style.height)
+      expect(heights).deep.equals(['330px'])
+    } finally {
+      putBack()
+    }
+  })
+
   it('rises above the keyboard, and a tap while it is up reaches what it lands on', async function () {
     await open(24)
     expect(document.body.textContent).contains('A calendar')

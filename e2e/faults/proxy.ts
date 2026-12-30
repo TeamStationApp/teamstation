@@ -16,7 +16,8 @@ import {
   type ClassedRequest,
   REQUEST_CLASSES,
   requestClass,
-  type RequestRules
+  type RequestRules,
+  withoutFields
 } from './requestRules'
 import type { ScoringOutage } from './scoringOutage'
 
@@ -287,10 +288,13 @@ export async function startFaultProxy(
     // The app's own Host goes through: the server reads it for app links
     // (/tv-login, the association files), which answer only for their host.
     const headers = { ...req.headers, host: req.headers.host ?? target.host }
-    if (alter) delete headers['accept-encoding']
+    const leftOut = rules?.leftOut(req)
+    const change = alter || leftOut != null
+    if (change) delete headers['accept-encoding']
     // A recorded history request always gets a full page: a conditional one
     // could be answered 304 with no body, and the page would go unrecorded.
-    if (taps.has(req)) {
+    // So does one whose reply goes on without some of its fields.
+    if (taps.has(req) || leftOut != null) {
       delete headers['if-none-match']
       delete headers['if-modified-since']
     }
@@ -311,11 +315,11 @@ export async function startFaultProxy(
         if (status >= 500) record(req, status)
         const isJson = String(reply.headers['content-type']).includes('json')
         const tap = taps.get(req)
-        if (!alter && isJson && tap != null) {
+        if (!change && isJson && tap != null) {
           recordReply(reply, res, status, tap)
           return
         }
-        if (!alter || !isJson) {
+        if (!change || !isJson) {
           sendReply(reply, res, status)
           return
         }
@@ -327,15 +331,23 @@ export async function startFaultProxy(
         reply.on('end', () => {
           let body = Buffer.concat(chunks)
           try {
+            const read: unknown = JSON.parse(body.toString())
+            const kept = leftOut == null ? read : withoutFields(read, leftOut)
             body = Buffer.from(
-              JSON.stringify(corruptShown(JSON.parse(body.toString())))
+              JSON.stringify(alter ? corruptShown(kept) : kept)
             )
-            inject(req)
+            if (alter) inject(req)
           } catch {
             // Not JSON after all: it goes through as it came.
           }
           const out = { ...reply.headers, 'content-length': body.length }
           delete out['transfer-encoding']
+          // The tag names the whole reply: with it the app would be answered
+          // 304 later, and keep the one that lacks the fields.
+          if (leftOut != null) {
+            delete out.etag
+            delete out['last-modified']
+          }
           res.writeHead(status, out)
           res.end(body)
         })

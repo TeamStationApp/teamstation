@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 import { makeId } from '../../common/ids'
 import type { Notification } from '../../common/notifications'
 import { userIdOfGumbo } from '../../common/userId'
+import { addApiKey } from '../../test/groupFixtures'
 import {
   type GuardianFixture,
   guardianFixture
@@ -35,7 +36,7 @@ describe('guardian invitations and requests', function () {
     method: string,
     route: string,
     body: unknown,
-    user: number
+    user: number | string
   ): Promise<Answer> => {
     const response = await f.h.request(method, route, body, user)
     return { status: response.status, body: await response.json() }
@@ -44,7 +45,7 @@ describe('guardian invitations and requests', function () {
   const invite = async (
     playerUserId: number,
     guardian: { userId: string } | { email: string },
-    user: number = f.people.teamCoach,
+    user: number | string = f.people.teamCoach,
     team: string = f.teamA
   ): Promise<Answer> =>
     await call(
@@ -75,7 +76,7 @@ describe('guardian invitations and requests', function () {
   const decide = async (
     id: string,
     decision: 'accept' | 'decline' | 'withdraw' | 'resend',
-    user: number
+    user: number | string
   ): Promise<Answer> =>
     await call(
       'POST',
@@ -478,6 +479,52 @@ describe('guardian invitations and requests', function () {
       ).equals(400)
     })
 
+    it('is sent, withdrawn and accepted by API keys of those who may, and by no others', async () => {
+      const keyOf = async (
+        person: number,
+        permission: 'people:read' | 'people:write' = 'people:write'
+      ): Promise<string> => (await addApiKey(f, person, [permission])).secret
+      const { teamCoach, scorekeeper, follower } = f.people
+      const invitee = { userId: userIdOfGumbo(follower) }
+      const coach = await keyOf(teamCoach)
+      // Neither a key that only reads, nor one of a scorekeeper, who may not.
+      const reader = await keyOf(teamCoach, 'people:read')
+      expect(await invite(202, invitee, reader)).deep.include({ status: 403 })
+      expect(await invite(202, invitee, await keyOf(scorekeeper))).deep.equals(
+        await invite(202, invitee, scorekeeper)
+      )
+      const first = await invite(202, invitee, coach)
+      expect(first.status, JSON.stringify(first.body)).equals(201)
+      expect((await decide(first.body.id, 'withdraw', coach)).body).deep.equals(
+        {
+          id: first.body.id,
+          status: 'cancelled'
+        }
+      )
+      const { id } = (await invite(202, invitee, coach)).body
+      // The coach cannot answer for them, nor can a key of theirs that reads.
+      expect((await decide(id, 'accept', coach)).body).deep.equals({
+        id,
+        status: 'pending'
+      })
+      expect(
+        (await decide(id, 'accept', await keyOf(follower, 'people:read')))
+          .status
+      ).equals(403)
+      expect(await guardians(202)).deep.equals([])
+      const accepted = await decide(id, 'accept', await keyOf(follower))
+      expect(accepted.body).deep.equals({ id, status: 'accepted' })
+      expect(await guardians(202)).deep.equals([userIdOfGumbo(follower)])
+      // Setting one with nobody asked stays closed to every key.
+      const link = await call(
+        'POST',
+        `/teams/${f.teamA}/players/${userIdOfGumbo(203)}/guardians`,
+        {},
+        await keyOf(f.people.admin)
+      )
+      expect(link.status).equals(403)
+      expect(link.body.message).equals('This API key cannot do that')
+    })
     it('is withdrawn by any coach of the team, and never resent', async () => {
       const sent = await invite(202, { email: 'withdrawn@example.com' })
       expect(

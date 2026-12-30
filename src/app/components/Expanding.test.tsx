@@ -2,8 +2,9 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Text } from 'react-native'
+import { Platform, Text, type View } from 'react-native'
 
+import { preferMotion } from '../../test/gameFormDom'
 import { onSteadyClock } from '../../test/steadyClock'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
@@ -132,6 +133,73 @@ describe('a view that grows open and collapses shut', function () {
     )
     expect(drawn('shut')).eq(null)
   })
+
+  for (const platform of ['ios', 'android', 'web'] as const)
+    it(`with \`solid\` on ${platform}, ${platform === 'ios' ? 'opens and shuts at full opacity' : 'fades as ever'}`, async function () {
+      const previous = Platform.OS
+      const views = (open: boolean): React.ReactElement => (
+        <>
+          <Expanding testID="solid" open={open} solid>
+            <Text>Glass</Text>
+          </Expanding>
+          <Expanding testID="fades" open={open}>
+            <Text>Plain</Text>
+          </Expanding>
+        </>
+      )
+      const opacity = (id: string): number => Number(drawn(id)!.style.opacity)
+      try {
+        Platform.OS = platform
+        await draw(views(false))
+        expect(drawn('solid')).eq(null)
+        await draw(views(true))
+        expect(opacity('fades')).lessThan(1)
+        if (platform === 'ios') expect(opacity('solid')).eq(1)
+        else expect(opacity('solid')).lessThan(1)
+        await settle()
+        expect(opacity('solid')).eq(1)
+        expect(opacity('fades')).eq(1)
+      } finally {
+        Platform.OS = previous
+      }
+    })
+
+  it('answers for its outer view through `ref` and `onLayout`, each time it is open', async function () {
+    const ref = React.createRef<React.ComponentRef<typeof View>>()
+    const tops: number[] = []
+    const view = (open: boolean): React.ReactElement => (
+      <Expanding
+        ref={ref}
+        testID="placed"
+        open={open}
+        onLayout={event => {
+          tops.push(event.nativeEvent.layout.y)
+        }}
+      >
+        <Text>Placed</Text>
+      </Expanding>
+    )
+    const laidAt = async (y: number): Promise<void> => {
+      const node = drawn('placed') as unknown as {
+        __reactLayoutHandler: (event: unknown) => void
+      }
+      await act(async () => {
+        node.__reactLayoutHandler({
+          nativeEvent: { layout: { x: 0, y, width: 300, height: 40 } }
+        })
+      })
+    }
+    await draw(view(true))
+    expect(ref.current).eq(drawn('placed'))
+    await laidAt(120)
+    await draw(view(false))
+    await settle()
+    expect(ref.current).eq(null)
+    await draw(view(true))
+    expect(ref.current).eq(drawn('placed'))
+    await laidAt(80)
+    expect(tops).deep.eq([120, 80])
+  })
 })
 
 describe('a view with its own clock, or that eases its own height', function () {
@@ -210,42 +278,238 @@ describe('a view with its own clock, or that eases its own height', function () 
     expect(height('sized')).eq('20px')
   })
 
-  it('with `resizeOn`, eases only a height that comes with another key', async function () {
-    const view = (key: string): React.ReactElement => (
-      <Expanding testID="keyed" open resize resizeOn={key}>
-        <Text>Rows</Text>
+  describe('with `resizeOn`', function () {
+    const view = (key: string, open = true): React.ReactElement => (
+      <Expanding testID="keyed" open={open} resize resizeOn={key}>
+        <Text>{key}</Text>
       </Expanding>
     )
-    await draw(view('all'))
-    layOut('keyed', 400)
-    await settle()
-    // Rows that measured otherwise than guessed: taken at once.
-    layOut('keyed', 460)
-    await wait(20)
-    expect(height('keyed')).eq('460px')
-    expect(clip('keyed')).not.eq('hidden')
-    // Another key: eased, and a height that comes meanwhile is followed.
-    await draw(view('found'))
-    layOut('keyed', 200)
-    expect(clip('keyed')).eq('hidden')
-    await wait(20)
-    expect(parseFloat(height('keyed'))).within(200.01, 459.99)
-    layOut('keyed', 180)
-    await wait(20)
-    expect(parseFloat(height('keyed'))).within(180.01, 459.99)
-    await settle()
-    expect(height('keyed')).eq('180px')
-    // The same key again: at once.
-    layOut('keyed', 240)
-    await wait(20)
-    expect(height('keyed')).eq('240px')
-    // Another key at the same height: what comes well after it is at once.
-    await draw(view('sorted'))
-    layOut('keyed', 240)
-    await wait(600)
-    layOut('keyed', 300)
-    await wait(20)
-    expect(height('keyed')).eq('300px')
+    /** Whether layout alone gives it its height, whatever it holds. */
+    const free = (): boolean => {
+      const { height: at, minHeight, maxHeight } = drawn('keyed')!.style
+      return at === 'auto' && minHeight === '' && maxHeight === ''
+    }
+    /** How high the browser would draw it, holding `content`. */
+    const tall = (content: number): number => {
+      const { height: at, minHeight, maxHeight } = drawn('keyed')!.style
+      const own = at === 'auto' ? content : parseFloat(at)
+      return Math.max(
+        Math.min(own, maxHeight === '' ? Infinity : parseFloat(maxHeight)),
+        minHeight === '' ? 0 : parseFloat(minHeight)
+      )
+    }
+    /** Draws it in one commit and answers before anything else can run. */
+    const commit = (node: React.ReactElement): void => {
+      act(() => {
+        root!.render(<ThemeProvider>{node}</ThemeProvider>)
+      })
+    }
+    /**
+     * Its heights over `ms`, holding `content`, a few in each frame. React
+     * draws what a frame asked for after each short wait, not at the end.
+     */
+    const watched = async (content: number, ms: number): Promise<number[]> => {
+      const seen = [tall(content)]
+      for (const until = Date.now() + ms; Date.now() < until;) {
+        await wait(4)
+        seen.push(tall(content))
+      }
+      return seen
+    }
+    /** Checks it went from `from` to `to` by small steps, never turning back. */
+    const eased = (seen: number[], from: number, to: number): void => {
+      const way = to - from
+      expect(seen[0]).closeTo(from, 0.01)
+      expect(seen.at(-1)).closeTo(to, 0.01)
+      seen.slice(1).forEach((now, at) => {
+        const step = (now - seen[at]) / way
+        expect(step, `${at}: ${seen.join(' ')}`).within(-0.001, 0.75)
+      })
+      expect(new Set(seen).size).greaterThan(3)
+    }
+    /** At rest `height` high under the key `all`. */
+    const resting = async (height: number): Promise<void> => {
+      await draw(view('all'))
+      layOut('keyed', height)
+      await settle()
+      expect(free()).eq(true)
+    }
+
+    it('is as high as its content by layout alone at rest, as a row in it grows or collapses', async function () {
+      await resting(400)
+      for (const height of [413, 431, 460, 420]) {
+        layOut('keyed', height)
+        expect(free()).eq(true)
+        await wait(20)
+        expect(free()).eq(true)
+        expect(clip('keyed')).not.eq('hidden')
+      }
+    })
+
+    for (const reduced of [true, false])
+      for (const to of [200, 700, 0])
+        it(`eases from 400 to ${to} with another key, from the commit that draws it${reduced ? ', under Reduce Motion' : ''}`, async function () {
+          const restore = preferMotion(reduced)
+          try {
+            await resting(400)
+            commit(view('one'))
+            expect(drawn('keyed')!.textContent).eq('one')
+            expect(tall(to)).eq(400)
+            expect(clip('keyed')).eq('hidden')
+            layOut('keyed', to)
+            eased(await watched(to, 450), 400, to)
+            expect(free()).eq(true)
+            expect(clip('keyed')).not.eq('hidden')
+          } finally {
+            restore()
+          }
+        })
+
+    // A phone hands the pinned height over on the UI thread, a frame later.
+    for (const platform of ['ios', 'android'] as const)
+      for (const to of [200, 700])
+        it(`on ${platform}, eases from 400 to ${to} with another key, from the commit that draws it`, async function () {
+          const { OS } = Platform
+          Platform.OS = platform
+          try {
+            await resting(400)
+            commit(view('one'))
+            expect(tall(to)).eq(400)
+            layOut('keyed', to)
+            eased(await watched(to, 450), 400, to)
+            expect(free()).eq(true)
+          } finally {
+            Platform.OS = OS
+          }
+        })
+
+    it('waits at its height for content that comes later than its key', async function () {
+      await resting(400)
+      commit(view('one'))
+      // The old content is still fading out in it.
+      expect(await watched(400, 200)).satisfy((seen: number[]) =>
+        seen.every(one => one === 400)
+      )
+      expect(tall(150)).eq(400)
+      layOut('keyed', 150)
+      eased(await watched(150, 400), 400, 150)
+      expect(free()).eq(true)
+    })
+
+    it('goes back to layout after a key that changes no height', async function () {
+      await resting(400)
+      commit(view('one'))
+      await wait(700)
+      expect(free()).eq(true)
+      layOut('keyed', 440)
+      await wait(20)
+      expect(free()).eq(true)
+    })
+
+    it('goes on from where it is at a second key as the first eases', async function () {
+      await resting(400)
+      commit(view('one'))
+      layOut('keyed', 100)
+      await watched(100, 70)
+      const from = tall(100)
+      expect(from).within(100.01, 399.99)
+      commit(view('two'))
+      expect(tall(900)).closeTo(from, 0.01)
+      layOut('keyed', 900)
+      eased(await watched(900, 400), from, 900)
+      expect(free()).eq(true)
+    })
+
+    it('keeps its height through a second key in the frame of the first', async function () {
+      await resting(400)
+      commit(view('one'))
+      layOut('keyed', 100)
+      commit(view('two'))
+      expect(tall(900)).eq(400)
+      layOut('keyed', 900)
+      eased(await watched(900, 400), 400, 900)
+      expect(free()).eq(true)
+    })
+
+    it('follows a row that grows in as it eases, then goes back to layout', async function () {
+      await resting(400)
+      commit(view('one'))
+      layOut('keyed', 100)
+      await watched(100, 70)
+      const seen = [tall(100)]
+      for (const height of [112, 131, 150, 160]) {
+        layOut('keyed', height)
+        seen.push(tall(height))
+        await wait(16)
+        seen.push(tall(height))
+      }
+      seen.push(...(await watched(160, 400)))
+      seen.slice(1).forEach((now, at) => {
+        expect(Math.abs(now - seen[at]), seen.join(' ')).lessThan(150)
+        expect(now).within(100, 400)
+      })
+      expect(seen.at(-1)).eq(160)
+      expect(free()).eq(true)
+      layOut('keyed', 200)
+      expect(free()).eq(true)
+    })
+
+    it('shuts as it eases from the height it has come to, and opens again from there', async function () {
+      await resting(100)
+      commit(view('one'))
+      layOut('keyed', 900)
+      await watched(900, 50)
+      const from = tall(900)
+      expect(from).within(100.01, 700)
+      commit(view('one', false))
+      const seen = await watched(900, 60)
+      // Never up to all its new content before it comes down.
+      expect(Math.max(...seen), seen.join(' ')).lessThan(850)
+      const low = tall(900)
+      commit(view('one'))
+      const up = await watched(900, 500)
+      expect(up[0]).closeTo(low, 0.01)
+      up.slice(1).forEach((now, at) => {
+        expect(Math.abs(now - up[at]), up.join(' ')).lessThan(600)
+      })
+      expect(up.at(-1)).eq(900)
+      expect(free()).eq(true)
+    })
+
+    it('shuts from its old height in the frame of another key', async function () {
+      await resting(400)
+      commit(view('one'))
+      layOut('keyed', 900)
+      commit(view('one', false))
+      expect(tall(900)).eq(400)
+      const seen = await watched(900, 60)
+      expect(Math.max(...seen), seen.join(' ')).lessThan(650)
+      await settle()
+      expect(drawn('keyed')).eq(null)
+      // Open again, it has its new content's height from the first.
+      await draw(view('one'))
+      layOut('keyed', 300)
+      await settle()
+      expect(free()).eq(true)
+      expect(clip('keyed')).not.eq('hidden')
+    })
+
+    it('eases to another key that comes as it opens', async function () {
+      await draw(view('all', false))
+      await draw(view('all'))
+      layOut('keyed', 400)
+      await wait(40)
+      const from = tall(400)
+      commit(view('one'))
+      expect(tall(900)).closeTo(from, 0.01)
+      layOut('keyed', 900)
+      const seen = await watched(900, 500)
+      seen.slice(1).forEach((now, at) => {
+        expect(now - seen[at], seen.join(' ')).within(-1, 450)
+      })
+      expect(seen.at(-1)).eq(900)
+      expect(free()).eq(true)
+    })
   })
 
   it('with a `gentle` resize, eases to the new height in and out', async function () {

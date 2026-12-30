@@ -297,7 +297,7 @@ owner cannot. Its permissions are `<area>:read` for `GET` and `HEAD`, and
 | `schedule`                   | Games, events, requests, schedule and practice previews, league times on a field     |
 | `league`, `division`, `team` | Their details, and what belongs to each                                              |
 | `umpire`                     | Umpire management                                                                    |
-| `people`                     | People, roles and invites; guardians to read only                                    |
+| `people`                     | People, roles, invites and relationship requests; finding people, and their accounts |
 | `venue`                      | Venues, fields, claims and place search                                              |
 | `live`                       | A game's stream keys and cameras                                                     |
 | `video`                      | Recorded video and highlights, sending a recording in and downloading one            |
@@ -307,15 +307,23 @@ owner cannot. Its permissions are `<area>:read` for `GET` and `HEAD`, and
 
 No key may call what `KEPT_REFUSED` lists there, whatever it holds: signing in
 and out, join codes, passwords, deleting the account, the keys themselves, age
-and SafeSport settings, linking or unlinking a guardian, relationship requests,
-chat, push registrations, Tess, and administering the node or its people. Chat
+and SafeSport settings, setting or removing a guardian without a request, chat,
+push registrations, Tess, and the node's settings, sign-ins and sessions. Chat
 is encrypted for the person's own devices, so a key has nothing to read there.
+
+A key is told whether its owner has a password and nothing of how it is kept:
+its answers from `/me/account` leave out `passwordParameters` and
+`newPasswordSalt`, which only changing a password needs.
 
 Hold a key with `merge:write` like a password. It cannot sign in, but whoever
 has it can merge an account of their own into its owner's, and that account's
 email address then signs in to the owner's (below). The same goes for
 `account:write`: whoever holds such a key can add an email address of their own
-to its owner's account, and sign in with that.
+to its owner's account, and sign in with that. And to `people:write`: its owner's
+relationship requests can make somebody a player's guardian, give a team or
+division a parent or take one away, and have a team play in a division or stop. A node administrator's can change other people's names and
+photos, suspend them, and say who administers the node; with `people:read` it
+reads everybody's email addresses.
 
 Every route is in exactly one place: an area, `ANY_READ`, `KEYLESS` or
 `KEPT_REFUSED`. `apiKeyFamilies.test.ts` fails on a new route that is in none.
@@ -604,7 +612,10 @@ clients. Recoverability depends on an authorized device retaining old keys.
 Every assessment and every draft belongs to one season of its league. `POST` on
 either collection requires `seasonId`, and `?season=` narrows either list to one,
 which the answer then names as `season`.
-A draft may take the teams of any division of its season.
+A draft may take the teams of any division of its season. `GET
+/leagues/{leagueId}/drafts/{draftId}/divisions` lists that season's divisions in
+their order, each with the teams the draft may take, for the league's
+administrators.
 
 Who reads an assessment, its people, results and notes: an administrator of the
 league reads every one, an assessor those they are assigned to. Anybody else,
@@ -622,6 +633,31 @@ everybody offered at that moment. A draft takes the same choice in setup:
 `PATCH /leagues/{leagueId}/drafts/{draftId}` with the action `addFromSeason`.
 Whoever is added to an assessment or a draft, by hand or from a file or an
 import too, is added to its season.
+
+### Putting players in a season
+
+`POST /seasons/{seasonId}/players` puts one player in a season, for its league's
+administrators and their API keys (`league:write`). `{ userId }` names somebody
+the league has. `{ name: { firstName, lastName, birthDate? }, operationId }`
+makes a new player and keeps the birth date in the league's private registration.
+When the league already has players of that name it answers 409 with
+`details.matches`, each with whether they are `enrolled` in the season. Send the
+request again with `matchUserId` for one of them (and that match's
+`registrationVersion` when it has a birth date), or with `createDistinct: true` for
+somebody else of the same name. It answers 201 when the player was added and 200
+when they were in the season already. The same `operationId` and body again answer
+the same player; another body under that id is a 409.
+
+`PATCH /seasons/{seasonId}/players` takes `{ add, remove }`, two lists of user ids,
+5,000 together at most, and writes all of them or none: removals first, with the
+checks of `POST` and `DELETE`. A refusal begins with the player's name. It answers
+`{ added, removed }`, the ids it wrote. Send an `Idempotency-Key` header to be able
+to repeat a request whose answer was lost: the same lists under the same key are
+answered as they first were and write nothing. Without one, a removal that was made
+is refused the second time when the player is also on a team of the season. It costs
+one aggregate request, as one add does.
+
+### Picks and a season
 
 A pick claims its player for the season until it is undone, also once its draft
 is published. In the season's other drafts that player is among the board's
@@ -679,8 +715,10 @@ A league administrator can read an eligible player’s registration with
 Request `?include=player` to also receive the caller-visible `playerName` for confirmation.
 Use `PUT` on the same resource with the last read version and a birth date in
 `YYYY-MM-DD` form, or null to clear it. A conflicting edit returns 409.
-The draft board supplies coaches with the calculated `leagueAge`. No API key may
-call either, whatever it holds.
+The draft board supplies coaches with the calculated `leagueAge`. An API key may
+do here what its owner may: a league administrator's key reads with `league:read`
+and saves with `league:write`. A key whose owner does not administer the league
+gets a 403, as its owner would.
 
 During draft setup, an administrator can check an entered name using both
 `registrationFirstName` and `registrationLastName` on `GET /users`, together

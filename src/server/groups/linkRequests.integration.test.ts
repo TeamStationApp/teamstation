@@ -1,12 +1,15 @@
 import { expect } from 'chai'
 import { after, afterEach, before, beforeEach, describe, it } from 'mocha'
 
+import { makeId } from '../../common/ids'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   actor,
+  addApiKey,
   type GroupFixture,
   groupFixture
 } from '../../test/groupFixtures'
+import { hashToken, makeToken } from '../auth/tokens'
 import { setScopeRoles } from '../invites/people'
 import { createRelationshipRequest } from './requests'
 
@@ -532,12 +535,14 @@ describe('a parent request that puts a division in a league season', function ()
       .set({ season_id: FALL })
       .where('id', '=', f.divisionA)
       .execute()
+    // The Hawks play in Demo Regular already, which manages them.
     await f.h.db
       .insertInto('division_teams')
-      .values([
-        { team_id: f.teamA, division_id: f.divisionA, active: true },
-        { team_id: f.teamA, division_id: f.standaloneDivision, active: true }
-      ])
+      .values({
+        team_id: f.teamA,
+        division_id: f.standaloneDivision,
+        active: true
+      })
       .execute()
     const id = await ask('season-link-conflict', FALL)
     const before = await standalone()
@@ -593,5 +598,138 @@ describe('a parent request that puts a division in a league season', function ()
       endsOn: '2027-05-31'
     })
     expect(await seasons()).equals(held)
+  })
+})
+
+describe('relationship requests by an API key', function () {
+  this.timeout(60000)
+  let f: GroupFixture
+  before(async () => {
+    f = await groupFixture()
+  })
+  after(async () => {
+    await f?.h.close()
+  })
+  const post = async (
+    path: string,
+    body: unknown,
+    user: number | string
+  ): Promise<{ status: number; body: any }> => {
+    const response = await f.h.request(
+      'POST',
+      `/relationship-requests${path}`,
+      body,
+      user
+    )
+    return { status: response.status, body: await response.json() }
+  }
+  let sent = 0
+  /** Demo Hawks asks to play in League B's division. */
+  const asking = (): unknown => ({
+    kind: 'participation',
+    teamId: f.teamA,
+    divisionId: f.divisionB,
+    sender: { kind: 'team', id: f.teamA },
+    idempotencyKey: `request-by-key-${++sent}`
+  })
+  const answering = (): unknown => ({
+    idempotencyKey: `answer-by-key-${++sent}`
+  })
+
+  it('sends, withdraws, resends, declines and accepts what its owner may, and records the key', async () => {
+    const hawks = await addApiKey(f, 101, ['people:write'])
+    const league = (await addApiKey(f, 102, ['people:write'])).secret
+    const first = await post('', asking(), hawks.secret)
+    expect(first.status, JSON.stringify(first.body)).equals(201)
+    expect(first.body.status).equals('pending')
+    expect(
+      await post(`/${first.body.id}/withdraw`, answering(), hawks.secret)
+    ).deep.equals({
+      status: 200,
+      body: { id: first.body.id, status: 'cancelled' }
+    })
+    const second = (await post('', asking(), hawks.secret)).body.id
+    const again = await post(`/${second}/resend`, answering(), hawks.secret)
+    expect(again.status, JSON.stringify(again.body)).equals(201)
+    expect(again.body.id).not.equals(second)
+    expect(
+      (await post(`/${again.body.id}/decline`, answering(), league)).body.status
+    ).equals('declined')
+    const last = (await post('', asking(), hawks.secret)).body.id
+    expect(
+      (await post(`/${last}/accept`, answering(), league)).body
+    ).deep.equals({ id: last, status: 'accepted' })
+    expect(
+      await f.h.db
+        .selectFrom('division_teams')
+        .select('active')
+        .where('team_id', '=', f.teamA)
+        .where('division_id', '=', f.divisionB)
+        .execute()
+    ).deep.equals([{ active: true }])
+    let audit: Array<{ actor_user_id: string | null }> = []
+    for (let i = 0; i < 100 && audit.length < 5; i++) {
+      audit = await f.h.db
+        .selectFrom('audit_log')
+        .select('actor_user_id')
+        .where('user_api_key_id', '=', hawks.id)
+        .where('path', 'like', '/api/v1/relationship-requests%')
+        .execute()
+      if (audit.length < 5)
+        await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    expect(audit.map(row => row.actor_user_id)).deep.equals(
+      Array.from({ length: 5 }, () => userIdOfGumbo(101))
+    )
+  })
+
+  it('is refused before the route without people write, and by the route when its owner may not', async () => {
+    const pending = (await post('', asking(), 101)).body.id
+    const reader = await addApiKey(f, 101, ['people:read'])
+    const elsewhere = await addApiKey(f, 101, ['league:write', 'team:write'])
+    // Ichiro administers neither side.
+    const outsider = await addApiKey(f, 104, ['people:write'])
+    const token = makeToken()
+    await f.h.db
+      .insertInto('api_tokens')
+      .values({
+        id: makeId('apiToken'),
+        user_id: userIdOfGumbo(101),
+        label: 'Distributor',
+        token_hash: hashToken(token)
+      })
+      .execute()
+    for (const path of [
+      '',
+      `/${pending}/accept`,
+      `/${pending}/decline`,
+      `/${pending}/withdraw`,
+      `/${pending}/resend`
+    ]) {
+      const body = path === '' ? asking() : answering()
+      for (const { secret } of [reader, elsewhere]) {
+        const refused = await post(path, body, secret)
+        expect(refused.status, path).equals(403)
+        expect(refused.body.message, path).equals('This API key cannot do that')
+      }
+      const signedIn = await post(path, body, 104)
+      expect(signedIn.status, path).equals(403)
+      expect(await post(path, body, outsider.secret), path).deep.equals(
+        signedIn
+      )
+      expect(
+        (await post(path, body, token)).status,
+        `${path} by a machine`
+      ).equals(403)
+    }
+    expect(
+      (
+        await f.h.db
+          .selectFrom('group_requests')
+          .select('status')
+          .where('id', '=', pending)
+          .executeTakeFirstOrThrow()
+      ).status
+    ).equals('pending')
   })
 })

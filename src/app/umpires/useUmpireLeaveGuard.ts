@@ -3,10 +3,14 @@ import { useCallback, useRef } from 'react'
 export interface UmpireLeaveGuard {
   /** The schedule's leave check, held while it is on show. */
   register: (check: () => Promise<boolean>) => () => void
-  /** Asks the check, or says leaving is fine when none is held. */
-  check: () => Promise<boolean>
+  /** The same for a check that asks the reader, in a dialog over its screen. */
+  registerQuestion: (check: () => Promise<boolean>) => () => void
+  /** The check held now, if any. */
+  current: () => (() => Promise<boolean>) | undefined
   /** Whether a check is still deciding: a drag's pop waits on it, run out. */
   pending: () => boolean
+  /** Whether it is the reader who is deciding, so the screen stays in place. */
+  asking: () => boolean
   /**
    * Holds `move` until the check accepts, then runs it, or calls `rejected`.
    * True when the move is the guard's to settle; false when it may go ahead.
@@ -15,24 +19,33 @@ export interface UmpireLeaveGuard {
 }
 
 /**
- * The umpire schedule's leave check, as the shell asks it before any move: an
- * open note is saved first, and a save that fails keeps the schedule.
+ * A screen's leave check, as the shell asks it before any move. The umpire
+ * schedule saves an open note first, and a save that fails keeps the schedule;
+ * the Add Players screen asks before its unsaved changes are lost.
  */
 export function useUmpireLeaveGuard(): UmpireLeaveGuard {
   const held = useRef<(() => Promise<boolean>) | undefined>(undefined)
+  const question = useRef(false)
   const approved = useRef(false)
   const deciding = useRef(0)
-  const register = useCallback((check: () => Promise<boolean>) => {
+  const hold = useCallback((check: () => Promise<boolean>, asks: boolean) => {
     held.current = check
+    question.current = asks
     return () => {
       if (held.current === check) held.current = undefined
     }
   }, [])
-  const check = useCallback(
-    async () => held.current == null || (await held.current()),
-    []
+  const register = useCallback(
+    (check: () => Promise<boolean>) => hold(check, false),
+    [hold]
   )
+  const registerQuestion = useCallback(
+    (check: () => Promise<boolean>) => hold(check, true),
+    [hold]
+  )
+  const current = useCallback(() => held.current, [])
   const pending = useCallback(() => deciding.current > 0, [])
+  const asking = useCallback(() => deciding.current > 0 && question.current, [])
   const guard = useCallback(
     (move: () => void, rejected?: () => void): boolean => {
       const asked = held.current
@@ -67,5 +80,5 @@ export function useUmpireLeaveGuard(): UmpireLeaveGuard {
     },
     []
   )
-  return { register, check, pending, guard }
+  return { register, registerQuestion, current, pending, asking, guard }
 }

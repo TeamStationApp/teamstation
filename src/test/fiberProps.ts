@@ -67,6 +67,33 @@ export function propsAbove<P>(node: Element, type: unknown): P[] {
 }
 
 /**
+ * A prop of the outermost component above `node` that was given it: the one
+ * its screen wrote, not the copies the components inside pass down.
+ */
+export function outerProp<T>(node: Element, name: string): T {
+  const given = pathOf(node).filter(
+    fiber =>
+      (fiber.memoizedProps as Record<string, unknown> | null)?.[name] !==
+      undefined
+  )
+  if (given.length === 0) throw new Error(`Missing prop ${name}`)
+  return (given.at(-1)!.memoizedProps as Record<string, unknown>)[name] as T
+}
+
+/**
+ * A prop of the nearest component above `node` that was given it: what the
+ * element was last drawn with, where a memoized one outside it was given
+ * another since and drew nothing.
+ */
+export function innerProp<T>(node: Element, name: string): T {
+  for (const { memoizedProps } of pathOf(node)) {
+    const value = (memoizedProps as Record<string, unknown> | null)?.[name]
+    if (value !== undefined) return value as T
+  }
+  throw new Error(`Missing prop ${name}`)
+}
+
+/**
  * The nearest view above `node` drawn with an `exiting` motion (a keyed
  * `Animated.View` that fades in and out): its key and props.
  */

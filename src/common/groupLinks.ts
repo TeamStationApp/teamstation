@@ -88,3 +88,20 @@ export function asParentPreview(raw: unknown): ParentPreview {
     explanation: raw.explanation as string[]
   }
 }
+
+/** What a preview says of a team that starts playing in a division. */
+export function startsPlaying(team: string, division: string): string {
+  return `${team} also plays in ${division}.`
+}
+
+/**
+ * What a saved batch that changed no parent did: the teams that now play in a
+ * division that managed them already, in the words of its preview, or that
+ * nothing changed.
+ */
+export function noticeWithoutEffects(explanation: readonly string[]): string {
+  const plays = explanation.filter(line => line.includes(' also plays in '))
+  return plays.length === 0
+    ? 'No management connections changed'
+    : plays.join(' ')
+}

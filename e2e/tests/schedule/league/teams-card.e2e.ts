@@ -39,12 +39,12 @@ async function referenceCard(
     'PARENT ORGANIZATIONS'
   )
   return await web.web.evaluate((label: string) => {
+    // The card by its own name: each row stands in the part it grows in.
     const leave = document.querySelector(`[aria-label="${label}"]`)
-    const row =
+    const card =
       leave == null
         ? null
-        : leave.closest('[data-testid="relationship-action-row"]')
-    const card = row == null ? null : row.parentElement
+        : leave.closest('[data-testid="parent-organizations-card"]')
     if (card == null) throw new Error('No Parent Organizations card')
     const css = getComputedStyle(card)
     return { surface: css.backgroundColor, radius: css.borderTopLeftRadius }
@@ -255,15 +255,21 @@ export default defineHarness({
           radius: getComputedStyle(card).borderTopLeftRadius,
           rows: card.querySelectorAll('[data-testid="relationship-action-row"]')
             .length,
-          // Rows and the dividers between them, flush to the card's edge.
+          // The rows, flush to the card's edge, the second holding the divider
+          // above it: the two come and go together.
           children: card.children.length,
+          dividers: [...card.querySelectorAll('*')].filter(node => {
+            const line = node.getBoundingClientRect()
+            return line.height === 1 && line.width > card.clientWidth / 2
+          }).length,
           padding: getComputedStyle(card).padding
         }
       })
       expect(participants).deep.equals({
         ...reference,
         rows: 2,
-        children: 3,
+        children: 2,
+        dividers: 1,
         padding: '0px'
       })
       await ctx.checkpoint('division-participants', {

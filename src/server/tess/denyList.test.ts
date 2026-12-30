@@ -81,14 +81,30 @@ const SEALED_CHAT_ROUTES = [
   'PUT /chat/identity'
 ]
 
+/**
+ * What a node administrator's API key reaches of other people's accounts and
+ * Tess does not: the only routes a key may call that she may not.
+ */
+const KEYS_ALONE = [
+  'DELETE /users/{userId}/account/photo',
+  'GET /users/{userId}/account',
+  'GET /users/{userId}/administration',
+  'PUT /users/{userId}/account/catalog-picture',
+  'PUT /users/{userId}/account/name',
+  'PUT /users/{userId}/account/photo'
+]
+
 describe("Tess's deny list", function () {
-  it('refuses nothing an API key could reach', function () {
+  it('refuses nothing an API key could reach, but other people’s accounts', function () {
     const denied = ROUTES.map(concrete).filter(
       ([method, path]) => refusalOf(method, path) != null
     )
     expect(
-      denied.filter(([method, path]) => !keptRefused(method, path))
-    ).deep.equals([])
+      denied
+        .filter(([method, path]) => !keptRefused(method, path))
+        .map(route => route.join(' '))
+        .sort()
+    ).deep.equals(KEYS_ALONE.map(route => concrete(route).join(' ')).sort())
     // Every rule refuses a route there is, but for dictation's: a socket,
     // which no list of routes holds.
     for (const { route, methods } of DENIED) {
@@ -108,7 +124,9 @@ describe("Tess's deny list", function () {
       )
     )
     const missing: string[] = []
-    const routes = Object.values(API_KEY_FAMILIES).flat()
+    const all = Object.values(API_KEY_FAMILIES).flat()
+    expect(all).includes.members(KEYS_ALONE)
+    const routes = all.filter(route => !KEYS_ALONE.includes(route))
     expect(routes.length).greaterThan(200)
     for (const route of routes) {
       expect(refusalOf(...concrete(route)), route).equals(null)

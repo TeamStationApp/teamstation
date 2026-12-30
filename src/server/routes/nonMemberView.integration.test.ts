@@ -87,16 +87,9 @@ describe('the non-member view', function () {
       })
       .where('id', '=', game)
       .execute()
-    // The Hawks compete in Demo Regular, so the division has a table, and Demo
-    // Eagles, whom nobody here follows, compete in Demo Tournament. Demo
-    // Playoffs has no team in it.
-    await f.h.db
-      .insertInto('division_teams')
-      .values([
-        { division_id: f.divisionA, team_id: f.teamA, joined_at: new Date() },
-        { division_id: f.divisionB, team_id: f.teamB, joined_at: new Date() }
-      ])
-      .execute()
+    // The Hawks play in Demo Regular, which manages them, so the division has
+    // a table, and Demo Eagles, whom nobody here follows, in Demo Tournament.
+    // Demo Standalone has no team in it.
     // A face on the roster, so a member sees a picture a non-member does not.
     await f.h.db
       .updateTable('users')
@@ -206,7 +199,8 @@ describe('the non-member view', function () {
           (await call(`/divisions/${f.divisionB}/standings`, viewer())).status
         ).equals(200)
         expect(
-          (await call(`/divisions/${f.playoffs}/standings`, viewer())).status
+          (await call(`/divisions/${f.standaloneDivision}/standings`, viewer()))
+            .status
         ).equals(404)
       })
 

@@ -51,7 +51,32 @@ describe('the umpire schedule’s leave guard', function () {
       expect(moves).deep.equals(['held'])
       expect(guard.pending()).equals(false)
       release()
-      expect(await guard.check()).equals(true)
+      expect(guard.current()).equals(undefined)
+    } finally {
+      await done()
+    }
+  })
+
+  it('says while a question is with the reader, and not while a check saves', async function () {
+    const { guard, done } = await mounted()
+    try {
+      let decide: ((accepted: boolean) => void) | undefined
+      const check = async (): Promise<boolean> =>
+        await new Promise<boolean>(resolve => (decide = resolve))
+      for (const [register, asks] of [
+        [guard.registerQuestion, true],
+        [guard.register, false]
+      ] as const) {
+        const release = register(check)
+        expect(guard.current()).equals(check)
+        expect(guard.asking()).equals(false)
+        guard.guard(() => undefined)
+        expect(guard.asking()).equals(asks)
+        decide!(false)
+        await act(async () => undefined)
+        expect(guard.asking()).equals(false)
+        release()
+      }
     } finally {
       await done()
     }

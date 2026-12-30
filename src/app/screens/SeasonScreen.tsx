@@ -74,8 +74,8 @@ type Menu = 'add' | 'copy'
 /**
  * A league's season: its name, dates and league, then its divisions in the
  * season's order. Its admins sort them, add to them, and reach the season's
- * players and the league's Auto-Scheduler below them. Last come the season's
- * assessments and its drafts, each for whoever may open one.
+ * players below them. Then come the season's assessments and its drafts, each
+ * for whoever may open one, and last the league's Auto-Scheduler.
  *
  * It holds no socket scope: it reads when first shown and each time it is
  * shown again (`useNoticedRead`).
@@ -176,8 +176,17 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
     season?.canOpenAssessments === true && props.onAssessments != null
   const drafts = season?.canOpenDrafts === true && props.onDrafts != null
   const programs = assessments || drafts
-  const programRows = useLastDefined(
+  const lastPrograms = useLastDefined(
     programs ? { assessments, drafts } : undefined
+  )
+  // With Reduce Motion they come and go while the Auto-Scheduler below them is
+  // faded out, and it fades back in at its new place, rather than jumping.
+  const {
+    drawn: { programs: programsShown, rows: programRows },
+    fade: schedulerFade
+  } = useReducedSwap(
+    { programs, rows: lastPrograms },
+    season == null ? undefined : JSON.stringify([assessments, drafts])
   )
   const listed = rows.entries.length > 0
   const listedBefore = useRef(listed)
@@ -507,23 +516,7 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
               </CardThemeScope>
             </View>
           )}
-          {season.canManage && props.onAutoScheduler != null && (
-            <View style={styles.tool}>
-              <CardThemeScope>
-                <ListCard>
-                  <ListRow
-                    title="Auto-Scheduler"
-                    subtitle="Fields, division settings and schedules"
-                    emblemIcon="event"
-                    onPress={() => {
-                      props.onAutoScheduler?.(league, seasonId)
-                    }}
-                  />
-                </ListCard>
-              </CardThemeScope>
-            </View>
-          )}
-          <Reveal shown={programs} gapBefore={theme.rem(theme.spaceLgRem)}>
+          <Reveal shown={programsShown} gapBefore={theme.rem(theme.spaceLgRem)}>
             <View style={styles.tool}>
               <CardThemeScope>
                 <MotionListCard testID="season-programs">
@@ -551,6 +544,22 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
               </CardThemeScope>
             </View>
           </Reveal>
+          {season.canManage && props.onAutoScheduler != null && (
+            <Animated.View style={[styles.tool, schedulerFade]}>
+              <CardThemeScope>
+                <ListCard>
+                  <ListRow
+                    title="Auto-Scheduler"
+                    subtitle="Fields, division settings and schedules"
+                    emblemIcon="event"
+                    onPress={() => {
+                      props.onAutoScheduler?.(league, seasonId)
+                    }}
+                  />
+                </ListCard>
+              </CardThemeScope>
+            </Animated.View>
+          )}
         </View>
       </InPlaceFade>
       {season.canManage && (

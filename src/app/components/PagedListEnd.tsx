@@ -101,10 +101,10 @@ export function PagedListStart(props: {
 }
 
 /**
- * What a list with no rows shows, as its `empty`: the spinner while its first
- * page is on its way, then `none` when it holds nothing. A first page that
- * could not be read shows its failure, unless the screen writes it already,
- * and Retry, which reads the first page again.
+ * What a list with no rows shows, as its `empty`: the spinner, or the screen's
+ * `loadingWords`, while its first page is on its way, then `none` when it holds
+ * nothing. A first page that could not be read shows its failure, unless the
+ * screen writes it already, and Retry, which reads the first page again.
  */
 export function PagedListEmpty(props: {
   list: Pick<PagedRows<unknown>, 'loading' | 'empty' | 'error' | 'refresh'>
@@ -112,6 +112,8 @@ export function PagedListEmpty(props: {
   none: React.ReactNode
   /** The spinner's accessibility label. */
   loadingLabel?: string
+  /** What the list says while it loads, in place of the spinner. */
+  loadingWords?: React.ReactNode
   spinnerStyle?: StyleProp<ViewStyle>
   /** What a failure with no message of its own says. */
   failure?: string
@@ -121,9 +123,11 @@ export function PagedListEmpty(props: {
   onRetry?: () => void
 }): React.ReactElement | null {
   const { list, none, loadingLabel = 'Loading', spinnerStyle } = props
+  const { loadingWords } = props
   const { failure = 'Cannot load', saysFailure = true, onRetry } = props
   const { loading, empty, error, refresh } = list
   const styles = getStyles(useTheme())
+  if (loading && loadingWords != null) return <>{loadingWords}</>
   if (loading)
     return (
       <ActivityIndicator

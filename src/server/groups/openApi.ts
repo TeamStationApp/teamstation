@@ -31,6 +31,69 @@ const locality = {
     timezone: { type: ['string', 'null'] }
   }
 }
+const ownershipReport = {
+  type: 'object',
+  required: ['ready', 'conflicts', 'parents', 'leftDivisions', 'managedOnly'],
+  properties: {
+    ready: { type: 'boolean' },
+    conflicts: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['kind', 'id', 'reason'],
+        properties: {
+          kind: { type: 'string' },
+          id: { type: 'string' },
+          reason: { type: 'string' }
+        }
+      }
+    },
+    parents: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['teamId', 'divisionId', 'leagueId'],
+        properties: {
+          teamId: { type: 'string' },
+          divisionId: { type: 'string' },
+          leagueId: { type: ['string', 'null'] }
+        }
+      }
+    },
+    leftDivisions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['teamId', 'divisionIds'],
+        properties: {
+          teamId: { type: 'string' },
+          divisionIds: {
+            type: 'array',
+            description: 'Every division the team played in and has left.',
+            items: { type: 'string' }
+          }
+        }
+      }
+    },
+    managedOnly: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['teamId', 'divisionId', 'playsInDivisionIds'],
+        properties: {
+          teamId: { type: 'string' },
+          divisionId: { type: 'string' },
+          playsInDivisionIds: {
+            type: 'array',
+            description:
+              'The division of the same season the team plays in. Empty when two divisions of that season manage it and it plays in neither.',
+            items: { type: 'string' }
+          }
+        }
+      }
+    }
+  }
+}
 const action = {
   type: 'object',
   required: ['operation', 'child', 'parent'],
@@ -321,6 +384,8 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
     '/parent-previews': {
       post: {
         summary: 'Review all management parent changes before consent',
+        description:
+          'A team attached to a division also plays in it. The `explanation` has a line for each effect, then for each division a team stops or starts playing in. A team that would play in two divisions of one season answers 409, unless the same batch takes it out of the other one.',
         security: [{ bearer: [] }],
         requestBody: body({
           type: 'object',
@@ -338,7 +403,7 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
           'Apply a current preview; either endpoint admin may unlink, attachment needs both sides',
         security: [{ bearer: [] }],
         description:
-          'Parent changes affect inherited roles only. Competition membership, schedules and results are preserved.',
+          'Parent changes affect inherited roles, and a team attached to a division also plays in it: its participation is added, or made active again. A team moved between two divisions of one season in one batch stops playing in the one it leaves; one that plays in another division of that season otherwise answers 409. Detaching alone leaves participation. Rosters, schedules and results are preserved.',
         requestBody: body({
           type: 'object',
           required: ['actions', 'expected'],
@@ -366,7 +431,8 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
           "A team's guardian invitation comes from a team (`sender`) whose administrator, coach or assistant sends it, about one of the team's players who has no guardian yet (403 `<player> has a guardian already. Ask them to invite another guardian.` once they have one, also when the invitee accepts), to an account or an email address, which is mailed; the invitee accepts. " +
           "A guardian's invitation has no `sender` and names somebody else as `guardian`: a guardian of the player invites another, by account or address, mailed the same way; the invitee accepts, while the sender is still a guardian. Anybody else sending one is refused (403). " +
           'A guardian request has no `sender` and names the signed-in user as `guardian`, who asks to be the guardian of a player on a team they can see; one approval suffices, read when it is given: from the player if their account signs in, from any guardian of the player, or, only while the player has no guardian, from an administrator, coach or assistant of a team the player plays on. Nobody approves their own request. ' +
-          "A player cannot be their own guardian (400), nobody invites themselves (400), and somebody who already guards the player is not asked again (409). The same guardian request still waiting (the same sender for the same player, the same guardian inviting the same account or address, or the same team inviting the same account or address for the same player) is answered with 200 and that request; nothing new is sent, and it counts once. The retry key of a guardian request, sent again, gets its first answer (201 or 200, the same body) and sends nothing again, unless the mail of the invitation failed, which it then sends; it is not authorized again, so it answers the same after the sender lost the team or the player left it. A user may have 5 guardian requests and guardian's invitations waiting, and after three of their requests are declined cannot ask again for 7 days (429 `rateLimited`); a team's invitations count toward neither, and a declined invitation never counts. Guardian requests are never resent.",
+          "A player cannot be their own guardian (400), nobody invites themselves (400), and somebody who already guards the player is not asked again (409). The same guardian request still waiting (the same sender for the same player, the same guardian inviting the same account or address, or the same team inviting the same account or address for the same player) is answered with 200 and that request; nothing new is sent, and it counts once. The retry key of a guardian request, sent again, gets its first answer (201 or 200, the same body) and sends nothing again, unless the mail of the invitation failed, which it then sends; it is not authorized again, so it answers the same after the sender lost the team or the player left it. A user may have 5 guardian requests and guardian's invitations waiting, and after three of their requests are declined cannot ask again for 7 days (429 `rateLimited`); a team's invitations count toward neither, and a declined invitation never counts. Guardian requests are never resent. " +
+          'An API key needs `people:write`, and sends what its owner may.',
         requestBody: body({
           oneOf: [
             relationship,
@@ -403,8 +469,10 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
     '/divisions/{divisionId}/memberships/{teamId}': {
       delete: {
         summary:
-          'Either endpoint admin ends competition membership, preserving all games and parent permissions',
+          'Either endpoint admin ends competition membership, and the division’s management of the team where there is any',
         security: [{ bearer: [] }],
+        description:
+          'A team a division manages always plays in it, so ending its competition membership also removes the division as its parent, and tells the administrators of both. A 409 when that would leave the team with no administrator, and neither changes. A membership that has already ended is left as it is. Rosters, games and results are preserved.',
         parameters: [parameter('divisionId'), parameter('teamId')],
         responses
       },
@@ -477,7 +545,18 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
         summary:
           'Node admin privately reviews ownership, custody and direct-admin cutover conflicts',
         security: [{ bearer: [] }],
-        responses
+        responses: {
+          ...responses,
+          200: {
+            description:
+              'The conflicts and parents of the cutover, and `managedOnly`: each team a division manages that does not play in it, because it has another division of that season. An administrator settles one by ending the other participation and adding the team to its division again, or by removing the management. `leftDivisions` is each team that has left every division it played in and has no choice: the cutover gives it no parent division, and it can be added to a division later. It is empty after the cutover. Neither list affects `ready`; a team in either still needs an active administrator, its own or one it inherits, and is a conflict without one.',
+            content: {
+              'application/json': {
+                schema: ownershipReport
+              }
+            }
+          }
+        }
       },
       post: {
         summary:
@@ -504,6 +583,8 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
             },
             choices: {
               type: 'array',
+              description:
+                'The parent divisions of a team, from those it plays or played in; an empty list is none. A team with no choice gets the divisions it plays in. One it has left becomes its parent only when it is named here, and the team then plays there again. A team that has left every division it played in gets none without a choice.',
               items: {
                 type: 'object',
                 required: ['teamId', 'parentDivisionIds'],
@@ -518,7 +599,25 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
             }
           }
         }),
-        responses
+        responses: {
+          ...responses,
+          200: {
+            description:
+              'The report of the GET, after the cutover. `alreadyApplied` is true when an earlier one had applied it, and this one changed no parent.',
+            content: {
+              'application/json': {
+                schema: {
+                  ...ownershipReport,
+                  required: [...ownershipReport.required, 'alreadyApplied'],
+                  properties: {
+                    ...ownershipReport.properties,
+                    alreadyApplied: { type: 'boolean' }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     '/me/notifications': {
@@ -646,6 +745,8 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
     paths[`/relationship-requests/{id}/${decision}`] = {
       post: {
         summary: `${decision} a relationship invitation with current authority`,
+        description:
+          'An API key needs `people:write`, and decides what its owner may.',
         security: [{ bearer: [] }],
         parameters: [parameter('id')],
         requestBody: body({

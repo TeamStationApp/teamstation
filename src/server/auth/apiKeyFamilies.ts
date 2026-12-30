@@ -56,10 +56,14 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'POST /leagues/{leagueId}/assessments/{assessmentId}/enrollment/commit',
     'GET /leagues/{leagueId}/assessments/{assessmentId}/results',
     'GET /leagues/{leagueId}/assessments/{assessmentId}/people',
+    // A player's birth date in the league, for its administrators alone.
+    'GET /leagues/{leagueId}/player-registrations/{userId}',
+    'PUT /leagues/{leagueId}/player-registrations/{userId}',
     'GET /leagues/{leagueId}/drafts',
     'POST /leagues/{leagueId}/drafts',
     'GET /leagues/{leagueId}/drafts/{draftId}',
     'GET /leagues/{leagueId}/drafts/{draftId}/choices',
+    'GET /leagues/{leagueId}/drafts/{draftId}/divisions',
     'PATCH /leagues/{leagueId}/drafts/{draftId}',
     'POST /leagues/{leagueId}/drafts/{draftId}/announcements/preview',
     'POST /leagues/{leagueId}/drafts/{draftId}/announcements/send',
@@ -78,6 +82,7 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'PUT /seasons/{seasonId}/division-order',
     'GET /seasons/{seasonId}/players',
     'POST /seasons/{seasonId}/players',
+    'PATCH /seasons/{seasonId}/players',
     'DELETE /seasons/{seasonId}/players/{userId}'
   ],
   division: [
@@ -251,8 +256,24 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'GET /invites',
     'POST /invites',
     'DELETE /invites/{id}',
-    // Read only: linking and unlinking a guardian is `KEPT_REFUSED`.
-    'GET /teams/{teamId}/players/{userId}/guardians'
+    // Read only: setting and removing a guardian here is `KEPT_REFUSED`. A
+    // relationship request can ask for one, or invite one.
+    'GET /teams/{teamId}/players/{userId}/guardians',
+    'POST /relationship-requests',
+    'POST /relationship-requests/{id}/accept',
+    'POST /relationship-requests/{id}/decline',
+    'POST /relationship-requests/{id}/withdraw',
+    'POST /relationship-requests/{id}/resend',
+    // Finding people, and other people's accounts, which each route keeps for
+    // a node administrator.
+    'GET /users',
+    'GET /users/{userId}/account',
+    'PUT /users/{userId}/account/name',
+    'PUT /users/{userId}/account/photo',
+    'DELETE /users/{userId}/account/photo',
+    'PUT /users/{userId}/account/catalog-picture',
+    'GET /users/{userId}/administration',
+    'PATCH /users/{userId}/administration'
   ],
   venue: [
     'GET /venues',
@@ -337,9 +358,9 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
  * What no key may call, whatever it holds. `*` is any method, and a path
  * ending `/**` is that path and everything below it. These belong to the
  * signed-in person, or to the node: who they are and how they sign in, their
- * age and SafeSport settings, a player's private birth date in a league, whom
- * a child is linked to, chat, which only their own devices can read, and the
- * node's administration.
+ * age and SafeSport settings, setting a child's guardian without a request,
+ * chat, which only their own devices can read, and the node's own settings
+ * and activity.
  */
 export const KEPT_REFUSED: readonly string[] = [
   // Signing in and out, TV pairing, OAuth approvals and join codes.
@@ -353,16 +374,13 @@ export const KEPT_REFUSED: readonly string[] = [
   // Age and SafeSport.
   '* /me/account/age',
   'PUT /people/{userId}/age',
-  '* /leagues/{leagueId}/player-registrations/{userId}',
   'PUT /manage/league/{leagueId}/safesport',
-  // Linking a guardian, or anybody to anybody.
+  // Setting or removing a guardian at once, with nobody asked.
   'POST /teams/{teamId}/players/{userId}/guardians',
   'DELETE /teams/{teamId}/players/{userId}/guardians/{guardianId}',
-  '* /relationship-requests/**',
   '* /chat/**',
   // The node and the site.
   '* /admin/**',
-  '* /users/**',
   '* /node/jev-key',
   '* /node/logins',
   '* /node/mail',

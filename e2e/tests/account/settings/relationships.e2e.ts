@@ -165,7 +165,10 @@ export default defineHarness({
           expect(await active(ctx, ids.divisionA, ids.standaloneTeam)).equals(
             true
           )
-          expect(await parents(opened, ids.teamA)).lengthOf(2)
+          // The division managed the team too, and that ended with it.
+          expect(
+            (await parents(opened, ids.teamA)).map(row => row.id)
+          ).deep.equals([ids.leagueA])
           const division = await api(web, 'GET', `/divisions/${ids.divisionA}`)
           expect(division.body.games).lengthOf(3)
         }
@@ -238,8 +241,12 @@ export default defineHarness({
         expect: [{ text: literal(leave), absent: true }],
         readBack: async () => {
           const updated = await api(web, 'GET', `/teams/${ids.teamA}`)
-          // Its parents, its other division and its scheduled game stay.
-          expect(updated.body.parents).deep.equals(before)
+          // The division managed the team, and that ended with it. Its other
+          // parents, its other division and its scheduled game stay.
+          expect(before.some(row => row.id === ids.divisionA)).equals(true)
+          expect(updated.body.parents).deep.equals(
+            before.filter(row => row.id !== ids.divisionA)
+          )
           expect(
             (updated.body.participatingDivisions as Array<{ id: string }>).some(
               division => division.id === ids.playoffs
