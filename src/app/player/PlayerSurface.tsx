@@ -198,8 +198,9 @@ export interface PlayerSurfaceProps {
    * The moment a switch of angle is taking the card to, on the wall clock,
    * until the new angle's player has been sent there: the label and the
    * playhead hold it, rather than reading the new player's opening frame.
+   * Read as the card draws, which a drag does without the page.
    */
-  holdWallMs?: number | null
+  holdWall?: () => number | null
   children: React.ReactNode
 }
 
@@ -245,7 +246,7 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
     onClock,
     onViewerSeek,
     handle,
-    holdWallMs = null,
+    holdWall,
     children
   } = props
   const theme = useTheme()
@@ -940,8 +941,7 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
       : parked != null
         ? (cursor.at() ?? lineWindow.fromMs)
         : (onGame.mapping.wallAt(place.at) ?? lineWindow.fromMs)
-  const shownAt =
-    aimed ?? (onGame != null && holdWallMs != null ? holdWallMs : lineNow)
+  const shownAt = aimed ?? (onGame == null ? null : holdWall?.()) ?? lineNow
   const leftLabel =
     onGame == null ? clock(shownAt) : gameLabel(shownAt - onGame.zeroMs)
   const rightLabel =

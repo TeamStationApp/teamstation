@@ -208,6 +208,13 @@ describe('the video a game page is playing, as its list refreshes', function () 
         moments.push([videoId, moment.gameAt ?? moment.at ?? 0])
     )
     await until(() => document.querySelector('video') != null)
+    // Loaded, it has a place of its own: one still loading joins the other
+    // angle at its live point.
+    await act(async () => {
+      document
+        .querySelector('video')!
+        .dispatchEvent(new window.Event('loadedmetadata'))
+    })
     await change()
     await until(() => readsAfter() >= 1)
     await wait(100)

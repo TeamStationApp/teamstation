@@ -4,6 +4,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { type BoardStep, TeamStationClient } from '../../../common/api'
+import { HttpError } from '../../../common/errors'
 import type { WallTimeline } from '../../../common/wallTimeline'
 import { fakeClock, fakeSockets } from '../../../test/fakeScoreboardSocket'
 import {
@@ -291,6 +292,58 @@ describe('the live wall timeline (U36)', function () {
     rereadWallTimeline('v1')
     await flush()
     expect(asks('v1')).equals(4)
+  })
+
+  it('asks for a settled video’s points until they answer, and not once refused', async function () {
+    const { server, client, clock, out } = setup()
+    const read = client.wallTimeline.bind(client)
+    let failure: HttpError | null = null
+    let asks = 0
+    client.wallTimeline = async (...asked) => {
+      asks += 1
+      if (failure != null) throw failure
+      return await read(...asked)
+    }
+    server.timelines.set('v1', wallTimelineOf([[0, OVERLAY_T0]], false))
+    await render(
+      <Timelines
+        client={client}
+        videos={[{ id: 'v1', live: false }]}
+        schedule={clock.schedule}
+        out={out}
+      />
+    )
+    await flush()
+    const final: Array<[number, number]> = [
+      [0, OVERLAY_T0],
+      [900, OVERLAY_T0 + 5000]
+    ]
+    server.timelines.set('v1', wallTimelineOf(final, false))
+    failure = new HttpError('offline', 'No signal')
+    rereadWallTimeline('v1')
+    await flush()
+    expect(asks).equals(2)
+    // The first wait, at its longest; then twice that, failing again.
+    await advance(clock, WALL_POLL_MS * 1.25)
+    await flush()
+    expect(asks).equals(3)
+    failure = null
+    await advance(clock, WALL_POLL_MS * 2.5)
+    await flush()
+    expect(asks).equals(4)
+    expect(out.current.v1?.anchors).deep.equals(final)
+    // Answered: nothing more is owed.
+    await advance(clock, WALL_POLL_MS * 20)
+    await flush()
+    expect(asks).equals(4)
+    // Refused, it would be refused again.
+    failure = new HttpError('forbidden', 'No')
+    rereadWallTimeline('v1')
+    await flush()
+    await advance(clock, WALL_POLL_MS * 20)
+    await flush()
+    expect(asks).equals(5)
+    expect(out.current.v1?.anchors).deep.equals(final)
   })
 
   it('leaves a video it still polls to its next poll', async function () {

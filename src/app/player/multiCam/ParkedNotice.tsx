@@ -3,7 +3,6 @@ import { View } from 'react-native'
 import Animated, {
   cancelAnimation,
   Easing,
-  ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
   withTiming
@@ -27,12 +26,11 @@ function clamped(progress: number): number {
  * How the notice comes and goes: the app's fade for what appears over a view
  * (`AppNavCapsule.tsx`'s `FadeIn.duration(160)` and `FadeOut.duration(120)`),
  * on the curve Reanimated's `FadeIn` and `FadeOut` run, which eases to a stop
- * and never passes its end. It changes opacity only, so Reduce Motion keeps
- * it: there is no movement to drop.
+ * and never passes its end.
  */
 export const PARKED_FADE = {
-  in: { duration: 160, easing: clamped, reduceMotion: ReduceMotion.Never },
-  out: { duration: 120, easing: clamped, reduceMotion: ReduceMotion.Never }
+  in: { duration: 160, easing: clamped },
+  out: { duration: 120, easing: clamped }
 }
 
 /**

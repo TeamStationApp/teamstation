@@ -23,6 +23,7 @@ import {
   watchArrival
 } from '../../test/fadeSamples'
 import { type FrameClock, installFrameClock } from '../../test/frameClock'
+import { normalMotion } from '../../test/normalMotion'
 import {
   boardStep,
   layOutBoards,
@@ -777,51 +778,55 @@ describe('the grid on the game clock (M4)', function () {
     )
   })
 
-  it('fades a tile’s notice in from nothing, and out before it goes once its picture is there', async function () {
-    const arrival = watchArrival('[data-testid="parkedNotice"]')
-    let frames: FrameClock | undefined
-    try {
-      // In b's first span, before its player has a picture.
-      await grid({
-        width: 1280,
-        height: 720,
-        gameId: 'g1',
-        playable: true,
-        ids: ['b'],
-        audioId: 'b',
-        atMs: T0 + 120_000,
-        gameClock: clock,
-        timelines: holedB
-      })
-      const notice = arrival.node()!
-      expect(arrival.opacity(), 'as it arrives').equals(0)
-      const rising = await opacityUntil(notice, 1, 2000)
-      expectFadeToward([0, ...rising], 0, 1, false)
-      expect(opacityOf(notice)).equals(1)
-      // The picture arrives: the notice is gone at once for what reads it,
-      // and fades from the tile frame by frame.
-      frames = installFrameClock()
-      const [video] = document.querySelectorAll('video')
-      await act(async () => {
-        for (const [name, value] of [
-          ['readyState', 4],
-          ['buffered', { length: 1, start: () => 0, end: () => 600 }]
-        ] as const)
-          Object.defineProperty(video, name, { configurable: true, value })
-        video.dispatchEvent(new window.Event('loadedmetadata'))
-        video.dispatchEvent(new window.Event('loadeddata'))
-      })
-      expect(document.querySelector('[data-testid="parkedNotice"]')).equals(
-        null
-      )
-      expect(notice.isConnected).equals(true)
-      const { seen, gone } = await opacityByFrame(notice, frames, 14)
-      expectFadeToward([1, ...seen], 1, 0)
-      expect(gone).equals(true)
-    } finally {
-      arrival.stop()
-      frames?.restore()
-    }
+  describe('with its motion', function () {
+    normalMotion()
+
+    it('fades a tile’s notice in from nothing, and out before it goes once its picture is there', async function () {
+      const arrival = watchArrival('[data-testid="parkedNotice"]')
+      let frames: FrameClock | undefined
+      try {
+        // In b's first span, before its player has a picture.
+        await grid({
+          width: 1280,
+          height: 720,
+          gameId: 'g1',
+          playable: true,
+          ids: ['b'],
+          audioId: 'b',
+          atMs: T0 + 120_000,
+          gameClock: clock,
+          timelines: holedB
+        })
+        const notice = arrival.node()!
+        expect(arrival.opacity(), 'as it arrives').equals(0)
+        const rising = await opacityUntil(notice, 1, 2000)
+        expectFadeToward([0, ...rising], 0, 1, false)
+        expect(opacityOf(notice)).equals(1)
+        // The picture arrives: the notice is gone at once for what reads it,
+        // and fades from the tile frame by frame.
+        frames = installFrameClock()
+        const [video] = document.querySelectorAll('video')
+        await act(async () => {
+          for (const [name, value] of [
+            ['readyState', 4],
+            ['buffered', { length: 1, start: () => 0, end: () => 600 }]
+          ] as const)
+            Object.defineProperty(video, name, { configurable: true, value })
+          video.dispatchEvent(new window.Event('loadedmetadata'))
+          video.dispatchEvent(new window.Event('loadeddata'))
+        })
+        expect(document.querySelector('[data-testid="parkedNotice"]')).equals(
+          null
+        )
+        expect(notice.isConnected).equals(true)
+        const { seen, gone } = await opacityByFrame(notice, frames, 14)
+        expectFadeToward([1, ...seen], 1, 0)
+        expect(gone).equals(true)
+      } finally {
+        arrival.stop()
+        frames?.restore()
+      }
+    })
   })
 })
 

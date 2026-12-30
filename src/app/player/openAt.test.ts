@@ -37,6 +37,14 @@ describe('where a resume goes once the viewer has moved', function () {
         window: { fromMs: wallMs - 5000, toMs: wallMs + 4000 }
       })
     ).deep.equals({ videoId: 'v1', wallMs: wallMs + 4000 })
+    // The server's own place for it moves by as much.
+    expect(
+      movedTo({ ...from, placedSec: 4 }, { stepSec: 10, window: null })
+    ).deep.equals({ videoId: 'v1', wallMs: wallMs + 10_000, placedSec: 14 })
+    expect(
+      movedTo({ ...from, placedSec: 4 }, { stepSec: -10, window: null })
+        .placedSec
+    ).equals(0)
     const second = { videoId: 'v1', sec: 8 }
     expect(movedTo(second, { stepSec: 10, window: null }).sec).equals(18)
     expect(movedTo(second, { stepSec: -10, window: null }).sec).equals(0)

@@ -158,6 +158,12 @@ describe('actual app game return navigation', () => {
         media.pause = () => undefined
         const video = document.querySelector('video')!
         expect(video).not.equals(null)
+        // It loads, lands the link's moment, and has gone on since.
+        await act(async () => {
+          video.dispatchEvent(new window.Event('loadedmetadata'))
+        })
+        expect(video.currentTime).equals(37)
+        plays = 0
         Object.defineProperty(video, 'paused', {
           configurable: true,
           value: !playing

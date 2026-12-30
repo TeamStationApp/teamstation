@@ -3,10 +3,10 @@ import { useEffect, useRef, useState } from 'react'
 import type { TeamStationClient } from '../../../common/api'
 import type { WallTimeline } from '../../../common/wallTimeline'
 import { realSchedule, type Schedule } from '../../scoreboard/scoreboardSocket'
+import { retryable, retryDelayMs, WALL_POLL_MS } from '../readRetry'
 import { appendPoll, pollAfter } from './wallTimeline'
 
-/** How often a live video's timeline is asked for the points it has gained. */
-export const WALL_POLL_MS = 4000
+export { WALL_POLL_MS }
 
 /** One video whose timeline is wanted, and whether it is streaming now. */
 export interface TimelineWanted {
@@ -39,7 +39,8 @@ export function rereadWallTimeline(videoId: string): void {
  * whose `live` changes is fetched again whole as well, which is the other
  * way a player learns the stream ended. The points may still be the live
  * ones then: it is fetched once more as the game clock says they are the
- * recording's own (`rereadWallTimeline`).
+ * recording's own (`rereadWallTimeline`), and asked again until it answers:
+ * nothing else would replace them while the viewer stays.
  *
  * A video's timeline is missing until it has been fetched, and stays missing
  * when it cannot be: no board is drawn over a picture nobody can place.
@@ -53,6 +54,8 @@ export function useWallTimelines(
   const key = videos.map(video => `${video.id}:${String(video.live)}`).join(',')
   const wanted = useRef(videos)
   wanted.current = videos
+  const shown = useRef(timelines)
+  shown.current = timelines
 
   useEffect(() => {
     let done = false
@@ -69,14 +72,18 @@ export function useWallTimelines(
       let due = false
       /** The points changed while a whole read was out: read once more. */
       let owed = false
+      /** The points held are out of date until a whole read answers. */
+      let stale = shown.current[id] != null
+      /** Such reads failed in a row. */
+      let failures = 0
       let asking = false
-      const later = (run: () => Promise<void>): void => {
+      const later = (run: () => Promise<void>, ms = WALL_POLL_MS): void => {
         due = true
         cancels.push(
           schedule(() => {
             due = false
             run().catch(() => undefined)
-          }, WALL_POLL_MS)
+          }, ms)
         )
       }
       const whole = async (): Promise<void> => {
@@ -91,12 +98,21 @@ export function useWallTimelines(
         try {
           const timeline = await client.wallTimeline(id)
           if (done) return
+          // Changed while this was out: the read owed after it answers that.
+          if (!owed) stale = false
+          failures = 0
           put(id, timeline)
           if (timeline.live) later(poll)
-        } catch {
-          // A stream that is meant to be live is worth asking again; a
-          // recording that cannot be placed is not going to change.
-          if (!done && live) later(whole)
+        } catch (error) {
+          if (done) return
+          // A stream that is meant to be live is worth asking again, and so
+          // are points that have been replaced; a recording that cannot be
+          // placed is not going to change.
+          if (live) later(whole)
+          else if (stale && retryable(error)) {
+            failures += 1
+            later(whole, retryDelayMs(failures, error))
+          }
         }
       }
       const poll = async (): Promise<void> => {
@@ -107,6 +123,7 @@ export function useWallTimelines(
           if (done) return
           if (!polled.live) {
             due = false
+            stale = true
             await whole()
             return
           }
@@ -117,6 +134,7 @@ export function useWallTimelines(
         if (!done) later(poll)
       }
       rereads.set(id, () => {
+        stale = true
         if (asking) owed = true
         else if (!due) whole().catch(() => undefined)
       })

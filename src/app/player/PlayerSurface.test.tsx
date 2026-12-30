@@ -23,6 +23,7 @@ import {
   watchArrival
 } from '../../test/fadeSamples'
 import { type FrameClock, installFrameClock } from '../../test/frameClock'
+import { normalMotion } from '../../test/normalMotion'
 import {
   boardStep,
   layOutBoards,
@@ -1714,7 +1715,7 @@ describe('the card on the game clock (M4)', function () {
                 moves += 1
                 return options.taken?.(move) ?? false
               }}
-              holdWallMs={hold}
+              holdWall={() => hold}
             >
               <div data-testid="picture" />
             </PlayerSurface>
@@ -1966,40 +1967,44 @@ describe('the card on the game clock (M4)', function () {
     expect(getComputedStyle(words).justifyContent).equals('flex-end')
   })
 
-  it('fades the notice in from nothing as the card parks, and out before it goes at the hand-back', async function () {
-    const card = await gameCard({
-      clock: twoAngles,
-      videoId: 'b',
-      mapping: bMapping,
-      at: 10,
-      duration: 210
+  describe('with its motion', function () {
+    normalMotion()
+
+    it('fades the notice in from nothing as the card parks, and out before it goes at the hand-back', async function () {
+      const card = await gameCard({
+        clock: twoAngles,
+        videoId: 'b',
+        mapping: bMapping,
+        at: 10,
+        duration: 210
+      })
+      const arrival = watchArrival('[data-testid="parkedNotice"]')
+      let frames: FrameClock | undefined
+      try {
+        // Before `b` starts: parked.
+        await card.scrubTo(along(Z + 10_000))
+        expect(card.notice()).equals(lstrings.angles_not_recording_yet)
+        const notice = arrival.node()!
+        expect(arrival.opacity(), 'as it arrives').equals(0)
+        const rising = await opacityUntil(notice, 1, 2000)
+        expectFadeToward([0, ...rising], 0, 1, false)
+        expect(rising.at(-1)).equals(1)
+        // Back into `b`'s picture: the notice is gone at once for what reads
+        // it, and fades from the picture frame by frame.
+        frames = installFrameClock()
+        await card.scrubTo(along(Z + 60_000))
+        expect(card.notice()).equals(null)
+        expect(notice.isConnected).equals(true)
+        expect(opacityOf(notice)).equals(1)
+        expect(notice.textContent).equals(lstrings.angles_not_recording_yet)
+        const { seen, gone } = await opacityByFrame(notice, frames, 14)
+        expectFadeToward([1, ...seen], 1, 0)
+        expect(gone).equals(true)
+      } finally {
+        arrival.stop()
+        frames?.restore()
+      }
     })
-    const arrival = watchArrival('[data-testid="parkedNotice"]')
-    let frames: FrameClock | undefined
-    try {
-      // Before `b` starts: parked.
-      await card.scrubTo(along(Z + 10_000))
-      expect(card.notice()).equals(lstrings.angles_not_recording_yet)
-      const notice = arrival.node()!
-      expect(arrival.opacity(), 'as it arrives').equals(0)
-      const rising = await opacityUntil(notice, 1, 2000)
-      expectFadeToward([0, ...rising], 0, 1, false)
-      expect(rising.at(-1)).equals(1)
-      // Back into `b`'s picture: the notice is gone at once for what reads
-      // it, and fades from the picture frame by frame.
-      frames = installFrameClock()
-      await card.scrubTo(along(Z + 60_000))
-      expect(card.notice()).equals(null)
-      expect(notice.isConnected).equals(true)
-      expect(opacityOf(notice)).equals(1)
-      expect(notice.textContent).equals(lstrings.angles_not_recording_yet)
-      const { seen, gone } = await opacityByFrame(notice, frames, 14)
-      expectFadeToward([1, ...seen], 1, 0)
-      expect(gone).equals(true)
-    } finally {
-      arrival.stop()
-      frames?.restore()
-    }
   })
 
   it('says “Not recording yet” before the angle starts, and “Stopped recording” after it ends', async function () {

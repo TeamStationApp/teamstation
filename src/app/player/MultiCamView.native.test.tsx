@@ -22,6 +22,7 @@ import {
   watchArrival
 } from '../../test/fadeSamples'
 import { type FrameClock, installFrameClock } from '../../test/frameClock'
+import { normalMotion } from '../../test/normalMotion'
 import {
   boardStep,
   layOutBoards,
@@ -560,126 +561,134 @@ describe('the phone’s grid on the game clock (M4)', function () {
     )
   })
 
-  it('cross-fades a tile’s notice when its words change while it is up', async function () {
-    let answer:
-      | ((found: Awaited<ReturnType<TeamStationClient['playback']>>) => void)
-      | undefined
-    let frames: FrameClock | undefined
-    try {
-      // In b's first span, its address not yet answered: the loading words.
-      await grid({
-        Grid: PhoneGrid,
-        width: 402,
-        height: 874,
-        ids: ['b'],
-        atMs: T0 + 120_000,
-        gameClock: clock,
-        unmoved: true,
-        playback: async () =>
-          await new Promise(resolve => {
-            answer = resolve
-          })
-      })
-      const up = document.querySelector<HTMLElement>(
-        '[data-testid="parkedNotice"]'
-      )!
-      const before = up.textContent ?? ''
-      expect(before).not.equals('')
-      expect(before).not.equals(lstrings.game_video_unavailable)
-      await opacityUntil(up, 1, 2000)
-      expect(opacityOf(up)).equals(1)
-      // The server has no copy to play: the words change, the notice stays.
-      frames = installFrameClock(performance.now())
-      await act(async () => {
-        answer!({
-          videoId: 'b',
-          storage: 'spaces',
-          url: null,
-          expiresAt: null,
-          durationSec: 600,
-          unavailable: true
+  describe('with its motion', function () {
+    normalMotion()
+
+    it('cross-fades a tile’s notice when its words change while it is up', async function () {
+      let answer:
+        | ((found: Awaited<ReturnType<TeamStationClient['playback']>>) => void)
+        | undefined
+      let frames: FrameClock | undefined
+      try {
+        // In b's first span, its address not yet answered: the loading words.
+        await grid({
+          Grid: PhoneGrid,
+          width: 402,
+          height: 874,
+          ids: ['b'],
+          atMs: T0 + 120_000,
+          gameClock: clock,
+          unmoved: true,
+          playback: async () =>
+            await new Promise(resolve => {
+              answer = resolve
+            })
         })
-      })
-      await settle(60)
-      expect(
-        document.querySelector('[data-testid="parkedNotice"]'),
-        'the same notice'
-      ).equals(up)
-      expect(up.textContent).equals(lstrings.game_video_unavailable)
-      expect(opacityOf(up)).equals(1)
-      const wordsOf = (scope: ParentNode, text: string): HTMLElement =>
-        [...scope.querySelectorAll<HTMLElement>('div')].find(
-          node => node.textContent === text && node.children.length === 0
+        const up = document.querySelector<HTMLElement>(
+          '[data-testid="parkedNotice"]'
         )!
-      const now = wordsOf(up, lstrings.game_video_unavailable)
-      const old = wordsOf(document, before)
-      expect(up.contains(old)).equals(false)
-      expect(opacityOf(now), 'the new words, as they arrive').equals(0)
-      expect(opacityOf(old), 'the old words, as they start to go').equals(1)
-      const { seen: going, gone } = await opacityByFrame(old, frames, 14)
-      expectFadeToward([1, ...going], 1, 0)
-      expect(gone).equals(true)
-      // The new words' fade in is the longer (160 ms to 120 ms).
-      await act(async () => {
-        frames!.advance(64)
-      })
-      expect(opacityOf(now)).equals(1)
-      expect(opacityOf(up)).equals(1)
-    } finally {
-      frames?.restore()
-    }
+        const before = up.textContent ?? ''
+        expect(before).not.equals('')
+        expect(before).not.equals(lstrings.game_video_unavailable)
+        await opacityUntil(up, 1, 2000)
+        expect(opacityOf(up)).equals(1)
+        // The server has no copy to play: the words change, the notice stays.
+        frames = installFrameClock(performance.now())
+        await act(async () => {
+          answer!({
+            videoId: 'b',
+            storage: 'spaces',
+            url: null,
+            expiresAt: null,
+            durationSec: 600,
+            unavailable: true
+          })
+        })
+        await settle(60)
+        expect(
+          document.querySelector('[data-testid="parkedNotice"]'),
+          'the same notice'
+        ).equals(up)
+        expect(up.textContent).equals(lstrings.game_video_unavailable)
+        expect(opacityOf(up)).equals(1)
+        const wordsOf = (scope: ParentNode, text: string): HTMLElement =>
+          [...scope.querySelectorAll<HTMLElement>('div')].find(
+            node => node.textContent === text && node.children.length === 0
+          )!
+        const now = wordsOf(up, lstrings.game_video_unavailable)
+        const old = wordsOf(document, before)
+        expect(up.contains(old)).equals(false)
+        expect(opacityOf(now), 'the new words, as they arrive').equals(0)
+        expect(opacityOf(old), 'the old words, as they start to go').equals(1)
+        const { seen: going, gone } = await opacityByFrame(old, frames, 14)
+        expectFadeToward([1, ...going], 1, 0)
+        expect(gone).equals(true)
+        // The new words' fade in is the longer (160 ms to 120 ms).
+        await act(async () => {
+          frames!.advance(64)
+        })
+        expect(opacityOf(now)).equals(1)
+        expect(opacityOf(up)).equals(1)
+      } finally {
+        frames?.restore()
+      }
+    })
   })
 
-  it('fades a tile’s notice in from nothing, and out before it goes once its picture is there', async function () {
-    const arrival = watchArrival('[data-testid="parkedNotice"]')
-    let frames: FrameClock | undefined
-    try {
-      // In b's first span, before its player has a picture.
-      await grid({
-        Grid: PhoneGrid,
-        width: 402,
-        height: 874,
-        playable: true,
-        ids: ['b'],
-        atMs: T0 + 120_000,
-        gameClock: clock,
-        timelines: {
-          b: [
-            [0, T0 + 90_000],
-            [100_000, T0 + 198_000]
-          ]
-        },
-        unmoved: true
-      })
-      const notice = arrival.node()!
-      expect(arrival.opacity(), 'as it arrives').equals(0)
-      const rising = await opacityUntil(notice, 1, 2000)
-      expectFadeToward([0, ...rising], 0, 1, false)
-      expect(opacityOf(notice)).equals(1)
-      // The picture arrives: the notice is gone at once for what reads it,
-      // and fades from the tile frame by frame.
-      frames = installFrameClock()
-      const [video] = document.querySelectorAll('video')
-      await act(async () => {
-        for (const [name, value] of [
-          ['readyState', 4],
-          ['buffered', { length: 1, start: () => 0, end: () => 600 }]
-        ] as const)
-          Object.defineProperty(video, name, { configurable: true, value })
-        video.dispatchEvent(new window.Event('loadedmetadata'))
-        video.dispatchEvent(new window.Event('loadeddata'))
-      })
-      expect(document.querySelector('[data-testid="parkedNotice"]')).equals(
-        null
-      )
-      expect(notice.isConnected).equals(true)
-      const { seen, gone } = await opacityByFrame(notice, frames, 14)
-      expectFadeToward([1, ...seen], 1, 0)
-      expect(gone).equals(true)
-    } finally {
-      arrival.stop()
-      frames?.restore()
-    }
+  describe('with its motion', function () {
+    normalMotion()
+
+    it('fades a tile’s notice in from nothing, and out before it goes once its picture is there', async function () {
+      const arrival = watchArrival('[data-testid="parkedNotice"]')
+      let frames: FrameClock | undefined
+      try {
+        // In b's first span, before its player has a picture.
+        await grid({
+          Grid: PhoneGrid,
+          width: 402,
+          height: 874,
+          playable: true,
+          ids: ['b'],
+          atMs: T0 + 120_000,
+          gameClock: clock,
+          timelines: {
+            b: [
+              [0, T0 + 90_000],
+              [100_000, T0 + 198_000]
+            ]
+          },
+          unmoved: true
+        })
+        const notice = arrival.node()!
+        expect(arrival.opacity(), 'as it arrives').equals(0)
+        const rising = await opacityUntil(notice, 1, 2000)
+        expectFadeToward([0, ...rising], 0, 1, false)
+        expect(opacityOf(notice)).equals(1)
+        // The picture arrives: the notice is gone at once for what reads it,
+        // and fades from the tile frame by frame.
+        frames = installFrameClock()
+        const [video] = document.querySelectorAll('video')
+        await act(async () => {
+          for (const [name, value] of [
+            ['readyState', 4],
+            ['buffered', { length: 1, start: () => 0, end: () => 600 }]
+          ] as const)
+            Object.defineProperty(video, name, { configurable: true, value })
+          video.dispatchEvent(new window.Event('loadedmetadata'))
+          video.dispatchEvent(new window.Event('loadeddata'))
+        })
+        expect(document.querySelector('[data-testid="parkedNotice"]')).equals(
+          null
+        )
+        expect(notice.isConnected).equals(true)
+        const { seen, gone } = await opacityByFrame(notice, frames, 14)
+        expectFadeToward([1, ...seen], 1, 0)
+        expect(gone).equals(true)
+      } finally {
+        arrival.stop()
+        frames?.restore()
+      }
+    })
   })
 })
 

@@ -2,7 +2,6 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { ReduceMotion } from 'react-native-reanimated'
 
 import {
   expectFadeToward,
@@ -10,11 +9,13 @@ import {
   opacityOf
 } from '../../../test/fadeSamples'
 import { type FrameClock, installFrameClock } from '../../../test/frameClock'
+import { normalMotion } from '../../../test/normalMotion'
 import { lstrings } from '../../locales/strings'
 import { ThemeProvider } from '../../theme/ThemeContext'
 import { PARKED_FADE, ParkedNotice } from './ParkedNotice'
 
 describe('ParkedNotice', function () {
+  normalMotion()
   let root: Root | undefined
   let host: HTMLDivElement
   let clock: FrameClock | undefined
@@ -50,11 +51,9 @@ describe('ParkedNotice', function () {
   const shown = (): HTMLElement | null =>
     host.querySelector<HTMLElement>('[data-testid="parkedNotice"]')
 
-  it('fades on the app’s overlay timing, easing to a stop and kept under Reduce Motion', function () {
+  it('fades on the app’s overlay timing, easing to a stop', function () {
     expect(PARKED_FADE.in.duration).equals(160)
     expect(PARKED_FADE.out.duration).equals(120)
-    expect(PARKED_FADE.in.reduceMotion).equals(ReduceMotion.Never)
-    expect(PARKED_FADE.out.reduceMotion).equals(ReduceMotion.Never)
     const { easing } = PARKED_FADE.in
     expect(easing(0)).equals(0)
     expect(easing(1)).closeTo(1, 1e-12)
