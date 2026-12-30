@@ -237,17 +237,27 @@ export interface Picture {
 /** The columns kept of each frame, as shares of the picture's width. */
 export const COLUMNS = [0.1, 0.25, 0.4, 0.5, 0.6, 0.75, 0.9]
 
-/** Every frame of a recording, as its `COLUMNS`, each a few pixels wide. */
+/** How a recording is read: with FFmpeg, or a stand-in. */
+const FILM = { videoSize, frameTimes, eachGrayFrame }
+
+/**
+ * The frames of a recording, as its `COLUMNS`, each a few pixels wide: every
+ * one, or those `wanted` takes by when each was drawn and when the next was.
+ */
 export async function picturesOf(
   file: string,
-  shares: number[] = COLUMNS
+  shares: number[] = COLUMNS,
+  wanted: (at: number, until: number) => boolean = () => true,
+  film: typeof FILM = FILM
 ): Promise<{ pictures: Picture[]; width: number; height: number }> {
-  const size = videoSize(file)
-  const times = frameTimes(file)
+  const size = film.videoSize(file)
+  const times = film.frameTimes(file)
   const pictures: Picture[] = []
-  await eachGrayFrame(file, size, (frame, n) => {
+  await film.eachGrayFrame(file, size, (frame, n) => {
+    const at = times[Math.min(n, times.length - 1)]
+    if (!wanted(at, times[n + 1] ?? Infinity)) return
     pictures.push({
-      at: times[Math.min(n, times.length - 1)],
+      at,
       columns: shares.map(share => columnOf(frame, share))
     })
   })
