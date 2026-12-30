@@ -316,6 +316,7 @@ async function liveTiles(ctx: HarnessContext): Promise<void> {
       status => status.events.some(event => event.event === 'stall'),
       { timeoutMs: STALL.at * 1000 + 60_000 }
     )
+    const stoppedAt = Date.now()
     const states: string[] = []
     /** Angle 2's newest footage, as its player sees it, through the stop. */
     const ends: number[] = []
@@ -337,11 +338,37 @@ async function liveTiles(ctx: HarnessContext): Promise<void> {
     // The camera really stopped: its playlist grew by no more than the
     // segments already on their way.
     expect(ends.at(-1)! - ends[0], 'angle 2 stopped publishing').lessThan(10)
-    // Back: it rejoins.
+    // Back: what the camera owed arrives, and its tile plays on into it, still
+    // without a seek since the camera stopped.
+    await untilBroadcast(
+      pw.media,
+      second.id,
+      "angle 2's camera going on",
+      status => status.events.some(event => event.event === 'resumed'),
+      { timeoutMs: 60_000 }
+    )
+    const newest = ends.at(-1)!
     await page.waitForFunction(
-      `(() => { const tile = ${GRID_VIDEOS}[1].closest('[data-tile-state]'); return tile != null && tile.getAttribute('data-tile-state') === 'playing' })()`,
+      `(() => {
+        const v = ${GRID_VIDEOS}[1]
+        return v.seekable.length > 0 &&
+          v.seekable.end(v.seekable.length - 1) > ${newest + 10} &&
+          v.currentTime > ${newest + 1}
+      })()`,
       { timeout: 90_000 }
     )
+    const rejoined = (await read(web, Date.now() - stoppedAt))[1]
+    pw.say('E7 angle 2 back', {
+      newest: rejoined.seekableEnd,
+      at: rejoined.currentTime,
+      state: rejoined.state
+    })
+    expect(rejoined.state, 'angle 2 once its camera is back').equals('playing')
+    expect(rejoined.paused, 'angle 2 plays on').equals(false)
+    expect(
+      rejoined.seekingPerSec,
+      'angle 2 never sought since its camera stopped'
+    ).equals(0)
   } finally {
     await V.stop()
   }
