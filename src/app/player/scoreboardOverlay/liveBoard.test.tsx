@@ -346,6 +346,68 @@ describe('the live wall timeline (U36)', function () {
     expect(out.current.v1?.anchors).deep.equals(final)
   })
 
+  it('asks at once for points that settle while a failed read waits its turn, and only once', async function () {
+    const { server, client, clock, out } = setup()
+    const read = client.wallTimeline.bind(client)
+    let offline = false
+    let asks = 0
+    client.wallTimeline = async (...asked) => {
+      asks += 1
+      if (offline) throw new HttpError('offline', 'No signal')
+      return await read(...asked)
+    }
+    server.timelines.set('v1', wallTimelineOf([[0, OVERLAY_T0]], false))
+    await render(
+      <Timelines
+        client={client}
+        videos={[{ id: 'v1', live: false }]}
+        schedule={clock.schedule}
+        out={out}
+      />
+    )
+    await flush()
+    offline = true
+    rereadWallTimeline('v1')
+    await flush()
+    // Failing on, each wait twice the last, to its longest.
+    for (let i = 0; i < 6; i++) await advance(clock, WALL_POLL_MS * 20)
+    const failed = asks
+    const final: Array<[number, number]> = [
+      [0, OVERLAY_T0],
+      [900, OVERLAY_T0 + 5000]
+    ]
+    server.timelines.set('v1', wallTimelineOf(final, false))
+    offline = false
+    rereadWallTimeline('v1')
+    await flush()
+    expect(asks).equals(failed + 1)
+    expect(out.current.v1?.anchors).deep.equals(final)
+    // The wait it took the place of asks for nothing.
+    await advance(clock, WALL_POLL_MS * 40)
+    expect(asks).equals(failed + 1)
+    // Settled while the read that then fails is out: asked again at once.
+    let fail = (): void => undefined
+    client.wallTimeline = async (...asked) => {
+      asks += 1
+      if (asks === failed + 2)
+        await new Promise((resolve, reject) => {
+          fail = () => {
+            reject(new HttpError('offline', 'No signal'))
+          }
+        })
+      return await read(...asked)
+    }
+    rereadWallTimeline('v1')
+    rereadWallTimeline('v1')
+    await act(async () => {
+      fail()
+    })
+    await flush()
+    expect(asks).equals(failed + 3)
+    await advance(clock, WALL_POLL_MS * 40)
+    expect(asks).equals(failed + 3)
+  })
+
   it('leaves a video it still polls to its next poll', async function () {
     const { server, client, clock, out } = setup()
     let live = true

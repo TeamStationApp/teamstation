@@ -12,6 +12,7 @@ import {
   TeamStationClient
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import { preferMotion } from '../../test/gameFormDom'
 import { wallTimelineOf } from '../../test/overlayFixtures'
 import { listProps } from '../../test/PagedListStandIn'
 import { SceneShownProvider } from '../components/sceneShown'
@@ -738,6 +739,42 @@ describe("the videos page's picture and the full-screen player (U12)", function 
     })
     expect(view.changes.filter(change => change.from != null)).length(0)
     // And the highlight is dropped, so it does not wait for a way back to v1.
+    expect(view.changes).deep.includes({ highlightUntil: null })
+  })
+
+  it('in the app, drops a highlight chosen on another page once Videos is left before its address has come', async function () {
+    asApp()
+    let answer = (): void => undefined
+    const address = new Promise<void>(resolve => {
+      answer = resolve
+    })
+    const view = await page(
+      [videoOf('v1', START)],
+      {
+        initialVideoId: 'v1',
+        startAtSec: 120,
+        autoPlay: true,
+        highlightUntil: 128
+      },
+      {
+        playback: async videoId => {
+          await address
+          return playable(videoId)
+        }
+      }
+    )
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>(
+          '[aria-label="Game sections"] [aria-label="Box score"]'
+        )!
+        .click()
+    })
+    await act(async () => {
+      answer()
+      await new Promise(resolve => setTimeout(resolve, 30))
+    })
+    expect(view.changes.filter(change => change.from != null)).length(0)
     expect(view.changes).deep.includes({ highlightUntil: null })
   })
 
@@ -2017,6 +2054,33 @@ describe('a browser that decodes H.264 and not HEVC (U10)', function () {
     expect(inline()).equals(null)
   })
 
+  it('plays heard a highlight chosen before a live video’s codec is known', async function () {
+    let ready = false
+    await page(
+      [starting(null)],
+      {},
+      {
+        highlight: true,
+        playback: async videoId =>
+          ready
+            ? { ...playable(videoId), codecs: 'avc1' }
+            : await noFilesYet(videoId)
+      }
+    )
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>(
+          '[aria-label="Play highlight: Selected single"]'
+        )!
+        .click()
+    })
+    ready = true
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 2100))
+    })
+    expect(inline().muted).equals(false)
+  })
+
   it('says a live HEVC video cannot play here before its address is known', async function () {
     await page(
       [starting('hvc1')],
@@ -2708,16 +2772,19 @@ describe('the videos page on the game clock (M4)', function () {
     })
 
     it(`opens at a highlight, or another angle, chosen before the address has come, opened ${as}`, async function () {
-      for (const [chosen, sec] of [
-        ['highlight', 155],
-        ['angle', 70]
+      for (const [chosen, sec, from] of [
+        // An older link's seconds, taken along by the wall time they are: 100 s
+        // into `a` is 10 s into `b`.
+        ['angle', 10, { startAtSec: 100 }],
+        ['highlight', 155, { gameAt: 100 }],
+        ['angle', 70, { gameAt: 100 }]
       ] as const) {
         let answer = (): void => undefined
         const address = new Promise<void>(resolve => {
           answer = resolve
         })
         await open(
-          { gameAt: 100 },
+          from,
           withHighlight(125, {
             playback: async videoId => {
               await address
@@ -2734,14 +2801,147 @@ describe('the videos page on the game clock (M4)', function () {
         const video = player()
         await loaded(video)
         expect(video.currentTime).closeTo(sec, 0.01)
-        if (chosen === 'highlight') expect(video.paused).equals(false)
-        else at(video, sec)
+        if (chosen === 'highlight') {
+          expect(video.paused).equals(false)
+          // Heard, as one chosen with the address in is.
+          expect(video.muted).equals(false)
+        } else at(video, sec)
         await act(async () => {
           root?.unmount()
         })
         root = undefined
         document.body.replaceChildren()
         forgetGameClocks()
+      }
+    })
+
+    it(`in the app, opens the player on a highlight chosen before the address has come, once it has, opened ${as}`, async function () {
+      asApp()
+      for (const then of [
+        'stays',
+        'angle',
+        'left',
+        'back',
+        'covered',
+        'angles'
+      ] as const) {
+        let answer = (): void => undefined
+        const address = new Promise<void>(resolve => {
+          answer = resolve
+        })
+        const view = await open(
+          { gameAt: 100 },
+          withHighlight(125, {
+            playback: async videoId => {
+              await address
+              return playable(videoId)
+            }
+          })
+        )
+        await highlight()
+        expect(view.changes).deep.equals([])
+        if (then === 'angle') await pick(1)
+        if (then === 'left') await section('Box score')
+        if (then === 'back') await view.rerender({ initialTab: 'boxScore' })
+        if (then === 'angles') await view.rerender({ angles: ['a', 'b'] })
+        if (then === 'covered') {
+          sceneShown = false
+          await view.rerender({})
+        }
+        await act(async () => {
+          answer()
+        })
+        await pause(50)
+        if (then === 'left') await section('Videos')
+        if (then === 'back') await view.rerender({ initialTab: 'watch' })
+        if (then === 'angles') await view.rerender({ angles: undefined })
+        sceneShown = true
+        await view.rerender({})
+        const opened = view.changes.filter(one => one.from != null)
+        // Not for a viewer who has gone on to anything else.
+        expect(opened.length, then).equals(then === 'stays' ? 1 : 0)
+        if (then === 'stays')
+          expect(opened[0].from).deep.include({
+            videoId: 'a',
+            wallMs: Z + 125_000,
+            untilWallMs: Z + 133_000
+          })
+        // Once: the page covered and shown again opens nothing more.
+        await covered(view)
+        expect(view.changes.filter(one => one.from != null).length).equals(
+          opened.length
+        )
+        await act(async () => {
+          root?.unmount()
+        })
+        root = undefined
+        document.body.replaceChildren()
+        forgetGameClocks()
+      }
+    })
+
+    it(`comes back where it was, ${as}, when Back leaves Videos and Forward returns`, async function () {
+      const view = await open({})
+      const first = player()
+      await loaded(first)
+      first.currentTime = 100
+      if (plays) await first.play()
+      else first.pause()
+      await view.rerender({ initialTab: 'boxScore' })
+      await pause(400)
+      await view.rerender({ initialTab: 'watch' })
+      const video = player()
+      expect(video).not.equals(first)
+      await loaded(video)
+      at(video, 100)
+    })
+
+    it(`moves on, ${as}, from the moment left, when Back returns before Videos has slid away`, async function () {
+      const undo = preferMotion(false)
+      try {
+        const view = await open({ gameAt: 75 })
+        const video = player()
+        await loaded(video)
+        await waitToLand()
+        expect(notice()).not.equals(null)
+        await section('Box score')
+        await view.rerender({ initialTab: 'boxScore' })
+        await view.rerender({ initialTab: 'watch' })
+        expect(inline(), 'the same player').equals(video)
+        const left = label()
+        await back()
+        expect(label()).not.equals(left)
+      } finally {
+        undo()
+      }
+    })
+
+    it(`comes back to a live game left before it had loaded ${as} as it was, by the browser’s Back`, async function () {
+      const view = await page(
+        [{ ...a, status: 'live', durationSec: null }],
+        { initialVideoId: 'a', autoPlay: false },
+        { startAt: START }
+      )
+      const first = player({ end: 300 })
+      if (plays) await first.play()
+      await section('Box score')
+      await view.rerender({ initialTab: 'boxScore' })
+      // Slid away: Back mounts a player of its own.
+      await pause(400)
+      const playing: boolean[] = []
+      const media = window.HTMLMediaElement.prototype
+      const play = Object.getOwnPropertyDescriptor(media, 'play')!
+      media.play = async () => {
+        playing.push(true)
+      }
+      try {
+        await view.rerender({ initialTab: 'watch' })
+        const video = inline()
+        expect(video).not.equals(first)
+        await loaded(video)
+        expect(playing.length > 0).equals(plays)
+      } finally {
+        Object.defineProperty(media, 'play', play)
       }
     })
 

@@ -77,14 +77,27 @@ export function useWallTimelines(
       /** Such reads failed in a row. */
       let failures = 0
       let asking = false
-      const later = (run: () => Promise<void>, ms = WALL_POLL_MS): void => {
+      /** Calls off the whole read due after a failed one. */
+      let callOff: (() => void) | null = null
+      /** A failed read's wait can be a minute: the points are in now. */
+      const waitNoMore = (): void => {
+        if (callOff == null) return
+        callOff()
+        callOff = null
+        due = false
+      }
+      const later = (
+        run: () => Promise<void>,
+        ms = WALL_POLL_MS
+      ): (() => void) => {
         due = true
-        cancels.push(
-          schedule(() => {
-            due = false
-            run().catch(() => undefined)
-          }, ms)
-        )
+        const cancel = schedule(() => {
+          due = false
+          callOff = null
+          run().catch(() => undefined)
+        }, ms)
+        cancels.push(cancel)
+        return cancel
       }
       const whole = async (): Promise<void> => {
         asking = true
@@ -92,6 +105,7 @@ export function useWallTimelines(
         asking = false
         if (done || !owed) return
         owed = false
+        waitNoMore()
         if (!due) await whole()
       }
       const readWhole = async (): Promise<void> => {
@@ -108,10 +122,10 @@ export function useWallTimelines(
           // A stream that is meant to be live is worth asking again, and so
           // are points that have been replaced; a recording that cannot be
           // placed is not going to change.
-          if (live) later(whole)
+          if (live) callOff = later(whole)
           else if (stale && retryable(error)) {
             failures += 1
-            later(whole, retryDelayMs(failures, error))
+            callOff = later(whole, retryDelayMs(failures, error))
           }
         }
       }
@@ -135,8 +149,12 @@ export function useWallTimelines(
       }
       rereads.set(id, () => {
         stale = true
-        if (asking) owed = true
-        else if (!due) whole().catch(() => undefined)
+        if (asking) {
+          owed = true
+          return
+        }
+        waitNoMore()
+        if (!due) whole().catch(() => undefined)
       })
       whole().catch(() => undefined)
     }
