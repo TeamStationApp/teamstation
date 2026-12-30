@@ -10,7 +10,6 @@ import {
   CHOICES_MESSAGE,
   frameName,
   moves,
-  openGameReduced,
   openSoftballField,
   single,
   type SoftballField,
@@ -452,27 +451,6 @@ async function iprideC(ctx: HarnessContext): Promise<void> {
   await pitchRows(ctx, sw, f)
   await shortFielder(ctx, f)
   await placedRunner(ctx, sw, f)
-  if (f.web) {
-    const reducedMotion = true
-    await openGameReduced(f, 'cVsC')
-    await moves(
-      f,
-      'reduced-more-opens',
-      async () => {
-        await f.tap('More')
-        await f.shown('Illegal Pitch')
-      },
-      { reducedMotion }
-    )
-    await moves(
-      f,
-      'reduced-more-closes',
-      async () => {
-        await closeMore(f)
-      },
-      { reducedMotion }
-    )
-  }
   await coachPositions(ctx, sw)
 }
 

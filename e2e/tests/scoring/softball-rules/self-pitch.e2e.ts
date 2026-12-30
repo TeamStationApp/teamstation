@@ -3,13 +3,18 @@ import { expect } from 'chai'
 import { eventually } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import {
+  clear,
+  drop,
+  type ShapedDevice,
+  whileShaped
+} from '../../../rigs/platform/phoneNetwork'
 import { pitchByHand } from './gameControl'
 import {
   board,
   filmed,
   frameName,
   moves,
-  openGameReduced,
   openSoftballField,
   reenterGame,
   type SoftballField,
@@ -29,13 +34,16 @@ import {
  * a batting order and the team goes on pitching to itself, until the coach
  * empties P and the scorekeeper is asked for a pitcher. In a browser the
  * sheet's coming, and its going as the team is chosen, are judged frame by
- * frame, with motion on and reduced.
+ * frame. `dead-link` is a phone's: chosen, scored and reopened on a link that
+ * passes nothing.
  */
 
 /** The scoring stand-in at P (`SELF_PITCH_ID`). */
 const TEAM = 0
 const CARD = /^Team pitches to itself/
 const ASK = 'Assign a pitcher'
+/** P's card on the Defense tab; Android adds who stands there: `, Team`. */
+const CLEAR_P = /^Clear P(, .*)?$/
 
 /** Who pitches for the hosts, as the server holds it. */
 async function storedPitcher(
@@ -54,16 +62,11 @@ async function openAssign(f: SoftballField): Promise<void> {
 const OF_SHEET = /Team pitches to itself|Defensive|^Assign P |^Bench$|^Cancel$/
 
 /** The sheet opened and the team chosen in it, each judged as it is drawn. */
-async function chooseTeamJudged(
-  f: SoftballField,
-  reducedMotion: boolean
-): Promise<void> {
-  const label = (name: string): string =>
-    reducedMotion ? `reduced-${name}` : name
-  const judged = { reducedMotion, of: OF_SHEET }
+async function chooseTeamJudged(f: SoftballField): Promise<void> {
+  const judged = { of: OF_SHEET }
   await moves(
     f,
-    label('assign-pitcher-opens'),
+    'assign-pitcher-opens',
     async () => {
       await openAssign(f)
     },
@@ -71,7 +74,7 @@ async function chooseTeamJudged(
   )
   await moves(
     f,
-    label('team-chosen'),
+    'team-chosen',
     async () => {
       await f.tapMatching(CARD)
       await f.gone('Defensive roster')
@@ -102,7 +105,7 @@ async function ball(f: SoftballField, after: RegExp): Promise<void> {
       await new Promise(resolve => setTimeout(resolve, 1000))
     }
   }
-  await f.shown(after, 20000)
+  await f.boardShown(after, 20000)
 }
 
 /** One batter walked: iPride's count starts at one ball. */
@@ -112,12 +115,19 @@ async function walk(f: SoftballField, runs: number): Promise<void> {
   await ball(f, new RegExp(`Visitors C ${runs} .* 1 balls 1 strikes `))
 }
 
+/** Waits until the Undo strip names a play that matches `play`. */
+async function undoReads(f: SoftballField, play: RegExp): Promise<void> {
+  await eventually(async () => {
+    expect(await f.undoLine(), 'the play Undo takes back').match(play)
+  }, 15000)
+}
+
 /** Opens the Defense tab of the hosts' roster. */
 async function openDefense(f: SoftballField): Promise<void> {
   await f.app.menu('Set Team Rosters')
   await f.tap('Home Team')
   await f.tap('Defense')
-  await f.shown('Clear P')
+  await f.shown(CLEAR_P)
 }
 
 /** Leaves the game and opens it again, from what the device keeps. */
@@ -153,7 +163,7 @@ async function offlineAndBack(ctx: HarnessContext): Promise<void> {
   await f.frame(frameName(ctx, 'assign-pitcher-offered.png'))
   await f.tap('Cancel')
   await f.gone('Defensive roster')
-  await chooseTeamJudged(f, false)
+  await chooseTeamJudged(f)
   await openAssign(f)
   await ctx.checkpoint('assign-pitcher-team', {
     expect: [{ text: '^Team pitches to itself' }],
@@ -163,7 +173,7 @@ async function offlineAndBack(ctx: HarnessContext): Promise<void> {
   await f.frame(frameName(ctx, 'assign-pitcher-after.png'))
   await f.tap('Cancel')
   await f.gone('Defensive roster')
-  await f.shown(/ · Pitcher Team/)
+  await f.boardShown(/ · Pitcher Team/)
   // The choice is a change of the lineup, saved with the first pitch or
   // before it: it is there before the server goes.
   await eventually(async () => {
@@ -177,18 +187,21 @@ async function offlineAndBack(ctx: HarnessContext): Promise<void> {
       await walk(f, 0)
       await walk(f, 0)
       await walk(f, 1)
+      await undoReads(f, / walks$/)
       await f.tapMatching(/^Undo /)
-      await f.shown(/Visitors C 0 .* 3 balls 1 strikes /, 20000)
+      await f.boardShown(/Visitors C 0 .* 3 balls 1 strikes /, 20000)
+      await undoReads(f, /^Ball$/)
       await ball(f, /Visitors C 1 .* 1 balls 1 strikes /)
+      await undoReads(f, / walks$/)
       await reopen(f)
-      await f.shown(/Visitors C 1 .* 1 balls 1 strikes /, 60000)
-      await f.shown(/ · Pitcher Team/)
+      await f.boardShown(/Visitors C 1 .* 1 balls 1 strikes /, 60000)
+      await f.boardShown(/ · Pitcher Team/)
     })
     await f.frame(frameName(ctx, 'self-pitch-reopened.png'))
 
     await openDefense(f)
     await ctx.checkpoint('defense-tab-team', {
-      expect: [{ text: '^Clear P$' }],
+      expect: [{ text: CLEAR_P.source }],
       readBack: async () => {
         expect(
           await f.showing(/^Team pitches to itself/),
@@ -198,13 +211,13 @@ async function offlineAndBack(ctx: HarnessContext): Promise<void> {
     })
     await f.frame(frameName(ctx, 'defense-tab-team.png'))
     await f.tap('Back')
-    await f.gone('Clear P')
+    await f.gone(CLEAR_P)
 
     // The player who pitched before, on the bench since.
     await openAssign(f)
     await f.tapMatching(/^Assign P #1 /)
     await f.gone('Defensive roster')
-    await f.shown(/ · Pitcher (?!Team)/)
+    await f.boardShown(/ · Pitcher (?!Team)/)
   } finally {
     await setFault(null)
   }
@@ -233,13 +246,52 @@ async function offlineAndBack(ctx: HarnessContext): Promise<void> {
       }, 60000)
     }
   })
+}
 
-  // The same choice with less motion, a player at P again before it.
-  if (!f.web) return
-  await openGameReduced(f, 'cVsC')
-  await f.shown(/ · Pitcher (?!Team)/)
-  await chooseTeamJudged(f, true)
-  await f.shown(/ · Pitcher Team/)
+/**
+ * A phone in a dead spot: its link is up and passes nothing, so a request is
+ * neither answered nor refused. The team is chosen, a pitch scored, the app
+ * closed and opened again and another pitch scored, all from what the phone
+ * keeps; the server has it all once the link is back.
+ */
+async function deadLink(ctx: HarnessContext): Promise<void> {
+  const sw = await softballWorld(ctx)
+  const f = await openSoftballField(sw, 'scorekeeper', 'cVsC')
+  const link = f.m as ShapedDevice
+  const player = await storedPitcher(sw)
+  await whileShaped(link, async () => {
+    await filmed(ctx, f, 'self-pitch-dead-link', async () => {
+      await drop(link)
+      await chooseTeam(f)
+      await f.boardShown(/ · Pitcher Team/, 10000)
+      await ball(f, /Visitors C 0 .* 2 balls 1 strikes .* · Pitcher Team/)
+      await f.frame(frameName(ctx, 'self-pitch-dead-link.png'))
+      await reopen(f)
+      await f.boardShown(
+        /Visitors C 0 .* 2 balls 1 strikes .* · Pitcher Team/,
+        30000
+      )
+      await ball(f, /Visitors C 0 .* 3 balls 1 strikes .* · Pitcher Team/)
+      await f.frame(frameName(ctx, 'self-pitch-dead-link-reopened.png'))
+      await ctx.checkpoint('nothing-sent-yet', {
+        readBack: async () => {
+          expect(await storedPitcher(sw), 'P on the server').equals(player)
+        }
+      })
+      await clear(link)
+      await ctx.checkpoint('stored', {
+        readBack: async () => {
+          await eventually(async () => {
+            expect(await storedPitcher(sw), 'the team at P').equals(TEAM)
+            expect(await board(sw, 'cVsC')).deep.include({
+              balls: 3,
+              strikes: 1
+            })
+          }, 90000)
+        }
+      })
+    })
+  })
 }
 
 async function coachKeepsIt(ctx: HarnessContext): Promise<void> {
@@ -282,7 +334,7 @@ async function coachKeepsIt(ctx: HarnessContext): Promise<void> {
   })
 
   const again = await openSoftballField(sw, 'scorekeeper', 'cVsC')
-  await again.shown(/ · Pitcher Team/)
+  await again.boardShown(/ · Pitcher Team/)
   await pitchByHand(
     again,
     'Ball',
@@ -340,17 +392,29 @@ export default defineHarness({
     },
     'ios-app': {
       devices: [
-        { role: 'phone', needs: ['ios-phone', 'gpu'], simulator: 'never' }
+        {
+          role: 'phone',
+          needs: ['ios-phone', 'gpu', 'network-shaping'],
+          simulator: 'never'
+        }
       ]
     },
     'android-app': {
       devices: [
-        { role: 'phone', needs: ['android-phone', 'gpu'], simulator: 'never' }
+        {
+          role: 'phone',
+          needs: ['android-phone', 'gpu', 'network-shaping'],
+          simulator: 'never'
+        }
       ]
     }
   },
   // A scorekeeper's screen and a coach's side by side: browsers.
-  scenarioOn: { 'coach-keeps-it': ['web-chromium'] },
+  // A link that passes nothing: a phone's alone, a browser's fails at once.
+  scenarioOn: {
+    'coach-keeps-it': ['web-chromium'],
+    'dead-link': ['ios-app', 'android-app']
+  },
   services: [],
   apps: ['teamstation-ios', 'teamstation-android'],
   secrets: [],
@@ -363,6 +427,7 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'offline-and-back': offlineAndBack,
+    'dead-link': deadLink,
     'coach-keeps-it': coachKeepsIt
   }
 })

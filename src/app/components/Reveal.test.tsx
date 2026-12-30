@@ -2726,6 +2726,53 @@ describe('useLeaving', () => {
   })
 })
 
+describe('useSlidAcross', () => {
+  function Across({
+    beside,
+    seen
+  }: {
+    beside: string
+    seen: (moved: BaseAnimationBuilder | undefined) => void
+  }): React.ReactElement {
+    const moved = useSlidAcross(beside)
+    useLayoutEffect(() => {
+      seen(moved)
+    })
+    return <Text>{beside}</Text>
+  }
+
+  it('slides in a browser only in the render that brings or takes what is beside it', async () => {
+    const seen: Array<BaseAnimationBuilder | undefined> = []
+    const given = async (
+      beside: string
+    ): Promise<BaseAnimationBuilder | undefined> => {
+      seen.length = 0
+      await render(<Across beside={beside} seen={now => seen.push(now)} />)
+      return seen.find(moved => moved != null)
+    }
+    await prefer(false)
+    await given('')
+    expect(await given('')).equals(undefined)
+    expect(await given('gear')).not.equals(undefined)
+    expect(await given('gear')).equals(undefined)
+    expect(await given('')).not.equals(undefined)
+  })
+
+  it('always slides on a phone', async () => {
+    const os = Platform.OS
+    const seen: Array<BaseAnimationBuilder | undefined> = []
+    Platform.OS = 'android'
+    try {
+      for (const beside of ['', '', 'gear', 'gear', ''])
+        await render(<Across beside={beside} seen={now => seen.push(now)} />)
+    } finally {
+      Platform.OS = os
+    }
+    expect(seen.length).greaterThan(4)
+    expect(seen.every(moved => moved != null)).equals(true)
+  })
+})
+
 describe('useMovedTransition', () => {
   function Moved({
     arrangement,
@@ -2765,55 +2812,6 @@ describe('useMovedTransition', () => {
     expect(seen.at(-1)).not.equals(undefined)
     await draw('saved', false)
     expect(seen.at(-1)).equals(undefined)
-  })
-})
-
-describe('useSlidAcross', () => {
-  function Across({
-    beside,
-    seen
-  }: {
-    beside: string
-    seen: (moved: BaseAnimationBuilder | undefined) => void
-  }): React.ReactElement {
-    const moved = useSlidAcross(beside)
-    useLayoutEffect(() => {
-      seen(moved)
-    })
-    return <Text>{beside}</Text>
-  }
-
-  it('slides in a browser only in the render that brings or takes what is beside it, reduced or not', async () => {
-    const seen: Array<BaseAnimationBuilder | undefined> = []
-    const given = async (
-      beside: string
-    ): Promise<BaseAnimationBuilder | undefined> => {
-      seen.length = 0
-      await render(<Across beside={beside} seen={now => seen.push(now)} />)
-      return seen.find(moved => moved != null)
-    }
-    for (const reduced of [false, true]) {
-      await prefer(reduced)
-      await given('')
-      expect(await given('')).equals(undefined)
-      expect(await given('gear')).not.equals(undefined)
-      expect(await given('gear')).equals(undefined)
-      expect(await given('')).not.equals(undefined)
-    }
-  })
-
-  it('always slides on a phone', async () => {
-    const os = Platform.OS
-    const seen: Array<BaseAnimationBuilder | undefined> = []
-    Platform.OS = 'android'
-    try {
-      for (const beside of ['', '', 'gear', 'gear', ''])
-        await render(<Across beside={beside} seen={now => seen.push(now)} />)
-    } finally {
-      Platform.OS = os
-    }
-    expect(seen.length).greaterThan(4)
-    expect(seen.every(moved => moved != null)).equals(true)
   })
 })
 

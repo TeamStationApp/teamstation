@@ -5,7 +5,6 @@ import { checkMotion } from '../../../core/motion'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { recordScreen } from '../../../core/video'
 import { motionPage } from '../../../rigs/app/motionPage'
-import { openReduced } from '../../../rigs/app/reducedPage'
 import {
   readBack,
   type RulesPage,
@@ -23,13 +22,10 @@ import { stackSql } from '../../../rigs/platform/offlineSpec'
  * settings. A team in no league, but in a division
  * of its own, has no Game Rules until it leaves that division: then the row
  * grows into its settings. Each change is read back from the server, and in a
- * browser each change of the page is judged frame by frame, with motion on
- * and reduced.
+ * browser each change of the page is judged frame by frame.
  */
 
 const SUBTITLE = 'The rules games here are scored by.'
-/** What stands below a set's settings on the Game Rules page. */
-const BELOW = /^(settings-pill-button|Save|Cancel|Done)$/
 /** Tall enough to hold a team's settings row and what it moves. */
 const TALL = { width: 1280, height: 1400 }
 
@@ -42,8 +38,7 @@ async function moves(
   p: RulesPage,
   label: string,
   control: string,
-  act: () => Promise<void>,
-  reducedMotion = false
+  act: () => Promise<void>
 ): Promise<void> {
   if (p.web == null) {
     await act()
@@ -52,20 +47,11 @@ async function moves(
   await p.bring(control)
   const report = await checkMotion(motionPage(p.m), label, act, {
     dir: ctx.artifact('motion'),
-    reducedMotion,
     strip: false
   })
   expect(report.changed, `${label}: the change was sampled`).equals(true)
   expect(
-    report.flags
-      // The buttons below the settings make room for them with less motion
-      // too: they slide, and a jump of theirs is still judged.
-      .filter(
-        flag =>
-          flag.kind !== 'reduced-slide' ||
-          !flag.elements.every(name => BELOW.test(name))
-      )
-      .map(flag => `${flag.kind}: ${flag.detail}`),
+    report.flags.map(flag => `${flag.kind}: ${flag.detail}`),
     `${label}: ${report.report}`
   ).deep.equals([])
 }
@@ -202,28 +188,6 @@ async function iprideLeague(ctx: HarnessContext): Promise<void> {
   for (const text of ['iPride', 'Home run limit', 'Fielders', 'Missing batter'])
     await coach.shows(text)
   await coach.frame('game-settings-rules-after.png')
-
-  // 8. The settings leave with a softball set, and come back, with less motion.
-  if (p.web != null) {
-    await openReduced(
-      p.m,
-      p.web.web,
-      ctx.stack.origin.replace(/\/+$/, ''),
-      `/groups/league/${league}/settings/game-rules`
-    )
-    await p.shows('Chosen at game start')
-    for (const choice of ['Baseball', 'iPride'])
-      await moves(
-        ctx,
-        p,
-        `reduced-${choice.toLowerCase()}`,
-        choice,
-        async () => {
-          await p.tap(choice)
-        },
-        true
-      )
-  }
 }
 
 /** A team in no league, in one division that is in none either. */

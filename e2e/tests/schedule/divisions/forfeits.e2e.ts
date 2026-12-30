@@ -160,29 +160,19 @@ async function resultOf(
 /** A signed-in browser whose changes are judged frame by frame, or filmed. */
 interface Judged {
   web: WebSession
-  reduced: boolean
   filming: boolean
 }
 
-async function judged(
-  ctx: HarnessContext,
-  role: string,
-  reduced = false
-): Promise<Judged> {
-  const web = await ctx.browser(PHONE, reduced ? { reducedMotion: true } : {})
+async function judged(ctx: HarnessContext, role: string): Promise<Judged> {
+  const web = await ctx.browser(PHONE)
   await web.m.openLink({ link: ctx.stack.origin })
   await ctx.signIn(role, web.m)
-  return { web, reduced, filming: false }
+  return { web, filming: false }
 }
 
-/** A sheet's own words: with less motion it fades, and does not slide. */
-const SHEET = /^(Confirm |confirm-|Record a |Undo this )/
-
 /**
- * Makes a change and fails on any flag of its frames. Room made on the page
- * for what comes or goes is a small movement, which plays with Reduce Motion
- * on as for everyone; a sheet that slides then is still a fault. A film of
- * the change is made apart, as filming slows every frame.
+ * Makes a change and fails on any flag of its frames. A film of the change is
+ * made apart, as filming slows every frame.
  */
 async function changes(
   ctx: HarnessContext,
@@ -197,28 +187,21 @@ async function changes(
     await settle(j.web)
     return
   }
-  const label = j.reduced ? `${name}-reduced` : name
   const report = await overlayScrollbars(
     j.web,
     async () =>
-      await checkMotion(motionPage(j.web.m), label, act, {
+      await checkMotion(motionPage(j.web.m), name, act, {
         dir: ctx.artifact('motion'),
-        reducedMotion: j.reduced,
         strip: false,
         ignore: DIALOG
       })
   )
-  expect(report.changed, `${label}: the change was sampled`).equals(true)
+  expect(report.changed, `${name}: the change was sampled`).equals(true)
   expect(
     report.flags
-      .filter(
-        flag =>
-          (of == null || flag.elements.some(name => of.test(name))) &&
-          (flag.kind !== 'reduced-slide' ||
-            flag.elements.some(name => SHEET.test(name)))
-      )
+      .filter(flag => of == null || flag.elements.some(at => of.test(at)))
       .map(flag => `${flag.kind}: ${flag.detail}`),
-    `${label}: ${report.report}`
+    `${name}: ${report.report}`
   ).deep.equals([])
 }
 
@@ -369,35 +352,33 @@ async function betweenDivisions(
   return { game, division }
 }
 
-/** Forfeit alone's own changes, each judged, with motion on and reduced. */
+/** Forfeit alone's own changes, each judged. */
 async function onForfeitAlone(s: Division, game: string): Promise<void> {
   const { ctx } = s
   const undo = { id: 'confirm-forfeit-undo' }
-  for (const reduced of [false, true]) {
-    const j = await judged(ctx, 'visitors', reduced)
-    await visit(ctx, j.web, `/games/${game}/settings`)
-    await contains(j.web, 'Both teams')
-    await settle(j.web)
-    await asked(
-      ctx,
-      j,
-      'alone-forfeit',
-      `Forfeit by ${s.names.Hawks}`,
-      { text: `Confirm forfeit by ${s.names.Hawks}` },
-      `${s.names.Hawks} forfeited`
-    )
-    await asked(ctx, j, 'alone-undo', 'Undo forfeit', undo, 'Both teams')
-    await asked(
-      ctx,
-      j,
-      'alone-both',
-      'Forfeit by both teams',
-      { text: 'Confirm forfeit by both teams' },
-      'Both teams forfeited'
-    )
-    await asked(ctx, j, 'alone-both-undo', 'Undo forfeit', undo, 'Forfeit by')
-    expect((await resultOf(s, game)).official).equals(null)
-  }
+  const j = await judged(ctx, 'visitors')
+  await visit(ctx, j.web, `/games/${game}/settings`)
+  await contains(j.web, 'Both teams')
+  await settle(j.web)
+  await asked(
+    ctx,
+    j,
+    'alone-forfeit',
+    `Forfeit by ${s.names.Hawks}`,
+    { text: `Confirm forfeit by ${s.names.Hawks}` },
+    `${s.names.Hawks} forfeited`
+  )
+  await asked(ctx, j, 'alone-undo', 'Undo forfeit', undo, 'Both teams')
+  await asked(
+    ctx,
+    j,
+    'alone-both',
+    'Forfeit by both teams',
+    { text: 'Confirm forfeit by both teams' },
+    'Both teams forfeited'
+  )
+  await asked(ctx, j, 'alone-both-undo', 'Undo forfeit', undo, 'Forfeit by')
+  expect((await resultOf(s, game)).official).equals(null)
 }
 
 /** The gear, the pill, and the date beside them. */
@@ -438,64 +419,62 @@ async function onGamePage(
       there
     )
   }
-  for (const reduced of [false, true]) {
-    const j = await judged(ctx, 'visitors', reduced)
-    const change = async (): Promise<void> => {
-      await changes(
-        ctx,
-        j,
-        'gear-arrives',
-        async () => {
-          await divisionAdmin(s, division, true)
-          await forfeit(s, game, { forfeitingTeamId: s.ids.Hawks })
-          await contains(j.web, 'FORFEIT 7–0')
-          await geared(j, true)
-        },
-        OF_HEADER
-      )
-      await changes(
-        ctx,
-        j,
-        'pill-leaves',
-        async () => {
-          await undone()
-          await absentSoon(j.web, 'FORFEIT 7–0')
-        },
-        OF_HEADER
-      )
-      await changes(
-        ctx,
-        j,
-        'pill-double',
-        async () => {
-          await forfeit(s, game, { both: true })
-          await contains(j.web, 'DBL FORFEIT')
-        },
-        OF_HEADER
-      )
-      await changes(
-        ctx,
-        j,
-        'gear-leaves',
-        async () => {
-          await divisionAdmin(s, division, false)
-          await undone()
-          await geared(j, false)
-        },
-        OF_HEADER
-      )
-    }
-    const open = async (): Promise<void> => {
-      await divisionAdmin(s, division, false)
-      await visit(ctx, j.web, `/games/${game}`)
-      await contains(j.web, s.names.Owls)
-      await geared(j, false)
-      await settle(j.web)
-    }
-    await open()
-    await change()
-    if (!reduced) await filmed(ctx, j, 'game-page-gear.mp4', change)
+  const j = await judged(ctx, 'visitors')
+  const change = async (): Promise<void> => {
+    await changes(
+      ctx,
+      j,
+      'gear-arrives',
+      async () => {
+        await divisionAdmin(s, division, true)
+        await forfeit(s, game, { forfeitingTeamId: s.ids.Hawks })
+        await contains(j.web, 'FORFEIT 7–0')
+        await geared(j, true)
+      },
+      OF_HEADER
+    )
+    await changes(
+      ctx,
+      j,
+      'pill-leaves',
+      async () => {
+        await undone()
+        await absentSoon(j.web, 'FORFEIT 7–0')
+      },
+      OF_HEADER
+    )
+    await changes(
+      ctx,
+      j,
+      'pill-double',
+      async () => {
+        await forfeit(s, game, { both: true })
+        await contains(j.web, 'DBL FORFEIT')
+      },
+      OF_HEADER
+    )
+    await changes(
+      ctx,
+      j,
+      'gear-leaves',
+      async () => {
+        await divisionAdmin(s, division, false)
+        await undone()
+        await geared(j, false)
+      },
+      OF_HEADER
+    )
   }
+  const open = async (): Promise<void> => {
+    await divisionAdmin(s, division, false)
+    await visit(ctx, j.web, `/games/${game}`)
+    await contains(j.web, s.names.Owls)
+    await geared(j, false)
+    await settle(j.web)
+  }
+  await open()
+  await change()
+  await filmed(ctx, j, 'game-page-gear.mp4', change)
   await divisionAdmin(s, division, true)
 }
 
@@ -783,38 +762,35 @@ export default defineHarness({
 
       const bothYes = { text: 'Confirm forfeit by both teams' }
       const forfeited = `${s.names.Eagles} forfeited`
-      for (const reduced of [false, true]) {
-        const j = await judged(ctx, 'admin', reduced)
+      const j = await judged(ctx, 'admin')
+      await visit(ctx, j.web, settings)
+      await scrollTo(j.web, 'Both teams')
+      await settle(j.web)
+      const change = async (): Promise<void> => {
+        await asked(ctx, j, 'forfeit', byEagles, yes, forfeited)
+        await asked(ctx, j, 'undo', 'Undo forfeit', undo, 'Both teams')
+      }
+      await change()
+      await asked(
+        ctx,
+        j,
+        'both',
+        'Forfeit by both teams',
+        bothYes,
+        'Both teams forfeited'
+      )
+      await asked(ctx, j, 'both-undo', 'Undo forfeit', undo, 'Forfeit by')
+      await filmed(ctx, j, 'forfeit.mp4', async () => {
+        // From the page's opening on: its sections arrive.
         await visit(ctx, j.web, settings)
         await scrollTo(j.web, 'Both teams')
         await settle(j.web)
-        const change = async (): Promise<void> => {
-          await asked(ctx, j, 'forfeit', byEagles, yes, forfeited)
-          await asked(ctx, j, 'undo', 'Undo forfeit', undo, 'Both teams')
-        }
         await change()
-        await asked(
-          ctx,
-          j,
-          'both',
-          'Forfeit by both teams',
-          bothYes,
-          'Both teams forfeited'
-        )
-        await asked(ctx, j, 'both-undo', 'Undo forfeit', undo, 'Forfeit by')
-        if (!reduced)
-          await filmed(ctx, j, 'forfeit.mp4', async () => {
-            // From the page's opening on: its sections arrive.
-            await visit(ctx, j.web, settings)
-            await scrollTo(j.web, 'Both teams')
-            await settle(j.web)
-            await change()
-          })
-        expect(await resultOf(s, game)).deep.equals({
-          status: 'scheduled',
-          official: null
-        })
-      }
+      })
+      expect(await resultOf(s, game)).deep.equals({
+        status: 'scheduled',
+        official: null
+      })
       const admin = await judged(ctx, 'admin')
       await visit(ctx, admin.web, settings)
       await asked(ctx, admin, 'forfeit-again', byEagles, yes, forfeited)

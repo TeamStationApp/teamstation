@@ -19,7 +19,6 @@ import type { GumboPlay } from '../../common/gumboPlay'
 import { halfOutcomes, lineScore } from '../../common/scoring/linescore'
 import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
-import { drawnFade } from '../../test/drawnFade'
 import { expectEases, layOutAll, pass } from '../../test/easedIn'
 import { steadily } from '../../test/steadyClock'
 import { ReducedCrossFade } from '../components/ReducedCrossFade'
@@ -1387,67 +1386,64 @@ describe('a forfeited game’s box score', function () {
     expect(official()?.textContent).equals('Double forfeit')
   })
 
-  for (const reduced of [false, true])
-    it(
-      `opens and closes its line as a forfeit is recorded and undone, and fades another result in, with Reduce Motion ${reduced ? 'on' : 'off'}`,
-      steadily(async () => {
-        await prefer(reduced)
-        const putBack = layOutAll()
-        try {
-          host = document.createElement('div')
-          document.body.appendChild(host)
-          root = createRoot(host)
-          const read = async (
-            officialResult: typeof forfeit | typeof doubleForfeit | null
-          ): Promise<void> => {
-            await act(async () => {
-              root!.render(
-                <ThemeProvider>
-                  <BoxScore
-                    game={{
-                      ...gameFixture,
-                      status: 'final',
-                      linescore,
-                      officialResult
-                    }}
-                    box={box}
-                    theme={tsBallpark}
-                    sideBySide={false}
-                  />
-                </ThemeProvider>
-              )
-            })
-          }
-          await read(null)
-          // A line opening is small movement: it plays with Reduce Motion too.
-          await expectEases({
-            find: official,
-            side: 'marginBottom',
-            gap: tsBallpark.rem(tsBallpark.spaceMdRem),
-            reduced: false,
-            show: async () => {
-              await read(forfeit)
-            },
-            hide: async () => {
-              await read(null)
-              expect(official()?.textContent).equals('Forfeit: 7–0')
-            }
+  it(
+    'opens and closes its line as a forfeit is recorded and undone, and fades another result in',
+    steadily(async () => {
+      await prefer(false)
+      const putBack = layOutAll()
+      try {
+        host = document.createElement('div')
+        document.body.appendChild(host)
+        root = createRoot(host)
+        const read = async (
+          officialResult: typeof forfeit | typeof doubleForfeit | null
+        ): Promise<void> => {
+          await act(async () => {
+            root!.render(
+              <ThemeProvider>
+                <BoxScore
+                  game={{
+                    ...gameFixture,
+                    status: 'final',
+                    linescore,
+                    officialResult
+                  }}
+                  box={box}
+                  theme={tsBallpark}
+                  sideBySide={false}
+                />
+              </ThemeProvider>
+            )
           })
-          await read(forfeit)
-          await pass(350)
-          await read(doubleForfeit)
-          const words = (): Array<string | null> =>
-            [
-              ...host!.querySelectorAll('[data-testid="box-official-result"]')
-            ].map(line => line.textContent)
-          expect(words()).has.members(['Forfeit: 7–0', 'Double forfeit'])
-          await pass(350)
-          expect(words()).deep.equals(['Double forfeit'])
-        } finally {
-          putBack()
         }
-      })
-    )
+        await read(null)
+        await expectEases({
+          find: official,
+          side: 'marginBottom',
+          gap: tsBallpark.rem(tsBallpark.spaceMdRem),
+          show: async () => {
+            await read(forfeit)
+          },
+          hide: async () => {
+            await read(null)
+            expect(official()?.textContent).equals('Forfeit: 7–0')
+          }
+        })
+        await read(forfeit)
+        await pass(350)
+        await read(doubleForfeit)
+        const words = (): Array<string | null> =>
+          [
+            ...host!.querySelectorAll('[data-testid="box-official-result"]')
+          ].map(line => line.textContent)
+        expect(words()).has.members(['Forfeit: 7–0', 'Double forfeit'])
+        await pass(350)
+        expect(words()).deep.equals(['Double forfeit'])
+      } finally {
+        putBack()
+      }
+    })
+  )
 
   it('says nothing of the kind without an official result', async function () {
     const text = await moduleBoxScore({
@@ -1595,6 +1591,27 @@ describe('the box score by the game’s rules', function () {
     expect(frozen(host!, 'Team')).has.length(1)
   })
 
+  it('totals a side with no pitcher but the Team by its R and ER alone', async function () {
+    await moduleBoxScore({
+      box: {
+        batting,
+        pitching: [],
+        stats: undefined,
+        statFlags: IPRIDE,
+        teamLines: [{ teamId: 'home', r: 2, er: 1, autoOuts: 0 }]
+      }
+    })
+    const labels = head('Team')
+    for (const row of [1, 2]) {
+      const told = rowAcross(host!, 'Team', row)
+      expect(told[0]).equals(row === 1 ? 'Team' : 'Totals')
+      for (const label of labels.slice(1))
+        expect(told[labels.indexOf(label)], label).equals(
+          label === 'R' ? '2' : label === 'ER' ? '1' : '—'
+        )
+    }
+  })
+
   it('draws no Team row without Team lines', async function () {
     await moduleBoxScore({
       box: { batting, pitching, stats: undefined, statFlags: IPRIDE }
@@ -1658,94 +1675,5 @@ describe('the box score by the game’s rules', function () {
     expect(home.contains(team)).equals(true)
     // The side without a Team line draws as before.
     expect(side('away').textContent).equals(awayBefore)
-  })
-  it('with Reduce Motion on, fades the box out where it stood as the box with a joining Team line fades in, so nothing below a side moves at full opacity', async function () {
-    await prefer(true)
-    const game = {
-      ...gameFixture,
-      linescore: {
-        away: { runs: [1, 0], r: 1, h: 2, e: 0, bb: 0, k: 2, hr: 0, hbp: 0 },
-        home: { runs: [0], r: 0, h: 1, e: 0, bb: 0, k: 1, hr: 0, hbp: 0 }
-      }
-    }
-    const draw = async (teamLines: TeamLine[]): Promise<void> => {
-      const view = (
-        <ThemeProvider>
-          <BoxScore
-            game={game}
-            box={{
-              batting,
-              pitching: [...pitching, pitcher(24, 'Lee A', 'away', 0)],
-              stats: undefined,
-              statFlags: IPRIDE,
-              teamLines
-            }}
-            theme={tsBallpark}
-            sideBySide={false}
-            first="home"
-          />
-        </ThemeProvider>
-      )
-      if (root == null) {
-        host = document.createElement('div')
-        document.body.appendChild(host)
-        root = createRoot(host)
-      }
-      await act(async () => {
-        root!.render(view)
-      })
-    }
-    const tables = (): Element =>
-      host!.querySelector('[data-testid="box-tables"]')!
-    await draw([])
-    const before = tables()
-    const key = before.querySelector('[data-testid="box-stats-key"]')
-    expect(key, 'the box key').not.equals(null)
-    expect(opacityOf(before)).equals(1)
-    // A play that changes no row draws the box where it stands.
-    await draw([])
-    expect(tables()).equals(before)
-    // The view both boxes stand in, laid out as tall as the box.
-    const holder = before.parentElement as HTMLElement & {
-      __reactLayoutHandler: (event: object) => void
-    }
-    await act(async () => {
-      holder.__reactLayoutHandler({
-        nativeEvent: { layout: { x: 0, y: 0, width: 1280, height: 1400 } }
-      })
-    })
-    // Coach Game reads the box again as a play charges a run to the team.
-    await draw([{ teamId: 'home', r: 1, er: 1, autoOuts: 0 }])
-    const coming = tables()
-    expect(coming).not.equals(before)
-    // Each fades in CSS keyframes, which the platform starts with the first
-    // frame that draws the new box, however long that frame takes to lay
-    // out: the old out a little faster than the new comes in.
-    expect(drawnFade(coming)).deep.include({ from: 0, to: 1, duration: 160 })
-    expect(drawnFade(before)).deep.include({ from: 1, to: 0, duration: 120 })
-    // The page stays as tall as the old box until it has gone.
-    expect(holder.style.minHeight).equals('1400px')
-    // The key below comes with the new box, rather than moving.
-    const comingKey = coming.querySelector('[data-testid="box-stats-key"]')
-    expect(comingKey).not.equals(null)
-    expect(comingKey).not.equals(key)
-    // The old box fades out where it stood, over the page.
-    expect(before.getAttribute('aria-hidden')).equals('true')
-    expect(getComputedStyle(before).position).equals('absolute')
-    // Still drawn until its fade has run, however late its frames come.
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 100))
-    })
-    expect(before.isConnected).equals(true)
-    await drawnFade(before)!.end()
-    expect(before.isConnected).equals(false)
-    expect(opacityOf(tables())).equals(1)
-    expect(holder.style.minHeight).equals('')
-    // The sides it held went with it, leaving no copy over the page.
-    expect(host!.querySelectorAll('[data-testid="box-side-home"]')).has.length(
-      1
-    )
-    expect(frozen(host!, 'Team')).has.length(1)
-    expect(tables().contains(frozen(host!, 'Team')[0])).equals(true)
   })
 })

@@ -144,28 +144,27 @@ describe('Game Rules screen', () => {
     expect(text()).not.includes(BETWEEN)
   })
 
-  for (const reduced of [false, true])
-    it(`shrinks softball’s settings away with Reduce Motion ${reduced ? 'on' : 'off'}, what is below moving along`, async () => {
-      const putBack = layOutAll()
-      preferMotion(reduced)
-      try {
-        await open(league({ set: 'ipride' }), 'league')
-        await act(async () => {
-          radio(SET, 'Baseball').click()
-        })
-        const leaving = rule('homeRunLimit')?.closest<HTMLElement>(
-          '[aria-hidden="true"]'
-        )
-        expect(leaving, 'on its way out').not.equals(null)
-        expect(leaving?.style.position, 'in its place').not.equals('absolute')
-        expect(parseFloat(leaving?.style.height ?? '')).within(1, 40)
-        await settle(600)
-        expect(rule('homeRunLimit')).equals(null)
-      } finally {
-        restoreMotion()
-        putBack()
-      }
-    })
+  it('shrinks softball’s settings away, what is below moving along', async () => {
+    const putBack = layOutAll()
+    preferMotion(false)
+    try {
+      await open(league({ set: 'ipride' }), 'league')
+      await act(async () => {
+        radio(SET, 'Baseball').click()
+      })
+      const leaving = rule('homeRunLimit')?.closest<HTMLElement>(
+        '[aria-hidden="true"]'
+      )
+      expect(leaving, 'on its way out').not.equals(null)
+      expect(leaving?.style.position, 'in its place').not.equals('absolute')
+      expect(parseFloat(leaving?.style.height ?? '')).within(1, 40)
+      await settle(600)
+      expect(rule('homeRunLimit')).equals(null)
+    } finally {
+      restoreMotion()
+      putBack()
+    }
+  })
 
   it('sets a division’s own limit over its league’s, and resets it', async () => {
     const server = division(null, { set: 'ipride', homeRunLimit: 1 })

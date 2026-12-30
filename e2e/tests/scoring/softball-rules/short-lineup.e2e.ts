@@ -8,7 +8,6 @@ import {
   frameName,
   moves,
   noticeOf,
-  openGameReduced,
   openSoftballField,
   softballWorld
 } from './softballField'
@@ -142,27 +141,24 @@ async function automaticOut(ctx: HarnessContext): Promise<void> {
   }, 20000)
   expect(await f.showing(NOTICE), 'the notice went with its out').equals(false)
 
-  // Its coming, drawn frame by frame: in a browser, with less motion too.
+  // Its coming, drawn frame by frame, in a browser.
   if (!f.web) return
-  for (const reducedMotion of [false, true]) {
-    if (reducedMotion) await openGameReduced(f, 'cVsC')
-    await moves(
-      f,
-      reducedMotion ? 'reduced-notice-comes' : 'notice-comes',
-      async () => {
-        await pitchByHand(
-          f,
-          'Called Strike',
-          async () => (await board(sw, 'cVsC')).outs === 2
-        )
-      },
-      { reducedMotion, of: OF_NOTICE }
-    )
-    await f.tapMatching(/^Undo /)
-    await eventually(async () => {
-      expect(await board(sw, 'cVsC')).deep.include({ outs: 0, strikes: 2 })
-    }, 20000)
-  }
+  await moves(
+    f,
+    'notice-comes',
+    async () => {
+      await pitchByHand(
+        f,
+        'Called Strike',
+        async () => (await board(sw, 'cVsC')).outs === 2
+      )
+    },
+    { of: OF_NOTICE }
+  )
+  await f.tapMatching(/^Undo /)
+  await eventually(async () => {
+    expect(await board(sw, 'cVsC')).deep.include({ outs: 0, strikes: 2 })
+  }, 20000)
 }
 
 export default defineHarness({

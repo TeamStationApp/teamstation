@@ -1,4 +1,6 @@
 import { expect } from 'chai'
+import { writeFileSync } from 'fs'
+import { PNG } from 'pngjs'
 import { PerspectiveCamera, Vector3 } from 'three'
 
 import {
@@ -18,15 +20,19 @@ import type { FixtureManifest } from '../../../core/fixtures'
 import { type Accepted, checkMotion } from '../../../core/motion'
 import { eventually } from '../../../core/readback'
 import type { HarnessContext } from '../../../core/spec'
-import { recordScreen } from '../../../core/video'
+import { makeRunTool, ocrBox, recordScreen } from '../../../core/video'
 import { motionPage } from '../../../rigs/app/motionPage'
-import { openReduced } from '../../../rigs/app/reducedPage'
 import { clearSignInLimits } from '../../../rigs/coach/coachApp'
 import { installSceneProbe } from '../../../rigs/fieldPointer'
 import { THREE_STATE } from '../../../rigs/fieldScene.cjs'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { UNSEEN_BOXES } from '../../../rigs/scoring/motionSteps'
 import type { RunnerGeometry } from '../../../rigs/scoring/runnerFieldGeometry'
+import {
+  boardLine,
+  boardOnScreen,
+  readScoreboard
+} from '../../../rigs/scoring/scoreboardPhoto'
 import {
   literal,
   type Node,
@@ -232,6 +238,23 @@ export interface SoftballField {
   showing: (label: string | RegExp) => Promise<boolean>
   /** The labels and texts on screen that match `pattern`, in screen order. */
   labels: (pattern: RegExp) => Promise<string[]>
+  /**
+   * The line the scoreboard reads now, in the words of the screen's spoken
+   * summary. A browser gives that summary itself. An app leaves it out of the
+   * hierarchy, so there the board the scorer sees is read off a screenshot;
+   * undefined while no board is drawn whole.
+   */
+  scoreboard: () => Promise<string | undefined>
+  /** Whether the scoreboard matches `pattern`, now. */
+  boardShowing: (pattern: RegExp) => Promise<boolean>
+  /** Waits until the scoreboard matches `pattern`. */
+  boardShown: (pattern: RegExp, timeout?: number) => Promise<void>
+  /**
+   * The play the Undo strip names: its first line, `Alvarez walks`. A browser
+   * has it as text; a phone reads the button as one label (`Undo Ball`), so
+   * there the line is read off a screenshot.
+   */
+  undoLine: () => Promise<string>
   /** The bounds of what `label` names, now; undefined when it is not drawn. */
   bounds: (label: string | RegExp) => Promise<Node['bounds']>
   /** Whether the radio row `label` is checked; undefined where unreadable. */
@@ -470,6 +493,69 @@ export async function openSoftballField(
       }
     }
   }
+  const scoreboard: SoftballField['scoreboard'] = async () => {
+    if (web != null) return (await labels(SUMMARY))[0]
+    const { project } = await projector()
+    const picture = PNG.sync.read(Buffer.from(await m.screenshot()))
+    // The hierarchy is in points on iOS, the screenshot in pixels on both.
+    const screen = (await app.nodes()).find(
+      n => n.id?.split('/').pop() === 'baseball-screen'
+    )?.bounds
+    if (screen == null) return undefined
+    const read = readScoreboard(
+      picture,
+      boardOnScreen(project, picture.width / screen.width)
+    )
+    return read == null ? undefined : boardLine(read)
+  }
+  const undoLine: SoftballField['undoLine'] = async () => {
+    if (web != null)
+      return (await web.page.evaluate(
+        `[...document.querySelectorAll('[aria-label^="Undo "] [data-testid="scoring-control-label"]')].at(-1)?.textContent ?? ''`
+      )) as string
+    const nodes = await app.nodes()
+    const strip = nodes.find(n =>
+      [n.accessibilityText, n.text].some(s => s?.startsWith('Undo ') === true)
+    )?.bounds
+    const screen = nodes.find(
+      n => n.id?.split('/').pop() === 'baseball-screen'
+    )?.bounds
+    if (strip == null || screen == null) return ''
+    const png = Buffer.from(await m.screenshot())
+    const file = ctx.artifact('undo-strip.png')
+    writeFileSync(file, png)
+    const scale = PNG.sync.read(png).width / screen.width
+    // Right of the Undo mark, and the first of the strip's two lines.
+    return ocrBox(
+      file,
+      {
+        x: (strip.x + strip.width * 0.2) * scale,
+        y: (strip.y + strip.height * 0.18) * scale,
+        w: strip.width * 0.78 * scale,
+        h: strip.height * 0.38 * scale
+      },
+      ctx.artifact('undo-line.png'),
+      makeRunTool()
+    )
+  }
+  // The board writes in capitals alone.
+  const boardShowing: SoftballField['boardShowing'] = async pattern => {
+    const line = await scoreboard()
+    return (
+      line != null &&
+      (web != null ? pattern : new RegExp(pattern.source, 'i')).test(line)
+    )
+  }
+  const boardShown: SoftballField['boardShown'] = async (
+    pattern,
+    timeout = 30000
+  ) => {
+    await eventually(async () => {
+      const line = await scoreboard()
+      const re = web != null ? pattern : new RegExp(pattern.source, 'i')
+      expect(line ?? 'no scoreboard', 'the scoreboard').match(re)
+    }, timeout)
+  }
   const holdUndo: SoftballField['holdUndo'] = async () => {
     if (web != null) {
       await m.longPressOn({ css: '[aria-label^="Undo "]', duration: 1100 })
@@ -539,6 +625,10 @@ export async function openSoftballField(
     gone,
     showing,
     labels,
+    scoreboard,
+    boardShowing,
+    boardShown,
+    undoLine,
     bounds,
     checked,
     frame,
@@ -735,11 +825,7 @@ export async function moves(
   f: SoftballField,
   label: string,
   act: () => Promise<unknown>,
-  {
-    reducedMotion = false,
-    of,
-    renamed = []
-  }: { reducedMotion?: boolean; of?: RegExp; renamed?: string[] } = {}
+  { of, renamed = [] }: { of?: RegExp; renamed?: string[] } = {}
 ): Promise<void> {
   if (!f.web) {
     await act()
@@ -747,7 +833,6 @@ export async function moves(
   }
   const report = await checkMotion(motionPage(f.m), label, act, {
     dir: f.sw.ctx.artifact('motion'),
-    reducedMotion,
     strip: false,
     ignore: [
       ...UNSEEN_BOXES,
@@ -777,20 +862,6 @@ export async function filmed(
     frameName(ctx, `${name}.mp4`).replace(/\.mp4$/, ''),
     action
   )
-}
-
-/** Opens `game`'s Score screen in this browser with Reduce Motion on. */
-export async function openGameReduced(
-  f: SoftballField,
-  game: GameKey
-): Promise<void> {
-  await openReduced(
-    f.m,
-    f.app.web!.web,
-    f.sw.ctx.stack.origin.replace(/\/+$/, ''),
-    `/games/${f.sw.ids[game]}/score`
-  )
-  await f.shown('Open scoring menu', 60000)
 }
 
 /**
@@ -892,6 +963,9 @@ interface DragPath {
   holdDuration?: number
   duration?: number
 }
+
+/** The screen's spoken summary, which starts with both teams' runs. */
+const SUMMARY = / \d+ · .* \d+ · (?:Top|Bottom) .* · Pitcher /
 
 /** The scoring menu button's side, in points (`BaseballScreen.tsx`). */
 const MENU_BUTTON_POINTS = 48

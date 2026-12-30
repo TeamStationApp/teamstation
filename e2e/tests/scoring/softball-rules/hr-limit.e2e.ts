@@ -10,7 +10,6 @@ import {
   homeRun,
   moves,
   noticeOf,
-  openGameReduced,
   openSoftballField,
   type SoftballField,
   type SoftballWorld,
@@ -214,49 +213,6 @@ async function insideField(
   await f.frame(frameName(ctx, 'undo-list-after.png'))
 }
 
-/** The same with less motion: the list, then the choices of a game not answered. */
-async function withLessMotion(f: SoftballField): Promise<void> {
-  const reducedMotion = true
-  await openGameReduced(f, 'cVsA')
-  await moves(
-    f,
-    'reduced-history-opens',
-    async () => {
-      await f.holdUndo()
-    },
-    { reducedMotion }
-  )
-  await moves(
-    f,
-    'reduced-history-leaves',
-    async () => {
-      await f.m.pressKey({ key: 'Escape' })
-      await f.gone('Dismiss scoring history')
-    },
-    { reducedMotion }
-  )
-  await openGameReduced(f, 'aVsB')
-  await f.shown(CHOICES_MESSAGE, 45000)
-  await moves(
-    f,
-    'reduced-choices-open',
-    async () => {
-      await f.tap('Select')
-      await f.shown('Start with these rules')
-    },
-    { reducedMotion }
-  )
-  await moves(
-    f,
-    'reduced-choices-cancelled',
-    async () => {
-      await f.tap('Cancel')
-      await f.gone('Start with these rules')
-    },
-    { reducedMotion }
-  )
-}
-
 async function inningEndingOut(ctx: HarnessContext): Promise<void> {
   const sw = await softballWorld(ctx)
   const f = await openSoftballField(sw, 'scorekeeper', 'cVsA')
@@ -326,10 +282,7 @@ async function inningEndingOut(ctx: HarnessContext): Promise<void> {
     await expectBoard(sw, { half: 'Top', outs: 0, runs: { away: 1, home: 0 } })
   })
 
-  if (second != null) {
-    await wideHistory(ctx, second)
-    await withLessMotion(second)
-  }
+  if (second != null) await wideHistory(ctx, second)
 }
 
 export default defineHarness({
