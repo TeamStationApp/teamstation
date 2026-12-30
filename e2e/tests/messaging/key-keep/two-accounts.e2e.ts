@@ -1,5 +1,4 @@
 import { writeFileSync } from 'node:fs'
-import { setTimeout as delay } from 'node:timers/promises'
 
 import { expect } from 'chai'
 
@@ -12,6 +11,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { exists, waitForCss } from '../../../core/webReads'
 
 /**
  * Two accounts keep their chat device across sign-out: person 1 signs in,
@@ -25,22 +25,8 @@ import {
 const CHAT_LIST = '[data-testid="chat-conversation-list"]'
 const EMAIL_FIELD = 'input[aria-label="E-mail address"]'
 
-async function until<T>(
-  what: string,
-  read: () => T | undefined | Promise<T | undefined>,
-  timeoutMs = 60000
-): Promise<T> {
-  const end = Date.now() + timeoutMs
-  for (;;) {
-    const value = await read()
-    if (value != null && value !== false) return value
-    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`)
-    await delay(200)
-  }
-}
-
 async function bodyText(web: WebSession): Promise<string> {
-  return await web.page.evaluate(() => document.body.innerText)
+  return await web.web.evaluate(() => document.body.innerText)
 }
 
 /** Clears the stack's password sign-in limits, as each legacy run did. */
@@ -58,18 +44,21 @@ async function signIn(
 ): Promise<void> {
   const m: MaestroDevice = web.m
   await m.openLink({ link: `${ctx.stack.origin}/` })
-  await until('the sign-in form or a signed-in page', async () =>
-    (await web.page.$(EMAIL_FIELD)) != null ||
-    (await bodyText(web)).includes('Account, ')
-      ? true
-      : undefined
+  // The sign-in form, or a page already signed in.
+  await web.web.waitFor(
+    (field: string) =>
+      document.querySelector(field) !== null ||
+      document.body.innerText.includes('Account, '),
+    { timeout: 60000 },
+    EMAIL_FIELD
   )
-  if ((await web.page.$(EMAIL_FIELD)) == null) {
-    throw new Error('Already signed in')
-  }
+  if (!(await exists(web, EMAIL_FIELD))) throw new Error('Already signed in')
   await signInOnAnySurface(m, person)
-  await until('the sign-in to finish', async () =>
-    (await web.page.$(EMAIL_FIELD)) == null ? true : undefined
+  // Out of the document, not only hidden: the sign-in has finished.
+  await web.web.waitFor(
+    (field: string) => document.querySelector(field) === null,
+    { timeout: 60000 },
+    EMAIL_FIELD
   )
 }
 
@@ -77,29 +66,31 @@ async function signOut(ctx: HarnessContext, web: WebSession): Promise<void> {
   const m: MaestroDevice = web.m
   await m.openLink({ link: `${ctx.stack.origin}/account` })
   await m.tapOn({ text: '^Sign out$', timeout: 60000 })
-  await until('the sign-in screen', async () =>
-    (await web.page.$(EMAIL_FIELD)) != null ? true : undefined
-  )
+  await waitForCss(web, EMAIL_FIELD, { timeout: 60000 })
 }
 
 async function openChat(ctx: HarnessContext, web: WebSession): Promise<void> {
   const m: MaestroDevice = web.m
   await m.openLink({ link: `${ctx.stack.origin}/chat` })
-  await until(
-    'the chat list',
-    async () => {
-      const text = await bodyText(web)
-      const list = await web.page.$(CHAT_LIST)
+  // Answers why chat did not open, so a request to link or reset ends the wait at once.
+  const opened = await web.web.waitFor(
+    (list: string) => {
+      const text = document.body.innerText
       if (
         text.includes('Link this device') ||
         text.includes('Reset chat on this device')
-      ) {
-        throw new Error(`Chat asked to link or reset: ${text.slice(0, 500)}`)
-      }
-      return list != null && !text.includes('Opening chat') ? true : undefined
+      )
+        return { refused: text.slice(0, 500) }
+      return document.querySelector(list) !== null &&
+        !text.includes('Opening chat')
+        ? { refused: null }
+        : null
     },
-    90000
+    { timeout: 90000 },
+    CHAT_LIST
   )
+  if (opened?.refused != null)
+    throw new Error(`Chat asked to link or reset: ${opened.refused}`)
 }
 
 async function apiGet(
@@ -107,7 +98,7 @@ async function apiGet(
   web: WebSession,
   path: string
 ): Promise<any> {
-  const result = await web.page.evaluate(async (url: string) => {
+  const result = await web.web.evaluate(async (url: string) => {
     const response = await fetch(url, { credentials: 'include' })
     return { status: response.status, body: await response.json() }
   }, `${ctx.stack.origin}/api/v1${path}`)
@@ -119,7 +110,7 @@ async function apiGet(
 
 /** The key records this browser keeps in its `ts-chat` database. */
 async function keyNames(web: WebSession): Promise<string[]> {
-  return await web.page.evaluate(async () => {
+  return await web.web.evaluate(async () => {
     const names = (await indexedDB.databases()).map(found => found.name)
     if (!names.includes('ts-chat')) return []
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
