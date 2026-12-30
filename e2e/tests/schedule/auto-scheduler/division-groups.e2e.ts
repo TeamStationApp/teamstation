@@ -9,6 +9,7 @@ import {
   filmed,
   motion,
   motionClean,
+  openedThenLeft,
   type Session,
   session
 } from '../../../rigs/motionSession'
@@ -46,9 +47,9 @@ import {
  *
  * - `group-and-ungroup`: Group divisions' grid: divisions selected, grouped,
  *   added to their group and taken out of it, and the group renamed.
- * - `tables`: the group table and its yellow card, each league's own division
- *   grid with its grouped divisions greyed, and a build refused for a division
- *   with more interleague games than games.
+ * - `tables`: the group table, what step 6 says of a group's numbers, each
+ *   league's own division grid with its grouped divisions greyed, and a build
+ *   refused for a division with more interleague games than games.
  */
 
 const SIZE = { width: 1280, height: 900 }
@@ -221,7 +222,10 @@ async function groupAndUngroup(ctx: HarnessContext): Promise<void> {
         ([found]) => found?.divisionIds.length === 3
       )
       expect(group.divisionIds).deep.equals([west, east, north])
-      expect(group).deep.include({ interleagueGames: 0, exhibition: false })
+      expect(group).deep.include({
+        interleagueGames: { [west]: 0, [east]: 0, [north]: 0 },
+        exhibition: false
+      })
       // A second of Westside's: the name's box takes two rows, and every
       // league's other divisions go down one.
       const others = await placeOf(s, divisionOf(world, 'eastside', 'Minors'))
@@ -301,8 +305,8 @@ async function groupAndUngroup(ctx: HarnessContext): Promise<void> {
   for (const s of sessions) motionClean(s)
 }
 
-/** Types a table's cell and saves it with Enter. */
-async function typeCell(s: Session, css: string, text: string): Promise<void> {
+/** Opens a table's cell. */
+async function openCell(s: Session, css: string): Promise<void> {
   await tapUncovered(s.web.m, css)
   await s.web.web.waitFor(
     () =>
@@ -312,16 +316,28 @@ async function typeCell(s: Session, css: string, text: string): Promise<void> {
   )
   // The number is selected a tick after the field has the focus.
   await new Promise(resolve => setTimeout(resolve, 60))
+}
+
+/** Types the open cell's number and leaves it. */
+async function leaveCell(s: Session, text: string): Promise<void> {
   await s.web.m.inputText({ text })
   await s.web.m.pressKey({ key: 'ENTER' })
+}
+
+/** Types a table's cell and saves it with Enter. */
+async function typeCell(s: Session, css: string, text: string): Promise<void> {
+  await openCell(s, css)
+  await leaveCell(s, text)
 }
 
 async function tables(ctx: HarnessContext): Promise<void> {
   const world: World = await ctx.fixture(WORLD)
   const [west] = LEAGUES.map(key => divisionOf(world, key, 'Majors'))
   const westMinors = divisionOf(world, 'westside', 'Minors')
-  const interleague = '[data-testid="group-cell-grp_majors-interleagueGames"]'
-  const total = `[data-testid="grid-cell-${west}-regularGames"]`
+  const interleague = `[data-testid="interleague-cell-${west}-interleague"]`
+  const games = `[data-testid="interleague-cell-${west}-games"]`
+  const fixed = `[data-testid="grid-cell-${west}-regularGames"]`
+  const SHORT = `Westside ${world.nonce} Majors: 1 of its 5 teams will play 2 interleague games instead of 3.`
   const sessions: Session[] = []
   for (const reduced of [false, true]) {
     const group = majorsGroup(world, [...LEAGUES], 2)
@@ -357,20 +373,26 @@ async function tables(ctx: HarnessContext): Promise<void> {
         'Field size',
         'Game minutes',
         'Between-game mins',
-        'Number interleague games',
         'Make interleague exhibition'
       ])
         expect(heads).includes(head)
-      // Fifteen teams of 3 is odd: the last of the largest division's is short.
+      expect(heads).not.includes('interleague games')
+      // Five teams of 3 and ten of 2 is odd: one of the largest's is short.
       await scrolledTo(s, interleague)
-      await motion(s, 'yellow card', async () => {
-        await typeCell(s, interleague, '3')
-        await pageHolds(
-          web,
-          'Majors can’t pair up: 15 teams × 3 interleague games is odd.'
-        )
-      })
-      await pageHolds(web, 'plays 2.')
+      await openedThenLeft(
+        s,
+        'note of a game less',
+        async () => {
+          await openCell(s, interleague)
+        },
+        async () => {
+          await leaveCell(s, '3')
+          await pageHolds(web, SHORT)
+        },
+        [],
+        // The step's own rows, which push what is under them.
+        { pushedBy: ['interleague-table', 'interleague-notes'] }
+      )
       expect(
         await web.web.evaluate(
           (css: string) => String(document.querySelector(css)!.textContent),
@@ -379,7 +401,12 @@ async function tables(ctx: HarnessContext): Promise<void> {
       ).equals('3')
       const greyed = await web.web.evaluate(
         (id: string) =>
-          ['Size', 'Game length in minutes', 'Time between games in minutes']
+          [
+            'Size',
+            'Game length in minutes',
+            'Time between games in minutes',
+            'Games'
+          ]
             .map(name =>
               Array.from(document.querySelectorAll('[aria-label]')).filter(
                 node =>
@@ -395,24 +422,32 @@ async function tables(ctx: HarnessContext): Promise<void> {
             .concat([[id.length > 0 ? 1 : 0, true]]),
         west
       )
-      expect(greyed.slice(0, 3)).deep.equals([
+      expect(greyed.slice(0, 4)).deep.equals([
+        [3, true],
         [3, true],
         [3, true],
         [3, true]
       ])
       if (!reduced && s.filming !== true) {
         await web.m.waitForAnimationToEnd()
-        const heading = await web.web.evaluate(() =>
-          String(
-            Array.from(document.querySelectorAll('*')).find(
-              node =>
-                node.children.length === 0 &&
-                String(node.textContent).startsWith('Step 5: ')
-            )!.textContent
+        for (const [step, file] of [
+          ['Step 5: ', 'group-table-after.png'],
+          ['Step 7: ', 'division-grid-after.png']
+        ]) {
+          const heading = await web.web.evaluate(
+            (words: string) =>
+              String(
+                Array.from(document.querySelectorAll('*')).find(
+                  node =>
+                    node.children.length === 0 &&
+                    String(node.textContent).startsWith(words)
+                )!.textContent
+              ),
+            step
           )
-        )
-        await scrollTo(web.m, { text: heading }, 'start')
-        await web.m.takeScreenshot(ctx.artifact('group-tables.png'))
+          await scrollTo(web.m, { text: heading }, 'start')
+          await web.m.takeScreenshot(ctx.artifact(file))
+        }
         // The box the next change taps.
         await scrollTo(web.m, { css: labelCss('Auto-schedule Minors') })
       }
@@ -434,19 +469,25 @@ async function tables(ctx: HarnessContext): Promise<void> {
         [/^Minors Preferred days: /]
       )
       // More interleague games than games in all: named, and not built.
-      await typeCell(s, total, '2')
+      await scrolledTo(s, games)
+      await typeCell(s, games, '2')
       await web.web.waitFor(
         (css: string) => {
           const cell = document.querySelector(css)
           return cell !== null && cell.textContent === '2'
         },
         { timeout: 10_000 },
-        total
+        fixed
       )
+      const over = `Westside ${world.nonce} Majors: 3 interleague games are more than its 2 games. Raise its # Games, or lower its # Interleague.`
+      await pageHolds(web, over)
       await pressed(s, 'Build schedule')
-      await pageHolds(
-        web,
-        `Majors · Westside ${world.nonce}: # Interleague is 3, more than its # Total of 2.`
+      // The notice says the same words over the step's own.
+      await web.web.waitFor(
+        (words: string) =>
+          String(document.body.textContent).split(words).length === 3,
+        { timeout: 10_000 },
+        over
       )
       expect(
         await web.web.evaluate(
@@ -455,17 +496,26 @@ async function tables(ctx: HarnessContext): Promise<void> {
             null
         )
       ).equals(true)
-      await typeCell(s, total, '8')
-      // Even again, the card goes.
+      await scrolledTo(s, games)
+      await typeCell(s, games, '8')
+      await pageHolds(web, SHORT)
+      // Even again, the note goes.
       await scrolledTo(s, interleague)
-      await motion(s, 'yellow card gone', async () => {
-        await typeCell(s, interleague, '2')
-        await web.web.waitFor(
-          () =>
-            !String(document.body.innerText).includes('Majors can’t pair up'),
-          { timeout: 5000 }
-        )
-      })
+      await openedThenLeft(
+        s,
+        'note gone',
+        async () => {
+          await openCell(s, interleague)
+        },
+        async () => {
+          await leaveCell(s, '2')
+          await web.web.waitFor(
+            (words: string) => !String(document.body.innerText).includes(words),
+            { timeout: 5000 },
+            SHORT
+          )
+        }
+      )
       // Ungrouped from its own screen, its cells are its own on the way back.
       await api(
         web,

@@ -303,14 +303,19 @@ bool RunContext::playsIn(int team, int division) const {
          contains(divisionsOf[team], division);
 }
 
-int RunContext::visitsFrom(int team, int division) const {
-  const int group = input->divisions[division].group;
-  if (group < 0 || team < 0 || team >= static_cast<int>(divisionsOf.size()) ||
-      contains(divisionsOf[team], division))
-    return -1;
+int RunContext::groupDivision(int team, int group) const {
+  if (group < 0 || team < 0 || team >= static_cast<int>(divisionsOf.size())) return -1;
+  int most = -1;
   for (const int own : divisionsOf[team])
-    if (input->divisions[own].group == group) return own;
-  return -1;
+    if (input->divisions[own].group == group &&
+        (most < 0 || input->divisions[own].interleague > input->divisions[most].interleague))
+      most = own;
+  return most;
+}
+
+int RunContext::visitsFrom(int team, int division) const {
+  return playsIn(team, division) ? -1
+                                 : groupDivision(team, input->divisions[division].group);
 }
 
 Crossing RunContext::crossingOf(const std::string& divisionId, int home, int away) const {
@@ -368,6 +373,20 @@ void readTeams(RunContext& context) {
     if (const DivisionContext* division = context.divisionOf(matchup.divisionId))
       for (const int team : {matchup.home, matchup.away})
         if (context.divisionsOf[team].empty()) keep(team, *division->division);
+}
+
+// `DivisionContext::closedSlots`, each set the division's matchups name once.
+void readClosed(const RunContext& context, DivisionContext& division) {
+  const std::vector<std::vector<int>>& sets = context.input->closedDays;
+  division.closedSlots.resize(sets.size());
+  for (const Matchup& matchup : context.required) {
+    if (matchup.closed < 0 || matchup.divisionId != division.division->id) continue;
+    std::vector<uint8_t>& mask = division.closedSlots[static_cast<size_t>(matchup.closed)];
+    if (!mask.empty() || division.slots.empty()) continue;
+    const std::vector<int>& listed = sets[static_cast<size_t>(matchup.closed)];
+    const std::set<int> days(listed.begin(), listed.end());
+    for (const Slot& slot : division.slots) mask.push_back(days.count(slot.point.day) > 0 ? 1 : 0);
+  }
 }
 
 }  // namespace
@@ -457,17 +476,20 @@ std::shared_ptr<RunContext> buildContext(std::shared_ptr<Input> input) {
         free[i] = occupancy.teamAvailability(division, team, division.slots[i]);
       division.teamFree[team] = std::move(free);
     }
+    readClosed(*context, division);
   }
   return context;
 }
 
-int openSlots(const DivisionContext& division, int home, int away) {
-  const std::vector<uint8_t>* a = division.freeOf(home);
-  const std::vector<uint8_t>* b = division.freeOf(away);
+int openSlots(const RunContext& context, const DivisionContext& division,
+              const Matchup& matchup) {
+  const std::vector<uint8_t>* a = division.freeOf(matchup.home);
+  const std::vector<uint8_t>* b = division.freeOf(matchup.away);
   if (a == nullptr || b == nullptr) return 0;
   int count = 0;
   for (size_t i = 0; i < division.slots.size(); ++i)
-    count += division.fieldFree[i] & (*a)[i] & (*b)[i];
+    if (context.mayTake(division, matchup, static_cast<int>(i)))
+      count += division.fieldFree[i] & (*a)[i] & (*b)[i];
   return count;
 }
 

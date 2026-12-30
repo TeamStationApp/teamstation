@@ -1,12 +1,10 @@
 import React, { useMemo, useRef, useState } from 'react'
 import { Text, type TextInput, View } from 'react-native'
 
-import { groupBalance } from '../../common/autoScheduler/groups'
 import {
   BUFFER_MINUTES,
   type CrossGroup,
   GAME_MINUTES,
-  INTERLEAGUE_GAMES,
   MINUTE_STEP
 } from '../../common/divisionScheduling'
 import { fieldSizeLabel } from '../../common/venues'
@@ -25,7 +23,6 @@ import {
   useCellCursor
 } from '../components/SpreadsheetTable'
 import { useTextRem } from '../components/useTextRem'
-import { WarningLines } from '../components/WarningLines'
 import type { GroupSettings } from '../scheduling/schedulerRun'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
@@ -40,15 +37,14 @@ export interface ScheduledGroup {
   uneven?: ReadonlyArray<keyof GroupSettings>
 }
 
-/** A number of the table: the group's own, or its divisions' settings'. */
-export type GroupNumber = 'gameMinutes' | 'bufferMinutes' | 'interleagueGames'
+/** A number of the table, which every division of the group plays at. */
+export type GroupNumber = 'gameMinutes' | 'bufferMinutes'
 
 /** What each number takes. */
 const NUMBERS: Record<GroupNumber, { min: number; max: number; step: number }> =
   {
     gameMinutes: { ...GAME_MINUTES, step: MINUTE_STEP },
-    bufferMinutes: { ...BUFFER_MINUTES, step: MINUTE_STEP },
-    interleagueGames: { ...INTERLEAGUE_GAMES, step: 1 }
+    bufferMinutes: { ...BUFFER_MINUTES, step: MINUTE_STEP }
   }
 const isNumber = (column: string): column is GroupNumber => column in NUMBERS
 
@@ -56,63 +52,13 @@ const COLUMNS: SpreadsheetColumn[] = [
   { id: 'fieldSize', title: 'Field size', widthRem: 6 },
   { id: 'gameMinutes', title: 'Game minutes', widthRem: 6.5 },
   { id: 'bufferMinutes', title: 'Between-game mins', widthRem: 7.5 },
-  { id: 'interleagueGames', title: 'Number interleague games', widthRem: 8.5 },
   { id: 'exhibition', title: 'Make interleague exhibition', widthRem: 8.5 }
 ]
 const COLUMN_IDS = COLUMNS.map(column => column.id)
 
-/** A division of the run, as a group's warning names it. */
-export interface GroupMember {
-  id: string
-  /** Its name, with its league's where the run has several. */
-  name: string
-  teams: ReadonlyArray<{ id: string; name: string }>
-}
-
-const games = (count: number): string =>
-  `${count} interleague game${count === 1 ? '' : 's'}`
-
-/**
- * Why a group's teams can't all pair up, a line for each reason: none until
- * the run's divisions are read.
- */
-export function balanceLines(
-  group: CrossGroup,
-  members: ReadonlyMap<string, GroupMember> | undefined
-): string[] {
-  if (members == null) return []
-  const teams = Object.fromEntries(
-    group.divisionIds.map(id => [
-      id,
-      (members.get(id)?.teams ?? []).map(team => team.id)
-    ])
-  )
-  const { odd, short } = groupBalance(group, teams)
-  const lines = short.map(
-    ({ divisionId, wanted, available }) =>
-      `${group.name} can’t pair up: ${members.get(divisionId)?.name ?? 'A division'} needs ${games(wanted)}, and the other divisions can play ${available}.`
-  )
-  // A division that needs more than the others can play says it all.
-  if (odd == null || lines.length > 0) return lines
-  const count = Object.values(teams).reduce((sum, ids) => sum + ids.length, 0)
-  const name = members
-    .get(odd.divisionId)
-    ?.teams.find(team => team.id === odd.teamId)?.name
-  return [
-    `${group.name} can’t pair up: ${count} teams × ${games(group.interleagueGames)} is odd. ${name ?? 'One team'} plays ${group.interleagueGames - 1}.`
-  ]
-}
-
 interface Row extends SpreadsheetRow {
   tint: string
 }
-
-/** What a group plays at in a column; undefined until it is read. */
-const numberOf = (
-  { group, settings }: ScheduledGroup,
-  column: GroupNumber
-): number | undefined =>
-  column === 'interleagueGames' ? group.interleagueGames : settings?.[column]
 
 /** What the cells ask of their table, the same for its whole life. */
 interface GroupSteps {
@@ -212,13 +158,11 @@ const GroupCell = React.memo(function GroupCell({
 
 /**
  * The run's division groups, a row each, typed in place: what every division
- * of the group plays at, and how many of each team's games are against the
- * group's other divisions. A group whose teams can't all pair up is named in
- * the yellow card under the table.
+ * of the group plays at, and whether its games between divisions are
+ * exhibitions.
  */
 export function GroupScheduleTable({
   groups,
-  members,
   emptyNote,
   gap,
   onChooseSize,
@@ -228,8 +172,6 @@ export function GroupScheduleTable({
   handle
 }: {
   groups: readonly ScheduledGroup[]
-  /** The run's divisions, by id; undefined until every league is read. */
-  members: ReadonlyMap<string, GroupMember> | undefined
   /** What stands in the table's place without a group. */
   emptyNote: string
   /** The gap the page leaves before each part. */
@@ -278,12 +220,12 @@ export function GroupScheduleTable({
       const { min, max, step } = NUMBERS[column]
       const next = Number(text)
       if (text === '' || next < min || next > max || next % step !== 0)
-        return `${title}: choose ${min} to ${max}${step === 1 ? '' : `, in ${step}-minute steps`}.`
+        return `${title}: choose ${min} to ${max}, in ${step}-minute steps.`
       const found = listed.find(({ group }) => group.id === groupId)
       // Typed again, it goes to those that have yet to take it.
       if (
         found != null &&
-        (next !== numberOf(found, column) ||
+        (next !== found.settings?.[column] ||
           found.uneven?.some(item => item === column) === true)
       )
         onSave(groupId, column, next)
@@ -322,7 +264,7 @@ export function GroupScheduleTable({
                 widthRem={column.widthRem}
                 text={
                   isNumber(id)
-                    ? String(numberOf(found, id) ?? '')
+                    ? String(settings?.[id] ?? '')
                     : settings == null
                       ? ''
                       : fieldSizeLabel(settings.fieldSize)
@@ -336,16 +278,6 @@ export function GroupScheduleTable({
           }}
         />
       </Reveal>
-      <WarningLines
-        testID="group-warnings"
-        gap={gap}
-        lines={groups.flatMap(({ group }) =>
-          balanceLines(group, members).map((text, index) => ({
-            key: `${group.id}:${index}`,
-            text
-          }))
-        )}
-      />
     </>
   )
 }

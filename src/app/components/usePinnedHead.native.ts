@@ -19,6 +19,7 @@ import {
   useSharedValue
 } from 'react-native-reanimated'
 
+import type { EaseContent } from './contentEase'
 import { markPinned } from './pinnedGlass'
 import {
   anchored,
@@ -256,9 +257,12 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   /** When the last ease told by the content ends, and the timer for it. */
   const easingUntil = useRef(0)
   const easeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  /** Eases told to hold the page past their time, and not yet ended. */
+  const easesHeld = useRef(0)
   useEffect(
     () => () => {
       if (easeTimer.current != null) clearTimeout(easeTimer.current)
+      easeTimer.current = undefined
     },
     []
   )
@@ -871,11 +875,13 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
    * A shrink gets its room now, so the page is not pulled up under the
    * viewer as the content goes, and boxes that shrink in one commit each add
    * theirs; once the last ease ends, the room is sized once for where
-   * everything came to rest.
+   * everything came to rest. One that `holds` ends as it says, `ms` at the
+   * least: on a slow phone it is still going when its time is up.
    */
-  const easeContent = useCallback(
-    (change: number, ms: number): void => {
-      if (pending.current != null || lastAnchor.current == null) return
+  const easeContent = useCallback<EaseContent>(
+    (change, ms, holds = false) => {
+      if (pending.current != null || lastAnchor.current == null)
+        return undefined
       easingUntil.current = Math.max(easingUntil.current, Date.now() + ms)
       const following = followingEnd()
       if (change < 0 && !following) {
@@ -900,6 +906,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           easeTimer.current = setTimeout(settle, left + EASE_SETTLE_MS)
           return
         }
+        // Still easing: the last to end settles it.
+        if (easesHeld.current > 0) return
         easeTimer.current = undefined
         followEase.value = false
         tryAnchor()
@@ -909,6 +917,20 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         settle,
         easingUntil.current - Date.now() + EASE_SETTLE_MS
       )
+      if (!holds) return undefined
+      easesHeld.current++
+      let ended = false
+      return () => {
+        if (ended) return
+        ended = true
+        easesHeld.current--
+        if (easesHeld.current > 0 || easeTimer.current == null) return
+        clearTimeout(easeTimer.current)
+        easeTimer.current = setTimeout(
+          settle,
+          Math.max(0, easingUntil.current - Date.now()) + EASE_SETTLE_MS
+        )
+      }
     },
     [clearTimers, followEase, jumpTo, resizeRoom, tryAnchor]
   )

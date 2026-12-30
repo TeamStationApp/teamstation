@@ -135,6 +135,64 @@ describe('the teams of several divisions', () => {
     )
   })
 
+  it('answers which side of each crossover plays in the division, in one read', async () => {
+    const row = (
+      id: string,
+      filedIn: string,
+      crossDivisionId: string | null,
+      countsInBoth: boolean
+    ): Record<string, unknown> => ({
+      id,
+      homeTeamId: 'aces',
+      awayTeamId: 'bears',
+      startAt: new Date('2027-04-01T12:00:00Z'),
+      status: 'final',
+      homeScore: 5,
+      awayScore: 3,
+      exhibition: false,
+      filedIn,
+      crossDivisionId,
+      countsInBoth
+    })
+    let reads = 0
+    await withQueryReplies(
+      () => {
+        reads++
+        return [
+          row('own', 'majors', null, false),
+          // Its other division is gone.
+          row('left', 'majors', null, true),
+          row('filedHere', 'majors', 'minors', true),
+          row('filedThere', 'minors', 'majors', true),
+          row('homeOnly', 'majors', 'minors', false)
+        ]
+      },
+      async db => {
+        const results = await divisionResults(db, 'majors')
+        expect(results.map(({ id, side }) => [id, side])).deep.equals([
+          ['own', null],
+          ['left', null],
+          ['filedHere', 'home'],
+          ['filedThere', 'away'],
+          ['homeOnly', null]
+        ])
+        // The divisions themselves are not passed on.
+        expect(results[2]).deep.equals({
+          id: 'filedHere',
+          homeTeamId: 'aces',
+          awayTeamId: 'bears',
+          startAt: '2027-04-01T12:00:00.000Z',
+          status: 'final',
+          homeScore: 5,
+          awayScore: 3,
+          exhibition: false,
+          side: 'home'
+        })
+      }
+    )
+    expect(reads).equals(1)
+  })
+
   it('counts a division’s games and videos with the crossovers that count in it, in one read', async () => {
     const rows = [
       { divisionId: 'majors', crossDivisionId: null, videoCount: '2' },

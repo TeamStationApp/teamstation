@@ -16,6 +16,7 @@ import {
   Moved,
   MoveScope,
   nextFrame,
+  useCarriedWords,
   useErrorLine,
   useMoved
 } from './Moved'
@@ -50,6 +51,26 @@ describe('what moves with a page', () => {
     )
     expect(find('faded').style.animationName).equals('')
     expect(find('fading').style.animationName).equals('FadeIn')
+  })
+
+  it('changes a card’s words at once on a phone, whose views have no style to read', async () => {
+    undo.push(onPhone())
+    let say: (words: string) => void = () => undefined
+    function Card(): React.ReactElement {
+      const [words, setWords] = React.useState('one')
+      say = setWords
+      const box = React.useRef<React.ComponentRef<typeof View>>(
+        Object.create(null)
+      )
+      return <Text testID="words">{useCarriedWords(words, box)}</Text>
+    }
+    undo.push(preferMotion(false))
+    await mount(<Card />)
+    expect(find('words').textContent).equals('one')
+    await act(async () => {
+      say('two')
+    })
+    expect(find('words').textContent).equals('two')
   })
 
   it('keeps an error line while what went with it fades, only with Reduce Motion on', async () => {
@@ -792,6 +813,25 @@ describe('what moves with a page', () => {
         ])
         await unmount()
       }
+    })
+
+    it('keep the old ones’ width to the fraction, so they never wrap as they go', async () => {
+      await open(true, 'end')
+      // The words' own copy, the view that carries it, and the box of both.
+      const box = copyOf(find('one')).view.parentElement!.parentElement!
+        .parentElement!
+      box.style.width = '44.16px'
+      await act(async () => {
+        // A browser reports it to the pixel.
+        ;(
+          box as HTMLElement & {
+            __reactLayoutHandler?: (event: unknown) => void
+          }
+        ).__reactLayoutHandler!({ nativeEvent: { layout: { width: 44 } } })
+      })
+      await change('two', 'a', 100)
+      const old = find('one').closest<HTMLElement>('[inert]')!
+      expect(old.style.width).equals('44.16px')
     })
 
     it('fade on their own on the phones', async () => {

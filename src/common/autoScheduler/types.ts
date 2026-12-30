@@ -45,11 +45,11 @@ export interface EngineGroup {
   name?: string
   divisionIds: string[]
   /**
-   * The crossovers each of its teams plays, out of its division's
-   * `regularGames`: each on the home team's division's fields, at its
-   * league's field times.
+   * The crossovers each team of a division plays, by the division's id, out
+   * of its `regularGames`: each on the home team's division's fields, at its
+   * league's field times. A division at 0 plays none.
    */
-  interleagueGames: number
+  interleagueGames: Record<string, number>
 }
 
 /** A chosen field, with its effective availability. */
@@ -147,6 +147,11 @@ export interface EngineInput {
     teamIds: string[]
     start: number
   }>
+  /**
+   * Sets of dates, each on the calendar of the field a game is on, that a
+   * required matchup names as days it can't be on.
+   */
+  closedDays?: string[][]
   /** Team names, for the reasons and unmet lines. */
   teamNames: Record<string, string>
   /**
@@ -170,6 +175,11 @@ export interface EngineInput {
     homeTeamId: string
     awayTeamId: string
     exhibition: boolean
+    /**
+     * Its set of `closedDays`: the days this one game can't be on. Its teams'
+     * other games may be.
+     */
+    closed?: number
   }>
 }
 

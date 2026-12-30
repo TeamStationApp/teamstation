@@ -48,8 +48,9 @@ export function openRun(name: string, log?: () => void): Kysely<Database> {
  * Makes the database `name` and builds in it one schedule for `leagues`,
  * Westside first, with every league's Majors in one group: each team plays
  * `games`, and a Majors team `interleague` of them against the other
- * leagues'. The preview is prepared and solved, and left for the caller to
- * complete, so copies of the database can each publish it.
+ * leagues', one number for all or one for each league. The preview is prepared
+ * and solved, and left for the caller to complete, so copies of the database
+ * can each publish it.
  */
 export async function leagueRunWorld(
   admin: Pool,
@@ -64,7 +65,7 @@ export async function leagueRunWorld(
   }: {
     leagues: Array<'Westside' | 'Eastside' | 'Northside'>
     games?: number
-    interleague?: number
+    interleague?: number | number[]
     exhibition?: boolean
     countInBoth?: boolean
     /** Changes the world before its schedule is built. */
@@ -117,7 +118,12 @@ export async function leagueRunWorld(
           divisionIds: leagues.map(
             league => ids[`${keyOf(league)}CurrentMajors`]
           ),
-          interleagueGames: interleague,
+          interleagueGames: Object.fromEntries(
+            leagues.map((league, index) => [
+              ids[`${keyOf(league)}CurrentMajors`],
+              typeof interleague === 'number' ? interleague : interleague[index]
+            ])
+          ),
           exhibition
         }
       ],

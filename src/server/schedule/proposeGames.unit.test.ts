@@ -646,7 +646,7 @@ describe('proposing new games together', () => {
           groups: [
             {
               divisionIds: ['sea_a', 'sea_b'],
-              interleagueGames: 1,
+              interleagueGames: { sea_a: 1, sea_b: 1 },
               exhibition: true
             }
           ]

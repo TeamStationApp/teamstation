@@ -4,8 +4,10 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <future>
 #include <map>
 #include <set>
+#include <thread>
 
 #include <sys/resource.h>
 
@@ -1038,6 +1040,23 @@ TEST_CASE("required matchups: the most placed, each once, and the cause of the r
   CHECK(settled(nothing).settlement.matchups.empty());
 }
 
+TEST_CASE("required matchups alike but for their closed days are placed each off its own") {
+  Run run;
+  run.required = true;
+  run.closedDays = {{"2027-03-06", "2027-03-13", "2027-03-20"},
+                    {"2027-03-06", "2027-03-20", "2027-03-27"}};
+  run.matchups = {{"late", "sea_demo", "tem_hawks", "tem_owls", false, 0},
+                  {"early", "sea_demo", "tem_hawks", "tem_owls", false, 1}};
+  for (const double seed : {1, 7, 19}) {
+    run.seed = seed;
+    const Settled result = settled(run);
+    REQUIRE(result.settlement.slots[0] != nullptr);
+    REQUIRE(result.settlement.slots[1] != nullptr);
+    CHECK(result.settlement.slots[0]->point.day == parseDate("2027-03-27"));
+    CHECK(result.settlement.slots[1]->point.day == parseDate("2027-03-13"));
+  }
+}
+
 TEST_CASE("required matchups: the model's time starts with the settle, so the steps add up") {
   Run run;
   run.divisions[0].endsOn = "2027-04-30";
@@ -1243,6 +1262,151 @@ TEST_CASE("a large run with groups is settled from a sample of its slots, its so
   };
   CHECK_THROWS_AS(settle(run, &none), Failure);
   CHECK(calls == 3);
+}
+
+TEST_CASE("a sample settles a group whose teams must meet a division more often than in proportion") {
+  // 54 of 126 are the first division's, half of them against each other one's:
+  // 4.5 a team of theirs, where in proportion a team of 6 plays it 4 times.
+  Run run = fixtures::largestRun(3);
+  run.divisions = {run.divisions[0], run.divisions[2], run.divisions[4]};
+  for (fixtures::Division& division : run.divisions) division.participants.resize(6);
+  run.groups[0].each = {9, 6, 6};
+  const auto context = fixtures::context(run);
+  const auto full = targetModel(*context, 400'000);
+  REQUIRE(full);
+  const Solver highs = highsSolver(7);
+  std::vector<size_t> sizes;
+  const Solver counting = [&](const Model& model, const Limits& limits) {
+    sizes.push_back(model.colCost.size());
+    return highs(model, limits);
+  };
+  const Settled sampled = settled(run, &counting);
+  REQUIRE(sizes.size() == 2);
+  CHECK(sizes[0] < 1000);
+  CHECK(sizes[1] < full->model.colCost.size() / 2);
+  CHECK(sampled.settlement.provenOptimal);
+  std::map<std::string, int> crossovers;
+  for (const Matchup& matchup : sampled.settlement.matchups)
+    if (matchup.crossing)
+      for (const int team : {matchup.home, matchup.away})
+        crossovers[sampled.context->input->teams.name(team)]++;
+  for (size_t i = 0; i < run.divisions.size(); ++i)
+    for (const std::string& team : run.divisions[i].participants) {
+      CHECK(crossovers[team] == run.groups[0].each[i]);
+      CHECK(sampled.teams.at(team) == 12);
+    }
+}
+
+TEST_CASE("a division that asks for no crossover has no column of one") {
+  auto games = [](const std::vector<int>& each) {
+    const auto context = fixtures::context(fixtures::groupOf({2, 2, 2}, each));
+    const auto model = targetModel(*context, 400'000);
+    REQUIRE(model);
+    size_t columns = 0;
+    for (size_t j = 0; j < model->model.colUpper.size(); ++j)
+      if (model->model.integer[j] != 0 && model->model.colUpper[j] == 1 &&
+          model->model.colCost[j] == 0)
+        ++columns;
+    return columns;
+  };
+  const size_t all = games({2, 2, 2});
+  const size_t pair = games({2, 0, 2});
+  // Each division's teams visit two others', or the one that asks too.
+  CHECK(pair < all / 2);
+  CHECK(pair > 0);
+  CHECK(games({0, 0, 0}) == games({2, 0, 0}));
+}
+
+namespace {
+
+// A division as a sweep has it: its teams, and each one's crossovers.
+struct Asking {
+  int teams;
+  int each;
+};
+
+// Every group of `count` of these divisions, in their order and a division more
+// than once, whose games fit.
+void fitting(const std::vector<Asking>& kinds, size_t count, std::vector<Asking> chosen,
+             size_t from, std::vector<std::vector<Asking>>& out) {
+  if (chosen.size() < count) {
+    for (size_t i = from; i < kinds.size(); ++i) {
+      std::vector<Asking> next = chosen;
+      next.push_back(kinds[i]);
+      fitting(kinds, count, std::move(next), i, out);
+    }
+    return;
+  }
+  int total = 0;
+  int most = 0;
+  for (const Asking& division : chosen) {
+    total += division.teams * division.each;
+    most = std::max(most, division.teams * division.each);
+  }
+  if (total > 0 && 2 * most <= total) out.push_back(std::move(chosen));
+}
+
+// How many games short of its total, less one team's when that is odd, a group
+// settles at.
+int shortBy(const std::vector<Asking>& group) {
+  std::vector<int> sizes;
+  std::vector<int> each;
+  int total = 0;
+  for (const Asking& division : group) {
+    sizes.push_back(division.teams);
+    each.push_back(division.each);
+    total += division.teams * division.each;
+  }
+  // Four Saturdays of five starts: room for them all in a small model.
+  Run run = fixtures::groupOf(sizes, each);
+  for (fixtures::Division& division : run.divisions) {
+    division.maxWeekend = 5;
+    division.windows = {{"2027-04-03", "2027-04-24", {{{6}, "08:00", "18:00"}}}};
+  }
+  const Settlement settlement = settle(run);
+  return total / 2 -
+         static_cast<int>(std::count_if(settlement.slots.begin(), settlement.slots.end(),
+                                        [](const Slot* slot) { return slot != nullptr; }));
+}
+
+}  // namespace
+
+TEST_CASE("every group of divisions that fits is placed whole") {
+  std::vector<Asking> three;
+  for (int teams = 2; teams <= 4; ++teams)
+    for (int each = 0; each <= 4; ++each) three.push_back({teams, each});
+  std::vector<Asking> four;
+  for (const int teams : {2, 3})
+    for (const int each : {1, 2, 4, 6}) four.push_back({teams, each});
+  std::vector<std::vector<Asking>> groups;
+  fitting(three, 3, {}, 0, groups);
+  fitting(four, 4, {}, 0, groups);
+  CHECK(groups.size() > 500);
+  // Hundreds of solves, each one thread's: as many at once as there are cores.
+  // Coverage counts no two threads' lines at once, so its build takes a few of
+  // the groups, one at a time.
+  unsigned threads = std::max(2U, std::thread::hardware_concurrency());
+#ifdef SCHEDULER_COVERAGE
+  threads = 1;
+  constexpr size_t kEach = 25;
+  for (size_t i = 0; i * kEach < groups.size(); ++i) groups[i] = groups[i * kEach];
+  groups.resize((groups.size() + kEach - 1) / kEach);
+#endif
+  std::vector<int> missing(groups.size(), -1);
+  std::atomic<size_t> next{0};
+  std::vector<std::future<void>> workers;
+  for (unsigned i = 0; i < threads; ++i)
+    workers.push_back(std::async(std::launch::async, [&] {
+      for (size_t at = next++; at < groups.size(); at = next++) missing[at] = shortBy(groups[at]);
+    }));
+  for (std::future<void>& worker : workers) worker.get();
+  for (size_t i = 0; i < groups.size(); ++i) {
+    std::string name;
+    for (const Asking& division : groups[i])
+      name += " " + std::to_string(division.teams) + "x" + std::to_string(division.each);
+    INFO(name);
+    CHECK(missing[i] == 0);
+  }
 }
 
 // ------------------------------------------------------ field priorities

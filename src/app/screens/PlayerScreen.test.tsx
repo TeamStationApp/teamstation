@@ -3279,6 +3279,7 @@ describe('a player’s page when the viewer’s roles are not known', function (
       const told: Array<[change: number, ms: number]> = []
       headContent().ease = (change, ms) => {
         told.push([change, ms])
+        return undefined
       }
       const drawn = document.body.innerHTML
       for (const failing of [true, false]) {

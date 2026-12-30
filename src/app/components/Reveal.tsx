@@ -2,6 +2,7 @@ import React, {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useImperativeHandle,
   useInsertionEffect,
   useLayoutEffect,
@@ -26,12 +27,17 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
-import { ContentEase } from './contentEase'
+import { ContentEase, type EaseContent } from './contentEase'
 import { START_FRAMES, useDrawnStart } from './drawnStart'
 import { clippingOn, leastHeightOn } from './Expanding'
 import { FADE_IN_MS, standsAtOnce } from './InPlaceFade'
 import { useLeavingCopy } from './leavingCopy'
-import { ONE_FRAME, paced as byFrames, standStill } from './pacedMotion'
+import {
+  FIRST_STEPS,
+  ONE_FRAME,
+  paced as byFrames,
+  standStill
+} from './pacedMotion'
 import {
   FADE_EASE,
   FADE_IN,
@@ -80,7 +86,7 @@ const GROW = { ...SIZE, duration: FADE_IN_MS }
  * few points.
  */
 const GENTLE = { duration: 320, easing: easeInOutCubic }
-/** How long a page is held for one that goes: its ease, on a phone slow to draw. */
+/** The least a page is held for one that goes; it is held until its ease ends. */
 const PAGE_HELD_MS = SIZE.duration + 180
 // As long as it takes to open, and slower to start: what sits at its foot is
 // still faint as the box uncovers it, never drawn whole in one frame.
@@ -406,10 +412,10 @@ export interface RevealProps {
    */
   waitsForSwap?: boolean
   /**
-   * On the phones, tells the pinned head it stands under (`ContentEase`) that
-   * it goes for longer than its ease takes, so that a page at its end is held
-   * as long as it has not all gone: pulled back as the page shortens, it would
-   * be put back only later, in one step.
+   * On the phones, has the pinned head it stands under (`ContentEase`) hold a
+   * page at its end until it has all gone, however long a phone slow to draw
+   * takes: pulled back as the page shortens, it would be put back only later,
+   * in steps.
    */
   holdsPage?: boolean
   /**
@@ -610,13 +616,21 @@ function MovingReveal({
     ended.current?.()
   }, [])
   const tell = useContext(ContentEase)
+  // Lets go of the page it holds as it goes (`holdsPage`).
+  const letGo = useRef<(() => void) | undefined>(undefined)
+  // Removed on its way, no end of its ease says so.
+  useEffect(() => () => letGo.current?.(), [])
   const held = waits && Platform.OS !== 'web'
   // On the phones, plays no more than a frame's time in each frame drawn, for
   // one that comes in a render which holds up the thread that draws it.
   const framed = (waits || paced) && Platform.OS !== 'web'
   const pace = useCallback(
-    (given: number): number => (framed ? byFrames(given, ONE_FRAME) : given),
-    [framed]
+    (given: number): number =>
+      framed
+        ? // One that `waits` starts once its render has been drawn.
+          byFrames(given, ONE_FRAME, waits ? undefined : FIRST_STEPS)
+        : given,
+    [framed, waits]
   )
   const start = useDrawnStart()
   // Whether a move of its own still waits to start.
@@ -643,15 +657,12 @@ function MovingReveal({
   // changes by as much, in the same time. Easing itself, it eases on to each
   // height they take, and so ends later than they do. Going, it changes by
   // its own height alone, already told.
-  const tellInside = useCallback(
-    (change: number, ms: number) => {
-      if (height.value === AUTO) {
-        tell?.(change, ms)
-        return
-      }
-      if (!showing.current) return
+  const tellInside = useCallback<EaseContent>(
+    (change, ms, holds) => {
+      if (height.value === AUTO) return tell?.(change, ms, holds)
+      if (!showing.current) return undefined
       followsUntil.current = Date.now() + ms + SIZE.duration
-      tell?.(change, ms + SIZE.duration)
+      return tell?.(change, ms + SIZE.duration, holds)
     },
     [height, tell]
   )
@@ -973,18 +984,21 @@ function MovingReveal({
     // A coming that still waits gives way to it.
     start.drop()
     waiting.current = false
-    if (from > least)
-      tell?.(
-        least - from,
-        holdsPage && Platform.OS !== 'web'
-          ? PAGE_HELD_MS
-          : steady
-            ? GENTLE.duration
-            : SIZE.duration
-      )
+    const holds = holdsPage && Platform.OS !== 'web'
+    const letPageGo =
+      from > least
+        ? tell?.(
+            least - from,
+            holds ? PAGE_HELD_MS : steady ? GENTLE.duration : SIZE.duration,
+            holds
+          )
+        : undefined
+    letGo.current = letPageGo
     const done = (finished?: boolean): void => {
       'worklet'
       if (finished === true) scheduleOnRN(gone)
+      // On again before it had gone, too.
+      if (letPageGo != null) scheduleOnRN(letPageGo)
     }
     const sized = steady
       ? steadyTiming(least, GENTLE, done)

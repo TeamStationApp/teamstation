@@ -101,7 +101,10 @@ describe('device preview lifecycle', function () {
             name: 'Majors',
             tint: TEAM_TINTS[0],
             divisionIds: [ids.westsideCurrentMajors, ids.eastsideCurrentMinors],
-            interleagueGames: 3,
+            interleagueGames: {
+              [ids.westsideCurrentMajors]: 3,
+              [ids.eastsideCurrentMinors]: 3
+            },
             exhibition: false
           }
         ],

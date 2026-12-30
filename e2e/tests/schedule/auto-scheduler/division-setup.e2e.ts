@@ -32,7 +32,7 @@ import {
 
 /**
  * The league admin sets a division up for the Auto-Scheduler: two divisions
- * chosen and their numbers set in the grid (# Total, no exhibition games),
+ * chosen and their numbers set in the grid (# Games, no exhibition games),
  * a second window period from June 1 on the division's own screen, and
  * Field 1 chosen; the early warnings change live as the numbers do, and
  * Build schedule waits until the division with no field of its size is
@@ -104,9 +104,9 @@ export default defineHarness({
       const { m } = admin
       const page = readerOf(admin)
       await visit(ctx, admin, scheduler)
-      await shown(page, 'Step 6: Select division schedule constraints')
+      await shown(page, 'Step 7: Select division schedule constraints')
       await tapLabel(m, `Auto-schedule ${regular}`)
-      await shown(page, 'Step 6: Select division schedule constraints')
+      await shown(page, 'Step 7: Select division schedule constraints')
       await tapLabel(m, `Auto-schedule ${playoffs}`)
       await tapLabel(m, `${playoffs} Size: 46/60`)
       await tapLabel(m, '55/80')
@@ -121,7 +121,7 @@ export default defineHarness({
         `${regular} Time between games in minutes: 15`,
         '10'
       )
-      await setNumber(m, page, `${regular} Total games: 0`, '3')
+      await setNumber(m, page, `${regular} Games: 0`, '3')
       await tapLabel(m, `${regular} Doubleheaders: Only if necessary`)
       await tapLabel(m, 'Only if necessary')
       // The division's detail: its fields and windows, and no exhibition
@@ -224,7 +224,7 @@ export default defineHarness({
         },
         m
       )
-      await setNumber(m, page, `${regular} Total games: 3`, '4')
+      await setNumber(m, page, `${regular} Games: 3`, '4')
       await ctx.checkpoint(
         'odd-total-clears',
         {
@@ -245,7 +245,7 @@ export default defineHarness({
       })
       await scrollTo(
         m,
-        { text: 'Step 6: Select division schedule constraints' },
+        { text: 'Step 7: Select division schedule constraints' },
         'start'
       )
       await m.takeScreenshot(ctx.artifact('scheduler-grid.png'))

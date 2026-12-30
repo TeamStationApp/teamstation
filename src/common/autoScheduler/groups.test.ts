@@ -1,74 +1,243 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { asCrossSchedule } from '../divisionScheduling'
+import { TEAM_TINTS } from '../teamTints'
 import {
   division,
   field,
   hoursOn,
   input,
-  leagueTeams,
   manyLeagues,
   twoLeagues
 } from './fixtures.test'
 import {
+  type AskingDivision,
+  autoCalculate,
+  balanceMessage,
   type ColumnSpec,
   columnSpecsSteps,
-  groupBalance,
+  groupShortfall,
   MAX_RUN_COLUMNS,
   runColumns,
   totalColumns
 } from './groups'
 import { finishSteps } from './steps'
-import type { EngineDivision, EngineGroup, EngineInput } from './types'
+import type { EngineDivision, EngineInput } from './types'
 
-const group = (
-  divisionIds: string[],
-  interleagueGames: number
-): EngineGroup => ({ id: 'grp_majors', divisionIds, interleagueGames })
+/** Divisions as `[name, teams, # Games, # Interleague]`, each its own id. */
+const asking = (
+  ...divisions: Array<[string, number, number, number]>
+): AskingDivision[] =>
+  divisions.map(([name, teams, games, interleague]) => ({
+    id: name,
+    name,
+    teams,
+    games,
+    interleague
+  }))
+const said = (...divisions: Parameters<typeof asking>): string | undefined =>
+  balanceMessage(asking(...divisions))?.text
+/** The same, marked where it is a warning. */
+const marked = (...divisions: Parameters<typeof asking>): string => {
+  const message = balanceMessage(asking(...divisions))
+  if (message == null) return 'nothing'
+  return `${message.warning ? 'Warning' : 'Note'}: ${message.text}`
+}
 
-describe('division groups: how the crossovers add up', function () {
-  it('names the team that plays one fewer when the total is odd', function () {
-    const { odd, short } = groupBalance(group(['west', 'east'], 3), {
-      west: leagueTeams('west', 2),
-      east: leagueTeams('east', 3)
-    })
-    expect(odd).deep.equals({ divisionId: 'east', teamId: 'tem_east_3' })
-    // Three teams of 3 need 9 crossovers; the other two teams play 6.
-    expect(short).deep.equals([{ divisionId: 'east', wanted: 9, available: 6 }])
+describe('division groups: which division falls short', function () {
+  it('names the one that asks for more than the others give, with the nearest number that works', function () {
+    // Nine teams of 5 ask for 45, and the other five have 25.
+    const short = groupShortfall(asking(['West', 9, 10, 5], ['East', 5, 10, 5]))
+    expect(short?.division.id).equals('West')
+    expect(short).includes({ short: 20, given: 25, nearest: 3 })
+    // 50 for six teams: 8 a team comes nearest.
+    expect(
+      groupShortfall(asking(['West', 6, 20, 10], ['East', 5, 20, 10]))?.nearest
+    ).equals(8)
   })
 
-  it('names the first of equally large divisions’ last team', function () {
-    const { odd, short } = groupBalance(group(['a', 'b', 'c'], 3), {
-      a: leagueTeams('a', 3),
-      b: leagueTeams('b', 3),
-      c: leagueTeams('c', 3)
-    })
-    expect(odd).deep.equals({ divisionId: 'a', teamId: 'tem_a_3' })
-    expect(short).deep.equals([])
-  })
-
-  it('finds a division whose crossovers the others cannot supply', function () {
-    const { odd, short } = groupBalance(group(['west', 'east'], 4), {
-      west: leagueTeams('west', 6),
-      east: leagueTeams('east', 2)
-    })
-    expect(odd).equals(null)
-    expect(short).deep.equals([
-      { divisionId: 'west', wanted: 24, available: 8 }
+  it('names the largest that asks for any when the total is odd, the first on a tie', function () {
+    const odd = (...divisions: Parameters<typeof asking>): unknown => {
+      const found = groupShortfall(asking(...divisions))
+      return [found?.division.id, found?.short]
+    }
+    expect(odd(['A', 3, 9, 3], ['B', 3, 9, 3], ['C', 3, 9, 3])).deep.equals([
+      'A',
+      1
     ])
+    // 0 + 3 + 6 + 4 is odd, and the largest asks for none.
+    expect(
+      odd(['A', 9, 9, 0], ['B', 3, 9, 1], ['C', 3, 9, 2], ['D', 2, 9, 2])
+    ).deep.equals(['B', 1])
   })
 
-  it('finds nothing wrong with even divisions, and only shortage alone', function () {
-    const even = groupBalance(group(['west', 'east'], 3), {
-      west: leagueTeams('west', 4),
-      east: leagueTeams('east', 4)
-    })
-    expect(even).deep.equals({ odd: null, short: [] })
-    const alone = groupBalance(group(['west', 'gone'], 2), {
-      west: leagueTeams('west', 4)
-    })
-    expect(alone.short).deep.equals([
-      { divisionId: 'west', wanted: 8, available: 0 }
+  it('names none where every game has an opponent, or none is asked for', function () {
+    expect(groupShortfall(asking(['West', 4, 9, 5], ['East', 5, 9, 4]))).equals(
+      null
+    )
+    expect(groupShortfall(asking(['West', 4, 9, 0], ['East', 5, 9, 0]))).equals(
+      null
+    )
+  })
+})
+
+describe('division groups: what is said of the numbers', function () {
+  it('says first that a division has more interleague games than games', function () {
+    expect(marked(['West', 9, 4, 5], ['East', 5, 1, 2])).equals(
+      'Warning: West: 5 interleague games are more than its 4 games. Raise its # Games, or lower its # Interleague.'
+    )
+    expect(marked(['West', 9, 0, 1], ['East', 9, 9, 1])).equals(
+      'Warning: West: 1 interleague game is more than its 0 games. Raise its # Games, or lower its # Interleague.'
+    )
+  })
+
+  it('asks for numbers where the others ask for none', function () {
+    expect(marked(['West', 9, 9, 5], ['East', 5, 9, 0])).equals(
+      'Warning: West asks for 45 interleague games, but East has none yet. Give it interleague games too.'
+    )
+    expect(
+      marked(['West', 9, 9, 5], ['East', 5, 9, 0], ['North', 0, 9, 5])
+    ).equals(
+      'Warning: West asks for 45 interleague games, but the other divisions have none yet. Give them interleague games too.'
+    )
+  })
+
+  it('advises nothing where the others have no teams', function () {
+    expect(marked(['West', 1, 9, 1], ['East', 0, 9, 5])).equals(
+      'Warning: West asks for 1 interleague game, but East has no teams yet.'
+    )
+    expect(
+      marked(['West', 9, 9, 5], ['East', 0, 9, 5], ['North', 0, 9, 5])
+    ).equals(
+      'Warning: West asks for 45 interleague games, but the other divisions have no teams yet.'
+    )
+  })
+
+  it('names the nearest number, and the other’s that would do instead', function () {
+    expect(marked(['West', 9, 10, 5], ['East', 5, 10, 5])).equals(
+      'Warning: West asks for 45 interleague games, but East has only 25 to give. Its teams would average about 3. Set West to 3, or raise East to 9.'
+    )
+    expect(
+      marked(['West', 9, 10, 5], ['East', 2, 10, 5], ['North', 3, 10, 5])
+    ).equals(
+      'Warning: West asks for 45 interleague games, but the other divisions have only 25 to give. Its teams would average about 3. Set West to 3, or raise the others.'
+    )
+  })
+
+  it('names no number the other can’t have', function () {
+    expect(marked(['West', 9, 10, 5], ['East', 5, 8, 5])).equals(
+      'Warning: West asks for 45 interleague games, but East has only 25 to give. Its teams would average about 3. Set West to 3.'
+    )
+  })
+
+  it('never says to set a division to 0', function () {
+    expect(marked(['West', 9, 10, 5], ['East', 2, 30, 2])).equals(
+      'Warning: West asks for 45 interleague games, but East has only 4 to give. Raise East to 22.'
+    )
+    expect(marked(['West', 9, 10, 5], ['East', 2, 10, 2])).equals(
+      'Warning: West asks for 45 interleague games, but East has only 4 to give. Raise East.'
+    )
+    expect(
+      marked(['West', 9, 10, 5], ['East', 1, 10, 2], ['North', 1, 10, 2])
+    ).equals(
+      'Warning: West asks for 45 interleague games, but the other divisions have only 4 to give. Raise the others.'
+    )
+  })
+
+  it('counts the teams that play one less, a warning past half of them', function () {
+    // 24 against 21, then 20: three and four of six teams.
+    expect(marked(['West', 6, 9, 4], ['East', 7, 9, 3])).equals(
+      'Note: West: 3 of its 6 teams will play 3 interleague games instead of 4.'
+    )
+    expect(marked(['West', 6, 9, 4], ['East', 5, 9, 4])).equals(
+      'Warning: West: 4 of its 6 teams will play 3 interleague games instead of 4.'
+    )
+    // One short because the total is odd.
+    expect(
+      marked(['West', 5, 9, 1], ['East', 4, 9, 1], ['North', 4, 9, 1])
+    ).equals(
+      'Note: West: 1 of its 5 teams will play 0 interleague games instead of 1.'
+    )
+    expect(marked(['West', 5, 9, 2], ['East', 3, 9, 3])).equals(
+      'Note: West: 1 of its 5 teams will play 1 interleague game instead of 2.'
+    )
+  })
+
+  it('says nothing where every team has its number', function () {
+    expect(said(['West', 9, 10, 5], ['East', 5, 10, 9])).equals(undefined)
+    expect(said(['West', 0, 10, 5], ['East', 0, 10, 9])).equals(undefined)
+  })
+})
+
+describe('division groups: an equal share of interleague games', function () {
+  it('gives each other division what comes nearest to as many games', function () {
+    expect(
+      autoCalculate(
+        asking(['West', 9, 20, 4], ['East', 6, 20, 1], ['North', 5, 20, 1]),
+        'West'
+      )
+    ).deep.equals({ East: 6, North: 8 })
+  })
+
+  it('takes the lower number where both leave as few games missed', function () {
+    // 9 for two teams: 4 and 5 leave one game missed.
+    expect(
+      autoCalculate(asking(['West', 9, 20, 1], ['East', 2, 20, 1]), 'West')
+    ).deep.equals({ East: 4 })
+  })
+
+  it('never passes a division’s # Games, or what a division can have', function () {
+    expect(
+      autoCalculate(asking(['West', 9, 20, 5], ['East', 5, 8, 5]), 'West')
+    ).deep.equals({ East: 8 })
+    const numbers = autoCalculate(
+      asking(['West', 12, 60, 20], ['East', 4, 60, 1]),
+      'West'
+    )
+    expect(numbers).deep.equals({ East: 40 })
+    expect(
+      asCrossSchedule({
+        leagues: [],
+        groups: [
+          {
+            id: 'grp_majors',
+            name: 'Majors',
+            tint: TEAM_TINTS[0],
+            divisionIds: ['West', 'East'],
+            interleagueGames: { West: 20, ...numbers },
+            exhibition: false
+          }
+        ],
+        countInterdivision: false,
+        avoidCoachConflicts: false
+      }).groups[0].interleagueGames
+    ).deep.equals({ West: 20, East: 40 })
+  })
+
+  it('leaves out a division with no teams, and gives none from one', function () {
+    const divisions = asking(['West', 9, 20, 4], ['East', 0, 20, 5])
+    expect(autoCalculate(divisions, 'West')).deep.equals({})
+    expect(autoCalculate(divisions, 'East')).deep.equals({})
+    expect(autoCalculate(divisions, 'gone')).deep.equals({})
+  })
+
+  it('rounds each of more than ten to its nearest', function () {
+    const many = asking(
+      ['West', 9, 20, 4],
+      ...Array.from(
+        { length: 10 },
+        (_, n): [string, number, number, number] => [
+          `East ${n}`,
+          8,
+          n === 0 ? 3 : 20,
+          1
+        ]
+      )
+    )
+    // 36 for 8 teams is 4.5.
+    expect(Object.values(autoCalculate(many, 'West'))).deep.equals([
+      3, 5, 5, 5, 5, 5, 5, 5, 5, 5
     ])
   })
 })
@@ -86,6 +255,16 @@ describe('division groups: the size of a run’s model', function () {
   it('counts the largest supported run under the limit, and a league more over it', function () {
     expect(runColumns(manyLeagues([10, 10, 10], 12, 4, 8))).equals(245_700)
     expect(runColumns(manyLeagues([10, 10, 10, 10], 12, 4, 8))).equals(447_600)
+  })
+
+  it('counts no crossover of a division that asks for none', function () {
+    const pairs = (games: number[]): number =>
+      runColumns(manyLeagues([10, 10, 10], 12, games)) - 40_500
+    expect(pairs([4, 2, 6])).equals(180_000)
+    // Two divisions of 10 teams, each visiting the other in 300 slots.
+    expect(pairs([4, 0, 6])).equals(2 * 10 * 10 * 300)
+    expect(pairs([4, 0, 0])).equals(0)
+    expect(pairs([0, 0, 0])).equals(0)
   })
 
   it('counts a visitor only on days its own division plays', function () {

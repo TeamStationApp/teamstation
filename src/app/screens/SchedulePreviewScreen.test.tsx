@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { after, afterEach, before, beforeEach, describe, it } from 'mocha'
 import React from 'react'
+import { Platform } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import { TIME_LIMIT_CAUSE } from '../../common/autoScheduler/capacity'
@@ -42,6 +43,8 @@ import {
   tapLabel,
   tapText
 } from '../../test/venueDom'
+import { fakeWindowSize } from '../../test/windowSize'
+import { PAGE_MS } from '../components/TabPages'
 import {
   addRunLeague,
   removeRunLeague,
@@ -515,6 +518,49 @@ describe('a schedule preview', () => {
       expect(filters.isConnected).equals(false)
     } finally {
       undo()
+    }
+  })
+
+  it('on a phone, turns back to the weeks that fill the screen, and draws the rest once it has landed', async () => {
+    const was = Platform.OS
+    const undo = [preferMotion(false), fakeWindowSize({ height: 100 })]
+    const clock = installFrameClock()
+    const weeks = (): number =>
+      standing('[data-page="schedule"] [data-testid="preview-week"]').length
+    try {
+      const preview = previewOf()
+      const games = Array.from({ length: 6 }, (_, week) =>
+        game(`w${week}`, {
+          startAt: `2027-0${week < 3 ? 4 : 5}-${10 + (week % 3) * 7}T12:00:00.000Z`,
+          endAt: `2027-0${week < 3 ? 4 : 5}-${10 + (week % 3) * 7}T13:30:00.000Z`
+        })
+      )
+      await show(
+        fakeClient({
+          ...preview,
+          options: [{ ...preview.options[0], games }]
+        }).client
+      )
+      await runFrames(clock, 400)
+      expect(weeks()).equals(6)
+      await tapText('Fairness')
+      await runFrames(clock, 600)
+      expect(weeks()).equals(0)
+      Platform.OS = 'ios'
+      await tapText('Schedule')
+      const first = weeks()
+      expect(first).within(1, 5)
+      // A slow phone: by the clock the slide is over, by its frames it is not.
+      await runFrames(clock, 100)
+      await settle(PAGE_MS + 60)
+      expect(weeks()).equals(first)
+      await runFrames(clock, 600)
+      await settle(50)
+      expect(weeks()).equals(6)
+    } finally {
+      Platform.OS = was
+      clock.restore()
+      for (const each of undo) each()
     }
   })
 

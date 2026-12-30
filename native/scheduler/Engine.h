@@ -124,7 +124,8 @@ struct Division {
   int league = 0;
   // Its division group, an index into `Input::groups`; -1 for none.
   int group = -1;
-  // Its group's crossovers for each team, out of `regularGames`.
+  // Each of its teams' crossovers, out of `regularGames`: 0 for a division
+  // that plays none, whether it is in a group or not.
   int interleague = 0;
 };
 
@@ -133,8 +134,6 @@ struct Division {
 struct Group {
   std::string id;
   std::vector<int> divisions;  // indexes into the run's divisions
-  // The crossovers each team plays, out of its division's `regularGames`.
-  int interleague = 0;
 };
 
 struct Booking {
@@ -187,6 +186,9 @@ struct Matchup {
   int away = 0;
   bool exhibition = false;
   Crossing crossing{};
+  // The days this one game can't be on, an index into `Input::closedDays`; -1
+  // for none.
+  int closed = -1;
 };
 
 struct Input {
@@ -209,6 +211,9 @@ struct Input {
   double seed = 0;
   bool hasRequired = false;
   std::vector<Matchup> required;
+  // Sets of days, each on the calendar of the field a game is on, that a
+  // required matchup may name.
+  std::vector<std::vector<int>> closedDays;
   std::unordered_map<std::string, ZoneOffsets> zones;
 
   int managerOf(int team) const {
@@ -335,6 +340,9 @@ struct DivisionContext {
   // Per team id; empty for a team the division does not know. The teams of
   // its group's other divisions are known: they visit in crossovers.
   std::vector<std::vector<uint8_t>> teamFree;
+  // Per set of `Input::closedDays` and slot: 1 on one of its days. Empty for
+  // a set that none of the division's required matchups names.
+  std::vector<std::vector<uint8_t>> closedSlots;
 
   const Settings& settings() const { return division->settings; }
   bool playsOn(int day) const {
@@ -387,18 +395,28 @@ struct RunContext {
   }
   const DivisionContext* divisionOf(const std::string& id) const;
   bool playsIn(int team, int division) const;
+  // The division of a group a team plays its crossovers for: of several, the
+  // one that asks for the most, the first on a tie. -1 when it has none there.
+  int groupDivision(int team, int group) const;
   // The division of the same group a team visits `division` from; -1 when it
   // plays in `division` itself, or in none of the group's.
   int visitsFrom(int team, int division) const;
   // Whether a game filed in a division is a crossover, and of what.
   Crossing crossingOf(const std::string& divisionId, int home, int away) const;
   TeamLimits limitsFor(const DivisionContext& division, int team) const;
+  // Whether a matchup may be on the division's slot: not on a day closed to
+  // that one game. Its teams' other games are not held.
+  bool mayTake(const DivisionContext& division, const Matchup& matchup, int slot) const {
+    return matchup.closed < 0 ||
+           division.closedSlots[static_cast<size_t>(matchup.closed)][static_cast<size_t>(slot)] == 0;
+  }
   const std::string& zoneOf(const DivisionContext& division, int field) const;
   const Field* fieldById(int field) const;
 };
 
 std::shared_ptr<RunContext> buildContext(std::shared_ptr<Input> input);
-int openSlots(const DivisionContext& division, int home, int away);
+int openSlots(const RunContext& context, const DivisionContext& division,
+              const Matchup& matchup);
 // The levels of `RunContext::levels` (`priorityLevels` in fieldRanks.ts).
 std::vector<int> priorityLevels(const Input& input);
 // String.prototype.localeCompare's order for plain names.
@@ -491,8 +509,9 @@ struct Targets {
 
 // A team's fixed games that count toward its division's target: those inside
 // the division but exhibitions, which hold their time and count toward none,
-// and its fixed crossovers beyond its group's `interleague`, each in the place
-// of a game inside the division, so that no team plays more than its total.
+// and in its `groupDivision` its fixed crossovers beyond the `interleague`,
+// each in the place of a game inside the division, so that no team plays more
+// than its total.
 struct TeamCounts {
   int regular = 0;
 };
@@ -517,7 +536,7 @@ std::vector<Matchup> divisionMatchups(const RunContext& context,
                                     const DivisionContext& division,
                                     const Targets& targets, uint32_t seed);
 
-// A team of a division group, under one of the group's divisions.
+// A team of a division group, under its `groupDivision`.
 struct GroupTeam {
   int team = 0;
   int division = 0;
@@ -539,7 +558,10 @@ std::unordered_map<int, Hosting> fixedHosting(const RunContext& context, int gro
 // ones leave of `interleague`, and never more than all its fixed games leave of
 // its total.
 std::vector<int> crossoverNeeds(const RunContext& context, int group);
+// Whether any of the group's divisions asks for crossovers.
+bool asksAny(const Input& input, int group);
 // Whether a team of the group may play a crossover hosted by the division.
+// Both divisions ask for some.
 bool canVisit(const RunContext& context, const GroupTeam& away, int division);
 
 // -------------------------------------------------------------- counts

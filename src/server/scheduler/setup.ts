@@ -11,6 +11,7 @@ import {
   type CrossSchedule,
   defaultScheduleSettings,
   type DivisionScheduleSettings,
+  keepGroupDivisions,
   MAX_CROSS_GROUPS,
   MAX_RUN_LEAGUES,
   type ScheduleSettings,
@@ -821,10 +822,7 @@ async function readRun(
       ...run,
       leagues,
       groups: run.groups
-        .map(group => ({
-          ...group,
-          divisionIds: group.divisionIds.filter(id => inRun.has(id))
-        }))
+        .map(group => keepGroupDivisions(group, id => inRun.has(id)))
         .filter(group => group.divisionIds.length > 1)
     },
     leagueOf: new Map(
@@ -906,8 +904,9 @@ async function standingLeagues(
 /**
  * A run as it was sent, with what its sender was not shown put back: the
  * leagues in the places they had, and the divisions in the groups they were
- * in. A division stays only while its league is in the run, in no second
- * group, and a group those leave with fewer than two divisions goes.
+ * in, at the interleague games they had. A division stays only while its
+ * league is in the run, in no second group, and a group those leave with fewer
+ * than two divisions goes.
  */
 function withHidden(
   leagueId: string,
@@ -941,7 +940,8 @@ function withHidden(
     const seen = shown.groups.find(each => each.id === group.id)
     const at = groups.findIndex(each => each.id === group.id)
     if (seen != null && at < 0) continue
-    const kept = group.divisionIds.filter(
+    const kept = keepGroupDivisions(
+      group,
       id =>
         seen?.divisionIds.includes(id) !== true &&
         !grouped.has(id) &&
@@ -950,9 +950,13 @@ function withHidden(
     if (at >= 0)
       groups[at] = {
         ...groups[at],
-        divisionIds: [...groups[at].divisionIds, ...kept]
+        divisionIds: [...groups[at].divisionIds, ...kept.divisionIds],
+        interleagueGames: {
+          ...groups[at].interleagueGames,
+          ...kept.interleagueGames
+        }
       }
-    else if (kept.length > 1) groups.push({ ...group, divisionIds: kept })
+    else if (kept.divisionIds.length > 1) groups.push(kept)
   }
   if (groups.length > MAX_CROSS_GROUPS)
     throw badRequest(

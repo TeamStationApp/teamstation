@@ -198,7 +198,7 @@ async function search(words: string): Promise<void> {
     )!.set!.call(input, words)
     input.dispatchEvent(new window.Event('input', { bubbles: true }))
   })
-  await settle(500)
+  await settle(700)
 }
 
 async function open(path: string): Promise<void> {

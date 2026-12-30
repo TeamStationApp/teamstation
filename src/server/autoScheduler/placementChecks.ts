@@ -1,16 +1,9 @@
 import type { Kysely } from 'kysely'
 
 import { divisionZones } from '../../common/autoScheduler/divisionZones'
-import type {
-  EngineBooking,
-  PlannedGame
-} from '../../common/autoScheduler/types'
+import type { EngineInput, PlannedGame } from '../../common/autoScheduler/types'
 import { badRequest } from '../../common/errors'
-import {
-  addDays,
-  type Availability,
-  wallInstant
-} from '../../common/fieldAvailability'
+import { addDays, type Availability } from '../../common/fieldAvailability'
 import { gameCalendarDay } from '../../common/gameTime'
 import { leagueAvailability } from '../../common/leagueFieldWindows'
 import { fieldSizeLabel } from '../../common/venues'
@@ -26,7 +19,8 @@ import {
   limitsOf,
   type RuleContext,
   ruleProblem,
-  type TeamLimits
+  type TeamLimits,
+  visitorsDaysOf
 } from './rules'
 import type { Snapshot } from './snapshot'
 import type { RunRole } from './teamEventBookings'
@@ -48,7 +42,9 @@ export interface Crossover {
 
 /**
  * Finds what makes a run's game a crossover, or null for a division's own
- * game: its away team plays in another division of its division's group.
+ * game: its away team plays in another division of its division's group. Of
+ * several, that is the one that asks for the most interleague games, the first
+ * on a tie, as the engine has it (`RunContext::groupDivision`).
  */
 export function crossoversOf(
   snap: Snapshot
@@ -75,70 +71,88 @@ export function crossoversOf(
     // A team of both divisions plays the division's own game, unless the
     // engine placed it as a crossover.
     if (groupId == null && divisions.includes(divisionId)) return null
-    const other = divisions.find(
+    const asks = (id: string): number => group.interleagueGames[id] ?? 0
+    const others = divisions.filter(
       id => id !== divisionId && groupOf.get(id) === group
     )
-    return other == null ? null : { divisionId: other, group }
+    if (others.length === 0) return null
+    return {
+      divisionId: others.reduce((most, id) =>
+        asks(id) > asks(most) ? id : most
+      ),
+      group
+    }
   }
 }
 
 /**
- * Finds the visitors' division of a run's game between two, or undefined for
- * a division's own game: the one its group joins them by, or for a game
- * placed again since no group does, the one it was filed with.
+ * Finds the visitors' divisions of a run's game between two, none for a
+ * division's own game: the one its group joins them by, and for a game placed
+ * again the one it was filed with, which may be another, or out of the run.
  */
-export function visitorsDivisionOf(
+export function visitorsDivisionsOf(
   snap: Snapshot
 ): (
   game: Pick<PlannedGame, 'key' | 'divisionId' | 'awayTeamId' | 'groupId'>
-) => string | undefined {
+) => string[] {
   const crossoverOf = crossoversOf(snap)
-  return game =>
-    crossoverOf(game)?.divisionId ?? snap.crossings?.[game.key]?.crossDivisionId
+  return game => [
+    ...new Set(
+      [
+        crossoverOf(game)?.divisionId,
+        snap.crossings?.[game.key]?.crossDivisionId
+      ].filter(id => id != null)
+    )
+  ]
 }
 
 /**
- * The days the visitors of the games a run must place can't play, whole days
- * booked for them alone: those their own division is closed on. The engine
- * works them out itself for a game of one of its groups, and knows no other
- * game's visitors to be another division's. They only steer the placement:
- * `checkedOf` holds the placed games to the division's days as they stand.
+ * The games a run must place, each with the days its visitors' divisions are
+ * closed, for that game alone. A set of days is held once for a home division
+ * and its visitors' divisions, however many games name it. The engine works
+ * out itself the days of the division a visitor plays in, in a group it is
+ * sent, so those are left out. They only steer the placement: `checkedOf`
+ * holds the placed games to the divisions' days as they stand.
  */
-export function visitorClosures(snap: Snapshot): EngineBooking[] {
+export function withClosedDays(
+  snap: Snapshot
+): Pick<EngineInput, 'closedDays' | 'required'> {
+  const { groups, required } = snap.engine
+  if (required == null) return {}
   const crossoverOf = crossoversOf(snap)
-  const visitorsOf = visitorsDivisionOf(snap)
-  const { divisions } = ruleContext(snap, [])
-  const zones = new Set(
-    snap.engine.fields.map(field => field.availability.timezone)
-  )
-  const bookings = new Map<string, EngineBooking>()
-  for (const game of snap.engine.required ?? []) {
-    const groupId = crossoverOf(game)?.group.id
-    if (snap.engine.groups?.some(({ id }) => id === groupId) === true) continue
-    const visitors = visitorsOf(game)
-    const home = snap.engine.divisions.find(({ id }) => id === game.divisionId)
-    if (visitors == null || home == null) continue
-    const { startsOn, endsOn } = home.settings
-    for (let date = startsOn; date <= endsOn; date = addDays(date, 1)) {
-      if (!closed(divisions.get(visitors), date)) continue
-      for (const zone of zones) {
-        const key = `closed:${visitors}:${zone}:${date}`
-        const teamIds = bookings.get(key)?.teamIds ?? []
-        if (!teamIds.includes(game.awayTeamId)) teamIds.push(game.awayTeamId)
-        bookings.set(key, {
-          key,
-          fieldId: null,
-          size: null,
-          teamIds,
-          holdsManager: false,
-          fieldTimezone: zone,
-          start: wallInstant(date, '00:00', zone),
-          end: wallInstant(date, '24:00', zone)
-        })
-      }
-    }
+  const visitorsOf = visitorsDivisionsOf(snap)
+  const context = ruleContext(snap, [])
+  const sent = new Set(groups?.map(({ id }) => id))
+  const closedDays: string[][] = []
+  /** Each set's index, by its divisions; null for one with no day. */
+  const sets = new Map<string, number | null>()
+  const setOf = (homeId: string, visitors: string[]): number | null => {
+    const key = [homeId, ...visitors.sort()].join(' ')
+    const known = sets.get(key)
+    if (known !== undefined) return known
+    const { startsOn, endsOn } = context.divisions.get(homeId) ?? {}
+    const days: string[] = []
+    if (startsOn != null && endsOn != null)
+      for (let date = startsOn; date <= endsOn; date = addDays(date, 1))
+        if (visitors.some(id => closed(visitorsDaysOf(context, id), date)))
+          days.push(date)
+    const index = days.length === 0 ? null : closedDays.push(days) - 1
+    sets.set(key, index)
+    return index
   }
-  return [...bookings.values()]
+  const games = required.map(game => {
+    const crossover = crossoverOf(game)
+    const known =
+      crossover != null && sent.has(crossover.group.id)
+        ? crossover.divisionId
+        : undefined
+    const visitors = visitorsOf(game).filter(id => id !== known)
+    const set = visitors.length === 0 ? null : setOf(game.divisionId, visitors)
+    return set == null ? game : { ...game, closed: set }
+  })
+  return closedDays.length === 0
+    ? { required }
+    : { closedDays, required: games }
 }
 
 /**
@@ -267,6 +281,12 @@ export function ruleContext(
         }
       ])
     ),
+    filedDivisions: new Map(
+      Object.entries(snap.filedDivisions ?? {}).map(([id, division]) => [
+        id,
+        { ...division, blackouts: new Set(division.blackouts) }
+      ])
+    ),
     others: [
       ...others,
       ...snap.engine.bookings
@@ -294,16 +314,16 @@ export function holdingOf(game: PlannedGame): Holding {
 
 /**
  * How the hard rules check a run's games, each crossover with its visitors'
- * division.
+ * divisions.
  */
 export function checkedOf(snap: Snapshot): (game: PlannedGame) => CheckedGame {
-  const visitorsOf = visitorsDivisionOf(snap)
+  const visitorsOf = visitorsDivisionsOf(snap)
   return game => ({
     ...holdingOf(game),
     fieldId: game.fieldId,
     size: game.size,
     divisionId: game.divisionId,
-    crossDivisionId: visitorsOf(game)
+    crossDivisionIds: visitorsOf(game)
   })
 }
 
@@ -311,8 +331,8 @@ export function checkedOf(snap: Snapshot): (game: PlannedGame) => CheckedGame {
  * Checks an added game against the hard rules the engine places games by,
  * among the given other games, and says what is wrong with it: it is still
  * to come, on a day of its division's date windows on its field's local
- * calendar, and for a crossover of the visitors' division's too, whatever
- * the windows' hours, in the division's field
+ * calendar, and for a crossover of each of the visitors' divisions' too,
+ * whatever the windows' hours, in the division's field
  * size, and between two of the division's teams, or for a crossover one of
  * them and a visitor from another division of its group.
  */
@@ -337,12 +357,17 @@ export function requireKeepsRules(
     field?.availability.timezone ?? 'UTC'
   )
   const checked = checkedOf(snap)(game)
-  for (const { id, name, settings } of snap.engine.divisions)
-    if (
-      (id === division.id || id === checked.crossDivisionId) &&
-      (day < settings.startsOn || day > settings.endsOn)
-    )
+  const context = ruleContext(snap, others, headCoaches, role)
+  const visitors = checked.crossDivisionIds ?? []
+  for (const id of [division.id, ...visitors]) {
+    const {
+      name,
+      startsOn = day,
+      endsOn = day
+    } = visitorsDaysOf(context, id) ?? {}
+    if (day < startsOn || day > endsOn)
       throw badRequest(`Choose a day within ${name}’s dates`)
+  }
   if (game.size !== division.settings.fieldSize)
     throw badRequest(
       `${division.name} plays on ${fieldSizeLabel(division.settings.fieldSize)} fields`
@@ -350,11 +375,11 @@ export function requireKeepsRules(
   const teams = new Set(division.participants)
   if (
     !teams.has(game.homeTeamId) ||
-    (!teams.has(game.awayTeamId) && checked.crossDivisionId == null)
+    (!teams.has(game.awayTeamId) && visitors.length === 0)
   )
     throw badRequest(`Choose two of ${division.name}’s teams`)
   const problem = ruleProblem(checked, {
-    ...ruleContext(snap, others, headCoaches, role),
+    ...context,
     weeklyOthers
   })
   if (problem != null) throw badRequest(problem)

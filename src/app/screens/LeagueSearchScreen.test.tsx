@@ -6,6 +6,7 @@ import { Platform } from 'react-native'
 import type { TeamStationClient } from '../../common/api'
 import type { CrossSchedule } from '../../common/divisionScheduling'
 import type { SearchGroupResult } from '../../common/search/types'
+import { copyOf, seenDuring } from '../../test/fadingCopy'
 import { FakeSearchServer } from '../../test/fakeSearchSocket'
 import { propsAbove, propsOf } from '../../test/fiberProps'
 import {
@@ -18,8 +19,11 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { eventually } from '../../test/testTime'
 import { GroupSearchCard } from '../components/GroupSearchCard'
 import { InPlaceFade } from '../components/InPlaceFade'
+import { CarriedFade, MoveScope } from '../components/Moved'
+import { MovedReveal } from '../components/MovedReveal'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import {
   type SearchSocketFactory,
@@ -29,6 +33,8 @@ import { schedulerRun } from '../scheduling/schedulerRun'
 import { GroupRelationshipRow } from './GroupRelationshipRow'
 import { LeagueSearchScreen } from './LeagueSearchScreen'
 import { SearchFieldDock } from './SearchFieldDock'
+
+type Rowed = React.ComponentProps<typeof MovedReveal>
 
 const FIELD = 'Search leagues you’re an admin of'
 const league = (name: string, city = 'Demo City, OH'): SearchGroupResult => ({
@@ -386,6 +392,116 @@ describe('the search for leagues to schedule with', () => {
     await settle(30)
     await press('Add Eastside')
     expect(added()).deep.equals(['Eastside'])
+  })
+
+  it('moves the cards under one that gets taller or shorter, whose own height eases', async () => {
+    const row = (name: string): Rowed =>
+      propsAbove<Rowed>(
+        document.querySelector(`[aria-label="Add ${name}"]`) ??
+          document.querySelector(`[aria-label^="${name}, "]`)!,
+        MovedReveal
+      )[0]
+    const arrangement = (): string =>
+      propsOf<React.ComponentProps<typeof MoveScope>>(MoveScope)[0].arrangement
+    await show(fake().client)
+    await fill(FIELD, 'side')
+    await settle(30)
+    expect([row('Eastside').resizes, row('Eastside').size]).deep.equals([
+      true,
+      'Demo City, OH'
+    ])
+    const north = row('Northside').size
+    let before = arrangement()
+    const answers = async (east: SearchGroupResult): Promise<void> => {
+      server.answer = () => ({ results: [east, LEAGUES[2]] })
+      await fill(FIELD, `${input().value}x`)
+      await settle(30)
+      expect(arrangement()).not.equals(before)
+      before = arrangement()
+      expect(row('Northside').size).equals(north)
+    }
+    await answers(league('Eastside', 'Demo City, OH\nDemo Association'))
+    expect(row('Eastside').size).equals('Demo City, OH\nDemo Association')
+    await answers({ ...LEAGUES[1], hasSeason: false })
+    expect(row('Eastside').size).matches(/^Demo City, OH\nNeeds /)
+  })
+
+  for (const phone of ['ios', 'android', 'web'] as const)
+    it(`on ${phone}, fades a card that gets taller into its new size`, async () => {
+      const os = Platform.OS
+      const undo = preferMotion(false)
+      try {
+        await show(fake().client)
+        await fill(FIELD, 'north')
+        await settle(30)
+        await press('Add Northside')
+        await fill(FIELD, 'east')
+        await eventually(
+          'Eastside alone found',
+          async () => {
+            await settle(20)
+            return cards().map(card => (card as unknown[])[0])
+          },
+          names => names.join() === 'Eastside'
+        )
+        Platform.OS = phone
+        // On a card found: the league added says its city too.
+        const place = (city: string): HTMLElement | undefined =>
+          [
+            ...document.querySelectorAll<HTMLElement>(
+              '[data-testid="group-search-card"] [dir="auto"]'
+            )
+          ].find(item => item.textContent === city)
+        const longer = 'Demo City by the Long River, OH'
+        server.answer = () => ({ results: [league('Eastside', longer)] })
+        // Both copies on the page at once.
+        const seen = await seenDuring(
+          async () => {
+            await fill(FIELD, 'easts')
+            await eventually(
+              'the old card gone',
+              async () => {
+                await settle(20)
+                return place(longer) != null && place('Demo City, OH') == null
+              },
+              gone => gone
+            )
+          },
+          () => {
+            const [old, now] = [place('Demo City, OH'), place(longer)]
+            if (old == null || now == null) return undefined
+            return {
+              leaves: copyOf(old).leaving,
+              stays: !copyOf(now).leaving
+            }
+          }
+        )
+        expect(seen.find(at => at != null)).deep.equals({
+          leaves: true,
+          stays: true
+        })
+        // By the frames drawn on a phone, whatever holds it as it starts.
+        expect(
+          propsAbove<RevealProps>(place(longer)!, MovedReveal)[0].paced
+        ).equals(phone !== 'web')
+      } finally {
+        Platform.OS = os
+        undo()
+      }
+    })
+
+  it('carries Add with its card', async () => {
+    await show(fake().client)
+    await fill(FIELD, 'side')
+    await settle(30)
+    const words = (): string[] =>
+      // The heading over the leagues added counts them in one too.
+      propsOf<React.ComponentProps<typeof CarriedFade>>(CarriedFade)
+        .map(({ id }) => id)
+        .filter(id => id.startsWith('add'))
+    expect(words()).deep.equals(['add', 'add'])
+    await press('Add Eastside')
+    expect(words()).deep.equals(['added', 'add'])
   })
 
   it('docks its field on a phone, with no highlight and no cursor until it is tapped', async () => {

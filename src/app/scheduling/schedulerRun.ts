@@ -4,6 +4,8 @@ import type { TeamStationClient } from '../../common/api'
 import {
   type CrossGroup,
   type CrossSchedule,
+  evenInterleagueGames,
+  keepGroupDivisions,
   MAX_CROSS_GROUPS,
   MAX_RUN_LEAGUES,
   type ScheduleSettings,
@@ -267,7 +269,7 @@ function groupsOf(
 ): readonly CrossGroup[] {
   if (groups.every(group => group.divisionIds.every(keeps))) return groups
   return groups
-    .map(group => ({ ...group, divisionIds: group.divisionIds.filter(keeps) }))
+    .map(group => keepGroupDivisions(group, keeps))
     .filter(group => group.divisionIds.length > 1)
 }
 
@@ -775,7 +777,8 @@ function newGroupId(groups: readonly CrossGroup[]): string {
 
 /**
  * Groups divisions of the run: those in no group join the one another of them
- * is in, or else make a new one, in a colour no other group has. They are
+ * is in, at the interleague games of its first division, or else make a new
+ * one, in a colour no other group has and with none of those games. They are
  * grouped at once; the answer is that what the group plays at is in their
  * settings, and when that fails they are grouped no more.
  */
@@ -809,13 +812,23 @@ export async function groupRunDivisions(
               name: newGroupName(groups),
               tint: free[Math.floor(Math.random() * free.length)],
               divisionIds: joining,
-              interleagueGames: 0,
+              interleagueGames: evenInterleagueGames(joining, 0),
               exhibition: false
             }
           ]
         : groups.map(group =>
             group === joined
-              ? { ...group, divisionIds: [...group.divisionIds, ...joining] }
+              ? {
+                  ...group,
+                  divisionIds: [...group.divisionIds, ...joining],
+                  interleagueGames: {
+                    ...group.interleagueGames,
+                    ...evenInterleagueGames(
+                      joining,
+                      group.interleagueGames[group.divisionIds[0]]
+                    )
+                  }
+                }
               : group
           )
   })
@@ -850,7 +863,10 @@ export function ungroupRunDivision(
   if (kept !== groups) change(client, leagueId, { groups: kept })
 }
 
-/** Changes what a group is called, or how its teams play each other. */
+/**
+ * Changes what a group is called, or how its teams play each other: its
+ * interleague games for the divisions named, the others' as they were.
+ */
 export function changeRunGroup(
   client: TeamStationClient,
   leagueId: string,
@@ -859,7 +875,19 @@ export function changeRunGroup(
 ): void {
   change(client, leagueId, {
     groups: schedulerRun(client, leagueId).groups.map(group =>
-      group.id === groupId ? { ...group, ...changes } : group
+      group.id === groupId
+        ? keepGroupDivisions(
+            {
+              ...group,
+              ...changes,
+              interleagueGames: {
+                ...group.interleagueGames,
+                ...changes.interleagueGames
+              }
+            },
+            () => true
+          )
+        : group
     )
   })
 }

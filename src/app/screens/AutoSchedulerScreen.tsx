@@ -13,6 +13,7 @@ import {
   rankedFields,
   type RankKind
 } from '../../common/autoScheduler/fieldRanks'
+import { overGames } from '../../common/autoScheduler/groups'
 import {
   DOUBLEHEADERS,
   doubleheadersLabel,
@@ -94,12 +95,13 @@ import {
   type GridColumn
 } from './DivisionScheduleGrid'
 import { fieldRanksSettled } from './fieldRankWrites'
+import { GroupScheduleTable, type ScheduledGroup } from './GroupScheduleTable'
 import {
-  balanceLines,
-  type GroupMember,
-  GroupScheduleTable,
-  type ScheduledGroup
-} from './GroupScheduleTable'
+  InterleagueGamesTable,
+  interleagueGroups,
+  leagueLines,
+  useInterleagueView
+} from './InterleagueGamesTable'
 import { NeedsSeason } from './NeedsSeason'
 import { waitForPracticeSettings } from './practiceSettingsWrites'
 import { ScheduleClearSheet } from './ScheduleClearSheet'
@@ -139,6 +141,7 @@ const STEPS = stepNumbers([
   'fields',
   'groups',
   'groupConstraints',
+  'interleague',
   'divisions',
   'gameRanks',
   'practiceRanks',
@@ -399,9 +402,15 @@ export function AutoSchedulerScreen({
   const reading = useRef<Promise<boolean>>(Promise.resolve(true))
   const setupNow = useRef(setup)
   setupNow.current = setup
-  /** Each league's division grid, and the group table. */
+  /** Each league's division grid, and the groups' two tables. */
   const grids = useRef(new Map<string, DivisionScheduleGridHandle>())
   const groupTable = useRef<SpreadsheetHandle>(null)
+  const interleagueTable = useRef<SpreadsheetHandle>(null)
+  const {
+    view: balanceOf,
+    leave: leaveCell,
+    forget: forgetCell
+  } = useInterleagueView()
   // The screen's own scroll view, which lifts an open grid cell above the
   // keyboard.
   const page = useRef<React.ComponentRef<typeof ScrollView>>(null)
@@ -430,14 +439,33 @@ export function AutoSchedulerScreen({
   /**
    * Saves the grid's open cell, if any. A tap on a native button leaves the
    * cell focused, with no blur to save it, so a build or a move to another
-   * screen saves it first, and goes nowhere if the cell refuses its text.
+   * screen saves it first, and goes nowhere if the cell refuses its text or
+   * its number can't be saved.
    */
   const flush = async (): Promise<boolean> => {
     if (groupTable.current?.commit() === false) return false
+    if (interleagueTable.current?.commit() === false) return false
+    await Promise.all(gamesSaving.current.values())
+    if (gamesRefused.current.size > 0) {
+      // Said once more, as a build clears what the screen said before it, and
+      // as each save's message takes the place of another division's.
+      setError([...gamesRefused.current.values()].join('\n'))
+      gamesRefused.current.clear()
+      return false
+    }
     for (const grid of grids.current.values())
       if (!(await grid.flush())) return false
     return true
   }
+  // Each division's # Games typed in step 6, shown there while its last save
+  // is on its way, and why it failed, by the division's name, until a build or
+  // a move has stopped for it: the press that leaves the cell sends it, and may
+  // click after it fails.
+  const [typedGames, setTypedGames] = useState<
+    Readonly<Record<string, number>>
+  >({})
+  const gamesSaving = useRef(new Map<string, Promise<void>>())
+  const gamesRefused = useRef(new Map<string, string>())
   /** Waits until no division's settings are on their way to the server. */
   const saved = async (): Promise<void> => {
     for (;;) {
@@ -635,10 +663,7 @@ export function AutoSchedulerScreen({
           leagues.flatMap(({ name, divisions }) =>
             divisions.map(division => ({
               ...division,
-              name:
-                state.leagues.length > 0
-                  ? `${division.name} · ${name}`
-                  : division.name
+              name: `${name} ${division.name}`
             }))
           )
         )
@@ -935,11 +960,13 @@ export function AutoSchedulerScreen({
     paddingLeft: Math.max(tableMargin, insets.left),
     paddingRight: Math.max(tableMargin, insets.right)
   }
-  const narrow = [
-    styles.section,
-    styles.narrow,
-    { maxWidth: columnWidth - 2 * columnMargin }
-  ]
+  const column = [styles.narrow, { maxWidth: columnWidth - 2 * columnMargin }]
+  const narrow = [styles.section, column]
+  /** The column's width as it is drawn, in the room beside the margins. */
+  const drawnWidth = Math.min(
+    columnWidth - 2 * columnMargin,
+    paneWidth - tableSide.paddingLeft - tableSide.paddingRight
+  )
   /**
    * The screen in one of its states, which fade into each other under the
    * title. One scroll view for them all, which holds its ref from its first
@@ -1015,7 +1042,7 @@ export function AutoSchedulerScreen({
       league.divisions.map(division => ({
         ...division,
         name: inRunDivisions.get(division.id)!.name,
-        interleagueGames: groupOf(division.id)?.interleagueGames
+        interleagueGames: groupOf(division.id)?.interleagueGames[division.id]
       }))
     ),
     runFields(scheduled)
@@ -1024,14 +1051,15 @@ export function AutoSchedulerScreen({
     editing == null
       ? undefined
       : inRunDivisions.get(editing.divisionId)?.division
-  const members = partial
-    ? undefined
-    : new Map<string, GroupMember>(
-        [...inRunDivisions].map(([id, { name, division }]) => [
-          id,
-          { id, name, teams: division.teams }
-        ])
-      )
+  const leaguesHere = rows.map(({ id, name, imageUrl, setup, error }) => ({
+    id,
+    name,
+    imageUrl,
+    divisions: setup?.divisions,
+    failed: error !== ''
+  }))
+  const counted = interleagueGroups(groups, leaguesHere, typedGames)
+  const balance = balanceOf(counted)
   const scheduledGroups = groups.map((group): ScheduledGroup => {
     const read = group.divisionIds.flatMap(
       id => inRunDivisions.get(id)?.division.settings ?? []
@@ -1146,6 +1174,26 @@ export function AutoSchedulerScreen({
       changes.preferGameOn = 'weekdays'
     return await storeSettings(division, changes)
   }
+  /** Saves # Games as typed in step 6; a failure shows on the screen. */
+  const saveGames = (divisionId: string, games: number): void => {
+    setError('')
+    gamesRefused.current.delete(divisionId)
+    setTypedGames(now => ({ ...now, [divisionId]: games }))
+    const save = saveNumber(divisionId, 'regularGames', games)
+      .catch(() => 'That could not be saved. Try again.')
+      .then(message => {
+        // The number typed after it is on its way, and says how it went.
+        if (gamesSaving.current.get(divisionId) !== save) return
+        gamesSaving.current.delete(divisionId)
+        if (message != null) {
+          const refused = `${inRunDivisions.get(divisionId)!.name}: ${message}`
+          gamesRefused.current.set(divisionId, refused)
+          setError(refused)
+        }
+        setTypedGames(({ [divisionId]: _saved, ...others }) => others)
+      })
+    gamesSaving.current.set(divisionId, save)
+  }
   /** Saves the days a division prefers; a failure shows on the screen. */
   const chooseDays = async (
     divisionId: string,
@@ -1181,7 +1229,8 @@ export function AutoSchedulerScreen({
         stale || unread,
         rows.map(row => row.setup?.divisions.map(({ id }) => id)).join(' '),
         groups.map(group => group.id).join(' '),
-        groups.flatMap(group => balanceLines(group, members)).join(' '),
+        balance.messages.map(({ text }) => text).join(' '),
+        leagueLines(leaguesHere, counted).join(' '),
         partial || checks.map(check => check.message).join(' '),
         latest != null,
         sentForLeague === leagueId
@@ -1315,16 +1364,11 @@ export function AutoSchedulerScreen({
         <GroupScheduleTable
           handle={groupTable}
           groups={scheduledGroups}
-          members={members}
           emptyNote={`Group divisions in step ${STEPS.groups}.`}
           gap={gap}
           onChooseSize={setSizing}
           onSave={(groupId, column, value) => {
-            if (column === 'interleagueGames')
-              changeRunGroup(client, leagueId, groupId, {
-                interleagueGames: value
-              })
-            else saveGroup(groupId, { [column]: value })
+            saveGroup(groupId, { [column]: value })
           }}
           onExhibition={(groupId, exhibition) => {
             changeRunGroup(client, leagueId, groupId, { exhibition })
@@ -1332,9 +1376,36 @@ export function AutoSchedulerScreen({
           scrollToKeyboard={scrollToKeyboard}
         />
       </View>
-      {/* The division tables alone grow past the column, to the margins a
-            phone has, so their columns fit on a wide screen; narrower than
-            that, they and their heading sit in the middle. */}
+      <InterleagueGamesTable
+        handle={interleagueTable}
+        heading={
+          <Moved>
+            <StepHeader
+              step={STEPS.interleague}
+              title="Select number of interleague games"
+              titleLines={2}
+            />
+          </Moved>
+        }
+        leagues={leaguesHere}
+        groups={counted}
+        view={balance}
+        emptyNote={`Group divisions in step ${STEPS.groups}.`}
+        gap={gap}
+        columnStyle={column}
+        // As wide as the column until its own columns need more.
+        tableStyle={[styles.tableSection, { minWidth: drawnWidth }]}
+        onGames={saveGames}
+        onInterleague={(groupId, interleagueGames) => {
+          changeRunGroup(client, leagueId, groupId, { interleagueGames })
+        }}
+        onLeave={leaveCell}
+        onForget={forgetCell}
+        scrollToKeyboard={scrollToKeyboard}
+      />
+      {/* The division tables and their heading grow past the column, to the
+            margins a phone has, so their columns fit on a wide screen;
+            narrower than that, they sit in the middle. */}
       <View
         style={
           rows.every(row => (row.setup?.divisions.length ?? 0) === 0)
@@ -1366,7 +1437,7 @@ export function AutoSchedulerScreen({
                       const group = groupOf(division.id)
                       return group == null
                         ? []
-                        : [[division.id, group.interleagueGames]]
+                        : [[division.id, group.interleagueGames[division.id]]]
                     })
                   )
                 )}
@@ -1928,7 +1999,7 @@ const GROUP_SETTINGS = ['fieldSize', 'gameMinutes', 'bufferMinutes'] as const
 
 /**
  * Why a run can't be built with these groups: a division that plays fewer
- * games in all than its group's games against the other divisions.
+ * games in all than its games against its group's other divisions.
  */
 export function overTotal(
   groups: RunState['groups'],
@@ -1938,9 +2009,13 @@ export function overTotal(
     for (const { id, name, settings } of divisions)
       if (
         group.divisionIds.includes(id) &&
-        group.interleagueGames > settings.regularGames
+        group.interleagueGames[id] > settings.regularGames
       )
-        return `${name}: # Interleague is ${group.interleagueGames}, more than its # Total of ${settings.regularGames}. Raise its # Total, or lower the games of ${group.name}.`
+        return overGames({
+          name,
+          games: settings.regularGames,
+          interleague: group.interleagueGames[id]
+        })
   return undefined
 }
 

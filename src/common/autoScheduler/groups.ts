@@ -1,3 +1,4 @@
+import { INTERLEAGUE_GAMES } from '../divisionScheduling'
 import { periodOn } from '../fieldAvailability'
 import {
   divisionSlotsSteps,
@@ -9,7 +10,7 @@ import {
   type Slot
 } from './slots'
 import { finishSteps } from './steps'
-import type { EngineDivision, EngineGroup, EngineInput } from './types'
+import type { EngineDivision, EngineInput } from './types'
 
 /**
  * What a run with division groups can be checked for before it is built: how
@@ -19,46 +20,223 @@ import type { EngineDivision, EngineGroup, EngineInput } from './types'
 /** The most columns the engine takes in a model (`maxColumns`, Engine.h). */
 export const MAX_RUN_COLUMNS = 400_000
 
-/** How a group's crossovers add up. */
-export interface GroupBalance {
-  /**
-   * The team that plays one crossover fewer, when the group's teams times
-   * their crossovers is odd: the last of the division with the most teams.
-   * The engine leaves that team short where the open times allow it.
-   */
-  odd: { divisionId: string; teamId: string } | null
-  /** The divisions that need more crossovers than the others can supply. */
-  short: Array<{ divisionId: string; wanted: number; available: number }>
+/** A division of a group, as its balance is worked out and named. */
+export interface AskingDivision {
+  id: string
+  /** Its league's name and its own: "Westside Majors". */
+  name: string
+  /** How many teams it schedules. */
+  teams: number
+  /** All of a team's games, its interleague games among them. */
+  games: number
+  /** The interleague games each of its teams asks for. */
+  interleague: number
 }
 
-/** Balances a group's crossovers over each member division's teams. */
-export function groupBalance(
-  group: EngineGroup,
-  teams: Record<string, readonly string[]>
-): GroupBalance {
-  const members = group.divisionIds.map(divisionId => ({
-    divisionId,
-    teamIds: teams[divisionId] ?? []
-  }))
-  const count = members.reduce((sum, { teamIds }) => sum + teamIds.length, 0)
-  const wanted = count * group.interleagueGames
-  let odd: GroupBalance['odd'] = null
-  if (wanted % 2 !== 0) {
-    const largest = members.reduce((most, each) =>
-      each.teamIds.length > most.teamIds.length ? each : most
+/** What a group's one division that can't have all its interleague games lacks. */
+export interface GroupShortfall {
+  division: AskingDivision
+  /** How many of its teams' interleague games have no opponent. */
+  short: number
+  /** What the group's other divisions ask for: all they can give it. */
+  given: number
+  /** The number a team that would come nearest to working. */
+  nearest: number
+}
+
+const asksOf = ({ teams, interleague }: AskingDivision): number =>
+  teams * interleague
+
+/**
+ * The division that is left a team short when a group's games add up to an odd
+ * number, as the engine has it (`groupSpecs`, native/scheduler/Model.cpp): the
+ * one with the most teams, of those that ask for any, and the first on a tie.
+ */
+const oddDivision = (divisions: readonly AskingDivision[]): AskingDivision =>
+  divisions
+    .filter(each => asksOf(each) > 0)
+    .reduce((most, each) => (each.teams > most.teams ? each : most))
+const sumOf = (numbers: readonly number[]): number =>
+  numbers.reduce((sum, number) => sum + number, 0)
+
+/**
+ * The division of a group whose teams can't all have the interleague games they
+ * ask for: the one that asks for more than all the others together, or, when
+ * the group's games add up to an odd number, the one the engine leaves a team
+ * short in. Null when the group fits.
+ */
+export function groupShortfall(
+  divisions: readonly AskingDivision[]
+): GroupShortfall | null {
+  const all = sumOf(divisions.map(asksOf))
+  const over = divisions.find(each => 2 * asksOf(each) > all)
+  const division = over ?? (all % 2 === 0 ? undefined : oddDivision(divisions))
+  if (division == null) return null
+  const given = all - asksOf(division)
+  return {
+    division,
+    short: over == null ? 1 : asksOf(division) - given,
+    given,
+    nearest: Math.round(given / division.teams)
+  }
+}
+
+/** The most interleague games a division can be set to. */
+const interleagueLimit = ({ games }: AskingDivision): number =>
+  Math.min(games, INTERLEAGUE_GAMES.max)
+
+/** The games missed in a group whose divisions ask for so many. */
+function missedGames(asks: readonly number[]): number {
+  const all = sumOf(asks)
+  const most = Math.max(...asks)
+  return 2 * most > all ? 2 * most - all : all % 2
+}
+
+/** Past this many divisions each takes its nearest number, unsearched. */
+const SEARCHED_DIVISIONS = 10
+
+/**
+ * Equal share: for each other division of the group, the number that has it
+ * ask for about as many games as the one just typed does, never over `limit`.
+ * Of the ways to round them it takes the one that leaves the fewest games
+ * missed, then the fewest games in all.
+ */
+function equalShares(
+  divisions: readonly AskingDivision[],
+  typedId: string,
+  limit: (division: AskingDivision) => number
+): Record<string, number> {
+  const typed = divisions.find(({ id }) => id === typedId)
+  if (typed == null || typed.teams === 0) return {}
+  const want = asksOf(typed)
+  const others = divisions.filter(
+    ({ id, teams }) => id !== typedId && teams > 0
+  )
+  if (divisions.length > SEARCHED_DIVISIONS)
+    return Object.fromEntries(
+      others.map(each => [
+        each.id,
+        Math.min(Math.round(want / each.teams), limit(each))
+      ])
     )
-    odd = {
-      divisionId: largest.divisionId,
-      teamId: largest.teamIds[largest.teamIds.length - 1]
+  let tries: number[][] = [[]]
+  for (const each of others) {
+    const share = want / each.teams
+    const rounded = new Set(
+      [Math.floor(share), Math.ceil(share)].map(games =>
+        Math.min(games, limit(each))
+      )
+    )
+    tries = tries.flatMap(before =>
+      [...rounded].map(games => [...before, games])
+    )
+  }
+  const missed = (games: readonly number[]): number =>
+    missedGames([want, ...games.map((each, at) => each * others[at].teams)])
+  const best = tries.reduce((least, each) => {
+    const by = missed(each) - missed(least)
+    return by < 0 || (by === 0 && sumOf(each) < sumOf(least)) ? each : least
+  })
+  return Object.fromEntries(others.map(({ id }, at) => [id, best[at]]))
+}
+
+/**
+ * What Auto-calculate sets, by division: an equal share for every other
+ * division of the group, never more than its # Games or than a division can
+ * have. A division with no teams is left out, and keeps its number.
+ */
+export function autoCalculate(
+  divisions: readonly AskingDivision[],
+  typedId: string
+): Record<string, number> {
+  return equalShares(divisions, typedId, interleagueLimit)
+}
+
+/** What a group's numbers come to, in words. */
+export interface BalanceMessage {
+  text: string
+  /** Something to mend, rather than a note of who plays a game less. */
+  warning: boolean
+}
+
+/** "1 game", "2 interleague games". */
+const counted = (count: number, noun: string): string =>
+  `${count} ${noun}${count === 1 ? '' : 's'}`
+
+const capitalized = (text: string): string =>
+  text.charAt(0).toUpperCase() + text.slice(1)
+
+/** Why a division can't be built: more interleague games than games. */
+export function overGames({
+  name,
+  games,
+  interleague
+}: Pick<AskingDivision, 'name' | 'games' | 'interleague'>): string | undefined {
+  if (interleague <= games) return undefined
+  return `${name}: ${counted(interleague, 'interleague game')} ${interleague === 1 ? 'is' : 'are'} more than its ${counted(games, 'game')}. Raise its # Games, or lower its # Interleague.`
+}
+
+/**
+ * A group's one message: that a division asks for more interleague games than
+ * games, or than the others can give, with the nearest numbers that work; or
+ * how many of its teams play one less. None when every team has its number.
+ */
+export function balanceMessage(
+  divisions: readonly AskingDivision[]
+): BalanceMessage | undefined {
+  for (const division of divisions) {
+    const over = overGames(division)
+    if (over != null) return { text: over, warning: true }
+  }
+  const shortfall = groupShortfall(divisions)
+  if (shortfall == null) return undefined
+  const { division, short, given, nearest } = shortfall
+  const { name, teams, interleague } = division
+  const others = divisions.filter(({ id }) => id !== division.id)
+  const other = others.length === 1 ? others[0] : undefined
+  const they = other?.name ?? 'the other divisions'
+  const has = other == null ? 'have' : 'has'
+  const asks = `${name} asks for ${counted(asksOf(division), 'interleague game')}, but ${they} ${has}`
+  if (given === 0)
+    return {
+      warning: true,
+      text: others.some(each => each.teams > 0)
+        ? `${asks} none yet. Give ${other == null ? 'them' : 'it'} interleague games too.`
+        : `${asks} no teams yet.`
+    }
+  // What the other of two would be given for this one's number to work.
+  const share =
+    other == null
+      ? undefined
+      : equalShares(divisions, division.id, () => Infinity)[other.id]
+  const raised =
+    other != null &&
+    share != null &&
+    share > other.interleague &&
+    share <= interleagueLimit(other)
+      ? `raise ${other.name} to ${share}`
+      : undefined
+  if (nearest === 0)
+    return {
+      warning: true,
+      text: `${asks} only ${given} to give. ${capitalized(raised ?? `raise ${other?.name ?? 'the others'}`)}.`
+    }
+  if (short > teams) {
+    const or =
+      other == null
+        ? ', or raise the others'
+        : raised == null
+          ? ''
+          : `, or ${raised}`
+    return {
+      warning: true,
+      text: `${asks} only ${given} to give. Its teams would average about ${nearest}. Set ${name} to ${nearest}${or}.`
     }
   }
-  const short = members.flatMap(({ divisionId, teamIds }) => {
-    const own = teamIds.length * group.interleagueGames
-    return own > wanted - own
-      ? [{ divisionId, wanted: own, available: wanted - own }]
-      : []
-  })
-  return { odd, short }
+  return {
+    warning: 2 * short > teams,
+    text: `${name}: ${short} of its ${counted(teams, 'team')} will play ${counted(interleague - 1, 'interleague game')} instead of ${interleague}.`
+  }
 }
 
 /** The run as one league's divisions read it: its own times on each field. */
@@ -92,9 +270,9 @@ interface Candidates extends Member {
  * The most columns the engine's model of a run can have, counted as
  * `buildModel` (native/scheduler/Model.cpp) counts them: a column for each
  * pair of a division's teams in each of its candidate slots, and for each
- * home team and visitor of a group in each of the home division's on-grid
- * slots. What already holds the fields and teams is left out, so a run with
- * bookings builds a smaller model.
+ * home team and visitor of a group's divisions that ask for crossovers in
+ * each of the home division's on-grid slots. What already holds the fields and
+ * teams is left out, so a run with bookings builds a smaller model.
  */
 export function runColumns(input: EngineInput): number {
   return totalColumns(finishSteps(columnSpecsSteps(input)))
@@ -144,11 +322,13 @@ export function* columnSpecsSteps(
   }
   const groups: ColumnSpec[] = []
   for (const group of input.groups ?? []) {
-    if (group.interleagueGames === 0) continue
-    let columns = 0
-    const run = members.filter(({ division }) =>
-      group.divisionIds.includes(division.id)
+    // A division that asks for no crossover hosts none and visits no other.
+    const run = members.filter(
+      ({ division: { id } }) =>
+        group.divisionIds.includes(id) && group.interleagueGames[id] > 0
     )
+    if (run.length < 2) continue
+    let columns = 0
     for (const home of run) {
       yield
       for (const away of run)

@@ -30,7 +30,7 @@ import { revealCell } from '../../../rigs/schedule/gridOnPhone'
  */
 
 const AUTO_SCHEDULER = 'Auto-Scheduler, Fields, division settings and schedules'
-const SELECT_DIVISIONS = 'Step 6: Select division schedule constraints'
+const SELECT_DIVISIONS = 'Step 7: Select division schedule constraints'
 
 /** F1 on the web, from the `setup` stage (the legacy E7). */
 async function webCells(ctx: HarnessContext): Promise<void> {
@@ -118,10 +118,10 @@ async function webCells(ctx: HarnessContext): Promise<void> {
   await cellSelected(web, cell('Time between games in minutes'), '10')
   await web.m.inputText({ text: '5' })
   await web.m.pressKey({ key: 'Tab' })
-  await cellSelected(web, cell('Total games'), '4')
+  await cellSelected(web, cell('Games'), '4')
   await web.m.inputText({ text: '6' })
   await web.m.pressKey({ key: 'Tab' })
-  // # Total is followed by the weekly maxima: no exhibition column.
+  // # Games is followed by the weekly maxima: no exhibition column.
   await cellSelected(
     web,
     cell('Most games a team plays on weekdays in a week'),
@@ -233,7 +233,7 @@ async function webCells(ctx: HarnessContext): Promise<void> {
               'Teams',
               'Game MINS',
               'Between MINS',
-              '# Total'
+              '# Games'
             ].map(title => {
               const node = [...table.querySelectorAll('div')].find(
                 item =>
@@ -251,7 +251,7 @@ async function webCells(ctx: HarnessContext): Promise<void> {
         ids.division,
         regular
       )
-      for (const header of ['GAME MINS', 'BETWEEN MINS', '# TOTAL'])
+      for (const header of ['GAME MINS', 'BETWEEN MINS', '# GAMES'])
         expect(grid.headers).includes(header)
       for (const header of ['# REGULAR', '# EXHIBITION'])
         expect(grid.headers).not.includes(header)

@@ -19,6 +19,8 @@ export interface RevealAim {
    */
   top?: number
   under?: number
+  /** How tall the box is that the field stands in the middle of. */
+  box?: number
 }
 
 /**
@@ -37,7 +39,7 @@ export function revealAboveKeyboard(
   const keyboardTop = Keyboard.metrics()?.screenY
   if (input == null || keyboardTop == null) return
   input.measureInWindow((_x, y, _width, height) => {
-    const { foot = height, top, under } = aim
+    const { box = height, foot = (height + box) / 2, top, under } = aim
     // A point of rounding is not a cover.
     const covered = y + foot > keyboardTop + 1
     const gone = top != null && under != null && y + top < under - 1

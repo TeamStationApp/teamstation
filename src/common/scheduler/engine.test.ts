@@ -1721,6 +1721,34 @@ describe('the C++ engine: several leagues and division groups', function () {
     expect(result.groups?.[0].placed).lessThan(6)
   })
 
+  it('plays each division its own number of crossovers, and reads one number for all of a group as each one’s', async function () {
+    // 4 × 4 is what 4 × 2 and 4 × 2 ask for: all of theirs are against it.
+    const run = manyLeagues([4, 4, 4], 6, [4, 2, 2])
+    const { options, groups } = await build(run)
+    const [best] = options
+    expect(best.unmet).deep.equals([])
+    expect(groups?.[0]).include({ wanted: 16, placed: 16 })
+    const teams = crossoversOf(run, best)
+    run.divisions.forEach(({ participants }, index) => {
+      for (const team of participants) {
+        const counts = teams.get(team)
+        expect(counts?.games, team).equals(6)
+        expect((counts?.home ?? 0) + (counts?.away ?? 0), team).equals(
+          index === 0 ? 4 : 2
+        )
+      }
+    })
+    // As a snapshot stored before divisions had their own numbers holds it.
+    const even = manyLeagues([4, 4], 4, 2)
+    const older = {
+      ...even,
+      groups: even.groups?.map(group => ({ ...group, interleagueGames: 2 }))
+    } as unknown as EngineInput
+    expect((await build(older)).options).deep.equals(
+      (await build(even)).options
+    )
+  })
+
   it('refuses more interleague games than a division’s games, naming the league’s division', async function () {
     const run = twoLeagues()
     run.divisions[2].settings.regularGames = 2
@@ -1818,6 +1846,9 @@ describe('the C++ engine: several leagues and division groups', function () {
     }
     const result = read()
     const lines = result.options[0].unmet
+    expect(lines[1].cause).equals(
+      'the group’s other divisions ask for too few games'
+    )
     expect(lines[0]).deep.equals({
       divisionId: 'sea_Westside_Majors',
       groupId: 'grp_majors',

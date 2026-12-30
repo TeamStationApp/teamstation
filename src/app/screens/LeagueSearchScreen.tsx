@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { Text, type TextInput, View } from 'react-native'
+import { Platform, Text, type TextInput, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import { MAX_RUN_LEAGUES } from '../../common/divisionScheduling'
@@ -19,7 +19,7 @@ import {
 } from '../components'
 import { GroupSearchCard } from '../components/GroupSearchCard'
 import { InPlaceFade } from '../components/InPlaceFade'
-import { MoveScope } from '../components/Moved'
+import { CarriedFade, MoveScope } from '../components/Moved'
 import { MovedReveal } from '../components/MovedReveal'
 import { Reveal, useLeaving } from '../components/Reveal'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
@@ -56,6 +56,11 @@ const NEEDS_SEASON = 'Needs a season first'
 /** Whether it can join a run; an older server does not say it cannot. */
 const canJoin = (result: SearchGroupResult): boolean =>
   result.hasSeason !== false
+/** What stands under its name, which sets its card's height. */
+const detailOf = (result: SearchGroupResult): string =>
+  [result.associations, canJoin(result) ? '' : NEEDS_SEASON]
+    .filter(Boolean)
+    .join('\n')
 
 /** A league found, as the search card draws a group. */
 function cardGroup({ id, name, imageUrl }: SearchGroupResult): PublicGroup {
@@ -115,45 +120,53 @@ const FoundLeague = React.memo(function FoundLeague({
 }): React.ReactElement {
   const styles = getStyles(useTheme())
   const joins = canJoin(league)
+  const detail = detailOf(league)
   return (
     <MovedReveal
       shown={listed}
       appear={fresh}
       gapBefore={gap}
+      resizes
+      // Drawing the answer to a search can hold a phone for the first frames of
+      // the ease: it plays by the frames drawn, so nothing under it jumps.
+      paced={Platform.OS !== 'web'}
+      size={detail}
       onGone={() => {
         steps.gone(league.id)
       }}
     >
-      <GroupSearchCard
-        group={cardGroup(league)}
-        detail={[league.associations, joins ? '' : NEEDS_SEASON]
-          .filter(Boolean)
-          .join('\n')}
-        muted={!joins}
-        accessibilityLabel={
-          !joins
-            ? `${name}, ${NEEDS_SEASON}`
-            : added
-              ? `${name}, added`
-              : `Add ${name}`
-        }
-        highlighted={highlighted}
-        disabled={!listed || !joins || added || disabled}
-        onPress={() => {
-          steps.add(league)
-        }}
-        action={
-          joins && (
-            <View style={styles.action}>
-              <InPlaceFade id={added ? 'added' : 'add'} anchor="end">
-                <Text style={added ? styles.added : styles.add}>
-                  {added ? 'Added' : 'Add'}
-                </Text>
-              </InPlaceFade>
-            </View>
-          )
-        }
-      />
+      {/* A longer line under its name makes it taller: one card fades into the
+          other, whatever the motion setting, as the box around them eases. */}
+      <InPlaceFade id={detail} stays>
+        <GroupSearchCard
+          group={cardGroup(league)}
+          detail={detail}
+          muted={!joins}
+          accessibilityLabel={
+            !joins
+              ? `${name}, ${NEEDS_SEASON}`
+              : added
+                ? `${name}, added`
+                : `Add ${name}`
+          }
+          highlighted={highlighted}
+          disabled={!listed || !joins || added || disabled}
+          onPress={() => {
+            steps.add(league)
+          }}
+          action={
+            joins && (
+              <View style={styles.action}>
+                <CarriedFade id={added ? 'added' : 'add'} anchor="end">
+                  <Text style={added ? styles.added : styles.add}>
+                    {added ? 'Added' : 'Add'}
+                  </Text>
+                </CarriedFade>
+              </View>
+            )
+          }
+        />
+      </InPlaceFade>
     </MovedReveal>
   )
 })
@@ -379,7 +392,7 @@ export function LeagueSearchScreen({
     loadError,
     none ? nothing.current : '',
     full && results.length > 0,
-    results.map(idOf).join(' '),
+    results.map(result => `${result.id} ${detailOf(result)}`).join('\n'),
     run.leagues.map(league => league.leagueId).join(' ')
   ].join('\n')
   // Each row calls the latest of these through steps kept for the page's

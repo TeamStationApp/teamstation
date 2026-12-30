@@ -4,44 +4,24 @@ import React, { act, createRef, useState } from 'react'
 
 import type { CrossGroup } from '../../common/divisionScheduling'
 import { TEAM_TINTS } from '../../common/teamTints'
-import { propsAbove, propsOf } from '../../test/fiberProps'
+import { propsOf } from '../../test/fiberProps'
 import { fill, mount, settle, text, unmount } from '../../test/gameFormDom'
 import { movedViews, movingEverything, standStill } from '../../test/movedViews'
 import { changeTextSize } from '../../test/textSize'
 import { tapLabel } from '../../test/venueDom'
 import { MoveScope } from '../components/Moved'
-import { Reveal, type RevealProps } from '../components/Reveal'
 import {
   SpreadsheetCell,
   type SpreadsheetHandle
 } from '../components/SpreadsheetTable'
-import {
-  balanceLines,
-  type GroupMember,
-  GroupScheduleTable,
-  type ScheduledGroup
-} from './GroupScheduleTable'
+import { GroupScheduleTable, type ScheduledGroup } from './GroupScheduleTable'
 
-const teams = (league: string, count: number): GroupMember['teams'] =>
-  Array.from({ length: count }, (_, n) => ({
-    id: `tem_${league}_${n + 1}`,
-    name: `${league} ${n + 1}`
-  }))
-const MEMBERS = new Map<string, GroupMember>(
-  (
-    [
-      ['west', 'Majors · Westside', 2],
-      ['east', 'Majors · Eastside', 3],
-      ['north', 'Majors · Northside', 2]
-    ] as const
-  ).map(([id, name, count]) => [id, { id, name, teams: teams(id, count) }])
-)
 const majors: CrossGroup = {
   id: 'grp_majors',
   name: 'Majors',
   tint: TEAM_TINTS[0],
   divisionIds: ['west', 'east', 'north'],
-  interleagueGames: 2,
+  interleagueGames: { west: 2, east: 2, north: 2 },
   exhibition: false
 }
 const scheduled = (group: CrossGroup): ScheduledGroup => ({
@@ -52,17 +32,13 @@ const scheduled = (group: CrossGroup): ScheduledGroup => ({
 
 let saved: unknown[][] = []
 let show: (groups: ScheduledGroup[]) => void = () => undefined
-/** Has every league of the run read, or one still to be. */
-let read: (every: boolean) => void = () => undefined
 const handle = createRef<SpreadsheetHandle>()
 /** Changes what stands above the table on its page. */
 let above: (words: string) => void = () => undefined
 function Page({ first }: { first: ScheduledGroup[] }): React.ReactElement {
   const [groups, setGroups] = useState(first)
   const [words, setWords] = useState('')
-  const [every, setEvery] = useState(true)
   show = setGroups
-  read = setEvery
   above = setWords
   return (
     <MoveScope
@@ -71,7 +47,6 @@ function Page({ first }: { first: ScheduledGroup[] }): React.ReactElement {
       <GroupScheduleTable
         handle={handle}
         groups={groups}
-        members={every ? MEMBERS : undefined}
         emptyNote="Group divisions in step 4."
         gap={16}
         onChooseSize={(...args) => {
@@ -92,9 +67,6 @@ function* parents(node: Element): Generator<Element> {
   for (let at: Element | null = node; at != null; at = at.parentElement)
     yield at
 }
-const warnings = (): string | undefined =>
-  document.querySelector('[data-testid="group-warnings"]')?.textContent ??
-  undefined
 const enter = async (): Promise<void> => {
   await act(async () => {
     document.querySelector('input')!.dispatchEvent(
@@ -165,18 +137,17 @@ describe('the division groups’ table', () => {
       'Field size',
       'Game minutes',
       'Between-game mins',
-      'Number interleague games',
       'Make interleague exhibition'
     ])
       expect(text()).includes(header)
+    // Those are set in a step of their own.
+    expect(text()).not.includes('interleague games')
     await tapLabel('Majors Field size: 46/60')
     await tapLabel('Majors: Make interleague exhibition')
     const cells: Array<[string, string, string, string | undefined]> = [
       ['Game minutes', '120', '90', undefined],
       ['Between-game mins', '15', '20', undefined],
-      ['Number interleague games', '2', '4', undefined],
-      ['Game minutes', '120', '91', 'choose 30 to 600, in 5-minute steps.'],
-      ['Number interleague games', '2', '41', 'choose 0 to 40.']
+      ['Game minutes', '120', '91', 'choose 30 to 600, in 5-minute steps.']
     ]
     for (const [column, before, typed, refusal] of cells) {
       await tapLabel(`Majors ${column}: ${before}`)
@@ -199,8 +170,7 @@ describe('the division groups’ table', () => {
       ['size', 'grp_majors'],
       ['exhibition', 'grp_majors', true],
       ['grp_majors', 'gameMinutes', 90],
-      ['grp_majors', 'bufferMinutes', 20],
-      ['grp_majors', 'interleagueGames', 4]
+      ['grp_majors', 'bufferMinutes', 20]
     ])
   })
 
@@ -224,7 +194,7 @@ describe('the division groups’ table', () => {
     await mount(<Page first={[scheduled(majors), scheduled(minors)]} />)
     const cells = (): Array<{ testID: string }> => propsOf(SpreadsheetCell)
     let before = cells()
-    expect(before).length(8)
+    expect(before).length(6)
     /** Each cell drawn since the last ask. */
     const drawn = (): string[] => {
       const now = cells()
@@ -241,36 +211,21 @@ describe('the division groups’ table', () => {
     await settle(20)
     expect(drawn()).deep.equals(['group-cell-grp_majors-gameMinutes'])
     await act(async () => {
-      show([scheduled({ ...majors, interleagueGames: 4 }), scheduled(minors)])
+      show([
+        {
+          ...scheduled(majors),
+          settings: { fieldSize: '46/60', gameMinutes: 120, bufferMinutes: 20 }
+        },
+        scheduled(minors)
+      ])
     })
-    expect(drawn()).deep.equals(['group-cell-grp_majors-interleagueGames'])
+    expect(drawn()).deep.equals(['group-cell-grp_majors-bufferMinutes'])
   })
 
-  it('says why a group cannot pair up, in the yellow card, while it cannot', async () => {
-    await mount(<Page first={[scheduled(majors)]} />)
-    expect(warnings()).equals(undefined)
-    await act(async () => {
-      show([scheduled({ ...majors, interleagueGames: 1 })])
-    })
-    expect(warnings()).equals(
-      'Majors can’t pair up: 7 teams × 1 interleague game is odd. east 3 plays 0.'
-    )
-    const card = document.querySelector('[data-testid="group-warnings"]')!
-    expect(getComputedStyle(card).backgroundColor).equals('rgb(255, 213, 79)')
-    expect(propsAbove<RevealProps>(card, Reveal)[0].shown).equals(true)
-    await act(async () => {
-      show([scheduled(majors)])
-    })
-    await settle(300)
-    expect(warnings()).equals(undefined)
-  })
-
-  it('says nothing of pairing, and changes nothing of a group, until every division of it is read', async () => {
+  it('changes nothing of a group until every division of it is read', async () => {
     await mount(<Page first={[]} />)
-    const group = { ...majors, interleagueGames: 1 }
     await act(async () => {
-      read(false)
-      show([{ group, ready: false }])
+      show([{ group: majors, ready: false }])
     })
     await settle(300)
     const cell = (column: string): HTMLElement =>
@@ -280,44 +235,24 @@ describe('the division groups’ table', () => {
       unread.map(column => cell(column).textContent)
     /** Whether each cell, the check box last, can't be changed. */
     const held = (): boolean[] =>
-      [
-        ...[...unread, 'interleagueGames'].map(cell),
-        document.querySelector('[role="checkbox"]')!
-      ].map(node => node.getAttribute('aria-disabled') === 'true')
+      [...unread.map(cell), document.querySelector('[role="checkbox"]')!].map(
+        node => node.getAttribute('aria-disabled') === 'true'
+      )
     expect(words()).deep.equals(['', '', ''])
-    expect(cell('interleagueGames').textContent).equals('1')
-    expect(held()).deep.equals([true, true, true, true, true])
+    expect(held()).deep.equals([true, true, true, true])
     // One of its divisions is read, and another not yet.
     await act(async () => {
-      show([{ ...scheduled(group), ready: false }])
+      show([{ ...scheduled(majors), ready: false }])
     })
     await settle(300)
     expect(words()).deep.equals(['46/60', '120', '15'])
-    expect(held()).deep.equals([true, true, true, true, true])
-    expect(warnings()).equals(undefined)
+    expect(held()).deep.equals([true, true, true, true])
     await act(async () => {
-      read(true)
-      show([scheduled(group)])
+      show([scheduled(majors)])
     })
-    const card = document.querySelector('[data-testid="group-warnings"]')!
-    expect(propsAbove<RevealProps>(card, Reveal)[0].shown).equals(true)
     await settle(300)
     expect(words()).deep.equals(['46/60', '120', '15'])
-    expect(held()).deep.equals([false, false, false, false, false])
-    expect(warnings()).includes('Majors can’t pair up: 7 teams')
-  })
-
-  it('names a division that needs more than the others can play, and nothing of one unread', () => {
-    const lines = (changes: Partial<CrossGroup>): string[] =>
-      balanceLines({ ...majors, ...changes }, MEMBERS)
-    // Three teams of 3 want 9; the other two play 6.
-    expect(
-      lines({ divisionIds: ['west', 'east'], interleagueGames: 3 })
-    ).deep.equals([
-      'Majors can’t pair up: Majors · Eastside needs 9 interleague games, and the other divisions can play 6.'
-    ])
-    expect(lines({ interleagueGames: 0 })).deep.equals([])
-    expect(lines({ divisionIds: ['gone', 'left'] })).deep.equals([])
+    expect(held()).deep.equals([false, false, false, false])
   })
 
   it('says where to group divisions while there is no group, and goes whole with the last', async () => {

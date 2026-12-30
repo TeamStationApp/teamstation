@@ -41,6 +41,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <set>
 #include <tuple>
 
@@ -94,14 +95,14 @@ struct GroupSpec {
   struct Team {
     int team = 0;
     int division = 0;
-    int need = 0;  // new crossovers
-    int lean = 0;  // its fixed ones at home, less those away
+    int asked = 0;  // its division's crossovers for each team
+    int need = 0;   // new crossovers
+    int lean = 0;   // its fixed ones at home, less those away
   };
   int group = 0;
-  int asked = 0;  // each team's crossovers
   // The team that plays one fewer when the needs add up to an odd total: the
-  // last of the division with the most teams, as groups.ts `groupBalance`
-  // names it. -1 for an even total.
+  // last of the division with the most teams, of those that ask for
+  // crossovers, as groups.ts `groupShortfall` names it. -1 for an even total.
   int oddTeam = -1;
   // The group's teams playing in this run, in the run's order.
   std::vector<Team> active;
@@ -460,6 +461,56 @@ struct BuildArgs {
   const std::vector<int>* crossovers = nullptr;
 };
 
+// How many games each two divisions of a group play each other, the same both
+// ways, for each division to play all it needs, `need` in the group's order.
+// A division that needs as many as all the others together, or more, gets
+// every game of theirs. Otherwise the games between two are the product of
+// their weights, each w with w × (S − w) = need and S the sum of the weights:
+// the smaller such w, or for the division that needs most the larger one where
+// the smaller ones cannot add up to S.
+std::vector<std::vector<double>> gamesBetween(const std::vector<int>& need) {
+  const size_t count = need.size();
+  std::vector<std::vector<double>> out(count, std::vector<double>(count, 0.0));
+  if (count < 2) return out;
+  const auto most =
+      static_cast<size_t>(std::max_element(need.begin(), need.end()) - need.begin());
+  const int others = std::accumulate(need.begin(), need.end(), 0) - need[most];
+  if (need[most] >= others) {
+    for (size_t b = 0; b < count; ++b)
+      if (b != most) out[most][b] = out[b][most] = need[b];
+    return out;
+  }
+  auto weights = [&](double sum, bool larger) {
+    std::vector<double> w(count);
+    for (size_t i = 0; i < count; ++i) {
+      const double root = std::sqrt(std::max(0.0, sum * sum - 4.0 * need[i]));
+      w[i] = larger && i == most ? (sum + root) / 2 : 2.0 * need[i] / (sum + root);
+    }
+    return w;
+  };
+  // How far the weights for a sum are over it. With the smaller weights that
+  // falls as the sum grows, and with the larger one it rises.
+  auto over = [&](double sum, bool larger) {
+    const std::vector<double> w = weights(sum, larger);
+    return std::accumulate(w.begin(), w.end(), 0.0) - sum;
+  };
+  double low = 2 * std::sqrt(static_cast<double>(need[most]));
+  const bool larger = over(low, false) < 0;
+  auto past = [&](double sum) { return larger ? over(sum, true) > 0 : over(sum, false) < 0; };
+  double high = low;
+  constexpr int kHalvings = 200;
+  for (int i = 0; i < kHalvings && !past(high); ++i) high *= 2;
+  for (int i = 0; i < kHalvings; ++i) {
+    const double middle = (low + high) / 2;
+    (past(middle) ? high : low) = middle;
+  }
+  const std::vector<double> w = weights((low + high) / 2, larger);
+  for (size_t a = 0; a < count; ++a)
+    for (size_t b = 0; b < count; ++b)
+      if (a != b) out[a][b] = w[a] * w[b];
+  return out;
+}
+
 // Appends a column after the games, of a cost: its index.
 using AddColumn = std::function<int(double lower, double upper, bool integer, double cost)>;
 
@@ -473,22 +524,34 @@ using AddColumn = std::function<int(double lower, double upper, bool integer, do
 //   but HiGHS proves an odd total by.
 // - Its home and away games are at most one apart, fixed ones counted; what is
 //   more has a column.
-// - A pair meets at most as often as each would to meet every opponent alike.
-// - A team meets each of the other divisions at most in proportion to its
-//   teams, or pays for the excess: with divisions of unlike sizes the shares
-//   may not add up to every crossover.
+// - A pair meets at most as often as each would to meet every opponent in
+//   proportion to what the opponent asks for, its fixed games counted, or as
+//   the group needs for its games to fit (`gamesBetween`). A pair that has met
+//   already pays for each game past the first of these.
+// - A team meets each of the other divisions at most in proportion to what
+//   their teams ask for, or as the group needs to fit, or pays for the excess.
 void crossoverRows(const GroupSpec& spec, const std::vector<int>& cols, double value,
                    int atLeast, const AddColumn& column, Built& built, RowBuilder& rows) {
   const size_t teams = spec.active.size();
   std::unordered_map<int, size_t> at;
-  std::map<int, int> needing;  // per division
+  // Of each division with a team that needs crossovers.
+  struct Asks {
+    int teams = 0;  // that need some
+    int asked = 0;  // for each team
+    int need = 0;   // of all its teams
+    size_t index = 0;
+  };
+  std::map<int, Asks> needing;
   int total = 0;
   int needingTeams = 0;
   for (size_t t = 0; t < teams; ++t) {
     const GroupSpec::Team& team = spec.active[t];
     at[team.team] = t;
     if (team.need == 0) continue;
-    needing[team.division]++;
+    Asks& asks = needing[team.division];
+    asks.teams++;
+    asks.asked = team.asked;
+    asks.need += team.need;
     ++needingTeams;
     total += team.need;
   }
@@ -551,33 +614,74 @@ void crossoverRows(const GroupSpec& spec, const std::vector<int>& cols, double v
   played.emplace_back(games, 2.0);
   rows.add(std::move(played), total, total);
 
-  auto opponents = [&](size_t t) {
-    int count = 0;
-    for (const auto& [division, teamsThere] : needing)
-      if (division != spec.active[t].division) count += teamsThere;
-    return std::max(1, count);
+  std::vector<int> needs;
+  int asked = 0;
+  for (auto& [division, asks] : needing) {
+    asks.index = needs.size();
+    needs.push_back(asks.need);
+    asked += asks.teams * asks.asked;
+  }
+  const std::vector<std::vector<double>> between = gamesBetween(needs);
+  // A team's games against `teamsThere` of a division, in proportion to what
+  // the divisions it can meet ask for.
+  auto shareOf = [&](const Asks& own, const Asks& there, int teamsThere) {
+    const int whole = std::max(1, asked - own.teams * own.asked);
+    return (own.asked * teamsThere * there.asked + whole - 1) / whole;
   };
-  auto shareOf = [&](int part, int whole) {
-    return (spec.asked * part + whole - 1) / whole;
-  };
+  auto roundedUp = [](double games) { return static_cast<int>(std::ceil(games - 1e-6)); };
   auto held = [](const std::map<std::pair<int, int>, int>& met, std::pair<int, int> key) {
     const auto found = met.find(key);
     return found == met.end() ? 0 : found->second;
   };
-  for (const auto& [pair, between] : pairs.entries()) {
-    const size_t a = static_cast<size_t>(pair.first);
-    const size_t b = static_cast<size_t>(pair.second);
-    const int cap = std::min(shareOf(1, opponents(a)), shareOf(1, opponents(b))) -
-                    held(spec.met, pairKey(spec.active[a].team, spec.active[b].team));
-    rows.ones(between, -kInfinity, std::max(0, cap));
+  struct PairCap {
+    int even = 0;  // in proportion, its fixed games taken off
+    int most = 0;  // what the group needs to fit, when that is more
+  };
+  auto capOf = [&](const GroupSpec::Team& a, const GroupSpec::Team& b) -> PairCap {
+    if (a.need == 0 || b.need == 0) return {};
+    const Asks& own = needing.at(a.division);
+    const Asks& there = needing.at(b.division);
+    const int even = std::max(0, std::min(shareOf(own, there, 1), shareOf(there, own, 1)) -
+                                     held(spec.met, pairKey(a.team, b.team)));
+    const double games = between[own.index][there.index];
+    return {even, std::max(even, roundedUp(a.need * games / own.need * b.need / there.need))};
+  };
+  // For each pair that has met, whether it has a slot or not, what it plays
+  // past its even share.
+  std::map<std::pair<int, int>, int> again;
+  for (const auto& [met, times] : spec.met) {
+    (void)times;
+    const auto a = at.find(met.first);
+    const auto b = at.find(met.second);
+    if (a == at.end() || b == at.end()) continue;
+    const PairCap cap = capOf(spec.active[a->second], spec.active[b->second]);
+    if (cap.most > cap.even)
+      again[std::minmax(static_cast<int>(a->second), static_cast<int>(b->second))] =
+          evening(cap.most - cap.even, kOpponentShare);
+  }
+  for (const auto& [pair, meetings] : pairs.entries()) {
+    const PairCap cap = capOf(spec.active[static_cast<size_t>(pair.first)],
+                              spec.active[static_cast<size_t>(pair.second)]);
+    const auto past = again.find(pair);
+    if (past == again.end()) {
+      rows.ones(meetings, -kInfinity, cap.most);
+      continue;
+    }
+    std::vector<std::pair<int, double>> entries;
+    for (const int col : meetings) entries.emplace_back(col, 1.0);
+    entries.emplace_back(past->second, -1.0);
+    rows.add(std::move(entries), -kInfinity, cap.even);
   }
   if (needing.size() < 3) return;  // one other division: all of them are its
   for (size_t t = 0; t < teams; ++t) {
     if (spec.active[t].need == 0) continue;
-    for (const auto& [division, teamsThere] : needing) {
+    const Asks& own = needing.at(spec.active[t].division);
+    for (const auto& [division, there] : needing) {
       if (division == spec.active[t].division) continue;
-      const int cap = shareOf(teamsThere, opponents(t)) -
-                      held(spec.metDivision, {spec.active[t].team, division});
+      const int cap = std::max(shareOf(own, there, there.teams) -
+                                   held(spec.metDivision, {spec.active[t].team, division}),
+                               roundedUp(spec.active[t].need *
+                                         between[own.index][there.index] / own.need));
       std::vector<std::pair<int, double>> entries;
       for (const int col : against[{static_cast<int>(t), division}]) entries.emplace_back(col, 1.0);
       entries.emplace_back(evening(spec.active[t].need, kOpponentShare), -1.0);
@@ -626,7 +730,8 @@ std::optional<Built> buildModel(const RunContext& context, const std::vector<Spe
         for (const int i : spec.candidates)
           for (size_t c = 0; c < spec.classes.size(); ++c) {
             const Matchup& matchup = context.required[spec.classes[c].front()];
-            if (!eligible(division.freeOf(matchup.home), i) ||
+            if (!context.mayTake(division, matchup, i) ||
+                !eligible(division.freeOf(matchup.home), i) ||
                 !eligible(division.freeOf(matchup.away), i))
               continue;
             each(Column{static_cast<int>(s), division.index, i, matchup.home, matchup.away,
@@ -1009,31 +1114,30 @@ std::vector<GroupSpec> groupSpecs(const RunContext& context) {
   std::vector<GroupSpec> specs;
   for (size_t g = 0; g < context.input->groups.size(); ++g) {
     const Group& group = context.input->groups[g];
-    if (group.interleague == 0) continue;
+    if (!asksAny(*context.input, static_cast<int>(g))) continue;
     GroupSpec spec;
     spec.group = static_cast<int>(g);
-    spec.asked = group.interleague;
     const auto fixed = fixedHosting(context, spec.group);
     const std::vector<int> needs = crossoverNeeds(context, spec.group);
     for (const GroupTeam& each : groupTeams(context, spec.group)) {
       const auto found = fixed.find(each.team);
       const Hosting held = found == fixed.end() ? Hosting{} : found->second;
-      spec.active.push_back(
-          {each.team, each.division, needs[spec.active.size()], held.home - held.away});
+      spec.active.push_back({each.team, each.division,
+                             context.divisions[each.division].division->interleague,
+                             needs[spec.active.size()], held.home - held.away});
     }
     int total = 0;
     std::unordered_map<int, int> sizes;
-    int most = 0;
     for (const GroupSpec::Team& team : spec.active) {
       total += team.need;
-      most = std::max(most, ++sizes[team.division]);
+      if (team.asked > 0) sizes[team.division]++;
     }
     if (total % 2 != 0) {
-      const auto largest =
-          std::find_if(spec.active.begin(), spec.active.end(),
-                       [&](const GroupSpec::Team& team) { return sizes[team.division] == most; });
+      const int largest = *std::max_element(
+          group.divisions.begin(), group.divisions.end(),
+          [&](int a, int b) { return sizes[a] < sizes[b]; });
       for (const GroupSpec::Team& team : spec.active)
-        if (team.division == largest->division) spec.oddTeam = team.team;
+        if (team.division == largest) spec.oddTeam = team.team;
     }
     for (const auto& [point, crossing] : context.crossovers) {
       if (crossing.group != spec.group) continue;
@@ -1067,7 +1171,7 @@ std::vector<Spec> requiredSpecs(const RunContext& context) {
       for (auto& members : spec.classes) {
         const Matchup& like = context.required[members.front()];
         if (like.home == matchup.home && like.away == matchup.away &&
-            like.exhibition == matchup.exhibition) {
+            like.exhibition == matchup.exhibition && like.closed == matchup.closed) {
           members.push_back(static_cast<int>(r));
           joined = true;
           break;
@@ -1239,7 +1343,9 @@ std::optional<std::set<std::pair<int, int>>> pairings(const RunContext& context,
     model.colCost.push_back(cost);
     return static_cast<int>(model.colCost.size()) - 1;
   };
-  for (size_t col = 0; col < cols.size(); ++col) column(0, spec.asked, true, 0);
+  int most = 0;
+  for (const GroupSpec::Team& team : spec.active) most = std::max(most, team.asked);
+  for (size_t col = 0; col < cols.size(); ++col) column(0, most, true, 0);
   crossoverRows(spec, cols, 1, 0, column, built, rows);
   model.rowLower = std::move(rows.lowers);
   model.rowUpper = std::move(rows.uppers);
@@ -1641,11 +1747,13 @@ bool offSoftTime(const RunContext& context, const std::vector<Spec>& specs, cons
 double mostAt(const RunContext& context, const Built& built, const SolveResult& placed,
               const std::vector<int>& cols) {
   std::set<int> divisions;
-  std::map<int, std::set<int>> hosts;
+  // Of each group, the teams at home and what each one's division asks for.
+  std::map<int, std::map<int, int>> hosts;
   for (const int col : cols) {
     const Column& game = built.games[static_cast<size_t>(col)];
+    const Division& division = *context.divisions[game.division].division;
     if (game.kind == ColumnKind::Crossover)
-      hosts[context.divisions[game.division].division->group].insert(game.home);
+      hosts[division.group][game.home] = division.interleague;
     else
       divisions.insert(game.spec);
   }
@@ -1669,10 +1777,9 @@ double mostAt(const RunContext& context, const Built& built, const SolveResult& 
   for (const auto& [group, teams] : hosts) {
     const auto fixed = fixedHosting(context, group);
     int home = 0;
-    for (const int team : teams) {
+    for (const auto& [team, wanted] : teams) {
       const Hosting now = hosting[group][team];
-      const int asked =
-          std::max(now.games(), context.input->groups[static_cast<size_t>(group)].interleague);
+      const int asked = std::max(now.games(), wanted);
       const auto before = fixed.find(team);
       home += std::max(0, (asked + 1 + now.uneven()) / 2 -
                               (before == fixed.end() ? 0 : before->second.home));

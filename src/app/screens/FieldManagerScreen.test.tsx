@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
+import { Platform } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type { VenueSummary } from '../../common/venues'
@@ -20,9 +21,12 @@ import { movedViews, movingEverything, standStill } from '../../test/movedViews'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { NameLine } from '../components/NameLine'
 import { Reveal, type RevealProps } from '../components/Reveal'
+import { Screen } from '../components/Screen'
+import { SearchField } from '../components/SearchField'
 import { openSchedulerRun, schedulerRun } from '../scheduling/schedulerRun'
 import { tsBallpark } from '../theme/tsBallpark'
 import { FieldManagerScreen, getStyles, VenueCard } from './FieldManagerScreen'
+import { SearchFieldClearance, SearchFieldDock } from './SearchFieldDock'
 
 const OWN: VenueSummary = {
   id: 'ven_demo',
@@ -71,13 +75,13 @@ describe('the Field Manager', () => {
     expect(text()).includes('Example Park')
     expect(asked).deep.equals([{ query: '', near: undefined }])
     await fill('Search venues', 'Park')
-    await settle(400)
+    await settle(600)
     expect(asked.at(-1)).deep.equals({ query: 'Park', near: undefined })
     await act(async () => {
       answer({ latitude: 40, longitude: -75 })
       await pending
     })
-    await settle(400)
+    await settle(600)
     expect(asked.at(-1)).deep.equals({
       query: 'Park',
       near: { latitude: 40, longitude: -75 }
@@ -137,7 +141,7 @@ describe('the Field Manager', () => {
     )
     await settle(50)
     await fill('Search venues', 'Park')
-    await settle(400)
+    await settle(600)
     expect(text()).includes('Unclaimed venues')
     for (const park of parks)
       expect(find(`Open ${park.name}`), park.name).not.equals(undefined)
@@ -250,7 +254,7 @@ describe('one league’s Field Manager', () => {
     expect(text()).not.includes('Allow location access')
     expect(revealed('Claimed venues')).equals(undefined)
     await fill('Search venues', 'Park')
-    await settle(400)
+    await settle(600)
     for (const title of [
       'Eastside venues',
       'Claimed venues',
@@ -279,12 +283,70 @@ describe('one league’s Field Manager', () => {
     expect(revealed('East Park')).equals(true)
   })
 
+  it('asks once, half a second after typing stops, and at once when the search is cleared', async () => {
+    const { client, asked } = fake()
+    await show(client)
+    const opened = asked.length
+    const queries = (): unknown[] =>
+      (asked.slice(opened) as Array<{ query?: string }>).map(
+        ({ query }) => query
+      )
+    for (const typed of ['P', 'Pa', 'Park']) {
+      await fill('Search venues', typed)
+      await settle(100)
+    }
+    await settle(200)
+    expect(asked.length).equals(opened)
+    await settle(400)
+    expect(queries()).deep.equals(['Park'])
+    await fill('Search venues', '')
+    await settle(50)
+    expect(queries()).deep.equals(['Park', ''])
+  })
+
+  for (const platform of ['web', 'ios', 'android'] as const)
+    it(`has its search ${platform === 'web' ? 'at the top' : 'floating at the bottom, the last row clear of it,'} on ${platform}`, async () => {
+      const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+      Object.defineProperty(Platform, 'OS', { ...os, value: platform })
+      try {
+        await show(fake().client)
+        const top = platform === 'web'
+        const fields =
+          propsOf<React.ComponentProps<typeof SearchField>>(SearchField)
+        expect(
+          fields.map(({ placeholder, testID }) => [placeholder, testID])
+        ).deep.equals([['Search venues', 'Field Manager search field']])
+        const field = document.querySelector('[aria-label="Search venues"]')!
+        expect(propsAbove(field, SearchFieldDock)).length(top ? 0 : 1)
+        expect(propsAbove(field, Screen)).length(top ? 1 : 0)
+        expect(propsOf(SearchFieldClearance)).length(top ? 0 : 1)
+        const last = document.querySelector('[aria-label="Open East Park"]')!
+        const clearance = document.querySelector(
+          '[data-testid="search-field-clearance"]'
+        )
+        if (top) expect(clearance).equals(null)
+        else
+          expect(
+            last.compareDocumentPosition(clearance!) &
+              Node.DOCUMENT_POSITION_FOLLOWING
+          ).not.equals(0)
+        // A drag of the list puts a phone's keyboard away.
+        expect(
+          propsOf<React.ComponentProps<typeof Screen>>(Screen)[0]
+            .onScrollBeginDrag != null
+        ).equals(!top)
+      } finally {
+        await unmount()
+        Object.defineProperty(Platform, 'OS', os)
+      }
+    })
+
   it('draws none of the venues found for another letter typed', async () => {
     const { client } = fake()
     const opened: string[] = []
     await show(client, opened)
     await fill('Search venues', 'Pa')
-    await settle(400)
+    await settle(600)
     const cards = propsOf(VenueCard)
     expect(cards.length).greaterThan(1)
     await fill('Search venues', 'Par')
@@ -387,7 +449,7 @@ describe('one league’s Field Manager', () => {
       )[0].id
     expect(said()).includes('No claimed venues yet.')
     await fill('Search venues', 'zzz')
-    await settle(400)
+    await settle(600)
     expect(note()?.shown).equals(true)
     expect(said()).includes('No venues match.')
   })

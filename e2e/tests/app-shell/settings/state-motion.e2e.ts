@@ -3,6 +3,7 @@ import { writeFileSync } from 'node:fs'
 import { expect } from 'chai'
 
 import { WEB_HOST } from '../../../../src/common/primaryUrl'
+import type { FixtureManifest } from '../../../core/fixtures'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { expression } from '../../../core/webReads'
 import {
@@ -238,12 +239,11 @@ async function createTeam(ctx: HarnessContext): Promise<void> {
   }
 }
 
-/**
- * Season settings: a refused read and its Retry, refused dates on a line
- * under their row, a refused name in the page's alert, and the saved line.
- */
-async function seasonSettings(ctx: HarnessContext): Promise<void> {
-  const world = await ctx.fixture(WORLD)
+/** A season of the world's first league, which has none: its id. */
+async function madeSeason(
+  ctx: HarnessContext,
+  world: FixtureManifest
+): Promise<string> {
   const api = await apiAs(ctx, world.accounts.leagueAdmin)
   const { id } = await answer<{ id: string }>(
     await api('POST', '/seasons', {
@@ -257,6 +257,16 @@ async function seasonSettings(ctx: HarnessContext): Promise<void> {
     201,
     'Creating the season'
   )
+  return id
+}
+
+/**
+ * Season settings: a refused read and its Retry, refused dates on a line
+ * under their row, a refused name in the page's alert, and the saved line.
+ */
+async function seasonSettings(ctx: HarnessContext): Promise<void> {
+  const world = await ctx.fixture(WORLD)
+  const id = await madeSeason(ctx, world)
   const refused = 'Refused by the test'
   const note =
     'Its divisions take these dates, unless one overrides them. Editing them does not move scheduled games.'
@@ -422,6 +432,8 @@ async function umpireCard(ctx: HarnessContext): Promise<void> {
  */
 async function schedulerConstraint(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture(WORLD)
+  // Without a season the Auto-Scheduler shows none of its steps.
+  await madeSeason(ctx, world)
   const league = world.ids.leagueA
   const label = 'Avoid manager/head coach double bookings'
   for (const reduced of [false, true]) {
@@ -467,6 +479,12 @@ async function schedulerConstraint(ctx: HarnessContext): Promise<void> {
       })
       await page.text(REFUSED)
       expect(await checked(), 'the switch goes back').equals(was)
+      // In sight before the check begins: the press would scroll it there.
+      await web.web.evaluate((named: string) => {
+        const row = document.querySelector(`[aria-label="${named}"]`)
+        if (row !== null) row.scrollIntoView({ block: 'center' })
+      }, label)
+      await page.m.waitForAnimationToEnd()
       await moves('scheduler-error-gone', async () => {
         await page.press(label, 'switch')
       })

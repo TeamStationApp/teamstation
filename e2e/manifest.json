@@ -58064,6 +58064,80 @@
       "file": "e2e/tests/schedule/auto-scheduler/grid-keyboard.e2e.ts"
     },
     {
+      "id": "schedule/auto-scheduler/interleague-games#messages",
+      "title": "Each division’s games and interleague games are set in step 6, with an equal share for its group at a press, and what doesn’t work out is said",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/InterleagueGamesTable.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/DivisionScheduleGrid.tsx",
+        "src/app/components/SpreadsheetTable.tsx",
+        "src/app/components/WarningLines.tsx",
+        "src/common/autoScheduler/groups.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/interleague-games",
+      "file": "e2e/tests/schedule/auto-scheduler/interleague-games.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/interleague-games#numbers-and-button",
+      "title": "Each division’s games and interleague games are set in step 6, with an equal share for its group at a press, and what doesn’t work out is said",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/InterleagueGamesTable.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/DivisionScheduleGrid.tsx",
+        "src/app/components/SpreadsheetTable.tsx",
+        "src/app/components/WarningLines.tsx",
+        "src/common/autoScheduler/groups.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/interleague-games",
+      "file": "e2e/tests/schedule/auto-scheduler/interleague-games.e2e.ts"
+    },
+    {
       "id": "schedule/auto-scheduler/league-build#api-log",
       "title": "A league admin builds, reads, publishes, reschedules and edits a division’s schedule from the Auto-Scheduler",
       "kind": "e2e",
@@ -58559,18 +58633,87 @@
       "covers": [
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/FieldManagerScreen.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
         "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/InterleagueGamesTable.tsx",
         "src/app/screens/FieldRanksScreen.tsx",
         "src/app/screens/DivisionPracticesScreen.tsx",
         "src/app/components/ScheduleBuildModal.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/app/components/Reveal.tsx",
+        "src/app/components/usePinnedHead.native.ts",
         "src/app/components/CardSwap.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
-        "run-leagues"
+        "run-leagues",
+        "packed-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/phone-sanity",
+      "file": "e2e/tests/schedule/auto-scheduler/phone-sanity.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/phone-sanity#build-log-scrolled-up",
+      "title": "Each new screen of the Auto-Scheduler opens whole in the phone apps",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/FieldManagerScreen.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
+        "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/InterleagueGamesTable.tsx",
+        "src/app/screens/FieldRanksScreen.tsx",
+        "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/ScheduleBuildModal.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/components/InPlaceFade.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/CardSwap.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues",
+        "packed-league"
       ],
       "exclusive": false,
       "surfaces": {
@@ -58618,18 +58761,87 @@
       "covers": [
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/FieldManagerScreen.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
         "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/InterleagueGamesTable.tsx",
         "src/app/screens/FieldRanksScreen.tsx",
         "src/app/screens/DivisionPracticesScreen.tsx",
         "src/app/components/ScheduleBuildModal.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/app/components/Reveal.tsx",
+        "src/app/components/usePinnedHead.native.ts",
         "src/app/components/CardSwap.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
-        "run-leagues"
+        "run-leagues",
+        "packed-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/phone-sanity",
+      "file": "e2e/tests/schedule/auto-scheduler/phone-sanity.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/phone-sanity#field-manager",
+      "title": "Each new screen of the Auto-Scheduler opens whole in the phone apps",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/FieldManagerScreen.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
+        "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/InterleagueGamesTable.tsx",
+        "src/app/screens/FieldRanksScreen.tsx",
+        "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/ScheduleBuildModal.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/components/InPlaceFade.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/CardSwap.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues",
+        "packed-league"
       ],
       "exclusive": false,
       "surfaces": {
@@ -58677,18 +58889,23 @@
       "covers": [
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/FieldManagerScreen.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
         "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/InterleagueGamesTable.tsx",
         "src/app/screens/FieldRanksScreen.tsx",
         "src/app/screens/DivisionPracticesScreen.tsx",
         "src/app/components/ScheduleBuildModal.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/app/components/Reveal.tsx",
+        "src/app/components/usePinnedHead.native.ts",
         "src/app/components/CardSwap.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
-        "run-leagues"
+        "run-leagues",
+        "packed-league"
       ],
       "exclusive": false,
       "surfaces": {
@@ -58736,18 +58953,87 @@
       "covers": [
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/FieldManagerScreen.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
         "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/InterleagueGamesTable.tsx",
         "src/app/screens/FieldRanksScreen.tsx",
         "src/app/screens/DivisionPracticesScreen.tsx",
         "src/app/components/ScheduleBuildModal.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/app/components/Reveal.tsx",
+        "src/app/components/usePinnedHead.native.ts",
         "src/app/components/CardSwap.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
-        "run-leagues"
+        "run-leagues",
+        "packed-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/phone-sanity",
+      "file": "e2e/tests/schedule/auto-scheduler/phone-sanity.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/phone-sanity#interleague-games",
+      "title": "Each new screen of the Auto-Scheduler opens whole in the phone apps",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/FieldManagerScreen.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
+        "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/InterleagueGamesTable.tsx",
+        "src/app/screens/FieldRanksScreen.tsx",
+        "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/ScheduleBuildModal.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/components/InPlaceFade.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/CardSwap.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues",
+        "packed-league"
       ],
       "exclusive": false,
       "surfaces": {
@@ -58795,18 +59081,23 @@
       "covers": [
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/FieldManagerScreen.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
         "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/InterleagueGamesTable.tsx",
         "src/app/screens/FieldRanksScreen.tsx",
         "src/app/screens/DivisionPracticesScreen.tsx",
         "src/app/components/ScheduleBuildModal.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/app/components/Reveal.tsx",
+        "src/app/components/usePinnedHead.native.ts",
         "src/app/components/CardSwap.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
-        "run-leagues"
+        "run-leagues",
+        "packed-league"
       ],
       "exclusive": false,
       "surfaces": {
@@ -58854,18 +59145,87 @@
       "covers": [
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/FieldManagerScreen.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
         "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/InterleagueGamesTable.tsx",
         "src/app/screens/FieldRanksScreen.tsx",
         "src/app/screens/DivisionPracticesScreen.tsx",
         "src/app/components/ScheduleBuildModal.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/app/components/Reveal.tsx",
+        "src/app/components/usePinnedHead.native.ts",
         "src/app/components/CardSwap.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
-        "run-leagues"
+        "run-leagues",
+        "packed-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/phone-sanity",
+      "file": "e2e/tests/schedule/auto-scheduler/phone-sanity.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/phone-sanity#preview-turns",
+      "title": "Each new screen of the Auto-Scheduler opens whole in the phone apps",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/FieldManagerScreen.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
+        "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/InterleagueGamesTable.tsx",
+        "src/app/screens/FieldRanksScreen.tsx",
+        "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/ScheduleBuildModal.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/components/InPlaceFade.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/CardSwap.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues",
+        "packed-league"
       ],
       "exclusive": false,
       "surfaces": {

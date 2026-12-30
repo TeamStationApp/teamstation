@@ -233,6 +233,8 @@ async function sameSections(
 
 /** The open calendar's weeks start on Monday; `prefix` is before a day's name. */
 async function mondayFirst(web: WebSession, prefix: string): Promise<void> {
+  // The calendar's dialog opens growing from a point, its columns as one.
+  await web.m.waitForAnimationToEnd()
   const grid = await web.web.evaluate((before: string) => {
     const days = [...document.querySelectorAll('[aria-label]')]
       .map(node => ({

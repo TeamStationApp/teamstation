@@ -20,7 +20,8 @@ const game = (
   homeScore: number | null,
   awayScore: number | null,
   exhibition = false,
-  status = 'final'
+  status = 'final',
+  side: DivisionResult['side'] = null
 ): DivisionResult => ({
   id,
   homeTeamId,
@@ -29,6 +30,7 @@ const game = (
   awayScore,
   exhibition,
   status,
+  side,
   startAt: '2027-04-01T12:00:00Z'
 })
 
@@ -80,6 +82,43 @@ describe('division standings arithmetic', () => {
     expect(
       divisionStandings(teams, games).find(row => row.teamId === 'A')
     ).deep.include({ w: 1, l: 1, played: 2 })
+  })
+  it('counts a crossover for the division’s own side alone, though the other team is listed here too', () => {
+    const sided = (side: DivisionResult['side']): DivisionResult[] => [
+      game('1', 'A', 'B', 5, 2, false, 'final', side)
+    ]
+    const records = (
+      side: DivisionResult['side'],
+      listed = teams
+    ): Record<string, [number, number, number]> =>
+      Object.fromEntries(
+        divisionStandings(listed, sided(side))
+          .filter(row => row.played > 0)
+          .map(row => [row.teamId, [row.w, row.l, row.runDifferential]])
+      )
+    expect(records('home')).deep.equals({ A: [1, 0, 3] })
+    expect(records('away')).deep.equals({ B: [0, 1, -3] })
+    expect(records(null)).deep.equals({ A: [1, 0, 3], B: [0, 1, -3] })
+    // Its own side not listed (a team merged away) credits nobody else.
+    expect(
+      records(
+        'home',
+        teams.filter(({ id }) => id !== 'A')
+      )
+    ).deep.equals({})
+    // A visitor keeps what it won here in a game entered by hand.
+    const both = divisionStandings(teams, [
+      ...sided('home'),
+      game('2', 'A', 'B', 0, 4)
+    ])
+    expect(both.find(row => row.teamId === 'B')).deep.include({
+      w: 1,
+      l: 0,
+      played: 1,
+      runsFor: 4,
+      streak: 'W1'
+    })
+    expect(both.find(row => row.teamId === 'A')).deep.include({ w: 1, l: 1 })
   })
   it('orders equal records by differential, then name and ID; handles consecutive outcomes and an empty division', () => {
     const tied = [...teams, { ...teams[0], id: 'A2' }]

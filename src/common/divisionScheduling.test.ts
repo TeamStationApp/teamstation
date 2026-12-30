@@ -12,6 +12,7 @@ import {
   boundedDivisionWindows,
   copyWindowPeriods,
   defaultScheduleSettings,
+  keepGroupDivisions,
   windowRange
 } from './divisionScheduling'
 import type { WindowPeriod } from './fieldAvailability'
@@ -308,7 +309,7 @@ describe('what a run takes in beside its own season', () => {
     name: ' Majors ',
     tint: TEAM_TINTS[2],
     divisionIds: ['div_a', 'div_b'],
-    interleagueGames: 3,
+    interleagueGames: { div_a: 3, div_b: 0 },
     exhibition: false,
     ...changes
   })
@@ -363,7 +364,11 @@ describe('what a run takes in beside its own season', () => {
       [
         {
           groups: Array.from({ length: 33 }, (_, i) =>
-            group({ id: `grp_${i}`, divisionIds: [`a${i}`, `b${i}`] })
+            group({
+              id: `grp_${i}`,
+              divisionIds: [`a${i}`, `b${i}`],
+              interleagueGames: 3
+            })
           )
         },
         'at most 32 division groups'
@@ -377,10 +382,50 @@ describe('what a run takes in beside its own season', () => {
         'each division of a group once'
       ],
       [{ groups: [group(), group({ id: 'grp_b' })] }, 'in one group'],
-      [{ groups: [group({ interleagueGames: 41 })] }, '0 to 40'],
-      [{ groups: [group({ interleagueGames: 1.5 })] }, '0 to 40']
+      ...[41, 1.5, -1, '3', null, undefined, [3, 3]].map(
+        interleagueGames =>
+          [
+            { groups: [group({ interleagueGames })] },
+            'Choose 0 to 40 interleague games'
+          ] as const
+      ),
+      ...[
+        { div_a: 3 },
+        ...[41, 1.5, '3'].map(n => ({ div_a: 3, div_b: n }))
+      ].map(
+        interleagueGames =>
+          [
+            { groups: [group({ interleagueGames })] },
+            'Majors: choose 0 to 40 interleague games for division div_b'
+          ] as const
+      )
     ] as const)
       expect(() => asCrossSchedule(raw), message).throws(message)
+  })
+
+  it('has a number of interleague games for each division of a group, one sent for all being each one’s', () => {
+    const games = (interleagueGames: unknown): unknown =>
+      asCrossSchedule({ groups: [group({ interleagueGames })] }).groups[0]
+        .interleagueGames
+    expect(games(0)).deep.equals({ div_a: 0, div_b: 0 })
+    expect(games(40)).deep.equals({ div_a: 40, div_b: 40 })
+    expect(games({ div_a: 6, div_b: 4 })).deep.equals({ div_a: 6, div_b: 4 })
+    // One of a division that is not in the group is dropped, whatever it is.
+    expect(games({ div_a: 6, div_x: 99, div_b: 4 })).deep.equals({
+      div_a: 6,
+      div_b: 4
+    })
+  })
+
+  it('takes a division out of a group with its number', () => {
+    const [majors] = asCrossSchedule({
+      groups: [group({ interleagueGames: { div_a: 6, div_b: 4 } })]
+    }).groups
+    expect(keepGroupDivisions(majors, id => id === 'div_b')).deep.equals({
+      ...majors,
+      divisionIds: ['div_b'],
+      interleagueGames: { div_b: 4 }
+    })
   })
 
   it('has either other choice name the season it is for', () => {

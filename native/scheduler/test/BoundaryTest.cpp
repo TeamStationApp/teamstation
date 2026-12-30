@@ -201,8 +201,9 @@ TEST_CASE("the request's leagues and groups: each league's times on a field, and
   REQUIRE(input.groups.size() == 1);
   CHECK(input.groups[0].id == "grp_majors");
   CHECK(input.groups[0].divisions == std::vector<int>{0, 2});
-  CHECK(input.groups[0].interleague == 3);
+  CHECK(input.divisions[0].interleague == 3);
   CHECK(input.divisions[1].group == -1);
+  CHECK(input.divisions[1].interleague == 0);
   CHECK(input.divisions[2].interleague == 3);
   CHECK(input.fields[1].availabilityOf(1) == nullptr);
   CHECK(input.fields[1].availabilityOf(2) == nullptr);
@@ -239,4 +240,27 @@ TEST_CASE("the request's leagues and groups: each league's times on a field, and
   bad = fixtures::twoLeagues();
   bad.groups[0].interleague = -1;
   CHECK(message(bad).find("interleagueGames") != std::string::npos);
+
+  // A number for each division.
+  fixtures::Run each = fixtures::twoLeagues();
+  each.groups[0].each = {4, 0};
+  const auto apart = fixtures::context(each);
+  CHECK(apart->input->divisions[0].interleague == 4);
+  CHECK(apart->input->divisions[2].interleague == 0);
+  CHECK(asksAny(*apart->input, 0));
+  each.groups[0].each = {0, 0};
+  CHECK(!asksAny(*fixtures::context(each)->input, 0));
+  each.groups[0].each = {4, -1};
+  CHECK(message(each).find("interleagueGames is negative") != std::string::npos);
+  each.groups[0].each = {4};  // none for the second
+  CHECK(message(each).find("sea_eastmajors") != std::string::npos);
+
+  // A game's closed days are one of the sets sent.
+  fixtures::Run closed;
+  closed.required = true;
+  closed.closedDays = {{"2027-03-06"}};
+  closed.matchups = {{"r", "sea_demo", "tem_hawks", "tem_owls", false, 0}};
+  CHECK(fixtures::context(closed)->required.front().closed == 0);
+  closed.matchups[0].closed = 1;
+  CHECK(message(closed).find("closed days are not in the list") != std::string::npos);
 }

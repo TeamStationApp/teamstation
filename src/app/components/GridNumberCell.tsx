@@ -66,7 +66,7 @@ export const GRID_NUMBERS: Record<
 export const NUMBER_LABELS: Record<NumberColumn, string> = {
   gameMinutes: 'Game length in minutes',
   bufferMinutes: 'Time between games in minutes',
-  regularGames: 'Total games',
+  regularGames: 'Games',
   maxGamesOnWeekdays: 'Most games a team plays on weekdays in a week',
   maxGamesOnWeekend: 'Most games a team plays on the weekend in a week'
 }
@@ -246,6 +246,7 @@ export function GridNumberCell({
   editing,
   disabled = false,
   steady = false,
+  fades = true,
   onOpen
 }: {
   /** "<Division> <column's spoken label>", which the number follows. */
@@ -267,6 +268,8 @@ export function GridNumberCell({
    * grid's column would hold its width.
    */
   steady?: boolean
+  /** Whether its number is set elsewhere on the page too, and so fades. */
+  fades?: boolean
   onOpen: () => void
 }): React.ReactElement {
   const open = editing != null
@@ -289,6 +292,11 @@ export function GridNumberCell({
       <DraftInput {...given} draft={draft} />
     )
   }
+  const number = (
+    <ValueText editable={!disabled} style={textStyle}>
+      {value}
+    </ValueText>
+  )
   const shut = (Target: typeof Hold): React.ReactElement => (
     <Target
       accessibilityRole="button"
@@ -300,9 +308,12 @@ export function GridNumberCell({
       onLayout={onLayout}
       onPress={onOpen}
     >
-      <ValueText editable={!disabled} style={textStyle}>
-        {value}
-      </ValueText>
+      {steady || !fades ? (
+        number
+      ) : (
+        // A new number, set elsewhere on the page, fades over the old one.
+        <InPlaceFade id={String(value)}>{number}</InPlaceFade>
+      )}
     </Target>
   )
   if (steady)
@@ -365,6 +376,7 @@ const styles = StyleSheet.create({
 export function useGridNumberEditor({
   divisionIds,
   canOpen = () => true,
+  fades = () => true,
   valueOf,
   titleOf,
   onSave,
@@ -373,6 +385,8 @@ export function useGridNumberEditor({
   divisionIds: string[]
   /** Whether a cell is the division's own to change. */
   canOpen?: (cell: GridCell) => boolean
+  /** Whether a column's numbers are set elsewhere on the page too. */
+  fades?: (column: NumberColumn) => boolean
   valueOf: (divisionId: string, column: NumberColumn) => number | undefined
   titleOf: (column: NumberColumn) => string
   /** Resolves null once saved, or the message saying why it wasn't. */
@@ -550,6 +564,7 @@ export function useGridNumberEditor({
           testID={`grid-cell-${divisionId}-${column}`}
           value={valueOf(divisionId, column) ?? 0}
           disabled={!canOpen({ divisionId, column })}
+          fades={fades(column)}
           style={style}
           textStyle={textStyle}
           onOpen={() => {

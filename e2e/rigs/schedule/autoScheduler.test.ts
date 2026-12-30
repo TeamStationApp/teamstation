@@ -1,3 +1,5 @@
+import { runInNewContext } from 'node:vm'
+
 import { expect } from 'chai'
 import { JSDOM } from 'jsdom'
 import { describe, it } from 'mocha'
@@ -19,12 +21,14 @@ import {
   DAY_HEADER,
   DISCARD,
   editDistance,
+  expectGoesOn,
   firstShown,
   FULL_LOG,
   FULL_LOG_BREAK,
   fullLogLines,
   hierarchyIds,
   hierarchyTexts,
+  type LastLine,
   LOG_LINE,
   logBox,
   openScheduler,
@@ -37,6 +41,7 @@ import {
   STOPPED_LINE,
   warnings,
   WATCH_PAGE,
+  watchLastLine,
   WORKER
 } from './autoScheduler'
 
@@ -232,6 +237,108 @@ describe('the Auto-Scheduler rig', function () {
     expect((await logBox(web))?.heading).equals(null)
     box.remove()
     expect(await logBox(web)).equals(null)
+  })
+
+  it('reads the log’s last line at each frame, from its source alone, until told to stop', async function () {
+    const row = (innerText: string, top: number, leaving = false): unknown => ({
+      innerText,
+      closest: () => (leaving ? {} : null),
+      getBoundingClientRect: () => ({ top, bottom: top + 20 })
+    })
+    let rows = [
+      row('0:03  Continuing to process…', 60),
+      row('0:03  Old', 80, true)
+    ]
+    const box = {
+      clientHeight: 80,
+      querySelectorAll: () => rows,
+      getBoundingClientRect: () => ({ top: 20 })
+    }
+    const frames: Array<() => void> = []
+    let shown: unknown = null
+    const page: Record<string, unknown> = {}
+    const sandbox = {
+      window: page,
+      performance: { now: () => 5 },
+      requestAnimationFrame: (next: () => void) => frames.push(next),
+      document: { querySelector: () => shown }
+    }
+    const read = await watchLastLine({
+      web: {
+        evaluate: async (fn: () => unknown) =>
+          runInNewContext(`(${fn.toString()})()`, sandbox)
+      }
+    } as unknown as MeshSession)
+    // No modal yet, then no line, then two lines.
+    shown = { ...box, querySelectorAll: () => [] }
+    frames.shift()?.()
+    shown = box
+    rows = [...rows, row('0:04  Finding a schedule…', 80)]
+    frames.shift()?.()
+    const seen = await read()
+    expect(JSON.parse(JSON.stringify(seen))).deep.equals([
+      {
+        at: 5,
+        line: '0:04  Finding a schedule…',
+        top: 60,
+        bottom: 80,
+        height: 80,
+        above: ['0:03  Continuing to process…']
+      }
+    ])
+    // Told to stop, it asks for no more frames.
+    frames.shift()?.()
+    expect(frames).lengthOf(0)
+  })
+
+  it('tells a log that goes on in sight from one that does not', function () {
+    const answer = 'Continuing to process…'
+    const frame = (
+      at: number,
+      line: string,
+      top = 60,
+      above = [`0:03  ${answer}`]
+    ): LastLine => ({ at, line, top, bottom: top + 20, height: 80, above })
+    const before = frame(0, '0:03  Finding a schedule…', 60, [])
+    const good = [
+      before,
+      frame(16, '0:03  Finding a schedule…'),
+      frame(300, '0:03  Finding a schedule…', 60.4),
+      frame(1000, '0:04  Finding a schedule…'),
+      // The next step's own line scrolls in.
+      frame(1100, '0:04  Placing games…', 80)
+    ]
+    expectGoesOn(good, answer)
+    // Another step's line before it says nothing of this one.
+    expectGoesOn(
+      [{ ...before, line: '0:03  Else…', top: 0 }, ...good.slice(1)],
+      answer
+    )
+    // With the same step to the end.
+    expectGoesOn(
+      [
+        before,
+        frame(16, '0:03  Finding a schedule…'),
+        frame(300, '0:04  Finding a schedule…')
+      ],
+      answer
+    )
+    const bad: Array<[LastLine[], string]> = [
+      [[before], 'a frame with'],
+      // The clock stands.
+      [good.slice(0, 3), 'the clocks'],
+      // It is pushed down and scrolls back.
+      [
+        [before, frame(16, '0:03  Finding a schedule…', 80), ...good.slice(2)],
+        'top in the box'
+      ],
+      // It stands still, but out of sight.
+      [good.map(each => ({ ...each, top: 80, bottom: 100 })), 'in sight']
+    ]
+    for (const [frames, why] of bad)
+      expect(() => {
+        expectGoesOn(frames, answer)
+      }, why).throws(why)
   })
 
   it('knows the packed league’s exact counts', function () {

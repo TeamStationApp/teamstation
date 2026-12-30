@@ -3,6 +3,7 @@
 // Requests the engine's C++ tests build: invented teams on an invented
 // field in Chicago's zone, the shapes of src/common/autoScheduler/
 // fixtures.test.ts and the exact suites, written as EngineRequest JSON.
+#include <algorithm>
 #include <map>
 #include <string>
 #include <utility>
@@ -86,6 +87,8 @@ struct Group {
   std::string id = "grp_majors";
   std::vector<std::string> divisions;
   int interleague = 0;
+  // A number for each of `divisions`; empty: `interleague`, sent as one.
+  std::vector<int> each{};
 };
 
 struct Game {
@@ -126,6 +129,7 @@ struct Required {
   std::string home;
   std::string away;
   bool exhibition = false;
+  int closed = -1;  // an index into `closedDays`; -1: not sent
 };
 
 struct Run {
@@ -138,6 +142,7 @@ struct Run {
   std::vector<std::pair<std::string, std::string>> headCoaches;
   bool required = false;
   std::vector<Required> matchups;
+  std::vector<std::vector<std::string>> closedDays;  // not sent when empty
   bool partial = false;
   std::vector<std::string> teamIds;
   int64_t notBefore = 1792558800000;  // 2026-10-22T05:00:00Z
@@ -214,7 +219,15 @@ inline std::string request(const Run& run) {
       out.key("id").string(group.id);
       out.key("divisionIds");
       strings(out, group.divisions);
-      out.key("interleagueGames").integer(group.interleague);
+      out.key("interleagueGames");
+      if (group.each.empty()) {
+        out.integer(group.interleague);
+      } else {
+        out.beginObject();
+        for (size_t i = 0; i < group.each.size(); ++i)
+          out.key(group.divisions[i]).integer(group.each[i]);
+        out.endObject();
+      }
       out.endObject();
     }
     out.endArray();
@@ -345,6 +358,11 @@ inline std::string request(const Run& run) {
   }
   out.key("notBefore").integer(run.notBefore);
   out.key("seed").number(run.seed);
+  if (!run.closedDays.empty()) {
+    out.key("closedDays").beginArray();
+    for (const std::vector<std::string>& days : run.closedDays) strings(out, days);
+    out.endArray();
+  }
   if (run.required) {
     out.key("required").beginArray();
     for (const Required& matchup : run.matchups) {
@@ -354,6 +372,7 @@ inline std::string request(const Run& run) {
       out.key("homeTeamId").string(matchup.home);
       out.key("awayTeamId").string(matchup.away);
       out.key("exhibition").boolean(matchup.exhibition);
+      if (matchup.closed >= 0) out.key("closed").integer(matchup.closed);
       out.endObject();
     }
     out.endArray();
@@ -477,6 +496,32 @@ inline Run threeLeagues(const std::vector<int>& sizes, int games, int interleagu
         leagueDivision(name, league, sizes[static_cast<size_t>(league)], games));
     run.fields.push_back(leagueField(
         name, league, 3, {{{1, 2, 3, 4, 5}, "17:30", "19:10"}, {{6}, "08:00", "18:00"}}));
+    group.divisions.push_back(run.divisions.back().id);
+  }
+  run.groups = {group};
+  return run;
+}
+
+// A division each of these sizes, `l0` on, all in one group at these numbers of
+// crossovers, each with `own` games of its own as well. Each is of a league of
+// its own, or of the one `leagues` gives.
+inline Run groupOf(const std::vector<int>& sizes, const std::vector<int>& each, int own = 0,
+                   std::vector<int> leagues = {}) {
+  Run run;
+  run.divisions.clear();
+  run.fields.clear();
+  if (leagues.empty())
+    for (size_t i = 0; i < sizes.size(); ++i) leagues.push_back(static_cast<int>(i));
+  const int count = *std::max_element(leagues.begin(), leagues.end()) + 1;
+  for (int league = 0; league < count; ++league)
+    run.leagues.push_back("lea_" + std::to_string(league));
+  Group group{"grp", {}, 0, each};
+  for (size_t i = 0; i < sizes.size(); ++i) {
+    const std::string name = "l" + std::to_string(i);
+    run.divisions.push_back(leagueDivision(name, leagues[i], sizes[i], each[i] + own));
+    run.fields.push_back(leagueField(
+        name, leagues[i], count,
+        {{{1, 2, 3, 4, 5}, "17:30", "19:10"}, {{6}, "08:00", "18:00"}}));
     group.divisions.push_back(run.divisions.back().id);
   }
   run.groups = {group};

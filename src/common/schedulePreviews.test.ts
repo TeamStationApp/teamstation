@@ -81,7 +81,7 @@ const group: CrossGroup = {
   name: 'Majors',
   tint: TEAM_TINTS[0],
   divisionIds: ['sea_west', 'sea_east'],
-  interleagueGames: 3,
+  interleagueGames: { sea_west: 3, sea_east: 3 },
   exhibition: false
 }
 const league = (leagueId: string, seasonId: unknown = 'szn_a'): unknown => ({
