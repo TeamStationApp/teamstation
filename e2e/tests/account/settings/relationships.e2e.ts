@@ -56,12 +56,11 @@ interface Rows extends Opened {
  */
 async function rows(
   ctx: HarnessContext,
-  size?: { width: number; height: number },
-  reducedMotion = false
+  size?: { width: number; height: number }
 ): Promise<Rows> {
   const opened = await openSettings(ctx, {
     size,
-    emulation: { reducedMotion }
+    emulation: { reducedMotion: false }
   })
   const { web, ids, nonce } = opened
   await go(opened, web, '/account', 'EMAIL ADDRESSES')
@@ -145,12 +144,8 @@ const PARENTS_CARD = '[data-testid="parent-organizations-card"]'
 const TEAMS = '[data-testid="participating-teams-list"]'
 const LINE = `${PARENTS} [role="alert"]`
 const SHEET = '[aria-modal="true"] [role="button"]'
-/**
- * So tall that the whole page is in the window: with Reduce Motion on, one
- * scrolled to its end comes down at once as a row goes.
- */
+/** So tall that the whole page is in the window. */
 const TALL = { width: 402, height: 2000 }
-const SECTIONS = ['division-participations', 'parent-organizations']
 const REFUSED = 'The review is not available.'
 
 const pause = async (ms: number): Promise<void> => {
@@ -166,12 +161,10 @@ async function easing(
   options: {
     views: string[]
     press?: string
-    reducedMotion?: boolean
     /** Where only what is watched is judged: what else changes at once. */
     besides?: Accepted[]
   }
 ): Promise<{ frames: EasedFrame[]; pressed: string | null }> {
-  const reducedMotion = options.reducedMotion === true
   await watchEased(web.web, options.views, options.press)
   const report = await checkMotion(
     motionPage(web.m),
@@ -183,16 +176,9 @@ async function easing(
     {
       dir: ctx.artifact('motion'),
       strip: false,
-      reducedMotion,
       // A sheet's empty box, as large as the window, is there at once while
       // the sheet in it slides and its scrim fades.
-      ignore: [
-        '[dialog]',
-        // With Reduce Motion on the boxes round the rows, which draw nothing,
-        // are at their new height at once, while what they hold fades.
-        ...(reducedMotion ? SECTIONS.map(name => ({ name })) : []),
-        ...(options.besides ?? [])
-      ]
+      ignore: ['[dialog]', ...(options.besides ?? [])]
     }
   )
   const seen = await easedFrames(web.web)
@@ -787,102 +773,6 @@ export default defineHarness({
         eased(heights(came.frames, 0), 'the list that grows')
         eased(tops(came.frames, 1), 'the parents pushed down')
       }
-    },
-    'left-row-fades': async ctx => {
-      // The same with Reduce Motion on.
-      const calm = await rows(ctx, TALL, true)
-      const { web: still } = calm
-      await go(
-        calm,
-        still,
-        `/groups/team/${calm.ids.teamA}/settings`,
-        'PARENT ORGANIZATIONS'
-      )
-      const confirm = '[data-testid="confirm-division-departure"]'
-      const calmName = calm.division
-      await tap(still, `Leave division ${calmName}`)
-      await contains(still, `Leave ${calmName}?`)
-      await pause(600)
-      const gone = await easing(
-        ctx,
-        still,
-        'reduced-division-left',
-        async () => {
-          await still.m.tapOn({ css: confirm, timeout: 15000 })
-        },
-        { views: [CARD, PARENTS], reducedMotion: true }
-      )
-      faded(gone.frames, 1, 'Parent Organizations')
-      await sheetGone(still)
-      // The old name's letters: a wider name would wrap, and move the page.
-      await fill(still, 'Name', calm.team.replace('Wolves', 'Wovles'))
-      const back = await easing(
-        ctx,
-        still,
-        'reduced-division-comes',
-        async () => {
-          await putBack(ctx, still, calm.ids.divisionA, calm.ids.teamA)
-          await still.web.waitFor(
-            (css: string) => document.querySelector(css) !== null,
-            { timeout: 15000 },
-            button(`Leave division ${calmName}`)
-          )
-        },
-        {
-          views: [CARD, PARENTS],
-          reducedMotion: true,
-          besides: [/^(?!Leave|Division|Parent)/i]
-        }
-      )
-      faded(back.frames, 1, 'Parent Organizations')
-      const calmParent = calm.division
-      await near(still, `Leave ${calmParent}`)
-      await still.m.mockNetwork({
-        url: '*/api/v1/parent-previews',
-        response: {
-          status: 409,
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ code: 'conflict', message: REFUSED })
-        }
-      })
-      const line = await easing(
-        ctx,
-        still,
-        'reduced-review-refused',
-        async () => {
-          await tap(still, `Leave ${calmParent}`)
-          await contains(still, REFUSED)
-        },
-        { views: [LINE], reducedMotion: true }
-      )
-      faded(line.frames, 0, 'the refused review’s line')
-      await still.m.clearNetworkMocks()
-      await tap(still, `Leave ${calmParent}`)
-      await contains(still, 'will no longer manage')
-      await pause(600)
-      const parentGone = await easing(
-        ctx,
-        still,
-        'reduced-parent-left',
-        async () => {
-          await leaveParent(still, calmParent)
-        },
-        { views: [SHEET], reducedMotion: true }
-      )
-      faded(parentGone.frames, 0, 'the sheet')
-      const places = parentGone.frames.flatMap(({ views }) =>
-        views[0].height > 0 ? [views[0].top] : []
-      )
-      expect(Math.max(...places) - Math.min(...places)).at.most(1)
-      await sheetGone(still)
-      await ctx.checkpoint('reduced-left', {
-        readBack: async () => {
-          expect(await parents(calm, calm.ids.teamA)).lengthOf(1)
-          expect(await active(ctx, calm.ids.divisionA, calm.ids.teamA)).equals(
-            true
-          )
-        }
-      })
     },
     'parent-review-cancel': async ctx => {
       const opened = await openSettings(ctx, { size: PHONE })

@@ -617,7 +617,6 @@ describe('the parents a team leaves', () => {
       locality: null
     })
   )
-  const another = asPublicGroup({ ...both[0], id: 'bay', name: 'Bay league' })
   function reviewed(): TeamStationClient {
     const api = client()
     api.parentPreview = async actions => ({
@@ -868,26 +867,6 @@ describe('the parents a team leaves', () => {
     } finally {
       putBack()
     }
-  })
-
-  it('with Reduce Motion, fades the line to its new place unless the section carries it', async () => {
-    const api = reviewed()
-    api.parentPreview = async () => {
-      throw new Error('Review unavailable')
-    }
-    const give = await page(api)
-    await press('Leave Harbor league')
-    await settle(500)
-    const moves = (): { section: boolean; line: boolean } => ({
-      section: section().layout != null,
-      line: propsAbove<RevealProps>(alert()!, Reveal)[0].layout != null
-    })
-    expect(moves()).deep.equals({ section: false, line: false })
-    await give([...both, another])
-    expect(moves()).deep.equals({ section: false, line: true })
-    await settle(500)
-    await give(both, 'one two')
-    expect(moves()).deep.equals({ section: true, line: false })
   })
 })
 

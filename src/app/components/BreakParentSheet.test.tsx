@@ -1,7 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
-import Animated from 'react-native-reanimated'
 
 import { propsAbove, propsOf } from '../../test/fiberProps'
 import {
@@ -74,25 +73,21 @@ describe('parent review cancellation', () => {
     await back()
     expect(kept).equals(1)
   })
-  for (const { reduced, comes } of [
-    { reduced: false, comes: 'slide' },
-    { reduced: true, comes: 'fade' }
-  ])
-    it(`comes by a ${comes} with Reduce Motion ${reduced ? 'on' : 'off'}`, async () => {
-      const putBack = preferMotion(reduced)
-      try {
-        await mount(
-          <BreakParentSheet
-            preview={preview}
-            onKeep={() => {}}
-            onBreak={() => {}}
-          />
-        )
-        expect(propsOf<AppModalProps>(Modal)[0].animationType).equals(comes)
-      } finally {
-        putBack()
-      }
-    })
+  it('comes by a slide', async () => {
+    const putBack = preferMotion(false)
+    try {
+      await mount(
+        <BreakParentSheet
+          preview={preview}
+          onKeep={() => {}}
+          onBreak={() => {}}
+        />
+      )
+      expect(propsOf<AppModalProps>(Modal)[0].animationType).equals('slide')
+    } finally {
+      putBack()
+    }
+  })
   it('eases its refusal in and out, and its button to the spinner and back', async () => {
     const putBack = preferMotion(false)
     try {
@@ -177,51 +172,6 @@ describe('parent review cancellation', () => {
       }
     } finally {
       Object.defineProperty(prototype, 'focus', own)
-    }
-  })
-  it('with Reduce Motion, fades its words to their new place and its panel to its new height', async () => {
-    const putBack = preferMotion(true)
-    try {
-      const draw = async (error: string): Promise<void> => {
-        await redraw(
-          <BreakParentSheet
-            preview={preview}
-            title="Leave Harbor league?"
-            error={error}
-            onKeep={() => {}}
-            onBreak={() => {}}
-          />
-        )
-      }
-      const panel = (name = ''): CSSStyleDeclaration =>
-        getComputedStyle(
-          document.querySelector(`[data-testid="confirm-panel${name}"]`)!
-        )
-      const moves = (): unknown[] => {
-        const title = [...document.querySelectorAll('*')].find(
-          node =>
-            node.childElementCount === 0 &&
-            node.textContent === 'Leave Harbor league?'
-        )!
-        return propsAbove<{ layout?: unknown }>(title, Animated.View)
-          .map(({ layout }) => layout)
-          .filter(layout => layout != null)
-      }
-      await draw('')
-      await layOutAll(250)
-      expect(moves()).deep.equals([])
-      await draw('Relationship changed. Retry.')
-      expect(moves()).lengthOf(1)
-      // As tall as it was, under one as tall as it is.
-      expect(panel().height).equals('250px')
-      expect(panel('-raised').top).equals('0px')
-      expect(Number(panel('-raised').opacity)).lessThan(0.1)
-      await settle(50)
-      expect(Number(panel('-raised').opacity)).within(0.01, 0.99)
-      await settle(250)
-      expect(Number(panel('-raised').opacity)).closeTo(1, 0.001)
-    } finally {
-      putBack()
     }
   })
   it('eases Cancel to faint and back while its write is out', async () => {

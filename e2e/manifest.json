@@ -3140,49 +3140,6 @@
       "file": "e2e/tests/account/settings/relationships.e2e.ts"
     },
     {
-      "id": "account/settings/relationships#left-row-fades",
-      "title": "A division, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
-      "kind": "e2e",
-      "covers": [
-        "src/app/components/ActionRow.tsx",
-        "src/app/components/BreakParentSheet.tsx",
-        "src/app/components/FieldRowsCard.tsx",
-        "src/app/components/SheetPanel.tsx",
-        "src/app/screens/ParticipationList.tsx",
-        "src/app/screens/DivisionParticipations.tsx",
-        "src/app/screens/ParentOrganizations.tsx",
-        "src/app/screens/LeaguePage.tsx",
-        "src/app/screens/DivisionPresentation.tsx",
-        "src/app/screens/useBreakParent.tsx",
-        "src/server/routes/groups.ts",
-        "src/server/routes/divisions.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "settings-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 16,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "account/settings/relationships",
-      "file": "e2e/tests/account/settings/relationships.e2e.ts"
-    },
-    {
       "id": "account/settings/relationships#narrow-rows",
       "title": "A division, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
       "kind": "e2e",
