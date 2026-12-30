@@ -9,6 +9,7 @@ import type { HarnessContext, WebSession } from '../../../core/spec'
 import { waitForCss } from '../../../core/webReads'
 import { api, type Reply, sql } from '../../../rigs/eventWeb'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { zoneReady } from '../../../rigs/schedule/gameScene'
 
 /**
  * The `division-refinements` world on the web, for the `schedule/divisions/*`
@@ -543,18 +544,7 @@ export async function chooseTimezone(
   })
   await web.m.waitForAnimationToEnd()
   await fill(web, 'Find time zone', zone)
-  // The cities found come in above the zones and move them down, so a tap
-  // made before they come may land on a city.
-  await web.web.waitFor(
-    () => {
-      const picker = document.querySelector('[data-testid="timezone-picker"]')
-      return (
-        picker !== null &&
-        !String(picker.textContent).includes('Looking up city…')
-      )
-    },
-    { timeout: 15000 }
-  )
+  await zoneReady(web, zone)
   await web.m.tapOn({
     text: `Use time zone ${zone}`,
     role: 'button',

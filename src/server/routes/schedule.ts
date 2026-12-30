@@ -12,6 +12,7 @@ import {
 } from '../../common/errors'
 import { asFenceDistanceBody } from '../../common/fenceDistance'
 import { systemCancelled } from '../../common/gameApprovals'
+import { namedTeamIds } from '../../common/openSides'
 import { asScheduleGamesBody } from '../../common/scheduleGames'
 import { WITHDRAWN_GAME } from '../../common/scoring/playsLost'
 import {
@@ -26,6 +27,7 @@ import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { gameHasPlays, resolvedFenceDistance } from '../games/fenceDistance'
+import { settlePlaceholders } from '../games/openSides'
 import { maySwapSides } from '../games/swapSides'
 import { canAdminister, canScheduleFor, currentActor } from '../groups/rights'
 import { cleanBody } from '../jsonBody'
@@ -38,6 +40,7 @@ import {
   type ScheduleRights,
   scheduleRights
 } from '../schedule/scheduleGames'
+import { requestedSides } from '../schedule/supersedeGameRequests'
 import { teamDivisionForGame } from '../seasons/teamDivision'
 import { notifyGameChange } from '../socket/gameChanges'
 import { noteGameFigures, noteScopeChange } from '../socket/syncRevision'
@@ -338,7 +341,7 @@ export function scheduleRoutes(
         // A pending proposal for the game kept it in the division it left:
         // its terms no longer say what accepting would agree to, so it
         // closes, as a withdrawal's or a replacement's do.
-        await trx
+        const closed = await trx
           .updateTable('group_requests')
           .set({
             status: 'superseded',
@@ -348,7 +351,14 @@ export function scheduleRoutes(
           .where('kind', '=', 'game')
           .where('game_id', '=', gameId)
           .where('status', '=', 'pending')
+          .returning(['kind', 'terms'])
           .execute()
+        await settlePlaceholders(
+          trx,
+          [locked.home_team_id, locked.away_team_id, ...requestedSides(closed)],
+          undefined,
+          gameId
+        )
         await dropUnheldUmpireSlots(trx, gameId)
         await noteGameFigures(trx, gameId, locked)
         await notifyGameChange(trx, { game: gameId, kind: 'game' })
@@ -398,8 +408,9 @@ const DIVISION_GAME_COLUMNS = [
 
 interface DivisionGame {
   id: string
-  home_team_id: string
-  away_team_id: string
+  /** Null for an open side: it has no team, so no division of its own. */
+  home_team_id: string | null
+  away_team_id: string | null
   division_id: string | null
   status: string
   currentPlay: unknown
@@ -460,7 +471,7 @@ async function divisionOptions(
   game: DivisionGame
 ): Promise<DivisionOption[]> {
   const options: DivisionOption[] = []
-  for (const teamId of [game.home_team_id, game.away_team_id]) {
+  for (const teamId of namedTeamIds(game.home_team_id, game.away_team_id)) {
     const divisionId = await teamDivisionForGame(
       db,
       game.division_id,

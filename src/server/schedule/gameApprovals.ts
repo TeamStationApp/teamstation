@@ -29,6 +29,7 @@ import {
 } from '../../common/gameApprovals'
 import type { GroupRef } from '../../common/groupCreation'
 import { makeId } from '../../common/ids'
+import { namedTeamIds, openSidesOf, wireSideId } from '../../common/openSides'
 import {
   type PlaysLost,
   playsLost,
@@ -55,6 +56,8 @@ import { nameOnce, readOnce, withRolesRead } from '../db/readOnce'
 import { runsOf } from '../db/runs'
 import { atBatOf } from '../events/atBatInProgress'
 import { playsDigest, readPlays } from '../events/postPlays'
+import { hasNamedSides, sideWasFilled } from '../games/namedSides'
+import { mayScoreOpenSide, settlePlaceholders } from '../games/openSides'
 import { gameSwapEffect } from '../games/swapEffect'
 import { maySwapSides, SWAP_REFUSED, swapGameSides } from '../games/swapSides'
 import {
@@ -98,6 +101,11 @@ import { refreshFieldWarnings } from '../venues/fieldWarnings'
 import { byVenueSql } from '../venues/mainFields'
 import { divisionGameConsent } from './divisionGameConsent'
 import { proposalDivisions } from './pendingProjection'
+import {
+  noteProposalScheduleScopes,
+  requestedSides,
+  supersedeGameRequests
+} from './supersedeGameRequests'
 
 type GameRow = Selectable<GamesTable>
 
@@ -141,8 +149,9 @@ export async function requireImmediateGameConsent(
         `A hosting division administrator of ${division?.name ?? 'its division'} must authorize division placement`
       )
     }
+    // An open side has no team to ask.
     if (!(await divisionGameConsent(db, fresh, game)))
-      for (const id of [game.homeTeamId, game.awayTeamId])
+      for (const id of namedTeamIds(game.homeTeamId, game.awayTeamId))
         sides.set(`team:${id}`, { kind: 'team', id })
   }
   for (const side of sides.values()) {
@@ -153,6 +162,7 @@ export async function requireImmediateGameConsent(
 export function materialGame(game: GameRow): GameIntent {
   return {
     ...storedEventFields(game),
+    // `null` for an open side, so the version covers it.
     homeTeamId: game.home_team_id,
     awayTeamId: game.away_team_id,
     divisionId: game.division_id,
@@ -168,6 +178,21 @@ export function materialGame(game: GameRow): GameIntent {
       ? {}
       : { fieldId: game.field_id, fieldSize: game.field_size })
   }
+}
+/** A game as an answer gives it: an open side's id is `''` (`wireSideId`). */
+export function wireGame(game: GameIntent): GameIntent {
+  return {
+    ...game,
+    homeTeamId: wireSideId(game.homeTeamId),
+    awayTeamId: wireSideId(game.awayTeamId)
+  }
+}
+/** A side's team followed through merges; an open side stays open. */
+async function followSide(
+  db: Kysely<Database>,
+  teamId: string | null
+): Promise<string | null> {
+  return teamId == null ? null : await followMerges(db, teamId)
 }
 export function gameVersion(game: GameIntent): string {
   return createHash('sha256').update(JSON.stringify(game)).digest('hex')
@@ -250,17 +275,32 @@ async function lockForSwap(
   // Compared as the request will be, a merged-away team named as the one it
   // became.
   if (
-    teams.home_team_id === (await followMerges(trx, game.awayTeamId)) &&
-    teams.away_team_id === (await followMerges(trx, game.homeTeamId))
+    teams.home_team_id !== teams.away_team_id &&
+    teams.home_team_id === (await followSide(trx, game.awayTeamId)) &&
+    teams.away_team_id === (await followSide(trx, game.homeTeamId))
   )
     await lockPlayerEdits(trx)
 }
-/** Whether a change keeps the game's two teams and exchanges their sides. */
+/**
+ * Whether a change keeps the game's two teams and exchanges their sides. An
+ * open side is a side: a swap exchanges it with the named team. A game with
+ * both sides open has nothing to exchange.
+ */
 function swapsSides(old: GameRow, game: GameIntent): boolean {
   return (
-    old.home_team_id === game.awayTeamId && old.away_team_id === game.homeTeamId
+    old.home_team_id !== old.away_team_id &&
+    old.home_team_id === game.awayTeamId &&
+    old.away_team_id === game.homeTeamId
   )
 }
+
+/** The refusal of a host who would put another team in a named one's place. */
+export const HOST_REPLACES =
+  'Only an administrator of a team in this game can replace its other team'
+
+/** The refusal of an edit that would leave a named side open. */
+export const SIDE_CLEARED =
+  'A side’s team cannot be cleared; withdraw from the game instead'
 
 /** The refusal of a scorekeeper's swap from Game Settings once play began. */
 export const SCORER_SWAP_BEGUN =
@@ -297,7 +337,9 @@ async function onlySidesSwapped(
  * Settings' swap: applied at once, before any scheduling authority is
  * asked for, and recorded as an accepted request (`scorerSwap`). Refused
  * once the game has begun, whose swap resets its plays from the scoring
- * menu. Undefined for anything else, which is proposed as before.
+ * menu. Undefined for anything else, which is proposed as before: a game
+ * with an open side included, whose swap needs approval like any other
+ * change of it.
  */
 async function scorerSwap(
   trx: Transaction<Database>,
@@ -314,13 +356,14 @@ async function scorerSwap(
     .forUpdate()
     .executeTakeFirst()
   if (old == null || systemCancelled(old.cancellation_reason)) return undefined
+  if (!hasNamedSides(old)) return undefined
   // The game's own time zone: a form sends its device's, which a swap
   // does not change.
   const game: GameIntent = {
     ...body.game,
     ...preservedEventFields(body.game, old),
-    homeTeamId: await followMerges(trx, body.game.homeTeamId),
-    awayTeamId: await followMerges(trx, body.game.awayTeamId),
+    homeTeamId: await followSide(trx, body.game.homeTeamId),
+    awayTeamId: await followSide(trx, body.game.awayTeamId),
     timezone: old.timezone,
     exhibition: body.game.exhibition ?? old.exhibition,
     ...preservedField(body.game, old)
@@ -329,21 +372,19 @@ async function scorerSwap(
   const roles = await roleScopes(trx, fresh.userId, fresh.isAdmin)
   // Sent for the team the scorekeeper keeps the score of, whatever the body
   // names: nobody else speaks for it here.
-  const scoredTeam = [old.home_team_id, old.away_team_id].find(teamId =>
-    canScore(roles, teamId)
-  )
+  const teamIds = [old.home_team_id, old.away_team_id]
+  const scoredTeam = teamIds.find(teamId => canScore(roles, teamId))
   if (scoredTeam == null) return undefined
   if (!(await matchesVersion(trx, old, body.expected)))
     throw conflict('Review the current game before changing its schedule')
   if (!(await maySwapSides(trx, old))) throw conflict(SCORER_SWAP_BEGUN)
-  const teamIds = [old.home_team_id, old.away_team_id]
   const terms: GameRequestTerms = {
     kind: 'game',
     game,
     gameId: old.id,
     proposedGameId: old.id,
     replacesGameId: null,
-    consentTeamIds: [game.homeTeamId, game.awayTeamId],
+    consentTeamIds: namedTeamIds(game.homeTeamId, game.awayTeamId),
     expected: gameVersion(materialGame(old)),
     previous: materialGame(old),
     affectedTeamIds: [...teamIds].sort(),
@@ -381,8 +422,9 @@ async function scorerSwap(
 }
 /**
  * Home and away may swap until the first pitch. Another team may replace
- * one only while nothing has been scored: no play, no at-bat open, not
- * under way.
+ * one, or be given an open side, only while nothing has been scored: no
+ * play, no at-bat open, not under way, and no side filled by a first scoring
+ * write of any kind. A named side never becomes open.
  */
 async function requireEditableTeams(
   db: Kysely<Database>,
@@ -398,6 +440,11 @@ async function requireEditableTeams(
     if (!(await maySwapSides(db, old))) throw conflict(SWAP_REFUSED)
     return
   }
+  if (
+    (old.home_team_id != null && game.homeTeamId == null) ||
+    (old.away_team_id != null && game.awayTeamId == null)
+  )
+    throw conflict(SIDE_CLEARED)
   const played = await db
     .selectFrom('events')
     .select('id')
@@ -408,7 +455,8 @@ async function requireEditableTeams(
     old.currentPlay != null ||
     old.pregame != null ||
     old.status === 'inProgress' ||
-    old.status === 'final'
+    old.status === 'final' ||
+    (await sideWasFilled(db, old.id))
   )
     throw conflict(
       'Keep played games on their original teams; use an administrative identity correction when necessary'
@@ -439,24 +487,6 @@ async function notifyProposalChange(
   if (terms.gameId == null) noteProposalScheduleScopes(db, terms)
 }
 
-/** Tell every team and division whose schedule shows this proposal. */
-export function noteProposalScheduleScopes(
-  db: Kysely<Database>,
-  terms: GameRequestTerms
-): void {
-  const teams = new Set([
-    terms.game.homeTeamId,
-    terms.game.awayTeamId,
-    ...(terms.affectedTeamIds ?? [])
-  ])
-  for (const teamId of teams) noteScopeChange(db, { teamId })
-  const divisions = new Set([
-    ...(terms.game.divisionId == null ? [] : [terms.game.divisionId]),
-    ...proposalDivisions(terms)
-  ])
-  for (const divisionId of divisions)
-    noteScopeChange(db, { divisionId, ofGames: true })
-}
 /**
  * The field a proposal leaves the game on. Left out of the proposal, the
  * game keeps its field; `null` clears it.
@@ -603,9 +633,10 @@ async function validateGame(
   db: Kysely<Database>,
   intent: GameIntent
 ): Promise<void> {
-  if (intent.homeTeamId === intent.awayTeamId)
+  if (intent.homeTeamId != null && intent.homeTeamId === intent.awayTeamId)
     throw badRequest('Choose two different teams')
-  for (const id of [intent.homeTeamId, intent.awayTeamId]) {
+  // Only the named sides: an open side has no team to check.
+  for (const id of namedTeamIds(intent.homeTeamId, intent.awayTeamId)) {
     const team = await teamFacts(db, id)
     if (team == null || team.merged_into != null)
       throw notFound('Choose a current team')
@@ -693,12 +724,18 @@ async function currentAdministrator(
     throw error
   }
 }
+/**
+ * Whether a person may change a game as one of its original administrators:
+ * an administrator of a named team, or, for a game with an open side, of
+ * its hosting division, so a division's game with both sides open has somebody
+ * who may change it.
+ */
 async function originalAdministrator(
   db: Kysely<Database>,
   userId: string,
   game: GameIntent
 ): Promise<boolean> {
-  for (const id of [game.homeTeamId, game.awayTeamId])
+  for (const id of namedTeamIds(game.homeTeamId, game.awayTeamId))
     if (
       await currentAdministrator(db, userId, {
         kind: 'team',
@@ -706,7 +743,14 @@ async function originalAdministrator(
       })
     )
       return true
-  return false
+  return (
+    openSidesOf(game).length > 0 &&
+    game.divisionId != null &&
+    (await currentAdministrator(db, userId, {
+      kind: 'division',
+      id: game.divisionId
+    }))
+  )
 }
 async function normalizedIntent(
   db: Kysely<Database>,
@@ -715,8 +759,8 @@ async function normalizedIntent(
 ): Promise<GameIntent> {
   return {
     ...asEventLocationFields({ ...game }, game.startAt),
-    homeTeamId: await followMerges(db, game.homeTeamId),
-    awayTeamId: await followMerges(db, game.awayTeamId),
+    homeTeamId: await followSide(db, game.homeTeamId),
+    awayTeamId: await followSide(db, game.awayTeamId),
     divisionId: game.divisionId,
     startAt: new Date(game.startAt).toISOString(),
     venue: game.venue ?? null,
@@ -906,7 +950,10 @@ export async function finishGameRequest(
       )
     if (!(await matchesVersion(trx, current, terms.expected)))
       throw conflict('This game changed. Propose a fresh revision.')
-    const removed = [current.home_team_id, current.away_team_id].filter(
+    const removed = namedTeamIds(
+      current.home_team_id,
+      current.away_team_id
+    ).filter(
       teamId => ![terms.game.homeTeamId, terms.game.awayTeamId].includes(teamId)
     )
     if (removed.length > 0) {
@@ -942,9 +989,11 @@ export async function finishGameRequest(
     }
     await requireEditableTeams(trx, current, terms.game)
     // Everything naming a side follows its team, a crossover's divisions
-    // too; the update below then finds the team ids already in place.
+    // too; the update below then finds the team ids already in place. A game
+    // with an open side has nothing keyed by its teams yet, and is no
+    // crossover: the update alone exchanges them.
     const swapped = swapsSides(current, terms.game)
-    if (swapped) await swapGameSides(trx, gameId)
+    if (swapped && hasNamedSides(current)) await swapGameSides(trx, gameId)
     previousFieldId = current.field_id
     cancelsSchedulerGame =
       current.schedule_preview_id != null &&
@@ -997,15 +1046,22 @@ export async function finishGameRequest(
     })
     .where('id', '=', id)
     .execute()
-  if (terms.gameId != null)
-    await trx
-      .updateTable('group_requests')
-      .set({ status: 'superseded', resolved_at: clock.now() })
-      .where('kind', '=', 'game')
-      .where('status', '=', 'pending')
-      .where('game_id', '=', gameId)
-      .where('id', '!=', id)
-      .execute()
+  // Accepted above, it is not among those still waiting.
+  const letGo =
+    terms.gameId == null
+      ? []
+      : await supersedeGameRequests(trx, [gameId], clock)
+  // Once this request and those are over, and the game is as it leaves it.
+  await settlePlaceholders(
+    trx,
+    [
+      before?.home_team_id ?? null,
+      before?.away_team_id ?? null,
+      ...requestedSides([request]),
+      ...letGo
+    ],
+    clock
+  )
   // A scheduler game's row is known once it exists.
   await trx
     .updateTable('schedule_preview_games')
@@ -1132,8 +1188,8 @@ async function proposalTerms(
   const game = {
     ...body.game,
     ...preservedEventFields(body.game, old),
-    homeTeamId: await followMerges(trx, body.game.homeTeamId),
-    awayTeamId: await followMerges(trx, body.game.awayTeamId),
+    homeTeamId: await followSide(trx, body.game.homeTeamId),
+    awayTeamId: await followSide(trx, body.game.awayTeamId),
     timezone: asGameTimezone(
       body.game.timezone ??
         old?.timezone ??
@@ -1192,14 +1248,20 @@ async function proposalTerms(
     )
   const prior =
     old == null ? (resumedTerms?.previous ?? null) : materialGame(old)
-  const originalIds = prior == null ? [] : [prior.homeTeamId, prior.awayTeamId]
-  const proposedIds = [game.homeTeamId, game.awayTeamId]
+  // The named teams only: an open side is no participant, and giving it a
+  // team removes nobody, so it is never a replacement.
+  const originalIds =
+    prior == null ? [] : namedTeamIds(prior.homeTeamId, prior.awayTeamId)
+  const proposedIds = namedTeamIds(game.homeTeamId, game.awayTeamId)
   const affectedTeamIds = [...new Set([...proposedIds, ...originalIds])].sort()
   const administered: string[] = []
   for (const teamId of affectedTeamIds)
     if (await canScheduleFor(trx, fresh, { kind: 'team', id: teamId }))
       administered.push(teamId)
-  const hostOnlyCreation = old == null && body.sender.kind === 'division'
+  // A division sends a new game, or changes its own game with an open side.
+  const hostOnlyCreation =
+    body.sender.kind === 'division' &&
+    (old == null || openSidesOf(materialGame(old)).length > 0)
   if (administered.length === 0 && !hostOnlyCreation)
     throw forbidden(
       'A participating team administrator, coach or assistant must send this game'
@@ -1213,6 +1275,10 @@ async function proposalTerms(
     originalIds.some(
       id => !proposedIds.includes(id) && !administered.includes(id)
     )
+  // The host's authority over a game with an open side names that side: to
+  // take a named team out is for an administrator of one of its own teams.
+  if (replacement && !originalIds.some(id => administered.includes(id)))
+    throw forbidden(HOST_REPLACES)
   const initiatingTeamId =
     body.sender.kind === 'team'
       ? body.sender.id
@@ -1446,6 +1512,8 @@ export async function proposeGame(
     const { game, terms, replacement, originalIds } = proposal
     const id = makeId('invite')
     const sent = clock.now()
+    // The sides of the requests a replacement closes.
+    let letGo: Array<string | null> = []
     if (replacement && old != null) {
       const recipients = await schedulingRecipients(
         trx,
@@ -1460,7 +1528,7 @@ export async function proposeGame(
         })
         .where('id', '=', old.id)
         .execute()
-      await trx
+      const closed = await trx
         .updateTable('group_requests')
         .set({
           status: 'superseded',
@@ -1470,7 +1538,9 @@ export async function proposeGame(
         .where('kind', '=', 'game')
         .where('game_id', '=', old.id)
         .where('status', '=', 'pending')
+        .returning(['kind', 'terms'])
         .execute()
+      letGo = requestedSides(closed)
       await trx
         .insertInto('notification_events')
         .values({
@@ -1521,6 +1591,14 @@ export async function proposeGame(
       .execute()
     if ((await finishGameRequest(trx, id, clock)) && terms.gameId != null)
       acceptedGame = terms.gameId
+    // Once the game in its place, or the request for it that still waits, is
+    // there to hold them.
+    if (replacement && old != null)
+      await settlePlaceholders(
+        trx,
+        [old.home_team_id, old.away_team_id, ...letGo],
+        clock
+      )
     // A proposal left pending holds its field too. The game it places or
     // moves is named, so a game it lands on was there first.
     await refreshFieldWarnings(
@@ -1786,8 +1864,11 @@ async function sendAll(
       told.push({ game: each.gameId, kind: 'game' })
       // Published: its division's row and its teams' lists.
       noteScopeChange(trx, { gameId: each.gameId })
-      noteScopeChange(trx, { teamId: terms.game.homeTeamId })
-      noteScopeChange(trx, { teamId: terms.game.awayTeamId })
+      for (const teamId of namedTeamIds(
+        terms.game.homeTeamId,
+        terms.game.awayTeamId
+      ))
+        noteScopeChange(trx, { teamId })
       if (terms.game.divisionId != null)
         noteScopeChange(trx, {
           divisionId: terms.game.divisionId,
@@ -1829,12 +1910,14 @@ export async function decideGameRequest(
     if (permitted.length === 0) throw forbidden()
     const status = requestStatus(request, clock)
     if (status !== 'pending') {
-      if (request.status === 'pending')
+      if (request.status === 'pending') {
         await trx
           .updateTable('group_requests')
           .set({ status: 'expired', resolved_at: clock.now() })
           .where('id', '=', id)
           .execute()
+        await settlePlaceholders(trx, requestedSides([request]), clock)
+      }
       await notifyProposalChange(trx, terms)
       return await requestById(trx, id)
     }
@@ -1851,6 +1934,7 @@ export async function decideGameRequest(
         .execute()
       await refreshFieldWarnings(trx, [terms.game.fieldId], clock)
       await requestNeedsAttention(trx, request, 'declined', fresh.userId)
+      await settlePlaceholders(trx, requestedSides([request]), clock)
     } else {
       for (const side of permitted)
         await trx
@@ -1893,8 +1977,9 @@ export async function withdrawFromGame(
     await requireScheduler(trx, fresh, { kind: 'team', id: teamId })
     if (systemCancelled(game.cancellation_reason)) return game
     const refs: GroupRef[] = [
-      { kind: 'team', id: game.home_team_id },
-      { kind: 'team', id: game.away_team_id },
+      ...namedTeamIds(game.home_team_id, game.away_team_id).map(
+        id => ({ kind: 'team', id }) as const
+      ),
       ...(game.division_id == null
         ? []
         : [{ kind: 'division' as const, id: game.division_id }])
@@ -1913,7 +1998,7 @@ export async function withdrawFromGame(
       .where('id', '=', gameId)
       .returningAll()
       .executeTakeFirstOrThrow()
-    await trx
+    const closed = await trx
       .updateTable('group_requests')
       .set({
         status: 'cancelled',
@@ -1923,7 +2008,13 @@ export async function withdrawFromGame(
       .where('kind', '=', 'game')
       .where('game_id', '=', gameId)
       .where('status', '=', 'pending')
+      .returning(['kind', 'terms'])
       .execute()
+    await settlePlaceholders(
+      trx,
+      [game.home_team_id, game.away_team_id, ...requestedSides(closed)],
+      clock
+    )
     const team = await trx
       .selectFrom('teams')
       .select('name')
@@ -1939,7 +2030,7 @@ export async function withdrawFromGame(
         actor_id: fresh.userId,
         metadata: {
           title: `${team.name} withdrew from a game`,
-          description: `The game remains on both teams' schedules as canceled due to withdrawal. Scores, results and history are preserved.`
+          description: `The game remains on ${hasNamedSides(game) ? "both teams' schedules" : "the team's schedule"} as canceled due to withdrawal. Scores, results and history are preserved.`
         },
         recorded_recipients: recipients
       })
@@ -2090,6 +2181,10 @@ export async function withdrawGameRequest(
         .executeTakeFirst()
       if (!request.held && options.resending !== true && rejected == null)
         await requestNeedsAttention(trx, request, 'withdrawn', fresh.userId)
+      // The request a resend sends in its place names the same sides, and
+      // holds what this one held.
+      if (options.resending !== true)
+        await settlePlaceholders(trx, requestedSides([request]), clock)
     }
     await refreshFieldWarnings(
       trx,
@@ -2313,8 +2408,8 @@ export async function scheduleProposals(
     result.push({
       requestId: request.id,
       gameId: request.game_id,
-      game: terms.game,
-      previous: terms.previous,
+      game: wireGame(terms.game),
+      previous: terms.previous == null ? null : wireGame(terms.previous),
       status,
       sentAt: request.sent_at.toISOString(),
       canDelete: status === 'declined' && (await canAdminister(db, fresh, ref)),
@@ -2361,14 +2456,25 @@ export async function schedulingGame(
     })
   if (row == null) throw notFound()
   const teamIds = []
-  for (const teamId of [row.home_team_id, row.away_team_id])
+  const sideTeams = namedTeamIds(row.home_team_id, row.away_team_id)
+  for (const teamId of sideTeams)
     if (await canScheduleFor(db, fresh, { kind: 'team', id: teamId }))
       teamIds.push(teamId)
   // A scorekeeper of either team may swap home and away, and nothing else.
+  // Whoever may start scoring a game with an open side reads this too, and
+  // swaps it only as a proposal (`scorerSwap`).
   const roles = await roleScopes(db, fresh.userId, fresh.isAdmin)
-  const scorer =
-    canScore(roles, row.home_team_id) || canScore(roles, row.away_team_id)
-  if (teamIds.length === 0 && !scorer) throw forbidden()
+  const open = openSidesOf(materialGame(row)).length > 0
+  const scorer = open
+    ? mayScoreOpenSide(roles, row)
+    : sideTeams.some(teamId => canScore(roles, teamId))
+  // A game with an open side is its division's to change as well
+  // (`originalAdministrator`), whoever administers its named teams.
+  const divisionHost =
+    open &&
+    row.division_id != null &&
+    (await canScheduleFor(db, fresh, { kind: 'division', id: row.division_id }))
+  if (teamIds.length === 0 && !scorer && !divisionHost) throw forbidden()
   const withdrawn = systemCancelled(row.cancellation_reason)
   const current = atBatOf(row, stored.length > 0)
   // What a swap would do, as the swap route decides it.
@@ -2377,15 +2483,15 @@ export async function schedulingGame(
     stored.map(play => play.gumbo)
   )
   return {
-    game: materialGame(row),
+    game: wireGame(materialGame(row)),
     version: gameVersion(materialGame(row)),
     ...(row.cross_division_id != null && {
       crossDivisionId: row.cross_division_id
     }),
-    canPropose: teamIds.length > 0 && !withdrawn,
+    canPropose: (teamIds.length > 0 || divisionHost) && !withdrawn,
     withdrawTeamIds: teamIds,
     administeredTeamIds: teamIds,
-    canSwap: scorer && (effect === 'swap' || effect === 'reset'),
+    canSwap: scorer && !open && (effect === 'swap' || effect === 'reset'),
     plays: {
       ...playsLost({
         plays: stored.map(play => play.gumbo),

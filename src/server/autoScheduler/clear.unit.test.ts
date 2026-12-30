@@ -74,6 +74,7 @@ describe('clearing a league schedule', () => {
     let proposedMove = 'sent'
     const queries: string[] = []
     const summaryTeams: Array<readonly unknown[]> = []
+    const settled: unknown[] = []
     await withQueryReplies(
       q => {
         if (
@@ -281,7 +282,9 @@ describe('clearing a league schedule', () => {
             'pending'
           ])
           expect(q.parameters).deep.includes(['held', 'sent'])
-        } else if (q.sql.startsWith('delete from "team_events"'))
+        } else if (q.sql.startsWith('\n    with freed as ('))
+          settled.push(q.parameters[0])
+        else if (q.sql.startsWith('delete from "team_events"'))
           expect(q.parameters).deep.includes([
             'scheduler',
             'scheduler-next-week',
@@ -365,6 +368,8 @@ describe('clearing a league schedule', () => {
           ],
           ['regular', 'home']
         ])
+        // What the proposals named, once they are closed.
+        expect(settled).deep.equals([['hidden-home', 'hidden-away', 'a', 'b']])
         expect(notice.mock.callCount()).equals(0)
       }
     )

@@ -24,9 +24,11 @@ import {
   recordExternalId
 } from '../db/externalIds'
 import { gameHasPlays } from '../games/fenceDistance'
+import { settlePlaceholders } from '../games/openSides'
 import { scoredInTeamStation } from '../games/opponentFixed'
 import { retargetGameTeams } from '../games/retargetTeams'
 import { maySwapSides, swapGameSides } from '../games/swapSides'
+import { realClock } from '../groups/requests'
 import { currentActor, requireGroupAdmin } from '../groups/rights'
 import { teamDivisionForGame } from '../seasons/teamDivision'
 import { notifyGameChange, notifyPlaysChanged } from '../socket/gameChanges'
@@ -38,6 +40,7 @@ import { isUndeterminedName, teamNameKey } from '../teams/teamNames'
 import { recheckUmpireAssignments } from '../umpires/assignments'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
 import { materialGame, requireImmediateGameConsent } from './gameApprovals'
+import { supersedeGameRequests } from './supersedeGameRequests'
 
 /**
  * Who may write a team's schedule, and into which divisions.
@@ -94,10 +97,12 @@ export async function scheduleRights(
 /** Whether these rights may schedule `teamId`'s games in `divisionId`. */
 export function mayScheduleIn(
   rights: ScheduleRights,
-  teamId: string,
+  /** Null for an open side, which only its division or a site admin speaks for. */
+  teamId: string | null,
   divisionId: string | null
 ): boolean {
-  if (rights.siteAdmin || rights.teamAdminIds.has(teamId)) return true
+  if (rights.siteAdmin || (teamId != null && rights.teamAdminIds.has(teamId)))
+    return true
   return divisionId != null && rights.divisionIds.has(divisionId)
 }
 
@@ -122,8 +127,9 @@ class RowError extends Error {
 
 interface HeldGame {
   id: string
-  home_team_id: string
-  away_team_id: string
+  /** Null for an open side, whose team is not known yet. */
+  home_team_id: string | null
+  away_team_id: string | null
   division_id: string | null
   start_at: Date
   venue: string | null
@@ -288,6 +294,28 @@ export async function scheduleGames(
                   revised
                 ]
           )
+          // Cancelled, or given another opponent: a change of the game still
+          // waiting for approval can no longer be accepted, and holds no
+          // team. After the consent, which asks whoever kept the opponent as
+          // the row found it.
+          const previous = fresh.previous
+          if (previous != null) {
+            const had = [previous.homeTeamId, previous.awayTeamId]
+            const letsGo =
+              (game.status === 'cancelled' &&
+                previous.status !== 'cancelled') ||
+              had.some(
+                id =>
+                  id != null &&
+                  id !== game.home_team_id &&
+                  id !== game.away_team_id
+              )
+            if (letsGo)
+              await settlePlaceholders(trx, [
+                ...had,
+                ...(await supersedeGameRequests(trx, [game.id], realClock))
+              ])
+          }
           await recheckUmpireAssignments(trx, applied.gameId)
           await trx
             .insertInto('audit_log')
@@ -403,6 +431,7 @@ async function applyRow(
       context.withdrawn = systemCancelled(held.cancellation_reason)
       context.previousCross = held.cross_division_id
       context.previous = {
+        // `null` for an open side, as `materialGame` carries it.
         homeTeamId: held.home_team_id,
         awayTeamId: held.away_team_id,
         divisionId: held.division_id,
@@ -420,7 +449,13 @@ async function applyRow(
         )
       }
       mustMaySchedule(context, held.division_id)
+      // A game whose opponent is not known yet keeps its open side: the row
+      // is answered by its other fields, as a row naming an undecided
+      // opponent is.
+      const heldOpponent =
+        held.home_team_id === teamId ? held.away_team_id : held.home_team_id
       if (
+        heldOpponent != null &&
         opponentKey != null &&
         row.opponent != null &&
         !('name' in row.opponent && isUndeterminedName(row.opponent.name))
@@ -431,10 +466,7 @@ async function applyRow(
         // opponent's id. Asked before the opponent can change, so a game
         // TeamStation scored records it too.
         const holder = await idHolder(trx, opponentKey)
-        const opponent = await followMerges(
-          trx,
-          held.home_team_id === teamId ? held.away_team_id : held.home_team_id
-        )
+        const opponent = await followMerges(trx, heldOpponent)
         if (
           holder.free &&
           (await isExternal(trx, opponent)) &&
@@ -778,19 +810,20 @@ async function updateHeld(
     exhibition?: boolean
     timezone?: string
   } = {}
+  const otherSide =
+    game.home_team_id === sidesFor ? game.away_team_id : game.home_team_id
   if (
     sidesFor != null &&
     row.side != null &&
+    // An open side is left where it is, as its opponent is.
+    otherSide != null &&
     (game.home_team_id === sidesFor) !== (row.side === 'home') &&
     (await maySwapSides(trx, {
       id: held.id,
       currentPlay: game.currentPlay,
       status: game.status
     })) &&
-    (await isExternal(
-      trx,
-      game.home_team_id === sidesFor ? game.away_team_id : game.home_team_id
-    ))
+    (await isExternal(trx, otherSide))
   ) {
     await swapGameSides(trx, held.id)
     swapped = true
@@ -964,6 +997,8 @@ async function changeOpponent(
     .executeTakeFirstOrThrow()
   const storedOpponent =
     game.home_team_id === teamId ? game.away_team_id : game.home_team_id
+  // An open side stays open: the schedule importer never names its team.
+  if (storedOpponent == null) return false
   const opponentId = await followMerges(trx, storedOpponent)
   const current = await trx
     .selectFrom('teams')
@@ -1048,8 +1083,9 @@ async function isNamed(
 }
 
 /**
- * Whether a team plays any game the scheduling team does not: then other
- * schedules share it, and one schedule's name for it is not everybody's.
+ * Whether a team plays any game the scheduling team does not, a game whose
+ * other side is still open (null) included: then other schedules share it,
+ * and one schedule's name for it is not everybody's.
  */
 async function playsOthers(
   trx: Transaction<Database>,
@@ -1065,8 +1101,8 @@ async function playsOthers(
           eb('home_team_id', '=', externalTeamId),
           eb('away_team_id', '=', externalTeamId)
         ]),
-        eb('home_team_id', '!=', teamId),
-        eb('away_team_id', '!=', teamId)
+        eb('home_team_id', 'is distinct from', teamId),
+        eb('away_team_id', 'is distinct from', teamId)
       ])
     )
     .limit(1)
@@ -1222,7 +1258,11 @@ async function mustHaveNoTwin(
  */
 async function repointOpponent(
   trx: Transaction<Database>,
-  game: { id: string; home_team_id: string; away_team_id: string },
+  game: {
+    id: string
+    home_team_id: string | null
+    away_team_id: string | null
+  },
   oldTeamId: string,
   newTeamId: string
 ): Promise<void> {

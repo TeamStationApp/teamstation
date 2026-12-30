@@ -292,7 +292,7 @@ describe('a team a division manages plays in it', function () {
       })
     })
 
-    it('and nowhere else: one place in the server inserts it, and two development worlds of teams that play already', () => {
+    it('and nowhere else: one place in the server inserts it, but for the placeholder of an open side, which no division manages, and two development worlds of teams that play already', () => {
       const root = join(process.cwd(), 'src/server')
       const writers = readdirSync(root, { recursive: true, encoding: 'utf8' })
         .filter(path => path.endsWith('.ts') && !path.endsWith('.test.ts'))
@@ -304,6 +304,7 @@ describe('a team a division manages plays in it', function () {
       expect(writers).to.have.members([
         'dev/fixtures/playerLayouts.ts',
         'dev/fixtures/scoringGame.ts',
+        'games/openSides.ts',
         'groups/participation.ts'
       ])
     })

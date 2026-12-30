@@ -23,8 +23,11 @@ export interface TeamDivision {
  * again, and one that is active keeps its row as it is.
  *
  * This is the only code that adds management, but for two development worlds
- * whose teams play in the division already. It runs in the caller's
- * transaction, under the `creation:parent-graph` lock the caller holds.
+ * whose teams play in the division already. The placeholder of a game's open
+ * side is no managed team: `fillOpenSides` puts it under the game's division
+ * for the division's roles alone, and it plays in none. This runs in the
+ * caller's transaction, under the `creation:parent-graph` lock the caller
+ * holds.
  */
 export async function addManagement(
   trx: Kysely<Database>,
@@ -148,7 +151,7 @@ export async function refuseManagementConflict(
  *
  * Every read is by the two groups' ids, whatever the node holds, and so is
  * every read of the triggers its writes fire: taking a parent link away does
- * not run `creation_check_parents`, which reads them all. It runs in the
+ * not run `creation_check_parents`, whose rules it cannot break. It runs in the
  * caller's transaction, under the `creation:parent-graph` lock the caller
  * holds, which every pick, board and group write waits for.
  */

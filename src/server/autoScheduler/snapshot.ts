@@ -23,9 +23,15 @@ import {
   leagueAvailability,
   type LeagueFieldWindows
 } from '../../common/leagueFieldWindows'
+import { wireSideId } from '../../common/openSides'
 import type { ExistingGames, PreviewRun } from '../../common/schedulePreviews'
 import { asFieldSize, type FieldSize } from '../../common/venues'
 import type { Database } from '../db/database'
+import {
+  hasNamedSides,
+  isOpenSideTeam,
+  isTbdPlaceholder
+} from '../games/namedSides'
 import type { Clock } from '../groups/requests'
 import type { CrossoverFiling } from '../schedule/gameApprovals'
 import { scheduleSetup } from '../scheduler/setup'
@@ -96,10 +102,15 @@ export interface Snapshot {
     byVenue: boolean
     sizes: FieldSize[]
   }>
-  teams: Array<{ id: string; name: string }>
+  /** `tbd`: a TBD placeholder, which names its game's side and is no choice. */
+  teams: Array<{ id: string; name: string; tbd?: boolean }>
 }
 
-/** The teams these leagues have authority over: their own, and their divisions'. */
+/**
+ * The teams these leagues have authority over: their own, and their
+ * divisions'. Never the placeholder of a side that was open: its game stays
+ * when a build replaces the leagues' own games, as one with an open side does.
+ */
 export async function leagueTeamIds(
   db: Db,
   leagueIds: string[]
@@ -112,16 +123,19 @@ export async function leagueTeamIds(
   const managed = await db
     .selectFrom('division_team_parents')
     .innerJoin('divisions', 'divisions.id', 'division_team_parents.division_id')
+    .innerJoin('teams', 'teams.id', 'division_team_parents.team_id')
     .select('division_team_parents.team_id as id')
     .where('divisions.league_id', 'in', leagueIds)
+    .where(eb => eb.not(isOpenSideTeam()))
     .execute()
   return new Set([...own, ...managed].map(row => row.id))
 }
 
 interface GameRow {
   id: string
-  home_team_id: string
-  away_team_id: string
+  /** Null for an open side, which holds no team's time. */
+  home_team_id: string | null
+  away_team_id: string | null
   division_id: string | null
   cross_division_id: string | null
   counts_in_both: boolean
@@ -244,8 +258,8 @@ export async function pendingSchedulerProposals(
       key: terms.proposedGameId,
       divisionId: terms.game.divisionId,
       crossDivisionId: terms.crossDivisionId ?? null,
-      homeTeamId: terms.game.homeTeamId,
-      awayTeamId: terms.game.awayTeamId,
+      homeTeamId: wireSideId(terms.game.homeTeamId),
+      awayTeamId: wireSideId(terms.game.awayTeamId),
       exhibition:
         terms.crossDivisionId == null && (terms.game.exhibition ?? false),
       fieldId: terms.game.fieldId ?? null,
@@ -505,6 +519,8 @@ export async function snapshot(
       ? games
           .filter(
             game =>
+              // A game with an open side is no own teams' game to replace.
+              hasNamedSides(game) &&
               upcoming(game, now) &&
               (game.cross_division_id == null ||
                 (inRun.has(game.division_id ?? '') &&
@@ -532,9 +548,10 @@ export async function snapshot(
         )
     )
   )
+  // An open side is no team of a group, so its game stays as it was made.
   const counts = (game: GameRow): boolean => {
-    const home = groupOfTeam.get(game.home_team_id)
-    const away = groupOfTeam.get(game.away_team_id)
+    const home = groupOfTeam.get(wireSideId(game.home_team_id))
+    const away = groupOfTeam.get(wireSideId(game.away_team_id))
     return (
       !game.exhibition ||
       game.cross_division_id != null ||
@@ -588,8 +605,9 @@ export async function snapshot(
           {
             key: game.id,
             divisionId: game.division_id!,
-            homeTeamId: game.home_team_id,
-            awayTeamId: game.away_team_id,
+            // An open side holds no team's time: `''` is no team of the run.
+            homeTeamId: wireSideId(game.home_team_id),
+            awayTeamId: wireSideId(game.away_team_id),
             exhibition: !counts(game),
             fieldId: game.field_id,
             size: sizeOf(game.field_size),
@@ -632,8 +650,8 @@ export async function snapshot(
             .map(game => ({
               key: `replaced:${game.id}`,
               divisionId: game.division_id!,
-              homeTeamId: game.home_team_id,
-              awayTeamId: game.away_team_id,
+              homeTeamId: wireSideId(game.home_team_id),
+              awayTeamId: wireSideId(game.away_team_id),
               exhibition: game.exhibition
             }))
         ]
@@ -660,7 +678,7 @@ export async function snapshot(
       ...fixed.flatMap(game => [game.homeTeamId, game.awayTeamId]),
       ...(required ?? []).flatMap(game => [game.homeTeamId, game.awayTeamId])
     ])
-  ]
+  ].filter(teamId => teamId !== wireSideId(null))
   const avoidHeadCoachConflicts =
     request.avoidHeadCoachConflicts ??
     setups.every(setup => setup.avoidHeadCoachConflicts ?? true)
@@ -792,7 +810,7 @@ export async function snapshot(
   )
   const teams = await db
     .selectFrom('teams')
-    .select(['id', 'name'])
+    .select(['id', 'name', isTbdPlaceholder().as('tbd')])
     .where('id', 'in', teamIds.length === 0 ? [''] : teamIds)
     .orderBy('name')
     .orderBy('id')
@@ -847,7 +865,11 @@ export async function snapshot(
       byVenue: field.byVenue,
       sizes: field.sizes
     })),
-    teams
+    teams: teams.map(({ id, name, tbd }) => ({
+      id,
+      name,
+      ...(tbd && { tbd })
+    }))
   }
   bookings.push(...visitorClosures(snap))
   if (request.keep != null && request.keep.length > 0) {

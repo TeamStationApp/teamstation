@@ -11,6 +11,8 @@ import {
   asTeamSummary,
   TeamStationClient
 } from '../../common/api'
+import { byId, wentOut } from '../../test/motionDom'
+import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { HomeScreen } from './HomeScreen'
@@ -352,5 +354,60 @@ describe('HomeScreen', function () {
       }
     })
     expect(container.textContent).includes('The server is down')
+  })
+})
+
+describe('Home as another game becomes the recent one', function () {
+  it('changes both teams at once, with no fade and no Reveal', async function () {
+    const client = new TeamStationClient({ baseUrl: '/api/v1' })
+    client.home = async () => ({ teams: [], divisions: [], leagues: [] })
+    client.liveNow = async () => []
+    let shown = recent
+    client.recentGame = async () => shown
+    const notices = new ScreenNotices()
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => {
+      root?.render(
+        <ThemeProvider>
+          <NoticesProvider notices={notices}>
+            <GestureHandlerRootView>
+              <HomeScreen
+                client={client}
+                now={() => STARTED + HOUR}
+                onOpenTeam={() => undefined}
+                onOpenDivision={() => undefined}
+                onOpenGame={() => undefined}
+              />
+            </GestureHandlerRootView>
+          </NoticesProvider>
+        </ThemeProvider>
+      )
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    const old = ['Amber Gardens', 'Badgers (Ripken)'].map(name => {
+      const node = leaf(host!, name)
+      expect(node, name).not.equals(undefined)
+      return node!
+    })
+    shown = {
+      ...recent,
+      id: 'gam_oct5',
+      homeTeamId: 'tem_owls',
+      homeTeamName: 'Demo Owls',
+      awayTeamId: 'tem_comets',
+      awayTeamName: 'Demo Comets',
+      awayLogoUrl: null
+    }
+    await notices.notify()
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 40))
+    })
+    for (const node of old) expect(wentOut(node)).equals(false)
+    for (const name of ['Demo Owls', 'Demo Comets'])
+      expect(leaf(host, name)?.style.animationName, name).equals('')
+    for (const place of ['meta', 'stats', 'replay-place', 'side-status'])
+      expect(byId(`game-hero-${place}`), place).equals(null)
   })
 })

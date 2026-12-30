@@ -4,6 +4,7 @@ import { type Kysely, type Selectable, sql } from 'kysely'
 
 import { badRequest, conflict } from '../../common/errors'
 import type { GameRequestTerms } from '../../common/gameApprovals'
+import { namedTeamIds } from '../../common/openSides'
 import type { ClearReview, ClearSelection } from '../../common/scheduleClearing'
 import { adminScopes } from '../access'
 import type { Actor } from '../auth/sessions'
@@ -12,14 +13,18 @@ import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { withRolesRead } from '../db/readOnce'
 import { runsOf } from '../db/runs'
+import { settlePlaceholders } from '../games/openSides'
 import { type Clock, realClock } from '../groups/requests'
 import { canScheduleFor } from '../groups/rights'
 import { divisionGameConsent } from '../schedule/divisionGameConsent'
 import {
   approvingTeams,
-  canWithdrawGameRequest,
-  noteProposalScheduleScopes
+  canWithdrawGameRequest
 } from '../schedule/gameApprovals'
+import {
+  noteProposalScheduleScopes,
+  requestedSides
+} from '../schedule/supersedeGameRequests'
 import { divisionRows } from '../scheduler/setup'
 import { noteScopeChange } from '../socket/syncRevision'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
@@ -29,6 +34,17 @@ import { resolveListed } from './publish'
 import { markSchedulesChanged } from './scheduleChanges'
 
 type Db = Kysely<Database>
+
+/** Whether the actor schedules for a named team of the game; an open side has none. */
+async function schedulesNamedTeam(
+  trx: Db,
+  actor: Actor,
+  game: { home_team_id: string | null; away_team_id: string | null }
+): Promise<boolean> {
+  for (const id of namedTeamIds(game.home_team_id, game.away_team_id))
+    if (await canScheduleFor(trx, actor, { kind: 'team', id })) return true
+  return false
+}
 
 /** A crossover that is not this person's to clear, and the other league. */
 interface Left {
@@ -133,14 +149,7 @@ async function selectedGames(
       }
       if (
         (await divisionGameConsent(trx, actor, sides)) ||
-        (await canScheduleFor(trx, actor, {
-          kind: 'team',
-          id: sides.homeTeamId
-        })) ||
-        (await canScheduleFor(trx, actor, {
-          kind: 'team',
-          id: sides.awayTeamId
-        }))
+        (await schedulesNamedTeam(trx, actor, game))
       )
         ids.push(game.id)
     }
@@ -406,8 +415,9 @@ export async function clearSchedule(
               terms.game.divisionId != null
             ) {
               const { homeTeamId, awayTeamId, divisionId } = terms.game
-              tally(tallies, homeTeamId, divisionId)
-              tally(tallies, awayTeamId, terms.crossDivisionId ?? divisionId)
+              if (homeTeamId != null) tally(tallies, homeTeamId, divisionId)
+              if (awayTeamId != null)
+                tally(tallies, awayTeamId, terms.crossDivisionId ?? divisionId)
             }
           }
           if (terms.game.fieldId != null) affectedFields.add(terms.game.fieldId)
@@ -449,6 +459,7 @@ export async function clearSchedule(
           .where('id', '=', anyOf(requestIds))
           .where('status', '=', 'pending')
           .execute()
+      await settlePlaceholders(trx, requestedSides(requests), clock)
       if (removed.length > 0 || requestIds.length > 0) {
         const listed = await trx
           .selectFrom('schedule_preview_games')

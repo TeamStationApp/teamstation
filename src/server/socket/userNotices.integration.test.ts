@@ -3,9 +3,9 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
 import { expect } from 'chai'
-import type { Kysely } from 'kysely'
+import { Kysely, PostgresDialect } from 'kysely'
 import { after, before, describe, it } from 'mocha'
-import { Pool } from 'pg'
+import { Client, Pool } from 'pg'
 import WebSocket from 'ws'
 
 import {
@@ -13,6 +13,7 @@ import {
   type GameSocketReply
 } from '../../common/gameSocket'
 import { makeId } from '../../common/ids'
+import { SCORING_FEATURES } from '../../common/scoring/actions'
 import { userIdOfGumbo } from '../../common/userId'
 import { migrations } from '../../migrate/migrations'
 import { migrateUp } from '../../migrate/runner'
@@ -21,7 +22,8 @@ import { mintUserId } from '../../test/historicalUserIds'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { hashToken } from '../auth/tokens'
 import { FEED_APPLICATION_NAME } from '../changeFeed/postgresFeed'
-import { type Database, makeDatabase } from '../db/database'
+import { type Database, makeDatabase, makePool } from '../db/database'
+import { fillOpenSides } from '../games/openSides'
 import { attachGameSocket, type GameSocketHandle } from './gameSocket'
 import { announceNotedScopes } from './syncRevision'
 import { publishUserNotice } from './userNotices'
@@ -59,6 +61,8 @@ describe('refresh notices on the game socket', function () {
   const handles: GameSocketHandle[] = []
   const urls: string[] = []
   const listeners: Listener[] = []
+  /** Databases a case opened beside `db`. */
+  const databases: Array<Kysely<Database>> = []
 
   const taken = new Set<number>()
   const mint = (): { userId: number; legacyId: string } => {
@@ -267,6 +271,7 @@ describe('refresh notices on the game socket', function () {
         })
         server.closeAllConnections()
       })
+    for (const database of databases) await database.destroy()
     await db?.destroy()
     await admin?.query(`drop database if exists ${scratchName} with (force)`)
     await admin?.end()
@@ -837,5 +842,227 @@ describe('refresh notices on the game socket', function () {
     await publishUserNotice(db, [idOf(member)], 'badge')
     await settled()
     expect(told(seeing, after, 'badge')).equals(false)
+  })
+
+  it('tells a filled game’s division and league scorekeepers alone, in as many queries however many phones are connected', async () => {
+    // A division's roles reach its teams through `division_team_parents`.
+    await db
+      .insertInto('system_settings')
+      .values({ key: 'creation.hierarchyReady', value: true })
+      .onConflict(oc => oc.column('key').doUpdateSet({ value: true }))
+      .execute()
+    const statements: string[] = []
+    const logged = new Kysely<Database>({
+      dialect: new PostgresDialect({ pool: makePool(scratchUrl) }),
+      log: event => {
+        if (event.level === 'query') statements.push(event.query.sql)
+      }
+    })
+    databases.push(logged)
+    const server = createServer()
+    const handle = attachGameSocket(server, logged, scratchUrl, {
+      pingMs: 60_000,
+      stopSignals: null,
+      resyncSpreadMs: 0,
+      screenNoticeSpreadMs: 0,
+      fanout: { coalesceMs: 20, log: () => undefined },
+      screenScopes: { coalesceMs: 40, log: () => undefined },
+      log: () => undefined
+    })
+    // Closed with the others, so its phones let go first.
+    servers.push(server)
+    handles.push(handle)
+    await handle.fanout.listening
+    await handle.screenScopes.listening
+    await new Promise<void>(resolve => {
+      server.listen(0, '127.0.0.1', resolve)
+    })
+    const worker =
+      urls.push(
+        `ws://127.0.0.1:${(server.address() as AddressInfo).port}/socket`
+      ) - 1
+    await wait(300)
+    /** A person with a phone that follows their offline games. */
+    const phoneOf = async (
+      role?: 'division' | 'league',
+      scopeId?: string
+    ): Promise<{ id: string; phone: Listener }> => {
+      const person = mint()
+      const at = new Date()
+      await insertFixtureUsers(db, {
+        id: person.userId,
+        legacyId: person.legacyId,
+        display_name: `User ${person.userId}`
+      })
+      const token = `tok_notice_${person.userId}_`.padEnd(34, '0')
+      await db
+        .insertInto('auth_sessions')
+        .values({
+          id: `ses_${token}`,
+          user_id: idOf(person),
+          token_hash: hashToken(token),
+          created_at: at,
+          expires_at: new Date(at.getTime() + 3_600_000)
+        })
+        .execute()
+      if (role != null)
+        await db
+          .insertInto('scope_roles')
+          .values({
+            id: randomUUID(),
+            user_id: idOf(person),
+            scope_type: role,
+            scope_id: scopeId!,
+            role: 'scorekeeper',
+            granted_by: idOf(member)
+          })
+          .execute()
+      const phone = await listen(token, worker)
+      await ask(phone, { type: 'subscribe', topic: 'offlineSet' })
+      return { id: idOf(person), phone }
+    }
+    // A division and league of their own, so no earlier case's role reaches it.
+    const ownLeague = makeId('league')
+    const ownDivision = makeId('division')
+    await db
+      .insertInto('leagues')
+      .values({ id: ownLeague, name: 'Demo League' })
+      .execute()
+    await db
+      .insertInto('divisions')
+      .values({
+        id: ownDivision,
+        name: 'Demo Division',
+        league_id: ownLeague,
+        year: 2027,
+        starts_on: '2027-01-01',
+        ends_on: '2027-12-31'
+      })
+      .execute()
+    const divisionScorer = await phoneOf('division', ownDivision)
+    const leagueScorer = await phoneOf('league', ownLeague)
+    const scorers = [divisionScorer.phone, leagueScorer.phone]
+    const others: Listener[] = []
+    /** How often each phone is told, and the queries, while `work` runs. */
+    const during = async (
+      work: () => Promise<unknown>
+    ): Promise<{ scorers: number[]; others: number; queries: number }> => {
+      await settled()
+      const from = new Map(
+        [...scorers, ...others].map(phone => [phone, phone.frames.length])
+      )
+      statements.length = 0
+      await work()
+      await settled()
+      const times = (phone: Listener): number =>
+        phone.frames
+          .slice(from.get(phone))
+          .filter(
+            frame =>
+              frame.type === 'userChanged' &&
+              (frame as { topic: string }).topic === 'offlineSet'
+          ).length
+      return {
+        scorers: scorers.map(times),
+        others: others.reduce((sum, phone) => sum + times(phone), 0),
+        queries: statements.length
+      }
+    }
+    const fill = async (): Promise<{
+      id: string
+      told: Awaited<ReturnType<typeof during>>
+    }> => {
+      const id = makeId('game')
+      await db
+        .insertInto('games')
+        .values({
+          id,
+          home_team_id: null,
+          away_team_id: null,
+          division_id: ownDivision,
+          start_at: new Date(Date.now() + 3_600_000)
+        })
+        .execute()
+      const scorer = { userId: divisionScorer.id, isAdmin: false, scopes: [] }
+      const told = await during(async () => {
+        const filled = await fillOpenSides(
+          logged,
+          id,
+          scorer,
+          undefined,
+          SCORING_FEATURES
+        )
+        expect(filled).not.equals(undefined)
+      })
+      return { id, told }
+    }
+    /** Every notice the database sends of what a phone may score. */
+    const sent: Array<{ t: string; u?: string[]; l?: boolean }> = []
+    const ear = new Client({ connectionString: scratchUrl })
+    await ear.connect()
+    ear.on('notification', ({ payload }) => {
+      const notice = JSON.parse(payload!) as (typeof sent)[number]
+      if (notice.t === 'offlineSet') sent.push(notice)
+    })
+    await ear.query('listen user_notices')
+    let many: Awaited<ReturnType<typeof fill>>
+    try {
+      // Once first, so what a worker keeps is kept for both sizes.
+      await fill()
+      while (others.length < 2) others.push((await phoneOf()).phone)
+      const few = await fill()
+      while (others.length < 40) others.push((await phoneOf()).phone)
+      await settled()
+      sent.length = 0
+      many = await fill()
+      expect(few.told.queries).greaterThan(0)
+      expect(many.told.queries).equals(few.told.queries)
+      for (const { told } of [few, many]) {
+        for (const times of told.scorers) expect(times).greaterThan(0)
+        expect(told.others).equals(0)
+      }
+    } finally {
+      await ear.end()
+    }
+    // Both placeholders' one notice names the two scorekeepers, each once,
+    // and nothing asks every phone to read its roles again.
+    expect(
+      sent.flatMap(({ u }) => (u == null ? [] : [[...u].sort()]))
+    ).deep.equals([[divisionScorer.id, leagueScorer.id].sort()])
+    expect(sent.filter(({ l }) => l === true)).deep.equals([])
+
+    // Moved, then cancelled: each reaches the two, who score it by the
+    // placeholders' division alone.
+    for (const change of [
+      { start_at: new Date(Date.now() + 7_200_000) },
+      { status: 'cancelled' as const }
+    ]) {
+      const changed = await during(
+        async () =>
+          await db
+            .updateTable('games')
+            .set(change)
+            .where('id', '=', many.id)
+            .execute()
+      )
+      for (const times of changed.scorers) expect(times).greaterThan(0)
+      expect(changed.others).equals(0)
+    }
+
+    // A full team an administrator puts under the division still tells its
+    // scorekeepers.
+    const linked = makeId('team')
+    await db
+      .insertInto('teams')
+      .values({ id: linked, name: 'Demo Owls', league_id: ownLeague })
+      .execute()
+    const joined = await during(
+      async () =>
+        await db
+          .insertInto('division_team_parents')
+          .values({ division_id: ownDivision, team_id: linked })
+          .execute()
+    )
+    for (const times of joined.scorers) expect(times).greaterThan(0)
   })
 })

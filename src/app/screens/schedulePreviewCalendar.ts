@@ -162,7 +162,8 @@ function teamLabels({
 /**
  * The Teams and Fields rows under a division: its participants (every
  * active team), and the fields its games are on. With no division, every
- * team and every field.
+ * team but a TBD placeholder, which only names its game's side, and every
+ * field.
  */
 export function filterChoices(
   preview: PreviewChoices,
@@ -174,7 +175,9 @@ export function filterChoices(
   const names = teamLabels(preview)
   const teams =
     division == null
-      ? preview.teams.map(({ id }) => ({ id, label: names.get(id)! }))
+      ? preview.teams
+          .filter(({ tbd }) => tbd !== true)
+          .map(({ id }) => ({ id, label: names.get(id)! }))
       : division.participants.map(id => ({
           id,
           label: names.get(id) ?? 'A team'

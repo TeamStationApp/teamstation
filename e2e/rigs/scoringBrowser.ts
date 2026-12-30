@@ -8,6 +8,7 @@ import {
   type RosterEntry,
   TeamStationClient
 } from '../../src/common/api'
+import { wireSideId, withNamedSides } from '../../src/common/openSides'
 import type { ScoringAction } from '../../src/common/scoring/actions'
 import { ScoringSession } from '../../src/common/scoring/session'
 import { startingSetup, teamsOf } from '../../src/common/scoring/startingSetup'
@@ -182,7 +183,7 @@ export class ScoringStack {
     actions: ScoringAction[] | ((game: GameState) => ScoringAction[])
   ): Promise<ScoringSession> {
     const client = await this.clientOf(world, 'scorekeeper')
-    const game = await client.game(world.gameId)
+    const game = withNamedSides(await client.game(world.gameId))
     // An outside opponent has no roster or default to read: none, as the
     // scoring screen takes it.
     const roster = async (teamId: string): Promise<RosterEntry[]> =>
@@ -239,8 +240,8 @@ export class ScoringStack {
     const client = await this.clientOf(world, who)
     const state = await client.gameScheduling(world.gameId)
     const [home, away] = await Promise.all([
-      client.group({ kind: 'team', id: state.game.homeTeamId }),
-      client.group({ kind: 'team', id: state.game.awayTeamId })
+      client.group({ kind: 'team', id: wireSideId(state.game.homeTeamId) }),
+      client.group({ kind: 'team', id: wireSideId(state.game.awayTeamId) })
     ])
     const draft = swapSides(
       loadedGameDraft(

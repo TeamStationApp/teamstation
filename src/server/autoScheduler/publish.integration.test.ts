@@ -12,6 +12,7 @@ import {
   wallInstant,
   weekdayOf
 } from '../../common/fieldAvailability'
+import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from '../../common/gameSocket'
 import { gameCalendarDay } from '../../common/gameTime'
 import { makeId } from '../../common/ids'
 import {
@@ -22,6 +23,7 @@ import {
   type SchedulePreview
 } from '../../common/schedulePreviews'
 import { buildSchedule, engineResult } from '../../common/scheduler/engine'
+import { SCORING_FEATURES } from '../../common/scoring/actions'
 import { TEAM_TINTS } from '../../common/teamTints'
 import { userIdOfGumbo } from '../../common/userId'
 import type { WindowPeriod } from '../../common/windowPeriods'
@@ -40,7 +42,7 @@ import {
   G1,
   seedHarborField
 } from '../../test/autoSchedulerFixture'
-import { demoLocality } from '../../test/groupFixtures'
+import { actor, demoLocality } from '../../test/groupFixtures'
 import {
   type LeagueRunWorld,
   leagueRunWorld,
@@ -55,6 +57,7 @@ import { type Database, makePool } from '../db/database'
 import { makeNonce } from '../dev/fixtures/accounts'
 import { NODE_SETTINGS } from '../dev/fixtures/nodeSettings'
 import { runPackedLeague } from '../dev/fixtures/packedLeague'
+import { fillOpenSides } from '../games/openSides'
 import { swapGameSides } from '../games/swapSides'
 import { decideGameRequest } from '../schedule/gameApprovals'
 import { createTeam } from '../teams/createTeam'
@@ -1640,6 +1643,80 @@ describe('publishing a schedule preview', function () {
     )
   })
 
+  it('keeps a game scored against TBD, its lineup saved, when a build replaces the league’s games', async () => {
+    const { db, origin, tokens } = w.fx.f.h
+    const gameId = makeId('game')
+    await db
+      .insertInto('games')
+      .values({
+        id: gameId,
+        home_team_id: w.fx.teams.Foxes,
+        away_team_id: null,
+        division_id: w.fx.f.divisionA,
+        start_at: new Date('2027-04-17T18:00:00.000Z'),
+        end_at: new Date('2027-04-17T20:00:00.000Z'),
+        timezone: DIVISION_TIMEZONE,
+        status: 'scheduled'
+      })
+      .execute()
+    const filled = await fillOpenSides(
+      db,
+      gameId,
+      actor(101),
+      undefined,
+      SCORING_FEATURES
+    )
+    const lineups = `${origin}/api/v1/games/${gameId}/lineups`
+    const headers = {
+      authorization: `Bearer ${tokens.get(101)!}`,
+      [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
+    }
+    const { digest } = (await (await fetch(lineups, { headers })).json()) as {
+      digest: string
+    }
+    const saved = await fetch(lineups, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        side: 'away',
+        base: digest,
+        players: [],
+        battingOrder: [],
+        defense: {}
+      })
+    })
+    expect(saved.status, await saved.text()).equals(200)
+    // The game stays in a preview, its side named and no team to choose.
+    const side = filled!.after.away
+    const named = async (): Promise<unknown> =>
+      (await build({ mode: 'full', existing: 'workAround' })).body.teams.filter(
+        ({ id }) => id === side
+      )
+    expect(await named()).deep.equals([{ id: side, name: 'TBD', tbd: true }])
+    const rename = async (name: string): Promise<void> => {
+      await db
+        .updateTable('teams')
+        .set({ name })
+        .where('id', '=', side)
+        .execute()
+    }
+    await rename('Hawks')
+    expect(await named()).deep.equals([{ id: side, name: 'Hawks' }])
+    await rename('TBD')
+    const built = await build({ mode: 'full', existing: 'replace' })
+    expect(built.status).equals(201)
+    // G1 and the other of the league's own games, and not this one.
+    expect(built.body.replacing).equals(2)
+    expect((await publish(built.body.id)).body).include({ removed: 2 })
+    expect(
+      await db
+        .selectFrom('games')
+        .select(['status', 'away_team_id'])
+        .where('id', '=', gameId)
+        .executeTakeFirstOrThrow()
+    ).deep.equals({ status: 'scheduled', away_team_id: filled!.after.away })
+  })
+
   it('refuses a second open preview of the league once another is published, naming its waiting games too', async () => {
     const one = await build({ mode: 'full', existing: 'workAround' })
     const two = await build({ mode: 'full', existing: 'workAround' })
@@ -2430,6 +2507,12 @@ describe('packed league publish', function () {
   })
 })
 
+/** A game the Auto-Scheduler made names both its sides. */
+interface ScheduledSides {
+  home_team_id: string
+  away_team_id: string
+}
+
 describe('publishing a run of several leagues', function () {
   this.timeout(300000)
   const stamp = `${process.pid}_${Date.now()}`
@@ -2484,6 +2567,7 @@ describe('publishing a run of several leagues', function () {
         'away_team_id'
       ])
       .where('schedule_preview_id', '=', previewId)
+      .$narrowType<ScheduledSides>()
       .execute()
 
   it('files each league’s games in its divisions, and a crossover in its home team’s with its away team’s beside it', async () => {
@@ -2866,6 +2950,7 @@ describe('publishing a run of several leagues', function () {
       .where('schedule_preview_id', 'is not', null)
       .where('status', '=', 'scheduled')
       .orderBy('id')
+      .$narrowType<ScheduledSides>()
       .execute()
     const game = games.find(
       ({ home_team_id: home, away_team_id: away }) =>
@@ -3221,6 +3306,7 @@ describe('publishing a run of several leagues', function () {
       .where('division_id', '=', ids.westsideCurrentMajors)
       .where('cross_division_id', '=', ids.eastsideCurrentMajors)
       .orderBy('id')
+      .$narrowType<ScheduledSides>()
       .executeTakeFirstOrThrow()
     await db
       .updateTable('games')
@@ -3256,6 +3342,7 @@ describe('publishing a run of several leagues', function () {
       .where('division_id', '=', ids.westsideCurrentMajors)
       .where('cross_division_id', '=', ids.eastsideCurrentMajors)
       .orderBy('id')
+      .$narrowType<ScheduledSides>()
       .executeTakeFirstOrThrow()
     await db
       .updateTable('games')
@@ -3344,6 +3431,7 @@ describe('publishing a run of several leagues', function () {
           crossDivisionId
         )
         .orderBy('id')
+        .$narrowType<ScheduledSides>()
         .executeTakeFirstOrThrow()
       await atomic(db, async trx => {
         await lockPlayerEdits(trx)

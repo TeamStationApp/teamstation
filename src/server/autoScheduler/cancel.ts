@@ -1,7 +1,10 @@
 import type { Kysely } from 'kysely'
 
+import { namedTeamIds } from '../../common/openSides'
 import type { Database } from '../db/database'
+import { settlePlaceholders } from '../games/openSides'
 import type { Clock } from '../groups/requests'
+import { requestedSides } from '../schedule/supersedeGameRequests'
 import { notifyGameChanges } from '../socket/gameChanges'
 import { noteScopeChange } from '../socket/syncRevision'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
@@ -72,31 +75,44 @@ export async function cancelAsRescheduled(
     .execute()
   if (cancelled.length === 0) return []
   const ids = cancelled.map(game => game.id)
-  // A clearing supersedes only the request IDs bound to its confirmation.
-  if (reason !== 'cleared')
-    await trx
-      .updateTable('group_requests')
-      .set({
-        status: 'superseded',
-        resolved_at: clock.now(),
-        resolved_by: actorId
-      })
-      .where('kind', 'in', ['game', 'gameChange'])
-      .where('game_id', 'in', ids)
-      .where('status', '=', 'pending')
-      .execute()
+  // A clearing supersedes only the request IDs bound to its confirmation,
+  // and settles what those held itself.
+  const closed =
+    reason === 'cleared'
+      ? []
+      : await trx
+          .updateTable('group_requests')
+          .set({
+            status: 'superseded',
+            resolved_at: clock.now(),
+            resolved_by: actorId
+          })
+          .where('kind', 'in', ['game', 'gameChange'])
+          .where('game_id', 'in', ids)
+          .where('status', '=', 'pending')
+          .returning(['kind', 'terms'])
+          .execute()
+  await settlePlaceholders(
+    trx,
+    [
+      ...cancelled.flatMap(game => [game.home_team_id, game.away_team_id]),
+      ...requestedSides(closed)
+    ],
+    clock
+  )
   for (const game of cancelled) {
-    tally(tallies, game.home_team_id, game.division_id).removed++
-    tally(
-      tallies,
-      game.away_team_id,
-      game.cross_division_id ?? game.division_id
-    ).removed++
+    const teams = namedTeamIds(game.home_team_id, game.away_team_id)
+    for (const teamId of teams)
+      tally(
+        tallies,
+        teamId,
+        (teamId === game.away_team_id ? game.cross_division_id : null) ??
+          game.division_id
+      ).removed++
     // Cancelled, it leaves its teams' records and its division's schedule:
     // `noteGameFigures`, of the row as the update left it.
     noteScopeChange(trx, { gameId: game.id })
-    noteScopeChange(trx, { teamId: game.home_team_id })
-    noteScopeChange(trx, { teamId: game.away_team_id })
+    for (const teamId of teams) noteScopeChange(trx, { teamId })
     if (game.division_id != null)
       noteScopeChange(trx, { divisionId: game.division_id, ofGames: true })
     if (game.cross_division_id != null && game.counts_in_both)

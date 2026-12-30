@@ -76,6 +76,7 @@ const resolved = (details: Record<string, unknown>) => async () =>
   ({
     id: 'event',
     teamId: 'team',
+    teamIds: ['team'],
     field: null,
     venue: '',
     address,

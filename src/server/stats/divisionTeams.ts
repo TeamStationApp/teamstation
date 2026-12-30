@@ -7,6 +7,7 @@ import type {
 import { crossDivisionScope } from '../access'
 import type { Database } from '../db/database'
 import { isRealVideo } from '../db/realVideos'
+import { isOpenSideTeam, isTbdPlaceholder } from '../games/namedSides'
 import { visibleScheduleGame } from '../schedule/visibleGames'
 
 type Participant = DivisionTeam & {
@@ -39,7 +40,8 @@ function byDivision<R extends { division_id: string }>(
  * own division, where the game counts in both, and never in the one the game
  * is filed in. A team's `exhibition` flag is the one its division admin set. A
  * team's games are counted in one grouped read, so the list never reads the
- * divisions' game rows.
+ * divisions' game rows. The placeholder of a game scored against TBD is no
+ * team of the division; once renamed it is one its games are played against.
  */
 async function participantsOf(
   db: Kysely<Database>,
@@ -57,8 +59,10 @@ async function participantsOf(
   const parents = byDivision(
     await db
       .selectFrom('division_team_parents')
+      .innerJoin('teams', 'teams.id', 'division_team_parents.team_id')
       .select(['division_id', 'team_id'])
       .where('division_id', 'in', divisionIds)
+      .where(eb => eb.not(isOpenSideTeam()))
       .execute()
   )
   const flags = byDivision(
@@ -87,6 +91,8 @@ async function participantsOf(
       union all
       select cross_division_id, away_team_id, status, exhibition from games where cross_division_id = any(${divisionIds}::text[]) and counts_in_both
     ) sides
+    -- An open side is no participant.
+    where team_id is not null
     group by division_id, team_id
   `.execute(db)
   const played = byDivision(sides.rows)
@@ -111,6 +117,7 @@ async function participantsOf(
           ])
           .where('id', 'in', ids)
           .where('merged_into', 'is', null)
+          .where(eb => eb.not(isTbdPlaceholder()))
           .orderBy('name')
           .orderBy('id')
           .execute()
@@ -226,6 +233,10 @@ export async function divisionResults(
     .where('status', '=', 'final')
     .where('home_score', 'is not', null)
     .where('away_score', 'is not', null)
+    // A game with an open side has no result: it was never scored.
+    .where('home_team_id', 'is not', null)
+    .where('away_team_id', 'is not', null)
+    .$narrowType<{ homeTeamId: string; awayTeamId: string }>()
     .orderBy('start_at')
     .orderBy('id')
     .execute()
@@ -291,15 +302,19 @@ export async function divisionParticipantCounts(
     .union(
       db
         .selectFrom('division_team_parents')
+        .innerJoin('teams', 'teams.id', 'division_team_parents.team_id')
         .select(['division_id as divisionId', 'team_id as teamId'])
         .where('division_id', 'in', divisionIds)
+        .where(eb => eb.not(isOpenSideTeam()))
     )
     .union(
       db
         .selectFrom('games')
         .select(['division_id as divisionId', 'home_team_id as teamId'])
         .where('division_id', 'in', divisionIds)
-        .$narrowType<{ divisionId: string }>()
+        // An open side is no participant.
+        .where('home_team_id', 'is not', null)
+        .$narrowType<{ divisionId: string; teamId: string }>()
     )
     .union(
       db
@@ -307,7 +322,8 @@ export async function divisionParticipantCounts(
         .select(['division_id as divisionId', 'away_team_id as teamId'])
         .where('division_id', 'in', divisionIds)
         .where('cross_division_id', 'is', null)
-        .$narrowType<{ divisionId: string }>()
+        .where('away_team_id', 'is not', null)
+        .$narrowType<{ divisionId: string; teamId: string }>()
     )
     .union(
       db
@@ -315,7 +331,8 @@ export async function divisionParticipantCounts(
         .select(['cross_division_id as divisionId', 'away_team_id as teamId'])
         .where('cross_division_id', 'in', divisionIds)
         .where('counts_in_both', '=', true)
-        .$narrowType<{ divisionId: string }>()
+        .where('away_team_id', 'is not', null)
+        .$narrowType<{ divisionId: string; teamId: string }>()
     )
   const rows = await db
     .selectFrom(participants.as('participants'))
@@ -323,6 +340,7 @@ export async function divisionParticipantCounts(
     .select('participants.divisionId')
     .select(eb => eb.fn.countAll().as('teams'))
     .where('teams.merged_into', 'is', null)
+    .where(eb => eb.not(isTbdPlaceholder()))
     .groupBy('participants.divisionId')
     .execute()
   return new Map(

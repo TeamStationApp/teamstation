@@ -522,7 +522,7 @@ const DateWindowCard = React.memo(function DateWindowCard<
 interface WindowRowProps<W extends DateWindow>
   extends
     Omit<DateWindowCardProps<W>, 'window' | 'layout' | 'update' | 'remove'>,
-    Omit<LeavingEntry<HeldWindow<W>>, 'key'> {
+    Pick<LeavingEntry<HeldWindow<W>>, 'item' | 'shown' | 'fresh'> {
   /** Which window it is: `key` alone would not reach it. */
   id: string
   /** The whole card's move, while its height stays. */

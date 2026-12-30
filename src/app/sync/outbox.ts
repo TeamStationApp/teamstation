@@ -13,6 +13,7 @@ import {
 } from '../../common/eventTags'
 import type { CurrentPlay, GumboPlay } from '../../common/gumboPlay'
 import { playerAddToldWords } from '../../common/notifications'
+import { storedSideId } from '../../common/openSides'
 import {
   placeholderSuffix,
   placeholderTeamName
@@ -1297,6 +1298,41 @@ export class Outbox {
     // in flight, whose row holds the chain, it is queued at once, ahead of
     // anything queued after it.
     return await this.submitNow(call, handoff)
+  }
+
+  /**
+   * Sends `call` now or not at all: with no answer, a 5xx or a refusal it
+   * throws, the request is given up, and nothing of it is kept to be sent
+   * later. An answer is stored on the phone's documents as any send's is.
+   */
+  async sendUnqueued(call: QueuedCall): Promise<unknown> {
+    const request = new AbortController()
+    let answer: unknown
+    try {
+      answer = await this.options.send(
+        methodOf(call),
+        call.path,
+        sentWithoutStore(call),
+        undefined,
+        request.signal
+      )
+    } catch (error: unknown) {
+      request.abort()
+      throw error
+    }
+    const landing: Landing = { notices: [], reads: [] }
+    try {
+      const store = await this.options.store()
+      if (store != null && this.options.owns?.() !== false)
+        await store.atomically(async tx => {
+          await this.landed(tx, call, undefined, '', call.body, answer, landing)
+        })
+    } catch {
+      // Taken by the server all the same: the next read stores the game.
+    }
+    await this.told(landing)
+    this.wake(true)
+    return answer
   }
 
   /**
@@ -2713,10 +2749,11 @@ export class Outbox {
     side: 'away' | 'home',
     userId: string
   ): Promise<number | undefined> {
-    const teamId = game[side === 'home' ? 'homeTeamId' : 'awayTeamId']
+    // An open side has no roster on the phone.
+    const teamId = storedSideId(game[`${side}TeamId`])
     const guests = ((game.guestPlayers ?? {}) as Json)[side]
     const lists: Json[][] = [Array.isArray(guests) ? guests.filter(isJson) : []]
-    if (typeof teamId === 'string')
+    if (teamId != null)
       for (const key of [rosterKey(teamId), fullRosterKey(teamId)]) {
         const document = await tx.read(key)
         if (document != null) lists.push(listOf(document.body))
@@ -2934,8 +2971,8 @@ export class Outbox {
     for (const side of ['away', 'home'] as const) {
       const guests = ((game.guestPlayers ?? {}) as Json)[side]
       if (Array.isArray(guests)) lists.push(guests.filter(isJson))
-      const teamId = game[side === 'home' ? 'homeTeamId' : 'awayTeamId']
-      if (typeof teamId === 'string')
+      const teamId = storedSideId(game[`${side}TeamId`])
+      if (teamId != null)
         for (const key of [rosterKey(teamId), fullRosterKey(teamId)]) {
           const document = await tx.read(key)
           if (document != null) lists.push(listOf(document.body))

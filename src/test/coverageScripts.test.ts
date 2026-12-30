@@ -21,6 +21,28 @@ const {
 } = require('../../scripts/changed-line-check.cjs')
 const { nativeExcludes } = require('../../scripts/app-native-excludes.cjs')
 const swift = require('../../scripts/swift-changed-line-coverage.cjs')
+type RunCommand = (command: string, args: string[]) => { status: number }
+const appGate: {
+  main: (io: {
+    run: RunCommand
+    report: string
+    chunkDir: string
+    jobs: number
+    say: (line: string) => void
+    source: () => string
+  }) => Promise<number>
+} = require('../../scripts/app-changed-coverage.mjs')
+const combinedGate: {
+  main: (
+    argv: string[],
+    io: { run: RunCommand; out: string; source: () => string }
+  ) => number
+} = require('../../scripts/tbd-opponent-coverage.mjs')
+const {
+  stampCoverage
+}: {
+  stampCoverage: (map: string, source: string) => void
+} = require('../../scripts/coverage-source.mjs')
 
 /**
  * `changed-line-check.cjs`'s `main`, with a fake `run` handing it canned
@@ -948,6 +970,91 @@ describe('the app coverage gate', function () {
     expect(script).matches(/'--timeout',\s+'60000',\s+'--exit'/)
   })
 
+  /**
+   * The gate over `chunks`, each command answering as `statusOf` says. What it
+   * prints is kept: a `failed:` line in this suite's own output reads as a
+   * failed test group to whoever parses it.
+   */
+  async function appRun(
+    chunks: string[],
+    statusOf: (command: string, args: string[]) => number = () => 0
+  ): Promise<{
+    code: number
+    calls: string[][]
+    specs: string[]
+    said: string[]
+    stamp: string | undefined
+  }> {
+    const dir = mkdtempSync(join(tmpdir(), 'app-changed-coverage-'))
+    const calls: string[][] = []
+    const said: string[] = []
+    const code = await appGate.main({
+      run: (command, args) => {
+        calls.push([command, ...args])
+        if (args[0] === 'scripts/build-scoring-tests.mjs')
+          writeFileSync(
+            join(dir, 'scoring-tests-chunks.json'),
+            JSON.stringify(chunks.map(file => ({ file, bytes: 1, files: [] })))
+          )
+        return { status: statusOf(command, args) }
+      },
+      report: join(dir, 'report'),
+      chunkDir: dir,
+      jobs: 2,
+      say: line => said.push(line),
+      source: () => 'this tree'
+    })
+    const [stamp] = globSync(join(dir, 'report', '*.source')).map(path =>
+      readFileSync(path, 'utf8')
+    )
+    const specs = calls
+      .filter(([command]) => command.endsWith('mocha'))
+      .map(call => call.filter((_, i) => call[i - 1] === '--spec').join(' '))
+    return { code, calls, specs, said, stamp }
+  }
+
+  it('runs one process per chunk', async function () {
+    const { code, calls, specs, stamp } = await appRun([
+      'a.cjs',
+      'b.cjs',
+      'c.cjs'
+    ])
+    expect(code).equals(0)
+    expect(stamp).equals('this tree')
+    expect(specs).deep.equals([
+      'src/app/**/*.test.ts',
+      'a.cjs',
+      'b.cjs',
+      'c.cjs'
+    ])
+    expect(calls[1].join(' ')).matches(/--chunk-bytes=[1-9]\d* --chunk-dir=/)
+  })
+
+  it('fails when any chunk fails, once every chunk has run and the lines are checked', async function () {
+    for (const failing of ['a.cjs', 'b.cjs', 'c.cjs']) {
+      const { code, calls, specs, said } = await appRun(
+        ['a.cjs', 'b.cjs', 'c.cjs'],
+        (_, args) => (args.includes(failing) ? 1 : 0)
+      )
+      expect(code, failing).equals(1)
+      expect(said).deep.equals([`failed: ${failing}: exit 1`])
+      expect(specs, failing).has.lengthOf(4)
+      expect(calls.at(-1)).includes('scripts/changed-line-check.cjs')
+    }
+  })
+
+  it('fails when a build, the report or the line check fails', async function () {
+    for (const step of [
+      'scripts/build-scoring-tests.mjs',
+      'report',
+      'scripts/changed-line-check.cjs'
+    ])
+      expect(
+        (await appRun(['a.cjs'], (_, args) => (args[0] === step ? 1 : 0))).code,
+        step
+      ).equals(1)
+  })
+
   it('treats a real-model eval as no source wherever it treats an integration file so', function () {
     const scripts = globSync('scripts/*.{mjs,cjs}')
     const pkg = readFileSync('package.json', 'utf8')
@@ -964,5 +1071,102 @@ describe('the app coverage gate', function () {
       if (/'\*\*\/\*\.integration\.(?:\*|ts)'/.test(text))
         expect(text, file).matches(/--exclude'?,?\s+'\*\*\/\*\.models\.ts'/)
     }
+  })
+})
+
+describe('the combined TBD-opponent coverage gate', function () {
+  /** An Istanbul map of one file with one statement, run `hits` times. */
+  function mapFile(
+    dir: string,
+    name: string,
+    path: string,
+    source: string | undefined = 'this tree'
+  ): string {
+    const at = { start: { line: 1, column: 0 }, end: { line: 1, column: 1 } }
+    const file = join(dir, name)
+    writeFileSync(
+      file,
+      JSON.stringify({
+        [path]: {
+          path,
+          statementMap: { 0: at },
+          fnMap: {},
+          branchMap: {},
+          s: { 0: 1 },
+          f: {},
+          b: {}
+        }
+      })
+    )
+    if (source !== undefined) stampCoverage(file, source)
+    return file
+  }
+
+  /** The gate over `argv`, and the files of the map it hands the line check. */
+  function combined(
+    dir: string,
+    argv: string[],
+    status = 0
+  ): { code: number; files: string[] } {
+    let files: string[] = []
+    const code = combinedGate.main(argv, {
+      run: (_, args) => {
+        const merged = args[args.indexOf('--coverage') + 1]
+        files = Object.keys(JSON.parse(readFileSync(merged, 'utf8')))
+        return { status }
+      },
+      out: join(dir, 'out'),
+      source: () => 'this tree'
+    })
+    return { code, files }
+  }
+
+  it('passes with two maps, takes a third, and fails as the line check does', function () {
+    const dir = mkdtempSync(join(tmpdir(), 'combined-coverage-'))
+    const server = mapFile(dir, 'server.json', '/repo/src/server/a.ts')
+    const app = mapFile(dir, 'app.json', '/repo/src/app/b.ts')
+    const browser = mapFile(dir, 'browser.json', '/repo/src/app/c.ts')
+    expect(combined(dir, [server, app])).deep.equals({
+      code: 0,
+      files: ['/repo/src/server/a.ts', '/repo/src/app/b.ts']
+    })
+    expect(combined(dir, [server, app, browser])).deep.equals({
+      code: 0,
+      files: [
+        '/repo/src/server/a.ts',
+        '/repo/src/app/b.ts',
+        '/repo/src/app/c.ts'
+      ]
+    })
+    expect(combined(dir, [server, app], 1).code).equals(1)
+  })
+
+  it('refuses a map counted on another source, or one that does not say', function () {
+    const dir = mkdtempSync(join(tmpdir(), 'combined-coverage-'))
+    const app = mapFile(dir, 'app.json', '/repo/src/app/b.ts')
+    const stale = mapFile(dir, 'old.json', '/repo/src/server/a.ts', 'old tree')
+    const unmarked = join(dir, 'unmarked.json')
+    writeFileSync(unmarked, '{}')
+    expect(() => combined(dir, [stale, app])).throws(
+      `${stale} was counted on another source`
+    )
+    expect(() => combined(dir, [app, unmarked])).throws(
+      `${unmarked} does not say what source it was counted on`
+    )
+  })
+
+  it('fails on a missing map, and on one map or four', function () {
+    const dir = mkdtempSync(join(tmpdir(), 'combined-coverage-'))
+    const map = mapFile(dir, 'server.json', '/repo/src/server/a.ts')
+    const missing = join(dir, 'missing.json')
+    for (const argv of [
+      [map, missing],
+      [map, map, missing]
+    ])
+      expect(() => combined(dir, argv)).throws(
+        `missing coverage map ${missing}`
+      )
+    for (const argv of [[map], [map, map, map, map]])
+      expect(() => combined(dir, argv)).throws('give the server and app')
   })
 })

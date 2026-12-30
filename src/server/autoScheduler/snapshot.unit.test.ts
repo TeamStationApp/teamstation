@@ -699,6 +699,22 @@ describe('the scheduler input of several leagues', () => {
     }
   })
 
+  it('counts a game with an open side in the division it is filed in, as a team of none of the run', async () => {
+    const { snap } = await multi({}, [
+      {
+        ...gameOf('gam_open', 'sea_west', ['tem_hawks', 'tem_rays']),
+        away_team_id: null
+      }
+    ])
+    expect(snap.engine.fixed).length(1)
+    expect(snap.engine.fixed[0]).deep.include({
+      key: 'gam_open',
+      divisionId: 'sea_west',
+      homeTeamId: 'tem_hawks',
+      awayTeamId: ''
+    })
+  })
+
   it('remembers how the games between divisions it places again were filed, and tells the device nothing of it', async () => {
     const moved = {
       ...crossover('gam_cross', 'sea_west'),

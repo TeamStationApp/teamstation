@@ -5,6 +5,7 @@ import { publicStaffName } from '../../common/publicStaffName'
 import { ROLES } from '../../common/roles'
 import { guardedPlayers, roleScopes } from '../access'
 import type { Database } from '../db/database'
+import { isTbdPlaceholder } from '../games/namedSides'
 import { publicFormats, publicNames } from '../groups/playerNamePrivacy'
 import { umpireLeagues } from '../umpires/schedule'
 import { runSpoken } from '../users/readerNames'
@@ -80,6 +81,7 @@ export async function userContext(
           .select(['id', 'name', 'short_name'])
           .where('id', 'in', teamIds)
           .where('merged_into', 'is', null)
+          .where(eb => eb.not(isTbdPlaceholder()))
           .orderBy('name')
           .limit(MAX_ITEMS)
           .execute()

@@ -9,8 +9,9 @@ import {
   coversGame,
   effectiveAvailability
 } from '../../common/fieldAvailability'
-import { calendarDateText } from '../../common/groupCreation'
+import { calendarDateText, type GroupRef } from '../../common/groupCreation'
 import { leagueAvailability } from '../../common/leagueFieldWindows'
+import { namedTeamIds, sideName } from '../../common/openSides'
 import {
   asFieldSize,
   asWeeklyHours,
@@ -67,6 +68,7 @@ type GameRow = Pick<
   | 'end_at'
   | 'home_team_id'
   | 'away_team_id'
+  | 'division_id'
   | 'timezone'
 >
 
@@ -472,6 +474,7 @@ const GAME_COLUMNS = [
   'end_at',
   'home_team_id',
   'away_team_id',
+  'division_id',
   'timezone'
 ] as const
 
@@ -509,8 +512,8 @@ const SAME_WARNING: Partial<Record<FieldWarningKind, FieldWarningKind>> = {
 
 /**
  * Brings the announced warnings of the games on these fields, and of any
- * other games named, up to date: a new warning is told to the staff of
- * both teams once, and a warning that has cleared is forgotten, so it is
+ * other games named, up to date: a new warning is told once to the staff of
+ * both teams, or of the division when both are TBD, and a warning that has cleared is forgotten, so it is
  * told again if it comes back. Runs in the transaction of the write that
  * changed the field or its games.
  *
@@ -675,10 +678,7 @@ export async function refreshFieldWarnings(
     // warnings, and the same teams play many of the games told.
     const recipients = await schedulingRecipientsEach(
       db,
-      telling.map(({ game }) => [
-        { kind: 'team', id: game.home_team_id },
-        { kind: 'team', id: game.away_team_id }
-      ])
+      telling.map(({ game }) => hearing(game))
     )
     const notices: Notice[] = []
     for (const [i, { game, warning }] of telling.entries())
@@ -686,7 +686,7 @@ export async function refreshFieldWarnings(
         type: 'fieldWarning',
         actorId: null,
         recipients: recipients[i],
-        title: `Field warning: ${names.get(game.away_team_id) ?? 'Away'} at ${names.get(game.home_team_id) ?? 'Home'}`,
+        title: `Field warning: ${sideName(names, game.away_team_id, 'Away')} at ${sideName(names, game.home_team_id, 'Home')}`,
         description: `${warning.message} ${eventLocalRange(
           game.start_at.toISOString(),
           game.end_at?.toISOString(),
@@ -699,6 +699,17 @@ export async function refreshFieldWarnings(
 }
 
 /**
+ * Whose schedulers hear of a game: its named teams', or, with both sides
+ * open, its division's, which alone hosts and changes it.
+ */
+function hearing(game: GameRow): GroupRef[] {
+  const teams = namedTeamIds(game.home_team_id, game.away_team_id)
+  if (teams.length === 0 && game.division_id != null)
+    return [{ kind: 'division', id: game.division_id }]
+  return teams.map(id => ({ kind: 'team', id }))
+}
+
+/**
  * The told games' teams' names, read once with the facts their recipients
  * are found by: each team's, and its custodian teams' a level at a time,
  * seeded as `teamFacts` reads them, so finding each game's staff reads no
@@ -707,12 +718,14 @@ export async function refreshFieldWarnings(
 async function toldTeams(
   db: Kysely<Database>,
   telling: Array<{ game: GameRow }>
-): Promise<Map<string, string>> {
-  const names = new Map<string, string>()
+): Promise<Record<string, string>> {
+  const names: Record<string, string> = {}
   const seen = new Set<string>()
   let teamIds = [
     ...new Set(
-      telling.flatMap(({ game }) => [game.home_team_id, game.away_team_id])
+      telling.flatMap(({ game }) =>
+        namedTeamIds(game.home_team_id, game.away_team_id)
+      )
     )
   ]
   while (teamIds.length > 0) {
@@ -732,7 +745,7 @@ async function toldTeams(
     for (const id of teamIds) {
       seen.add(id)
       const team = byId.get(id)
-      if (team != null && !names.has(id)) names.set(id, team.name)
+      if (team != null) names[id] = team.name
       await readOnce(db, `teams:${id}:facts`, async () =>
         team == null
           ? undefined
