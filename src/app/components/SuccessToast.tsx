@@ -68,12 +68,14 @@ export function noticeShift(at: {
   open: number
   /** The shift that puts its head at the window's top. */
   highest: number
+  /** What it stands in rises with the keyboard, and takes it along. */
+  carried?: boolean
 }): number {
   'worklet'
-  const lift = Math.min(
-    0,
-    at.height + (at.mounted - at.gap - at.rest) * at.open
-  )
+  const lift =
+    at.carried === true
+      ? 0
+      : Math.min(0, at.height + (at.mounted - at.gap - at.rest) * at.open)
   const place = Math.max(at.rest + lift, Math.min(at.rest, at.highest))
   return place + (at.reduced ? 0 : (1 - at.entered) * DROP)
 }
@@ -145,7 +147,8 @@ export function SuccessToast({
   notice,
   bannerHeight = 0,
   navigationHeight,
-  clear
+  clear,
+  carried = false
 }: {
   notice?: SuccessNotice
   navigationHeight?: number
@@ -156,6 +159,8 @@ export function SuccessToast({
    * the scene's foot (Search's dock), which the toast stands above.
    */
   clear?: number
+  /** What it stands in rises with the on-screen keyboard: it does not itself. */
+  carried?: boolean
 }): React.ReactElement | null {
   const theme = useTheme()
   const insets = useInsets()
@@ -205,6 +210,7 @@ export function SuccessToast({
           bottom={bottom}
           gap={noticeKeyboardGap(theme, Platform.OS)}
           keyboard={keyboard}
+          carried={carried}
           onGone={() => {
             gone(entry.key)
           }}
@@ -222,6 +228,7 @@ function ToastPill({
   bottom,
   gap,
   keyboard,
+  carried,
   onGone
 }: {
   notice: SuccessNotice
@@ -232,6 +239,8 @@ function ToastPill({
   /** The room it keeps over the keyboard. */
   gap: number
   keyboard: NoticeKeyboard
+  /** It leaves the keyboard to what it stands in. */
+  carried: boolean
   onGone: () => void
 }): React.ReactElement {
   const theme = useTheme()
@@ -288,12 +297,13 @@ function ToastPill({
             gap,
             height: height.value,
             open: open.value,
+            carried,
             highest: mounted + tall.value + top - windowHeight
           })
         }
       ]
     }),
-    [reduced, mounted, gap, top, windowHeight]
+    [reduced, mounted, gap, carried, top, windowHeight]
   )
   return (
     <Animated.View

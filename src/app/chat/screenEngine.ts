@@ -45,6 +45,8 @@ export type ChatScreenEngine = Pick<
       /** An engine without these two never holds a conversation back. */
       | 'doubtOf'
       | 'settled'
+      | 'live'
+      | 'keep'
     >
   > & {
     /**
