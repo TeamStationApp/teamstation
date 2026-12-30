@@ -37,6 +37,7 @@ describe('revealing a field above the keyboard', function () {
 
   before(async function () {
     swap('react-native', {
+      Dimensions: { get: () => ({ width: 390, height: 800 }) },
       Keyboard: {
         metrics: () => (top == null ? undefined : { screenY: top })
       }
@@ -53,12 +54,21 @@ describe('revealing a field above the keyboard', function () {
     top = 500
   })
   /** The space each scroll asked for, none for a field left alone. */
-  const asked = (input: Input | null): number[] => {
+  const asked = (
+    input: Input | null,
+    aim?: Reveal.RevealAim,
+    seen?: (y: number) => void
+  ): number[] => {
     const gaps: number[] = []
-    reveal.revealAboveKeyboard(input, (given, gap) => {
-      expect(given).equals(input)
-      gaps.push(gap)
-    })
+    reveal.revealAboveKeyboard(
+      input,
+      (given, gap) => {
+        expect(given).equals(input)
+        gaps.push(gap)
+      },
+      aim,
+      seen
+    )
     return gaps
   }
 
@@ -73,6 +83,30 @@ describe('revealing a field above the keyboard', function () {
     expect(asked(null)).deep.equals([])
     top = undefined
     expect(asked(field(700, 48))).deep.equals([])
+  })
+
+  it('keeps a field between the heads and the floor with no keyboard', () => {
+    top = undefined
+    const aim = { top: 0, under: 100, floor: 720 }
+    // React Native's sum then ends at the window's foot, 80 below the floor.
+    expect(asked(field(700, 48), aim)).deep.equals([KEYBOARD_GAP + 80])
+    expect(asked(field(60, 48), aim)).deep.equals([KEYBOARD_GAP + 80])
+    expect(asked(field(300, 48), aim)).deep.equals([])
+    // A keyboard that is up is where the field may reach.
+    top = 500
+    expect(asked(field(480, 48), aim)).deep.equals([KEYBOARD_GAP])
+  })
+
+  it('tells where the field was, scrolled or not', () => {
+    const places: number[] = []
+    const seen = (y: number): void => {
+      places.push(y)
+    }
+    asked(field(480, 48), {}, seen)
+    asked(field(100, 48), {}, seen)
+    top = undefined
+    asked(field(100, 48), {}, seen)
+    expect(places).deep.equals([480, 100])
   })
 
   it('scrolls a page by React Native’s sum, less where the page starts', () => {
