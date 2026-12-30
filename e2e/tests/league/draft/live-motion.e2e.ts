@@ -219,6 +219,47 @@ function belowPool(report: MotionReport, words: string): number[] {
 /** How far a row may go past its place, in px: a frame between two rows. */
 const MOST_PAST = 4
 
+/** Where the text `words` stood in the window in each frame of a check. */
+function inWindow(report: MotionReport, words: string): number[] {
+  const samples = samplesOf(report)
+  const tracks = [
+    ...tracksLabelled(samples, label => label.startsWith(words)).values()
+  ]
+  return samples.frames.flatMap((_, at) => {
+    const top = tracks.find(boxes => boxes[at] !== undefined)?.[at]?.[1]
+    return top === undefined ? [] : [top]
+  })
+}
+
+/** How far a series went beyond both where it began and where it ended. */
+const pastPlace = (places: number[]): number => {
+  const from = places[0]
+  const to = places[places.length - 1]
+  return Math.max(
+    0,
+    Math.max(...places) - Math.max(from, to),
+    Math.min(from, to) - Math.min(...places)
+  )
+}
+
+/**
+ * Checks that each of `rows` went from its place to its new one, in the
+ * window as a person sees it, and past neither.
+ */
+function straight(
+  run: MotionRun,
+  report: MotionReport,
+  label: string,
+  rows: string[]
+): void {
+  for (const words of rows) {
+    const past = pastPlace(inWindow(report, words))
+    run.log.push(`  ${words} went ${past.toFixed(1)} px past its place`)
+    writeFileSync(run.file, run.log.join('\n') + '\n')
+    expect(past, `${label}: ${words} past its place`).lte(MOST_PAST)
+  }
+}
+
 /** The most a series went back up, from the furthest down it had been. */
 const wentUp = (places: number[]): number => {
   let lowest = -Infinity
@@ -311,7 +352,7 @@ async function turnCard(ctx: HarnessContext): Promise<void> {
       await turnIs(run.web, 3, 'Draft Eagles')
       await atRest(run)
       await selecting(run, p[2].id)
-      await eased(
+      const confirmed = await eased(
         run,
         'card leaves after a confirmed pick',
         async () => {
@@ -334,10 +375,15 @@ async function turnCard(ctx: HarnessContext): Promise<void> {
           ]
         }
       )
+      if (!run.reduced)
+        straight(run, confirmed, 'a pick confirmed on the board', [
+          `2. ${first(p[1].name)}`,
+          'Draft settings'
+        ])
       await pickByApi(run.web, board, p[3].id, 'motion-4')
       await turnIs(run.web, 5, 'Demo Hawks')
       // Pick 5 leaves one player: the Next team block swaps for Final pick.
-      await eased(
+      const last = await eased(
         run,
         'final pick swaps for the next team',
         async () => {
@@ -354,6 +400,10 @@ async function turnCard(ctx: HarnessContext): Promise<void> {
           ]
         }
       )
+      if (!run.reduced)
+        straight(run, last, 'the pick before the final one', [
+          `3. ${first(p[2].name)}`
+        ])
       await eased(
         run,
         'the next team swaps back for final pick',
@@ -576,10 +626,11 @@ async function onlyUndo(ctx: HarnessContext): Promise<void> {
 
 /**
  * Picks made from outside with the end of the pool, the history and Draft
- * settings on the screen: the first, which opens the whole history section,
- * and a later one, whose row grows in at the top of the history. The picked
- * player's row closes in the pool above as it does, and what is below both
- * goes down to its new place and never past it.
+ * settings on the screen: the first, which opens the whole history section
+ * and brings the your-turn card and Undo in above the pool, a later one,
+ * whose row grows in at the top of the history, and one that takes the turn
+ * and its card away. The picked player's row closes in the pool as they do,
+ * and what is below goes to its new place and never past it.
  */
 async function picks(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
@@ -594,7 +645,8 @@ async function picks(ctx: HarnessContext): Promise<void> {
     const made: string[] = []
     for (const [label, team] of [
       ['the first pick opens the history', 'Draft Eagles'],
-      ['a later pick grows a row in the history', 'Draft Eagles']
+      ['a later pick grows a row in the history', 'Draft Eagles'],
+      ['a pick takes the your-turn card away', 'Demo Hawks']
     ]) {
       const order = await poolOrder(run)
       const [above, picked] = order.slice(-2)
@@ -626,12 +678,7 @@ async function picks(ctx: HarnessContext): Promise<void> {
         ...stays,
         'Draft settings'
       ])
-      for (const words of [...stays, 'Draft settings']) {
-        const past = wentUp(belowPool(report, words))
-        log.push(`  ${words} went ${past.toFixed(1)} px past its place`)
-        writeFileSync(file, log.join('\n') + '\n')
-        expect(past, `${words} past its place: ${label}`).lte(MOST_PAST)
-      }
+      straight(run, report, label, [...stays, 'Draft settings'])
     }
     await run.web.close()
   })
@@ -755,6 +802,20 @@ async function poolGrows(ctx: HarnessContext): Promise<void> {
         wentUp(belowPool(pickedToo, words)),
         words + ' moves down only'
       ).lte(0.5)
+    const undone = await eased(
+      run,
+      'an undone pick’s row leaves the shown picked players',
+      async () => {
+        await undoByApi(run.web, board, 'grows-2')
+        await turnIs(run.web, 2, 'Draft Eagles')
+        await poolRows(run.web, 'picked', [p[0].id])
+        await lacks(run, pick(2))
+      }
+    )
+    straight(run, undone, 'an undone pick in the shown picked players', [
+      pick(1),
+      'Draft settings'
+    ])
     await run.web.close()
   })
 }

@@ -1261,6 +1261,7 @@ export function LeagueDraftScreen({
                 testID="draft-turn-block"
                 open={currentTeam != null}
                 gentleClose
+                closesAsItOpens
                 gap={columnGap}
               >
                 {currentTeam != null && (
@@ -1283,6 +1284,7 @@ export function LeagueDraftScreen({
                       testID="draft-final-pick"
                       open={followingTeam == null}
                       ms={swapMs}
+                      gentle
                       gap={columnGap}
                     >
                       <Text style={s.hint}>Final pick</Text>
@@ -1291,6 +1293,7 @@ export function LeagueDraftScreen({
                       testID="draft-next-team"
                       open={followingTeam != null}
                       ms={swapMs}
+                      gentle
                       gap={columnGap}
                     >
                       {followingTeam != null && (
@@ -1314,12 +1317,12 @@ export function LeagueDraftScreen({
                 )}
               </Expanding>
               {/* The commands wrap: a change of their line count eases what
-                  lies below. As the turn above them collapses, they grow as
-                  gently as it does, so their bottom only moves up. */}
+                  lies below, as gently as the turn above them collapses and
+                  a pick's rows below them move. */}
               <Expanding
                 testID="draft-commands"
                 open={commandsShown}
-                resize={currentTeam == null ? 'gentle' : true}
+                resize="gentle"
                 gap={columnGap}
               >
                 <StateCrossFade
@@ -1365,9 +1368,13 @@ export function LeagueDraftScreen({
               </Expanding>
             </View>
           </Expanding>
+          {/* A pick or an undo that brings or takes the turn moves the rows
+              below on this same clock. */}
           <Expanding
             open={turn?.mayPick === true}
             gap={columnGap}
+            gentle
+            closesAsItOpens
             testID="draft-your-turn-motion"
           >
             <YourTurnCard />
@@ -2111,9 +2118,15 @@ const PickHistory = React.memo(function PickHistory({
         selected={shown}
         onSelect={choose}
       />
-      {/* Another list eases the height once; a pick or an undo in the one
-          shown moves its own row, and the wrapper with it. */}
-      <Expanding testID="draft-picks-shown" open resize resizeOn={listKey}>
+      {/* Another list eases the height once, gently, as a team's first pick
+          does beside the row that leaves the pool; any other pick or undo in
+          the one shown moves its own row, and the wrapper with it. */}
+      <Expanding
+        testID="draft-picks-shown"
+        open
+        resize="gentle"
+        resizeOn={listKey}
+      >
         <StateCrossFade id={listKey}>
           {picks.length === 0 ? (
             <Text style={s.hint}>No picks yet.</Text>

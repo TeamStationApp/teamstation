@@ -111,7 +111,8 @@ export function EasingRow({
       gentle={gentle}
       gentleClose
       closesAsItOpens={closesAsItOpens}
-      height={height}
+      // One growing in learns its own, as any other does.
+      height={step === 'growing' ? undefined : height}
     >
       <View onLayout={shuts ? undefined : onLayout}>{children}</View>
     </Expanding>
