@@ -26,6 +26,8 @@ import {
   pressChatAge,
   TestChatAge
 } from '../../test/chatAgeTesting'
+import { leaves, seenDuring } from '../../test/fadingCopy'
+import { preferMotion } from '../../test/gameFormDom'
 import { pageOfGames } from '../../test/pageOf'
 import type { TabCorrection } from '../chat/AgeGate'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -1027,5 +1029,88 @@ describe('U34 TeamScreen’s sponsored rows', function () {
       />
     )
     expect(asked).deep.equals([{ team: 'tem_hawks', public: true }])
+  })
+})
+
+describe('TeamScreen, its roster read again', function () {
+  let restore: (() => void) | undefined
+  afterEach(async function () {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    document.body.replaceChildren()
+    restore?.()
+    restore = undefined
+  })
+
+  const NAMES = ['Harper H', 'Hank C', 'Pat P']
+  const HEADINGS = ['ADMINS', 'STAFF', 'PLAYERS', 'SPECTATORS']
+  /** The team's People, whose second read of the roster answers `refusal`. */
+  async function open(refusal: Error): Promise<() => Promise<void>> {
+    restore = preferMotion(false)
+    let reads = 0
+    const { client } = fakeClient({
+      roster: async () => {
+        if (++reads > 1) throw refusal
+        return roster
+      }
+    })
+    const screen = (revision: number): React.ReactElement => (
+      <TeamScreen
+        client={client}
+        team={{ ...hawks, access: 'member', following: false, onTeam: true }}
+        initialTab="team"
+        refreshRevision={revision}
+        onOpenGame={() => undefined}
+      />
+    )
+    await render(screen(1))
+    for (const words of [...NAMES, ...HEADINGS]) expect(text()).contains(words)
+    return async () => {
+      await act(async () => {
+        root!.render(<ThemeProvider>{screen(2)}</ThemeProvider>)
+        await delay(30)
+      })
+    }
+  }
+
+  for (const code of ['forbidden', 'notFound'] as const)
+    it(`takes a roster now ${code} away whole`, async function () {
+      const readAgain = await open(new HttpError(code, 'Refused'))
+      // At every change of the page the old list is there whole and
+      // standing, or none of it is.
+      const seen = await seenDuring(readAgain, () => {
+        const all = [...NAMES, ...HEADINGS].filter(words =>
+          text().includes(words)
+        )
+        const leaving = [...document.querySelectorAll('[dir="auto"]')].some(
+          node => NAMES.includes(node.textContent ?? '') && leaves(node)
+        )
+        return `${all.length}${leaving ? ', leaving' : ''}`
+      })
+      expect(['7', '0']).includes.members(seen)
+      expect(seen.at(-1)).equals('0')
+    })
+
+  it('keeps the list when a read fails for another reason', async function () {
+    const readAgain = await open(new HttpError('internal', 'Down'))
+    await readAgain()
+    for (const words of [...NAMES, ...HEADINGS]) expect(text()).contains(words)
+  })
+
+  it('draws no section before the first read', async function () {
+    const { client } = fakeClient({
+      roster: async () => await new Promise(() => undefined)
+    })
+    await render(
+      <TeamScreen
+        client={client}
+        team={{ ...hawks, access: 'member', following: false, onTeam: true }}
+        initialTab="team"
+        onOpenGame={() => undefined}
+      />
+    )
+    for (const heading of HEADINGS) expect(text()).not.contains(heading)
   })
 })
