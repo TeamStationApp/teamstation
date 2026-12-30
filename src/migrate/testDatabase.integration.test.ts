@@ -6,6 +6,7 @@ import { expect } from 'chai'
 import { after, before, describe, it } from 'mocha'
 import { Client, Pool } from 'pg'
 
+import { SWEEP_TEMPLATES } from '../../scripts/testTiers.mjs'
 import type { Migration } from './runner'
 import {
   createMigratedDatabase,
@@ -161,7 +162,15 @@ describe('migrated scratch databases from a template', function () {
     expect((await read(other)).rows).deep.equals([{ id: 2, label: 'x' }])
   })
 
-  it("drops this host's templates whose process has exited, and keeps the rest", async () => {
+  it('keeps the options of the cluster’s URL', () => {
+    expect(
+      testDatabaseUrlOf('mine', 'postgres://db.example.test/x?sslmode=require')
+    ).equals('postgres://db.example.test/mine?sslmode=require')
+  })
+
+  it("drops this host's templates whose process has exited, unless the runner does, and keeps the rest", async function () {
+    // It drops every template left on this host, not only its own.
+    this.timeout(180000)
     await create('hostProbe', schema('hostProbe'))
     const own = await ownTemplates()
     const host = /_([0-9a-f]{6})_\d+$/.exec(own[0])![1]
@@ -177,9 +186,46 @@ describe('migrated scratch databases from a template', function () {
       await admin.query(`create database ${name}`)
     made.push(elsewhere)
     // A schema this process has not seen makes a template, which sweeps first.
-    await create('sweep', schema('sweep'))
+    const swept = process.env.TS_TEST_TEMPLATES_SWEPT
+    try {
+      process.env.TS_TEST_TEMPLATES_SWEPT = '1'
+      // Another run on this host may drop it meanwhile: what counts is that
+      // this process does not.
+      const { pools } = await watchDrops(
+        sql => sql.includes(orphan),
+        async () => {
+          await create('unswept', schema('unswept'))
+        }
+      )
+      expect(pools.length).equals(0)
+      delete process.env.TS_TEST_TEMPLATES_SWEPT
+      await create('sweep', schema('sweep'))
+    } finally {
+      if (swept == null) delete process.env.TS_TEST_TEMPLATES_SWEPT
+      else process.env.TS_TEST_TEMPLATES_SWEPT = swept
+    }
     expect(await databases(orphan)).deep.equals([])
     expect(await databases(elsewhere)).deep.equals([elsewhere])
+  })
+
+  it('drops them as a command, for the runner', async function () {
+    this.timeout(180000)
+    const exited = Number(
+      execFileSync(process.execPath, ['-p', 'process.pid'], {
+        encoding: 'utf8'
+      })
+    )
+    const orphan = `teamstation_template_${run.slice(-6)}cccccc_${host}_${exited}`
+    // Without the runner a new template sweeps too: made first, it leaves the
+    // drop to the command.
+    await create('kept', schema('kept'))
+    const own = await ownTemplates()
+    await admin.query(`create database ${orphan}`)
+    await promisify(execFile)(process.execPath, SWEEP_TEMPLATES, {
+      timeout: 170000
+    })
+    expect(await databases(orphan)).deep.equals([])
+    expect(await ownTemplates()).deep.equals(own)
   })
 
   it("drops this host's harness databases whose process has exited, and keeps the rest", async () => {

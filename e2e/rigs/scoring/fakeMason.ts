@@ -6,8 +6,8 @@ import type { WebSession } from '../../core/spec'
 
 /**
  * A mesh browser's session for the rigs' unit tests: every Mason step is
- * recorded, a script runs in a DOM of its own, and the puppeteer page throws
- * as the harness's does, so a rig that reads one fails.
+ * recorded, a resize among them, a script runs in a DOM of its own, and the
+ * puppeteer page throws as the harness's does, so a rig that reads one fails.
  */
 export interface FakeMason {
   session: WebSession
@@ -50,8 +50,10 @@ export function fakeMason(html = ''): FakeMason {
       throw new Error('the rig read the puppeteer page')
     },
     deviceClass: 'web-mesh',
-    resize: async () => {
-      throw new Error('mason#68')
+    resize: async (size: { width: number; height: number }) => {
+      steps.push(['resize', size])
+      window.innerWidth = size.width
+      window.innerHeight = size.height
     },
     close: async () => {
       steps.push(['close', undefined])

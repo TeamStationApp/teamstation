@@ -8,7 +8,7 @@ import { TeamStationClient } from '../../common/api'
 import type { ScoringAction } from '../../common/scoring/actions'
 import { applyAction, ScoringSession } from '../../common/scoring/session'
 import { userIdOfGumbo } from '../../common/userId'
-import { untilGone } from '../../test/easedIn'
+import { pass, untilGone } from '../../test/easedIn'
 import { candidate } from '../../test/fakeCandidateClient'
 import { preferMotion } from '../../test/gameFormDom'
 import { endModalAnimations, onPlatform } from '../../test/heldSheets'
@@ -16,7 +16,7 @@ import { measureBoxes } from '../../test/measureBoxes'
 import { mintedRosterEntry } from '../../test/mintedRosterEntry'
 import { leaveRosters } from '../../test/rosterSheet'
 import { scoringSession } from '../../test/scoringSession'
-import { onSteadyClock } from '../../test/steadyClock'
+import { installSteadyClock, onSteadyClock } from '../../test/steadyClock'
 import { testCachingClient } from '../../test/testCachingClient'
 import {
   createModalPresence,
@@ -24,6 +24,7 @@ import {
 } from '../components/modalPresence'
 import { showRoute, useBrowserBack } from '../navigation/useAddressBar'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
+import { addDevelopmentPlayer } from './developmentSession'
 import { gameFixture } from './isUnscoredGame.test'
 import { draftOfLocalPlayer, rosterPlayerBody } from './playerDraft'
 import {
@@ -207,6 +208,13 @@ async function mount(
     )
   })
 }
+/** Waits for what `label` names to be on the page. */
+async function untilThere(label: string): Promise<void> {
+  const there = (): boolean =>
+    document.querySelector(`[aria-label="${label}"]`) != null
+  for (let turn = 0; turn < 200 && !there(); turn++) await pass(20)
+  expect(there(), label).equals(true)
+}
 async function menu(label: string): Promise<void> {
   await click('Open scoring menu')
   await click(label)
@@ -219,8 +227,25 @@ async function unmountSheet(): Promise<void> {
   HTMLCanvasElement.prototype.getContext = getContext
 }
 describe('scoring slide-up sheets', function () {
-  // Unmount portals before the root DOM hook clears their host elements.
-  afterEach(unmountSheet)
+  /** Puts the machine's own clock back. */
+  let restoreClock: (() => void) | undefined
+  /**
+   * Has the test's waits pass on the tests' steady clock, until it ends: a
+   * drag holds its card half a second, which is then no part of the time the
+   * test takes.
+   */
+  const steadyClock = (): void => {
+    restoreClock = installSteadyClock()
+  }
+  afterEach(async () => {
+    try {
+      // Unmount portals before the root DOM hook clears their host elements.
+      await unmountSheet()
+    } finally {
+      restoreClock?.()
+      restoreClock = undefined
+    }
+  })
   it('keeps an override draft and its refusal visible when read-only arrives just before Apply', async function () {
     await mount()
     await menu('Overrides')
@@ -492,7 +517,6 @@ describe('scoring slide-up sheets', function () {
   })
 
   it('adds an existing player to the roster and as a pool player through the client', async function () {
-    this.timeout(10000)
     existingSent.length = 0
     const restore = measureBoxes()
     try {
@@ -508,14 +532,9 @@ describe('scoring slide-up sheets', function () {
           mountedClient!.offline = false
         })
         await click('Add Existing Player')
-        await act(async () => {
-          await new Promise(resolve => setTimeout(resolve, 20))
-        })
-        // Somebody added already is not listed again when the sheet reopens.
-        expect(
-          document.querySelector('[aria-label="Choose Mookie B"]') != null,
-          name
-        ).equals(name === 'Mookie B')
+        await untilThere(`Choose ${name}`)
+        // Somebody added already leaves the list once the sheet is back.
+        if (name !== 'Mookie B') await untilGone('Choose Mookie B')
         await click(`Choose ${name}`)
         await click(action)
       }
@@ -637,8 +656,10 @@ describe('scoring slide-up sheets', function () {
     }
   })
 
+  const card = (position: string): string =>
+    `[data-roster-target="defense-${position}"]`
   it('writes the defense draft only after Save Rosters', async function () {
-    this.timeout(10000)
+    steadyClock()
     let writes = 0
     await mount(undefined, () => {
       writes++
@@ -661,18 +682,27 @@ describe('scoring slide-up sheets', function () {
       await new Promise(resolve => setTimeout(resolve, 20))
     })
     expect(writes).greaterThan(originalWrites)
+    const { P, C } = openedGame.state.liveData.boxscore.teams.away.defense
+    expect([P, C], 'the pitcher and the catcher saved').deep.equals([2, 1])
+  })
+  it('opens on the defense just saved', async function () {
+    steadyClock()
+    await mount()
     await menu('Set Team Rosters')
     await click('Defense')
-    expect(
-      document.querySelector('[data-roster-target="defense-P"]')!.textContent
-    ).includes('Player 2')
-    expect(
-      document.querySelector('[data-roster-target="defense-C"]')!.textContent
-    ).includes('Player 1')
+    // The pitcher and the catcher trade places.
+    await drag(card('P'), 'defense-C')
+    await click('Save Rosters')
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    await menu('Set Team Rosters')
+    await click('Defense')
+    expect(document.querySelector(card('P'))!.textContent).includes('Player 2')
+    expect(document.querySelector(card('C'))!.textContent).includes('Player 1')
     await leaveRosters()
   })
-  it('uses a compact roster shell and drafts field assignment, replacement, clear and cancellation', async function () {
-    this.timeout(10000)
+  it('uses a compact roster shell', async function () {
     await mount()
     await menu('Set Team Rosters')
     expect(document.querySelector('[role="heading"]')?.textContent).not.equals(
@@ -704,6 +734,13 @@ describe('scoring slide-up sheets', function () {
       '[data-testid="Defense roster grid"]'
     )!
     expect(grid.style.flexDirection).equals('row')
+    await leaveRosters()
+  })
+  it('drafts field assignment, replacement and clear', async function () {
+    steadyClock()
+    await mount()
+    await menu('Set Team Rosters')
+    await click('Defense')
     await act(async () => {
       document.querySelector('[data-roster-target="defense-P"]')!.dispatchEvent(
         new window.MouseEvent('pointerout', {
@@ -733,11 +770,25 @@ describe('scoring slide-up sheets', function () {
     expect(
       document.querySelector('[data-roster-target="defense-P"]')!.textContent
     ).includes('Player 2')
+  })
+  it('keeps the drafted defense while the other team is shown', async function () {
+    steadyClock()
+    await mount()
+    await menu('Set Team Rosters')
+    await click('Defense')
+    // The pitcher and the catcher trade places.
+    await drag(card('P'), 'defense-C')
     await click('Home Team')
     await click('Away Team')
-    expect(
-      document.querySelector('[data-roster-target="defense-P"]')!.textContent
-    ).includes('Player 2')
+    expect(document.querySelector(card('P'))!.textContent).includes('Player 2')
+  })
+  it('drops the drafted defense on Cancel', async function () {
+    steadyClock()
+    await mount()
+    await menu('Set Team Rosters')
+    await click('Defense')
+    await drag(card('P'), 'defense-C')
+    expect(document.querySelector(card('P'))!.textContent).includes('Player 2')
     await leaveRosters()
     await menu('Set Team Rosters')
     await click('Defense')
@@ -751,10 +802,8 @@ describe('scoring slide-up sheets', function () {
     document
       .querySelector(`[data-roster-target="defense-${position}"]`)!
       .getAttribute('data-roster-player')
-  const card = (position: string): string =>
-    `[data-roster-target="defense-${position}"]`
   it('moves a fielder dragged to an empty position, swaps him with an occupied one, and clears on a tap (U32)', async function () {
-    this.timeout(10000)
+    steadyClock()
     await mount()
     await menu('Set Team Rosters')
     await click('Defense')
@@ -794,7 +843,6 @@ describe('scoring slide-up sheets', function () {
     await leaveRosters()
   })
   it('clears every position, the pitcher too, from the red Clear at the field’s top right (U34)', async function () {
-    this.timeout(10000)
     await mount()
     await menu('Set Team Rosters')
     await click('Defense')
@@ -840,105 +888,194 @@ describe('scoring slide-up sheets', function () {
     expect(
       document.querySelector('[data-roster-target="roster"]')!.textContent
     ).includes('OWLS A')
+  })
+  it('drops the placeholders with the rest of the draft', async function () {
+    await mount()
+    await menu('Set Team Rosters')
+    await click('Create Player')
+    await click('Create Placeholder Player')
+    await click('Player count 3')
+    await click('Create')
+    await untilGone('First Name')
+    expect(document.body.textContent).includes('OWLS A')
     await leaveRosters()
     await menu('Set Team Rosters')
-    await click('Lineup')
     expect(
-      document.querySelector('[data-roster-target="roster"]')!.textContent
+      document.querySelector('[data-testid="Edit roster players"]')!.textContent
     ).not.includes('OWLS A')
-    await leaveRosters()
   })
 
   it('lists the roster by jersey number, numbers first and no number last, in both modes', async function () {
-    await mount()
+    // There before the player with a number: the list is not in this order.
+    await mount(session => {
+      addDevelopmentPlayer(session, 'away', 99, 'Amy Blank')
+    })
     await menu('Set Team Rosters')
-    try {
-      // Added out of order: the player with no number first.
-      for (const [first, last, jersey] of [
-        ['Amy', 'Blank', ''],
-        ['Zed', 'Ten', '10']
-      ]) {
-        await click('Create Player')
-        await input('First Name', first)
-        await input('Last Name', last)
-        if (jersey !== '') await input('Jersey Number', jersey)
-        await click('Create Player')
-        await untilGone('First Name')
-      }
-      // Each card's name, without its grip's three bars.
-      const roster = (): string[] =>
-        Array.from(
-          document.querySelectorAll(
-            '[data-roster-target="roster"] [data-roster-player]'
-          )
-        ).map(node => node.textContent!.replace('≡', '').trim())
-      const inOrder = (rows: string[]): void => {
-        const numbers = rows.map(row => /^#(\d+)/.exec(row)?.[1])
-        const numbered = numbers.filter(number => number != null)
-        expect(numbers.slice(0, numbered.length)).deep.equals(numbered)
-        expect(numbered.map(Number)).deep.equals(
-          [...numbered].map(Number).sort((a, b) => a - b)
-        )
-        expect(rows.at(-1)).includes('Amy')
-      }
-      await click('Lineup')
-      const lineup = roster()
-      inOrder(lineup)
-      expect(lineup.findIndex(row => row.includes('Zed'))).equals(
-        lineup.findIndex(row => row.startsWith('#10 '))
-      )
-      await click('Defense')
-      inOrder(roster())
-      expect(roster().every(row => lineup.includes(row))).equals(true)
-      await click('Lineup')
-      // Adding to the lineup puts him last there; the lineup is not sorted.
-      await click('Add Zed T to Lineup')
-      const last = Array.from(
+    await click('Create Player')
+    await input('First Name', 'Zed')
+    await input('Last Name', 'Ten')
+    await input('Jersey Number', '10')
+    await click('Create Player')
+    await untilGone('First Name')
+    // Each card's name, without its grip's three bars.
+    const roster = (): string[] =>
+      Array.from(
         document.querySelectorAll(
-          '[data-roster-target^="lineup-"][data-roster-player]'
+          '[data-roster-target="roster"] [data-roster-player]'
         )
-      ).at(-1)!
-      expect(last.textContent).includes('Zed')
-    } finally {
-      await leaveRosters()
+      ).map(node => node.textContent!.replace('≡', '').trim())
+    const inOrder = (rows: string[]): void => {
+      const numbers = rows.map(row => /^#(\d+)/.exec(row)?.[1])
+      const numbered = numbers.filter(number => number != null)
+      expect(numbers.slice(0, numbered.length)).deep.equals(numbered)
+      expect(numbered.map(Number)).deep.equals(
+        [...numbered].map(Number).sort((a, b) => a - b)
+      )
+      expect(rows.at(-1)).includes('Amy')
     }
+    await click('Lineup')
+    const lineup = roster()
+    inOrder(lineup)
+    expect(lineup.findIndex(row => row.includes('Zed'))).equals(
+      lineup.findIndex(row => row.startsWith('#10 '))
+    )
+    await click('Defense')
+    inOrder(roster())
+    expect(roster().every(row => lineup.includes(row))).equals(true)
   })
 
-  it('edits both lineups and defense, adds created players and commits once with undo', async function () {
+  /** The cues the device gave while `work` ran. */
+  const cuesOf = async (work: () => Promise<void>): Promise<number> => {
+    const vibration = Object.getOwnPropertyDescriptor(navigator, 'vibrate')
+    let cues = 0
+    Object.defineProperty(navigator, 'vibrate', {
+      configurable: true,
+      value: () => {
+        cues++
+        return false
+      }
+    })
+    try {
+      await work()
+    } finally {
+      if (vibration == null) delete (navigator as Partial<Navigator>).vibrate
+      else Object.defineProperty(navigator, 'vibrate', vibration)
+    }
+    return cues
+  }
+  const slot = (index: number): string =>
+    document.querySelector(`[data-roster-target="lineup-${index}"]`)!
+      .textContent!
+  it('moves a batter up and down from the keyboard, with no cue from the device', async function () {
+    await mount()
+    await menu('Set Team Rosters')
+    await click('Lineup')
+    const cues = await cuesOf(async () => {
+      await keys('Reorder Player 9', [' ', 'ArrowUp', 'Enter'])
+      expect(slot(7)).includes('Player 9')
+      await keys('Reorder Player 9', [' ', 'ArrowDown', 'Enter'])
+      expect(slot(8)).includes('Player 9')
+    })
+    expect(cues).equals(0)
+  })
+  it('puts a batter removed and added again last in the lineup', async function () {
     await mount()
     await menu('Set Team Rosters')
     await click('Lineup')
     await click('Remove Player 2')
     await click('Add Player 2 to Lineup')
-    const vibration = Object.getOwnPropertyDescriptor(navigator, 'vibrate')
-    let keyboardCues = 0
-    Object.defineProperty(navigator, 'vibrate', {
-      configurable: true,
-      value: () => {
-        keyboardCues++
-        return false
-      }
+    expect(slot(8)).includes('Player 2')
+  })
+  it('drops a move from the keyboard on Escape, and keeps the sheet open', async function () {
+    await mount()
+    await menu('Set Team Rosters')
+    // The sheet hears no Escape until it has opened, which jsdom never ends.
+    await act(async () => {
+      endModalAnimations()
     })
-    try {
-      await keys('Reorder Player 2', [' ', 'ArrowUp', 'Escape'])
-      expect(document.querySelector('[aria-label="Save Rosters"]')).not.equals(
-        null
+    await click('Lineup')
+    const cues = await cuesOf(async () => {
+      // The last Space would put him down a place up, were he still in hand.
+      await keys('Reorder Player 9', [' ', 'ArrowUp', 'Escape', ' '])
+    })
+    expect(document.querySelector('[aria-label="Save Rosters"]')).not.equals(
+      null
+    )
+    expect(slot(8)).includes('Player 9')
+    expect(cues).equals(0)
+  })
+  it('adds a created player at the end of the lineup, saved and undone in one', async function () {
+    await mount()
+    await menu('Set Team Rosters')
+    await click('Lineup')
+    await click('Create Player')
+    await input('First Name', 'Alex')
+    await input('Last Name', 'Rodriguez')
+    await input('Jersey Number', '0')
+    await click('Create Player')
+    // Adding to the lineup puts him last there; the lineup is not sorted.
+    await click('Add Alex R to Lineup')
+    const last = Array.from(
+      document.querySelectorAll(
+        '[data-roster-target^="lineup-"][data-roster-player]'
       )
-      expect(
-        document.querySelector('[data-roster-target="lineup-8"]')!.textContent
-      ).includes('Player 2')
-      await keys('Reorder Player 2', [' ', 'ArrowUp', 'Enter'])
-      await keys('Reorder Player 2', [' ', 'ArrowDown', 'Enter'])
-      expect(keyboardCues).equals(0)
-    } finally {
-      if (vibration == null) delete (navigator as Partial<Navigator>).vibrate
-      else Object.defineProperty(navigator, 'vibrate', vibration)
-    }
+    ).at(-1)!
+    expect(last.textContent).includes('Alex')
+    const batters = (): number =>
+      openedGame.state.liveData.boxscore.teams.away.battingOrder.length
+    await click('Save Rosters')
+    expect(batters(), 'the batters saved').equals(10)
+    await click('Undo Set team roster')
+    expect(batters(), 'the batters once undone').equals(9)
+    expect(document.querySelector('[aria-label="Nothing to undo"]')).not.equals(
+      null
+    )
+  })
+  it('opens without a created player once he is undone', async function () {
+    await mount()
+    await menu('Set Team Rosters')
     await click('Create Player')
     await input('First Name', 'Alex')
     await input('Last Name', 'Rodriguez')
     await click('Create Player')
-    await click('Add Alex R to Lineup')
+    expect(document.body.textContent).includes('Alex R')
+    await click('Save Rosters')
+    await click('Undo Set team roster')
+    await menu('Set Team Rosters')
+    expect(document.body.textContent).not.includes('Alex R')
+    await leaveRosters()
+  })
+  it('edits the lineup of the other team alone', async function () {
+    await mount()
+    await menu('Set Team Rosters')
+    await click('Home Team')
+    await click('Lineup')
+    await click('Remove Player 9')
+    await click('Save Rosters')
+    const { away, home } = openedGame.state.liveData.boxscore.teams
+    expect(home.battingOrder, 'the batters of the other team').has.length(8)
+    expect(away.battingOrder, 'the batters of the first').has.length(9)
+  })
+  it('commits a lineup and a defense edited together as one change, undone in one', async function () {
+    await mount()
+    await menu('Set Team Rosters')
+    await click('Lineup')
+    await click('Remove Player 9')
+    await click('Defense')
+    await click('Clear P')
+    await click('Save Rosters')
+    const { battingOrder, defense } =
+      openedGame.state.liveData.boxscore.teams.away
+    expect(battingOrder, 'the batters saved').has.length(8)
+    expect(defense.P, 'the pitcher cleared').equals(null)
+    await click('Undo Set team roster')
+    expect(document.querySelector('[aria-label="Nothing to undo"]')).not.equals(
+      null
+    )
+  })
+  it('edits the defense of both teams, and commits them once with undo', async function () {
+    await mount()
+    await menu('Set Team Rosters')
     await click('Defense')
     await click('Clear P')
     expect(
@@ -946,29 +1083,24 @@ describe('scoring slide-up sheets', function () {
         .querySelector('[aria-label="Save Rosters"]')
         ?.getAttribute('aria-disabled')
     ).not.equals('true')
-    await drag(
-      '[data-roster-target="roster"] [data-roster-player="1"]',
-      'defense-P'
-    )
     await click('Home Team')
     expect(document.body.textContent).includes('Hawks')
-    await click('Lineup')
-    await click('Remove Player 9')
-    await click('Away Team')
+    await click('Clear C')
     await click('Save Rosters')
+    const { away, home } = openedGame.state.liveData.boxscore.teams
+    expect(away.defense.P, 'the pitcher cleared').equals(null)
+    expect(away.defense.C, 'the first team keeps its catcher').not.equals(null)
+    expect(home.defense.C, 'the catcher of the other team cleared').equals(null)
     expect(
       document.querySelector('[aria-label="Undo Set team roster"]')
     ).not.equals(null)
     await click('Undo Set team roster')
-    await menu('Set Team Rosters')
-    expect(document.body.textContent).not.includes('Alex R')
-    await leaveRosters()
     expect(document.querySelector('[aria-label="Nothing to undo"]')).not.equals(
       null
     )
   })
   it('inserts at row boundaries before the first pitch, adjusts existing indices, and styles numbered roster rows (U29)', async function () {
-    this.timeout(15000)
+    steadyClock()
     await mount()
     await menu('Set Team Rosters')
     await click('Lineup')
@@ -1025,7 +1157,7 @@ describe('scoring slide-up sheets', function () {
     await leaveRosters()
   })
   it('locks the lineup at the first pitch: no Clear or X, a bat on the slot due, replace and swap in place (U27, U28)', async function () {
-    this.timeout(15000)
+    steadyClock()
     await mount(session => {
       // Player 9 sits; the leadoff man takes a ball.
       session.liveData.boxscore.teams.away.battingOrder.pop()
@@ -1185,18 +1317,20 @@ describe('scoring slide-up sheets', function () {
     expect(place.childElementCount).equals(0)
     expect(getComputedStyle(place).marginTop).oneOf(['', '0px'])
   })
+  /** A game whose next batter is on first base. */
+  const dueOnBase = (session: ScoringSessionState): void => {
+    session.liveData.boxscore.teams.away.battingOrder = [1]
+    session.liveData.linescore.offense.first = playerRef(session, 1)
+    session.liveData.linescore.offense.batter = null
+    session.liveData.plays.currentPlay = null
+    session.awaitingBatter = {
+      teamId: session.gameData.teams.away.id,
+      dueIndex: 0,
+      duePlayerId: 1
+    }
+  }
   it('repairs an occupied next batter explicitly through the roster sheet', async function () {
-    await mount(session => {
-      session.liveData.boxscore.teams.away.battingOrder = [1]
-      session.liveData.linescore.offense.first = playerRef(session, 1)
-      session.liveData.linescore.offense.batter = null
-      session.liveData.plays.currentPlay = null
-      session.awaitingBatter = {
-        teamId: session.gameData.teams.away.id,
-        dueIndex: 0,
-        duePlayerId: 1
-      }
-    })
+    await mount(dueOnBase)
     expect(document.body.textContent).includes('Next batter is on base')
     await menu('Set Team Rosters')
     await click('Lineup')
@@ -1216,6 +1350,9 @@ describe('scoring slide-up sheets', function () {
     ).not.equals(null)
     await click('Undo Set team roster')
     expect(document.body.textContent).includes('Next batter is on base')
+  })
+  it('offers no batter who is on base as an override', async function () {
+    await mount(dueOnBase)
     await menu('Overrides')
     await click('Batter')
     const occupied = [
@@ -1234,6 +1371,7 @@ describe('scoring slide-up sheets', function () {
     await click('Cancel')
   })
   it('cancels roster pointer gestures and commits only a released drop', async function () {
+    steadyClock()
     await mount()
     await menu('Set Team Rosters')
     await click('Lineup')

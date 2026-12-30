@@ -25,9 +25,11 @@ export const UNIT_SERVERS = {
  * pills' warm-up holds its first search to 20 ms and its longest stretch of
  * the event loop to 100 ms, which a starting group's CPU takes from it. The
  * Babel transform, 40 to 90 s on a loaded gate, ran past its 120 s timeout
- * there twice in three runs.
+ * there twice in three runs. The test databases' own tests drop what ended
+ * processes left, which must not run beside other groups.
  */
 export const SERIAL = [
+  'src/migrate/testDatabase.integration.test.ts',
   'src/server/live/codecHold.integration.test.ts',
   'src/server/live/mismatchedPublish.integration.test.ts',
   'src/server/live/feedSync.integration.test.ts',
@@ -114,8 +116,41 @@ export function appFiles(tier, glob = globSync) {
 }
 
 /**
+ * A tier's steps, one after another. `sweep` drops the databases that ended
+ * test processes left, so it runs only while no test does: before the groups,
+ * and again once the last of them has ended, before the serial files.
+ * @param {{ first: () => void, sweep: () => void, groups: () => Promise<void>, serial: () => Promise<void> }} steps
+ */
+export async function inOrder({ first, sweep, groups, serial }) {
+  first()
+  sweep()
+  await groups()
+  sweep()
+  await serial()
+}
+
+/**
+ * Makes one migrated database and drops it, so the cold reads the first one on
+ * a machine costs fall on no test's clock (src/migrate/warmTestDatabase.ts).
+ */
+export const WARM_DATABASE = [
+  '-r',
+  'sucrase/register',
+  'src/migrate/warmTestDatabase.ts'
+]
+
+/** Drops the template databases that ended test processes left. */
+export const SWEEP_TEMPLATES = [
+  '-r',
+  'sucrase/register',
+  'src/migrate/sweepTestTemplates.ts'
+]
+
+/**
  * How a group of `tier` runs: the extra mocha `-r` modules, the variables each
- * process gets, and whether SERIAL runs at the end.
+ * process gets, and whether SERIAL runs at the end. `first` is what node runs
+ * once before anything else, and `sweep` what it runs then and again before
+ * SERIAL, while no test runs; both null for a tier with no database.
  */
 export function tierOptions(argv, env = process.env) {
   const tier = tierOf(argv)
@@ -124,8 +159,17 @@ export function tierOptions(argv, env = process.env) {
       tier,
       require: [UNIT_GUARD],
       env: { ...env, ...UNIT_SERVERS },
-      serial: []
+      serial: [],
+      first: null,
+      sweep: null
     }
   }
-  return { tier, require: [], env: { ...env }, serial: SERIAL }
+  return {
+    tier,
+    require: [],
+    env: { ...env },
+    serial: SERIAL,
+    first: WARM_DATABASE,
+    sweep: SWEEP_TEMPLATES
+  }
 }

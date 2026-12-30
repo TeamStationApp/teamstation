@@ -2,11 +2,15 @@ import { HarnessError } from '../core/result'
 
 /**
  * The network of a page already open, really slowed and really cut. A
- * browser's emulated offline and latency (`setNetworkConditions`) leave the
- * connections it holds working: its requests are still answered, and an open
- * WebSocket is neither slowed nor closed. So requests are blocked as well,
- * the page's search sockets are slowed and cut in the page, and
- * `networkIsCut` proves it before a row says anything about being offline.
+ * browser's emulated offline and latency (`setNetworkConditions`) are not a
+ * lost connection: its requests are still answered. Latency does not slow an
+ * open WebSocket, and offline does not close it: offline it goes silent, and
+ * what was asked on it meanwhile is answered once the browser is online again
+ * (`platform/browser/offline-socket` measures it; seen on Chrome 159). The
+ * page and the browser's log cannot tell whether the server got it before
+ * then. So requests are blocked as well, the page's search sockets are slowed
+ * and cut in the page, and `networkIsCut` proves it before a row says anything
+ * about being offline.
  */
 
 /** The parts of a browser's maestro-d device this file uses. */

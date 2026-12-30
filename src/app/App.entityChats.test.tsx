@@ -204,7 +204,7 @@ describe('entity chat app routing', () => {
       Object.defineProperties(engineProto, engineOriginals)
       window.history.replaceState(null, '', '/')
     }
-  }).timeout(15000)
+  })
 
   it('gives the umpire schedule its league’s umpire chat from the chat list, and opens it', async () => {
     const proto = TeamStationClient.prototype
@@ -301,7 +301,7 @@ describe('entity chat app routing', () => {
       Object.defineProperties(engineProto, engineOriginals)
       window.history.replaceState(null, '', '/')
     }
-  }).timeout(15000)
+  })
   it('applies the saved filter to a schedule opened with no league, reading it once', async () => {
     const proto = TeamStationClient.prototype
     const originals = Object.getOwnPropertyDescriptors(proto)
@@ -378,5 +378,5 @@ describe('entity chat app routing', () => {
       Object.defineProperties(engineProto, engineOriginals)
       window.history.replaceState(null, '', '/')
     }
-  }).timeout(15000)
+  })
 })

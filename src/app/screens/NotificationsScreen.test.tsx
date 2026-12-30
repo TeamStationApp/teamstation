@@ -1363,46 +1363,49 @@ describe('notifications a page at a time', function () {
     expect(page.indexOf('pending row 1.')).lessThan(page.indexOf('After.'))
   })
 
-  it('leaves a row taken by a page that has more behind it, and reads on', async function () {
-    const rows = {
-      pending: inbox('pending', 40),
-      sent: [],
-      history: inbox('history', 1)
-    }
-    const { client, reads } = server(rows)
-    await mount(
-      <NotificationsScreen client={client} onOpen={() => undefined} />
-    )
-    let decided = 0
-    await act(async () => {
-      root!.render(
-        <ThemeProvider>
-          <NoticesProvider notices={notices}>
-            <NotificationsScreen
-              client={client}
-              onOpen={() => undefined}
-              onDecided={() => {
-                decided++
-              }}
-            />
-          </NoticesProvider>
-        </ThemeProvider>
+  it(
+    'leaves a row taken by a page that has more behind it, and reads on',
+    steadily(async () => {
+      const rows = {
+        pending: inbox('pending', 40),
+        sent: [],
+        history: inbox('history', 1)
+      }
+      const { client, reads } = server(rows)
+      await mount(
+        <NotificationsScreen client={client} onOpen={() => undefined} />
       )
+      let decided = 0
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <NoticesProvider notices={notices}>
+              <NotificationsScreen
+                client={client}
+                onOpen={() => undefined}
+                onDecided={() => {
+                  decided++
+                }}
+              />
+            </NoticesProvider>
+          </ThemeProvider>
+        )
+      })
+      reads.length = 0
+      for (let index = 0; index < 16; index++) {
+        const { title } = rows.pending[index]
+        await tap(`Accept ${title}`)
+      }
+      await moved()
+      await moved()
+      for (const { title } of rows.pending.slice(0, 16))
+        expect(text()).not.includes(title)
+      expect(decided).equals(16)
+      // Nine left of 25: fewer than fill a screen, so the next page came.
+      expect(reads.map(read => read.cursor)).deep.equals(['25'])
+      expect(text()).includes('pending row 39.')
     })
-    reads.length = 0
-    for (let index = 0; index < 16; index++) {
-      const { title } = rows.pending[index]
-      await press(`Accept ${title}`)
-    }
-    await moved()
-    await moved()
-    for (const { title } of rows.pending.slice(0, 16))
-      expect(text()).not.includes(title)
-    expect(decided).equals(16)
-    // Nine left of 25: fewer than fill a screen, so the next page came.
-    expect(reads.map(read => read.cursor)).deep.equals(['25'])
-    expect(text()).includes('pending row 39.')
-  })
+  )
 
   it('tells a mounted row what is being dismissed and decided', async function () {
     const rows = inbox('pending', 3)

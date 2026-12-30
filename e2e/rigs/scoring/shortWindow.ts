@@ -14,8 +14,8 @@ import { enabled } from './webScorer'
 /**
  * Opens the `scoring-field` world's game as `openRosters` does, in a window
  * already of its final size. `openRosters` signs in on a taller one and then
- * shrinks it, which a Mason browser cannot do (mason#68); in a short one the
- * tab bar lies over the sign-in form, so it is signed in by its cookie.
+ * shrinks it, because in a short one the tab bar lies over the sign-in form;
+ * here the session is signed in by its cookie.
  */
 export async function openShortRosters(
   ctx: HarnessContext,

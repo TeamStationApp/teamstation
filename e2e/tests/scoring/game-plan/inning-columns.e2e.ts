@@ -120,8 +120,7 @@ export default defineCoachSpec({
         app.m
       )
     },
-    // The same widths, each in a window opened at it: for a browser whose
-    // window cannot change size.
+    // The same widths, each in a window opened at it rather than resized to it.
     'at-each-window': async ctx => {
       const world = await ctx.fixture('coach-game')
       await savePlan(ctx, world, WHOLE_PLAN)

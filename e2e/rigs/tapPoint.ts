@@ -1,8 +1,9 @@
 /**
  * A screen point as the device driver's `tapOnPoint` takes it: `{ point:
  * 'x,y' }` in whole pixels. Mason acts on this form and on `{ x, y }`, but
- * checks only this one against the screen (in a browser, the window the
- * session opened at), so a tap off the screen is refused, not sent nowhere.
+ * checks only this one against the screen (in a browser, the page as it is
+ * now; before Mason 2.15.0, the window the session opened at), so a tap off
+ * the screen is refused, not sent nowhere.
  */
 export function tapPoint(at: { x: number; y: number }): { point: string } {
   return { point: `${Math.round(at.x)},${Math.round(at.y)}` }
@@ -21,7 +22,9 @@ function inside(at: { x: number; y: number }, size: Size): boolean {
 
 /**
  * Taps `at` with `tap`, a `tapOnPoint` in a browser window that may have
- * been resized since its session opened at `sizes.opened`. Mason checks a
+ * been resized since its session opened at `sizes.opened`. Mason
+ * 2.15.0 checks a tap against the page's present size, so the first one lands.
+ * An older `mason` on the machine checks a
  * `point` tap against the size the session opened at and refuses one past
  * it ("x coordinate N out of screen bounds"); an `{ x, y }` tap is not
  * checked. So a point inside the page as it stands (`sizes.page`, read only

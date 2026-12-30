@@ -45,11 +45,7 @@ import {
   tapUncovered
 } from '../../../rigs/schedule/schedulerSteps'
 
-/**
- * Tall enough for a window's card and the first blackout under it. A
- * screenshot is taken at the size the browser opened with, whatever `resize`
- * said since, so the browser opens at this one.
- */
+/** Tall enough for a window's card and the first blackout under it. */
 const TALL = { width: 1280, height: 1200 }
 const BLUE = 'rgb(29, 78, 216)'
 const BLACK = 'rgb(0, 0, 0)'
@@ -713,8 +709,8 @@ async function dateRows(ctx: HarnessContext): Promise<void> {
   await labelled(web, custom)
   // At a phone's width the row keeps its title whole and its range and
   // chevron inside it; a range too long for one line breaks after its dash.
-  // Sized here first: a browser that cannot be resized is a Mason gap, which
-  // inside the checkpoint would read as a failed check.
+  // Sized here first: a page that does not take its size is a Mason gap,
+  // which inside the checkpoint would read as a failed check.
   await web.resize({ width: 320, height: DESKTOP.height })
   await ctx.checkpoint('time-frame-phone-widths', {
     readBack: async () => {
@@ -734,7 +730,7 @@ async function dateRows(ctx: HarnessContext): Promise<void> {
           })
         }
       } finally {
-        // Back to the size the stage opened with, which screenshots are taken at.
+        // Back to the size the stage opened with.
         await web.resize(DESKTOP)
       }
       await eventually(async () => {

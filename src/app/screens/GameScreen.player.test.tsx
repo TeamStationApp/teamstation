@@ -314,8 +314,6 @@ function drive(
 }
 
 describe("the videos page's picture and the full-screen player (U12)", function () {
-  this.timeout(15_000)
-
   // A highlight opens the full-screen player in the app only: these tests
   // run in a browser build, so the app's cases say they are the app.
   let platformWas: typeof Platform.OS | null = null
@@ -448,7 +446,6 @@ describe("the videos page's picture and the full-screen player (U12)", function 
   })
 
   it('uncovers the picture a few seconds on even when its resume cannot land', async function () {
-    this.timeout(12_000)
     const view = await page([videoOf('v1', START)], {
       angles: ['v1'],
       audioId: 'v1',
@@ -1426,7 +1423,6 @@ describe('Videos tab autoplay', function () {
       })
 
   it("plays a live game on after Safari's player reloads itself, though the reset said pause", async function () {
-    this.timeout(10000)
     const canPlay = Object.getOwnPropertyDescriptor(proto, 'canPlayType')
     Object.defineProperty(proto, 'canPlayType', {
       configurable: true,
@@ -1881,8 +1877,6 @@ describe('Videos tab autoplay', function () {
 })
 
 describe('a game’s highlights (U26)', function () {
-  this.timeout(15_000)
-
   const TITLES = ['First single', 'Second single', 'Third single']
   const row = (title: string): HTMLElement =>
     document.querySelector<HTMLElement>(

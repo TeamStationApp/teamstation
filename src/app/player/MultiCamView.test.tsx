@@ -361,7 +361,6 @@ describe("the grid beside Tess's chat", function () {
   })
 
   it('draws what each tile is doing under ?debug=1, where the suite reads it', async function () {
-    this.timeout(15000)
     // The test page has a window but no global `location`; the flag reads it.
     window.history.replaceState(null, '', '/?debug=1')
     Object.assign(globalThis, { location: window.location })
@@ -380,7 +379,6 @@ describe("the grid beside Tess's chat", function () {
   })
 
   it('bounds the readout on its own positioned box, its trace last, in pixels (U4)', async function () {
-    this.timeout(15000)
     window.history.replaceState(null, '', '/?debug=1')
     Object.assign(globalThis, { location: window.location })
     setTracing(true)
@@ -429,7 +427,6 @@ describe("the grid beside Tess's chat", function () {
   })
 
   it('lays the press grid, the way out and the bar on the block of videos inside the pane', async function () {
-    this.timeout(15000)
     const frame = { x: 400, y: 100, width: 880, height: 600 }
     await grid({ width: 1280, height: 768, playable: true, frame })
     // The block, in the pane's coordinates, as the tiles are laid out.

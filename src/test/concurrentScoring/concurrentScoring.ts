@@ -54,9 +54,9 @@ export class ConcurrentScoringRig {
     index: number,
     bodies = false
   ): Promise<ScoringClient> {
-    // The coach's window is wide from the start, as a Mason browser keeps the
-    // size it opened with (mason#68). The password form's signed-in check
-    // reads the phone layout's menu, so the coach is signed in by cookie.
+    // The coach's window is wide from the start. The password form's
+    // signed-in check reads the phone layout's menu, so the coach is signed in
+    // by cookie.
     const coach = index === 2
     const client = withReader(
       await this.ctx.browser(

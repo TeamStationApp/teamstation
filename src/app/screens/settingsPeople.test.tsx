@@ -88,7 +88,6 @@ function page(pending = true): ReturnType<typeof asManagePage> {
   })
 }
 describe('settings people flows', function () {
-  this.timeout(10000)
   afterEach(unmount)
   it('hides the previous group’s editable child screen while a new group is loading', async () => {
     for (const location of [true, false]) {

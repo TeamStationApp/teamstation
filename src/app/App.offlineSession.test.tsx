@@ -709,7 +709,6 @@ describe('the phone session with no signal', () => {
   }
 
   it('signs out a few seconds after a delete that never answers, having let go at once', async function () {
-    this.timeout(10_000)
     showRoute({ name: 'account' }, true)
     answer = async () =>
       asSessionUser({
@@ -751,7 +750,6 @@ describe('the phone session with no signal', () => {
   })
 
   it('signs out a few seconds after a delete and an unsubscribe that never answer, and a sign-in after still registers', async function () {
-    this.timeout(10_000)
     showRoute({ name: 'account' }, true)
     answer = async () =>
       asSessionUser({

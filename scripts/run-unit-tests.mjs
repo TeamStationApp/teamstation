@@ -23,6 +23,12 @@
 // take about as long as each other, and n machines together run every group
 // once. The serial files run in the first shard. Unset, it runs every group.
 //
+// The integration tier makes one database before anything else, so no test
+// pays for the first one's cold reads; when that fails, no test runs. It
+// drops the template databases ended test processes left, then and once more
+// after the last group that runs beside others, so no test waits for those
+// drops or is timed beside them (`inOrder`).
+//
 // The integration files in SERIAL time real FFmpeg writers, or hold reads to
 // a budget, against the wall clock, so they run after the rest, alone, on a
 // machine nothing else is loading.
@@ -31,7 +37,7 @@ import { readFileSync, statSync } from 'node:fs'
 import { availableParallelism, totalmem } from 'node:os'
 
 import { dealGroups, expectedSeconds, shardOf } from './testGroups.mjs'
-import { specFiles, tierOptions, withoutTier } from './testTiers.mjs'
+import { inOrder, specFiles, tierOptions, withoutTier } from './testTiers.mjs'
 
 const tier = tierOptions(process.argv.slice(2))
 const mochaArgs = withoutTier(process.argv.slice(2))
@@ -42,61 +48,29 @@ const jobs = Number(
 if (!Number.isInteger(jobs) || jobs < 1)
   throw new Error(`Expected TS_TEST_JOBS to be a count, got ${jobs}`)
 
+/** What the tier runs once, before anything else; without it, no test runs. */
+function runFirst() {
+  if (tier.first == null) return
+  const first = spawnSync(process.execPath, tier.first, {
+    env: tier.env,
+    stdio: 'inherit'
+  })
+  if (first.status !== 0) process.exit(first.status ?? 1)
+}
+
+/** Drops what ended processes left. It logs a failure, and stops nothing. */
+function sweep() {
+  if (tier.sweep != null)
+    spawnSync(process.execPath, tier.sweep, { env: tier.env, stdio: 'inherit' })
+}
+
 /** A group's test source: small groups share out evenly and stay light. */
 const GROUP_BYTES = 400_000
 
-// c8 remaps both tiers after they finish. Keep each tier’s original bundle
-// and source map available throughout collection.
-const chunkDir =
-  process.env.NODE_V8_COVERAGE == null ? 'lib' : `lib/coverage-${tier.tier}`
-const built = spawnSync(
-  process.execPath,
-  [
-    'scripts/build-scoring-tests.mjs',
-    `--chunk-bytes=${GROUP_BYTES}`,
-    `--chunk-dir=${chunkDir}`,
-    `--tier=${tier.tier}`
-  ],
-  { stdio: 'inherit' }
-)
-if (built.status !== 0) process.exit(built.status ?? 1)
-
-const chunks = JSON.parse(
-  readFileSync(`${chunkDir}/scoring-tests-chunks.json`, 'utf8')
-)
-const specs = specFiles(tier.tier)
-
-/** Consecutive files, about GROUP_BYTES of them to a group. */
-const groups = []
-for (const file of specs) {
-  const bytes = statSync(file).size
-  const last = groups.at(-1)
-  if (last == null || (last.bytes > 0 && last.bytes + bytes > GROUP_BYTES))
-    groups.push({ bytes, files: [file] })
-  else {
-    last.bytes += bytes
-    last.files.push(file)
-  }
-}
-const tasks = [
-  ...chunks.map(chunk => ({
-    name: `${chunk.file} (${chunk.files.length} app files)`,
-    expected: expectedOf(chunk.files),
-    files: [chunk.file]
-  })),
-  ...groups.map(group => ({
-    name:
-      group.files.length === 1
-        ? group.files[0]
-        : `${group.files[0]} … ${group.files.at(-1)} (${group.files.length} files)`,
-    expected: expectedOf(group.files),
-    files: group.files
-  }))
-]
-
 const shard = shardOf(process.env.TS_TEST_SHARD)
-const mine = dealGroups(tasks, shard)
 const serial = shard.index === 1 ? tier.serial : []
+/** How many groups this run has started. */
+let ran = 0
 
 /** The seconds these test files are expected to take, one after another. */
 function expectedOf(files) {
@@ -114,6 +88,8 @@ const heapMb = Math.min(
 )
 const env = {
   ...tier.env,
+  // `testDatabase.ts` leaves the sweep to this runner.
+  TS_TEST_TEMPLATES_SWEPT: '1',
   NODE_OPTIONS: [
     ...(process.env.NODE_OPTIONS ?? '')
       .split(/\s+/)
@@ -127,6 +103,7 @@ const failed = []
 
 /** Runs one group's mocha, and prints its output once it ends. */
 async function runGroup(task) {
+  ran++
   const started = Date.now()
   const child = spawn(
     process.execPath,
@@ -165,22 +142,85 @@ async function runGroup(task) {
   process.stdout.write(`\n── ${task.name}, ${secs} s\n${expected}${text}`)
 }
 
-const queue = [...mine]
-await Promise.all(
-  Array.from({ length: Math.min(jobs, queue.length) }, async () => {
-    for (let task = queue.shift(); task != null; task = queue.shift())
-      await runGroup(task)
-  })
-)
-if (serial.length > 0)
-  await runGroup({
-    name: `run alone: ${serial.join(', ')}`,
-    files: serial
-  })
+/** Builds the app's bundles and runs this shard's groups. */
+async function runGroups() {
+  // c8 remaps both tiers after they finish. Keep each tier’s original bundle
+  // and source map available throughout collection.
+  const chunkDir =
+    process.env.NODE_V8_COVERAGE == null ? 'lib' : `lib/coverage-${tier.tier}`
+  const built = spawnSync(
+    process.execPath,
+    [
+      'scripts/build-scoring-tests.mjs',
+      `--chunk-bytes=${GROUP_BYTES}`,
+      `--chunk-dir=${chunkDir}`,
+      `--tier=${tier.tier}`
+    ],
+    { stdio: 'inherit' }
+  )
+  if (built.status !== 0) process.exit(built.status ?? 1)
+
+  const chunks = JSON.parse(
+    readFileSync(`${chunkDir}/scoring-tests-chunks.json`, 'utf8')
+  )
+  const specs = specFiles(tier.tier)
+
+  /** Consecutive files, about GROUP_BYTES of them to a group. */
+  const groups = []
+  for (const file of specs) {
+    const bytes = statSync(file).size
+    const last = groups.at(-1)
+    if (last == null || (last.bytes > 0 && last.bytes + bytes > GROUP_BYTES))
+      groups.push({ bytes, files: [file] })
+    else {
+      last.bytes += bytes
+      last.files.push(file)
+    }
+  }
+  const tasks = [
+    ...chunks.map(chunk => ({
+      name: `${chunk.file} (${chunk.files.length} app files)`,
+      expected: expectedOf(chunk.files),
+      files: [chunk.file]
+    })),
+    ...groups.map(group => ({
+      name:
+        group.files.length === 1
+          ? group.files[0]
+          : `${group.files[0]} … ${group.files.at(-1)} (${group.files.length} files)`,
+      expected: expectedOf(group.files),
+      files: group.files
+    }))
+  ]
+
+  const queue = dealGroups(tasks, shard)
+  await Promise.all(
+    Array.from({ length: Math.min(jobs, queue.length) }, async () => {
+      for (let task = queue.shift(); task != null; task = queue.shift())
+        await runGroup(task)
+    })
+  )
+}
+
+/** Runs the serial files, in the first shard. */
+async function runSerial() {
+  if (serial.length > 0)
+    await runGroup({
+      name: `run alone: ${serial.join(', ')}`,
+      files: serial
+    })
+}
+
+await inOrder({
+  first: runFirst,
+  sweep,
+  groups: runGroups,
+  serial: runSerial
+})
 
 process.stdout.write(
   `\n${tier.tier}: ${totals.passing} passing, ${totals.failing} failing, ` +
-    `${totals.pending} pending, in ${mine.length + (serial.length > 0 ? 1 : 0)} groups` +
+    `${totals.pending} pending, in ${ran} groups` +
     (shard.count > 1 ? ` (shard ${shard.index} of ${shard.count})\n` : '\n')
 )
 for (const line of failed) process.stdout.write(`failed: ${line}\n`)

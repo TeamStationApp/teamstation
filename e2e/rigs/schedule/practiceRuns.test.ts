@@ -75,7 +75,6 @@ describe('practiceRuns: the practice world', function () {
     }) as unknown as HarnessContext
 
   it('opens at the size asked, observing the network only when asked, and never resizes', async function () {
-    // A mesh session's resize throws, so a call would fail this case.
     const web = meshSession(fakeWeb(''))
     const asked: unknown[] = []
     const ctx = context(async (size, emulation) => {
@@ -93,6 +92,7 @@ describe('practiceRuns: the practice world', function () {
     ])
     expect(world.web).equals(web)
     expect(world.on('2027-03-08')).equals('2027-03-08')
+    expect(web.calls.map(([name]) => name)).not.include('resize')
   })
 
   it('passes on a browser’s refusal to open', async function () {

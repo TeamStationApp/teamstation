@@ -700,7 +700,6 @@ describe("the phone's full screen is a sheet that a downward swipe closes (U9)",
   })
 
   it('follows a pull down at once, with no render', async function () {
-    this.timeout(8000)
     const { commits, mouse } = await sheet()
     // The sheet takes the finger at the first move that is its own, and
     // follows it from there.
@@ -717,8 +716,7 @@ describe("the phone's full screen is a sheet that a downward swipe closes (U9)",
 
   it(
     'closes on a pull a quarter of the screen down, from the pictures, easing off the bottom edge',
-    steadily(async function (this: Mocha.Context) {
-      this.timeout(8000)
+    steadily(async function () {
       const { closed, playing, drag } = await sheet()
       await drag([200, 300], [205, 600])
       // The release's own value may still show before the first eased frame.
@@ -745,7 +743,6 @@ describe("the phone's full screen is a sheet that a downward swipe closes (U9)",
   )
 
   it("slides away at a highlight's end, saying it stopped there", async function () {
-    this.timeout(8000)
     // An end the grid has already reached.
     const { closed, playing } = await sheet(OVERLAY_T0 + 119_000)
     await settle(600)
@@ -755,8 +752,7 @@ describe("the phone's full screen is a sheet that a downward swipe closes (U9)",
 
   it(
     'eases back on a short slow pull, and stays up',
-    steadily(async function (this: Mocha.Context) {
-      this.timeout(8000)
+    steadily(async function () {
       const { closed, drag } = await sheet()
       await drag([200, 300], [200, 360])
       const released = drawn().y
@@ -777,7 +773,6 @@ describe("the phone's full screen is a sheet that a downward swipe closes (U9)",
   )
 
   it('with Reduce Motion, fades out where a committed pull let go, and dips back on a short one', async function () {
-    this.timeout(8000)
     reduced = true
     const committed = await sheet()
     await committed.drag([200, 300], [205, 600])
@@ -799,7 +794,6 @@ describe("the phone's full screen is a sheet that a downward swipe closes (U9)",
   })
 
   it('keeps a scrub already under way from being taken for a swipe', async function () {
-    this.timeout(8000)
     const { closed, mouse } = await sheet()
     const boxes = tileBoxes()
     const bottom = Math.max(...boxes.map(box => box.y + box.h))
@@ -872,7 +866,6 @@ describe('a press on either grid: a tap, a scrub, a hold that picks a tile up (U
     ['phone', PhoneGrid, touch]
   ] as const) {
     it(`in the ${name}'s`, async function () {
-      this.timeout(10_000)
       const [width, height] = [402, 874]
       await windowSize(width, height)
       const server = overlayServer()
@@ -1119,7 +1112,6 @@ describe("a held drag on the phone's grid: the tile follows the finger, and ever
   }
 
   it('carries the tile under the finger, slides the one it displaces, and settles it in its new slot', async function () {
-    this.timeout(10_000)
     const { orders, commits, slots, press } = await grid()
     const from = {
       x: slots[0].x + slots[0].w * 0.1,
@@ -1186,7 +1178,6 @@ describe("a held drag on the phone's grid: the tile follows the finger, and ever
   })
 
   it('eases both tiles home on a let-go that goes nowhere', async function () {
-    this.timeout(10_000)
     const { orders, slots, press } = await grid()
     const from = {
       x: slots[0].x + slots[0].w * 0.1,
@@ -1215,7 +1206,6 @@ describe("a held drag on the phone's grid: the tile follows the finger, and ever
   })
 
   it('leaves a tile picked up and let go with no move where it was', async function () {
-    this.timeout(10_000)
     const { orders, slots, press } = await grid()
     const from = {
       x: slots[0].x + slots[0].w * 0.1,
@@ -1229,7 +1219,6 @@ describe("a held drag on the phone's grid: the tile follows the finger, and ever
   })
 
   it('carries a tile held still past the hold and then moved down, and leaves the sheet where it is', async function () {
-    this.timeout(10_000)
     const { orders, slots, press } = await grid()
     const sheetY = (): number =>
       translateOf(
@@ -1261,7 +1250,6 @@ describe("a held drag on the phone's grid: the tile follows the finger, and ever
   })
 
   it('with Reduce Motion, fades a displaced tile and the tile let go into their slots', async function () {
-    this.timeout(10_000)
     const { orders, slots, press } = await grid(true)
     const from = {
       x: slots[0].x + slots[0].w * 0.1,

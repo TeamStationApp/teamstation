@@ -823,7 +823,6 @@ describe('chat key store in the browser', function () {
   })
 
   it('rejects a databases() that never settles, then loads again', async function () {
-    this.timeout(12000)
     const started = Date.now()
     let hung = true
     const factory = {
@@ -846,7 +845,6 @@ describe('chat key store in the browser', function () {
   })
 
   it('rejects an open() that never settles, then loads again', async function () {
-    this.timeout(12000)
     const started = Date.now()
     let hung = true
     const factory = {
@@ -888,7 +886,6 @@ describe('chat key store in the browser', function () {
   })
 
   it('saves while a databases() asked by another call never settles', async function () {
-    this.timeout(12000)
     const factory = new IDBFactory()
     factory.databases = async () => await new Promise(() => undefined)
     const store = webKeyStore({ indexedDB: factory })
@@ -900,7 +897,6 @@ describe('chat key store in the browser', function () {
   })
 
   it('closes a connection that opens after its open gave up', async function () {
-    this.timeout(12000)
     let request: any
     const factory = {
       databases: async () => [{ name: KEY_DATABASE }],
@@ -924,7 +920,6 @@ describe('chat key store in the browser', function () {
   })
 
   it('moves on from a read that never settles', async function () {
-    this.timeout(12000)
     const factory = new IDBFactory()
     let stall = false
     const store = webKeyStore({
@@ -1024,7 +1019,6 @@ describe('chat key store in the browser', function () {
   }
 
   it('aborts a wipe that does not commit in time', async function () {
-    this.timeout(12000)
     const factory = new IDBFactory()
     const state = { slow: false, committing: false, aborts: 0 }
     const store = webKeyStore({

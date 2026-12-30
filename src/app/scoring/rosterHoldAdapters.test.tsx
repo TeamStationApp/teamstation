@@ -249,7 +249,7 @@ describe('roster hold platform adapters', function () {
     expect(engine.active).equals(null)
     expect(taps).deep.equals([])
     expect(drops).deep.equals([])
-  }).timeout(5000)
+  })
   it('picks a card up as a touch or a mouse press lands on its grip, and holds half a second anywhere else on it (N2)', async () => {
     const { engine, row, taps, drops } = await setup({}, true)
     const grip = row.querySelector<HTMLElement>('[data-roster-grip]')!

@@ -15,7 +15,10 @@ import type { StoredGame } from '../../src/common/scoring/session'
 import { withNames } from '../../src/common/scoring/storedNames'
 import { userIdOfGumbo } from '../../src/common/userId'
 import { migrations } from '../../src/migrate/migrations'
-import { migrateUp } from '../../src/migrate/runner'
+import {
+  createMigratedDatabase,
+  testDatabaseUrl
+} from '../../src/migrate/testDatabase'
 import type { Database } from '../../src/server/db/database'
 import { attachInt8Parser } from '../../src/server/db/int8'
 import type { MediaContext } from '../../src/server/media/mediaContext'
@@ -92,13 +95,11 @@ export async function rosterEditFixture(
 ): Promise<RosterEditFixture> {
   assert(['localhost', '127.0.0.1'].includes(new URL(assets).hostname))
   assert(Number.isInteger(port) && port >= 0 && port < 65536)
-  const name = `TeamStation_scoringRosterEdit_e2e_${Date.now()}_${randomBytes(4).toString('hex')}`
-  const adminUrl =
-    process.env.TS_TEST_DATABASE_URL ?? 'postgres://localhost:5433/postgres'
-  const url = new URL(adminUrl)
+  const name = `teamstation_roster_edit_${Date.now()}_${randomBytes(4).toString('hex')}`
+  const url = new URL(testDatabaseUrl)
   url.pathname = `/${name}`
   attachInt8Parser()
-  const admin = new Pool({ connectionString: adminUrl })
+  const admin = new Pool({ connectionString: testDatabaseUrl })
   const disposers: Array<() => Promise<void>> = [
     async () => {
       await admin.end()
@@ -120,10 +121,10 @@ export async function rosterEditFixture(
       throw new AggregateError(errors, 'Fixture cleanup failed')
   }
   try {
-    await admin.query(`create database "${name}"`)
     disposers.push(async () => {
-      await admin.query(`drop database "${name}"`)
+      await admin.query(`drop database if exists ${name}`)
     })
+    await createMigratedDatabase(admin, name, migrations)
     const pool = new Pool({ connectionString: url.href })
     let endDatabase = async (): Promise<void> => {
       await pool.end()
@@ -131,7 +132,6 @@ export async function rosterEditFixture(
     disposers.push(async () => {
       await endDatabase()
     })
-    await migrateUp(pool, migrations)
     const db = new Kysely<Database>({ dialect: new PostgresDialect({ pool }) })
     endDatabase = async () => {
       await db.destroy()
@@ -681,7 +681,11 @@ export async function rosterEditFixture(
       }
     }
   } catch (error: unknown) {
-    await cleanup()
+    // What went wrong first is the error to see: when the database cannot be
+    // made, dropping it fails too.
+    await cleanup().catch((failed: unknown) => {
+      console.error(failed)
+    })
     throw error
   }
 }

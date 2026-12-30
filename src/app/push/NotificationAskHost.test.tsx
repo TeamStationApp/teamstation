@@ -909,7 +909,6 @@ describe('the notification ask over the app', function () {
   })
 
   it('on the first chat after a page load, waits for chat’s core, then Link this device', async function () {
-    this.timeout(10000)
     let loaded!: (status: ChatCoreStatus) => void
     const core = new Promise<ChatCoreStatus>(resolve => {
       loaded = resolve

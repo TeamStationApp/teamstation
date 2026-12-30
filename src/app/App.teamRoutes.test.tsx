@@ -339,8 +339,6 @@ describe('team route frames', () => {
 describe('team settings browser history', () => {
   // The Shell reads the account's chat age on mount: confirmed here.
   confirmedChatAgeHooks()
-  // Two visits of a dozen 60 ms settles each run past mocha's two seconds,
-  // and a test that times out keeps acting under the ones after it.
   it('returns to the original section after Back and Forward while individual saves stay in settings', async () => {
     const proto = TeamStationClient.prototype
     const originals = Object.getOwnPropertyDescriptors(proto)
@@ -453,7 +451,7 @@ describe('team settings browser history', () => {
       Object.defineProperties(proto, originals)
       window.history.replaceState(null, '', '/')
     }
-  }).timeout(15000)
+  })
 
   it('shows team settings as it was left when Back comes from Add Person', async () => {
     const proto = TeamStationClient.prototype
@@ -545,7 +543,7 @@ describe('team settings browser history', () => {
       Object.defineProperties(proto, originals)
       window.history.replaceState(null, '', '/')
     }
-  }).timeout(15000)
+  })
 })
 
 describe("team settings' Create Player", () => {
@@ -785,7 +783,7 @@ describe("team settings' Create Player", () => {
       Object.defineProperties(proto, originals)
       window.history.replaceState(null, '', '/')
     }
-  }).timeout(15000)
+  })
 })
 
 describe('a person’s profile, through the app', () => {

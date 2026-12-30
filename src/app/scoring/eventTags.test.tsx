@@ -89,7 +89,6 @@ async function input(value: string): Promise<void> {
 }
 
 describe('event tag UI', function () {
-  this.timeout(10000)
   afterEach(async () => {
     await act(async () => {
       root?.unmount()

@@ -415,8 +415,8 @@ async function adding(
     W8: async () => {
       coachToken = await openAs('coach', `/games/${world.ids.game}/score`)
       await openRosters()
-      // Before the search opens its socket: the browser's own latency and
-      // offline reach no socket.
+      // Before the search opens its socket: the browser's own latency
+      // reaches no socket, and its offline silences one without closing it.
       await holdSearchSockets(browser)
       await tap('Home Team')
       // Online: the first page, and a search, found once.
