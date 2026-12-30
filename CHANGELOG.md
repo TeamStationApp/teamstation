@@ -433,6 +433,7 @@
 - changed: With no signal, a league's divisions, a season's page and a season's lists of assessments and drafts show at once what the phone last read. The phone keeps no season's players, and no assessment or draft itself: with no signal those say so
 - changed: An open draft board and an assessment's open results ask only whether anything changed, and read themselves again when something did, so a draft that many coaches watch and an assessment of a whole season stay quick
 - changed: An umpire note fades into its text field and back, and the rows below move smoothly when its height changes
+- changed: Tests: a phone test types with real key presses into fields that have just opened, and compares what was saved
 - added: A game between teams of two divisions of a season counts in either team's division. Schedule admins choose it in Game Settings until the first pitch, a home/away swap offers to move it to the new home team's division, and a new away game goes in the home team's division.
 - fixed: On the web, switching tabs on Set Team Rosters in a short window no longer shifts the team and tab pills sideways as the header's scroll bar comes and goes; the header shows no scroll bar
 - fixed: On the web, in a browser whose scroll bar takes room, a player's settings opened from a game's rosters no longer narrow as "Saved." makes them long enough to scroll; the sheet keeps the bar's room from the start
