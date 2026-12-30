@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert'
 
 import { dismissNotificationAskOn } from '../../../../src/test/notificationAsk'
 import { defineHarness } from '../../../core/spec'
+import { onceMoreOnTimeout } from '../../../rigs/app/appearance'
 import { boxOf, flatten, prove } from '../../../rigs/app/keyboardDock'
 import { navTab } from '../../../rigs/app/navTab'
 import {
@@ -60,7 +61,8 @@ export default defineHarness({
       const { world, roomId } = await chatFixture(ctx)
       const handset = await openTabBar(ctx, { role: 'coach', world })
       await requireSystemTabBar(handset)
-      await withIosAppearance(handset, async set => {
+      const phone = onceMoreOnTimeout(handset, ctx.degrade)
+      await withIosAppearance(phone, async set => {
         await set('dark')
         await openChatList(handset, roomId)
         const pixels = await chatTabPixels(handset)

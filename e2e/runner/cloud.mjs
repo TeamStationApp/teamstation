@@ -92,7 +92,7 @@ export const CLOUD_LACKS_STEPS = [
     'ios'
   ],
   ['airplane mode', /\b(setAirplaneMode|toggleAirplaneMode)\s*\(/],
-  ['dark mode', /\bsetDarkMode\s*\(/],
+  ['dark mode', /\b(setDarkMode|setDeviceEmulation)\s*\(/],
   ['biometrics', /\b\w*[Bb]iometric\w*\s*\(/],
   ['an app uninstall', /\buninstallApp\s*\(/],
   ['notifications', /\bopenNotifications\s*\(/],
