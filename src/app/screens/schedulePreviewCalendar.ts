@@ -122,6 +122,144 @@ const isIn = (
 const byLabel = (a: { label: string }, b: { label: string }): number =>
   compareText(a.label, b.label)
 
+/** What Add game's Division row offers: a division, or a group of several. */
+export interface GameScope {
+  /** Tells a group from a division of the same name. */
+  id: string
+  label: string
+  /** A group's divisions. */
+  detail?: string
+  divisionIds: string[]
+  /** A game across a group's divisions, not one of a division's own. */
+  crosses: boolean
+}
+
+/** The run's divisions, then each group of two or more of them. */
+export function gameScopes(preview: PreviewDivisions): GameScope[] {
+  const labels = divisionLabels(preview)
+  return [
+    ...[...labels].map(([id, label]) => ({
+      id: `division:${id}`,
+      label,
+      divisionIds: [id],
+      crosses: false
+    })),
+    ...(preview.groups ?? []).flatMap(({ id, name, divisionIds }) => {
+      const members = divisionIds.filter(each => labels.has(each))
+      return members.length < 2
+        ? []
+        : [
+            {
+              id: `group:${id}`,
+              label: name,
+              detail: members.map(each => labels.get(each)!).join(', '),
+              divisionIds: members,
+              crosses: true
+            }
+          ]
+    })
+  ]
+}
+
+/** A team Add game offers, in the division it would play for. */
+export interface GameTeam {
+  /** Tells a team from itself in another division. */
+  id: string
+  teamId: string
+  divisionId: string
+  label: string
+  /** Its division, where the list has several. */
+  detail?: string
+}
+
+function gameTeams(
+  preview: PreviewDivisions & Pick<SchedulePreview, 'teams'>,
+  divisionIds: readonly string[],
+  detailed: (divisionId: string) => boolean
+): GameTeam[] {
+  const names = new Map(preview.teams.map(({ id, name }) => [id, name]))
+  const labels = divisionLabels(preview)
+  const divisions = new Map(preview.divisions.map(each => [each.id, each]))
+  return divisionIds.flatMap(divisionId =>
+    (divisions.get(divisionId)?.participants ?? []).map(teamId => ({
+      id: `${divisionId}:${teamId}`,
+      teamId,
+      divisionId,
+      label: names.get(teamId) ?? 'A team',
+      ...(detailed(divisionId) && { detail: labels.get(divisionId) })
+    }))
+  )
+}
+
+/** The home teams of a division, or of all of a group's divisions. */
+export function homeTeams(
+  preview: PreviewDivisions & Pick<SchedulePreview, 'teams'>,
+  scope: GameScope
+): GameTeam[] {
+  return gameTeams(preview, scope.divisionIds, () => scope.crosses)
+}
+
+/**
+ * The teams the home team can play. In a division, its own teams, then those
+ * of the divisions it is grouped with. In a group, the teams of its other
+ * divisions: one that is in the home team's division too is left out, since
+ * their game would be that division's own.
+ */
+export function awayTeams(
+  preview: PreviewDivisions & Pick<SchedulePreview, 'teams'>,
+  scope: GameScope,
+  home: GameTeam | undefined
+): GameTeam[] {
+  if (scope.crosses) {
+    const all = homeTeams(preview, scope)
+    if (home == null) return all
+    const own = new Set(
+      all
+        .filter(({ divisionId }) => divisionId === home.divisionId)
+        .map(({ teamId }) => teamId)
+    )
+    return all.filter(({ teamId }) => !own.has(teamId))
+  }
+  const [divisionId] = scope.divisionIds
+  const grouped = new Set(
+    preview.groups?.find(group => group.divisionIds.includes(divisionId))
+      ?.divisionIds
+  )
+  grouped.delete(divisionId)
+  const listed = new Set<string>()
+  return gameTeams(
+    preview,
+    [
+      divisionId,
+      ...preview.divisions.flatMap(({ id }) => (grouped.has(id) ? [id] : []))
+    ],
+    id => id !== divisionId
+  ).filter(({ teamId }) => {
+    if (listed.has(teamId)) return false
+    listed.add(teamId)
+    return true
+  })
+}
+
+/**
+ * Whether a game can be on a field: in the home team's division, or while a
+ * group has no home team yet, in any of its divisions. A preview that does not
+ * say which fields a division uses lets it have them all.
+ */
+export function playsOn(
+  { divisions }: Pick<SchedulePreview, 'divisions'>,
+  scope: GameScope,
+  home: GameTeam | undefined,
+  fieldId: string
+): boolean {
+  const ids = home == null ? scope.divisionIds : [home.divisionId]
+  return divisions.some(
+    division =>
+      ids.includes(division.id) &&
+      (division.fieldIds?.includes(fieldId) ?? true)
+  )
+}
+
 /** What of a preview its Teams and Fields rows are made from. */
 type PreviewChoices = Pick<
   SchedulePreview,
