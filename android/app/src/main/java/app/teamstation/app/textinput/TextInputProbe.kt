@@ -17,7 +17,7 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.uimanager.ThemedReactContext
 import com.facebook.react.uimanager.ViewManager
-import com.facebook.react.uimanager.ViewManagerOnDemandReactPackage
+import com.facebook.react.ViewManagerOnDemandReactPackage
 import com.facebook.react.ReactPackage
 import com.facebook.react.views.textinput.ReactEditText
 import com.facebook.react.views.textinput.ReactTextInputManager
