@@ -60,7 +60,7 @@ import {
   type Position
 } from '../../common/scoring/state'
 import { fieldingLocation } from '../field/fieldingLocation'
-import { BASES } from '../field/fieldModel'
+import { BASES, playsFrom } from '../field/fieldModel'
 import { OUTFIELD_RADIUS } from '../field/stadiumBoundary'
 import {
   BASE_BEARING,
@@ -2189,7 +2189,7 @@ function choiceRelayLocations(
     const positions = new Map(
       players
         .filter(p => p.team === 'defense')
-        .map(p => [p.playerId, p.position])
+        .map(p => [p.playerId, playsFrom(p)])
     )
     if (ball?.fielder != null) {
       const point = ball.location ?? positions.get(ball.fielder)
@@ -2387,7 +2387,7 @@ function creditThrowOuts(
       runnerAction: null
     })
       .filter(p => p.team === 'defense')
-      .map(p => [p.playerId, p.position])
+      .map(p => [p.playerId, playsFrom(p)])
   )
   const lastHop = scoringDefensiveRoute(game).at(-1)
   const heldBy = lastHop == null ? game.pending?.fielder : lastHop.player?.id

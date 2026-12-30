@@ -450,6 +450,28 @@ describe('Out at First', function () {
   })
 })
 
+describe('who plays an inside-the-park home run', function () {
+  it('is the fielder who plays nearest the ball, not the one drawn nearest it', function () {
+    // Left center: where the corner outfielders play it is the center
+    // fielder's, though the left or right fielder is drawn nearer.
+    for (const [x, fielder] of [
+      [-24, 'CF'],
+      [24, 'CF'],
+      [-44, 'LF'],
+      [44, 'RF']
+    ] as const) {
+      const landed = scoringReducer(
+        scoringReducer(initial(), { type: 'OUTCOME', outcome: 'Home Run' }),
+        { type: 'LANDING', point: { x, z: -90 }, generation: 0 }
+      )
+      expect(landed.pendingPlay?.homeRunKind).equals('in-park')
+      expect(landed.pendingPlay?.fielder, String(x)).equals(
+        landed.session.liveData.boxscore.teams.home.defense[fielder]
+      )
+    }
+  })
+})
+
 describe('a home run under a home-run limit', function () {
   const limited = (
     limit: number | null,

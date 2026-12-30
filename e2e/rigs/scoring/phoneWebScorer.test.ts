@@ -296,7 +296,7 @@ describe('phoneWebScorer', () => {
     near(g.project(0, -18.44, 6), 197, 476)
     near(g.project(DEFENDERS['1B'].x, DEFENDERS['1B'].z, 6), 280, 425)
     near(g.project(DEFENDERS['3B'].x, DEFENDERS['3B'].z, 6), 111, 427)
-    near(g.project(DEFENDERS.LF.x, DEFENDERS.LF.z, 6), 61, 373)
+    near(g.project(DEFENDERS.LF.x, DEFENDERS.LF.z, 6), 79, 359)
   })
 
   it("matches a camera fitted through the app's own scoring frame", () => {

@@ -14,7 +14,8 @@ import {
   BASES,
   createPlayers,
   DIRT_EDGE,
-  type GroundPoint
+  type GroundPoint,
+  playsFrom
 } from '../field/fieldModel'
 import { OUTFIELD_RADIUS } from '../field/stadiumBoundary'
 
@@ -141,7 +142,7 @@ export function fielderSpot(
 ): GroundPoint {
   if (position === 'C') return { ...IN_FRONT_OF_THE_PLATE }
   const player = createPlayers(fielders).find(player => player.id === position)
-  return player == null ? { x: 0, z: 0 } : { ...player.position }
+  return player == null ? { x: 0, z: 0 } : playsFrom(player)
 }
 
 /** A fielder's position in the field, from the game's defense. */

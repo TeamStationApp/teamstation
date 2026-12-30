@@ -379,10 +379,10 @@ describe('runners a drag pushed', function () {
     const { defense } = session.liveData.linescore
     defense.SF = defense.CF
     expect(outfield()).deep.equals({
-      LF: [-48, -68],
+      LF: [-39.6, -77.8],
       SF: [-16, -86],
       CF: [16, -86],
-      RF: [48, -68]
+      RF: [39.6, -77.8]
     })
   })
 

@@ -146,16 +146,47 @@ type PlayerTemplate = [
   runnerBase?: number
 ]
 
+/**
+ * Where the corner outfielders are drawn, with nine and with ten. On the
+ * scoring screen that is one player's shoulder width nearer the middle, and
+ * half his height farther up, than where they play (`CORNERS_PLAY`).
+ */
+const CORNERS = { LF: [-39.6, -77.8], RF: [39.6, -77.8] } as const
+
+/**
+ * Where a play has the corner outfielders: what it stores of a ball one took
+ * where he plays, and who is nearest a ball, go by these and not by where
+ * they are drawn.
+ */
+const CORNERS_PLAY: Readonly<Record<string, GroundPoint>> = {
+  LF: { x: -44, z: -69 },
+  RF: { x: 44, z: -69 }
+}
+
+/** Where a play has this fielder: where he stands, but for a corner outfielder in his place. */
+export function playsFrom(
+  player: Pick<FieldPlayer, 'label' | 'position'>
+): GroundPoint {
+  const { label, position } = player
+  const drawn = label === 'LF' || label === 'RF' ? CORNERS[label] : undefined
+  return {
+    ...(drawn?.[0] === position.x && drawn[1] === position.z
+      ? CORNERS_PLAY[label]
+      : position)
+  }
+}
+
 /** The outfield of a game that fields nine, and of one that fields ten. */
 const OUTFIELD = {
-  9: { LF: [-44, -69], CF: [0, -88], RF: [44, -69] },
-  10: { LF: [-48, -68], CF: [16, -86], RF: [48, -68] }
+  9: { ...CORNERS, CF: [0, -88] },
+  10: { ...CORNERS, CF: [16, -86] }
 } as const
 
 /**
- * Every fielder and runner a field can draw. A ten-fielder game spreads its
- * outfield evenly, the short fielder as deep as center; he comes after the
- * runners so they keep their ids and order. Callers look templates up by id.
+ * Every fielder and runner a field can draw. A ten-fielder game has its short
+ * fielder in left center, as deep as center, who moves over for him; he comes
+ * after the runners so they keep their ids and order. Callers look templates
+ * up by id.
  */
 export function createPlayers(fielders: 9 | 10 = 9): FieldPlayer[] {
   const { LF, CF, RF } = OUTFIELD[fielders]
