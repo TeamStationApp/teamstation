@@ -1,6 +1,7 @@
 import type React from 'react'
 import type { LayoutChangeEvent, View } from 'react-native'
 import type Animated from 'react-native-reanimated'
+import type { SharedValue } from 'react-native-reanimated'
 
 import type { EaseContent } from './contentEase'
 import type { ScreenProps } from './Screen'
@@ -87,6 +88,29 @@ export function inPinnedBand(parent: ParentNode | null): boolean {
   for (let node = parent; node != null; node = node.parentElement)
     if (bands.has(node)) return true
   return false
+}
+
+/** A head as the phone has it now (`HeadState`). */
+export interface HeadNow {
+  y: SharedValue<number>
+  collapse: SharedValue<number>
+}
+
+/** The cards a head can hold in sight as the page scrolls, while they live. */
+const cards = new WeakMap<object, HeadNow>()
+
+/** Tells a page of a head's card, for what is in it (`headAround`). */
+export function markCard(node: object, head: HeadNow): void {
+  cards.set(node, head)
+}
+
+/** The head whose card a view is in, given by the view's parent. */
+export function headAround(parent: ParentNode | null): HeadNow | undefined {
+  for (let node = parent; node != null; node = node.parentElement) {
+    const head = cards.get(node)
+    if (head != null) return head
+  }
+  return undefined
 }
 
 /** What is read of a host node, on the phone as in the DOM. */

@@ -13,6 +13,7 @@ import {
   TextInput,
   View
 } from 'react-native'
+import { makeMutable } from 'react-native-reanimated'
 
 import { transitionOf } from '../../test/handbackTransition'
 import { hearPlaces, standInLayout } from '../../test/placedPage'
@@ -22,7 +23,7 @@ import { HeaderSlotProvider } from './headerSlot'
 import { KEYBOARD_GAP } from './keyboardGap'
 import { PillBand } from './PinnedBands'
 import { markPinned } from './pinnedGlass'
-import type { PinnedHead } from './pinnedHead'
+import { markCard, type PinnedHead, scrolled } from './pinnedHead'
 import { Screen, type ScreenProps } from './Screen'
 import { StickySectionLayout } from './StickySectionLayout.native'
 import { TabPages, useActiveRef } from './TabPages'
@@ -1613,6 +1614,186 @@ describe('a page’s side of Android’s keyboard', function () {
       expect(scroller().scrollTop).equals(0)
     })
 
+    /**
+     * A page 900 down, its card held where a page at `collapse` has it. Tells
+     * where the held button is drawn. While `deaf`, the head hears of no
+     * scroll, and then of each in turn.
+     */
+    let deaf = false
+    let told: KeyboardRoom
+    const drawHeld = async (
+      rows: Record<string, Field>,
+      collapse = 0
+    ): Promise<() => number> => {
+      deaf = false
+      fields = rows
+      const shared = <T,>(value: T): { value: T } => ({ value })
+      told = {
+        held: shared(0),
+        shrinking: shared(false),
+        pinned: shared(0),
+        lead: shared(undefined)
+      } as unknown as KeyboardRoom
+      const head = { y: makeMutable(900), collapse: makeMutable(collapse) }
+      await draw(
+        <Screen keyboardRoom={told}>
+          <View
+            ref={node => {
+              if (node != null) markCard(node, head)
+            }}
+          >
+            <View testID="held" />
+          </View>
+          <View testID="row" />
+        </Screen>
+      )
+      await act(async () => {
+        scrollTo(900)
+      })
+      await run(60)
+      forget()
+      let unheard: number[] = []
+      scroller().addEventListener('scroll', () => {
+        unheard.push(scroller().scrollTop)
+        if (deaf) return
+        for (const y of unheard) {
+          const now = scrolled(
+            { y: head.y.value, collapse: head.collapse.value },
+            y
+          )
+          head.y.value = now.y
+          head.collapse.value = now.collapse
+        }
+        unheard = []
+      })
+      return () => fields.held.y - head.collapse.value
+    }
+    const below = { y: 900 + VIEWPORT - 20, h: 48 }
+
+    it('leaves the page for a button that a pinned head holds in sight', async () => {
+      await drawHeld({ held: { y: 300, h: 48 }, row: below })
+      await takeButton('held')
+      expect(asked).deep.equals([])
+      expect(scroller().scrollTop).equals(900)
+    })
+
+    it('goes on to a row for a held button focused on the way there', async () => {
+      await drawHeld({ held: { y: 300, h: 48 }, row: below })
+      const take = columnProp('onFocus') as (event: object) => void
+      await act(async () => {
+        take({ target: byId('row') })
+      })
+      await run(50)
+      await act(async () => {
+        take({ target: byId('held') })
+      })
+      await rest(300)
+      expect(foot('row')).closeTo(barTop(), 1)
+      expect(offsets).deep.equals([...offsets].sort((a, b) => a - b))
+    })
+
+    it('brings a held button clear of the bar though the page was on its way back', async () => {
+      const top = await drawHeld(
+        { held: { y: 600, h: 48 }, row: { y: 700 + HEADER, h: 48 } },
+        300
+      )
+      // 50 under the bar, as the head holds it.
+      fields.held.y = 350 + barTop() - 48
+      const take = columnProp('onFocus') as (event: object) => void
+      await act(async () => {
+        take({ target: byId('row') })
+      })
+      await run(50)
+      await act(async () => {
+        take({ target: byId('held') })
+      })
+      await rest(300)
+      expect(top() + 48).closeTo(barTop(), 1)
+    })
+
+    it('stops a page on its way on where a held button is clear of the header', async () => {
+      const top = await drawHeld({
+        held: { y: 200, h: 48 },
+        row: { y: 900 + 250 + VIEWPORT, h: 48 }
+      })
+      const take = columnProp('onFocus') as (event: object) => void
+      // A late frame could take the button behind the header before its focus:
+      // here each is 4 ms of the move, however long it was in coming.
+      const frame = globalThis.requestAnimationFrame
+      let real = performance.now()
+      let slow = real
+      globalThis.requestAnimationFrame = callback =>
+        frame(now => {
+          if (now !== real) slow += 4
+          real = now
+          callback(slow)
+        })
+      try {
+        await act(async () => {
+          take({ target: byId('row') })
+        })
+        while (scroller().scrollTop < 901) await run(4)
+        expect(top()).greaterThan(HEADER)
+        await act(async () => {
+          take({ target: byId('held') })
+        })
+        await rest(300)
+      } finally {
+        globalThis.requestAnimationFrame = frame
+      }
+      expect(top()).within(HEADER - 1, 200)
+      expect(scroller().scrollTop).greaterThan(800)
+    })
+
+    it('goes by where the page was sent, and not by what the head has heard of it', async () => {
+      const top = await drawHeld({
+        held: { y: 200, h: 48 },
+        row: { y: 900 + 250 + VIEWPORT, h: 48 }
+      })
+      const take = columnProp('onFocus') as (event: object) => void
+      await act(async () => {
+        take({ target: byId('row') })
+      })
+      while (scroller().scrollTop < 901) await run(4)
+      deaf = true
+      const heard = 200 - top()
+      while (scroller().scrollTop < 900 + heard + 40) await run(4)
+      // Behind the header by now, though not as far as the head knows.
+      fields.held.y = HEADER + heard + 10
+      await act(async () => {
+        take({ target: byId('held') })
+      })
+      await run(60)
+      deaf = false
+      await rest(300)
+      expect(top()).within(HEADER - 1, HEADER + 1)
+    })
+
+    it('judges a held button by where a closing room has sent the page', async () => {
+      await drawHeld({ held: { y: 500, h: 48 }, row: below }, 200)
+      // Its foot is 15 behind the bar as it is drawn.
+      fields.held.y = barTop() + 15 - 48 + 200
+      // Sent 30 back by the room, which the page has yet to hear of.
+      told.lead.value = 870
+      await takeButton('held')
+      expect(asked).not.deep.equals([])
+      expect(scroller().scrollTop).closeTo(870 + 15, 1)
+    })
+
+    it('takes a held card on by what its button lacks, and back to its place for one gone up', async () => {
+      await drawHeld({ held: { y: VIEWPORT - 20, h: 48 }, row: below })
+      await takeButton('held')
+      // The card goes up with the page.
+      expect(scroller().scrollTop).closeTo(900 + VIEWPORT + 28 - barTop(), 1)
+      await act(async () => {
+        root!.unmount()
+      })
+      root = undefined
+      await drawHeld({ held: { y: 150, h: 48 }, row: below }, 100)
+      await takeButton('held')
+      expect(scroller().scrollTop).equals(150 - HEADER)
+    })
+
     // U10
     for (const down of [0, 540, 1140])
       it(`brings a button partly behind the bar just clear of it, in a scroller ${down} down`, async () => {
@@ -1649,6 +1830,54 @@ describe('a page’s side of Android’s keyboard', function () {
       await grow('note', 100)
       expect(asked).deep.equals([320])
       expect(foot('note') - 100).equals(500 - GAP)
+    })
+
+    // U13
+    for (const nearY of [560, 690])
+      for (const gap of [10, 50, 90, 150, 250])
+        it(`ends with a control at ${nearY} in view, focused ${gap} ms after one far below`, async () => {
+          fields = { near: { y: nearY, h: 48 }, far: { y: 1300, h: 48 } }
+          await draw(
+            <Screen>
+              <View testID="near" />
+              <View testID="far" />
+            </Screen>
+          )
+          const take = async (id: string): Promise<void> => {
+            await act(async () => {
+              ;(columnProp('onFocus') as (event: object) => void)({
+                target: byId(id)
+              })
+            })
+          }
+          await take('far')
+          await run(gap)
+          await take('near')
+          await rest(400)
+          const top = fields.near.y - scroller().scrollTop
+          expect(top).within(HEADER - 1, barTop() - 47)
+        })
+
+    // U14
+    it('starts no second move for a control that will show where the page is going', async () => {
+      fields = { near: { y: 1200, h: 48 }, far: { y: 1300, h: 48 } }
+      await draw(
+        <Screen>
+          <View testID="near" />
+          <View testID="far" />
+        </Screen>
+      )
+      const take = columnProp('onFocus') as (event: object) => void
+      await act(async () => {
+        take({ target: byId('far') })
+      })
+      await run(50)
+      await act(async () => {
+        take({ target: byId('near') })
+      })
+      await rest(300)
+      expect(foot('far')).closeTo(barTop(), 1)
+      expect(offsets).deep.equals([...offsets].sort((a, b) => a - b))
     })
 
     // U8

@@ -7,7 +7,7 @@ import Animated from 'react-native-reanimated'
 import { onSteadyClock } from '../../test/steadyClock'
 import { usePageTailFollow } from '../scoring/tailFollow'
 import { usePinned } from './pinnedGlass'
-import type { PinnedHead } from './pinnedHead'
+import { headAround, type PinnedHead } from './pinnedHead'
 import { SceneTopProvider, useSceneTop } from './sceneTop'
 import { usePinnedHead } from './usePinnedHead.native'
 
@@ -109,11 +109,15 @@ describe('native pinned schedule anchoring', () => {
     told: () => number
     landed: number
     drag: (eventName: string) => void
+    card: (node: object) => void
+    /** The card, as the hand-off was given it. */
+    handed: () => unknown
     cleanup: () => Promise<void>
   }> {
     let head!: PinnedHead
     let told = 0
     const sent: number[] = []
+    const handed: React.RefObject<never> = { current: null as never }
     function Harness(props: { tab: string }): React.ReactElement {
       head = usePinnedHead({
         headerHeight: 72,
@@ -121,6 +125,7 @@ describe('native pinned schedule anchoring', () => {
         tab: props.tab,
         anchorOnRow: false,
         tail: 30,
+        cardRef: handed,
         onScroll: () => {
           told++
         }
@@ -197,6 +202,10 @@ describe('native pinned schedule anchoring', () => {
       drag: eventName => {
         event(eventName, sent.find(y => y > 0) ?? 0)
       },
+      card: node => {
+        ;(head.cardBand.ref as unknown as (node: object) => void)(node)
+      },
+      handed: () => handed.current,
       cleanup: async () => {
         await act(async () => {
           root.unmount()
@@ -217,6 +226,22 @@ describe('native pinned schedule anchoring', () => {
       // A pixel short and back, after the retries.
       expect(page.sent.slice(-2)).deep.equals([page.landed - 1, page.landed])
       expect(page.told() - before).greaterThan(0)
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  it('tells a page how far its card is held, for what is in the card', async () => {
+    const page = await landOnSecondTab()
+    try {
+      const card = { parentElement: null }
+      page.card(card)
+      expect(page.handed()).equals(card)
+      const { y, collapse } = headAround({ parentElement: card })!
+      expect(y.value).equals(page.landed)
+      // Where the page was as the tab was chosen, and not where it went.
+      expect(collapse.value).equals(200)
+      expect(headAround({ parentElement: null })).equals(undefined)
     } finally {
       await page.cleanup()
     }

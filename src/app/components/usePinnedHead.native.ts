@@ -32,6 +32,7 @@ import {
   type HeadState,
   IN_STEP,
   leading,
+  markCard,
   pillsOffset,
   pinnedBandRef,
   type PinnedHead,
@@ -608,13 +609,17 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   }, [contentEnd, keyboardHeld, reanchor, roomAfterDrag, y])
 
   /** The hand-off's ref, forwarded as it is now, whatever it was before. */
-  const cardRef = useCallback((node: unknown): void => {
-    const extra = latest.current.cardRef
-    if (typeof extra === 'function') extra(node as never)
-    else if (extra != null) {
-      ;(extra as { current: unknown }).current = node
-    }
-  }, [])
+  const cardRef = useCallback(
+    (node: unknown): void => {
+      if (node != null) markCard(node, { y, collapse })
+      const extra = latest.current.cardRef
+      if (typeof extra === 'function') extra(node as never)
+      else if (extra != null) {
+        ;(extra as { current: unknown }).current = node
+      }
+    },
+    [y, collapse]
+  )
 
   /** Runs the pending anchor once everything it needs has been laid out. */
   const tryAnchor = useCallback((): void => {

@@ -40,7 +40,13 @@ import { type Aim, partOf, placeFor } from './fieldPlace'
 import { useHeaderSlot } from './headerSlot'
 import { FIELD_ROOM_REM, KEYBOARD_GAP } from './keyboardGap'
 import { ARRIVE_LATEST_MS, type FadeWith, pageFade, timing } from './pageFade'
-import { inPinnedBand } from './pinnedHead'
+import {
+  headAround,
+  type HeadNow,
+  inPinnedBand,
+  leading,
+  scrolled as headAt
+} from './pinnedHead'
 import { EASE_OUT } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -530,6 +536,8 @@ function scrollersAround(
  */
 interface Way {
   by: 'motion' | 'fade' | 'step'
+  /** The head whose card it is in, which can hold that as the page goes on. */
+  head?: HeadNow
 }
 
 /** One page's keyboard: what it holds between events, and what each does. */
@@ -910,8 +918,26 @@ function pageKeys(parts: Parts): {
     out: () => void
   ): void => {
     'worklet'
-    const to = placeFor(aim, going.value ?? offset.value)
-    if (to == null) return
+    // As drawn: a move, or the closing room, has sent the page on before the
+    // head or `offset` hears of it.
+    const head =
+      aim.head == null
+        ? undefined
+        : leading(
+            { y: aim.head.y.value, collapse: aim.head.collapse.value },
+            lead?.value
+          )
+    const here = going.value ?? lead?.value ?? offset.value
+    // With the page there, a head draws its card as a page at `at` would.
+    const at = head == null ? here : headAt(head, here).collapse
+    const place = placeFor(aim, at)
+    if (place == null) return
+    // The card goes up only as the page goes on from where it is now, and
+    // back down only with a page above where the head has it.
+    const to =
+      head == null || place <= head.collapse
+        ? place
+        : Math.min(aim.end, head.y + place - head.collapse)
     if (aim.by === 'fade') scheduleOnRN(out)
     // What is above the field grows frame by frame, and a new move for each
     // would never get under way.
@@ -1066,45 +1092,39 @@ function pageKeys(parts: Parts): {
     const over = mine ? under() : headerHeight
     // Scrolled past, a pinned band is drawn under the header, though its place
     // in the page is above it: nothing in one is ever to be brought down.
-    const pinned = inPinnedBand((view as unknown as HostNode).parentElement)
+    const { parentElement } = view as unknown as HostNode
+    const pinned = inPinnedBand(parentElement)
+    // Held in sight, a card is not where its place in the page says it is.
+    const head = headAround(parentElement)
     page.scroller.current?.measureInWindow((_x, y, _wide, tallness) => {
       // Here and not before: the content measures for its own move first.
       flush()
       // A key can take the focus from a field with its keyboard still up.
       const keyboard = Keyboard.metrics()?.screenY ?? Infinity
       const limit = Math.min(y + tallness - bottom, keyboard)
-      const bring = (): void => {
-        look(
-          view,
-          whole => {
-            const space = limit - over
-            return {
-              ...(whole <= space || (mine && line != null)
-                ? part(whole, space)
-                : { top: 0, foot: Math.min(whole, latest.current.line) }),
-              gap: 0,
-              under: pinned ? -Infinity : over,
-              limit,
-              nearest: true,
-              by: out ? 'step' : reduced ? 'fade' : 'motion'
-            }
-          },
-          still,
-          () => {
-            show(view, still, true)
+      // Judged by where the page is going (`seek`): another control focused a
+      // moment ago may have it on its way.
+      look(
+        view,
+        whole => {
+          const space = limit - over
+          return {
+            ...(whole <= space || (mine && line != null)
+              ? part(whole, space)
+              : { top: 0, foot: Math.min(whole, latest.current.line) }),
+            gap: 0,
+            under: pinned ? -Infinity : over,
+            limit,
+            nearest: true,
+            head,
+            by: out ? 'step' : reduced ? 'fade' : 'motion'
           }
-        )
-      }
-      if (pinned) {
-        bring()
-        return
-      }
-      view.measureInWindow((_left, at, _width, high) => {
-        // One that shows whole stays, whatever a scroller between it and the
-        // page has scrolled: its place in the page does not count that. A
-        // point of rounding is not a cover.
-        if (at < over - 1 || at + high > limit + 1) bring()
-      })
+        },
+        still,
+        () => {
+          show(view, still, true)
+        }
+      )
     })
   }
   /** No keyboard came for the field: a hardware one types in it. */
