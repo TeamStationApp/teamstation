@@ -12,6 +12,7 @@
 - changed: Tests: the tests of watching several cameras together move their own clock instead of waiting on the machine's, so the longest unit test file takes seconds instead of twelve minutes
 - fixed: On Android, tapping back into Add People's Search users with a name still in it shows the accounts found again, under the field, without typing another letter
 - fixed: On an iPhone, the accounts Add People has found stay as they are once you stop typing, so a tap on one is not lost
+- fixed: On an Android phone with a hardware keyboard, tapping the field you are already typing in has the page follow the cursor again, as it did before the page was touched
 - fixed: The rosters sheet leaves no empty gap above the players when there is no next batter to choose
 - fixed: In the Android app, the names on the field's nameplates draw whole, instead of losing the bottom of letters such as g and y
 - changed: Tests: the two unit test jobs share the test files by how long they take, and start the slowest first, so neither runs close to its time limit

@@ -1012,9 +1012,7 @@ function pageKeys(parts: Parts): {
           reveal(change, undefined, true)
         }
       )
-      // Only Android knows where the keyboard's arrows take a cursor. In a
-      // field that fits, its own scroll would be against this one.
-      follow((tall ?? 0) + room > limit - under())
+      followHeld()
     }
     stay()
   }
@@ -1097,6 +1095,19 @@ function pageKeys(parts: Parts): {
       nudge.value += 1
       setNativeProps(animated, { scrollsChildToFocus: on })
     })
+  }
+
+  /**
+   * Whether Android follows the held field's cursor. It does while the
+   * keyboard covers nothing: a hardware one may be typing. Under one that
+   * covers the page it does only in a field too tall for the space, where
+   * Android alone knows the line the keyboard's arrows go to; in a field that
+   * fits, its own scroll would be against this page's.
+   */
+  function followHeld(): void {
+    const limit = Keyboard.metrics()?.screenY
+    const room = latest.current.rem(FIELD_ROOM_REM)
+    follow(want === 0 || limit == null || (tall ?? 0) + room > limit - under())
   }
 
   /** The room has a new place: the field may have a new height, or place. */
@@ -1183,11 +1194,10 @@ function pageKeys(parts: Parts): {
     // Kept for a field that reads as focused too: a press focuses its field
     // as the touch ends, before the focus itself is told.
     tap = { field, y }
-    if (
-      field === held() &&
-      (tall ?? 0) > latest.current.rem(MULTILINE_MIN_REM) + 1
-    )
-      line = y
+    if (field !== held()) return
+    if ((tall ?? 0) > latest.current.rem(MULTILINE_MIN_REM) + 1) line = y
+    // The press ended it, and no focus follows a tap in the field in focus.
+    followHeld()
   }
 
   const hide = (): void => {

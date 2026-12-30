@@ -1592,6 +1592,47 @@ describe('a page’s side of Android’s keyboard', function () {
       expect(scroller().scrollTop).equals(0)
     })
 
+    // U8
+    it('leaves the cursor to Android again after a tap in the field in focus', async () => {
+      await mount({ clear: { y: 500, h: 48 }, other: { y: 300, h: 48 } })
+      await focus('clear', 700)
+      expect(follows()).equals(true)
+      await touch()
+      expect(follows()).equals(false)
+      await tap('clear', 10)
+      expect(follows()).equals(true)
+      // A tap that ends elsewhere, and a touch that never ends, leave it off.
+      await touch()
+      await act(async () => {
+        ;(columnProp('onTouchEnd') as (event: object) => void)({
+          target: byId('other'),
+          nativeEvent: { locationY: 10 }
+        })
+      })
+      await run(20)
+      expect(follows()).equals(false)
+    })
+
+    // U9
+    it('goes by what the keyboard covers for a tap in the field in focus', async () => {
+      await mount({ clear: { y: 200, h: 48 }, note: { y: 100, h: 700 } }, {}, [
+        'note'
+      ])
+      await focus('clear')
+      await show(VIEWPORT)
+      await touch()
+      await tap('clear', 10)
+      expect(follows(), 'one that covers nothing').equals(true)
+      await show(500)
+      await touch()
+      await tap('clear', 10)
+      expect(follows(), 'a field that fits').equals(false)
+      await focus('note')
+      await touch()
+      await tap('note', 200)
+      expect(follows(), 'a field too tall').equals(true)
+    })
+
     it('brings a button above the keyboard that is still up from a field', async () => {
       fields = { low: { y: 300, h: 48 }, button: { y: 600, h: 48 } }
       await draw(
