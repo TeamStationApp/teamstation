@@ -787,7 +787,13 @@ const PoolRow = React.memo(function PoolRow({
   if (open || shown.current == null) shown.current = drawn
   return (
     // Gently: as an undone pick brings a row back, the pick's own closes below.
-    <EasingRow open={open} appear={appear} gentle>
+    <EasingRow
+      open={open}
+      appear={appear}
+      gentle
+      closesAsItOpens
+      height={heights.of(userId, lined)}
+    >
       {drawn == null || shown.current == null ? (
         <View style={{ height: blank }} />
       ) : (

@@ -1441,7 +1441,7 @@ export function LeagueDraftScreen({
             open={accepted.length > 0}
             gap={columnGap}
             solid
-            gentleClose
+            gentle
             closesAsItOpens
             onLayout={historyPlace.handleLayout}
           >

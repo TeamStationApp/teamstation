@@ -58,6 +58,7 @@ export function Expanding({
   gentleClose = false,
   gentle = false,
   closesAsItOpens = false,
+  height,
   solid = false,
   style,
   testID,
@@ -124,6 +125,12 @@ export function Expanding({
    */
   closesAsItOpens?: boolean
   /**
+   * Its content's height, where what draws it knows that already: it can
+   * then collapse before its own layout has been reported, which takes a
+   * browser and a phone some frames.
+   */
+  height?: number
+  /**
    * For content with Liquid Glass in it, which iOS never draws once it was
    * made under a transparent parent: there only its height eases, at full
    * opacity. Elsewhere it changes nothing.
@@ -151,7 +158,7 @@ export function Expanding({
   const shown = useRef(children)
   if (open) shown.current = children
   /** The content's own height, once laid out. */
-  const natural = useSharedValue(0)
+  const natural = useSharedValue(height ?? 0)
   /**
    * With `resize`, the height it is drawn at once open, easing to `natural`;
    * below 0 until its content has laid out, and with `resizeOn` whenever it

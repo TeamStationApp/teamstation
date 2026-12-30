@@ -1,4 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useState
+} from 'react'
 import { Platform, View } from 'react-native'
 
 import { Expanding } from './Expanding'
@@ -41,6 +46,7 @@ export function EasingRow({
   poised = false,
   gentle = false,
   closesAsItOpens = false,
+  height,
   children
 }: {
   open: boolean
@@ -51,6 +57,11 @@ export function EasingRow({
   gentle?: boolean
   /** Whether it closes in the time a row takes to open, not the shorter exit. */
   closesAsItOpens?: boolean
+  /**
+   * Its height at rest, where the list knows it: taken away, it shuts in the
+   * same frame as what else the change moves, and waits for no layout.
+   */
+  height?: number
   children: React.ReactNode
 }): React.ReactElement {
   const grownMs = useGrownMs()
@@ -60,6 +71,13 @@ export function EasingRow({
   const onLayout = useCallback((): void => {
     setStep(now => (now === 'open' ? 'laidOut' : now))
   }, [])
+  // Before the next frame is drawn: an open `Expanding` first, then one that
+  // shuts.
+  useLayoutEffect(() => {
+    if (open || height === undefined) return
+    if (step === 'plain') setStep('open')
+    else if (step === 'open' || step === 'laidOut') setStep('ready')
+  }, [step, open, height])
   useEffect(() => {
     if (step === 'plain') {
       if (!open || poised) setStep('open')
@@ -98,6 +116,7 @@ export function EasingRow({
       gentle={gentle}
       gentleClose
       closesAsItOpens={closesAsItOpens}
+      height={height}
     >
       <View onLayout={shuts ? undefined : onLayout}>{children}</View>
     </Expanding>

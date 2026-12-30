@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs'
+
 import { expect } from 'chai'
 
 import type { MotionReport } from '../../../core/motion'
@@ -207,6 +209,9 @@ function belowPool(report: MotionReport, words: string): number[] {
     return y === undefined || from === undefined ? [] : [y - from]
   })
 }
+
+/** How far a row may go past its place, in px: a frame between two rows. */
+const MOST_PAST = 4
 
 /** The most a series went back up, from the furthest down it had been. */
 const wentUp = (places: number[]): number => {
@@ -542,6 +547,64 @@ async function onlyUndo(ctx: HarnessContext): Promise<void> {
       await element(run.web, tab('Show picked'), true)
     })
     await inView(run, [poolRow(p[0].id), 'Draft settings'])
+    await run.web.close()
+  })
+}
+
+/**
+ * Picks made from outside with the end of the pool, the history and Draft
+ * settings on the screen: the first, which opens the whole history section,
+ * and a later one, whose row grows in at the top of the history. The picked
+ * player's row closes in the pool above as it does, and what is below both
+ * goes down to its new place and never past it.
+ */
+async function picks(ctx: HarnessContext): Promise<void> {
+  const world = await ctx.fixture('umpire-league')
+  await motionOn(ctx, SPEC, 'picks', 'picks', async (log, file) => {
+    const { run, room, board } = await adminRoom(ctx, world, false, log, file)
+    const nameOf = new Map(room.players.map(p => [p.id, first(p.name)]))
+    await startByApi(run.web, board)
+    await turnIs(run.web, 1, 'Demo Hawks')
+    await element(run.web, '[data-testid="draft-setup-block"]', true)
+    const rowOf = (turn: number, id: string): string =>
+      `${turn}. ${nameOf.get(id) ?? ''}`
+    const made: string[] = []
+    for (const [label, team] of [
+      ['the first pick opens the history', 'Draft Eagles'],
+      ['a later pick grows a row in the history', 'Draft Eagles']
+    ]) {
+      const order = await poolOrder(run)
+      const [above, picked] = order.slice(-2)
+      const turn = made.length + 1
+      const stays = made.map((id, at) => rowOf(at + 1, id))
+      await reveal(run, { css: poolRow(picked) })
+      await atRest(run)
+      await inView(run, [
+        poolRow(above),
+        poolRow(picked),
+        ...stays,
+        'Draft settings'
+      ])
+      const report = await eased(run, label, async () => {
+        await pickByApi(run.web, board, picked, `picks-${turn}`)
+        await turnIs(run.web, turn + 1, team)
+        await poolRows(run.web, 'available', order.slice(0, -1))
+        await contains(run.web, rowOf(turn, picked))
+      })
+      made.push(picked)
+      await inView(run, [
+        poolRow(above),
+        rowOf(turn, picked),
+        ...stays,
+        'Draft settings'
+      ])
+      for (const words of [...stays, 'Draft settings']) {
+        const past = wentUp(belowPool(report, words))
+        log.push(`  ${words} went ${past.toFixed(1)} px past its place`)
+        writeFileSync(file, log.join('\n') + '\n')
+        expect(past, `${words} past its place: ${label}`).lte(MOST_PAST)
+      }
+    }
     await run.web.close()
   })
 }
@@ -1992,6 +2055,7 @@ export default defineHarness({
     'start-swap': startSwap,
     undo,
     'only-undo': onlyUndo,
+    picks,
     commands,
     'pool-grows': poolGrows,
     'pool-toggle': poolToggle,
