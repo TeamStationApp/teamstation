@@ -19,3 +19,8 @@
 -keepclassmembers class expo.modules.gl.GLContext {
   public void flush();
 }
+
+# Probe only: readable stacks.
+-keepnames class com.facebook.react.views.textinput.** { *; }
+-keepnames class com.facebook.react.fabric.** { *; }
+-keepnames class app.teamstation.app.textinput.** { *; }

@@ -7,6 +7,7 @@ import app.teamstation.app.chat.ChatHardwareKeys
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import app.teamstation.app.orientation.Hold
 import app.teamstation.app.splash.SplashOverlay
+import app.teamstation.app.textinput.TextInputProbe
 
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
@@ -28,6 +29,7 @@ class MainActivity : ReactActivity() {
     // the splash's own frame 0 once this activity has drawn.
     installSplashScreen()
     super.onCreate(savedInstanceState)
+    TextInputProbe.install(this)
     if (savedInstanceState == null) {
       splash = SplashOverlay.install(this).apply { onClosed = { splash = null } }
     }
