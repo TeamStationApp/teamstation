@@ -16,6 +16,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -825,6 +826,13 @@ function Viewer(props: ChatMediaViewerProps): React.ReactElement {
       pointerEvents={leaves ? 'none' : 'auto'}
       onAccessibilityEscape={back}
     >
+      {/* The clock and the icons over it are read against its own page. */}
+      {!waits && !leaves && (
+        <StatusBar
+          animated
+          barStyle={theme.isDark ? 'light-content' : 'dark-content'}
+        />
+      )}
       <Animated.View
         testID="chat-viewer-page"
         style={[StyleSheet.absoluteFill, styles.page, fades]}

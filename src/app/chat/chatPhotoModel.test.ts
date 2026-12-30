@@ -1,7 +1,8 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { mediaFileName } from './chatPhotoModel'
+import type { AttachmentRef } from '../../common/chatContent'
+import { mediaFileName, photosOf } from './chatPhotoModel'
 
 const name = (fileName: string, contentType: string): string =>
   mediaFileName({ fileName, contentType })
@@ -29,5 +30,22 @@ describe('the name a photo or video is handed over by', () => {
     const long = name('é'.repeat(300) + '.png', 'image/png')
     expect(new TextEncoder().encode(long).length).at.most(200)
     expect(long.endsWith('é.png')).equals(true)
+  })
+})
+
+describe('the photos of a message', () => {
+  it('are its pictures in their order, and nothing else of it', () => {
+    const files = [
+      ['b.png', 'image/png'],
+      ['clip.mp4', 'video/mp4'],
+      ['a.heic', 'image/heic'],
+      ['plan.pdf', 'application/pdf']
+    ].map(([fileName, contentType]) => ({ fileName, contentType }))
+    expect(
+      photosOf({ attachments: files as AttachmentRef[] }).map(
+        ({ fileName }) => fileName
+      )
+    ).deep.equals(['b.png', 'a.heic'])
+    expect(photosOf({ attachments: [] })).deep.equals([])
   })
 })
