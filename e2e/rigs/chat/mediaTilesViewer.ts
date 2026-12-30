@@ -35,7 +35,7 @@ const near = (one: number, other: number, by: number): boolean =>
   Math.abs(one - other) <= by
 
 /** The open viewer, as a person has it. */
-class Viewer {
+export class Viewer {
   constructor(
     readonly chat: MediaTilesChat,
     /** A browser of a phone's size, or a phone. */
@@ -217,7 +217,7 @@ class Viewer {
 }
 
 /** The files the app asks for, from now on. */
-async function asks(
+export async function asks(
   ctx: HarnessContext,
   world: MediaWorld
 ): Promise<() => Promise<string[]>> {
@@ -237,7 +237,7 @@ async function asks(
     )
 }
 
-async function rule(
+export async function rule(
   ctx: HarnessContext,
   spec: RuleSpec
 ): Promise<() => Promise<void>> {
@@ -246,12 +246,15 @@ async function rule(
   const made = (await control.call('PUT', 'rules', spec)) as {
     rule: { id: string }
   }
+  let cleared = false
   return async () => {
+    if (cleared) return
+    cleared = true
     await control.call('DELETE', `rules/${made.rule.id}`)
   }
 }
 
-async function posted(
+export async function posted(
   { engine }: Provider,
   chat: MediaTilesChat,
   room: string,

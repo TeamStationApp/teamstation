@@ -1190,6 +1190,24 @@ describe('a conversation held back while the engine reads it again', () => {
       expect(f.log).not.includes('pins cnv_1')
     })
 
+    it('hears of a chat its screen has left for as long as it is kept', async () => {
+      const f = await opened()
+      const leave = f.engine.keep('cnv_1')
+      f.engine.close('cnv_1')
+      f.log.length = 0
+      f.resync()
+      await f.engine.idle()
+      expect(f.log).includes('pins cnv_1')
+      leave()
+      f.log.length = 0
+      f.resync()
+      await f.engine.idle()
+      expect(f.log).not.includes('pins cnv_1')
+      expect(f.engine.live).equals(true)
+      f.engine.stop()
+      expect(f.engine.live).equals(false)
+    })
+
     it('settles for a chat left before the list changed', async () => {
       const f = await opened()
       f.engine.close('cnv_1')

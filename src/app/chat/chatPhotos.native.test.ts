@@ -4,7 +4,7 @@ import { expect } from 'chai'
 import { after, before, beforeEach, describe, it } from 'mocha'
 
 import type * as Files from './chatFiles.native'
-import type { MediaShare } from './chatPhotos'
+import type { MediaShare, PhotoWork } from './chatPhotos'
 import type * as Photos from './chatPhotos.native'
 
 const MIB = 1024 * 1024
@@ -30,6 +30,14 @@ describe('photos and videos handed to a phone’s share sheet', function () {
     },
     allowCopy: (allowed: boolean) => {
       log.push(`allowCopy ${String(allowed)}`)
+    },
+    requestSave: async () => {
+      log.push('asks')
+      return fails !== 'refused'
+    },
+    savePhotos: async (photos: object[]) => {
+      log.push('save ' + JSON.stringify(photos))
+      if (fails === 'save') throw new Error('no room')
     }
   }
   let present: typeof bridge | null = bridge
@@ -249,5 +257,84 @@ describe('photos and videos handed to a phone’s share sheet', function () {
     disk.set('/cache/chat-open/z.jpg', { bytes: 'z', at: now })
     await files.sweepOpened()
     expect(disk.has('/cache/chat-open/z.jpg')).equals(true)
+  })
+
+  const work = (over: Partial<PhotoWork> = {}): PhotoWork => ({
+    photos: [
+      ['IMG 1.jpg', 'image/jpeg'],
+      ['IMG_2', 'image/heic']
+    ].map(([fileName, contentType]) => ({
+      ...{ id: fileName, key: '', digest: '', size: 1 },
+      fileName,
+      contentType
+    })),
+    open: async () => {
+      log.push('open')
+      return ['file:///cache/chat-open/1%20a.jpg', 'file:///cache/chat-open/2']
+    },
+    may: () => {
+      log.push('may')
+      return true
+    },
+    ...over
+  })
+  const SAVED = JSON.stringify([
+    {
+      path: '/cache/chat-open/1 a.jpg',
+      name: 'IMG 1.jpg',
+      contentType: 'image/jpeg'
+    },
+    {
+      path: '/cache/chat-open/2',
+      name: 'IMG_2.heic',
+      contentType: 'image/heic'
+    }
+  ])
+
+  it('adds the very files to the library together, once the person allows it', async function () {
+    expect(photos.photoActions()).deep.equals(['savePhotos'])
+    expect(await photos.savePhotos(work())).equals('done')
+    // Asked last of all, with nothing slow between it and the library.
+    expect(log).deep.equals(['asks', 'open', 'may', `save ${SAVED}`])
+  })
+
+  it('opens and adds nothing where the person refuses', async function () {
+    fails = 'refused'
+    expect(await photos.savePhotos(work())).equals('refused')
+    expect(log).deep.equals(['asks'])
+  })
+
+  it('adds nothing that may no longer be handed over, or that failed', async function () {
+    expect(await photos.savePhotos(work({ may: () => false }))).equals(
+      'stopped'
+    )
+    expect(log).deep.equals(['asks', 'open'])
+    const failing = async (run: () => Promise<unknown>): Promise<void> => {
+      let failed = false
+      await run().catch(() => {
+        failed = true
+      })
+      expect(failed).equals(true)
+    }
+    fails = 'save'
+    await failing(async () => await photos.savePhotos(work()))
+    fails = undefined
+    log = []
+    await failing(
+      async () =>
+        await photos.savePhotos(
+          work({
+            open: async () => {
+              throw new Error('gone')
+            }
+          })
+        )
+    )
+    expect(log).deep.equals(['asks'])
+    await failing(async () => await photos.downloadPhotos(work()))
+    await failing(async () => await photos.copyPhoto(work()))
+    present = null
+    ;({ photos } = fresh())
+    await failing(async () => await photos.savePhotos(work()))
   })
 })

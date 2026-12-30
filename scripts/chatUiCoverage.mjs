@@ -77,7 +77,13 @@ await build({
       'src/app/components/SuccessToast.test.tsx',
       'src/app/screens/OAuthScreen.test.tsx'
     ]
-      .map(path => `import './${path}'`)
+      // A suite for each file: its hooks are for its own tests. At the top of
+      // one bundle, every file's clean-up would run after every other's tests,
+      // and empty a page that is not yet closed.
+      .map(
+        path =>
+          `describe(${JSON.stringify(path)}, () => { require('./${path}') })`
+      )
       .join('\n'),
     resolveDir: process.cwd(),
     sourcefile: 'chat-ui-test-entry.ts'
