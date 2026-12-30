@@ -323,6 +323,7 @@ const appSuites = [
   'src/app/screens/DivisionPracticesScreen.test.tsx',
   'src/app/components/EventScheduleFields.test.tsx',
   // M6: the preview screen.
+  'src/app/components/ChoiceScene.test.tsx',
   'src/app/screens/SchedulePreviewScreen.test.tsx',
   'src/app/screens/SchedulePreviewScreen.glass.test.tsx',
   // Fixes M1: the league page's Auto-Scheduler row and the grid's cells.

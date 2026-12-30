@@ -17,7 +17,9 @@ A row in a picker has:
 
 - an optional leading tile: a logo, initials or an icon (`Emblem`, or the
   tile in `ListRow`);
-- the name, on one line;
+- the name, on one line. The one exception is a list whose names may differ only
+  past the first line, such as two fields of one long-named venue: a
+  `ChoicePage` with `wraps` shows them whole;
 - a quieter detail line when there is something worth knowing: a division's
   dates and league, a team's divisions, a time zone's offset and time now;
 - a mark on the chosen row (`RadioMark`), never a filled background; immediate

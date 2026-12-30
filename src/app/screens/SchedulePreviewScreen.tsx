@@ -69,7 +69,9 @@ import {
 import { ButtonIcon } from '../components/ButtonIcon'
 import { CardSwap } from '../components/CardSwap'
 import { CheckRow } from '../components/CheckRow'
+import { ChoicePage, type ChoicePageProps } from '../components/ChoiceScene'
 import { ChoiceSheet } from '../components/ChoiceSheet'
+import { EasedHolds } from '../components/EasedHolds'
 import { CalendarPicker, TimePicker } from '../components/EventScheduleFields'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { NameLine } from '../components/NameLine'
@@ -86,14 +88,20 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import {
   ALL_GAMES,
   awayDivisions,
+  awayTeams,
   calendarWeeks,
   crossoverLine,
   dayHeader,
   divisionLabels,
   fieldLabels,
   filteredGames,
+  type GameScope,
+  gameScopes,
+  type GameTeam,
   type GameWords,
+  homeTeams,
   normalizeFilter,
+  playsOn,
   type PreviewFilter,
   sameFilter,
   sameGameWords,
@@ -1424,12 +1432,20 @@ export function SchedulePreviewScreen({
   )
 }
 
-type Picking =
-  'division' | 'home' | 'away' | 'field' | 'size' | 'date' | 'time' | undefined
+/** Add game's lists that open as a page over its form. */
+type Listing = 'division' | 'home' | 'away' | 'field'
+
+const LIST_TITLES: Record<Listing, string> = {
+  division: 'Division',
+  home: 'Home team',
+  away: 'Away team',
+  field: 'Field'
+}
 
 /**
- * The form for a game added by hand: teams, field, size, date and time. The
- * visitor is one of the division's teams, or of those it is grouped with.
+ * The form for a game added by hand: teams, field, size, date and time. In a
+ * division, the visitor is one of its teams, or of those it is grouped with;
+ * in a group, the teams are of two of its divisions.
  */
 function AddGameSheet({
   visible,
@@ -1455,83 +1471,173 @@ function AddGameSheet({
   onCancel: () => void
 }): React.ReactElement {
   const styles = getStyles(useTheme())
-  const labels = divisionLabels(preview)
-  const [divisionId, setDivisionId] = useState(() => [...labels.keys()][0])
-  const [homeTeamId, setHomeTeamId] = useState<string>()
-  const [awayTeamId, setAwayTeamId] = useState<string>()
+  const scopes = useMemo(() => gameScopes(preview), [preview])
+  const [scopeId, setScopeId] = useState(scopes[0]?.id)
+  const [home, setHome] = useState<GameTeam>()
+  const [away, setAway] = useState<GameTeam>()
   const [fieldId, setFieldId] = useState<string>()
   const [size, setSize] = useState<FieldSize>()
   const [date, setDate] = useState<string>()
   const [time, setTime] = useState<string>()
   const [exhibition, setExhibition] = useState(false)
-  const [picking, setPicking] = useState<Picking>()
-  const division = preview.divisions.find(item => item.id === divisionId)
-  const teams = division == null ? [] : division.participants
-  /** The teams of the divisions it is grouped with, each under its own. */
-  const grouped = new Set(
-    preview.groups?.find(group => group.divisionIds.includes(divisionId))
-      ?.divisionIds
-  )
-  const visitors = new Map<string, string | undefined>(
-    teams.map(id => [id, undefined])
-  )
-  for (const other of preview.divisions)
-    if (grouped.has(other.id))
-      for (const id of other.participants)
-        if (!visitors.has(id)) visitors.set(id, labels.get(other.id))
-  const name = (id: string | undefined): string =>
-    preview.teams.find(team => team.id === id)?.name ?? 'Choose'
+  const [listing, setListing] = useState<Listing>()
+  const [sizing, setSizing] = useState(false)
+  const dating = useKeptDialog()
+  const timing = useKeptDialog()
+  const scope = scopes.find(item => item.id === scopeId)
+  // Filed in the home team's division, which gives its length and fields.
+  const filedIn =
+    scope?.crosses === true ? home?.divisionId : scope?.divisionIds[0]
+  const division = preview.divisions.find(item => item.id === filedIn)
   const field = preview.fields.find(item => item.id === fieldId)
-  // Only the fields a game's division selected take its games.
-  const offers = (id: string, inDivision: string): boolean =>
-    preview.divisions
-      .find(item => item.id === inDivision)
-      ?.fieldIds?.includes(id) ?? true
   const ready =
     division != null &&
-    homeTeamId != null &&
-    awayTeamId != null &&
-    homeTeamId !== awayTeamId &&
+    home != null &&
+    away != null &&
+    home.teamId !== away.teamId &&
     field != null &&
     size != null &&
     date != null &&
     time != null
+  /** Clears a field the game can no longer be on. */
+  const keepField = (next: GameScope, nextHome: GameTeam | undefined): void => {
+    if (fieldId == null || playsOn(preview, next, nextHome, fieldId)) return
+    setFieldId(undefined)
+    setSize(undefined)
+  }
+  const chooseHome = (next: GameTeam): void => {
+    if (scope == null) return
+    setHome(next)
+    if (
+      away != null &&
+      !awayTeams(preview, scope, next).some(({ id }) => id === away.id)
+    )
+      setAway(undefined)
+    keepField(scope, next)
+  }
+  const teamChoices = (
+    teams: GameTeam[],
+    chosen: GameTeam | undefined,
+    choose: (team: GameTeam) => void
+  ): ChoicePageProps['choices'] =>
+    teams.map(team => ({
+      id: team.id,
+      label: team.label,
+      detail: team.detail,
+      selected: team.id === chosen?.id,
+      onPress: () => {
+        choose(team)
+      }
+    }))
+  const choicesOf = (list: Listing): ChoicePageProps['choices'] => {
+    if (scope == null) return []
+    switch (list) {
+      case 'division':
+        return scopes.map(item => ({
+          id: item.id,
+          label: item.label,
+          detail: item.detail,
+          selected: item.id === scopeId,
+          onPress: () => {
+            setScopeId(item.id)
+            setHome(undefined)
+            setAway(undefined)
+            keepField(item, undefined)
+          }
+        }))
+      case 'home':
+        return teamChoices(homeTeams(preview, scope), home, chooseHome)
+      case 'away':
+        return teamChoices(awayTeams(preview, scope, home), away, setAway)
+      case 'field':
+        return preview.fields
+          .filter(item => playsOn(preview, scope, home, item.id))
+          .map(item => ({
+            id: item.id,
+            label: placeLabel(item),
+            selected: item.id === fieldId,
+            onPress: () => {
+              setFieldId(item.id)
+              setSize(item.sizes.length === 1 ? item.sizes[0] : undefined)
+            }
+          }))
+    }
+  }
   const row = (
     label: string,
     value: string,
-    which: Picking
+    onPress: () => void
   ): React.ReactElement => (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${label}: ${value}`}
       style={styles.formRow}
-      onPress={() => {
-        setPicking(which)
-      }}
+      onPress={onPress}
     >
       <Text style={styles.rowTitle}>{label}</Text>
-      <Text style={styles.rowDetail}>{value}</Text>
+      <InPlaceFade id={value} anchor="end" hold style={styles.formValue}>
+        <Text style={[styles.rowDetail, styles.formWords]}>{value}</Text>
+      </InPlaceFade>
     </Pressable>
   )
+  const opens = (list: Listing) => () => {
+    setListing(list)
+  }
+  const closeList = (): void => {
+    setListing(undefined)
+  }
+  const note =
+    field == null
+      ? 'The date and start are local to the field you choose.'
+      : `The date and start are local to ${placeWhere(field)}.`
   return (
-    <PickerDialog visible={visible} onClose={onCancel} maxWidthRem={32}>
+    <PickerDialog
+      visible={visible}
+      // Back leaves the page over the form first.
+      onClose={listing == null ? onCancel : closeList}
+      maxWidthRem={32}
+      cover={
+        listing == null ? undefined : (
+          <ChoicePage
+            // Another row's list starts at its top.
+            key={listing}
+            testID="add-game-choices"
+            title={LIST_TITLES[listing]}
+            choices={choicesOf(listing)}
+            wraps
+            onClose={closeList}
+          />
+        )
+      }
+    >
       <View style={styles.dialog}>
         <Text accessibilityRole="header" style={styles.dialogTitle}>
           Add game
         </Text>
         <ListCard>
-          {row('Division', labels.get(divisionId) ?? 'Choose', 'division')}
-          {row('Home', name(homeTeamId), 'home')}
-          {row('Away', name(awayTeamId), 'away')}
-          {row('Field', field == null ? 'Choose' : placeLabel(field), 'field')}
-          {row('Size', size == null ? 'Choose' : fieldSizeLabel(size), 'size')}
-          {row('Date', date ?? 'Choose', 'date')}
-          {row('Start', time == null ? 'Choose' : clockLabel(time), 'time')}
-          <Text style={styles.formNote}>
-            {field == null
-              ? 'The date and start are local to the field you choose.'
-              : `The date and start are local to ${placeWhere(field)}.`}
-          </Text>
+          {row('Division', scope?.label ?? 'Choose', opens('division'))}
+          {row('Home', home?.label ?? 'Choose', opens('home'))}
+          {row('Away', away?.label ?? 'Choose', opens('away'))}
+          {row(
+            'Field',
+            field == null ? 'Choose' : placeLabel(field),
+            opens('field')
+          )}
+          {row('Size', size == null ? 'Choose' : fieldSizeLabel(size), () => {
+            // A field says which sizes there are.
+            if (field != null) setSizing(true)
+          })}
+          {row('Date', date ?? 'Choose', dating.handleOpen)}
+          {row(
+            'Start',
+            time == null ? 'Choose' : clockLabel(time),
+            timing.handleOpen
+          )}
+          <Reveal resizes>
+            <InPlaceFade id={note} hold>
+              <Text style={styles.formNote}>{note}</Text>
+            </InPlaceFade>
+          </Reveal>
           <CheckRow
             label="Exhibition game"
             checked={exhibition}
@@ -1540,132 +1646,67 @@ function AddGameSheet({
             }}
           />
         </ListCard>
-        <Button
-          label="Add this game"
-          disabled={!ready || busy}
-          onPress={() => {
-            if (!ready) return
-            // The field's local time, as the engine places games.
-            const start = wallInstant(date, time, field.timezone)
-            onAdd({
-              divisionId: division.id,
-              homeTeamId,
-              awayTeamId,
-              exhibition,
-              fieldId: field.id,
-              size,
-              startAt: new Date(start).toISOString(),
-              endAt: new Date(
-                start + division.gameMinutes * 60000
-              ).toISOString()
-            })
-          }}
-        />
+        <EasedHolds>
+          <Button
+            label="Add this game"
+            disabled={!ready || busy}
+            onPress={() => {
+              if (!ready) return
+              // The field's local time, as the engine places games.
+              const start = wallInstant(date, time, field.timezone)
+              onAdd({
+                divisionId: division.id,
+                homeTeamId: home.teamId,
+                awayTeamId: away.teamId,
+                exhibition,
+                fieldId: field.id,
+                size,
+                startAt: new Date(start).toISOString(),
+                endAt: new Date(
+                  start + division.gameMinutes * 60000
+                ).toISOString()
+              })
+            }}
+          />
+        </EasedHolds>
         <Button label="Cancel" kind="text" onPress={onCancel} />
       </View>
-      {picking === 'division' && (
-        <ChoiceSheet
-          title="Division"
-          choices={[...labels].map(([id, label]) => ({
-            label,
-            onPress: () => {
-              setDivisionId(id)
-              setHomeTeamId(undefined)
-              setAwayTeamId(undefined)
-              if (fieldId != null && !offers(fieldId, id)) {
-                setFieldId(undefined)
-                setSize(undefined)
-              }
-            }
-          }))}
-          onClose={() => {
-            setPicking(undefined)
-          }}
-        />
-      )}
-      {(picking === 'home' || picking === 'away') && (
-        <ChoiceSheet
-          title={picking === 'home' ? 'Home team' : 'Away team'}
-          choices={(picking === 'home'
-            ? teams.map(id => [id, undefined] as const)
-            : [...visitors]
-          ).map(([id, detail]) => ({
-            label: name(id),
-            detail,
-            onPress: () => {
-              if (picking === 'home') setHomeTeamId(id)
-              else setAwayTeamId(id)
-            }
-          }))}
-          onClose={() => {
-            setPicking(undefined)
-          }}
-        />
-      )}
-      {picking === 'field' && (
-        <ChoiceSheet
-          title="Field"
-          choices={preview.fields
-            .filter(item => offers(item.id, divisionId))
-            .map(item => ({
-              label: placeLabel(item),
-              onPress: () => {
-                setFieldId(item.id)
-                setSize(item.sizes.length === 1 ? item.sizes[0] : undefined)
-              }
-            }))}
-          onClose={() => {
-            setPicking(undefined)
-          }}
-        />
-      )}
-      {picking === 'size' && field != null && (
-        <ChoiceSheet
-          title="Size"
-          choices={field.sizes.map(item => ({
-            label: fieldSizeLabel(item),
-            onPress: () => {
-              setSize(item)
-            }
-          }))}
-          onClose={() => {
-            setPicking(undefined)
-          }}
-        />
-      )}
-      {picking === 'date' && (
-        <PickerDialog
-          onClose={() => {
-            setPicking(undefined)
-          }}
-        >
+      <ChoiceSheet
+        title="Size"
+        visible={sizing}
+        choices={(field?.sizes ?? []).map(item => ({
+          label: fieldSizeLabel(item),
+          onPress: () => {
+            setSize(item)
+          }
+        }))}
+        onClose={() => {
+          setSizing(false)
+        }}
+      />
+      {dating.opening > 0 && (
+        <PickerDialog visible={dating.visible} onClose={dating.handleClose}>
           <CalendarPicker
+            key={dating.opening}
             value={date ?? new Date().toISOString().slice(0, 10)}
             onChoose={chosen => {
               setDate(chosen)
-              setPicking(undefined)
+              dating.handleClose()
             }}
-            onCancel={() => {
-              setPicking(undefined)
-            }}
+            onCancel={dating.handleClose}
           />
         </PickerDialog>
       )}
-      {picking === 'time' && (
-        <PickerDialog
-          onClose={() => {
-            setPicking(undefined)
-          }}
-        >
+      {timing.opening > 0 && (
+        <PickerDialog visible={timing.visible} onClose={timing.handleClose}>
           <TimePicker
+            key={timing.opening}
             value={time ?? '18:00'}
             onChoose={chosen => {
               setTime(chosen)
-              setPicking(undefined)
+              timing.handleClose()
             }}
-            onCancel={() => {
-              setPicking(undefined)
-            }}
+            onCancel={timing.handleClose}
           />
         </PickerDialog>
       )}
@@ -1871,9 +1912,13 @@ const getStyles = cacheStyles((theme: Theme) => ({
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
     justifyContent: 'space-between' as const,
+    gap: theme.rem(0.75),
     minHeight: theme.rem(3),
     paddingHorizontal: theme.rem(1)
   },
+  // A long value wraps beside its label.
+  formValue: { flexShrink: 1 },
+  formWords: { textAlign: 'right' as const },
   dialog: { gap: theme.rem(0.75), padding: theme.rem(1) },
   formNote: {
     fontFamily: theme.regularTextFont,
