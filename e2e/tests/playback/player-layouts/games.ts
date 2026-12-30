@@ -697,15 +697,18 @@ export async function connected(
   const end = t0 + 300_000
   for (const videoId of videoIds) {
     for (;;) {
+      let lost = ''
       try {
         if ((await pw.client.playback(videoId)).url != null) break
       } catch (error: unknown) {
         if (!(error instanceof HttpError)) throw error
-        if (error.code === 'offline')
+        if (error.code === 'offline') {
+          lost = `, and the stack was not reached when last asked: ${error.message}`
           pw.say('asking again, as the stack was not reached', videoId)
-        else if (error.code !== 'notFound') throw error
+        } else if (error.code !== 'notFound') throw error
       }
-      if (Date.now() > end) throw new Error(`${videoId} never began publishing`)
+      if (Date.now() > end)
+        throw new Error(`${videoId} was not seen publishing${lost}`)
       await pause(everyMs)
     }
   }
@@ -960,6 +963,7 @@ export async function videoReadings(
   return (await page.evaluate(`(() => {
     const readMarker = ${readMarkerSource}
     const seeks = window.__seeks
+    if (seeks == null) throw new Error('nothing counts seeks in this page')
     const grid = ${GRID_VIDEOS}
     const all = [...grid, ...[...document.querySelectorAll('video')].filter(one => !grid.includes(one))]
     const now = performance.now()
@@ -967,7 +971,7 @@ export async function videoReadings(
       currentTime: v.currentTime,
       seekableEnd: v.seekable.length > 0 ? v.seekable.end(v.seekable.length - 1) : null,
       paused: v.paused,
-      seekingPerSec: ((seeks?.get(v) ?? []).filter(at => now - at < ${windowMs}).length * 1000) / ${windowMs},
+      seekingPerSec: ((seeks.get(v) ?? []).filter(at => now - at < ${windowMs}).length * 1000) / ${windowMs},
       markerLow32: readMarker(v, ${scriptLiteral(geometry)}),
       state: v.closest('[data-tile-state]')?.getAttribute('data-tile-state') ?? null
     }))
