@@ -38,7 +38,7 @@ import {
 
 async function open(
   ctx: HarnessContext,
-  options: { observeNetwork?: boolean } = {}
+  options: { observeNetwork?: boolean | 'bodies' } = {}
 ): Promise<{ world: FixtureManifest; web: WebSession; base: string }> {
   const world = await ctx.fixture('umpire-league')
   const web = await signedIn(ctx, world, 'ada', WIDE, options)
@@ -145,13 +145,13 @@ export default defineHarness({
       await element(web, '[aria-label="Optional 1st: 1"]')
       await tap(web, 'Done')
       expect(await textOf(web, '[aria-label="Optional 1st"]')).contains('1')
-      const applied = web.page.waitForResponse(
-        r =>
-          r.request().method() === 'PUT' &&
-          r.url().endsWith('/umpire-requirements')
-      )
+      const since = await web.network.mark()
       await tap(web, 'Apply umpire requirements to the below divisions')
-      expect((await applied).status()).equals(200)
+      const { response: applied } = await web.network.waitForResponse(
+        { url: '/umpire-requirements', method: 'PUT' },
+        { since }
+      )
+      expect(applied.status).equals(200)
       await contains(web, 'Select divisions')
       await ctx.checkpoint(
         'optional-saved',
@@ -212,12 +212,13 @@ export default defineHarness({
       const first = await addType(web, world.ids.league, '1st')
       await openPath(ctx, web, `${base}/umpires`, 'Manage Umpires')
       await tap(web, 'Uma Lee, majors, 1st')
-      const saving = web.page.waitForResponse(
-        r => r.request().method() === 'PUT' && r.url().endsWith('/umpires')
-      )
+      const since = await web.network.mark()
       await tap(web, 'Save')
-      const saved = await saving
-      expect(saved.status(), await saved.text()).equals(200)
+      const { response } = await web.network.waitForResponse(
+        { url: '/umpires', method: 'PUT' },
+        { since }
+      )
+      expect(response.status).equals(200)
       await saveSettled(web)
       await ctx.checkpoint(
         'certified',

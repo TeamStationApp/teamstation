@@ -30,6 +30,7 @@ export async function openShortRosters(
   page.setDefaultTimeout(15000)
   await signIn(ctx, web.m, world.accounts[SCORER])
   const rosters = rostersOn({ ctx, world, web, asked: emulation, page })
+  await rosters.unexpected.begin()
   await web.m.openLink({
     link: `${ctx.stack.origin}/games/${world.ids.game}/score`
   })

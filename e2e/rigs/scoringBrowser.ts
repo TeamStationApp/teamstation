@@ -430,13 +430,13 @@ interface Point {
 }
 
 /**
- * What a row asks of its window, only when its assertions need it: a mesh
- * browser can do neither yet (mason#80, mason#77).
+ * What a row asks of its window, only when its assertions need it. A mesh
+ * browser runs no script before the page's own yet (mason#80).
  */
 export interface BrowserNeeds {
   /** Scripts run before the page's own, `AUDIO_TAP` for `window.__gameAudio`. */
   beforeLoad?: string
-  /** The page's requests and responses, for `page.waitForResponse`. */
+  /** The network log, for the session's `network`. */
   observeNetwork?: boolean
 }
 

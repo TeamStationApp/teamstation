@@ -10,7 +10,11 @@ import {
 } from '../../fieldPointer'
 import { THREE_STATE } from '../../fieldScene.cjs'
 import { scriptLiteral } from '../../pageScript'
-import { requestList, type WatchOptions } from '../scoringPage'
+import {
+  type StrayRequests,
+  strayRequests,
+  type WatchOptions
+} from '../scoringPage'
 import { enabled, openWebScorer, type WebScorer } from '../webScorer'
 
 /**
@@ -38,9 +42,7 @@ export interface Scoring {
   /** The score screen's path for the world's game. */
   path: string
   /** Writes the page sent that a scorer's screen never sends; needs `observeNetwork`. */
-  unexpected: string[]
-  /** Each `POST …/events` body the page sent, parsed, in order; needs `observeNetwork`. */
-  saves: Array<Promise<any>>
+  unexpected: StrayRequests
 }
 
 /** The `sql` the world needs: the stack's own database. */
@@ -77,7 +79,7 @@ export function unexpectedWrite(method: string, path: string): boolean {
  * Seeds a `scoring-field` world, has the Owls' first batter bat `bats`,
  * signs the scorer in through the real form in a browser of `size`, and
  * opens the game's score screen. With `observeNetwork`, what the page
- * writes from then on is watched (`saves`, `unexpected`).
+ * writes from then on is watched (`unexpected`).
  */
 export async function openScoring(
   ctx: HarnessContext,
@@ -108,22 +110,13 @@ export async function openScoring(
     world,
     reducedMotion
   })
-  const unexpected = requestList<string>({ observeNetwork }, '`unexpected`')
-  const saves = requestList<Promise<any>>({ observeNetwork }, '`saves`')
-  if (observeNetwork === true)
-    scorer.page.on('request', request => {
-      const url = new URL(request.url())
-      if (!url.pathname.startsWith('/api/')) return
-      if (unexpectedWrite(request.method(), url.pathname))
-        unexpected.push(`${request.method()} ${url.pathname}`)
-      if (request.method() === 'POST' && url.pathname.endsWith('/events'))
-        saves.push(
-          request
-            .fetchPostData()
-            .then(body => JSON.parse(body ?? '{}'))
-            .catch(() => ({}))
-        )
-    })
+  const unexpected = strayRequests(
+    scorer.session,
+    { observeNetwork },
+    '`unexpected`',
+    unexpectedWrite
+  )
+  await unexpected.begin()
   const path = `/games/${world.ids.game}/score`
   await scorer.go(path)
   return {
@@ -135,8 +128,7 @@ export async function openScoring(
     session: scorer.session,
     field: scorer.field(),
     path,
-    unexpected,
-    saves
+    unexpected
   }
 }
 

@@ -91,7 +91,7 @@ async function checked(web: EventWeb, id: string): Promise<string> {
 }
 
 async function noPageErrors(web: EventWeb): Promise<void> {
-  expect(web.errors, 'No app JavaScript errors').to.deep.equal([])
+  expect(await web.errors(), 'No app JavaScript errors').to.deep.equal([])
   await web.session.close()
 }
 

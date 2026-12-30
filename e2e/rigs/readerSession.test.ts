@@ -27,7 +27,9 @@ describe('a session read through Mason', function () {
         '#score'
       )
     ).equals('3 to 2')
-    expect(() => session.page.on('request', () => undefined)).throws(/mason#77/)
+    expect(() => session.page.on('request', () => undefined)).throws(
+      /web\.network/
+    )
   })
 
   it('leaves a page a browser has of its own', function () {

@@ -2,7 +2,8 @@ import type { Emulation } from './browserCdp'
 import type { PermissionBrowser } from './browserPermission'
 import { browserClassOf } from './goldens'
 import type { MaestroDevice } from './maestro'
-import { masonCommand, masonGap, NETWORK_LOG_WAITS } from './masonGap'
+import { masonCommand, masonGap } from './masonGap'
+import { logPosition } from './networkLog'
 import { BlockedError } from './result'
 
 /**
@@ -41,15 +42,12 @@ export const BROWSER_GAP = 'runner:needs-mason-browser'
  * by the key the spec passes: each was CDP's through puppeteer. `timeZone`,
  * `touch` and `reducedMotion` are not here: a mesh browser is set to each
  * after the attach through Mason's `setDeviceEmulation` (`emulateZone`,
- * `emulateTouch`, `emulateMedia`), then read back.
+ * `emulateTouch`, `emulateMedia`), then read back. Nor is `observeNetwork`:
+ * Mason logs without being asked, and `probeNetworkLog` checks that it does.
  */
 const EMULATION_GAPS: Partial<Record<keyof Emulation, [string, string]>> = {
   clock: ['browser-init-script', 'mason#80: no script runs before a page'],
   beforeLoad: ['browser-init-script', 'mason#80: no script runs before a page'],
-  observeNetwork: [
-    'browser-network-log',
-    `mason#77: no log of the page's requests and responses (${NETWORK_LOG_WAITS})`
-  ],
   widest: ['browser-resize', 'mason#68: a resize does not reach the page']
 }
 
@@ -61,6 +59,36 @@ export function emulationGap(emulation: Emulation): string | undefined {
     return masonGap(gap[0], `${gap[1]} (ctx.browser ${key})`)
   }
   return undefined
+}
+
+/** Whether the row asks for the browser's network log, which it asserts on. */
+export function observesNetwork(
+  asked: Pick<Emulation, 'observeNetwork'>
+): boolean {
+  return asked.observeNetwork != null && asked.observeNetwork !== false
+}
+
+/** What an attach adds so that Mason's network log keeps response bodies: only when the spec asked for them. */
+export function networkLogExtra(emulation: Emulation): {
+  networkLog?: { bodies: true }
+} {
+  return emulation.observeNetwork === 'bodies'
+    ? { networkLog: { bodies: true } }
+    : {}
+}
+
+/**
+ * Reads the log's position once (Mason 2.14.1, mason#77), so a row that
+ * asserts on the log never runs on a browser that keeps none: a client or
+ * node without the step is a `browser-network-log` Blocked, any other error
+ * passes through.
+ */
+export async function probeNetworkLog(m: MaestroDevice): Promise<void> {
+  await masonCommand(
+    'browser-network-log',
+    { commands: ['getNetworkLog'] },
+    async () => await logPosition(m)
+  )
 }
 
 /** The Blocked reason for a spec that reads the puppeteer page of a Mason browser. */

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
+import { pageFor, REQUEST_HOLD_GAP } from '../../../core/masonGap'
 import {
   checkMotion,
   type MotionReport,
@@ -220,13 +221,14 @@ async function refusingSaves(
     // A request the page gave up is nobody's to answer.
     taken.catch(() => undefined)
   }
-  await web.page.setRequestInterception(true)
-  web.page.on('request', intercept)
+  const page = pageFor(web, REQUEST_HOLD_GAP)
+  await page.setRequestInterception(true)
+  page.on('request', intercept)
   try {
     await act()
   } finally {
-    web.page.off('request', intercept)
-    await web.page.setRequestInterception(false)
+    page.off('request', intercept)
+    await page.setRequestInterception(false)
   }
 }
 

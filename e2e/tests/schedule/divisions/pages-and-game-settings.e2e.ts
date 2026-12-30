@@ -8,7 +8,6 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import type { HTTPRequest, HTTPResponse } from '../../../core/web'
 import { exists, waitForCss } from '../../../core/webReads'
 import { navTabCss } from '../../../rigs/app/navTab'
 import { stackControl, stackMedia } from '../../../rigs/media/stackSpace'
@@ -249,23 +248,32 @@ async function publicGame(
       startAt: new Date().toISOString(),
       seconds: 30
     })
-  const guest = await ctx.browser(MEDIUM, { observeNetwork: true })
-  const privateRequests: string[] = []
-  const failedGameReads: string[] = []
-  guest.page.on('request', (request: HTTPRequest) => {
-    const path = new URL(request.url()).pathname
-    if (
-      /\/api\/v1\/(videos\/[^/]+\/playback|games\/[^/]+\/(box-score|scheduling)|events\/[^/]+\/info|teams$|divisions\/[^/]+\/teams$)/.test(
-        path
-      )
+  const guest = await ctx.browser(MEDIUM, { observeNetwork: 'bodies' })
+  /** The members' reads the page asked for so far: none may be. */
+  const privateRequests = async (): Promise<string[]> => {
+    const sent = await guest.network.exchanges(
+      { url: '/api/v1/' },
+      { need: 'sent' }
     )
-      privateRequests.push(path)
-  })
-  guest.page.on('response', (response: HTTPResponse) => {
-    const path = new URL(response.url()).pathname
-    if (/\/api\/v1\/(games|videos)\//.test(path) && response.status() >= 400)
-      failedGameReads.push(`${response.status()} ${path}`)
-  })
+    expect(sent.length, 'the page asked the API for something').greaterThan(0)
+    return sent
+      .map(({ path }) => path)
+      .filter(path =>
+        /\/api\/v1\/(videos\/[^/]+\/playback|games\/[^/]+\/(box-score|scheduling)|events\/[^/]+\/info|teams$|divisions\/[^/]+\/teams$)/.test(
+          path
+        )
+      )
+  }
+  const failedGameReads = async (): Promise<string[]> => {
+    const answered = await guest.network.exchanges({ url: '/api/v1/' })
+    return answered.flatMap(({ path, response }) =>
+      /\/api\/v1\/(games|videos)\//.test(path) &&
+      response != null &&
+      response.status >= 400
+        ? [`${response.status} ${path}`]
+        : []
+    )
+  }
   await visit(ctx, guest, `${s.divisionPath}?tab=schedule&when=all`)
   const selector = `[data-testid="public-game-${game}"] [role="button"]`
   await waitForCss(guest, selector, { timeout: 30000 })
@@ -275,13 +283,18 @@ async function publicGame(
   )
   if (label == null) throw new Error('Public schedule row has no label')
   await scrollTo(guest, label)
-  const read = guest.page.waitForResponse(
-    response => new URL(response.url()).pathname === `/api/v1/games/${game}`
-  )
+  const since = await guest.network.mark()
   await tap(guest, label)
-  const response = await read
-  expect(response.status()).equals(200)
-  const detail = await response.json()
+  const read = await guest.network.waitForResponse(
+    {
+      url: `/api/v1/games/${game}`,
+      where: request =>
+        new URL(request.url).pathname === `/api/v1/games/${game}`
+    },
+    { since, need: 'body' }
+  )
+  expect(read.response.status).equals(200)
+  const detail = guest.network.json(read)
   expect(detail.nonMemberView).equals(true)
   await contains(guest, s.names.Hawks)
   expect(await pathOf(guest)).equals(`/games/${game}`)
@@ -295,7 +308,7 @@ async function publicGame(
     expect(
       (detail.videos as Array<{ id: string }>).map(video => video.id)
     ).includes(recording)
-    expect(privateRequests).deep.equals([])
+    expect(await privateRequests()).deep.equals([])
     expect(await exists(guest, 'video')).equals(false)
     await tap(guest, 'Videos', 'tab')
     await waitForCss(guest, '[data-testid="gameVideoPreview"]')
@@ -311,13 +324,14 @@ async function publicGame(
     expect: [{ text: holding(s.names.Hawks) }],
     readBack: async () => {
       // The paths in the message: chai prints an array of them as Array(n).
+      const asked = await privateRequests()
+      expect(asked, `member-only reads: ${JSON.stringify(asked)}`).deep.equals(
+        []
+      )
+      const failed = await failedGameReads()
       expect(
-        privateRequests,
-        `member-only reads: ${JSON.stringify(privateRequests)}`
-      ).deep.equals([])
-      expect(
-        failedGameReads,
-        `failed game reads: ${JSON.stringify(failedGameReads)}`
+        failed,
+        `failed game reads: ${JSON.stringify(failed)}`
       ).deep.equals([])
     }
   })
@@ -471,12 +485,6 @@ export default defineHarness({
       // they are blocked. A fresh browser, its reads blocked before it signs
       // in, has nothing of the division kept.
       const fresh = await ctx.browser(WIDE, { observeNetwork: true })
-      const failedReads: string[] = []
-      fresh.page.on('requestfailed', (request: HTTPRequest) => {
-        failedReads.push(
-          `${request.url()} ${String(request.failure()?.errorText)}`
-        )
-      })
       await fresh.m.openLink({ link: ctx.stack.origin })
       await fresh.m.blockNetwork({
         patterns: [
@@ -487,9 +495,13 @@ export default defineHarness({
       })
       await ctx.signIn('admin', fresh.m)
       await visit(ctx, fresh, `/divisions/${s.ids.division}?tab=standings`)
-      await contains(fresh, 'Retry division').catch((error: unknown) => {
+      await contains(fresh, 'Retry division').catch(async (error: unknown) => {
         // Which reads the block failed, to tell a block that missed from a
         // read the app answered another way.
+        const sent = await fresh.network.exchanges({ url: '/api/v1/' })
+        const failedReads = sent
+          .filter(({ failed }) => failed != null)
+          .map(({ path, failed }) => `${path} ${String(failed?.errorText)}`)
         throw new Error(
           `${String(error)}\nfailed requests: ${JSON.stringify(failedReads)}`
         )
@@ -518,18 +530,19 @@ export default defineHarness({
       await fresh.m.waitForAnimationToEnd()
       await absent(fresh, 'Retry standings')
       const publicView = await ctx.browser(WIDE, { observeNetwork: true })
-      const publicRequests: string[] = []
-      publicView.page.on('request', (request: HTTPRequest) => {
-        publicRequests.push(request.url())
-      })
       await visit(ctx, publicView, s.divisionPath)
       await contains(publicView, s.names.regular)
       await absent(publicView, 'BATTING')
       await ctx.checkpoint('public-no-stats', {
         readBack: async () => {
+          const asked = await publicView.network.exchanges(
+            { url: '/api/v1/divisions/' },
+            { need: 'sent' }
+          )
+          expect(asked.length, 'its reads were seen').greaterThan(0)
           expect(
-            publicRequests.some(url =>
-              url.includes(`/divisions/${s.ids.division}/stats`)
+            asked.some(({ path }) =>
+              path.includes(`/divisions/${s.ids.division}/stats`)
             )
           ).equals(false)
         }

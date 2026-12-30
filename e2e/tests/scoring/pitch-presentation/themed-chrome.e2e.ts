@@ -100,7 +100,7 @@ export default defineHarness({
       })
       await press(f, labelled(hitUndo), hitUndo)
       await checkpoint(f, 'nothing-but-saves', async () => {
-        expect(f.unexpected).deep.equals([])
+        expect(await f.unexpected()).deep.equals([])
       })
     }
   }

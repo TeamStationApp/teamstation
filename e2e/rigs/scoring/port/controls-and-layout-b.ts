@@ -9,7 +9,8 @@ import { scriptLiteral } from '../../pageScript'
 import {
   fieldDriver,
   openScoringBrowser,
-  requestList,
+  type StrayRequests,
+  strayRequests,
   type WatchOptions
 } from '../scoringPage'
 import { enabled, pressControl } from '../webScorer'
@@ -61,7 +62,7 @@ export interface ScoringScreen {
   session: WebSession
   world: FixtureManifest
   /** Writes to the API that are no save, each as `METHOD /path`; needs `observeNetwork`. */
-  unexpected: string[]
+  unexpected: StrayRequests
 }
 
 /** The device and page every helper here needs. */
@@ -116,13 +117,13 @@ export async function openScoringScreen(
   await ctx.signIn('scorer', m)
   // Watched from the scoring screen on: the sign-in's own writes are not
   // the scoring screen's.
-  const unexpected = requestList<string>(options, '`unexpected`')
-  if (options.observeNetwork === true)
-    page.on('request', request => {
-      const url = new URL(request.url())
-      if (unexpectedWrite(request.method(), url.pathname))
-        unexpected.push(`${request.method()} ${url.pathname}`)
-    })
+  const unexpected = strayRequests(
+    session,
+    options,
+    '`unexpected`',
+    unexpectedWrite
+  )
+  await unexpected.begin()
   await m.openLink({ link: `${origin}/games/${world.ids.game}/score` })
   await shown({ m, page }, '[aria-label="Open scoring menu"]', 60000)
   return { ctx, m, page, session, world, unexpected }

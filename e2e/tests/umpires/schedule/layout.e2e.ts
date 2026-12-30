@@ -6,7 +6,6 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import type { HTTPRequest, HTTPResponse } from '../../../core/web'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { maskNodeWide, NODE_WIDE } from '../../../rigs/platform/nodeActivity'
 import { stackSql } from '../../../rigs/umpires/seed'
@@ -67,8 +66,8 @@ async function laid(ctx: HarnessContext): Promise<Laid> {
 
 /**
  * A browser in Los Angeles on the real clock, as the legacy module's was. A
- * scenario that watches the page's requests or responses passes
- * `observeNetwork`, which only puppeteer serves (mason#77).
+ * scenario that reads the page's requests passes `observeNetwork`, and one
+ * that parses an answer `'bodies'`.
  */
 async function browser(
   ctx: HarnessContext,
@@ -79,7 +78,7 @@ async function browser(
     timeZone?: string
     reducedMotion?: boolean
     beforeLoad?: string
-    observeNetwork?: boolean
+    observeNetwork?: boolean | 'bodies'
   } = {}
 ): Promise<WebSession> {
   const { size = WIDE, timeZone = LOS_ANGELES, ...rest } = options
@@ -899,14 +898,13 @@ export default defineHarness({
     'saved-filter': async ctx => {
       const it = await laid(ctx)
       const { ids } = it.world
-      // Step 3 watches the Chicago page's traffic, so each browser asks for
-      // it, and a mesh browser refuses it before any lease.
-      const web = await browser(ctx, it, 'uma', { observeNetwork: true })
+      // Step 3 reads the Chicago page's requests.
+      const web = await browser(ctx, it, 'uma')
       const chicago = await browser(ctx, it, 'uma', {
         timeZone: 'America/Chicago',
         observeNetwork: true
       })
-      const admin = await browser(ctx, it, 'ada', { observeNetwork: true })
+      const admin = await browser(ctx, it, 'ada')
       await renameUma(stackSql(ctx), it.world)
       const savedFilter = async (): Promise<unknown> =>
         (await api(web, 'GET', `/leagues/${ids.league}/me/umpire-availability`))
@@ -964,29 +962,28 @@ export default defineHarness({
       // 3. On a phone set to Chicago, the saved filter is still matched in
       // Los Angeles while rows are dated in Chicago, and nothing is asked
       // for before the saved filter answers.
-      const traffic: string[] = []
-      const onRequest = (request: HTTPRequest): void => {
-        if (request.url().includes('/umpire-schedule?'))
-          traffic.push(`schedule ${request.url()}`)
-      }
-      const onResponse = (response: HTTPResponse): void => {
-        if (response.url().includes('/me/umpire-availability'))
-          traffic.push(`saved ${response.url()}`)
-      }
-      chicago.page.on('request', onRequest)
-      chicago.page.on('response', onResponse)
+      const since = await chicago.network.mark()
       await openSchedule(ctx, chicago, it)
       await element(chicago, row(it.layout.daily[2]))
-      chicago.page.off('request', onRequest)
-      chicago.page.off('response', onResponse)
+      const savedReads = await chicago.network.exchanges(
+        { url: '/me/umpire-availability' },
+        { since }
+      )
+      const schedules = await chicago.network.exchanges(
+        { url: '/umpire-schedule?' },
+        { since, need: 'sent' }
+      )
       // The label names the zone its times are read in, not the device's.
       expect(await filterLabel(chicago)).matches(/5:00 PM–11:59 PM P[SD]T/)
-      const firstSaved = traffic.findIndex(t => t.startsWith('saved '))
-      const firstSchedule = traffic.findIndex(t => t.startsWith('schedule '))
-      expect(firstSaved, traffic.join('\n')).at.least(0)
-      expect(firstSchedule, traffic.join('\n')).greaterThan(firstSaved)
-      const sent = new URL(traffic[firstSchedule].slice('schedule '.length))
-        .searchParams
+      const answeredAt = savedReads.find(({ response }) => response != null)
+        ?.response?.seq
+      expect(answeredAt, 'the saved filter answered').a('number')
+      expect(schedules.length, 'the schedule was read').greaterThan(0)
+      expect(schedules[0].seq, 'read after it answered').greaterThan(
+        answeredAt!
+      )
+      const asked = schedules.map(({ url }) => new URL(url).searchParams)
+      const [sent] = asked
       // The client sends each day as a parameter of its own.
       expect(sent.getAll('days')).deep.equals(['0', '1', '2', '3', '4'])
       expect(sent.get('from')).equals('17:00')
@@ -994,15 +991,10 @@ export default defineHarness({
       expect(sent.get('filterTimezone')).equals(LOS_ANGELES)
       expect(sent.get('timezone')).equals('America/Chicago')
       expect(
-        traffic
-          .filter(t => t.startsWith('schedule '))
-          .every(t => {
-            const asked = new URL(t.slice('schedule '.length)).searchParams
-            return (
-              !asked.has('days') || asked.get('filterTimezone') === LOS_ANGELES
-            )
-          }),
-        traffic.join('\n')
+        asked.every(
+          one => !one.has('days') || one.get('filterTimezone') === LOS_ANGELES
+        ),
+        'each read that names days says they are Los Angeles days'
       ).equals(true)
       // 4. Another league starts from its own saved filter: none, then
       // Saturday; back in Demo League, the weekday filter again.
@@ -1384,23 +1376,15 @@ export default defineHarness({
     'sort-links': async ctx => {
       const it = await laid(ctx)
       const { ids } = it.world
-      // The scenario watches the page's requests, so each of its browsers
-      // asks for it, and a mesh browser refuses it before any lease.
-      const admin = await browser(ctx, it, 'ada', { observeNetwork: true })
+      const admin = await browser(ctx, it, 'ada')
       await leagueSort(admin, ids.league, LEAGUE_DEFAULT)
       const web = await browser(ctx, it, 'uma', { observeNetwork: true })
       await renameUma(stackSql(ctx), it.world)
-      const asked: string[] = []
-      web.page.on('request', (request: HTTPRequest) => {
-        const url = new URL(request.url())
-        if (url.pathname.endsWith('/umpire-schedule'))
-          asked.push(url.pathname + url.search)
-      })
       const openLink = async (
         sort: string,
         labels: string[]
       ): Promise<URLSearchParams> => {
-        asked.length = 0
+        const since = await web.network.mark()
         await openSchedule(ctx, web, it, `?sort=${sort}`)
         await element(web, '[data-testid^="umpire-game-"]')
         await until(
@@ -1414,9 +1398,17 @@ export default defineHarness({
             ) === wanted,
           JSON.stringify(labels)
         )
-        expect(asked.length, `${sort}: ${asked.join(' ')}`).greaterThan(0)
+        const asked = await web.network.exchanges(
+          {
+            url: '/umpire-schedule',
+            where: request =>
+              new URL(request.url).pathname.endsWith('/umpire-schedule')
+          },
+          { since, need: 'sent' }
+        )
+        expect(asked.length, sort).greaterThan(0)
         expect(await sortInAddress(web)).equals(sort)
-        return new URL(asked[0], ctx.stack.origin).searchParams
+        return new URL(asked[0].url).searchParams
       }
       const cleaned = await openLink('bogus,division,-division,certification', [
         'Sort by Division, A to Z',
@@ -1495,31 +1487,42 @@ export default defineHarness({
     'sort-paging': async ctx => {
       const it = await laid(ctx)
       const { ids } = it.world
-      const web = await browser(ctx, it, 'ada', { observeNetwork: true })
+      const web = await browser(ctx, it, 'ada', { observeNetwork: 'bodies' })
       await renameUma(stackSql(ctx), it.world)
-      // Every game, read through the page before the schedule is watched:
-      // this read is the page's own fetch, which the watch would count as a
-      // page of the schedule's.
+      // Every game, read through the page before the mark: this read is the
+      // page's own fetch, which would count as a page of the schedule's.
       const everyGame = await sorted(
         web,
         ids.league,
         'schedule',
         'division,certification'
       )
-      const pages: string[][] = []
-      web.page.on('response', (response: HTTPResponse) => {
-        const url = new URL(response.url())
-        if (
-          url.pathname.endsWith('/umpire-schedule') &&
-          url.searchParams.get('sort') === 'division,certification'
+      const since = await web.network.mark()
+      /** The games of each page of the schedule read so far. */
+      const pagesRead = async (): Promise<string[][]> => {
+        const sent = await web.network.exchanges(
+          {
+            url: '/umpire-schedule',
+            where: request => {
+              const url = new URL(request.url)
+              return (
+                url.pathname.endsWith('/umpire-schedule') &&
+                url.searchParams.get('sort') === 'division,certification'
+              )
+            }
+          },
+          { since, need: 'body' }
         )
-          response
-            .json()
-            .then((body: { items: Array<{ id: string }> }) => {
-              pages.push(body.items.map(item => item.id))
-            })
-            .catch(() => undefined)
-      })
+        return sent
+          .filter(
+            ({ response }) => (response?.body ?? response?.bodyError) != null
+          )
+          .map(page =>
+            (web.network.json(page).items as Array<{ id: string }>).map(
+              ({ id }) => id
+            )
+          )
+      }
       await openSchedule(
         ctx,
         web,
@@ -1529,6 +1532,7 @@ export default defineHarness({
       await element(web, '[data-testid^="umpire-game-"]')
       // A scroll at a time, as a reader scrolls, down to the end and back up
       // to the start, until every game is read or nothing more comes.
+      let pages = await pagesRead()
       for (const direction of ['down', 'up']) {
         let quiet = 0
         for (
@@ -1540,10 +1544,12 @@ export default defineHarness({
         ) {
           const before = pages.length
           await web.m.scroll({ direction })
+          pages = await pagesRead()
           quiet = pages.length === before ? quiet + 1 : 0
         }
       }
       await new Promise(resolve => setTimeout(resolve, 500))
+      pages = await pagesRead()
       const read = pages.flat()
       await ctx.checkpoint(
         'paged',

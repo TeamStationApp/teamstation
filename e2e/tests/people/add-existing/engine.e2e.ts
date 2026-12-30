@@ -151,10 +151,7 @@ export default searchSpec({
       // Online, each check reads the engine's answer to the whole text.
       const search = async (text: string): Promise<void> => {
         await type(text)
-        await within(10000, async () => {
-          await read()
-          await answered(web, frames, text, { read: choices, timeoutMs: 0 })
-        })
+        await answered(web, frames, text, { read: choices })
       }
       await m.tapOn({ css: byLabel('Home Team'), timeout: 15000 })
 

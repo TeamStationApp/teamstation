@@ -1168,66 +1168,71 @@ describe('management.test.tsx', () => {
       expect(document.body.textContent).contains('Summer')
       expect(sortButton()).equals(null)
     })
-    it('shows grips, a red Cancel and Save, and hides the checkboxes and Next', async () => {
-      await threeDivisions()
-      await press('Select Spring')
-      expect(document.body.textContent).contains('Next')
-      expect(document.querySelectorAll('[data-roster-grip]')).length(0)
-      await sort()
-      expect(document.querySelectorAll('[data-roster-grip]')).length(3)
-      // Each grip is the shared SortGrip, shown.
-      const grips = document.querySelectorAll<HTMLElement>(
-        '[data-testid="sort-grip"]'
-      )
-      expect(grips).length(3)
-      for (const grip of grips)
-        expect(grip.getAttribute('aria-hidden')).not.equals('true')
-      for (const name of ['Spring', 'Summer', 'Fall']) {
-        expect(target(`Drag ${name}`).textContent).equals('≡')
-        expect(target(`Reorder ${name}`).getAttribute('role')).equals('group')
-        // A screen reader is told it moves a division, not a lineup row.
+    it(
+      'shows grips, a red Cancel and Save, and hides the checkboxes and Next',
+      steadily(async () => {
+        await threeDivisions()
+        await press('Select Spring')
+        expect(document.body.textContent).contains('Next')
+        expect(document.querySelectorAll('[data-roster-grip]')).length(0)
+        await sort()
+        expect(document.querySelectorAll('[data-roster-grip]')).length(3)
+        // Each grip is the shared SortGrip, shown.
+        const grips = document.querySelectorAll<HTMLElement>(
+          '[data-testid="sort-grip"]'
+        )
+        expect(grips).length(3)
+        for (const grip of grips)
+          expect(grip.getAttribute('aria-hidden')).not.equals('true')
+        for (const name of ['Spring', 'Summer', 'Fall']) {
+          expect(target(`Drag ${name}`).textContent).equals('≡')
+          expect(target(`Reorder ${name}`).getAttribute('role')).equals('group')
+          // A screen reader is told it moves a division, not a lineup row.
+          expect(
+            target(`Reorder ${name}`).getAttribute('aria-roledescription')
+          ).equals('draggable division row')
+        }
+        // The checkboxes and Next have gone: each in its Reveal, not shown.
+        for (const box of document.querySelectorAll('[aria-label^="Select "]'))
+          expect(box.closest('[aria-hidden="true"]')).not.equals(null)
+        expect(nextShown()).equals(false)
+        expect(sortButton().textContent).equals('Cancel')
+        expect(sortButton().getAttribute('aria-label')).equals(
+          'Cancel sorting divisions'
+        )
+        const cancel = [...sortButton().querySelectorAll('div')].find(
+          n => n.textContent === 'Cancel' && n.children.length === 0
+        )!
+        expect(getComputedStyle(cancel).color).equals('rgb(186, 26, 26)')
+        const save = document.querySelector<HTMLElement>(
+          '[data-testid="division-priority-save"]'
+        )!
+        expect(save.textContent).equals('Save')
+        expect(save.getAttribute('aria-label')).equals(
+          'Save the division order'
+        )
+        expect(getComputedStyle(save).alignSelf).equals('flex-start')
+        // Below the list.
         expect(
-          target(`Reorder ${name}`).getAttribute('aria-roledescription')
-        ).equals('draggable division row')
-      }
-      // The checkboxes and Next have gone: each in its Reveal, not shown.
-      for (const box of document.querySelectorAll('[aria-label^="Select "]'))
-        expect(box.closest('[aria-hidden="true"]')).not.equals(null)
-      expect(nextShown()).equals(false)
-      expect(sortButton().textContent).equals('Cancel')
-      expect(sortButton().getAttribute('aria-label')).equals(
-        'Cancel sorting divisions'
-      )
-      const cancel = [...sortButton().querySelectorAll('div')].find(
-        n => n.textContent === 'Cancel' && n.children.length === 0
-      )!
-      expect(getComputedStyle(cancel).color).equals('rgb(186, 26, 26)')
-      const save = document.querySelector<HTMLElement>(
-        '[data-testid="division-priority-save"]'
-      )!
-      expect(save.textContent).equals('Save')
-      expect(save.getAttribute('aria-label')).equals('Save the division order')
-      expect(getComputedStyle(save).alignSelf).equals('flex-start')
-      // Below the list.
-      expect(
-        save.compareDocumentPosition(row(2)) &
-          window.Node.DOCUMENT_POSITION_PRECEDING
-      ).not.equals(0)
-      // Cancel leaves reorder mode with what was ticked still ticked.
-      await sort()
-      expect(document.querySelectorAll('[data-roster-grip]')).length(0)
-      // The grips are still drawn, with no width, hidden.
-      for (const grip of document.querySelectorAll<HTMLElement>(
-        '[data-testid="sort-grip"]'
-      )) {
-        expect(grip.getAttribute('aria-hidden')).equals('true')
-        expect(parseFloat(grip.style.width)).equals(0)
-      }
-      expect(target('Select Spring').getAttribute('aria-checked')).equals(
-        'true'
-      )
-      expect(nextShown()).equals(true)
-    })
+          save.compareDocumentPosition(row(2)) &
+            window.Node.DOCUMENT_POSITION_PRECEDING
+        ).not.equals(0)
+        // Cancel leaves reorder mode with what was ticked still ticked.
+        await sort()
+        expect(document.querySelectorAll('[data-roster-grip]')).length(0)
+        // The grips are still drawn, with no width, hidden.
+        for (const grip of document.querySelectorAll<HTMLElement>(
+          '[data-testid="sort-grip"]'
+        )) {
+          expect(grip.getAttribute('aria-hidden')).equals('true')
+          expect(parseFloat(grip.style.width)).equals(0)
+        }
+        expect(target('Select Spring').getAttribute('aria-checked')).equals(
+          'true'
+        )
+        expect(nextShown()).equals(true)
+      })
+    )
     it('keeps one drag wrapper per row through Sort, Cancel and Save, with no drag outside Sort', async () => {
       await threeDivisions()
       const wrappers = (): HTMLElement[] => [
@@ -1402,30 +1407,33 @@ describe('management.test.tsx', () => {
       expect(grips()).equals(3)
       expect(opacity()).equals(1)
     })
-    it('slides the grips in when motion is not reduced, and out on Cancel', async () => {
-      await threeDivisions('full')
-      const card = (): Element | null =>
-        document.querySelector('[data-testid="division-priority-row-spring"]')
-      const drawn = card()
-      expect(drawn).not.equals(null)
-      await sort()
-      // The same row, never mounted again, or nothing in it could move.
-      expect(card() === drawn).equals(true)
-      expect(document.querySelectorAll('[data-roster-grip]')).length(3)
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 300))
+    it(
+      'slides the grips in when motion is not reduced, and out on Cancel',
+      steadily(async () => {
+        await threeDivisions('full')
+        const card = (): Element | null =>
+          document.querySelector('[data-testid="division-priority-row-spring"]')
+        const drawn = card()
+        expect(drawn).not.equals(null)
+        await sort()
+        // The same row, never mounted again, or nothing in it could move.
+        expect(card() === drawn).equals(true)
+        expect(document.querySelectorAll('[data-roster-grip]')).length(3)
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 300))
+        })
+        expect(target('Drag Spring').textContent).equals('≡')
+        // Cancel slides them back out, the rows drawn throughout.
+        await press('Cancel sorting divisions')
+        expect(document.querySelectorAll('[data-roster-grip]')).length(3)
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 300))
+        })
+        expect(document.querySelectorAll('[data-roster-grip]')).length(0)
+        expect(names()).length(3)
+        expect(card() === drawn).equals(true)
       })
-      expect(target('Drag Spring').textContent).equals('≡')
-      // Cancel slides them back out, the rows drawn throughout.
-      await press('Cancel sorting divisions')
-      expect(document.querySelectorAll('[data-roster-grip]')).length(3)
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 300))
-      })
-      expect(document.querySelectorAll('[data-roster-grip]')).length(0)
-      expect(names()).length(3)
-      expect(card() === drawn).equals(true)
-    })
+    )
     it('moves a division with the keyboard: Space, an arrow, Enter', async () => {
       const { saves } = await threeDivisions()
       await sort()
@@ -1709,24 +1717,27 @@ describe('management.test.tsx', () => {
       await touch(fall, 'touchend', 430)
       expect(glided).greaterThan(600)
     })
-    it('saves the working order and shows the order the server answers', async () => {
-      const { f, saves } = await threeDivisions()
-      f.client.setUmpireDivisionPriority = async (_league, ids) => {
-        saves.push(ids)
-        // The server's answer, whatever was asked, is what the list shows.
-        return [division('fall', 'Fall'), division('spring', 'Spring')]
-      }
-      await sort()
-      await key(row(2), ' ')
-      await key(row(2), 'ArrowUp')
-      await key(row(2), 'Enter')
-      await press('Save the division order')
-      await faded()
-      expect(saves).deep.equals([['spring', 'fall', 'summer']])
-      expect(names()).deep.equals(['Fall', 'Spring'])
-      expect(document.querySelectorAll('[data-roster-grip]')).length(0)
-      expect(sortButton().textContent).equals('Sort')
-    })
+    it(
+      'saves the working order and shows the order the server answers',
+      steadily(async () => {
+        const { f, saves } = await threeDivisions()
+        f.client.setUmpireDivisionPriority = async (_league, ids) => {
+          saves.push(ids)
+          // The server's answer, whatever was asked, is what the list shows.
+          return [division('fall', 'Fall'), division('spring', 'Spring')]
+        }
+        await sort()
+        await key(row(2), ' ')
+        await key(row(2), 'ArrowUp')
+        await key(row(2), 'Enter')
+        await press('Save the division order')
+        await faded()
+        expect(saves).deep.equals([['spring', 'fall', 'summer']])
+        expect(names()).deep.equals(['Fall', 'Spring'])
+        expect(document.querySelectorAll('[data-roster-grip]')).length(0)
+        expect(sortButton().textContent).equals('Sort')
+      })
+    )
     it('shows a failed save and stays in reorder mode', async () => {
       const { f } = await threeDivisions()
       f.client.setUmpireDivisionPriority = async () => {
@@ -1753,15 +1764,18 @@ describe('management.test.tsx', () => {
       await sort()
       expect(names()).deep.equals(['Spring', 'Summer', 'Fall'])
     })
-    it('leaves reorder mode when the list is read again on coming back', async () => {
-      await threeDivisions()
-      await sort()
-      expect(document.querySelectorAll('[data-roster-grip]')).length(3)
-      await coverAndReveal()
-      await faded()
-      expect(document.querySelectorAll('[data-roster-grip]')).length(0)
-      expect(sortButton().textContent).equals('Sort')
-      expect(names()).deep.equals(['Spring', 'Summer', 'Fall'])
-    })
+    it(
+      'leaves reorder mode when the list is read again on coming back',
+      steadily(async () => {
+        await threeDivisions()
+        await sort()
+        expect(document.querySelectorAll('[data-roster-grip]')).length(3)
+        await coverAndReveal()
+        await faded()
+        expect(document.querySelectorAll('[data-roster-grip]')).length(0)
+        expect(sortButton().textContent).equals('Sort')
+        expect(names()).deep.equals(['Spring', 'Summer', 'Fall'])
+      })
+    )
   })
 })

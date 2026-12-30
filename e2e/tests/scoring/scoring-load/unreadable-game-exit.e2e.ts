@@ -66,7 +66,8 @@ export default defineHarness({
             {
               readBack: async () => {
                 expect(await f.read<string>('location.pathname')).equals(game)
-                expect(f.unexpected, f.unexpected.join(', ')).deep.equals([])
+                const stray = await f.unexpected()
+                expect(stray, stray.join(', ')).deep.equals([])
               }
             },
             f.session.m

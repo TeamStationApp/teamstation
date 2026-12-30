@@ -3,11 +3,7 @@ import { writeFileSync } from 'node:fs'
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
-import {
-  NETWORK_LOG_GAP,
-  pageFor,
-  REQUEST_HOLD_GAP
-} from '../../../core/masonGap'
+import { pageFor, REQUEST_HOLD_GAP } from '../../../core/masonGap'
 import {
   defineHarness,
   type HarnessContext,
@@ -21,6 +17,7 @@ import {
 } from '../../../rigs/league/draftMotion'
 import { seedRoom } from '../../../rigs/league/draftRoom'
 import { PROGRAM_SEASON } from '../../../rigs/league/programSeason'
+import { withReader } from '../../../rigs/readerSession'
 import { insert, newId, stackSql } from '../../../rigs/umpires/seed'
 import { LOS_ANGELES, NARROW } from '../../../rigs/umpires/session'
 import { address, api, element, present } from '../../../rigs/umpires/web'
@@ -35,22 +32,27 @@ const API = '/api/v1'
 const LEAGUE_READ =
   /^\/leagues\/([^/?]+)\/(assessments|drafts)(\/[^?]+)?(\?.*)?$/
 
-/** Every league assessment and draft read the page makes, in order. */
-async function watchRuns(
+/** Every league assessment and draft read the page has made since the mark, in order. */
+async function runReads(
   session: WebSession,
-  origin: string
+  origin: string,
+  since: number
 ): Promise<string[]> {
-  const reads: string[] = []
-  const cdp = await pageFor(session, NETWORK_LOG_GAP).createCDPSession()
-  await cdp.send('Network.enable')
-  cdp.on('Network.requestWillBeSent', event => {
-    const url = new URL(event.request.url)
-    if (event.request.method !== 'GET' || url.origin !== origin) return
-    if (!url.pathname.startsWith(API)) return
-    const path = url.pathname.slice(API.length) + url.search
-    if (LEAGUE_READ.test(path)) reads.push(path)
-  })
-  return reads
+  const sent = await session.network.exchanges(
+    { url: `${API}/leagues/`, method: 'GET' },
+    { since, need: 'sent' }
+  )
+  return sent
+    .map(({ url }) => new URL(url))
+    .filter(url => url.origin === origin && url.pathname.startsWith(API))
+    .map(url => url.pathname.slice(API.length) + url.search)
+    .filter(path => LEAGUE_READ.test(path))
+}
+
+/** A read for the log: its path, and the states it asks for by name. */
+function readLine(path: string): string {
+  const { pathname, searchParams } = new URL(API + path, 'https://x.test')
+  return `  GET ${pathname}, states: ${searchParams.getAll('state').join(', ')}`
 }
 
 async function settle(ms: number): Promise<void> {
@@ -58,7 +60,7 @@ async function settle(ms: number): Promise<void> {
 }
 
 /**
- * Signs `role` in with Home's reads watched, then loads Home once and waits
+ * Signs `role` in, then loads Home once and waits
  * for `row`: the reads of that one load, once nothing more arrives for 2 s.
  */
 async function homeOf(
@@ -66,20 +68,22 @@ async function homeOf(
   role: string,
   row: string
 ): Promise<{ web: WebSession; reads: string[] }> {
-  const web = await ctx.browser(NARROW, { timeZone: LOS_ANGELES })
-  const reads = await watchRuns(web, ctx.stack.origin)
+  const web = withReader(
+    await ctx.browser(NARROW, { timeZone: LOS_ANGELES, observeNetwork: true })
+  )
   await web.m.openLink({ link: `${ctx.stack.origin}/sign-in` })
   await ctx.signIn(role, web.m)
   await settle(2000)
-  reads.length = 0
+  const since = await web.network.mark()
   await web.m.openLink({ link: `${ctx.stack.origin}/` })
   await element(web, `[aria-label="${row}"]`)
-  let seen = -1
-  while (seen !== reads.length) {
-    seen = reads.length
+  let reads = await runReads(web, ctx.stack.origin, since)
+  for (;;) {
     await settle(2000)
+    const now = await runReads(web, ctx.stack.origin, since)
+    if (now.length === reads.length) return { web, reads: now }
+    reads = now
   }
-  return { web, reads: [...reads] }
 }
 
 /**
@@ -134,7 +138,7 @@ async function rowsAndOpen(ctx: HarnessContext): Promise<void> {
   const umaLeagues = twoPerLeague(uma.reads, league)
   log.push(
     `uma: ${uma.reads.length} league requests for ${umaLeagues.length} league(s)`,
-    ...uma.reads.map(path => `  GET ${API}${path}`)
+    ...uma.reads.map(readLine)
   )
   await ctx.checkpoint(
     'assessment-row',
@@ -168,7 +172,7 @@ async function rowsAndOpen(ctx: HarnessContext): Promise<void> {
   const louLeagues = twoPerLeague(lou.reads, league)
   log.push(
     `lou: ${lou.reads.length} league requests for ${louLeagues.length} league(s)`,
-    ...lou.reads.map(path => `  GET ${API}${path}`)
+    ...lou.reads.map(readLine)
   )
   await ctx.checkpoint(
     'draft-row',

@@ -213,49 +213,55 @@ describe('a view that cross-fades in place when what it shows changes', function
     })
   )
 
-  it('with `sequential`, swaps its content in the layer that stays, so what the two share keeps its view and its focus', async function () {
-    const list = (id: string, names: string[]): React.ReactElement => (
-      <StateCrossFade id={id} sequential layerTestID={() => 'layer-only'}>
-        <button id="heading">{id}</button>
-        {names.map(name => (
-          <Text key={name} testID={'row-' + name}>
-            {name}
-          </Text>
-        ))}
-      </StateCrossFade>
-    )
-    const row = (name: string): HTMLElement | null =>
-      document.querySelector(`[data-testid="row-${name}"]`)
-    const names = ['Ann', 'Bo', 'Cy']
-    await draw(list('up', names))
-    const only = layer('only')
-    const rows = names.map(row)
-    document.getElementById('heading')!.focus()
-    await draw(list('down', [...names].reverse()))
-    // Still the old order, fading out.
-    expect(only.textContent).eq('upAnnBoCy')
-    let least = 1
-    for (let tries = 0; tries < 40; tries++) {
-      least = Math.min(least, Number(only.style.opacity))
-      if (only.textContent === 'downCyBoAnn' && only.style.opacity === '1')
-        break
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 20))
-      })
-    }
-    expect(only.textContent).eq('downCyBoAnn')
-    expect(only.style.opacity).eq('1')
-    expect(least, 'it went unseen between the two').lessThan(0.05)
-    expect(layer('only')).eq(only)
-    expect(names.map(row)).deep.eq(rows)
-    expect(document.activeElement?.id).eq('heading')
-    // A search that leaves a row out drops that row alone.
-    await draw(list('search', ['Bo']))
-    await settle()
-    await settle()
-    expect(row('Bo')).eq(rows[1])
-    expect(row('Ann')).eq(null)
-  })
+  it(
+    'with `sequential`, swaps its content in the layer that stays, so what the two share keeps its view and its focus',
+    steadily(async function () {
+      const list = (id: string, names: string[]): React.ReactElement => (
+        <StateCrossFade id={id} sequential layerTestID={() => 'layer-only'}>
+          <button id="heading">{id}</button>
+          {names.map(name => (
+            <Text key={name} testID={'row-' + name}>
+              {name}
+            </Text>
+          ))}
+        </StateCrossFade>
+      )
+      const row = (name: string): HTMLElement | null =>
+        document.querySelector(`[data-testid="row-${name}"]`)
+      const names = ['Ann', 'Bo', 'Cy']
+      await draw(list('up', names))
+      const only = layer('only')
+      const rows = names.map(row)
+      document.getElementById('heading')!.focus()
+      await draw(list('down', [...names].reverse()))
+      // Still the old order, fading out.
+      expect(only.textContent).eq('upAnnBoCy')
+      let least = 1
+      let faded = false
+      for (let tries = 0; tries < 40; tries++) {
+        least = Math.min(least, Number(only.style.opacity))
+        faded ||= partWay(Number(only.style.opacity))
+        if (only.textContent === 'downCyBoAnn' && only.style.opacity === '1')
+          break
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 20))
+        })
+      }
+      expect(only.textContent).eq('downCyBoAnn')
+      expect(only.style.opacity).eq('1')
+      expect(least, 'it went unseen between the two').lessThan(0.05)
+      expect(faded, 'it faded, rather than went at once').eq(true)
+      expect(layer('only')).eq(only)
+      expect(names.map(row)).deep.eq(rows)
+      expect(document.activeElement?.id).eq('heading')
+      // A search that leaves a row out drops that row alone.
+      await draw(list('search', ['Bo']))
+      await settle()
+      await settle()
+      expect(row('Bo')).eq(rows[1])
+      expect(row('Ann')).eq(null)
+    })
+  )
 
   it('in a `FadeTogether`, fades in what changed at once at once, whichever lays out last', async function () {
     const pair = (id: string): React.ReactElement => (

@@ -2,6 +2,7 @@ import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
+import type { NetworkExchange, NetworkLog } from '../../../core/networkLog'
 import { readJson } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import {
@@ -9,12 +10,8 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import type { HTTPRequest, HTTPResponse } from '../../../core/web'
 import { clearSignInLimits } from '../../../rigs/coach/coachApp'
-import {
-  type DocumentNetwork,
-  watchDocumentNetwork
-} from '../../../rigs/documentNetworkIdle'
+import { withReader } from '../../../rigs/readerSession'
 import { dragLineupRow } from '../../../rigs/rosterDrag'
 import { scenarioState } from '../../../rigs/scenarioState'
 
@@ -88,18 +85,19 @@ async function hold(ctx: HarnessContext, fault: string | null): Promise<void> {
 class Scorer {
   readonly m: any
   readonly page: WebSession['page']
+  readonly network: NetworkLog
 
   constructor(
     readonly ctx: HarnessContext,
-    readonly session: WebSession,
-    readonly network: DocumentNetwork
+    readonly session: WebSession
   ) {
     this.m = session.m
     this.page = session.page
+    this.network = session.network
   }
 
   async settled(): Promise<void> {
-    await this.network.wait(500, [new URL(this.ctx.stack.origin).origin])
+    await this.network.settled({ idleMs: 500 })
   }
 
   async tap(label: string, role?: string): Promise<void> {
@@ -278,57 +276,50 @@ class Scorer {
     await this.m.setNetworkConditions({ offline: on })
   }
 
-  /** Counts this browser's API requests from now on that have no answer yet. */
-  unanswered(): { count: () => number; stop: () => void } {
-    const open = new Set<HTTPRequest>()
-    const started = (request: HTTPRequest): void => {
-      if (request.url().includes('/api/')) open.add(request)
-    }
-    const ended = (request: HTTPRequest): void => {
-      open.delete(request)
-    }
-    this.page.on('request', started)
-    this.page.on('requestfinished', ended)
-    this.page.on('requestfailed', ended)
-    return {
-      count: () => open.size,
-      stop: () => {
-        this.page.off('request', started)
-        this.page.off('requestfinished', ended)
-        this.page.off('requestfailed', ended)
-      }
-    }
+  /** How many of this browser's API requests sent since the mark have no answer yet. */
+  async unanswered(since: number): Promise<number> {
+    const sent = await this.network.exchanges({ url: '/api/' }, { since })
+    return sent.filter(
+      ({ response, failed }) => response == null && failed == null
+    ).length
   }
 
   /**
-   * The next server answer to this scorer's save of this game, or with
-   * `status` the next one of that status; failing, it names the others seen.
+   * The first server answer, with its body, to a save of this game this
+   * scorer sent since the mark, or with `status` the first of that status;
+   * failing, it names the others seen.
    */
   async scoringResponse(
     gameId: string,
+    since: number,
     status?: number
-  ): Promise<HTTPResponse> {
+  ): Promise<NetworkExchange & Required<Pick<NetworkExchange, 'response'>>> {
     const path = `/api/v1/games/${gameId}/events`
-    const seen: number[] = []
-    try {
-      return await this.page.waitForResponse(
-        response => {
-          if (
-            response.request().method() !== 'POST' ||
-            new URL(response.url()).pathname !== path
-          )
-            return false
-          if (status == null || response.status() === status) return true
-          seen.push(response.status())
-          return false
+    const end = Date.now() + 60000
+    for (;;) {
+      const saves = await this.network.exchanges(
+        {
+          url: path,
+          method: 'POST',
+          where: request => new URL(request.url).pathname === path
         },
-        { timeout: 60000 }
+        { since, need: 'body' }
       )
-    } catch (error) {
-      throw new Error(
-        `No ${status == null ? '' : status + ' '}answer to POST ${path}; saw [${seen.join(', ')}]`,
-        { cause: error }
-      )
+      for (const save of saves) {
+        const { response } = save
+        if (
+          (response?.body ?? response?.bodyError) != null &&
+          (status == null || response?.status === status)
+        )
+          // The exchange itself: a copy would lose its unlisted fields.
+          return save as NetworkExchange &
+            Required<Pick<NetworkExchange, 'response'>>
+      }
+      if (Date.now() > end)
+        throw new Error(
+          `No ${status == null ? '' : `${status} `}answer to POST ${path}; saw [${saves.map(({ response }) => response?.status ?? 'none').join(', ')}]`
+        )
+      await new Promise(resolve => setTimeout(resolve, 250))
     }
   }
 
@@ -367,20 +358,21 @@ class Scorer {
   }
 }
 
-/** Two scorekeepers' browsers, each signed in on a profile of its own, as two phones would be. */
-async function scorers(ctx: HarnessContext): Promise<[Scorer, Scorer]> {
+/** Two scorekeepers' browsers, each signed in on a profile of its own, as two phones would be. `'bodies'` is for a scenario that reads a `scoringResponse`. */
+async function scorers(
+  ctx: HarnessContext,
+  observeNetwork: true | 'bodies' = true
+): Promise<[Scorer, Scorer]> {
   await clearSignInLimits(ctx)
   const made: Scorer[] = []
   for (let i = 0; i < 2; i++) {
-    const session = await ctx.browser(
-      { width: WIDTH, height: HEIGHT },
-      { observeNetwork: true }
+    const session = withReader(
+      await ctx.browser({ width: WIDTH, height: HEIGHT }, { observeNetwork })
     )
     session.page.setDefaultTimeout(30000)
     await session.m.openLink({ link: `${ctx.stack.origin}/` })
     await ctx.signIn('scorekeeper', session.m)
-    const network = await watchDocumentNetwork(session.page)
-    made.push(new Scorer(ctx, session, network))
+    made.push(new Scorer(ctx, session))
   }
   return [made[0], made[1]]
 }
@@ -573,7 +565,7 @@ export default defineHarness({
       // Every API request from here is held open at the stack: none is
       // answered. Only A acts while they are held.
       let removed: string[]
-      const held = a.unanswered()
+      const held = await a.network.mark()
       await hold(ctx, 'api-hang')
       try {
         const opened = await a.editorShownWithin(3000)
@@ -611,11 +603,11 @@ export default defineHarness({
           () => String(document.body.textContent).includes('Assign a pitcher'),
           { timeout: 3000 }
         )
-        log(`      held: ${held.count()} API requests still unanswered`)
-        expect(held.count()).greaterThan(0)
+        const waiting = await a.unanswered(held)
+        log(`      held: ${waiting} API requests still unanswered`)
+        expect(waiting).greaterThan(0)
       } finally {
         // The held requests are let go; the app sends what they carried again.
-        held.stop()
         await hold(ctx, null)
       }
       // B reads this game for the first time. Keep A alive until the saved
@@ -662,7 +654,7 @@ export default defineHarness({
     }),
     'later-change-wins': logged('later-change-wins', async ctx => {
       const fixture = await lineupGame(ctx)
-      const [a, b] = await scorers(ctx)
+      const [a, b] = await scorers(ctx, 'bodies')
       await a.scoreGame(fixture.gameId)
       await b.scoreGame(fixture.gameId)
       await a.settled()
@@ -679,11 +671,10 @@ export default defineHarness({
       await b.dragAfter(0, 2)
       const later = await b.lineup()
       expect(later).not.deep.equals(earlier)
-      const [accepted] = await Promise.all([
-        b.scoringResponse(fixture.gameId),
-        b.saveShownWithin(3000)
-      ])
-      expect(accepted.status()).equals(200)
+      const saving = await b.network.mark()
+      await b.saveShownWithin(3000)
+      const accepted = await b.scoringResponse(fixture.gameId, saving)
+      expect(accepted.response.status).equals(200)
       const madeB = Date.now()
       await b.waitSaved()
       log(
@@ -691,12 +682,11 @@ export default defineHarness({
       )
       // A submitted only the offline removal. Its refusal proves that it
       // reached the server after B's write, before either winner check.
-      const [refused] = await Promise.all([
-        a.scoringResponse(fixture.gameId, 409),
-        a.offline(false)
-      ])
-      expect(refused.status()).equals(409)
-      expect(await refused.json()).deep.include({
+      const online = await a.network.mark()
+      await a.offline(false)
+      const refused = await a.scoringResponse(fixture.gameId, online, 409)
+      const { code, details } = a.network.json(refused)
+      expect({ code, details }).deep.equals({
         code: 'conflict',
         details: { stale: true }
       })

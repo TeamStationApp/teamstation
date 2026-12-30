@@ -1,6 +1,8 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { fakeNetwork, sessionOver } from '../fakeNetwork'
+import { strayRequests } from '../scoringPage'
 import {
   afterFrames,
   apart,
@@ -35,8 +37,6 @@ import {
   withScoring
 } from './home-runs-a'
 
-type Listener = (item: any) => void
-
 /**
  * A page that records what it is asked: `shownNow` decides whether a
  * `waitForSelector` finds its selector, `values` answers each `evaluate`
@@ -48,13 +48,8 @@ function fakePage(
     values?: Array<[string, unknown]>
   } = {}
 ): any {
-  const listeners = new Map<string, Listener[]>()
   return {
-    listeners,
     asked: [] as string[],
-    on(event: string, listener: Listener) {
-      listeners.set(event, [...(listeners.get(event) ?? []), listener])
-    },
     async waitForSelector(css: string, opts: { timeout: number }) {
       this.asked.push(`wait ${css} ${opts.timeout}`)
       if (options.shownNow != null && !options.shownNow(css))
@@ -151,8 +146,12 @@ function fakeScoring(
       }
     },
     path: '/games/G/score',
-    unexpected: [],
-    saves: [],
+    unexpected: strayRequests(
+      fakeNetwork(),
+      {},
+      '`unexpected`',
+      unexpectedWrite
+    ),
     presses,
     steps: device.steps
   }
@@ -244,12 +243,16 @@ describe('home-runs-a rig', function () {
       },
       browser: async (size: unknown) => {
         done.push(`browser ${JSON.stringify(size)}`)
-        return { m, page, close: async () => undefined }
+        return sessionOver(m, page, {
+          network: log.network,
+          close: async () => undefined
+        })
       },
       signIn: async (role: string) => {
         done.push(`sign in ${role}`)
       }
     }
+    const log = fakeNetwork()
     const s = await openScoring(ctx, {
       bats: 'left',
       size: { width: 390, height: 844 },
@@ -268,27 +271,10 @@ describe('home-runs-a rig', function () {
       { link: 'https://stack.example.test/games/G7/score' }
     ])
     // What the page writes from here on is watched.
-    const request = (method: string, url: string, body?: string): any => ({
-      method: () => method,
-      url: () => url,
-      fetchPostData: async () => body
-    })
-    for (const listener of page.listeners.get('request')) {
-      listener(request('GET', 'https://stack.example.test/app.js'))
-      listener(request('PATCH', 'https://stack.example.test/api/v1/games/G7'))
-      listener(
-        request(
-          'POST',
-          'https://stack.example.test/api/v1/games/G7/events',
-          '{"plays":[1]}'
-        )
-      )
-      listener(
-        request('POST', 'https://stack.example.test/api/v1/games/G7/events')
-      )
-    }
-    expect(s.unexpected).deep.equals(['PATCH /api/v1/games/G7'])
-    expect(await Promise.all(s.saves)).deep.equals([{ plays: [1] }, {}])
+    log.send('GET', 'https://stack.example.test/app.js')
+    log.send('PATCH', 'https://stack.example.test/api/v1/games/G7')
+    log.send('POST', 'https://stack.example.test/api/v1/games/G7/events')
+    expect(await s.unexpected()).deep.equals(['PATCH /api/v1/games/G7'])
   })
 
   it('opens with the first batter switch-hitting in a desktop window by default, and needs control routes', async function () {

@@ -1,6 +1,8 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import type { NetworkLog } from '../../../core/networkLog'
+import { fakeNetwork, sessionOver } from '../fakeNetwork'
 import {
   countOf,
   FIELD_READY,
@@ -17,20 +19,10 @@ import {
   withFieldPlays
 } from './field-plays'
 
-type Listener = (request: any) => void
-
 /** A page whose selectors are present when `present` says so. */
 function fakePage(present: (css: string) => boolean = () => true): any {
-  const listeners = new Map<string, Listener[]>()
   return {
-    listeners,
     waits: [] as unknown[],
-    on(event: string, listener: Listener) {
-      listeners.set(event, [...(listeners.get(event) ?? []), listener])
-    },
-    emit(event: string, request: unknown) {
-      for (const listener of listeners.get(event) ?? []) listener(request)
-    },
     async waitForSelector(css: string, options: unknown) {
       this.waits.push([css, options])
       const hidden = (options as { hidden?: boolean }).hidden === true
@@ -78,7 +70,11 @@ function fakeField(steps: unknown[]): any {
   }
 }
 
-function fakeScorer(page: any, steps: unknown[]): any {
+function fakeScorer(
+  page: any,
+  steps: unknown[],
+  network: NetworkLog = fakeNetwork().network
+): any {
   const m = {
     longPressOn: async (options: unknown) => {
       steps.push(['longPressOn', options])
@@ -91,11 +87,12 @@ function fakeScorer(page: any, steps: unknown[]): any {
   return {
     m,
     page,
-    session: {
+    session: sessionOver(m, page, {
+      network,
       close: async () => {
         steps.push(['close'])
       }
-    },
+    }),
     click: async (label: string) => {
       steps.push(['click', label])
     },
@@ -187,18 +184,14 @@ describe('field-plays', function () {
   it('reads, waits and acts on an open scorer', async function () {
     const steps: unknown[] = []
     const page = fakePage(css => !css.includes('absent'))
-    const f = fieldPlays(fakeCtx(steps), fakeScorer(page, steps), {
+    const log = fakeNetwork()
+    const f = fieldPlays(fakeCtx(steps), fakeScorer(page, steps, log.network), {
       observeNetwork: true
     })
-    page.emit('request', {
-      url: () => 'https://stack.example.test/api/v1/games/1',
-      method: () => 'PATCH'
-    })
-    page.emit('request', {
-      url: () => 'https://stack.example.test/api/v1/games/1/events',
-      method: () => 'POST'
-    })
-    expect(f.stray).deep.equals(['PATCH /api/v1/games/1'])
+    await f.stray.begin()
+    log.send('PATCH', 'https://stack.example.test/api/v1/games/1')
+    log.send('POST', 'https://stack.example.test/api/v1/games/1/events')
+    expect(await f.stray()).deep.equals(['PATCH /api/v1/games/1'])
     await f.click('Ball')
     await f.shown('present')
     await f.gone('absent')
@@ -279,7 +272,11 @@ describe('field-plays', function () {
     const ctx = fakeCtx(steps, {
       browser: async (size: unknown) => {
         steps.push(['browser', size])
-        return { m, page, close: async () => steps.push(['close']) }
+        return sessionOver(m, page, {
+          close: async () => {
+            steps.push(['close'])
+          }
+        })
       }
     })
     const f = await openFieldPlays(ctx, {

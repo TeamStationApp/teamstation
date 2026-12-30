@@ -54,7 +54,10 @@ import {
   type MasonBrowsers,
   masonPermissionBrowser,
   meshBrowserClass,
+  networkLogExtra,
+  observesNetwork,
   pageGap,
+  probeNetworkLog,
   RESIZE_GAP,
   servesTouch,
   servesZone,
@@ -65,6 +68,7 @@ import {
   zoneGap,
   zoneOf
 } from './meshSession'
+import { networkLog } from './networkLog'
 import {
   BlockedError,
   HarnessError,
@@ -1344,7 +1348,10 @@ async function runScenarioInRun(
         device: leased.id,
         platform: 'web',
         ...start,
-        extra: { windowSize: `${size.width}x${size.height}` }
+        extra: {
+          windowSize: `${size.width}x${size.height}`,
+          ...networkLogExtra(emulation)
+        }
       }
       try {
         // The attach is the row's first navigation: one the stack never answered is tried once more, as openLink's are.
@@ -1393,9 +1400,13 @@ async function runScenarioInRun(
           await emulateMedia(device, { 'prefers-reduced-motion': 'reduce' })
           console.error(`mesh browser ${leased.id}: reduced motion on`)
         }
+        if (observesNetwork(emulation)) await probeNetworkLog(device)
         const session: WebSession = {
           m: device,
           web: masonPage(device),
+          network: networkLog(device, {
+            bodies: emulation.observeNetwork === 'bodies'
+          }),
           get page(): WebSession['page'] {
             throw new BlockedError(pageGap(spec.id))
           },
@@ -1499,7 +1510,8 @@ async function runScenarioInRun(
             browser: await browserFor(emulation),
             windowSize: browserWindowSize(size, emulation),
             headed: false,
-            userDataDir: profile
+            userDataDir: profile,
+            ...networkLogExtra(emulation)
           }
         })
         let connected:
@@ -1513,7 +1525,7 @@ async function runScenarioInRun(
           connected = await (deps.connectPage ?? connectToMaestroChromium)(
             profile,
             blank,
-            emulation.observeNetwork
+            observesNetwork(emulation)
           )
           const { browser, page } = connected
           await applyEmulation(page, emulation)
@@ -1523,6 +1535,9 @@ async function runScenarioInRun(
             m,
             page,
             web: masonPage(m),
+            network: networkLog(m, {
+              bodies: emulation.observeNetwork === 'bodies'
+            }),
             deviceClass: browserClassOf(
               await browser.version(),
               size,

@@ -59,7 +59,7 @@ import {
 } from '../../../rigs/schedule/schedulerSteps'
 
 async function publishAndShortfalls(ctx: HarnessContext): Promise<void> {
-  const world = await openPracticeWorld(ctx, { observeNetwork: true })
+  const world = await openPracticeWorld(ctx, { observeNetwork: 'bodies' })
   const { ids, manifest } = world
   await buildAndPublishGames(world)
   await selectDivisions(world, [ids.division, ids.playoffs])
@@ -141,10 +141,13 @@ async function verifyPublishedTeamCalendars(
       JSON.stringify(before),
       '$ POST ' + publication.path,
       'HTTP ' + publication.status,
-      JSON.stringify(publication.body),
+      JSON.stringify({
+        id: publication.body.id,
+        status: publication.body.status
+      }),
       '$ GET /api/v1/me/notifications',
       JSON.stringify(after),
-      '$ GET /__e2e/push?since=' + started,
+      '$ GET /__e2e/push since the start',
       JSON.stringify(pushReply)
     ].join('\n') + '\n'
   )
@@ -232,7 +235,7 @@ async function verifyPublishedTeamCalendars(
 }
 
 async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
-  const world = await openPracticeWorld(ctx, { observeNetwork: true })
+  const world = await openPracticeWorld(ctx, { observeNetwork: 'bodies' })
   const { on: calendarDate } = world
   const { web, ids, manifest, visit } = world
   const division = ids.playoffs
@@ -354,7 +357,7 @@ async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
 }
 
 async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
-  const world = await openPracticeWorld(ctx, { observeNetwork: true })
+  const world = await openPracticeWorld(ctx, { observeNetwork: 'bodies' })
   const { on: calendarDate } = world
   const { web, ids, manifest, visit } = world
   const paths = stagePaths(ids)
@@ -429,14 +432,12 @@ async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
   await web.m.waitForAnimationToEnd()
   await web.m.takeScreenshot(ctx.artifact('coach-rule-on.png'))
   await switchCoachRule(false)
-  const received = web.page.waitForResponse(
-    r =>
-      new URL(r.url()).pathname.endsWith('/practice-previews/preparations') &&
-      r.request().method() === 'POST',
-    { timeout: 90000 }
-  )
+  const since = await web.network.mark()
   const off = await buildPracticeRun(world)
-  const created = await received
+  const created = await web.network.waitForResponse(
+    { url: '/practice-previews/preparations', method: 'POST' },
+    { since }
+  )
   const overlap = off.practices.find(
     p => p.teamId === hawks && p.startAt === start && p.endAt === end
   )
@@ -445,9 +446,8 @@ async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
   writeFileSync(
     ctx.artifact('head-coach-off.log'),
     [
-      '$ POST ' + new URL(created.url()).pathname,
-      'HTTP ' + created.status(),
-      JSON.stringify(await created.json()),
+      '$ POST ' + created.path,
+      'HTTP ' + String(created.response.status),
       '$ GET /api/v1/practice-previews/' + off.id,
       JSON.stringify(off),
       'Other league practice ' + JSON.stringify(external[0])
@@ -550,7 +550,7 @@ async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
 }
 
 async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
-  const world = await openPracticeWorld(ctx, { observeNetwork: true })
+  const world = await openPracticeWorld(ctx, { observeNetwork: 'bodies' })
   const { on: calendarDate } = world
   const { web, ids, manifest, visit } = world
   const name = 'Practice and game diamond'
@@ -786,7 +786,7 @@ async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
  * back to its own the week after; the other teams keep theirs.
  */
 async function sameDayFlexible(ctx: HarnessContext): Promise<void> {
-  const world = await openPracticeWorld(ctx, { observeNetwork: true })
+  const world = await openPracticeWorld(ctx, { observeNetwork: 'bodies' })
   const { on: calendarDate, web, ids, manifest } = world
   const division = ids.playoffs
   const field = must(manifest.ids.practiceNorth, 'practiceNorth')

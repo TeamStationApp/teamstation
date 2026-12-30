@@ -161,7 +161,7 @@ export default defineHarness({
                     labelHolding('0 balls 0 strikes 0 outs · Pitches 0')
                   )
                 ).equals(true)
-                expect(unexpected).deep.equals([])
+                expect(await unexpected()).deep.equals([])
               }
             },
             m

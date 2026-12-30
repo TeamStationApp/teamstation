@@ -103,7 +103,8 @@ async function acrossHalves(
     'no-unexpected-writes',
     {
       readBack: async () => {
-        expect(s.unexpected, s.unexpected.join(', ')).deep.equals([])
+        const stray = await s.unexpected()
+        expect(stray, stray.join(', ')).deep.equals([])
       }
     },
     s.m

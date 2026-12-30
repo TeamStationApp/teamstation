@@ -3,6 +3,7 @@ import { appendFileSync, writeFileSync } from 'node:fs'
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
+import { exchangeLine } from '../../../core/networkLog'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   type EventWeb,
@@ -67,6 +68,7 @@ interface Scene {
     Array<{ id: string; locality: unknown; custodian_id: string | null }>
   >
   createRoute: string
+  keepPosted: () => Promise<void>
   done: () => Promise<void>
 }
 
@@ -74,7 +76,8 @@ async function scene(ctx: HarnessContext): Promise<Scene> {
   const w = await ctx.fixture('game-form')
   await hierarchyReady(ctx)
   const web = await openEventWeb(ctx, w.accounts.owner, PHONE, {
-    timeZone: ZONE
+    timeZone: ZONE,
+    observeNetwork: true
   })
   const { m } = web
   const savedLog = ctx.artifact('placeholder-save.log')
@@ -197,19 +200,15 @@ async function scene(ctx: HarnessContext): Promise<Scene> {
     )
     return rows
   }
-  web.page.on('response', (response: any) => {
-    if (!String(response.url()).includes('/api/v1/game-requests')) return
-    const request = response.request()
-    if (String(request.method()) !== 'POST') return
-    ;(async () => {
-      const body = await response.text().catch(() => '<unavailable>')
-      const posted = await request.fetchPostData().catch(() => undefined)
-      appendFileSync(
-        savedLog,
-        `$ browser POST ${new URL(response.url()).pathname}\n${posted ?? ''}\n${response.status()} ${body}\n\n`
-      )
-    })().catch(() => undefined)
-  })
+  /** Keeps what the page posted to the game requests, by method, path and status. */
+  const keepPosted = async (): Promise<void> => {
+    const posted = await web.session.network.exchanges({
+      url: '/api/v1/game-requests',
+      method: 'POST'
+    })
+    for (const exchange of posted)
+      appendFileSync(savedLog, `$ browser ${exchangeLine(exchange)}\n\n`)
+  }
   return {
     ctx,
     w,
@@ -230,10 +229,33 @@ async function scene(ctx: HarnessContext): Promise<Scene> {
     chooseTime,
     placeholders,
     createRoute: `/groups/team/${encodeURIComponent(w.ids.teamA)}/create-game`,
+    keepPosted,
     done: async () => {
-      expect(web.errors, 'No app JavaScript errors').to.deep.equal([])
+      await keepPosted()
+      expect(await web.errors(), 'No app JavaScript errors').to.deep.equal([])
       await web.session.close()
     }
+  }
+}
+
+/**
+ * A scenario in a scene of its own. What the page posted is kept however the
+ * scenario ends; when it failed, that error is the one reported.
+ */
+function inScene(
+  scenario: (s: Scene, ctx: HarnessContext) => Promise<void>
+): (ctx: HarnessContext) => Promise<void> {
+  return async ctx => {
+    const s = await scene(ctx)
+    try {
+      await scenario(s, ctx)
+    } catch (error) {
+      await s.keepPosted().catch((unread: unknown) => {
+        appendFileSync(s.savedLog, `$ browser: ${String(unread)}\n\n`)
+      })
+      throw error
+    }
+    await s.done()
   }
 }
 
@@ -342,8 +364,7 @@ export default defineHarness({
     // suggestions, a closed selector keeping the draft, search, a swap that
     // moves the source team, a placeholder staged and not made, Cancel
     // making nothing, and Save making one placeholder and the game.
-    'team-game': async ctx => {
-      const s = await scene(ctx)
+    'team-game': inScene(async (s, ctx) => {
       const {
         w,
         m,
@@ -515,13 +536,11 @@ export default defineHarness({
       await see(
         request.status === 'accepted' ? 'Game scheduled' : 'Game proposal sent'
       )
-      await s.done()
-    },
+    }),
 
     // E11: a division's game, either side choosable and swappable, counting
     // for its standings unless marked exhibition.
-    'division-game': async ctx => {
-      const s = await scene(ctx)
+    'division-game': inScene(async (s, ctx) => {
       const { w, evaluate, wait, shot, button, exists, tap, fill, toTop, see } =
         s
       const names = w.ids
@@ -557,14 +576,12 @@ export default defineHarness({
       expect(await exists(`${names.sameDivisionName}, Home`)).to.equal(true)
       await toTop()
       await shot('division-create-game.png')
-      await s.done()
-    },
+    }),
 
     // E12–E13: Game Settings with the saved values, a change saved; a
     // division's game keeps its Exhibition switch; withdrawal labels fit a
     // narrow phone, Keep game keeps it, and confirming withdraws.
-    'game-settings': async ctx => {
-      const s = await scene(ctx)
+    'game-settings': inScene(async (s, ctx) => {
       const {
         w,
         m,
@@ -660,13 +677,11 @@ export default defineHarness({
         cancellation_reason: 'withdrawal'
       })
       await web.session.resize(PHONE)
-      await s.done()
-    },
+    }),
 
     // E14–E15: Practice keeps the event form under the scene's title and
     // needs no title; Other needs one; the schedule names each by its type.
-    'practice-and-other': async ctx => {
-      const s = await scene(ctx)
+    'practice-and-other': inScene(async (s, ctx) => {
       const { w, m, evaluate, wait, button, tap, fill, see } = s
       const names = w.ids
       // E15's first half: the seeded schedule, before any scene changes it.
@@ -732,13 +747,11 @@ export default defineHarness({
       expect(firstLines.some(line => line.includes(names.teamBName))).to.equal(
         true
       )
-      await s.done()
-    },
+    }),
 
     // E16: the time zone and month pickers are rows and plain cells, with a
     // red Cancel, never walls of pills.
-    pickers: async ctx => {
-      const s = await scene(ctx)
+    pickers: inScene(async (s, ctx) => {
       const { m, evaluate, tap, see, shot } = s
       await s.open(s.createRoute, 'Create Game')
       await m.evalBrowserScript({
@@ -768,7 +781,6 @@ export default defineHarness({
       expect(zone.pills, 'No time zone is a pill').to.equal(0)
       expect(zone.cancel, 'Cancel is red text').to.equal('rgb(186, 26, 26)')
       await tap('Cancel time zone picker')
-      await s.done()
-    }
+    })
   }
 })

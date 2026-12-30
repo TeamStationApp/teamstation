@@ -87,7 +87,8 @@ export default defineHarness({
           'pair-while-held',
           {
             readBack: async () => {
-              expect(s.unexpected, s.unexpected.join(', ')).deep.equals([])
+              const stray = await s.unexpected()
+              expect(stray, stray.join(', ')).deep.equals([])
               expect(positions[0].x).equals(positions[1].x)
               expect(positions[0].y + positions[0].height).at.most(
                 positions[1].y

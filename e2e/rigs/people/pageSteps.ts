@@ -26,8 +26,8 @@ export interface WebPage {
 
 /**
  * A browser of `size` on the stack, signed in as `role` when one is named.
- * A spec that listens to the page's requests or responses asks for
- * `observeNetwork` in `emulation`; without it none are seen.
+ * A spec that reads the page's requests from `session.network` asks for
+ * `observeNetwork` in `emulation`.
  */
 export async function openWeb(
   ctx: HarnessContext,

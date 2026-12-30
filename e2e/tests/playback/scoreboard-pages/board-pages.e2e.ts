@@ -9,6 +9,7 @@ import {
   SCOREBOARD_BOARD_SIZE
 } from '../../../../src/common/scoreboard'
 import type { MasonPage } from '../../../core/masonPage'
+import { sentAmong } from '../../../core/networkLog'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { expression, waitForCss } from '../../../core/webReads'
 import { stackSql } from '../../../rigs/coach/coachApp'
@@ -165,11 +166,9 @@ async function sampleBoard(ctx: HarnessContext): Promise<void> {
     { width: 1280, height: 720 },
     true
   )
-  // The page's requests are the one read Mason has not got here (mason#77).
-  const requests: string[] = []
-  session.page.on('request', request => requests.push(request.url()))
+  const since = await session.network.mark()
   const page = await openPath(ctx, session, '/scoreboard-sample')
-  await session.page.waitForNetworkIdle({ idleTime: 500 })
+  await session.network.settled({ idleMs: 500 })
   const board = await boardShows(page, 'the sample', one => one.drawn)
   expect(board).deep.include({
     away: 'VISITORS',
@@ -193,7 +192,13 @@ async function sampleBoard(ctx: HarnessContext): Promise<void> {
   expect(box.slice(0, 2)).deep.equals([0, 0])
   expect(box[2]).closeTo(701, 2)
   expect(box[3]).equals(SCOREBOARD_BOARD_SIZE.height)
-  expect(requests.filter(url => url.includes('/auth/me'))).deep.equals([])
+  const asked = await sentAmong(
+    session.network,
+    { url: '/auth/me' },
+    '/scoreboard-sample',
+    { since }
+  )
+  expect(asked.map(({ path }) => path)).deep.equals([])
   await shot(ctx, session, 'sample')
 
   // 1.0's component, recorded from 1.0's `Scoreboard.tsx` (at 25f9496e) with

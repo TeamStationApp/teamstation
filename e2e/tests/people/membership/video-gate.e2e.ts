@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 
+import { sentAmong } from '../../../core/networkLog'
 import { eventually } from '../../../core/readback'
 import {
   defineHarness,
@@ -39,24 +40,26 @@ const HIGHLIGHT = '[aria-label^="Play highlight:"]'
 const watchPath = (game: string): string => `/games/${game}?tab=watch`
 
 /**
- * Every `/playback` request the page makes, and the answer it got. The
- * session must observe the network (`signedIn`/`signedOut` with
- * `observeNetwork`), or both lists stay empty and "never asked" proves
- * nothing.
+ * Every `/playback` request the page has made so far, and the answers it got.
+ * The session is opened with `observeNetwork` (`signedIn`/`signedOut`).
  */
-function playbackCalls(session: WebSession): {
-  asked: string[]
-  answered: number[]
+function playbackCalls({ network }: WebSession): {
+  asked: () => Promise<string[]>
+  answered: () => Promise<number[]>
 } {
-  const calls = { asked: [] as string[], answered: [] as number[] }
-  session.page.on('request', request => {
-    if (request.url().includes('/playback')) calls.asked.push(request.url())
-  })
-  session.page.on('response', response => {
-    if (response.url().includes('/playback'))
-      calls.answered.push(response.status())
-  })
-  return calls
+  return {
+    asked: async () => {
+      // Since the browser opened, so the page's own reads are among them.
+      const sent = await sentAmong(network, { url: '/playback' }, '/api/')
+      return sent.map(({ path }) => path)
+    },
+    answered: async () => {
+      const sent = await network.exchanges({ url: '/playback' })
+      return sent.flatMap(({ response }) =>
+        response == null ? [] : [response.status]
+      )
+    }
+  }
 }
 
 /**
@@ -134,7 +137,7 @@ async function guestPostersLogin(ctx: HarnessContext): Promise<void> {
   await guest.m.tapOn({ css: HIGHLIGHT, index: 0 })
   await shown(guest, 'Log in / Sign up')
   await guest.m.tapOn({ text: 'Close warning', role: 'button', index: 1 })
-  expect(calls.asked).deep.equals([])
+  expect(await calls.asked()).deep.equals([])
 }
 
 /**
@@ -166,7 +169,7 @@ async function nonmemberRequest(ctx: HarnessContext): Promise<void> {
   await grant.m.tapOn({ text: ids.teamAName, role: 'radio' })
   await grant.m.tapOn({ text: 'Send request', role: 'button' })
   await shown(grant, 'Membership request sent')
-  expect(calls.asked).deep.equals([])
+  expect(await calls.asked()).deep.equals([])
   const asFollower = await apiAs(ctx, follower)
   await ctx.checkpoint(
     'membership-request-sent',
@@ -203,7 +206,7 @@ async function approvalUnlocks(ctx: HarnessContext): Promise<void> {
   const calls = playbackCalls(grant)
   await openWatch(ctx, grant, ids.game1, false)
   await nothingPlays(grant)
-  expect(calls.asked).deep.equals([])
+  expect(await calls.asked()).deep.equals([])
 
   const asFollower = await apiAs(ctx, accounts.follower)
   const sent = await asFollower('POST', '/relationship-requests', {
@@ -237,7 +240,7 @@ async function approvalUnlocks(ctx: HarnessContext): Promise<void> {
   await grant.m.openLink({ link: originOf(ctx) + watchPath(ids.game1) })
   await waitForCss(grant, HIGHLIGHT, { timeout: 20000 })
   await eventually(async () => {
-    expect(calls.answered, 'the page asked for the video').includes(200)
+    expect(await calls.answered(), 'the page asked for the video').includes(200)
   })
   await ctx.checkpoint(
     'member-watch',

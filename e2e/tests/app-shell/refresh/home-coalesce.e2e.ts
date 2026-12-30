@@ -9,8 +9,8 @@ import {
 import { SCORING_FEATURES } from '../../../../src/common/scoring/actions'
 import { SCORING_FEATURE_HEADER } from '../../../../src/common/scoring/teamRecord'
 import type { FixtureManifest } from '../../../core/fixtures'
-import { NETWORK_LOG_GAP, pageFor } from '../../../core/masonGap'
 import { isWaitTimeout } from '../../../core/masonPage'
+import { frameJson } from '../../../core/networkLog'
 import { readJson } from '../../../core/readback'
 import {
   defineHarness,
@@ -139,62 +139,106 @@ interface Frame {
   kind?: string
 }
 
-/** One browser session's API reads and socket frames, on the browser's clock. */
-interface Watched {
+/** One browser session's API reads and change frames so far, in seconds on its machine's clock. */
+interface Seen {
   reads: Read[]
-  frames: Array<{ at: number; text: string; frame: Frame }>
+  frames: Array<{ at: number; frame: Frame }>
 }
 
-/** Records the page's GETs to the API and the change frames it hears. */
-async function watch(
-  session: WebSession,
-  origin: string,
-  name: string,
-  print: (line: string) => void
-): Promise<Watched> {
-  const watched: Watched = { reads: [], frames: [] }
-  const apiPath = '/api/v1'
-  const cdp = await pageFor(session, NETWORK_LOG_GAP).createCDPSession()
-  await cdp.send('Network.enable')
-  cdp.on('Network.requestWillBeSent', event => {
-    const url = new URL(event.request.url)
-    if (event.request.method !== 'GET' || url.origin !== origin) return
-    if (!url.pathname.startsWith(apiPath)) return
-    const path = url.pathname.slice(apiPath.length) + url.search
-    watched.reads.push({ at: event.timestamp, path })
-    print(`  ${name} read ${path}`)
-  })
-  cdp.on('Network.webSocketFrameReceived', event => {
-    const text = event.response.payloadData
-    let frame: Frame
-    try {
-      frame = JSON.parse(text) as Frame
-    } catch {
-      return
-    }
-    if (frame.type !== 'change' && frame.type !== 'changed') return
-    watched.frames.push({ at: event.timestamp, text, frame })
-    print(
-      `  ${name} heard ${frame.type === 'change' ? `change ${frame.kind ?? ''}` : text}`
+/** Reads what the browser's network log holds now. */
+interface Watched {
+  (): Promise<Seen>
+  /** The API reads alone: one read of the log, for a wait to poll. */
+  reads: () => Promise<Read[]>
+}
+
+const API_PATH = '/api/v1'
+
+function watch({ network }: WebSession, origin: string): Watched {
+  const at = (time: string): number => Date.parse(time) / 1000
+  const reads = async (): Promise<Read[]> => {
+    const sent = await network.exchanges(
+      {
+        url: API_PATH,
+        method: 'GET',
+        where: request => {
+          const url = new URL(request.url)
+          return url.origin === origin && url.pathname.startsWith(API_PATH)
+        }
+      },
+      { need: 'sent' }
     )
-  })
-  return watched
+    return sent.map(({ url, request }) => {
+      const { pathname, search } = new URL(url)
+      return {
+        at: at(request.time),
+        path: pathname.slice(API_PATH.length) + search
+      }
+    })
+  }
+  const seen = async (): Promise<Seen> => {
+    const asked = await reads()
+    const heard = await network.frames({
+      url: '/socket',
+      // Only these are parsed: another frame may be longer than Mason keeps.
+      where: ({ direction, payload }) =>
+        direction === 'received' && /"type":\s*"changed?"/.test(payload ?? '')
+    })
+    return {
+      reads: asked,
+      frames: heard
+        .map(entry => ({
+          at: at(entry.time),
+          frame: frameJson(entry) as Frame
+        }))
+        .filter(({ frame }) => /^changed?$/.test(String(frame.type)))
+    }
+  }
+  return Object.assign(seen, { reads })
+}
+
+/** A read for the log: its path, without the query. */
+function pathOf(path: string): string {
+  return path.split('?')[0]
+}
+
+/** A frame for the log: what it is and what it is of, never its payload. */
+function frameLine({ type, scope, kind, gameId }: Frame): string {
+  return [type, scope, kind, gameId].filter(part => part != null).join(' ')
+}
+
+/** Prints what a session read and heard from `from` on, each from the first of them, for the run's log. */
+function printSeen(name: string, { reads, frames }: Seen, from: number): void {
+  const lines = [
+    ...reads.map(({ at, path }) => ({
+      at,
+      line: `read ${pathOf(path)}`
+    })),
+    ...frames.map(({ at, frame }) => ({
+      at,
+      line: `heard ${frameLine(frame)}`
+    }))
+  ]
+    .filter(({ at }) => at >= from)
+    .sort((a, b) => a.at - b.at)
+  for (const { at, line } of lines)
+    console.log(
+      `  ${name} ${line} at ${Math.round((at - lines[0].at) * 1000)} ms`
+    )
 }
 
 async function sleep(ms: number): Promise<void> {
   await new Promise(resolve => setTimeout(resolve, ms))
 }
 
-/** A browser signed in as the world's reader, on `path`, its reads watched. */
+/** A browser signed in as the world's reader, on `path`, its network logged. */
 async function readerOn(
   ctx: HarnessContext,
   scoring: Scoring,
-  path: string,
-  name: string,
-  print: (line: string) => void
+  path: string
 ): Promise<{ session: WebSession; seen: Watched }> {
-  const session = await ctx.browser(PHONE)
-  const seen = await watch(session, scoring.origin, name, print)
+  const session = await ctx.browser(PHONE, { observeNetwork: true })
+  const seen = watch(session, scoring.origin)
   await session.m.openLink({ link: `${scoring.origin}/` })
   await ctx.signIn('reader', session.m)
   await session.m.openLink({ link: `${scoring.origin}${path}` })
@@ -206,13 +250,15 @@ async function settle(
   wanted: Array<{ seen: Watched; paths: readonly string[] }>
 ): Promise<void> {
   const opened = Date.now()
-  while (
-    wanted.some(({ seen, paths }) =>
-      paths.some(path => !seen.reads.some(read => read.path === path))
-    ) &&
-    Date.now() - opened < 30_000
-  )
-    await sleep(100)
+  const missing = async (): Promise<boolean> => {
+    for (const { seen, paths } of wanted) {
+      const reads = await seen.reads()
+      if (paths.some(path => !reads.some(read => read.path === path)))
+        return true
+    }
+    return false
+  }
+  while ((await missing()) && Date.now() - opened < 30_000) await sleep(250)
   // Long enough that no gate holds a read back.
   await sleep(4000)
 }
@@ -252,19 +298,7 @@ export default defineHarness({
         console.log(line)
       }
       try {
-        const { session, seen } = await readerOn(
-          ctx,
-          scoring,
-          '/',
-          'home',
-          () => undefined
-        )
-        const notices = (): number[] =>
-          seen.frames
-            .filter(
-              ({ frame }) => frame.type === 'changed' && frame.scope === 'home'
-            )
-            .map(({ at }) => at)
+        const { session, seen } = await readerOn(ctx, scoring, '/')
         const start = await playsOf(scoring)
         const { index, home, count } = start
         let away = start.away
@@ -272,7 +306,7 @@ export default defineHarness({
           `# the game has ${count} plays; posting from at-bat ${index}, ${away}-${home}`
         )
         await settle([{ seen, paths: ROUTES }])
-        const before = seen.reads.length
+        const before = (await seen()).reads.length
         say(`# Home opened; ${before} API reads so far`)
 
         const posting = Date.now()
@@ -296,7 +330,12 @@ export default defineHarness({
         // Long enough for every read the gate still owes.
         await sleep(7000)
 
-        const heard = notices()
+        const { reads, frames } = await seen()
+        const heard = frames
+          .filter(
+            ({ frame }) => frame.type === 'changed' && frame.scope === 'home'
+          )
+          .map(({ at }) => at)
         const firstAt = heard[0] as number | undefined
         const since = (at: number): string =>
           firstAt == null ? '-' : `${Math.round((at - firstAt) * 1000)} ms`
@@ -314,7 +353,7 @@ export default defineHarness({
         )
         for (const route of ROUTES) {
           const { times, lead, gaps } = readTiming(
-            seen.reads.slice(before),
+            reads.slice(before),
             route,
             firstAt
           )
@@ -323,7 +362,7 @@ export default defineHarness({
               ? 'none'
               : gaps.map(gap => `${Math.round(gap)} ms`).join(', ')
           say(
-            `GET ${route}: ${times.length} reads after the first notice, at ${times.map(since).join(', ')}; ` +
+            `GET ${pathOf(route)}: ${times.length} reads after the first notice, at ${times.map(since).join(', ')}; ` +
               `first ${lead == null ? 'none' : `${Math.round(lead)} ms`} after it; ` +
               `gaps ${spaced}`
           )
@@ -410,26 +449,19 @@ export default defineHarness({
           )
         }
         const gamePath = `/games/${scoring.gameId}`
-        const homeScreen = await readerOn(ctx, scoring, '/', 'home', timed)
-        const gameScreen = await readerOn(ctx, scoring, gamePath, 'game', timed)
+        const homeScreen = await readerOn(ctx, scoring, '/')
+        const gameScreen = await readerOn(ctx, scoring, gamePath)
         await settle([
           { seen: homeScreen.seen, paths: ROUTES },
           { seen: gameScreen.seen, paths: [gamePath] }
         ])
-        const mark = (): {
-          home: number
-          homeFrames: number
-          game: number
-          frames: number
-        } => ({
-          home: homeScreen.seen.reads.length,
-          homeFrames: homeScreen.seen.frames.length,
-          game: gameScreen.seen.reads.length,
-          frames: gameScreen.seen.frames.length
+        const mark = async (): Promise<{ home: Seen; game: Seen }> => ({
+          home: await homeScreen.seen(),
+          game: await gameScreen.seen()
         })
-        const opening = mark()
+        const opening = await mark()
         say(
-          `# both screens open; Home ${opening.home} API reads, the game screen ${opening.game}`
+          `# both screens open; Home ${opening.home.reads.length} API reads, the game screen ${opening.game.reads.length}`
         )
 
         for (const [i, call] of COUNT_ONLY.entries()) {
@@ -448,7 +480,7 @@ export default defineHarness({
         }
         // Long enough for any read a gate owes.
         await sleep(4000)
-        const pitched = mark()
+        const pitched = await mark()
 
         const run = homeRunAtBat(
           index,
@@ -462,19 +494,24 @@ export default defineHarness({
         })
         timed(`  home run: ${away + 1}-${home}`)
         await sleep(7000)
-        const ran = mark()
+        const ran = await mark()
 
         for (const route of ROUTES) {
-          const reads = homeScreen.seen.reads
+          const { reads } = ran.home
           const duringPitches = readsBetween(
             reads,
-            opening.home,
-            pitched.home,
+            opening.home.reads.length,
+            pitched.home.reads.length,
             route
           )
-          const afterRun = readsBetween(reads, pitched.home, ran.home, route)
+          const afterRun = readsBetween(
+            reads,
+            pitched.home.reads.length,
+            reads.length,
+            route
+          )
           say(
-            `Home GET ${route}: ${duringPitches} reads for the ${COUNT_ONLY.length} count-only pitches, ${afterRun} after the run`
+            `Home GET ${pathOf(route)}: ${duringPitches} reads for the ${COUNT_ONLY.length} count-only pitches, ${afterRun} after the run`
           )
           expect(
             duringPitches,
@@ -482,34 +519,38 @@ export default defineHarness({
           ).equals(0)
           expect(afterRun, `${route}: at most one read after the run`).most(1)
         }
-        const homeNotices = (from: number, to: number): string => {
-          const heard = homeScreen.seen.frames
-            .slice(from, to)
+        const after = ({ reads }: Seen): number => reads.at(-1)?.at ?? 0
+        printSeen('home', ran.home, after(opening.home))
+        printSeen('game', ran.game, after(opening.game))
+
+        const homeNotices = (from: Seen, to: Seen): string => {
+          const heard = to.frames
+            .slice(from.frames.length)
             .filter(seen => seen.frame.type === 'changed')
-          return `${heard.length}${heard.length === 0 ? '' : ` (${heard.map(seen => seen.text).join(' ')})`}`
+          return `${heard.length}${heard.length === 0 ? '' : ` (${heard.map(seen => frameLine(seen.frame)).join('; ')})`}`
         }
         say(
-          `# Home heard ${homeNotices(opening.homeFrames, pitched.homeFrames)} scope notices for the pitches, ` +
-            `${homeNotices(pitched.homeFrames, ran.homeFrames)} after the run`
+          `# Home heard ${homeNotices(opening.home, pitched.home)} scope notices for the pitches, ` +
+            `${homeNotices(pitched.home, ran.home)} after the run`
         )
 
-        const frames = gameScreen.seen.frames
-          .slice(opening.frames)
+        const frames = ran.game.frames
+          .slice(opening.game.frames.length)
           .filter(
             seen =>
               seen.frame.type === 'change' &&
               seen.frame.gameId === scoring.gameId &&
               (seen.frame.kind === 'playEdits' || seen.frame.kind === 'game')
           )
-        const notices = gameScreen.seen.frames
-          .slice(opening.frames)
+        const notices = ran.game.frames
+          .slice(opening.game.frames.length)
           .filter(seen => seen.frame.type === 'changed')
-        const gameReads = gameScreen.seen.reads
-          .slice(opening.game)
+        const gameReads = ran.game.reads
+          .slice(opening.game.reads.length)
           .filter(read => read.path === gamePath).length
         say(
           `Game screen: ${frames.length} play frames heard for ${COUNT_ONLY.length + 1} posts; ${gameReads} GET ${gamePath} reads; ` +
-            `${notices.length} scope notices${notices.length === 0 ? '' : `: ${notices.map(seen => seen.text).join(' ')}`}`
+            `${notices.length} scope notices${notices.length === 0 ? '' : `: ${notices.map(seen => frameLine(seen.frame)).join('; ')}`}`
         )
         expect(frames.length, 'the game screen hears every post').least(
           COUNT_ONLY.length + 1

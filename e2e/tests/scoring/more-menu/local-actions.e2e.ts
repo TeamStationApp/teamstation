@@ -55,7 +55,8 @@ const local =
       } else await ready(desk)
       await check(desk, 'scored-locally', async () => {
         await shown(desk, `[aria-label*="Pitches ${PITCHES[action] ?? 0}"]`)
-        expect(desk.unexpected, desk.unexpected.join(', ')).deep.equals([])
+        const stray = await desk.unexpected()
+        expect(stray, stray.join(', ')).deep.equals([])
       })
     })
   }

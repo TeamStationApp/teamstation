@@ -2,6 +2,8 @@ import { expect } from 'chai'
 import { JSDOM } from 'jsdom'
 import { describe, it } from 'mocha'
 
+import type { NetworkLog } from '../../../core/networkLog'
+import { fakeNetwork, sessionOver } from '../fakeNetwork'
 import {
   attribute,
   boxOf,
@@ -11,7 +13,7 @@ import {
   type Desk,
   fromMenu,
   gone,
-  hidden,
+  hiddenWatch,
   hold,
   holds,
   key,
@@ -39,6 +41,7 @@ import {
   undoLabel,
   unexpectedWrite,
   until,
+  watchHidden,
   withGame
 } from './corrections-and-more'
 
@@ -50,13 +53,8 @@ function fakePage(
   waits: { missing?: Set<string>; failFirst?: Map<string, number> } = {}
 ): any {
   const calls: unknown[][] = []
-  const listeners = new Map<string, Array<(item: any) => void>>()
   return {
     calls,
-    listeners,
-    on(event: string, listener: (item: any) => void) {
-      listeners.set(event, [...(listeners.get(event) ?? []), listener])
-    },
     async evaluate(script: string) {
       calls.push(['evaluate', script])
       return answer(script)
@@ -120,7 +118,11 @@ function fakeDevice(probe: Answer = () => null): { m: any; steps: any[] } {
 function fakeCtx(
   page: any,
   m: any,
-  options: { pagesOrigin?: string; control?: boolean } = {}
+  options: {
+    pagesOrigin?: string
+    control?: boolean
+    network?: NetworkLog
+  } = {}
 ): { ctx: any; log: unknown[][] } {
   const log: unknown[][] = []
   const ctx = {
@@ -143,13 +145,12 @@ function fakeCtx(
     },
     browser: async (size: unknown, emulation: unknown) => {
       log.push(['browser', size, emulation])
-      return {
-        m,
-        page,
+      return sessionOver(m, page, {
+        network: options.network ?? fakeNetwork().network,
         close: async () => {
           log.push(['close'])
         }
-      }
+      })
     },
     signIn: async (role: string) => {
       log.push(['signIn', role])
@@ -194,7 +195,7 @@ function fakeDesk(
       drag: async () => undefined
     },
     scorePath: '/games/G7/score',
-    unexpected: [],
+    unexpected: async () => [],
     ...extra
   } as unknown as Desk
   return { desk, pressed, log }
@@ -223,7 +224,8 @@ describe('corrections-and-more rig', function () {
   it('opens a fresh game signed in, at its size, and notes stray writes', async function () {
     const page = fakePage()
     const { m, steps } = fakeDevice()
-    const { ctx, log } = fakeCtx(page, m)
+    const network = fakeNetwork()
+    const { ctx, log } = fakeCtx(page, m, { network: network.network })
     const desk = await openGame(ctx, {
       bats: 'right',
       touch: true,
@@ -247,16 +249,10 @@ describe('corrections-and-more rig', function () {
       'https://stack.example.test/',
       'https://stack.example.test/games/G7/score'
     ])
-    const request = (method: string, url: string): any => ({
-      method: () => method,
-      url: () => url
-    })
-    for (const listener of page.listeners.get('request')) {
-      listener(request('POST', 'https://s.test/api/v1/games/G7/events'))
-      listener(request('GET', 'https://s.test/api/v1/games/G7'))
-      listener(request('DELETE', 'https://s.test/api/v1/games/G7'))
-    }
-    expect(desk.unexpected).deep.equals(['DELETE /api/v1/games/G7'])
+    network.send('POST', 'https://s.test/api/v1/games/G7/events')
+    network.send('GET', 'https://s.test/api/v1/games/G7')
+    network.send('DELETE', 'https://s.test/api/v1/games/G7')
+    expect(await desk.unexpected()).deep.equals(['DELETE /api/v1/games/G7'])
   })
 
   it('opens at the desktop size, leaving a switch hitter as the world has him', async function () {
@@ -311,7 +307,6 @@ describe('corrections-and-more rig', function () {
           return { x: 10, y: 20, right: 50, bottom: 60, width: 40, height: 40 }
         if (script.includes('getComputedStyle'))
           return { fontSize: '13px', fontWeight: '700' }
-        if (script === 'document.hidden') return true
         return null
       },
       { missing: new Set(['#gone']) }
@@ -331,7 +326,6 @@ describe('corrections-and-more rig', function () {
       fontSize: '13px',
       fontWeight: '700'
     })
-    expect(await hidden(desk)).equals(true)
     expect(page.calls).deep.includes([
       'waitForSelector',
       '#b',
@@ -493,6 +487,45 @@ describe('corrections-and-more rig', function () {
     ;(bare.desk.ctx.stack as any).pagesOrigin = undefined
     await toBackground(bare.desk)
     expect(steps.at(-1)[1].url).equals('about:blank')
+  })
+
+  it('has the page keep a reading only while it is hidden', async function () {
+    const { window } = new JSDOM('<div id="left" aria-valuenow="4"></div>', {
+      runScripts: 'outside-only'
+    })
+    const { document } = window
+    const show = (hidden: boolean): void => {
+      Object.defineProperty(document, 'hidden', {
+        value: hidden,
+        configurable: true
+      })
+      document.dispatchEvent(new window.Event('visibilitychange'))
+    }
+    try {
+      const { desk } = fakeDesk(
+        fakePage(script => window.eval(script)),
+        fakeDevice().m
+      )
+      await watchHidden(desk, '#left', 'aria-valuenow')
+      expect(await hiddenWatch(desk)).deep.include({
+        hiddenAt: null,
+        shownAt: null,
+        readings: []
+      })
+      show(true)
+      document.querySelector('#left')!.remove()
+      await new Promise(resolve => setTimeout(resolve, 300))
+      show(false)
+      const kept = await hiddenWatch(desk)
+      expect(kept.readings[0]).equals('4')
+      expect(kept.readings.at(-1)).equals(null)
+      expect(kept.shownAt! - kept.hiddenAt!).at.least(250)
+      expect(kept.now).at.least(kept.shownAt!)
+      await new Promise(resolve => setTimeout(resolve, 300))
+      expect((await hiddenWatch(desk)).readings).length(kept.readings.length)
+    } finally {
+      window.close()
+    }
   })
 
   it('reads the run preview, and says when the field draws none', async function () {

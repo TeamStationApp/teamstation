@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import type { FixtureManifest } from '../../../core/fixtures'
+import { type FakeNetwork, fakeNetwork, sessionOver } from '../fakeNetwork'
 import {
   cameraAtRest,
   dragHomeSafe,
@@ -48,22 +49,15 @@ const world: FixtureManifest = {
   }
 }
 
-type Listener = (item: any) => void
-
 /**
- * A page that answers `evaluate` from `answer`, records its listeners, and
+ * A page that answers `evaluate` from `answer`, and
  * waits for nothing unless `waits` throws for the selector or script.
  */
 function fakePage(answer: (script: string) => unknown = () => undefined): any {
-  const listeners = new Map<string, Listener[]>()
   return {
-    listeners,
     evaluated: [] as string[],
     waited: [] as Array<[string, unknown]>,
     refuse: new Set<string>(),
-    on(event: string, listener: Listener) {
-      listeners.set(event, [...(listeners.get(event) ?? []), listener])
-    },
     async evaluate(script: unknown, ...args: unknown[]) {
       const text = String(script)
       this.evaluated.push(text)
@@ -128,6 +122,7 @@ interface FakeCtx {
   calls: unknown[][]
   faults: Array<string | null>
   closed: number
+  log: FakeNetwork
 }
 
 function fakeCtx(
@@ -140,7 +135,8 @@ function fakeCtx(
     sql: [],
     calls: [],
     faults: [],
-    closed: 0
+    closed: 0,
+    log: fakeNetwork()
   }
   const control = {
     sql: async (text: string, values: unknown[]) => {
@@ -168,13 +164,13 @@ function fakeCtx(
     fixture: async () => world,
     signIn: async () => world.accounts.scorer,
     artifact: (name: string) => `/run/${name}`,
-    browser: async () => ({
-      m,
-      page,
-      close: async () => {
-        out.closed++
-      }
-    })
+    browser: async () =>
+      sessionOver(m, page, {
+        network: out.log.network,
+        close: async () => {
+          out.closed++
+        }
+      })
   }
   return out
 }
@@ -281,17 +277,9 @@ describe('scoring port: offline', function () {
     expect(s.game).equals('G7')
     expect(s.path('/score')).equals('/games/G7/score')
     expect(s.field()).property('drag')
-    for (const listener of page.listeners.get('request') ?? []) {
-      listener({
-        url: () => 'https://x.test/api/v1/games/G7',
-        method: () => 'PATCH'
-      })
-      listener({
-        url: () => 'https://x.test/api/v1/games/G7',
-        method: () => 'GET'
-      })
-    }
-    expect(s.unexpected).deep.equals(['PATCH /api/v1/games/G7'])
+    fake.log.send('PATCH', 'https://x.test/api/v1/games/G7')
+    fake.log.send('GET', 'https://x.test/api/v1/games/G7')
+    expect(await s.unexpected()).deep.equals(['PATCH /api/v1/games/G7'])
   })
 
   it('blocks a setup on a stack with no database', async function () {

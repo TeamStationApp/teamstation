@@ -3,11 +3,15 @@ import { writeFile } from 'node:fs/promises'
 
 import { PerspectiveCamera, Vector3 } from 'three'
 
+import { parseConsoleLogs } from '../../../e2e/core/invariants'
+import type { NetworkLog } from '../../../e2e/core/networkLog'
+import { signInByCookie } from '../../../e2e/rigs/cookieSignIn'
 import {
   aimLanding,
   maestroDriver,
   setTrajectory
 } from '../../../e2e/rigs/fieldPointer'
+import { withReader } from '../../../e2e/rigs/readerSession'
 import { backFromRosters } from '../../../e2e/rigs/scoring/rosterFooter'
 import { tapPoint } from '../../../e2e/rigs/tapPoint'
 import { applyFieldCamera } from '../../app/field/cameraModel'
@@ -33,6 +37,8 @@ const PEER_SYNC_ALLOWANCE_MS = 5000
 export interface ScoringClient {
   m: any
   page: WebSession['page'] | null
+  /** What a browser client sent and received; a phone's Safari has none. */
+  network?: NetworkLog
 }
 
 export class ConcurrentScoringRig {
@@ -40,49 +46,63 @@ export class ConcurrentScoringRig {
   fixture!: FixtureManifest
   api!: TeamStationClient
   savedContext!: SessionContext
-  /** Called with each client's page once it is signed in, before it opens the game. */
-  onClient?: (
-    page: NonNullable<ScoringClient['page']>,
-    index: number
-  ) => Promise<void>
 
   constructor(readonly ctx: E2eContext) {}
 
   protected async openClient(
     role: string,
-    index: number
+    index: number,
+    bodies = false
   ): Promise<ScoringClient> {
-    // Every browser signs in at a phone's width: the password form's
-    // signed-in check reads the phone layout's menu. The coach's then widens.
-    // Each page observes its network: the journeys watch the scorers' saves
-    // and the coach's lineup answer through page.on('request') and
-    // waitForResponse, which an unobserved page never delivers.
-    const client = await this.ctx.browser(
-      { width: 393, height: 852 },
-      { observeNetwork: true }
+    // The coach's window is wide from the start, as a Mason browser keeps the
+    // size it opened with (mason#68). The password form's signed-in check
+    // reads the phone layout's menu, so the coach is signed in by cookie.
+    const coach = index === 2
+    const client = withReader(
+      await this.ctx.browser(
+        coach ? { width: 1280, height: 900 } : { width: 393, height: 852 },
+        { observeNetwork: bodies ? 'bodies' : true }
+      )
     )
-    client.page.on('pageerror', error => {
-      console.error(`Scoring client ${index} page error:`, error)
-    })
-    client.page.on('console', message => {
-      if (message.type() === 'error')
-        console.error(`Scoring client ${index} console error:`, message.text())
-    })
     await client.m.openBrowser({ url: `${this.ctx.stack.origin}/sign-in` })
-    await this.ctx.signIn(role, client.m)
-    if (index === 2) await client.resize({ width: 1280, height: 900 })
-    if (this.onClient != null) await this.onClient(client.page, index)
-    const path = index === 2 ? `coach/${this.fixture.ids.home}` : 'score'
+    if (coach)
+      await signInByCookie(this.ctx, client.m, this.fixture.accounts[role])
+    else await this.ctx.signIn(role, client.m)
+    const path = coach ? `coach/${this.fixture.ids.home}` : 'score'
     await client.m.openBrowser({
       url: `${this.ctx.stack.origin}/games/${this.fixture.ids.game}/${path}`
     })
     return client
   }
 
-  async open(): Promise<void> {
+  /** The network log of a client in a browser. */
+  network(index: number): NetworkLog {
+    const { network } = this.clients[index]
+    if (network == null)
+      throw new Error(
+        `Scoring client ${index} is no browser with a network log`
+      )
+    return network
+  }
+
+  /** Prints the errors each browser client's page left in its console, for the run's log. */
+  async reportErrors(): Promise<void> {
+    for (const [index, { m, page }] of this.clients.entries()) {
+      if (page == null) continue
+      const { data } = await m.getConsoleLogs({ output: 'pageErrors' })
+      // No log is not an empty one.
+      if (data == null) throw new Error('Mason answered no console log')
+      for (const { level, message } of parseConsoleLogs(data))
+        if (level === 'exception' || level === 'error')
+          console.error(`Scoring client ${index} ${level}:`, message)
+    }
+  }
+
+  /** Opens the clients on a fresh game. Response bodies crowd the log Mason keeps, so only the client `bodiesOf` names has them. */
+  async open({ bodiesOf }: { bodiesOf?: number } = {}): Promise<void> {
     this.fixture = await this.ctx.fixture('concurrent-scoring')
     for (const [index, role] of ['scorer-a', 'scorer-b', 'coach'].entries()) {
-      this.clients.push(await this.openClient(role, index))
+      this.clients.push(await this.openClient(role, index, index === bodiesOf))
     }
     this.api = new TeamStationClient({
       passwordKdf: testPasswordKdf,
@@ -593,23 +613,23 @@ export class ConcurrentScoringRig {
     if (JSON.stringify(before) === JSON.stringify(changed))
       throw new Error('Coach reorder made no change')
     // The button disables optimistically. Time peer adoption from the actual
-    // server acknowledgement, not from that optimistic local render.
-    const saved = this.clients[2]
-      .page!.waitForResponse(
-        response =>
-          response.request().method() === 'POST' &&
-          new URL(response.url()).pathname.endsWith(
-            `/games/${this.fixture.ids.game}/lineups`
-          )
-      )
-      .then(async response => {
-        if (!response.ok())
-          throw new Error(`Coach lineup save failed: ${response.status()}`)
-        await response.json()
-        return Date.now()
-      })
+    // server acknowledgement, not from that optimistic local render: from
+    // when the log is first seen to hold it, at most a poll of the log later.
+    const network = this.network(2)
+    const since = await network.mark()
     await this.tap(2, '^Save Rosters$')
-    const acknowledgedAt = await saved
+    const lineups = `/games/${this.fixture.ids.game}/lineups`
+    const { response } = await network.waitForResponse(
+      {
+        url: lineups,
+        method: 'POST',
+        where: request => new URL(request.url).pathname.endsWith(lineups)
+      },
+      { since, need: 'finished' }
+    )
+    const acknowledgedAt = Date.now()
+    if (response.status < 200 || response.status > 299)
+      throw new Error(`Coach lineup save failed: ${response.status}`)
     await this.clients[2].m.assertVisible({
       css: '[aria-label="Save Rosters"][aria-disabled="true"]',
       timeout: 15000

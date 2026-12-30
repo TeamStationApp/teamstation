@@ -1,14 +1,10 @@
 import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
-import type { HTTPResponse } from '../../../core/web'
 import { clearSignInLimits, stackSql } from '../../../rigs/coach/coachApp'
-import {
-  maestroDriver,
-  placeFielder,
-  setTrajectory
-} from '../../../rigs/fieldPointer'
+import { placeFielder, setTrajectory } from '../../../rigs/fieldPointer'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { fieldDriver } from '../../../rigs/scoring/scoringPage'
 import {
   Browser,
   HEIGHT,
@@ -185,7 +181,7 @@ export default defineHarness({
           '[aria-label^="Tap or drag a player to where the ball was fielded"]'
         )
         // The pitcher fields it, at the angle the screen offers.
-        const field = maestroDriver(m)
+        const field = fieldDriver(m)
         await placeFielder(field, 'P')
         await setTrajectory(field)
         await pause(500)
@@ -238,18 +234,17 @@ export default defineHarness({
         await retype('Last Name', CORRECTED.lastName)
         await browser.tap('Save Player')
         await browser.waitText(`${CORRECTED.firstName} ${CORRECTED.lastName}`)
-        const renamed = page.waitForResponse(
-          (response: HTTPResponse) =>
-            response.request().method() === 'PUT' &&
-            response.url().includes(`/games/${gameId}/guest-players/`),
-          { timeout: 30000 }
-        )
+        const { network } = browser.session
+        const since = await network.mark()
         await browser.tap('Save Rosters')
-        const answer = await renamed
-        expect(answer.status()).equals(200)
+        const { response: answer } = await network.waitForResponse(
+          { url: `/games/${gameId}/guest-players/`, method: 'PUT' },
+          { since, timeout: 30000 }
+        )
+        expect(answer.status).equals(200)
         stack.note(
           LOG,
-          `$ # Save Rosters: PUT /api/v1/games/${gameId}/guest-players/${guest.user_id} -> ${answer.status()}`
+          `$ # Save Rosters: PUT /api/v1/games/${gameId}/guest-players/${guest.user_id} -> ${answer.status}`
         )
         await browser.waitText('Open scoring menu')
         await saved()

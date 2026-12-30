@@ -3,9 +3,11 @@
 The journeys of `e2e/tests/scoring/concurrent/two-browsers.e2e.ts` (two
 scorers and a coach, each in a browser of the runner's own) and
 `two-phones.e2e.ts` (two scorers in Safari on two physical iPhones, the coach
-in a Mason browser that logs the page's network). No Mason browser logs it yet
-(mason#77), so the runner refuses every two-phones row,
-`runner:needs-mason-browser:gpu+networkLog`, before it takes a stack or a phone.
+in a Mason browser). The two-phones rows still ask for a browser that lists the
+network log among its features. None does: every one on Mason 2.14.1 or later
+keeps the log without listing it, so the runner refuses these rows,
+`runner:needs-mason-browser:gpu+networkLog`, before it takes a stack or a phone,
+until they ask for `gpu` alone.
 This directory is their library. The journey uses two
 independent scorers and a coach, allowing three seconds for synchronization
 before inspecting each device. Inspection time is recorded separately; no

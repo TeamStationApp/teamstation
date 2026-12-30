@@ -1,10 +1,6 @@
 import { expect } from 'chai'
 
-import {
-  FRAME_SCRIPT_GAP,
-  NETWORK_LOG_GAP,
-  pageFor
-} from '../../../core/masonGap'
+import { FRAME_SCRIPT_GAP, pageFor } from '../../../core/masonGap'
 import { eventually } from '../../../core/readback'
 import { defineHarness, type WebSession } from '../../../core/spec'
 import { expression } from '../../../core/webReads'
@@ -112,7 +108,7 @@ export default defineHarness({
         observeNetwork: true,
         beforeLoad: PIN_MAP_WATCH
       })
-      const openRequests = openMapRequests(pageFor(admin, NETWORK_LOG_GAP))
+      const openRequests = openMapRequests(pageFor(admin, FRAME_SCRIPT_GAP))
       await visit(ctx, admin, `/venues/${venueId}/fields/${fieldId}`)
       let from: { x: number; y: number } | null = null
       const until = Date.now() + 30_000

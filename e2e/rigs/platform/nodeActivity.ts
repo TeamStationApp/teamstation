@@ -292,23 +292,28 @@ export async function titleInHeader(
 }
 
 /**
- * The ids of every login the page read from the API, in order. It listens on
- * the puppeteer page, so its browser is opened with `observeNetwork`, which a
- * mesh browser refuses (mason#77).
+ * The ids of every login the page has read from the API, in order, from its
+ * browser's network log: open it with `observeNetwork: 'bodies'`. A page of
+ * logins still on its way is not in it.
  */
-export function watchLogins(web: WebSession): string[] {
-  const seen: string[] = []
-  web.page.on('response', response => {
-    if (!response.url().includes('/api/v1/node/logins')) return
-    if (response.status() !== 200) return
-    response
-      .json()
-      .then((page: { items?: Array<{ id: string }> }) => {
-        seen.push(...(page.items ?? []).map(item => item.id))
-      })
-      .catch(() => undefined)
-  })
-  return seen
+export async function loginsRead({
+  network
+}: Pick<WebSession, 'network'>): Promise<string[]> {
+  const sent = await network.exchanges(
+    { url: '/api/v1/node/logins' },
+    { need: 'body' }
+  )
+  return sent
+    .filter(
+      ({ response }) =>
+        response?.status === 200 &&
+        (response.body ?? response.bodyError) != null
+    )
+    .flatMap(page =>
+      (
+        (network.json(page) as { items?: Array<{ id: string }> }).items ?? []
+      ).map(({ id }) => id)
+    )
 }
 
 /**

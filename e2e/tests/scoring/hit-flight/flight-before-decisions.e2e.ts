@@ -23,8 +23,8 @@ async function flight(ctx: HarnessContext, outcome: string): Promise<void> {
       await f.click('Finish at-bat')
     }
     await f.ready()
-    await f.verify('flight-finished', () => {
-      expect(f.stray, 'writes that are not plays').deep.equals([])
+    await f.verify('flight-finished', async () => {
+      expect(await f.stray(), 'writes that are not plays').deep.equals([])
     })
   })
 }

@@ -45,16 +45,7 @@ function frame(
 }
 
 function pageOf(frames: any[]): any {
-  const handlers: Record<string, (value: unknown) => void> = {}
-  return {
-    frames: () => frames,
-    on: (event: string, handler: (value: unknown) => void) => {
-      handlers[event] = handler
-    },
-    emit: (event: string, value: unknown) => {
-      handlers[event](value)
-    }
-  }
+  return { frames: () => frames }
 }
 
 interface Fake {
@@ -157,8 +148,6 @@ describe('eventWeb', function () {
       ['openBrowser', { url: 'https://e2e.example.test/games/g' }],
       ['takeScreenshot', { path: '/run/a.png' }]
     ])
-    fake.page.emit('pageerror', new Error('boom'))
-    expect(web.errors).to.deep.equal(['Error: boom'])
     let failed: unknown
     try {
       await web.wait('never', 0)
@@ -166,6 +155,42 @@ describe('eventWeb', function () {
       failed = error
     }
     expect(String(failed)).to.include('Never held in the page: never')
+  })
+
+  it('reads the page errors from the console log when they are asked for', async function () {
+    const fake = harness()
+    let log: unknown = '[]'
+    const web = await openEventWeb(
+      {
+        ...fake.ctx,
+        browser: async () => {
+          const { m, page } = await fake.ctx.browser()
+          return {
+            page,
+            m: new Proxy(m, {
+              get: (target, name) =>
+                name === 'getConsoleLogs'
+                  ? async () => ({ data: log })
+                  : target[name]
+            })
+          }
+        }
+      },
+      { email: 'a@example.test', password: 'p' },
+      { width: 10, height: 20 },
+      {},
+      deps
+    )
+    expect(await web.errors()).to.deep.equal([])
+    log = JSON.stringify([
+      { level: 'error', message: 'a line the page wrote' },
+      { level: 'exception', message: 'Error: boom' }
+    ])
+    expect(await web.errors()).to.deep.equal(['Error: boom'])
+    // A log nobody could read is not one without errors.
+    log = undefined
+    const failed = await web.errors().catch((error: unknown) => error)
+    expect(String(failed)).to.include('no console log')
   })
 
   it('reads a probe from the session variables when the reply carries none', async function () {

@@ -197,7 +197,7 @@ export default defineHarness({
               .getAttribute('data-roster-player')
           )
         ).equals(jordan)
-        expect(r.unexpected).deep.equals([])
+        expect(await r.unexpected()).deep.equals([])
       })
     }
   }

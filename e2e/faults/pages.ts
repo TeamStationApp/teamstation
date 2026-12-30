@@ -16,6 +16,8 @@ export interface PageScript {
   /** The content type, `text/html; charset=utf-8` when absent. */
   type?: string
   body: string
+  /** The status, 200 when absent: a refusal, or a redirect with its `location` header. */
+  status?: number
   /** `base64` for a binary body (an image), sent decoded; text by default. */
   encoding?: 'base64'
   /** Added to the response, so one path can allow a cross-origin read and another not. */
@@ -60,7 +62,8 @@ export function scriptProblem(body: unknown): string | undefined {
       headers,
       holdMs,
       encoding,
-      probe
+      probe,
+      status
     } = page as Record<string, unknown>
     if (typeof text !== 'string') return `${path}: body is a string`
     if (type != null && typeof type !== 'string') {
@@ -78,6 +81,14 @@ export function scriptProblem(body: unknown): string | undefined {
       (typeof holdMs !== 'number' || holdMs < 0 || holdMs > MAX_HOLD_MS)
     ) {
       return `${path}: holdMs is 0 to ${MAX_HOLD_MS}`
+    }
+    if (
+      status != null &&
+      (!Number.isInteger(status) ||
+        Number(status) < 200 ||
+        Number(status) > 599)
+    ) {
+      return `${path}: status is 200 to 599`
     }
     if (encoding != null && encoding !== 'base64') {
       return `${path}: encoding is base64 or absent`
@@ -151,7 +162,7 @@ export class PagesStandIn {
       return
     }
     const answer = (): void => {
-      res.writeHead(200, {
+      res.writeHead(page?.status ?? 200, {
         'content-type': page?.type ?? 'text/html; charset=utf-8',
         'cache-control': 'no-store',
         ...(page?.headers ?? {})

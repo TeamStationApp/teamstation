@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { fakeNetwork, sessionOver } from '../fakeNetwork'
 import {
   hidden,
   labelHolding,
@@ -15,17 +16,10 @@ import {
   waitReady
 } from './runner-outs'
 
-type Listener = (request: any) => void
-
 /** A page whose `waitForSelector` answers from `shows`, recording each wait. */
 function fakePage(shows: (css: string) => boolean = () => true): any {
-  const listeners = new Map<string, Listener[]>()
   return {
-    listeners,
     waits: [] as Array<{ css: string; options: any }>,
-    on(event: string, listener: Listener) {
-      listeners.set(event, [...(listeners.get(event) ?? []), listener])
-    },
     async waitForSelector(css: string, options: any) {
       this.waits.push({ css, options })
       if (!shows(css)) throw new Error(`no ${css}`)
@@ -193,6 +187,7 @@ describe('runner-outs port rig', function () {
     const sql: unknown[][] = []
     const steps: unknown[] = []
     const page = fakePage()
+    const log = fakeNetwork()
     let size: unknown
     let emulation: any
     const ctx: any = {
@@ -215,23 +210,17 @@ describe('runner-outs port rig', function () {
       browser: async (s: unknown, e: unknown) => {
         size = s
         emulation = e
-        return {
-          page,
-          m: {
-            openLink: async (o: unknown) => {
-              steps.push(o)
-            }
+        const m = {
+          openLink: async (o: unknown) => {
+            steps.push(o)
           }
         }
+        return sessionOver(m, page, { network: log.network })
       },
       signIn: async (role: string) => {
         steps.push(`sign in ${role}`)
         // The sign-in form's own post is not the scoring screen's.
-        for (const listener of page.listeners.get('request'))
-          listener({
-            method: () => 'POST',
-            url: () => 'https://stack.example.test/api/v1/auth/password'
-          })
+        log.send('POST', 'https://stack.example.test/api/v1/auth/password')
       }
     }
     const s = await openFieldScorer(ctx, {
@@ -261,18 +250,10 @@ describe('runner-outs port rig', function () {
     expect(typeof s.field.tap).equals('function')
     expect(typeof s.api).equals('function')
     // A write that is no save is kept; a save and a read are not.
-    const request = (method: string, url: string): any => ({
-      method: () => method,
-      url: () => url
-    })
-    for (const listener of page.listeners.get('request'))
-      for (const r of [
-        request('PATCH', 'https://stack.example.test/api/v1/games/g'),
-        request('POST', 'https://stack.example.test/api/v1/games/g/events'),
-        request('GET', 'https://stack.example.test/api/v1/games/g')
-      ])
-        listener(r)
-    expect(s.unexpected).deep.equals(['PATCH /api/v1/games/g'])
+    log.send('PATCH', 'https://stack.example.test/api/v1/games/g')
+    log.send('POST', 'https://stack.example.test/api/v1/games/g/events')
+    log.send('GET', 'https://stack.example.test/api/v1/games/g')
+    expect(await s.unexpected()).deep.equals(['PATCH /api/v1/games/g'])
   })
 
   it('opens without setup when none is asked, and blocks with no database', async function () {
@@ -291,7 +272,7 @@ describe('runner-outs port rig', function () {
       },
       browser: async (_s: unknown, e: unknown) => {
         expect(e).deep.equals({ observeNetwork: true })
-        return { page: fakePage(), m: { openLink: async () => undefined } }
+        return sessionOver({ openLink: async () => undefined }, fakePage())
       },
       signIn: async () => undefined
     }

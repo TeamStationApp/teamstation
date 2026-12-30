@@ -5,10 +5,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import type { MessageView } from '../../../../src/app/chat/engine/apply'
-import {
-  dismissNotificationAsk,
-  dismissNotificationAskOn
-} from '../../../../src/test/notificationAsk'
+import { dismissNotificationAskOn } from '../../../../src/test/notificationAsk'
 import type { MaestroDevice } from '../../../core/maestro'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
@@ -24,6 +21,7 @@ import {
   revealChatTarget
 } from '../../../rigs/chat/messageLinkUi'
 import { flattenPublicHierarchy, until } from '../../../rigs/chat2Maestro'
+import { withReader } from '../../../rigs/readerSession'
 
 /** Waits until maestro-d reports the soft keyboard on screen. */
 async function keyboardShown(
@@ -58,13 +56,20 @@ async function edit(ctx: HarnessContext): Promise<void> {
             : 'android'
       const room = f.conversationId
       const tag = randomUUID().slice(0, 8)
+      let oldest: string | undefined
       if (platform === 'web') {
         // The browser checks that loading an earlier page keeps the focused
         // draft, so the room holds more than a page (the engine's 100) before
         // this run's own messages, which then all sit on the newest page.
-        const held = (await peer.engine.open(room)).messages.length
-        for (let i = held; i <= 100; i++)
-          await peer.engine.sendText(room, 'Earlier note ' + i + ' ' + tag)
+        const held = (await peer.engine.open(room)).messages
+        oldest = held[0]?.id
+        for (let i = held.length; i <= 100; i++) {
+          const note = await peer.engine.sendText(
+            room,
+            'Earlier note ' + i + ' ' + tag
+          )
+          oldest ??= note?.id
+        }
       }
       // A two-file caption of the author's, moved a week back by its world.
       await datedCaption(ctx, f, author, 'Practice handouts ' + tag)
@@ -77,9 +82,11 @@ async function edit(ctx: HarnessContext): Promise<void> {
       // and the device under test links only after the move.
       author.engine.stop()
       author = await providerFor(f, f.observer)
-      const { m, web, enter } = await chatLinkUi(ctx, f, author, platform, {
+      const linked = await chatLinkUi(ctx, f, author, platform, {
         observeNetwork: true
       })
+      const { m, enter } = linked
+      const web = linked.web == null ? undefined : withReader(linked.web)
       const original = (await author.engine.open(room)).messages.find(
         message => message.id === f.datedCaptionId
       )
@@ -116,8 +123,9 @@ async function edit(ctx: HarnessContext): Promise<void> {
       assert(incoming != null)
       await enter()
       if (web != null) {
-        await dismissNotificationAsk(web.page, {
-          userId: author.person.userId
+        await dismissNotificationAskOn({
+          assertVisible: async selector => await m.assertVisible(selector),
+          tapOn: async selector => await m.tapOn(selector)
         })
       }
       const row = (id: string): string => 'chat-message-' + id
@@ -129,7 +137,7 @@ async function edit(ctx: HarnessContext): Promise<void> {
           })
           assert(node != null)
           await node.scrollIntoView()
-          await node.hover()
+          await m.hoverOn({ css: selector, timeout: 5000 })
           await m.tapOn({
             css: selector + ' [aria-label="More message actions"]'
           })
@@ -213,23 +221,35 @@ async function edit(ctx: HarnessContext): Promise<void> {
           await focused(),
           'The peer update must preserve the focused draft'
         )
-        const history = await web.page.waitForSelector(
-          '[data-testid="chat-message-history"]'
-        )
+        const list = '[data-testid="chat-message-history"]'
+        const history = await web.page.waitForSelector(list)
         assert(history != null)
-        const earlier = web.page.waitForResponse(
-          response => {
-            const url = new URL(response.url())
-            return (
-              url.pathname.endsWith('/messages') &&
-              url.searchParams.has('before') &&
-              response.ok()
-            )
-          },
-          { timeout: 20000 }
+        const scrollHistory = async (to: 'top' | 'end'): Promise<void> => {
+          await web.web.evaluate(
+            (css: string, end: boolean) => {
+              const root = document.querySelector(css)!
+              for (const node of [
+                root,
+                ...Array.from(root.querySelectorAll('*'))
+              ])
+                if (
+                  node.scrollHeight > node.clientHeight + 4 &&
+                  /auto|scroll/.test(getComputedStyle(node).overflowY)
+                )
+                  node.scrollTop = end ? node.scrollHeight : 0
+            },
+            list,
+            to === 'end'
+          )
+        }
+        assert(oldest != null)
+        const oldestCss = '[data-testid="' + row(oldest) + '"]'
+        await scrollHistory('top')
+        assert.equal(
+          await web.page.$(oldestCss),
+          null,
+          'The oldest message must wait for the earlier page'
         )
-        await history.hover()
-        await web.page.mouse.wheel({ deltaY: -100000 })
         // Activate the public history control as assistive technology can, while the
         // composer keeps keyboard focus. Verify the request and the restored field.
         await history.evaluate(element => {
@@ -240,7 +260,27 @@ async function edit(ctx: HarnessContext): Promise<void> {
             throw Error('The history fixture needs an earlier page')
           control.click()
         })
-        await earlier
+        // The chat may have read the page already, looking for unread mentions:
+        // the control then shows it with no request of its own. So the request
+        // counts from the chat's opening, and the control by what it shows.
+        const { response } = await web.network.waitForResponse(
+          {
+            url: '/messages?*before=',
+            method: 'GET',
+            where: request =>
+              new URL(request.url).pathname.endsWith('/messages')
+          },
+          { timeout: 20000 }
+        )
+        assert.equal(response.status, 200)
+        await until(
+          async () => {
+            await scrollHistory('top')
+            return (await web.page.$(oldestCss)) == null ? undefined : true
+          },
+          'the oldest message, above the earlier page',
+          15000
+        )
         const parked = await web.page.$eval(
           '[data-testid="chat-composer"]',
           node => ({
@@ -250,7 +290,7 @@ async function edit(ctx: HarnessContext): Promise<void> {
         )
         assert.deepEqual(parked, { focused: true, value: draft })
         await m.assertVisible({ text: '^Remove equipment.txt$' })
-        await web.page.mouse.wheel({ deltaY: 100000 })
+        await scrollHistory('end')
       }
       await openMenu(original.id)
       await chooseEdit(originalCaption)
@@ -461,12 +501,12 @@ async function edit(ctx: HarnessContext): Promise<void> {
       let keyboardReceipt = ''
       if (platform !== 'ios') {
         const emptyField = await readChatComposer(m, platform, web)
-        if (web != null) await web.page.keyboard.press('ArrowUp')
+        if (web != null) await m.pressKey({ key: 'Up' })
         else await m.pressKey({ key: 'DPAD_UP' })
         await m.assertVisible({ text: '^Editing your message$' })
         assert.equal(await readChatComposer(m, platform, web), newest.body)
         if (web != null) {
-          await web.page.keyboard.press('Escape')
+          await m.pressKey({ key: 'Escape' })
           keyboardReceipt =
             'Chromium delivered Up and Escape to the focused field.'
         } else {

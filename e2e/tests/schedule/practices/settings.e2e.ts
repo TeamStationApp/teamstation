@@ -590,7 +590,7 @@ async function titleAndOrder(ctx: HarnessContext): Promise<void> {
 async function shareTeams(ctx: HarnessContext): Promise<void> {
   const world = await openPracticeWorld(ctx, {
     size: PHONE,
-    observeNetwork: true
+    observeNetwork: 'bodies'
   })
   const { web, ids, manifest, names, on, visit } = world
   const division = ids.playoffs
@@ -745,13 +745,13 @@ async function shareTeams(ctx: HarnessContext): Promise<void> {
     if ((checked === 'true') !== wanted) await tapUncovered(web.m, selector)
   }
   const endpoint = '/api/v1/leagues/' + ids.league + '/schedule-sends'
-  const sent = web.page.waitForResponse(
-    r =>
-      new URL(r.url()).pathname === endpoint && r.request().method() === 'POST',
-    { timeout: 30000 }
-  )
+  const since = await web.network.mark()
   await tapLabel(web, 'Send divisional notifications')
-  expect((await sent).status()).equals(200)
+  const { response } = await web.network.waitForResponse(
+    { url: endpoint, method: 'POST' },
+    { since }
+  )
+  expect(response.status).equals(200)
   log.push('$ POST ' + endpoint, 'HTTP 200')
   const notices = await sqlRows(
     ctx,

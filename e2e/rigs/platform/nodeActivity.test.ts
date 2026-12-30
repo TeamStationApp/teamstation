@@ -1,8 +1,8 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { pageGap } from '../../core/meshSession'
-import { BlockedError, isAssertion } from '../../core/result'
+import { isAssertion } from '../../core/result'
+import { fakeNetwork } from '../scoring/fakeNetwork'
 import {
   type FakeWeb,
   fakeWeb,
@@ -15,12 +15,12 @@ import {
   drawnLabels,
   fillField,
   location,
+  loginsRead,
   titleInHeader,
   waitForCss,
   waitForLocation,
   waitForRows,
-  waitForText,
-  watchLogins
+  waitForText
 } from './nodeActivity'
 
 const URL_OF_TAB = 'https://stack.example.test/node/users?tab=sessions'
@@ -173,11 +173,19 @@ describe('the node activity rig', function () {
       )
   })
 
-  it('watches logins only on a browser with a puppeteer page', function () {
-    const spec = 'platform/node-admin/user-management'
-    const web = meshSession(fakeWeb(''), spec)
-    expect(() => watchLogins(web)).to.throw(BlockedError, pageGap(spec))
-    expect(pageGap(spec)).contains('runner:needs-mason-browser')
-    expect(web.calls).deep.equals([])
+  it('counts every login the page has read, and not a page still on its way', async function () {
+    const net = fakeNetwork()
+    const logins = 'https://stack.example.test/api/v1/node/logins'
+    const page = (...ids: string[]): string =>
+      JSON.stringify({ items: ids.map(id => ({ id })) })
+    expect(await loginsRead(net)).deep.equals([])
+    net.send('GET', `${logins}?limit=2`).answer(200, page('a', 'b'))
+    net.send('GET', `${logins}?cursor=0`).answer(500, '{}')
+    const last = net.send('GET', `${logins}?cursor=1`)
+    expect(await loginsRead(net)).deep.equals(['a', 'b'])
+    last.answer(200, page('c'))
+    expect(await loginsRead(net)).deep.equals(['a', 'b', 'c'])
+    net.send('GET', `${logins}?cursor=2`).answer(200, '{}')
+    expect(await loginsRead(net)).deep.equals(['a', 'b', 'c'])
   })
 })

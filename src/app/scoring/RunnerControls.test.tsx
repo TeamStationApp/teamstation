@@ -988,68 +988,76 @@ describe('runner decisions', function () {
       })
     )
 
-  it('grows each pop-up from its runner’s base, and lets an answered one leave alone', async function () {
-    let state = relay()
-    await render(state, null, field)
-    expect(allOnShow('[aria-label*=" decision for "]').map(origin)).deep.equals(
-      [field.bases[2], field.bases[3]]
-    )
-    // One answered before its first frame was never seen, and just goes.
-    await wait(200)
-    state = answer(state, 2, 'back')
-    await render(state, null, field)
-    expect(leaving().map(origin)).deep.equals([field.bases[2]])
-    expect(getComputedStyle(leaving()[0]).pointerEvents).equals('none')
-    // The other answers while it goes.
-    received = []
-    await click('Safe Player 3')
-    state = answer(state, 3, 'safe')
-    expect(state.phase).equals('correctionWindow')
-    // The last one leaves after its chain has closed.
-    await render(state, null, field)
-    expect(allOnShow('[aria-label*=" decision for "]')).length(0)
-    expect(leaving().map(origin)).deep.include(field.bases[3])
-    await wait(400)
-    expect(drawn()).length(0)
-  })
+  it(
+    'grows each pop-up from its runner’s base, and lets an answered one leave alone',
+    steadily(async function () {
+      let state = relay()
+      await render(state, null, field)
+      expect(
+        allOnShow('[aria-label*=" decision for "]').map(origin)
+      ).deep.equals([field.bases[2], field.bases[3]])
+      // One answered before its first frame was never seen, and just goes.
+      await wait(200)
+      state = answer(state, 2, 'back')
+      await render(state, null, field)
+      expect(leaving().map(origin)).deep.equals([field.bases[2]])
+      expect(getComputedStyle(leaving()[0]).pointerEvents).equals('none')
+      // The other answers while it goes.
+      received = []
+      await click('Safe Player 3')
+      state = answer(state, 3, 'safe')
+      expect(state.phase).equals('correctionWindow')
+      // The last one leaves after its chain has closed.
+      await render(state, null, field)
+      expect(allOnShow('[aria-label*=" decision for "]')).length(0)
+      expect(leaving().map(origin)).deep.include(field.bases[3])
+      await wait(400)
+      expect(drawn()).length(0)
+    })
+  )
 
-  it('shrinks a choice still waiting at home away and grows it in its new place, never jumping', async function () {
-    const waiting = initial()
-    waiting.phase = 'fieldersChoice'
-    waiting.pendingPlay = {
-      outcome: "Fielder's Choice",
-      trajectoryAccepted: true,
-      fieldersChoice: {
-        route: [{ id: 15, point: { x: 0, z: -25 } }],
-        runners: [
-          { playerId: 7, from: 2, to: 4 },
-          { playerId: 8, from: 3, to: 4 }
-        ],
-        calls: []
+  it(
+    'shrinks a choice still waiting at home away and grows it in its new place, never jumping',
+    steadily(async function () {
+      const waiting = initial()
+      waiting.phase = 'fieldersChoice'
+      waiting.pendingPlay = {
+        outcome: "Fielder's Choice",
+        trajectoryAccepted: true,
+        fieldersChoice: {
+          route: [{ id: 15, point: { x: 0, z: -25 } }],
+          runners: [
+            { playerId: 7, from: 2, to: 4 },
+            { playerId: 8, from: 3, to: 4 }
+          ],
+          calls: []
+        }
       }
-    }
-    const lead = (nodes: HTMLElement[]): HTMLElement[] =>
-      nodes.filter(node => node.getAttribute('aria-label')!.endsWith('8'))
-    await render(waiting, null, field)
-    await wait(200)
-    const [before] = lead(drawn())
-    const place = { top: before.style.top, width: before.style.width }
-    const answered = structuredClone(waiting)
-    answered.pendingPlay!.fieldersChoice!.runners[0].decision = 'safe'
-    await render(answered, null, field)
-    // The one drawn stays where it was as it goes, and another comes.
-    expect(leaving()).length(2)
-    expect(before.getAttribute('aria-hidden')).equals('true')
-    expect({ top: before.style.top, width: before.style.width }).deep.equals(
-      place
-    )
-    const [after, ...others] = lead(allOnShow('[aria-label*=" decision for "]'))
-    expect(others).length(0)
-    expect(after.style.width).not.equals(place.width)
-    expect(origin(after)).deep.equals(field.bases[0])
-    await wait(400)
-    expect(drawn()).deep.equals([after])
-  })
+      const lead = (nodes: HTMLElement[]): HTMLElement[] =>
+        nodes.filter(node => node.getAttribute('aria-label')!.endsWith('8'))
+      await render(waiting, null, field)
+      await wait(200)
+      const [before] = lead(drawn())
+      const place = { top: before.style.top, width: before.style.width }
+      const answered = structuredClone(waiting)
+      answered.pendingPlay!.fieldersChoice!.runners[0].decision = 'safe'
+      await render(answered, null, field)
+      // The one drawn stays where it was as it goes, and another comes.
+      expect(leaving()).length(2)
+      expect(before.getAttribute('aria-hidden')).equals('true')
+      expect({ top: before.style.top, width: before.style.width }).deep.equals(
+        place
+      )
+      const [after, ...others] = lead(
+        allOnShow('[aria-label*=" decision for "]')
+      )
+      expect(others).length(0)
+      expect(after.style.width).not.equals(place.width)
+      expect(origin(after)).deep.equals(field.bases[0])
+      await wait(400)
+      expect(drawn()).deep.equals([after])
+    })
+  )
 
   it('takes every pop-up away for an Out, and Undo brings the unanswered back', async function () {
     const state = relay()
@@ -1065,34 +1073,40 @@ describe('runner decisions', function () {
     expect(onShow('[aria-label="Safe Player 2"]')).not.equals(null)
   })
 
-  it('hides its pop-ups, taking no touch, while something takes over, and returns them', async function () {
-    const state = relay()
-    await render(state, null, field)
-    await wait(200)
-    await render(state, null, field, false)
-    expect(leaving()).length(2)
-    await wait(400)
-    expect(drawn()).length(0)
-    await render(state, null, field)
-    expect(allOnShow('[aria-label*=" decision for "]')).length(2)
-  })
+  it(
+    'hides its pop-ups, taking no touch, while something takes over, and returns them',
+    steadily(async function () {
+      const state = relay()
+      await render(state, null, field)
+      await wait(200)
+      await render(state, null, field, false)
+      expect(leaving()).length(2)
+      await wait(400)
+      expect(drawn()).length(0)
+      await render(state, null, field)
+      expect(allOnShow('[aria-label*=" decision for "]')).length(2)
+    })
+  )
 
-  it('grows the floating Cancel from its own centre and lets it leave there', async function () {
-    const state = { ...initial(), phase: 'runnerError' as const }
-    await render(state)
-    const cancel = onShow('[aria-label="Cancel"]')!
-    await click('Cancel')
-    expect(received.at(-1)).deep.equals({ type: 'RUNNER_CANCEL' })
-    await render(initial())
-    expect(onShow('[aria-label="Cancel"]')).equals(null)
-    const group = cancel.closest<HTMLElement>('[aria-hidden="true"]')!
-    expect(getComputedStyle(group).pointerEvents).equals('none')
-    expect(
-      (group.firstElementChild as HTMLElement).style.transformOrigin
-    ).includes('50% 50%')
-    await wait(400)
-    expect(document.querySelector('[aria-label="Cancel"]')).equals(null)
-  })
+  it(
+    'grows the floating Cancel from its own centre and lets it leave there',
+    steadily(async function () {
+      const state = { ...initial(), phase: 'runnerError' as const }
+      await render(state)
+      const cancel = onShow('[aria-label="Cancel"]')!
+      await click('Cancel')
+      expect(received.at(-1)).deep.equals({ type: 'RUNNER_CANCEL' })
+      await render(initial())
+      expect(onShow('[aria-label="Cancel"]')).equals(null)
+      const group = cancel.closest<HTMLElement>('[aria-hidden="true"]')!
+      expect(getComputedStyle(group).pointerEvents).equals('none')
+      expect(
+        (group.firstElementChild as HTMLElement).style.transformOrigin
+      ).includes('50% 50%')
+      await wait(400)
+      expect(document.querySelector('[aria-label="Cancel"]')).equals(null)
+    })
+  )
   for (const reduced of [false, true])
     it(
       `takes Safe and Out away under who put him out and back on Cancel, with Reduce Motion ${reduced ? 'on' : 'off'}`,

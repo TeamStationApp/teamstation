@@ -2,9 +2,10 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 
 import type { Emulation } from '../../core/browserCdp'
-import { BlockedError } from '../../core/result'
+import { BlockedError, HarnessError } from '../../core/result'
 import { THREE_STATE } from '../fieldScene.cjs'
 import { type FakeMason, fakeMason } from './fakeMason'
+import { fakeNetwork } from './fakeNetwork'
 import * as batter from './port/batter-and-runners'
 import * as controlsA from './port/controls-and-layout-a'
 import * as controlsB from './port/controls-and-layout-b'
@@ -21,7 +22,7 @@ import {
   findScene,
   openScoringBrowser,
   readerPage,
-  requestList,
+  strayRequests,
   uncaughtErrors
 } from './scoringPage'
 import { openWebScorer, waitSaved, webScorer } from './webScorer'
@@ -146,6 +147,22 @@ describe('the scoring page over Mason', function () {
     ).includes('failed to find element matching selector #gone')
   })
 
+  it('scrolls an element into view at once', async function () {
+    const web = fakeMason('<p id="a">Ball</p><p id="b">Strike</p>')
+    web.window.eval(`(() => {
+      window.scrolled = []
+      Element.prototype.scrollIntoView = function (how) {
+        window.scrolled.push([this.id, how.behavior])
+      }
+    })()`)
+    const page = readerPage(web.session.web)
+    const strike = await page.$('#b')
+    await strike!.scrollIntoView()
+    expect(await page.evaluate('window.scrolled')).deep.equals([
+      ['b', 'instant']
+    ])
+  })
+
   it('reloads through Mason', async function () {
     const web = fakeMason()
     let reloaded = 0
@@ -163,8 +180,6 @@ describe('the scoring page over Mason', function () {
     // Awaited, as a page an async function answers is.
     const page: any = await Promise.resolve(readerPage(fakeMason().session.web))
     for (const [member, why] of [
-      ['on', 'mason#77'],
-      ['waitForResponse', 'mason#77'],
       ['evaluateOnNewDocument', 'mason#80'],
       [
         'createCDPSession',
@@ -175,6 +190,15 @@ describe('the scoring page over Mason', function () {
       const error = await failure(() => page[member])
       expect(error).instanceOf(BlockedError)
       expect(error.message).includes(why)
+    }
+  })
+
+  it("points a row that listens to the page's requests at the network log", async function () {
+    const page: any = readerPage(fakeMason().session.web)
+    for (const member of ['on', 'off', 'waitForRequest', 'waitForResponse']) {
+      const error = await failure(() => page[member])
+      expect(error).instanceOf(HarnessError)
+      expect(error.message).includes(member).and.includes('web.network')
     }
   })
 
@@ -199,14 +223,19 @@ describe('the scoring page over Mason', function () {
     })
     expect(await plain.page.evaluate('1')).equals(1)
     expect(probes).length(0)
-    const watched = await openScoringBrowser(ctx, size, {
-      observeNetwork: true
+    const scripted = await openScoringBrowser(ctx, size, {
+      beforeLoad: 'window.x = 1'
     })
-    expect(watched.page).equals(puppeteer)
+    expect(scripted.page).equals(puppeteer)
     expect(String(probes[0])).includes('qaRoots')
-    expect(asked).deep.equals([{}, { observeNetwork: true }])
-    // Mason emulates touch and reduced motion, so such a row reads through Mason like any other.
-    for (const emulation of [{ touch: size }, { reducedMotion: true }]) {
+    expect(asked).deep.equals([{}, { beforeLoad: 'window.x = 1' }])
+    // Mason emulates touch and reduced motion and keeps the network log, so such a row reads through Mason like any other.
+    for (const emulation of [
+      { touch: size },
+      { reducedMotion: true },
+      { observeNetwork: true },
+      { observeNetwork: 'bodies' as const }
+    ]) {
       const emulated = await openScoringBrowser(
         { browser: async () => web.session },
         size,
@@ -217,20 +246,52 @@ describe('the scoring page over Mason', function () {
     expect(probes).length(1)
   })
 
-  it('never answers an empty request log nobody kept', async function () {
-    expect(requestList({ observeNetwork: true }, 'x')).deep.equals([])
-    const list = requestList<string>({}, '`unexpected`')
-    for (const read of [
-      () => list.length,
-      () => list.join(', '),
-      () => {
-        expect(list).deep.equals([])
-      }
-    ]) {
+  const isWrite = (method: string): boolean => method !== 'GET'
+  const ORIGIN = 'https://s.example.test'
+
+  it('answers the writes sent since it began, one sent just before the read among them', async function () {
+    const log = fakeNetwork()
+    const stray = strayRequests(log, { observeNetwork: true }, 'x', isWrite)
+    log.send('POST', `${ORIGIN}/api/v1/auth/password`)
+    await stray.begin()
+    // It saw nothing of the page yet, so it cannot say that nothing was sent.
+    const unseen = await failure(stray)
+    expect(unseen).instanceOf(HarnessError)
+    expect(unseen.message).includes('saw no request to /api/')
+    log.send('GET', `${ORIGIN}/api/v1/games/g`)
+    expect(await stray()).deep.equals([])
+    log.send('POST', `${ORIGIN}/assets/x`)
+    // Nothing has answered it, and nothing need.
+    log.send('PATCH', `${ORIGIN}/api/v1/games/g?invite=secret`)
+    expect(await stray()).deep.equals(['PATCH /api/v1/games/g'])
+    log.send('DELETE', `${ORIGIN}/api/v1/games/g`).fail()
+    expect(await stray()).deep.equals([
+      'PATCH /api/v1/games/g',
+      'DELETE /api/v1/games/g'
+    ])
+  })
+
+  it('never answers an empty list for a log nobody asked for, or a rig that never began', async function () {
+    const log = fakeNetwork()
+    const unasked = strayRequests(log, {}, '`unexpected`', isWrite)
+    await unasked.begin()
+    const unbegun = strayRequests(
+      log,
+      { observeNetwork: 'bodies' },
+      '`unexpected`',
+      isWrite
+    )
+    for (const [read, why] of [
+      [unasked, 'did not ask for observeNetwork'],
+      [unbegun, 'never said from where on']
+    ] as const) {
       const error = await failure(read)
-      expect(error).instanceOf(BlockedError)
-      expect(error.message).includes('mason#77').and.includes('`unexpected`')
+      expect(error).instanceOf(HarnessError)
+      // The row's own mistake, and no gap of Mason's to be Blocked on.
+      expect(error.message).includes('`unexpected`').and.includes(why)
+      expect(error.message).not.includes('mason')
     }
+    expect(log.reads).deep.equals([])
     const scorer = webScorer(fakeMason().session, 'https://s.example.test')
     for (const read of [
       async () => await scorer.writes(),
@@ -239,7 +300,7 @@ describe('the scoring page over Mason', function () {
         await waitSaved(scorer)
       }
     ])
-      expect(await failure(read)).instanceOf(BlockedError)
+      expect(await failure(read)).instanceOf(HarnessError)
   })
 })
 
@@ -358,54 +419,53 @@ function meshCtx(): { ctx: any; web: FakeMason; asked: unknown[] } {
 
 const SIZE = { width: 1200, height: 900 }
 
-/** Each rig's opener, asked for nothing, and the list only the request log fills. */
+/** Each rig's opener, asked for nothing, and the read that only the network log answers. */
 const OPENERS: Record<string, (ctx: any) => Promise<() => unknown>> = {
   'batter-and-runners': async ctx => {
     const s = await batter.openFieldGame(ctx)
-    return () => s.unexpected.length
+    return async () => await s.unexpected()
   },
   'controls-and-layout-a': async ctx => {
     const s = await controlsA.openField(ctx, { size: SIZE })
     await s.ready()
-    return () => s.unexpected.length
+    return async () => await s.unexpected()
   },
   'controls-and-layout-b': async ctx => {
     const s = await controlsB.openScoringScreen(ctx)
     expect(await controlsB.present(s, '[aria-label="Ball"]')).equals(true)
-    return () => s.unexpected.length
+    return async () => await s.unexpected()
   },
   'corrections-and-more': async ctx => {
     const s = await corrections.openGame(ctx)
-    return () => s.unexpected.length
+    return async () => await s.unexpected()
   },
   'field-plays': async ctx => {
     const s = await fieldPlays.openFieldPlays(ctx)
     expect(await s.labels('button')).deep.equals(['Open scoring menu', 'Ball'])
-    return () => s.stray.length
+    return async () => await s.stray()
   },
   'home-runs-a': async ctx => {
     const s = await homeRunsA.openScoring(ctx)
     expect(await homeRunsA.count(s, 'button')).equals(2)
-    await failure(() => s.saves.length)
-    return () => s.unexpected.length
+    return async () => await s.unexpected()
   },
   offline: async ctx => {
     const s = await offline.openScoring(ctx, { path: game => `/games/${game}` })
     expect(await s.has('canvas')).equals(true)
-    return () => s.unexpected.length
+    return async () => await s.unexpected()
   },
   'rosters-and-defense': async ctx => {
     const s = await rosters.openRosters(ctx, SIZE)
-    return () => s.unexpected.length
+    return async () => await s.unexpected()
   },
   'runner-outs': async ctx => {
     const s = await runnerOuts.openFieldScorer(ctx, { size: SIZE })
     await runnerOuts.waitReady(s.page)
-    return () => s.unexpected.length
+    return async () => await s.unexpected()
   },
   'scoring-port-home-runs-b': async ctx => {
     const s = await homeRunsB.openFieldGame(ctx)
-    return () => s.unexpected.length
+    return async () => await s.unexpected()
   },
   'scoring-port-small': async ctx => {
     const signIn = small.signer.signIn
@@ -413,7 +473,7 @@ const OPENERS: Record<string, (ctx: any) => Promise<() => unknown>> = {
     try {
       const s = await small.openField(ctx)
       await small.gone(s, '#gone')
-      return () => s.unexpected.length
+      return async () => await s.unexpected()
     } finally {
       small.signer.signIn = signIn
     }
@@ -428,12 +488,12 @@ describe('every scoring rig on a mesh browser', function () {
   this.timeout(20000)
 
   for (const [name, open] of Object.entries(OPENERS))
-    it(`${name} opens asking for nothing, and has no request log to read`, async function () {
+    it(`${name} opens asking for nothing, and refuses to say what was sent`, async function () {
       const { ctx, web, asked } = meshCtx()
       const read = await open(ctx)
       expect(asked).deep.equals([{}])
       expect(web.steps.some(([step]) => step.startsWith('open'))).equals(true)
-      expect(await failure(read)).instanceOf(BlockedError)
+      expect(await failure(read)).instanceOf(HarnessError)
     })
 })
 

@@ -13,7 +13,8 @@ import { scriptLiteral } from '../../pageScript'
 import {
   openScoringBrowser,
   pageFor,
-  requestList,
+  type StrayRequests,
+  strayRequests,
   type WatchOptions
 } from '../scoringPage'
 import { enabled, pressControl, type WebScorer, webScorer } from '../webScorer'
@@ -120,7 +121,7 @@ export interface Rosters {
   m: any
   page: Page
   /** Writes the page sent that the screen makes only by mistake; needs `observeNetwork`. */
-  unexpected: string[]
+  unexpected: StrayRequests
   /** What opens the game's pages, and with `watchWrites` accounts for their writes. */
   scorer: WebScorer
   /** A player's gumbo id, as `data-roster-player` holds it: `away1` … `home9`. */
@@ -192,7 +193,7 @@ export interface RostersParts {
   ctx: HarnessContext
   world: FixtureManifest
   web: WebSession
-  /** What the session was opened with: `observeNetwork` keeps `unexpected`. */
+  /** What the session was opened with: `observeNetwork` lets a row read `unexpected`. */
   asked?: Emulation & WatchOptions
   /** The page as it is read: the session's own for `asked` unless given. */
   page?: Page
@@ -214,13 +215,7 @@ export function rostersOn({
   pause = sleep
 }: RostersParts): Rosters {
   const { m } = web
-  const unexpected = requestList<string>(asked, '`unexpected`')
-  if (asked.observeNetwork === true)
-    page.on('request', request => {
-      const url = new URL(request.url())
-      if (unexpectedWrite(request.method(), url.pathname))
-        unexpected.push(`${request.method()} ${url.pathname}`)
-    })
+  const unexpected = strayRequests(web, asked, '`unexpected`', unexpectedWrite)
   let held: PointerType | undefined
   const until: Rosters['until'] = async (what, fn, args = [], options = {}) => {
     try {
@@ -478,6 +473,7 @@ export async function openOn(
   if (signIn.height !== size.height) await web.resize(size)
   // Writes are watched from the scoring screen on: the sign-in's are its own.
   const rosters = rostersOn({ ctx, world, web, asked: emulation, page })
+  await rosters.unexpected.begin()
   await rosters.scorer.go(`/games/${world.ids.game}/score`)
   await rosters.shown(enabled('Open scoring menu'), 30000)
   return rosters

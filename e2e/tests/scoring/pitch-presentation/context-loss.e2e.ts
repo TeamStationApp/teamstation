@@ -80,7 +80,7 @@ export default defineHarness({
       await ready(f)
       await shown(f, '[aria-label*="2 balls 0 strikes 0 outs · Pitches 2"]')
       await checkpoint(f, 'pitch-kept-once', async () => {
-        expect(f.unexpected).deep.equals([])
+        expect(await f.unexpected()).deep.equals([])
         expect(
           await f.page.$('[aria-label*="2 balls 0 strikes 0 outs · Pitches 2"]')
         ).not.equals(null)

@@ -139,7 +139,7 @@ async function videosPage(ctx: HarnessContext): Promise<void> {
         `location.href + ' :: ' + document.body.innerText.slice(0, 400)`
       )
       throw new Error(
-        `${String(error)}; videos ${String(videos)}; page ${String(shown)}; ${web.errors.join(' | ')}`
+        `${String(error)}; videos ${String(videos)}; page ${String(shown)}; ${(await web.errors()).join(' | ')}`
       )
     })
   expect(

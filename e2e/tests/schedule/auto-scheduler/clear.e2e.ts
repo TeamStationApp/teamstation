@@ -20,8 +20,13 @@ import {
 } from '../../../rigs/schedule/practiceRuns'
 import { DESKTOP } from '../../../rigs/schedule/schedulerSteps'
 
+/** What a clearing counts, of all that its answer carries. */
+function countsOf(answer?: ClearCounts): Partial<ClearCounts> {
+  return { games: answer?.games, practices: answer?.practices }
+}
+
 async function gamesAndPractices(ctx: HarnessContext): Promise<void> {
-  const world = await openPracticeWorld(ctx, { observeNetwork: true })
+  const world = await openPracticeWorld(ctx, { observeNetwork: 'bodies' })
   const { on } = world
   const { web, ids, manifest } = world
   const divisions = [ids.division, ids.playoffs]
@@ -185,10 +190,10 @@ async function gamesAndPractices(ctx: HarnessContext): Promise<void> {
   writeFileSync(
     ctx.artifact('clear-api.log'),
     [
-      '$ POST ' + endpoint + '?dryRun=1',
-      JSON.stringify(dryRunResponse),
+      '$ POST ' + endpoint + ', as a dry run',
+      JSON.stringify(countsOf(dryRunResponse)),
       '$ POST ' + endpoint,
-      JSON.stringify(result),
+      JSON.stringify(countsOf(result)),
       'Opponent game ' +
         visitorGame +
         ' ' +

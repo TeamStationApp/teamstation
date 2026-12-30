@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { fakeNetwork, sessionOver } from '../fakeNetwork'
 import {
   acrossPlate,
   choiceCopy,
@@ -22,18 +23,11 @@ import {
 } from './batter-and-runners'
 import { stubGlobal } from './stubGlobal'
 
-type Listener = (request: any) => void
-
 /** A page whose selectors in `missing` never show, recording what it is asked. */
 function fakePage(missing: string[] = []): any {
-  const listeners = new Map<string, Listener[]>()
   return {
-    listeners,
     waited: [] as string[],
     functions: 0,
-    on(event: string, listener: Listener) {
-      listeners.set(event, [...(listeners.get(event) ?? []), listener])
-    },
     async waitForSelector(css: string) {
       this.waited.push(css)
       if (missing.includes(css)) throw new Error('Waiting failed')
@@ -297,16 +291,17 @@ describe('batter-and-runners rig', function () {
         ids: { game: 'G', awayUser1: 'U' },
         accounts: {}
       }),
-      browser: async (size: unknown) => ({
-        m,
-        page,
-        size,
-        close: async () => undefined
-      }),
+      browser: async (size: unknown) =>
+        sessionOver(m, page, {
+          size,
+          network: log.network,
+          close: async () => undefined
+        }),
       signIn: async (role: string) => {
         steps.push(`sign in ${role}`)
       }
     }
+    const log = fakeNetwork()
     const game = await openFieldGame(ctx, {
       bats: 'left',
       observeNetwork: true
@@ -321,13 +316,9 @@ describe('batter-and-runners rig', function () {
       { link: 'https://stack.example.test/games/G/score' }
     ])
     expect(page.waited).deep.equals(['canvas[data-field-ready="true"]'])
-    for (const listener of page.listeners.get('request'))
-      for (const [method, url] of [
-        ['POST', 'https://stack.example.test/api/v1/games/G/events'],
-        ['PATCH', 'https://stack.example.test/api/v1/games/G']
-      ])
-        listener({ method: () => method, url: () => url })
-    expect(game.unexpected).deep.equals(['PATCH /api/v1/games/G'])
+    log.send('POST', 'https://stack.example.test/api/v1/games/G/events')
+    log.send('PATCH', 'https://stack.example.test/api/v1/games/G')
+    expect(await game.unexpected()).deep.equals(['PATCH /api/v1/games/G'])
     const plain = await openFieldGame(ctx, { observeNetwork: true })
     expect(plain.world.ids.game).equals('G')
     expect((sql[1] as unknown[])[1]).deep.equals(['switch', 'U'])

@@ -4,6 +4,8 @@ import { writeFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import type { ChatLinkPreview } from '../../../../src/common/chatLinkPreview'
+import { pageFor } from '../../../core/masonGap'
+import { RESIZE_GAP } from '../../../core/meshSession'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import type { HTTPRequest } from '../../../core/web'
 import {
@@ -58,7 +60,10 @@ async function send(ctx: HarnessContext): Promise<void> {
       const inspectedPosts: Array<Promise<boolean>> = []
       const fixtureUrl = new URL(page.url).href
       const deniedUrl = new URL(page.corsDeniedUrl).href
-      web?.page.on('request', request => {
+      // A mesh browser's row stops here, on the first thing it lacks: the
+      // window is resized later on.
+      const listened = web == null ? undefined : pageFor(web, RESIZE_GAP)
+      listened?.on('request', request => {
         const url = new URL(request.url())
         if (
           receiving &&

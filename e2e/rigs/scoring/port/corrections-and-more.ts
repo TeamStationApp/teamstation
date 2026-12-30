@@ -10,7 +10,8 @@ import { scriptLiteral } from '../../pageScript'
 import { tapPoint } from '../../tapPoint'
 import {
   openScoringBrowser,
-  requestList,
+  type StrayRequests,
+  strayRequests,
   type WatchOptions
 } from '../scoringPage'
 import { type WebScorer, webScorer } from '../webScorer'
@@ -70,7 +71,7 @@ export interface Desk {
    * Writes to the API that are no save of the scorer's, as `METHOD /path`;
    * needs `observeNetwork`.
    */
-  unexpected: string[]
+  unexpected: StrayRequests
 }
 
 export interface GameOptions extends WatchOptions {
@@ -117,19 +118,17 @@ export async function openGame(
     watchWrites,
     watched: { ctx, world }
   })
-  const unexpected = requestList<string>(options, '`unexpected`')
-  // Only the scoring screen's own writes count: the sign-in's are its form's.
-  let scoring = false
-  if (observeNetwork === true)
-    page.on('request', request => {
-      const path = new URL(request.url()).pathname
-      if (scoring && unexpectedWrite(request.method(), path))
-        unexpected.push(`${request.method()} ${path}`)
-    })
+  const unexpected = strayRequests(
+    session,
+    options,
+    '`unexpected`',
+    unexpectedWrite
+  )
   await scorer.go('/')
   await ctx.signIn('scorer', session.m)
   const scorePath = `/games/${world.ids.game}/score`
-  scoring = true
+  // Only the scoring screen's own writes count: the sign-in's are its form's.
+  await unexpected.begin()
   await scorer.go(scorePath)
   const desk: Desk = {
     ctx,
@@ -456,10 +455,56 @@ export async function check(
   await desk.ctx.checkpoint(id, { readBack }, desk.m)
 }
 
+/** What the scoring page kept of its time in the background, by its clock. */
+export interface HiddenWatch {
+  hiddenAt: number | null
+  shownAt: number | null
+  /** The watched attribute, read as the page hid and every 250 ms or so. */
+  readings: Array<string | null>
+  now: number
+}
+
+/**
+ * Has the scoring page itself keep `name` of `css` while it is hidden: until
+ * `toFront`, Mason reads the tab in front of it.
+ */
+export async function watchHidden(
+  desk: Desk,
+  css: string,
+  name: string
+): Promise<void> {
+  await desk.page.evaluate(`(() => {
+    const watch = { hiddenAt: null, shownAt: null, readings: [] }
+    window.qaHiddenWatch = watch
+    const read = () => {
+      const node = document.querySelector(${JSON.stringify(css)})
+      watch.readings.push(node == null ? null : node.getAttribute(${JSON.stringify(name)}))
+    }
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && watch.hiddenAt == null) {
+        watch.hiddenAt = Date.now()
+        read()
+      } else if (!document.hidden && watch.hiddenAt != null && watch.shownAt == null) {
+        watch.shownAt = Date.now()
+      }
+    })
+    setInterval(() => {
+      if (document.hidden && watch.hiddenAt != null) read()
+    }, 250)
+  })()`)
+}
+
+/** What `watchHidden` has kept, read once the scoring tab is in front. */
+export async function hiddenWatch(desk: Desk): Promise<HiddenWatch> {
+  return (await desk.page.evaluate(
+    'Object.assign({ now: Date.now() }, window.qaHiddenWatch)'
+  )) as HiddenWatch
+}
+
 /**
  * Sends the scoring tab to the background: Mason opens a tab of its
- * own in front of it, on the stack's pages stand-in. The scoring page is
- * only read until `toFront` brings it back.
+ * own in front of it, on the stack's pages stand-in, and reads that one
+ * until `toFront`. What the scoring page does meanwhile, `watchHidden` keeps.
  */
 export async function toBackground(desk: Desk): Promise<void> {
   const page = desk.ctx.stack.pagesOrigin
@@ -473,11 +518,6 @@ export async function toBackground(desk: Desk): Promise<void> {
 export async function toFront(desk: Desk): Promise<void> {
   await desk.m.closeTab()
   await desk.m.switchTab({ url: desk.scorePath })
-}
-
-/** Whether the scoring tab is hidden, as its page reads `document.hidden`. */
-export async function hidden(desk: Desk): Promise<boolean> {
-  return (await desk.page.evaluate('document.hidden')) as boolean
 }
 
 /**

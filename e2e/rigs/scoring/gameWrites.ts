@@ -8,8 +8,8 @@ import type { HarnessContext } from '../../core/spec'
 import { openLines, type PageRequests, requestsNow } from '../requestWatch'
 
 /**
- * What a game's pages write, proved without the browser's request log, which
- * Mason cannot give (mason#77). Two halves, and a row needs both:
+ * What a game's pages write, proved without the browser's network log. Two
+ * halves, and a row needs both:
  *
  * - From the moment the watch is in the page (`requestWatch.ts`), every
  *   request to the API that is not a GET is counted against those the row

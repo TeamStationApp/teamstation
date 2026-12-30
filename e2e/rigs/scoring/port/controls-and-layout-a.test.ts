@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { type FakeNetwork, fakeNetwork, sessionOver } from '../fakeNetwork'
 import {
   gameUnreadable,
   labelled,
@@ -29,12 +30,10 @@ const world: any = {
   accounts: {}
 }
 
-/** A page that answers what the rig reads: boxes, values, and listeners. */
+/** A page that answers what the rig reads: boxes and values. */
 function fakePage(answers: unknown[] = []): any {
-  const listeners = new Map<string, Array<(item: any) => void>>()
   let rects = [BOX]
   return {
-    listeners,
     evaluated: [] as string[],
     waited: [] as unknown[][],
     found: null as unknown,
@@ -43,9 +42,6 @@ function fakePage(answers: unknown[] = []): any {
       rects = next
     },
     async evaluateOnNewDocument() {},
-    on(event: string, listener: (item: any) => void) {
-      listeners.set(event, [...(listeners.get(event) ?? []), listener])
-    },
     async evaluate(script: string) {
       this.evaluated.push(script)
       if (script.includes('qaRoots')) return answers.shift()
@@ -115,7 +111,7 @@ function fakeCtx(
       },
       browser: async (size: unknown, emulation: unknown) => {
         calls.push(['browser', size, emulation])
-        return { m, page }
+        return sessionOver(m, page)
       },
       signIn: async (role: string) => {
         calls.push(['signIn', role])
@@ -146,14 +142,20 @@ function fieldOn(page = fakePage()): {
   steps: unknown[][]
   page: any
   control: any
+  log: FakeNetwork
 } {
   const { m, steps } = fakeDevice()
   const control = fakeControl()
   const { ctx } = fakeCtx(page, m, control)
+  const log = fakeNetwork()
   return {
-    field: new ScoringField(ctx, world, { m, page } as any, {
-      observeNetwork: true
-    }),
+    log,
+    field: new ScoringField(
+      ctx,
+      world,
+      sessionOver(m, page, { network: log.network }),
+      { observeNetwork: true }
+    ),
     steps,
     page,
     control
@@ -241,7 +243,12 @@ describe('controls-and-layout-a', function () {
       touch: { width: 390, height: 844 }
     })
     expect(calls[2]).deep.equals(['signIn', 'scorer'])
-    expect(field.watching).equals(true)
+    // It counts from the game's page on: a rig that never began throws.
+    let unseen: unknown
+    await field.unexpected().catch((caught: unknown) => {
+      unseen = caught
+    })
+    expect(String(unseen)).includes('saw no request to /api/')
     expect(page.timeout).equals(30000)
     expect(control.calls.map((c: unknown[]) => c[0])).deep.equals([
       'sql',
@@ -304,21 +311,13 @@ describe('controls-and-layout-a', function () {
     expect(String(refused)).includes('fault server')
   })
 
-  it('records writes that are no save', function () {
-    const { field, page } = fieldOn()
-    const request = (method: string, url: string): any => ({
-      method: () => method,
-      url: () => url
-    })
-    // Before the game's page, the sign-in form's writes are not counted.
-    for (const listener of page.listeners.get('request'))
-      listener(request('POST', 'https://s/api/v1/auth/password'))
-    field.watching = true
-    for (const listener of page.listeners.get('request'))
-      listener(request('PATCH', 'https://s/api/v1/games/g'))
-    for (const listener of page.listeners.get('request'))
-      listener(request('POST', 'https://s/api/v1/games/g/events'))
-    expect(field.unexpected).deep.equals(['PATCH /api/v1/games/g'])
+  it('records writes that are no save, from the game page on', async function () {
+    const { field, log } = fieldOn()
+    log.send('POST', 'https://s.example.test/api/v1/auth/password')
+    await field.unexpected.begin()
+    log.send('PATCH', 'https://s.example.test/api/v1/games/g')
+    log.send('POST', 'https://s.example.test/api/v1/games/g/events')
+    expect(await field.unexpected()).deep.equals(['PATCH /api/v1/games/g'])
   })
 
   it('presses, waits and reads through the page and Mason', async function () {

@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 
-import { FRAME_SCRIPT_GAP, pageFor, TAB_LOG_GAP } from '../../../core/masonGap'
+import { FRAME_SCRIPT_GAP, pageFor } from '../../../core/masonGap'
 import { eventually } from '../../../core/readback'
 import { defineHarness } from '../../../core/spec'
 import { exists } from '../../../core/webReads'
@@ -179,7 +179,7 @@ export default defineHarness({
         })
         // An attribution link opens a tab of its own and leaves the map
         // drawn. That tab is outside the app, so it is closed as found.
-        const opened = pageFor(run.session, TAB_LOG_GAP)
+        const opened = page
           .browser()
           .waitForTarget(target => target.url().includes('openstreetmap'), {
             timeout: 15000

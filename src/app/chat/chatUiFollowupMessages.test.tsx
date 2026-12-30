@@ -8,6 +8,7 @@ import { Dimensions, Keyboard, Platform } from 'react-native'
 
 import { userIdOfGumbo } from '../../common/userId'
 import { KeyboardListeners } from '../../test/keyboardListeners'
+import { onSteadyClock } from '../../test/steadyClock'
 import { fakeWindowSize } from '../../test/windowSize'
 import { ThemeProvider } from '../theme/ThemeContext'
 import type { PickedFile } from './chatFileTypes'
@@ -660,6 +661,13 @@ describe('chat follow-up message overlay', function () {
 })
 
 describe('chat follow-up message hold', function () {
+  // The date is mocked with the timers: a press then lasts as long as the test
+  // ticks, however long the machine stalls between its two events.
+  const mockClock = (): void => {
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+    ownsTimeouts = true
+  }
+
   afterEach(async function () {
     // Restore owned timers before shared root hooks await real-time cleanup.
     await resetTimeouts()
@@ -687,8 +695,7 @@ describe('chat follow-up message hold', function () {
         onToggleReaction={() => {}}
       />
     )
-    mock.timers.enable({ apis: ['setTimeout'] })
-    ownsTimeouts = true
+    mockClock()
     const row = document.querySelector<HTMLElement>(
       '[data-testid="chat-message-msg_1"]'
     )!
@@ -816,8 +823,7 @@ describe('chat follow-up message hold', function () {
       kind === 'file'
         ? button('Save notes.pdf')
         : button('Jump to message from Shohei Ohtani: Original body')
-    mock.timers.enable({ apis: ['setTimeout'] })
-    ownsTimeouts = true
+    mockClock()
     return { target, opens, fetches, jumps, generation }
   }
 
@@ -1008,8 +1014,7 @@ describe('chat follow-up message hold', function () {
       </ChatOverlayHost>
     )
     const target = button('Aurora Members')
-    mock.timers.enable({ apis: ['setTimeout'] })
-    ownsTimeouts = true
+    mockClock()
     await touch(target, 'touchstart')
     await touch(target, 'touchmove', 31, 20)
     await tick(500)
@@ -1651,6 +1656,8 @@ function renderedHistoryCallbacks(node: HTMLElement): HistoryCallbacks {
 }
 
 describe('chat follow-up conversation message integration', function () {
+  onSteadyClock()
+
   afterEach(async function () {
     await resetTimeouts()
   })
@@ -2383,8 +2390,8 @@ describe('chat follow-up conversation message integration', function () {
     await visible.layout()
     await visible.userScroll(647)
     const olderScroll = renderedHistoryCallbacks(visible.scroller).onScroll
-    // Hold the real RNW end timer deterministically while composing; wall-clock
-    // load must not let it fire before the assertion checkpoint is captured.
+    // Hold RNW's scroll-end timer while composing: the steady clock moves on by
+    // itself between these steps, and would fire it before the checkpoint below.
     mock.timers.enable({ apis: ['setTimeout'] })
     ownsTimeouts = true
     await act(async () => {

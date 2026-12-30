@@ -10,7 +10,8 @@ import {
   fieldDriver,
   openScoringBrowser,
   pageFor,
-  requestList,
+  type StrayRequests,
+  strayRequests,
   type WatchOptions
 } from '../scoringPage'
 import { enabled, pressControl } from '../webScorer'
@@ -198,14 +199,12 @@ export interface FieldDevice {
 
 /** What a scenario has open: the world, the browser, and how it is driven. */
 export class ScoringField {
-  /** Writes to the API that are no save; needs `observeNetwork`. */
-  readonly unexpected: string[]
-  private refusing = false
   /**
-   * Whether writes are counted: from the game's page on, so the sign-in
-   * form's own writes, before it, are not.
+   * Writes to the API that are no save, from the game's page on, so the
+   * sign-in form's own, before it, are not counted; needs `observeNetwork`.
    */
-  watching = false
+  readonly unexpected: StrayRequests
+  private refusing = false
 
   constructor(
     readonly ctx: HarnessContext,
@@ -215,13 +214,12 @@ export class ScoringField {
     /** The page as it is read: the session's Mason page unless given. */
     readonly page: Page = pageFor(session, asked)
   ) {
-    this.unexpected = requestList(asked, '`unexpected`')
-    if (asked.observeNetwork === true)
-      page.on('request', request => {
-        const url = new URL(request.url())
-        if (this.watching && unexpectedWrite(request.method(), url.pathname))
-          this.unexpected.push(`${request.method()} ${url.pathname}`)
-      })
+    this.unexpected = strayRequests(
+      session,
+      asked,
+      '`unexpected`',
+      unexpectedWrite
+    )
   }
 
   get m(): FieldDevice {
@@ -412,7 +410,7 @@ export async function openField(
     await field.refuse(gameUnreadable(world.ids.game))
   if (options.refuse === 'rosters')
     await field.refuse(rosterOutage([world.ids.awayTeam, world.ids.homeTeam]))
-  field.watching = true
+  await field.unexpected.begin()
   await field.go(field.gamePath(options.path ?? '/score'))
   return field
 }

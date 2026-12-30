@@ -93,7 +93,10 @@ export default defineHarness({
               await eventually(async () => {
                 expect((await s.serverCount())?.balls).equals(1)
               }, 15000)
-              expect(s.unexpected, 'writes that are not saves').deep.equals([])
+              expect(
+                await s.unexpected(),
+                'writes that are not saves'
+              ).deep.equals([])
             }
           })
         }

@@ -1020,7 +1020,7 @@ function overlaps(game: BuiltGame, start: number): boolean {
 async function ownerPriority(ctx: HarnessContext): Promise<void> {
   const world = await openPracticeWorld(ctx, {
     size: PHONE,
-    observeNetwork: true
+    observeNetwork: 'bodies'
   })
   const { web, ids, names, manifest, on, visit } = world
   const place = await ownedField(ctx, world)
@@ -1087,16 +1087,14 @@ async function ownerPriority(ctx: HarnessContext): Promise<void> {
   await tapLabel(web, `Open ${LANTERN}`)
   const addForB = `${ADD_TIMES} for ${names.league}`
   await labelled(web, addForB)
-  const copied = web.page.waitForResponse(
-    response =>
-      new URL(response.url()).pathname === `/api/v1${hoursPath}` &&
-      response.request().method() === 'POST',
-    { timeout: 30000 }
-  )
+  const since = await web.network.mark()
   await tapLabel(web, addForB)
-  const answer = await copied
-  expect(answer.status()).equals(200)
-  const copy = (await answer.json()) as LeagueFieldWindows & {
+  const answer = await web.network.waitForResponse(
+    { url: `/api/v1${hoursPath}`, method: 'POST' },
+    { since, need: 'body' }
+  )
+  expect(answer.response.status).equals(200)
+  const copy = web.network.json(answer) as LeagueFieldWindows & {
     usesFieldTimes: boolean
   }
   await topHolds(web, 'Step 1: Date windows')
@@ -2205,7 +2203,7 @@ async function filmed(
 async function unclaimedPlace(ctx: HarnessContext): Promise<void> {
   const world = await openPracticeWorld(ctx, {
     size: PHONE,
-    observeNetwork: true
+    observeNetwork: 'bodies'
   })
   const { web, ids, names, visit, manifest } = world
   const place = await ownPlace(ctx, manifest.nonce)
@@ -2435,23 +2433,25 @@ async function unclaimedPlace(ctx: HarnessContext): Promise<void> {
   await openPlace()
   await turn(web, VENUE, true)
   const next = await at(readerOf(web), /^\/venues\/ven_[^/]+$/)
-  const searched = web.page.waitForResponse(
-    response => {
-      const url = new URL(response.url())
-      return (
-        url.pathname === '/api/v1/venues' &&
-        url.searchParams.get('query') === place.words
-      )
-    },
-    { timeout: 15000 }
-  )
+  const since = await web.network.mark()
   await web.web.evaluate(() => {
     history.back()
   })
   await at(readerOf(web), /\/scheduler\/fields$/)
-  const { items } = (await (await searched).json()) as {
-    items: VenueSummary[]
-  }
+  const searched = await web.network.waitForResponse(
+    {
+      url: '/api/v1/venues?',
+      where: request => {
+        const url = new URL(request.url)
+        return (
+          url.pathname === '/api/v1/venues' &&
+          url.searchParams.get('query') === place.words
+        )
+      }
+    },
+    { since, timeout: 15000, need: 'body' }
+  )
+  const { items } = web.network.json(searched) as { items: VenueSummary[] }
   expect(items.map(({ id, placeId }) => [id, placeId])).deep.equals([
     [next.slice('/venues/'.length), place.id]
   ])

@@ -17,7 +17,8 @@ import { tapPoint } from '../../tapPoint'
 import {
   fieldDriver,
   openScoringBrowser,
-  requestList,
+  type StrayRequests,
+  strayRequests,
   type WatchOptions
 } from '../scoringPage'
 
@@ -79,7 +80,7 @@ export interface Field {
   /** The field, pressed and dragged through Mason. */
   field: FieldDriver
   /** Writes the page sent that are no save: none is expected; needs `observeNetwork`. */
-  unexpected: string[]
+  unexpected: StrayRequests
 }
 
 export interface FieldOptions extends WatchOptions {
@@ -158,13 +159,13 @@ export async function openField(
     ...(options.touch === true ? { touch: size } : {})
   })
   const m = session.m as WebDevice
-  const unexpected = requestList<string>(options, '`unexpected`')
-  if (options.observeNetwork === true)
-    page.on('request', request => {
-      const url = new URL(request.url())
-      if (unexpectedWrite(request.method(), url.pathname))
-        unexpected.push(`${request.method()} ${url.pathname}`)
-    })
+  const unexpected = strayRequests(
+    session,
+    options,
+    '`unexpected`',
+    unexpectedWrite
+  )
+  await unexpected.begin()
   await m.openBrowser({ url: `${origin}/` })
   await m.setCookies({
     cookies: [

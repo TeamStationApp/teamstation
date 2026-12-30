@@ -6,7 +6,6 @@ import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
 import type { FixtureAccount, FixtureManifest } from '../../../core/fixtures'
 import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import type { HTTPResponse } from '../../../core/web'
 import { exists, waitForCss } from '../../../core/webReads'
 import { stackSql } from '../../../rigs/coach/coachApp'
 import {
@@ -58,13 +57,12 @@ interface Division {
 
 /**
  * Seeds the world and signs its league admin in on a window of `size`.
- * `observeNetwork` is for the scenario that reads the publication's answer,
- * which an unobserved page never sees.
+ * `observeNetwork` is for the scenario that reads the publication's answer.
  */
 async function division(
   ctx: HarnessContext,
   size = SIZE,
-  observeNetwork = false
+  observeNetwork: boolean | 'bodies' = false
 ): Promise<Division> {
   const world = await ctx.fixture(WORLD)
   const web = await openWeb(ctx, size, 'admin', { observeNetwork })
@@ -340,7 +338,7 @@ async function generate(s: Division): Promise<SchedulePreview> {
  * books him for afterwards is refused at publication, with nothing written.
  */
 async function avoidOutsideGames(ctx: HarnessContext): Promise<void> {
-  const s = await division(ctx, { width: 1100, height: 1100 }, true)
+  const s = await division(ctx, { width: 1100, height: 1100 }, 'bodies')
   await designate(s)
   const { web } = s
   const { ids } = s
@@ -418,14 +416,18 @@ async function avoidOutsideGames(ctx: HarnessContext): Promise<void> {
   )!
   await outsideGame(stale)
   const publications = `/schedule-previews/${protectedPreview.id}/publications`
-  const [refusal] = await Promise.all([
-    web.session.page.waitForResponse((reply: HTTPResponse) =>
-      reply.url().endsWith(publications)
-    ),
-    pressButton(web, 'Publish this option')
-  ])
-  expect(refusal.status()).equals(409)
-  expect(await refusal.text()).includes(LABEL)
+  const { network } = web.session
+  const since = await network.mark()
+  await pressButton(web, 'Publish this option')
+  const refusal = await network.waitForResponse(
+    { url: publications, method: 'POST' },
+    { since, need: 'body' }
+  )
+  expect(refusal.response.status).equals(409)
+  expect(
+    JSON.stringify(network.json(refusal)).includes(LABEL),
+    'the refusal names the manager/head coach'
+  ).equals(true)
   // The refusal is the page's alert, at the top of the preview; the
   // Publish button that drew it is at its foot.
   await shot(ctx, web, 'scheduler-stale-publication', STALE, 'UP')

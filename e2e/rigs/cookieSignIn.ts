@@ -1,5 +1,4 @@
 import type { FixtureAccount } from '../core/fixtures'
-import type { HarnessContext } from '../core/spec'
 
 type SignIn = (
   baseUrl: string,
@@ -18,7 +17,7 @@ const byPassword: SignIn = async (baseUrl, who) => {
  * menu, so a wide window that is not to be resized signs in this way.
  */
 export async function signInByCookie(
-  ctx: Pick<HarnessContext, 'stack'>,
+  ctx: { stack: { origin: string } },
   m: { setCookies: (options: { cookies: unknown[] }) => Promise<unknown> },
   account: Pick<FixtureAccount, 'email' | 'password'>,
   signIn: SignIn = byPassword

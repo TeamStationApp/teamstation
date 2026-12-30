@@ -516,7 +516,11 @@ describe('the fault server’s pages stand-in', function () {
 
   const page = async (
     path: string,
-    init: { method?: string; signal?: AbortSignal } = {}
+    init: {
+      method?: string
+      signal?: AbortSignal
+      redirect?: 'manual'
+    } = {}
   ): Promise<Response> =>
     await fetch(`${base}${path}`, {
       ...init,
@@ -595,6 +599,21 @@ describe('the fault server’s pages stand-in', function () {
       '/closed',
       '/shared'
     ])
+  })
+
+  it('answers a scripted path with its status, and refuses one that is no answer', async function () {
+    await script({
+      '/refused': { body: '{"error":"no"}', status: 403 },
+      '/moved': { body: '', status: 302, headers: { location: '/refused' } }
+    })
+    expect((await page('/refused')).status).equals(403)
+    const moved = await page('/moved', { redirect: 'manual' })
+    expect(moved.status).equals(302)
+    expect(moved.headers.get('location')).equals('/refused')
+    for (const status of [101, 600, 200.5, '200']) {
+      const reply = await script({ '/bad': { body: '', status } })
+      expect(reply.status, String(status)).equals(400)
+    }
   })
 
   it('logs every request it served, since a time', async function () {

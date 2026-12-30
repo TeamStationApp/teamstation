@@ -10,7 +10,8 @@ import type { FieldDriver } from '../../fieldPointer'
 import { scorerApi } from '../../platform/scoringRunner'
 import {
   openScoringBrowser,
-  requestList,
+  type StrayRequests,
+  strayRequests,
   type WatchOptions
 } from '../scoringPage'
 import { enabled, type WebScorer, webScorer } from '../webScorer'
@@ -37,7 +38,7 @@ export interface FieldScorer {
    * The API writes the page sent that are no save (`unexpectedWrite`);
    * needs `observeNetwork`.
    */
-  unexpected: string[]
+  unexpected: StrayRequests
   /** The scorer's API client, signed in once and kept. */
   api: () => Promise<TeamStationClient>
 }
@@ -133,20 +134,18 @@ export async function openFieldScorer(
   })
   const { m } = session
   page.setDefaultTimeout(STEP_MS)
-  const unexpected = requestList<string>(options, '`unexpected`')
-  // Counted from the scoring screen on: the sign-in form's own posts are
-  // how the scorer got there, not the screen's writes.
-  let scoring = false
-  if (observeNetwork === true)
-    page.on('request', request => {
-      const url = new URL(request.url())
-      if (scoring && unexpectedWrite(request.method(), url.pathname))
-        unexpected.push(`${request.method()} ${url.pathname}`)
-    })
+  const unexpected = strayRequests(
+    session,
+    options,
+    '`unexpected`',
+    unexpectedWrite
+  )
   const scorer = webScorer(session, ctx.stack.origin, { page, observeNetwork })
   await scorer.go('/')
   await ctx.signIn('scorer', m)
-  scoring = true
+  // Counted from the scoring screen on: the sign-in form's own posts are
+  // how the scorer got there, not the screen's writes.
+  await unexpected.begin()
   await scorer.go(`/games/${game}/score`)
   await page.waitForSelector('canvas[data-field-ready="true"]', {
     timeout: 60000

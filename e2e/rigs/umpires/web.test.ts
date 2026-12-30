@@ -8,6 +8,7 @@ import { describe, it } from 'mocha'
 
 import { masonPage } from '../../core/masonPage'
 import { pageGap, RESIZE_GAP } from '../../core/meshSession'
+import { networkLog } from '../../core/networkLog'
 import { BlockedError } from '../../core/result'
 import type { WebSession } from '../../core/spec'
 import {
@@ -184,6 +185,7 @@ export function meshSession(
 ): MeshSession {
   return {
     ...web,
+    network: networkLog(web.m, { bodies: true }),
     get page(): WebSession['page'] {
       throw new BlockedError(pageGap(specId))
     },

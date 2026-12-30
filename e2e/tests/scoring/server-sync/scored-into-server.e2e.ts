@@ -183,8 +183,8 @@ class Page {
     return this.real.$$.bind(this.real)
   }
 
-  get waitForResponse(): WebScorer['page']['waitForResponse'] {
-    return this.real.waitForResponse.bind(this.real)
+  get network(): WebScorer['session']['network'] {
+    return this.scorer.session.network
   }
 
   /** Loads the page again, as the browser's reload does. */
@@ -1415,7 +1415,7 @@ export default defineHarness({
       const gameId = fixture.games[0]
       // Each created player is read from the server's answer.
       const page = await openAs(run.scorer, `/games/${gameId}`, {
-        observeNetwork: true
+        observeNetwork: 'bodies'
       })
       /** A persisted team player created on the side the roster sheet shows. */
       const createPlayer = async (
@@ -1425,18 +1425,17 @@ export default defineHarness({
         await click(page, 'Create Player')
         await page.locator('[aria-label="First Name"]').fill(first)
         await page.locator('[aria-label="Last Name"]').fill(last)
-        const response = page.waitForResponse(
-          response =>
-            response.request().method() === 'POST' &&
-            new URL(response.url()).pathname.endsWith('/roster-players')
-        )
+        const since = await page.network.mark()
         await click(page, 'Create Player')
         await page.waitForSelector('[aria-label="First Name"]', {
           hidden: true
         })
-        const created = await response
-        expect(created.status()).equals(201)
-        return (await created.json()) as RosterEntry
+        const created = await page.network.waitForResponse(
+          { url: '/roster-players', method: 'POST' },
+          { since, need: 'body' }
+        )
+        expect(created.response.status).equals(201)
+        return page.network.json(created) as RosterEntry
       }
       const menuItemDisabled = async (label: string): Promise<boolean> =>
         await page.$eval(

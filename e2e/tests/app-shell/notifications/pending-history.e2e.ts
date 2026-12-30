@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { expect } from 'chai'
 
 import type { Notification } from '../../../../src/common/notifications'
-import { NETWORK_LOG_GAP, pageFor } from '../../../core/masonGap'
+import type { NetworkLog } from '../../../core/networkLog'
 import { eventually, readJson } from '../../../core/readback'
 import { defineE2e, type E2eContext, type WebSession } from '../../../core/spec'
 import { recordScreen } from '../../../core/video'
@@ -295,6 +295,59 @@ async function lastCardShadow(ctx: E2eContext): Promise<void> {
   await session.close()
 }
 
+/** The page's notification reads so far, from its browser's network log. */
+interface InboxReads {
+  /** Those that ended, each with the time from its request to its end. */
+  timings: Array<{
+    path: string
+    /** Its query parameters, by name alone. */
+    asks: string[]
+    ms: number
+    status: number
+  }>
+  failures: string[]
+  /** How many are still running. */
+  active: number
+}
+
+/** The names of an address's query parameters: a cursor's value is no log's business. */
+function asksOf(url: string): string[] {
+  return [...new URL(url, 'https://x.test').searchParams.keys()]
+}
+
+async function inboxReads(
+  network: NetworkLog,
+  wanted: (path: string) => boolean
+): Promise<InboxReads> {
+  const sent = await network.exchanges(
+    {
+      url: PENDING,
+      method: 'GET',
+      where: request => wanted(new URL(request.url).pathname)
+    },
+    { need: 'finished' }
+  )
+  const found: InboxReads = { timings: [], failures: [], active: 0 }
+  for (const { path, url, response, failed } of sent)
+    if (failed != null) found.failures.push(String(failed.errorText))
+    else if (response?.finished === true) {
+      const ms = response.timing?.finishedMs
+      if (ms == null) throw new Error(`Mason gave no time for ${path}`)
+      found.timings.push({
+        path,
+        asks: asksOf(url),
+        ms: Math.round(ms),
+        status: response.status
+      })
+    } else found.active++
+  return found
+}
+
+/** For the run's log only: what could not be read is said in its place. */
+function unread(error: unknown): { unread: string } {
+  return { unread: String(error) }
+}
+
 export default defineE2e({
   id: 'app-shell/notifications/pending-history',
   title: 'Resolved history leaves Pending and the bell responsive',
@@ -330,49 +383,13 @@ export default defineE2e({
       try {
         for (const role of ['small', 'empty', 'paged']) {
           await clearSignInLimits(ctx)
-          const session = await ctx.browser(PHONE_WINDOW)
-          const requests = new Map<
-            string,
-            { path: string; at: number; status?: number }
-          >()
-          const timings: Array<{ path: string; ms: number; status: number }> =
-            []
-          const failures: string[] = []
-          const active = new Set<string>()
-          const cdp = await pageFor(session, NETWORK_LOG_GAP).createCDPSession()
-          await cdp.send('Network.enable')
-          cdp.on('Network.requestWillBeSent', event => {
-            const url = new URL(event.request.url)
-            if (
-              event.request.method === 'GET' &&
-              (url.pathname === PENDING ||
-                url.pathname === `${PENDING}/summary`)
-            ) {
-              active.add(event.requestId)
-              requests.set(event.requestId, {
-                path: url.pathname + url.search,
-                at: event.timestamp
-              })
-            }
+          const session = await ctx.browser(PHONE_WINDOW, {
+            observeNetwork: true
           })
-          cdp.on('Network.responseReceived', event => {
-            const request = requests.get(event.requestId)
-            if (request != null) request.status = event.response.status
-          })
-          cdp.on('Network.loadingFinished', event => {
-            active.delete(event.requestId)
-            const request = requests.get(event.requestId)
-            if (request != null)
-              timings.push({
-                path: request.path,
-                ms: Math.round((event.timestamp - request.at) * 1000),
-                status: request.status ?? 0
-              })
-          })
-          cdp.on('Network.loadingFailed', event => {
-            active.delete(event.requestId)
-            if (requests.has(event.requestId)) failures.push(event.errorText)
-          })
+          const history = async (): Promise<InboxReads> =>
+            await inboxReads(session.network, path =>
+              [PENDING, `${PENDING}/summary`].includes(path)
+            )
           try {
             await session.m.openLink({ link: `${ctx.stack.origin}/` })
             await ctx.signIn(role, session.m)
@@ -446,7 +463,7 @@ export default defineE2e({
                 ]
               })
               await eventually(async () => {
-                expect(active.size).equals(0)
+                expect((await history()).active).equals(0)
               })
               await session.m.tapOn({ text: 'Account, .*' })
               await session.m.tapOn(menuRow('Account'))
@@ -477,7 +494,9 @@ export default defineE2e({
                 await session.m.scroll({ direction: 'DOWN' })
               }
               expect(
-                timings.some(row => row.path.includes('cursor=')),
+                (await history()).timings.some(row =>
+                  row.asks.includes('cursor')
+                ),
                 'the browser fetched its second page'
               ).equals(true)
               const next = (await readJson(
@@ -500,15 +519,23 @@ export default defineE2e({
               })
             }
             await eventually(async () => {
+              const { active, timings } = await history()
+              expect(active, 'all observed notification reads finished').equals(
+                0
+              )
               expect(
-                active.size,
-                'all observed notification reads finished'
-              ).equals(0)
-              expect(timings.some(row => row.path === PENDING)).equals(true)
+                timings.some(
+                  row => row.path === PENDING && row.asks.length === 0
+                )
+              ).equals(true)
               expect(
-                timings.some(row => row.path === `${PENDING}/summary`)
+                timings.some(
+                  row =>
+                    row.path === `${PENDING}/summary` && row.asks.length === 0
+                )
               ).equals(true)
             })
+            const { timings, failures } = await history()
             expect(
               failures,
               'no failed first request hidden by retries'
@@ -524,7 +551,11 @@ export default defineE2e({
             throw error
           } finally {
             lines.push(
-              JSON.stringify({ role, resolved: 1000, timings, failures })
+              JSON.stringify({
+                role,
+                resolved: 1000,
+                ...(await history().catch(unread))
+              })
             )
             await session.close()
           }
@@ -544,49 +575,11 @@ export default defineE2e({
       try {
         for (const role of ['sent', 'history', 'information', 'inaccessible']) {
           await clearSignInLimits(ctx)
-          const session = await ctx.browser(PHONE_WINDOW)
-          const timings: Array<{ path: string; ms: number; status: number }> =
-            []
-          const pending = new Map<
-            string,
-            { path: string; at: number; status: number }
-          >()
-          const failures: string[] = []
-          const cdp = await pageFor(session, NETWORK_LOG_GAP).createCDPSession()
-          await cdp.send('Network.enable')
-          cdp.on('Network.requestWillBeSent', event => {
-            const url = new URL(event.request.url)
-            if (
-              event.request.method === 'GET' &&
-              url.pathname.startsWith(PENDING)
-            )
-              pending.set(event.requestId, {
-                path: url.pathname + url.search,
-                at: event.timestamp,
-                status: 0
-              })
+          const session = await ctx.browser(PHONE_WINDOW, {
+            observeNetwork: true
           })
-          cdp.on('Network.responseReceived', event => {
-            const row = pending.get(event.requestId)
-            if (row != null) row.status = event.response.status
-          })
-          cdp.on('Network.loadingFinished', event => {
-            const row = pending.get(event.requestId)
-            if (row != null) {
-              timings.push({
-                path: row.path,
-                status: row.status,
-                ms: Math.round((event.timestamp - row.at) * 1000)
-              })
-              pending.delete(event.requestId)
-            }
-          })
-          cdp.on('Network.loadingFailed', event => {
-            if (pending.has(event.requestId)) {
-              failures.push(event.errorText)
-              pending.delete(event.requestId)
-            }
-          })
+          const history = async (): Promise<InboxReads> =>
+            await inboxReads(session.network, path => path.startsWith(PENDING))
           try {
             await session.m.openLink({ link: ctx.stack.origin + '/' })
             await ctx.signIn(role, session.m)
@@ -615,14 +608,16 @@ export default defineE2e({
                 JSON.stringify({
                   role,
                   kind: 'authenticated-http',
-                  query,
+                  asks: asksOf(PENDING + query),
                   ms,
                   items: value.items.length,
                   hasPending: value.hasPending,
                   nextCursor: value.nextCursor != null
                 })
               )
-              expect(ms, role + query).lessThan(5000)
+              expect(ms, [role, ...asksOf(PENDING + query)].join(' ')).lessThan(
+                5000
+              )
               const summary = (await readJson(
                 ctx.stack.origin,
                 PENDING + '/summary',
@@ -692,15 +687,12 @@ export default defineE2e({
                 })
                 await eventually(async () => {
                   expect(
-                    timings.some(row => {
-                      const params = new URL(row.path, ctx.stack.origin)
-                        .searchParams
-                      return (
-                        params.has('cursor') &&
-                        params.has('sent') === (mode === 'Sent') &&
-                        params.has('history') === (mode === 'History')
-                      )
-                    })
+                    (await history()).timings.some(
+                      ({ asks }) =>
+                        asks.includes('cursor') &&
+                        asks.includes('sent') === (mode === 'Sent') &&
+                        asks.includes('history') === (mode === 'History')
+                    )
                   ).equals(true)
                 })
               }
@@ -714,8 +706,9 @@ export default defineE2e({
               expect(late.nextCursor).equals(null)
             }
             await eventually(async () => {
-              expect(pending.size).equals(0)
+              expect((await history()).active).equals(0)
             })
+            const { timings, failures } = await history()
             expect(failures).deep.equals([])
             for (const row of timings) {
               expect(row.status, row.path).equals(200)
@@ -726,8 +719,7 @@ export default defineE2e({
               JSON.stringify({
                 role,
                 kind: 'browser-network',
-                timings,
-                failures
+                ...(await history().catch(unread))
               })
             )
             await session.close()

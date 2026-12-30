@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 
+import { parseConsoleLogs } from '../../../core/invariants'
+import { sentAmong } from '../../../core/networkLog'
 import { signInOnAnySurface } from '../../../core/signIn'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import type { HTTPResponse } from '../../../core/web'
 import {
   apiGet,
   bodyText,
@@ -29,8 +30,8 @@ const NEEDS = 'Chat needs WebAssembly'
 
 /** What a fresh browser of B's saw: the module asked for, and the console. */
 interface Watched {
-  moduleRequests: string[]
-  console: string[]
+  moduleRequests: () => Promise<string[]>
+  console: () => Promise<string[]>
 }
 
 /** Whether the page's `ts-chat` database holds any key material. */
@@ -93,26 +94,35 @@ async function freshB(
     prepare?: (device: Device['session']) => Promise<void>
   } = {}
 ): Promise<{ device: Device; watched: Watched }> {
-  const watched: Watched = { moduleRequests: [], console: [] }
   const device = await devices.device('B', 1, {
     signedIn: false,
     emulation: {
       observeNetwork: true,
       ...(options.beforeLoad == null ? {} : { beforeLoad: options.beforeLoad })
     },
-    prepare: async session => {
-      session.page.on('request', request => {
-        if (request.url().includes('chat-crypto'))
-          watched.moduleRequests.push(request.url())
-      })
-      session.page.on('console', message => {
-        watched.console.push(message.text())
-      })
-      await options.prepare?.(session)
-    }
+    prepare: options.prepare
   })
   await signInOnAnySurface(device.m, devices.world.people.B)
-  return { device, watched }
+  const { m, session } = device
+  return {
+    device,
+    watched: {
+      moduleRequests: async () => {
+        const sent = await sentAmong(
+          session.network,
+          { url: 'chat-crypto' },
+          '/api/'
+        )
+        return sent.map(({ path }) => path)
+      },
+      console: async () => {
+        const { data } = await m.getConsoleLogs({ output: 'pageConsole' })
+        // No log is not an empty one.
+        if (data == null) throw new Error('Mason answered no console log')
+        return parseConsoleLogs(data).map(({ message }) => String(message))
+      }
+    }
+  }
 }
 
 /**
@@ -148,7 +158,10 @@ async function noWebAssembly(ctx: HarnessContext): Promise<void> {
       await devices.shot(page, `no-wasm-${name}`)
       check(true, `${path} says "${NEEDS}"`)
     }
-    check(watched.moduleRequests.length === 0, 'the module was never asked for')
+    check(
+      (await watched.moduleRequests()).length === 0,
+      'the module was never asked for'
+    )
     check(!(await hasKeyDatabase(page)), 'no chat key material after Chat')
     check(
       (await liveDevices(page)) === devicesBefore,
@@ -207,32 +220,14 @@ async function badModule(
   how: 'altered' | 'missing'
 ): Promise<void> {
   const world = await chatWorld(ctx)
-  await withDevices(ctx, world, `bad-module-${how}`, async devices => {
+  const steps = async (devices: Devices): Promise<void> => {
     const checks: string[] = []
     const check = (ok: boolean, what: string): void => {
       assert(ok, what)
       checks.push(`ok ${what}`)
     }
-    let diagnosticRefused = false
     const { device: page, watched } = await freshB(devices, {
       prepare: async session => {
-        const read = async (response: HTTPResponse): Promise<void> => {
-          // On the API's own path, under the app's origin.
-          if (new URL(response.url()).pathname !== '/api/v1/logs') return
-          const sent = await response.request().fetchPostData()
-          const body = JSON.parse(sent ?? '{}') as {
-            source?: string
-            lines?: Array<{ data?: { reason?: string } }>
-          }
-          diagnosticRefused =
-            response.status() === 404 &&
-            body.source === 'chatCore-web' &&
-            body.lines?.some(line => line.data?.reason === 'fetchFailed') ===
-              true
-        }
-        session.page.on('response', response => {
-          read(response).catch(() => undefined)
-        })
         await session.m.mockNetwork({
           url: 'chat-crypto',
           response:
@@ -252,12 +247,32 @@ async function badModule(
     await devices.shot(page, `no-wasm-bad-module-${how}`)
     check(true, `the ${how} module: "${NEEDS}"`)
     check(
-      watched.console.some(line => line.includes('fetchFailed')),
+      (await watched.console()).some(line => line.includes('fetchFailed')),
       `the ${how} module: fetchFailed in the console`
     )
     await until(
       `the ${how} module's diagnostic tolerates the removed endpoint`,
-      () => diagnosticRefused
+      async () => {
+        // On the API's own path, under the app's origin.
+        const posted = await page.session.network.exchanges({
+          url: '/api/v1/logs',
+          where: request =>
+            new URL(request.url).pathname === '/api/v1/logs' &&
+            request.postData != null
+        })
+        return posted.some(entry => {
+          const body = page.session.network.postJson(entry) as {
+            source?: string
+            lines?: Array<{ data?: { reason?: string } }>
+          }
+          return (
+            entry.response?.status === 404 &&
+            body.source === 'chatCore-web' &&
+            body.lines?.some(line => line.data?.reason === 'fetchFailed') ===
+              true
+          )
+        })
+      }
     )
     check(
       true,
@@ -272,7 +287,9 @@ async function badModule(
       ctx.artifact(`bad-module-${how}.txt`),
       checks.join('\n') + '\n'
     )
-  })
+  }
+  // Nothing here is hovered, so the page needs no script of a mouse's.
+  await withDevices(ctx, world, `bad-module-${how}`, steps, { hovers: false })
 }
 
 export default defineHarness({

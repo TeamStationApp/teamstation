@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- changed: Test infrastructure: the runner uses Mason's 2.14.1 client, and a browser test reads what the page asked for, what it was answered and what its sockets carried from Mason's network log, so the tests that were waiting for that log run on the shared mesh browsers
 - changed: On the Roster tab of a game's rosters, the players' cards stand as far apart as on the Lineup tab beside it, with the same margins at the sides
 - changed: A notice over the open rosters sheet lies over its bottom and moves nothing under it; Back, Cancel, the microphone and Save Rosters stand clear above it
 - fixed: The rosters sheet leaves no empty gap above the players when there is no next batter to choose
@@ -18,6 +19,7 @@
 - fixed: A save made after a few quiet seconds no longer fails now and then because its connection to the server had just closed
 - changed: Tests: the pictures of the app's button icons are compared on the shared Mason browsers too, each with a reference picture of its own
 - changed: Tests: the people in the display name pictures have a team or a role under their names, a league's has staff, and an event's hours are drawn in one time zone
+- fixed: Tests: the test that merging two accounts reads no more as the database grows waits until the database has tidied its tables before it counts, and names what held that up if it never does, instead of failing now and then
 - fixed: Tests: the check of two players with the same short name reads them on their division's People tab, since a league's lists its admins and staff only
 - fixed: Tests: the tests of a live recording through a reconnect wait for each stand-in recorder to be gone before they remove its folder, instead of failing on a busy test machine
 - fixed: Tests: the tests that swapping sides, leaving and tagging never wait for the server while scoring count only what the app waits for, instead of failing on a busy test machine
@@ -40,10 +42,13 @@
 - fixed: Tests: the tests' steady clock draws a frame that falls due just as a wait ends, instead of putting it off, for good when each wait is as long as a frame
 - fixed: Tests: the chat spotlight's fades, eases and deferred actions, and its slow inbox read, are checked on the tests' own clock, instead of failing on a busy test machine
 - fixed: Tests: fades, slides, notices and pages held in place are checked on the tests' own clock, instead of failing on a busy test machine
+- fixed: Tests: the fades and slides of the practice preview, Home, a season's page, the scorer's runner pop-ups, the umpires' division order and a list that cross-fades are checked on the tests' own clock, instead of failing on a busy test machine
 - fixed: Tests: a test that runs out of time fails alone, because the next one waits up to 30 seconds for it to end, so a failing gate shows that one failure instead of hundreds after it
+- fixed: Tests: the tests of a chart closing over the chat, of how long a notice waits its turn while scoring offline, of opening a game with every request held, of the Sort grip's slide and of the broadcast queue no longer depend on the machine's speed, instead of failing on a busy test machine
+- fixed: Tests: some of the chat's tests of keeping a reader's place and of holding a message no longer fail on a busy test machine
 - fixed: In the phone apps, buttons draw their icons whole, instead of losing a sliver off the bottom of icons such as Share and the settings gear
 - changed: On the web, what fades in place of something else, such as an icon, a label or a message, slows to a stop instead of fading at a constant rate
-- changed: Test infrastructure: the runner uses Mason's 2.14.0 client, and a test can set reduced motion and a phone's safe-area insets on a shared mesh browser through Mason's own emulation; a test that also reads the page's network log stays blocked until Mason releases one
+- changed: Test infrastructure: a test can set reduced motion and a phone's safe-area insets on a shared mesh browser through Mason's own emulation
 - changed: A single notice eases as it changes: from loading to its words, an answer's buttons going, an error opening and closing, its status word and a device approval's code and buttons; a button on its way out takes no press
 - changed: Notifications fades from one list to another, and from Loading to the first page, and eases a device approval's actions and the pressed Pending, Sent or History pill; a card's pressed button keeps its width while it works, so the one beside it stays where it was
 - fixed: Notifications says its title once: on the page, and in the header only after the page has scrolled past it

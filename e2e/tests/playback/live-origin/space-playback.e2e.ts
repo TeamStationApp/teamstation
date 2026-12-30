@@ -5,7 +5,6 @@ import { expect } from 'chai'
 
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import type { HTTPResponse } from '../../../core/web'
 import {
   endLiveStream,
   type LiveCamera,
@@ -164,22 +163,10 @@ async function chrome(ctx: HarnessContext): Promise<void> {
   const s = await start(ctx, 75)
   await servedFromTheSpace(s)
   const origin = ctx.stack.origin.replace(/\/+$/, '')
-  const { m, page } = await ctx.browser(
+  const { m, network } = await ctx.browser(
     { width: 1280, height: 720 },
     { h264: true, observeNetwork: true }
   )
-  const seen: Seen[] = []
-  page.on('response', (response: HTTPResponse) => {
-    const request = response.request()
-    const url = new URL(request.url())
-    seen.push({
-      method: request.method(),
-      host: url.host,
-      path: url.pathname,
-      status: response.status(),
-      range: request.headers().range
-    })
-  })
   const viewerToken = await apiToken(s.api, s.viewer)
   await sessionOnBrowser(m, origin, viewerToken)
   await m.openLink({
@@ -235,6 +222,23 @@ async function chrome(ctx: HarnessContext): Promise<void> {
     await m.stopRecording({ path: film })
   }
 
+  const seen: Seen[] = (await network.exchanges({ url: '' })).flatMap(
+    ({ method, path, url, request, response }) => {
+      if (response == null) return []
+      const range = Object.entries(request.headers ?? {}).find(
+        ([name]) => name.toLowerCase() === 'range'
+      )
+      return [
+        {
+          method,
+          host: new URL(url).host,
+          path,
+          status: response.status,
+          range: range?.[1]
+        }
+      ]
+    }
+  )
   const playlist = `/api/v1/videos/${s.camera.videoId}/hls/index.m3u8`
   const stackHost = new URL(origin).host
   const players = seen.filter(

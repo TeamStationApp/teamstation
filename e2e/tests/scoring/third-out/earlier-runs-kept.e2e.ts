@@ -73,7 +73,8 @@ export default defineHarness({
               const summary = await f.read<string>(
                 `document.querySelector('[aria-label*="Owls "]').getAttribute('aria-label')`
               )
-              expect(f.unexpected, f.unexpected.join(', ')).deep.equals([])
+              const stray = await f.unexpected()
+              expect(stray, stray.join(', ')).deep.equals([])
               expect(summary).includes('Owls 1 · Hawks 0')
             }
           },
