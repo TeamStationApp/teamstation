@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- added: In the Auto-Scheduler's preview, a game can be added to a group of divisions: Add game lists each group under the divisions, and then the teams of all of its divisions
+- changed: Add game's lists of divisions, teams and fields open as full pages that scroll, with long names shown whole
 - changed: In the Auto-Scheduler's preview, each game shows when it starts and ends in a short form, such as 9 - 11 AM, and does the same for the time at a field in another time zone
 - added: Test infrastructure: an end-to-end test leaves the phone app while a live game, a recording, the full-screen angles and the home card play, comes back, and checks the picture plays on from where it stopped, or stays paused if it was
 - changed: Test infrastructure: the runner uses Mason's 2.15.0 client and resizes a shared browser's page, so tests that change the window's size run there instead of being skipped

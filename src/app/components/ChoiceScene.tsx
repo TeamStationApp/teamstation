@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useId } from 'react'
 import { ScrollView, Text, View } from 'react-native'
 
 import { useInsets } from '../platform/safeArea'
@@ -9,14 +9,23 @@ import { ListRow } from './ListRow'
 import { Modal } from './Modal'
 import { RadioMark } from './RadioMark'
 
+interface PageChoice {
+  id: string
+  label: string
+  /** A line under the label, read whole, which a screen reader says after it. */
+  detail?: string
+  selected: boolean
+  onPress: () => void
+}
+
 export interface ChoicePageProps {
   title: string
-  choices: Array<{
-    id: string
-    label: string
-    selected: boolean
-    onPress: () => void
-  }>
+  choices: PageChoice[]
+  /**
+   * Lets a label wrap rather than end in an ellipsis: for names that may
+   * differ only past the first line, such as two fields of one venue.
+   */
+  wraps?: boolean
   onClose: () => void
   /** The card's, and with `-cancel` after it the Cancel action's. */
   testID?: string
@@ -50,6 +59,7 @@ export function ChoiceScene({
 export function ChoicePage({
   title,
   choices,
+  wraps = false,
   onClose,
   testID
 }: ChoicePageProps): React.ReactElement {
@@ -94,12 +104,10 @@ export function ChoicePage({
       >
         <ListCard testID={testID}>
           {choices.map(c => (
-            <ListRow
+            <ChoiceRow
               key={c.id}
-              title={c.label}
-              accessibilityLabel={c.label}
-              selected={c.selected}
-              end={<RadioMark on={c.selected} />}
+              choice={c}
+              wraps={wraps}
               onPress={() => {
                 onClose()
                 c.onPress()
@@ -109,5 +117,33 @@ export function ChoicePage({
         </ListCard>
       </ScrollView>
     </View>
+  )
+}
+
+function ChoiceRow({
+  choice,
+  wraps,
+  onPress
+}: {
+  choice: PageChoice
+  wraps: boolean
+  onPress: () => void
+}): React.ReactElement {
+  const { label, detail, selected } = choice
+  const detailID = useId()
+  return (
+    <ListRow
+      title={label}
+      titleNumberOfLines={wraps ? 0 : undefined}
+      accessibilityLabel={label}
+      accessibilityHint={detail}
+      describedBy={detail == null ? undefined : detailID}
+      subtitle={detail}
+      subtitleID={detailID}
+      subtitleNumberOfLines={0}
+      selected={selected}
+      end={<RadioMark on={selected} />}
+      onPress={onPress}
+    />
   )
 }
