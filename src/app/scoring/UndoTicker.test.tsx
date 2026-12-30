@@ -13,7 +13,13 @@ import {
   SceneShownProvider
 } from '../components/sceneShown'
 import { resetMotionPreference } from '../components/useMotionPreference'
-import { inWindow, UndoTicker, WordTicker } from './UndoTicker'
+import {
+  inWindow,
+  type LinePlace,
+  LinePlaceContext,
+  UndoTicker,
+  WordTicker
+} from './UndoTicker'
 
 const query = AccessibilityInfo.isReduceMotionEnabled
 const subscribe = AccessibilityInfo.addEventListener
@@ -206,6 +212,49 @@ describe('undo ticker', () => {
     AccessibilityInfo.isReduceMotionEnabled = query
     AccessibilityInfo.addEventListener = subscribe
     resetMotionPreference()
+  })
+
+  it('has a copy of a line stand where the line is, which waits there', async () => {
+    const words: LinePlace['words'] = { current: undefined }
+    const live: LinePlace = { words, is: 'live' }
+    const held: LinePlace = { words, is: 'held' }
+    const over: LinePlace = { words, is: 'copy' }
+    const line = (place: LinePlace, testID: string): React.ReactElement => (
+      <LinePlaceContext.Provider value={place}>
+        <UndoTicker
+          text={WORDS}
+          enabled
+          style={{ fontSize: 12 }}
+          testID={testID}
+        />
+      </LinePlaceContext.Provider>
+    )
+    const view = (place: LinePlace, copied: boolean): React.ReactElement => (
+      <>
+        {line(place, 'ticker')}
+        {copied && line(over, 'copy')}
+      </>
+    )
+    const copyAt = (): string => part('copy-motion').style.transform
+    // One that has not moved has its copy at the start too.
+    await draw(view(live, true), true)
+    expect(copyAt()).equals('')
+    await draw(view(live, false), true)
+    await measure(100, 220)
+    await after(1000)
+    expect(await after(1000)).closeTo(-24, 0.5)
+    await draw(view(held, true), true)
+    const stands = at()
+    expect(stands).closeTo(-24, 0.5)
+    expect(copyAt()).equals(part('ticker-motion').style.transform)
+    await after(1000)
+    expect(await after(1000)).equals(stands)
+    expect(copyAt()).equals(part('ticker-motion').style.transform)
+    // It goes on from there, and its copy stays.
+    await draw(view(live, true), true)
+    await after(1000)
+    expect(await after(1000)).lessThan(stands - 20)
+    expect(copyAt()).equals(`translateX(${stands}px)`)
   })
 
   it('knows a box in the window from one beside or past it', () => {

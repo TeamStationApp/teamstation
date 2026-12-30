@@ -783,62 +783,53 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
               </ActiveView>
             )}
 
-            {tab === 'team' && (
-              <>
-                <PeopleList
-                  people={roster}
-                  kept={rosterRead ? TEAM_KEPT : undefined}
-                  adds={
-                    rosterRead
-                      ? {
-                          ...(onAddPeople == null
-                            ? {}
-                            : peopleAdds(team.name, onAddPeople)),
-                          ...(onAddPlayer == null
-                            ? {}
-                            : {
-                                player: {
-                                  label: lstrings.people_add_player,
-                                  accessibilityLabel: sprintf(
-                                    lstrings.people_add_player_to,
-                                    team.name
-                                  ),
-                                  onPress: () => {
-                                    setChoosingPlayer(true)
-                                  }
-                                }
-                              })
+            {tab === 'team' && rosterRead && (
+              // Refused on a later read, the list goes whole, in that render.
+              <PeopleList
+                people={roster}
+                kept={TEAM_KEPT}
+                adds={{
+                  ...(onAddPeople == null
+                    ? {}
+                    : peopleAdds(team.name, onAddPeople)),
+                  ...(onAddPlayer == null
+                    ? {}
+                    : {
+                        player: {
+                          label: lstrings.people_add_player,
+                          accessibilityLabel: sprintf(
+                            lstrings.people_add_player_to,
+                            team.name
+                          ),
+                          onPress: () => {
+                            setChoosingPlayer(true)
+                          }
                         }
-                      : undefined
-                  }
-                  onOpen={person => {
-                    // A player has a page, for anybody who may see it: a
-                    // non-member is answered `404` there, so their rows open
-                    // nothing. Your own other row opens your profile even
-                    // when you do not manage people. Anybody else's does, for
-                    // the team's administrators, coaches and assistants.
-                    if (
-                      person.isPlayer &&
-                      !nonMemberView &&
-                      onOpenPlayer != null
-                    )
-                      return () => {
-                        onOpenPlayer(person.userId, person.shortName, {
-                          onTeam: team.id
-                        })
-                      }
-                    if (
-                      !nonMemberView &&
-                      onOpenPerson != null &&
-                      (person.self || managesPeople)
-                    )
-                      return () => {
-                        onOpenPerson(person.userId, person.shortName, team.id)
-                      }
-                    return undefined
-                  }}
-                />
-              </>
+                      })
+                }}
+                onOpen={person => {
+                  // A player has a page, for anybody who may see it: a
+                  // non-member is answered `404` there, so their rows open
+                  // nothing. Your own other row opens your profile even
+                  // when you do not manage people. Anybody else's does, for
+                  // the team's administrators, coaches and assistants.
+                  if (person.isPlayer && !nonMemberView && onOpenPlayer != null)
+                    return () => {
+                      onOpenPlayer(person.userId, person.shortName, {
+                        onTeam: team.id
+                      })
+                    }
+                  if (
+                    !nonMemberView &&
+                    onOpenPerson != null &&
+                    (person.self || managesPeople)
+                  )
+                    return () => {
+                      onOpenPerson(person.userId, person.shortName, team.id)
+                    }
+                  return undefined
+                }}
+              />
             )}
 
             {tab === 'stats' && (
