@@ -1,10 +1,13 @@
 import { expect } from 'chai'
 import { beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
-import { AppState } from 'react-native'
+import { AppState, StatusBar } from 'react-native'
 
 import type { AttachmentRef } from '../../common/chatContent'
 import { lstrings } from '../locales/strings'
+import { changeTheme } from '../theme/ThemeContext'
+import { tsBallpark } from '../theme/tsBallpark'
+import { tsDark } from '../theme/tsDark'
 import { chatHold, type HoldDoubt } from './chatHold'
 import { ChatMediaViewer, type ChatMediaViewerProps } from './ChatMediaViewer'
 import {
@@ -22,6 +25,7 @@ import {
   render,
   sizes,
   step,
+  unmount,
   watch,
   watchUntil
 } from './chatMotion.test.helpers'
@@ -292,6 +296,12 @@ describe('a photo or video full screen', () => {
     // Its tile stands empty meanwhile.
     expect(tileOf('field.jpg').parentElement!.style.opacity).equals('0')
     expect(document.activeElement).equals(get('chat-viewer-back'))
+    expect(
+      [...get('chat-viewer-back').querySelectorAll<HTMLElement>('*')].map(
+        node => getComputedStyle(node).fontSize
+      ),
+      'the chevron of a header'
+    ).includes('40px')
 
     const back = await frames(
       () => (viewer() == null ? undefined : frame()),
@@ -308,6 +318,58 @@ describe('a photo or video full screen', () => {
     expect(viewer()).equals(undefined)
     expect(tileOf('field.jpg').parentElement!.style.opacity).equals('')
     expect(document.activeElement).equals(tileOf('field.jpg'))
+  })
+
+  it('has the clock over it drawn against its own page, from its opening to its closing', async () => {
+    interface Fiber {
+      elementType?: unknown
+      memoizedProps?: { barStyle?: string }
+      child?: Fiber | null
+      sibling?: Fiber | null
+      stateNode?: { current?: Fiber }
+    }
+    const bars = (): Array<string | undefined> => {
+      const found: Array<string | undefined> = []
+      const look = (fiber: Fiber | null | undefined): void => {
+        for (let at = fiber; at != null; at = at.sibling) {
+          if (at.elementType === StatusBar)
+            found.push(at.memoizedProps?.barStyle)
+          look(at.child)
+        }
+      }
+      for (const node of document.body.children) {
+        const key = Object.keys(node).find(name =>
+          name.startsWith('__reactContainer')
+        )
+        if (key != null)
+          look(
+            // A root that was taken down leaves none.
+            (node as unknown as Record<string, Fiber | null>)[key]?.stateNode
+              ?.current
+          )
+      }
+      return found
+    }
+    for (const [theme, style] of [
+      [tsDark, 'light-content'],
+      [tsBallpark, 'dark-content']
+    ] as const) {
+      await act(async () => {
+        changeTheme(theme)
+      })
+      await shown([file('field')])
+      expect(bars()).deep.equals([])
+      await press(tileOf('field.jpg'))
+      expect(bars(), 'nothing is there yet').deep.equals([])
+      await pictures()
+      await step(30)
+      expect(bars()).deep.equals([style])
+      await watch(() => undefined, 420)
+      await press(get('chat-viewer-back'))
+      expect(bars(), 'as it leaves').deep.equals([])
+      await gone()
+      await unmount()
+    }
   })
 
   it('says who sent it and when, over the message’s words, on every page', async () => {
