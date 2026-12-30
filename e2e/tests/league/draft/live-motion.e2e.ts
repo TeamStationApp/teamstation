@@ -59,6 +59,12 @@ const SEARCH_FIELD = ['Clear search', 'close', 'search-field-input']
  * so its highlight is skipped in the checks it enters in.
  */
 const PILL_FILL = ['segmented-pill-fill']
+/**
+ * The history's own pills draw the highlight at no width too, until their
+ * strip is measured: older than this branch. The first pick brings them in
+ * with the section, so it is skipped in that check alone.
+ */
+const TEAM_PILL = ['glass-tab-pill']
 const SEARCH = '[data-testid="draft-player-search"] input'
 /**
  * A pressed `Button` swaps its label for its spinner, and back, in one
@@ -224,6 +230,18 @@ const wentUp = (places: number[]): number => {
   return most
 }
 
+/** The title and the text of the dialog that removes a player. */
+const REMOVE_PLAYER_WORDS = [
+  /^Remove .+ from Age draft\?$/,
+  /^Removing this player also removes/
+]
+
+/** The title and the text of the dialog that removes a team. */
+const REMOVE_TEAM_WORDS = [
+  /^Remove .+ from Age draft\?$/,
+  /^The team will lose its place in the order/
+]
+
 /** Waits until the page's text no longer holds `text`. */
 async function lacks(run: MotionRun, text: string): Promise<void> {
   await until(
@@ -303,7 +321,12 @@ async function turnCard(ctx: HarnessContext): Promise<void> {
           await contains(run.web, '3. ' + first(p[2].name))
         },
         {
-          ignore: dialogClosing('Confirm proxy pick'),
+          ignore: dialogClosing('Confirm proxy pick', [
+            'Confirm pick',
+            `Draft Eagles selects ${p[2].name}.`,
+            /^Confirming reserves this player/,
+            /^Confirm as the league administrator/
+          ]),
           pushedBy: [
             '[data-testid="draft-your-turn-motion"]',
             '[data-testid="draft-pick-history-rows"]',
@@ -444,7 +467,7 @@ async function startSwap(ctx: HarnessContext): Promise<void> {
           await contains(run.web, '6 available · 0 picked')
         },
         {
-          ignore: dialogClosing('Confirm start'),
+          ignore: dialogClosing('Confirm start', ['Start draft?']),
           pushedBy: [
             '[data-testid="draft-setup-block"]',
             '[data-testid="draft-started-block"]',
@@ -484,7 +507,7 @@ async function undo(ctx: HarnessContext): Promise<void> {
         await turnIs(run.web, 2, 'Draft Eagles')
       },
       {
-        ignore: dialogClosing('Confirm undo'),
+        ignore: dialogClosing('Confirm undo', ['Undo latest pick?']),
         pushedBy: [
           '[data-testid="draft-pick-history-rows"]',
           '[data-testid="draft-commands"]'
@@ -503,7 +526,7 @@ async function undo(ctx: HarnessContext): Promise<void> {
         await lacks(run, 'Undo latest pick')
       },
       {
-        ignore: dialogClosing('Confirm undo'),
+        ignore: dialogClosing('Confirm undo', ['Undo latest pick?']),
         pushedBy: [
           '[data-testid="draft-pick-history"]',
           '[data-testid="draft-commands"]'
@@ -585,12 +608,17 @@ async function picks(ctx: HarnessContext): Promise<void> {
         ...stays,
         'Draft settings'
       ])
-      const report = await eased(run, label, async () => {
-        await pickByApi(run.web, board, picked, `picks-${turn}`)
-        await turnIs(run.web, turn + 1, team)
-        await poolRows(run.web, 'available', order.slice(0, -1))
-        await contains(run.web, rowOf(turn, picked))
-      })
+      const report = await eased(
+        run,
+        label,
+        async () => {
+          await pickByApi(run.web, board, picked, `picks-${turn}`)
+          await turnIs(run.web, turn + 1, team)
+          await poolRows(run.web, 'available', order.slice(0, -1))
+          await contains(run.web, rowOf(turn, picked))
+        },
+        { ignore: made.length === 0 ? [...PILL_FILL, ...TEAM_PILL] : [] }
+      )
       made.push(picked)
       await inView(run, [
         poolRow(above),
@@ -766,7 +794,13 @@ async function commands(ctx: HarnessContext): Promise<void> {
         {
           // The closing dialog's own buttons, both under the shared pill
           // button's test id; Pause and Resume have ids of their own.
-          ignore: [...dialogClosing('Confirm pause'), 'settings-pill-button'],
+          ignore: [
+            ...dialogClosing('Confirm pause', [
+              'Pause draft?',
+              /^No team can pick while the draft is paused/
+            ]),
+            'settings-pill-button'
+          ],
           pushedBy: ['[data-testid="draft-commands"]']
         }
       )
@@ -785,7 +819,10 @@ async function commands(ctx: HarnessContext): Promise<void> {
         {
           // The closing dialog's own buttons, both under the shared pill
           // button's test id; Pause and Resume have ids of their own.
-          ignore: [...dialogClosing('Confirm resume'), 'settings-pill-button'],
+          ignore: [
+            ...dialogClosing('Confirm resume', ['Resume draft?']),
+            'settings-pill-button'
+          ],
           pushedBy: ['[data-testid="draft-commands"]']
         }
       )
@@ -819,7 +856,10 @@ async function commands(ctx: HarnessContext): Promise<void> {
           await element(run.web, '[data-testid="draft-turn-block"]', true)
         },
         {
-          ignore: dialogClosing('Confirm finish'),
+          ignore: dialogClosing('Confirm finish', [
+            'Finish draft?',
+            /^\d+ players remain available\.$/
+          ]),
           pushedBy: [
             '[data-testid="draft-started-block"]',
             '[data-testid="draft-turn-block"]',
@@ -1110,7 +1150,7 @@ async function poolRemove(ctx: HarnessContext): Promise<void> {
           )
         },
         {
-          ignore: dialogClosing('Remove player'),
+          ignore: dialogClosing('Remove player', REMOVE_PLAYER_WORDS),
           pushedBy: ['[data-testid="draft-pool-available"]']
         }
       )
@@ -1145,7 +1185,10 @@ async function poolRemove(ctx: HarnessContext): Promise<void> {
         {
           // Its rating's column goes with it: the body's box, which draws
           // nothing of its own, takes the new width as the old body fades.
-          ignore: [...dialogClosing('Remove player'), 'draft-pool-available'],
+          ignore: [
+            ...dialogClosing('Remove player', REMOVE_PLAYER_WORDS),
+            'draft-pool-available'
+          ],
           pushedBy: [
             '[data-testid="draft-sources"]',
             '[data-testid="draft-advisory"]',
@@ -1609,7 +1652,7 @@ async function teamRemove(ctx: HarnessContext): Promise<void> {
           await lacks(run, 'Draft Eagles')
         },
         {
-          ignore: dialogClosing('Remove team'),
+          ignore: dialogClosing('Remove team', REMOVE_TEAM_WORDS),
           pushedBy: [
             '[data-testid="draft-team-order"]',
             '[data-testid="draft-order-preview"]'
@@ -1628,7 +1671,7 @@ async function teamRemove(ctx: HarnessContext): Promise<void> {
           await lacks(run, 'Demo Hawks')
         },
         {
-          ignore: dialogClosing('Remove team'),
+          ignore: dialogClosing('Remove team', REMOVE_TEAM_WORDS),
           // The two close a column's gap each: together, the setup block's.
           pushedBy: ['[data-testid="draft-setup-block"]']
         }

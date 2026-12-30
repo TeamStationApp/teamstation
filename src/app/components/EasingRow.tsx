@@ -1,9 +1,4 @@
-import React, {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useState
-} from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import { Platform, View } from 'react-native'
 
 import { Expanding } from './Expanding'

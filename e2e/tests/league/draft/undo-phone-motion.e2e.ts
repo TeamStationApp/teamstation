@@ -24,7 +24,7 @@ import { apiGet, apiSignIn } from '../../../rigs/platform/nodeActivity'
 
 const SPEC = 'e2e/tests/league/draft/undo-phone-motion.e2e.ts'
 
-/** How many undos are recorded. */
+/** How many picks and undos are recorded. */
 const ROUNDS = 10
 
 /** The page reads the board every 4 s, and the rows then ease for 220 ms. */
@@ -76,11 +76,12 @@ async function bringIntoView(m: Phone, wanted: string[]): Promise<void> {
 }
 
 /**
- * The league administrator watches a started draft on the phone while its
- * latest pick is made and undone from outside, `ROUNDS` times, each undo
- * recorded: the player's row comes back at the end of the pool as the pick's
- * row closes below it. One pick stands throughout, so the history never goes.
- * The recordings are judged frame by frame afterwards.
+ * The league administrator watches a started draft on the phone while picks
+ * are made and undone from outside, each recorded: the first, which opens the
+ * history, and then a second, made and undone `ROUNDS` times, whose player
+ * leaves the end of the pool and comes back there as the pick's row opens and
+ * closes below. One pick stands throughout, so the history never goes. The
+ * recordings are judged frame by frame afterwards.
  */
 async function undo(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
@@ -128,8 +129,7 @@ async function undo(ctx: HarnessContext): Promise<void> {
 
   // The pool lists them by name: the last of those left stands next to the
   // history, so its row and its pick's are on the screen together.
-  const [stands, ...rest] = room.players
-  const [returns, above] = [...rest].sort((a, b) =>
+  const [stands, returns, above] = [...room.players].sort((a, b) =>
     a.name < b.name ? 1 : a.name > b.name ? -1 : 0
   )
   const first = (name: string): string => name.split(' ')[0]
@@ -139,27 +139,28 @@ async function undo(ctx: HarnessContext): Promise<void> {
   const latest = `^2\\. ${first(returns.name)}\\b`
 
   await post('/state', { version: (await read()).version, action: 'start' })
-  await pick(stands.id, 'phone-1')
   await launchAppFresh(m, { appId })
   await pointAtStack(m, ctx.stack.origin, appId)
   await ctx.signIn('ada', m)
 
   await openInApp(m, appId, appLink(room.path))
   await m.assertVisible({ text: '^Age draft$', timeout: 20000 })
-  await turnOnPhone(m, 2, 'Draft Eagles')
+  await turnOnPhone(m, 1, 'Demo Hawks')
   const log = [
     `$ npm run -s e2e -- run ${SPEC} --scenario undo --surface ${ctx.surface}`
   ]
-  for (let round = 1; round <= ROUNDS; round++) {
-    await pick(returns.id, `phone-2-${round}`)
-    await pause(SEEN_MS)
-    if (round === 1) await bringIntoView(m, [rowOf(above.name), latest, older])
+  /** Records `act`, with `before` on the screen as it starts, then `after`. */
+  const recorded = async (
+    name: string,
+    before: string[],
+    after: string[],
+    act: () => Promise<void>
+  ): Promise<void> => {
     await atRest(m)
     expect(
-      await outOfView(m, [rowOf(above.name), latest, older]),
-      `round ${round}, before the undo: off the screen`
+      await outOfView(m, before),
+      name + ', before: off the screen'
     ).deep.eq([])
-    const name = `undo-${String(round).padStart(2, '0')}`
     // Nothing reads the page meanwhile: a read holds up the frames it draws.
     const { startedAtMs } = await recordScreen(
       m,
@@ -167,21 +168,42 @@ async function undo(ctx: HarnessContext): Promise<void> {
       name,
       async () => {
         await pause(500)
-        await post('/state', {
-          version: (await read()).version,
-          action: 'undo',
-          pickId: `phone-2-${round}`
-        })
+        await act()
         await pause(SEEN_MS)
       }
     )
-    expect(
-      await outOfView(m, [rowOf(returns.name), older]),
-      `round ${round}, after the undo: off the screen`
-    ).deep.eq([])
-    await m.assertNotVisible({ text: latest, timeout: 5000 })
+    expect(await outOfView(m, after), name + ', after: off the screen').deep.eq(
+      []
+    )
     log.push(`${name}: recorded from ${startedAtMs}`)
-    writeFileSync(ctx.artifact('undo-rounds.log'), log.join('\n') + '\n')
+    writeFileSync(ctx.artifact('rounds.log'), log.join('\n') + '\n')
+  }
+  const settings = '^Draft settings$'
+  await bringIntoView(m, [rowOf(returns.name), rowOf(stands.name), settings])
+  await recorded(
+    'first-pick',
+    [rowOf(returns.name), rowOf(stands.name), settings],
+    [rowOf(returns.name), older],
+    async () => {
+      await pick(stands.id, 'phone-1')
+    }
+  )
+  await bringIntoView(m, [rowOf(above.name), rowOf(returns.name), older])
+  for (let round = 1; round <= ROUNDS; round++) {
+    const at = String(round).padStart(2, '0')
+    const unpicked = [rowOf(above.name), rowOf(returns.name), older]
+    const picked = [rowOf(above.name), latest, older]
+    await recorded(`pick-${at}`, unpicked, picked, async () => {
+      await pick(returns.id, `phone-2-${round}`)
+    })
+    await recorded(`undo-${at}`, picked, unpicked, async () => {
+      await post('/state', {
+        version: (await read()).version,
+        action: 'undo',
+        pickId: `phone-2-${round}`
+      })
+    })
+    await m.assertNotVisible({ text: latest, timeout: 5000 })
   }
 
   // The one pick left is undone on the board itself, for its words. Its button
@@ -208,7 +230,7 @@ async function undo(ctx: HarnessContext): Promise<void> {
 export default defineHarness({
   id: 'league/draft/undo-phone-motion',
   title:
-    'A pick undone on a phone brings the player back to the pool as its row leaves the history, recorded ten times',
+    'A pick made and undone on a phone moves the player’s row and the pick’s together, each recorded ten times',
   kind: 'e2e',
   covers: [
     'src/app/components/EasingRow.tsx',
@@ -231,7 +253,7 @@ export default defineHarness({
   apps: ['teamstation-ios', 'teamstation-android'],
   secrets: [],
   costUsd: 0,
-  minutes: 14,
+  minutes: 22,
   guards: [],
   faults: ['app-crash'],
   manual: false,
