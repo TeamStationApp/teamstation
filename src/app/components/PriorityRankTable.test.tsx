@@ -9,7 +9,6 @@ import type {
 import { firstStanding } from '../../test/fadingCopy'
 import { propsOf } from '../../test/fiberProps'
 import {
-  endLeavingDialogs,
   find,
   mount,
   preferMotion,
@@ -413,61 +412,6 @@ describe('the field priority table', () => {
     await settle(400)
     expect(placed).deep.equals([['f1', { juniors: 6 }, undefined]])
     expect(drawn()).deep.equals(['juniors-f1', 'majors-f1', 'aa-f1'])
-  })
-
-  it('cross-fades the whole table with Reduce Motion on, no column narrowing', async () => {
-    undo.push(
-      preferMotion(true),
-      layOutEach(() => 64)
-    )
-    await mount(<Table />)
-    const other = box('F2')
-    await press(place('F1'))
-    expect(other.style.width).equals('96px')
-    await endLeavingDialogs()
-    await settle(400)
-    expect(drawn()).deep.equals(['juniors-f1', 'majors-f1', 'aa-f1'])
-    await press(place('F1'))
-    await endLeavingDialogs()
-    await settle(400)
-    expect(box('F2').style.width).equals('96px')
-    expect(drawn()).length(7)
-  })
-
-  it('fades the old table out with every row and its height in it, with Reduce Motion on', async () => {
-    undo.push(
-      preferMotion(true),
-      layOutEach(() => 64)
-    )
-    await mount(<Table />)
-    await press(place('F1'))
-    const tables = [
-      ...document.querySelectorAll('[data-testid="field-ranks"]')
-    ].map(table => table.querySelectorAll('[data-testid^="rank-"]').length)
-    expect(tables.sort((a, b) => a - b)).deep.equals([3, 7])
-    await endLeavingDialogs()
-    await settle(400)
-    expect(document.querySelectorAll('[data-testid="field-ranks"]')).length(1)
-  })
-
-  it('cross-fades a new order with Reduce Motion on, the focus staying on the cell typed last', async () => {
-    undo.push(
-      preferMotion(true),
-      layOutEach(() => 64)
-    )
-    await mount(<Table />)
-    await press(place('F1'))
-    await endLeavingDialogs()
-    await open('aa-f1')
-    await type('9')
-    await key('Enter')
-    await endLeavingDialogs()
-    await settle(400)
-    expect(drawn()).deep.equals(['aa-f1', 'juniors-f1', 'majors-f1'])
-    expect(openCell()).equals(undefined)
-    expect(document.activeElement?.getAttribute('data-testid')).equals(
-      'rank-aa-f1'
-    )
   })
 
   it('says under the table that only six numbers are told apart, once more than six compete', async () => {

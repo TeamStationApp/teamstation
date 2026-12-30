@@ -784,19 +784,6 @@ describe("Tess's conversation, as it changes", () => {
     }
   })
 
-  it('is at its end at once with Reduce Motion on', async () => {
-    stage = await motionStage({ reduced: true })
-    await render(chat({ messages: history(), send: async () => true }))
-    const list = await new ListOnPage().stands()
-    await list.sized(100)
-    expect(list.top).equals(900)
-    await list.scrolled(900)
-    await list.scrolled(200)
-    await say('Hello')
-    expect(list.top).equals(900)
-    expect(list.behaviors).deep.equals(new Set(['auto']))
-  })
-
   it('gives a long queue only the room the composer leaves, and never pushes the composer', async () => {
     const queued = ['q1', 'q2', 'q3', 'q4'].map((id, at) => ({
       id,
@@ -868,25 +855,5 @@ describe("Tess's conversation, as it changes", () => {
     expect(drawn).not.length(0)
     for (const view of drawn)
       expect(queue.contains(view) || view.contains(queue)).equals(true)
-  })
-
-  it('only fades what comes and goes with Reduce Motion on', async () => {
-    stage = await motionStage({ reduced: true })
-    const history = [message('0', 'user', 'Who won?')]
-    await render(chat({ messages: history }))
-    await stage.advance(16)
-    expect(fadeOf(leaf('Who won?'))).equals(undefined)
-    await unmount()
-    // The copies it left as it went.
-    document.body.replaceChildren()
-    await render(chat({}))
-    await rerender(
-      chat({ messages: [message('1', 'user', 'Who pitches?')], thinking: true })
-    )
-    await stage.advance(16)
-    const row = revealOf(byTestId('Tess user message'))
-    expect(row.style.height).equals('')
-    expect(fadeOf(byTestId('Tess user message')!)).equals('in')
-    expect(fadeOf(leaf('Tess is thinking…'))).equals('in')
   })
 })

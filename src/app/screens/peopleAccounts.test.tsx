@@ -1358,7 +1358,6 @@ describe('account selection screen', () => {
             find: say,
             side: 'marginTop',
             gap: 16,
-            reduced: false,
             show: async () => {
               await act(async () => {
                 answer?.()

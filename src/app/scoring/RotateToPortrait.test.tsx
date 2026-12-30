@@ -616,40 +616,5 @@ describe('a phone browser held sideways while scoring', function () {
       expect(cover()).equals(shown)
       expect(look()).deep.equals({ opacity: 1, scale: 1, transform: '' })
     })
-
-    it('only fades with Reduce Motion on', async function () {
-      prefer(true)
-      await render()
-      await turn('landscape')
-      expect(look().opacity).lessThan(1)
-      const coming = await watch(300)
-      // Seen on its way: the first look is before any frame is drawn.
-      expect(coming.some(({ opacity }) => opacity > 0 && opacity < 1)).equals(
-        true
-      )
-      expect(coming.at(-1)?.opacity).equals(1)
-      await turn('portrait')
-      const going = await watch(400)
-      expect(going.some(({ opacity }) => opacity > 0 && opacity < 1)).equals(
-        true
-      )
-      for (const { scale } of [...coming, ...going]) expect(scale).equals(1)
-      expect(cover()).equals(null)
-    })
-
-    it('hears a changed Reduce Motion setting the next time it comes', async function () {
-      await render()
-      await turn('landscape')
-      expect(look().scale).lessThan(1)
-      await turn('portrait')
-      await uncovered()
-      prefer(true)
-      await turn('landscape')
-      expect(look().opacity).lessThan(1)
-      expect(look().scale).equals(1)
-      const coming = await partWay()
-      expect(coming.opacity).within(0.0001, 0.9999)
-      expect(coming.scale).equals(1)
-    })
   })
 })

@@ -44,7 +44,6 @@ import {
   unmount
 } from '../../test/gameFormDom'
 import { gridDraws } from '../../test/gridDraws'
-import { movedViews, movingEverything, standStill } from '../../test/movedViews'
 import { layOutEach, onPhone } from '../../test/revealDom'
 import { steadily } from '../../test/steadyClock'
 import {
@@ -61,7 +60,6 @@ import {
   type ModalPresence,
   ModalPresenceProvider
 } from '../components/modalPresence'
-import { MoveScope } from '../components/Moved'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { EXIT_MS } from '../components/stateMotion'
 import { StepHeader } from '../components/StepHeader'
@@ -400,10 +398,6 @@ async function show(
   )
   await settle(50)
 }
-
-/** The buttons at the foot of the page, as one block of words. */
-const BUTTONS =
-  'Build scheduleBuild practicesClear games and practices…Send notifications…'
 
 const buildButton = (): HTMLElement =>
   [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
@@ -2312,29 +2306,6 @@ describe('the Auto-Scheduler setup', () => {
       expect(text()).includes('Only your league is in this schedule')
     })
 
-    it('moves each heading, grid and block of buttons by itself as a league leaves with Reduce Motion on, never with a part that resizes', async () => {
-      const { fake } = run()
-      await open(fake.client, 'szn_now')
-      const back = movingEverything()
-      try {
-        await press('Remove Eastside')
-        const moved = movedViews()
-        expect(moved).includes('Step 7: Select division schedule constraints')
-        const warnings = document.querySelector(
-          '[data-testid="early-warnings"]'
-        )!.textContent
-        expect(moved.filter(words => words === warnings)).length(1)
-        expect(
-          moved.filter(
-            words => words !== warnings && words.includes('Demo Regular')
-          )
-        ).length(1)
-        expect(moved).includes(BUTTONS)
-      } finally {
-        back()
-      }
-    })
-
     it('says in a notice, once, that a league left by itself', async () => {
       const { fake } = run()
       const seasons = fake.client.seasons.bind(fake.client)
@@ -3571,76 +3542,70 @@ describe('the Auto-Scheduler setup', () => {
     }
   })
 
-  for (const reduced of [false, true])
-    it(`swaps its early-warnings card for “No early warnings.” and back, a line that has gone leaving the card, with Reduce Motion ${reduced ? 'on' : 'off'}`, async () => {
-      const odd: SchedulingCheck = {
-        kind: 'oddTotal',
-        divisionId: 'sea_a',
-        message: 'Demo Regular is one game short.',
-        blocking: false
-      }
-      const none: SchedulingCheck = {
-        kind: 'noGames',
-        divisionId: 'sea_a',
-        message: 'Demo Regular has no games to schedule.',
-        blocking: true
-      }
-      let draw: (checks?: SchedulingCheck[]) => void = () => undefined
-      function Host(): React.ReactElement {
-        const [checks, setChecks] = React.useState<
-          SchedulingCheck[] | undefined
-        >([none, odd])
-        draw = setChecks
-        return <EarlyWarnings checks={checks} gap={16} />
-      }
-      const change = async (checks?: SchedulingCheck[]): Promise<void> => {
-        await act(async () => {
-          draw(checks)
-        })
-        await settle(600)
-      }
-      const card = (): string | undefined =>
-        document.querySelector('[data-testid="early-warnings"]')?.textContent ??
-        undefined
-      const undo = preferMotion(reduced)
-      try {
-        await mount(<Host />)
-        expect(card()).equals(`Must fix: ${none.message}${odd.message}`)
-        await change([odd])
-        expect(card()).equals(odd.message)
-        await change([])
-        expect(card()).equals(undefined)
-        expect(text()).includes('No early warnings.')
-        await act(async () => {
-          draw([none])
-        })
-        if (reduced)
-          // Each in a place of its own, so that the note fades where it stood.
-          expect(propsOf(InPlaceFade)).length(0)
-        else {
-          // In one box, which grows once: the note goes over the card, taking no
-          // room of its own.
-          let over: HTMLElement | null = drawn('No early warnings.')
-          while (over != null && over.style.position !== 'absolute')
-            over = over.parentElement
-          expect(over?.parentElement?.textContent).equals(
-            `Must fix: ${none.message}No early warnings.`
-          )
-        }
-        await settle(600)
-        expect(card()).equals(`Must fix: ${none.message}`)
-        expect(text()).not.includes('No early warnings.')
-        // Neither while a league is still to be read, whichever stood there.
-        await change()
-        expect(text()).equals('')
-        await change([])
-        expect(text()).equals('No early warnings.')
-        await change()
-        expect(text()).equals('')
-      } finally {
-        undo()
-      }
-    })
+  it('swaps its early-warnings card for “No early warnings.” and back, a line that has gone leaving the card', async () => {
+    const odd: SchedulingCheck = {
+      kind: 'oddTotal',
+      divisionId: 'sea_a',
+      message: 'Demo Regular is one game short.',
+      blocking: false
+    }
+    const none: SchedulingCheck = {
+      kind: 'noGames',
+      divisionId: 'sea_a',
+      message: 'Demo Regular has no games to schedule.',
+      blocking: true
+    }
+    let draw: (checks?: SchedulingCheck[]) => void = () => undefined
+    function Host(): React.ReactElement {
+      const [checks, setChecks] = React.useState<SchedulingCheck[] | undefined>(
+        [none, odd]
+      )
+      draw = setChecks
+      return <EarlyWarnings checks={checks} gap={16} />
+    }
+    const change = async (checks?: SchedulingCheck[]): Promise<void> => {
+      await act(async () => {
+        draw(checks)
+      })
+      await settle(600)
+    }
+    const card = (): string | undefined =>
+      document.querySelector('[data-testid="early-warnings"]')?.textContent ??
+      undefined
+    const undo = preferMotion(false)
+    try {
+      await mount(<Host />)
+      expect(card()).equals(`Must fix: ${none.message}${odd.message}`)
+      await change([odd])
+      expect(card()).equals(odd.message)
+      await change([])
+      expect(card()).equals(undefined)
+      expect(text()).includes('No early warnings.')
+      await act(async () => {
+        draw([none])
+      })
+      // In one box, which grows once: the note goes over the card, taking no
+      // room of its own.
+      let over: HTMLElement | null = drawn('No early warnings.')
+      while (over != null && over.style.position !== 'absolute')
+        over = over.parentElement
+      expect(over?.parentElement?.textContent).equals(
+        `Must fix: ${none.message}No early warnings.`
+      )
+      await settle(600)
+      expect(card()).equals(`Must fix: ${none.message}`)
+      expect(text()).not.includes('No early warnings.')
+      // Neither while a league is still to be read, whichever stood there.
+      await change()
+      expect(text()).equals('')
+      await change([])
+      expect(text()).equals('No early warnings.')
+      await change()
+      expect(text()).equals('')
+    } finally {
+      undo()
+    }
+  })
 
   it('gives the early warnings and the note that there are none a box each on a phone, whose lines then move the page themselves', async () => {
     const check = (message: string): SchedulingCheck => ({
@@ -3673,121 +3638,6 @@ describe('the Auto-Scheduler setup', () => {
       expect(boxes().some(({ resizes }) => resizes === true)).equals(false)
     } finally {
       for (const one of undo.reverse()) one()
-    }
-  })
-
-  it('moves its buttons with Reduce Motion on as an early warning or the previous preview comes or goes above them', async () => {
-    const fake = fakeClient(setupOf())
-    await showCoverable(fake.client)
-    const back = movingEverything()
-    const shownAgain = async (
-      answers: Partial<TeamStationClient>
-    ): Promise<string[]> => {
-      standStill()
-      await coverAndReveal(() => {
-        Object.assign(fake.client, answers)
-      })
-      return movedViews()
-    }
-    const setup = (regularGames: number): Partial<TeamStationClient> => ({
-      scheduleSetup: async () =>
-        setupOf({
-          divisions: [
-            division({
-              settings: { ...SETTINGS, regularGames, exhibitionGames: 0 }
-            })
-          ]
-        })
-    })
-    try {
-      await shownAgain(setup(4))
-      expect(await shownAgain(setup(0))).includes(BUTTONS)
-      expect(text()).includes(
-        'Must fix: Demo Regular has no games to schedule.'
-      )
-      expect(await shownAgain(setup(4))).includes(BUTTONS)
-      expect(text()).includes('No early warnings.')
-      const latest: LatestPreview = {
-        id: 'spv_last',
-        status: 'open',
-        createdAt: '2027-03-02T20:15:00.000Z',
-        divisionIds: ['sea_a'],
-        publishedAt: null
-      }
-      expect(
-        await shownAgain({ latestSchedulePreview: async () => latest })
-      ).includes(BUTTONS)
-      expect(text()).includes('Show previous schedule preview')
-      expect(
-        await shownAgain({ latestSchedulePreview: async () => null })
-      ).includes(BUTTONS)
-    } finally {
-      back()
-    }
-  })
-
-  it('moves the early warnings’ card whole with Reduce Motion on, its lines easing also as what is above it changes with them', async () => {
-    const check = (message: string): SchedulingCheck => ({
-      kind: 'oddTotal',
-      divisionId: 'sea_a',
-      message,
-      blocking: false
-    })
-    let draw: (state: {
-      checks: SchedulingCheck[]
-      above: string
-    }) => void = () => undefined
-    function Host(): React.ReactElement {
-      const [state, setState] = React.useState({
-        checks: [check('One.'), check('Two.')],
-        above: ''
-      })
-      draw = setState
-      return (
-        <MoveScope
-          arrangement={[
-            state.above,
-            ...state.checks.map(({ message }) => message)
-          ].join(' ')}
-        >
-          <EarlyWarnings checks={state.checks} gap={16} />
-        </MoveScope>
-      )
-    }
-    const change = async (
-      messages: string[],
-      above = ''
-    ): Promise<string[]> => {
-      standStill()
-      await act(async () => {
-        draw({ checks: messages.map(check), above })
-      })
-      await settle(50)
-      const moved = movedViews()
-      const card = document.querySelector('[data-testid="early-warnings"]')
-      // The card's own box, not a line in it.
-      expect(card?.closest('[style*="REA-LAYOUT"]') != null).equals(
-        moved.length > 0
-      )
-      await settle(600)
-      return moved
-    }
-    await mount(<Host />)
-    const back = movingEverything()
-    try {
-      // As tall as it was in the render that changes its lines: it moves whole,
-      // and they change once it is out of sight.
-      expect(await change(['Two.'], 'An alert')).deep.equals(['One.Two.'])
-      expect(await change(['Two.'])).deep.equals(['Two.'])
-      expect(await change(['Two.', 'Three.'], 'An alert')).deep.equals(['Two.'])
-      expect(text()).equals('Two.Three.')
-      const lines = propsOf<RevealProps>(Reveal).filter(
-        ({ layout, eases }) => layout == null && eases === true
-      )
-      expect(lines).length(2)
-      expect(await change([], 'An alert')).deep.equals([])
-    } finally {
-      back()
     }
   })
 

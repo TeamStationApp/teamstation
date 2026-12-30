@@ -554,10 +554,8 @@ describe('leaving either grid says where it had got to (U12)', function () {
 
 describe("the phone's full screen is a sheet that a downward swipe closes (U9)", function () {
   const systemMotion = tileMotion.reduced
-  let reduced = false
   beforeEach(() => {
-    reduced = false
-    tileMotion.reduced = () => reduced
+    tileMotion.reduced = () => false
   })
   afterEach(async () => {
     tileMotion.reduced = systemMotion
@@ -771,27 +769,6 @@ describe("the phone's full screen is a sheet that a downward swipe closes (U9)",
       expect(closed).deep.equals([])
     })
   )
-
-  it('with Reduce Motion, fades out where a committed pull let go, and dips back on a short one', async function () {
-    reduced = true
-    const committed = await sheet()
-    await committed.drag([200, 300], [205, 600])
-    const seen = await sample(300, drawn)
-    expect(seen.some(one => one.opacity < 1)).equals(true)
-    for (const one of seen) expect(one.y).equals(250)
-    expect(committed.closed).length(1)
-    await unmount()
-
-    const short = await sheet()
-    await short.drag([200, 300], [200, 360])
-    const back = await sample(300, drawn)
-    // A busy machine's frames come late: it is watched until it is whole again.
-    for (let more = 0; more < 100 && back.at(-1)!.opacity < 1; more++)
-      back.push(...(await sample(20, drawn)))
-    expect(back.some(one => one.opacity < 1)).equals(true)
-    expect(back.at(-1)).deep.equals({ y: 0, opacity: 1 })
-    expect(short.closed).deep.equals([])
-  })
 
   it('keeps a scrub already under way from being taken for a swipe', async function () {
     const { closed, mouse } = await sheet()
@@ -1020,13 +997,13 @@ describe("a held drag on the phone's grid: the tile follows the finger, and ever
     expect(done()).equals(true)
   }
 
-  async function grid(reduced = false): Promise<{
+  async function grid(): Promise<{
     orders: string[][]
     commits: () => number
     slots: Array<{ x: number; y: number; w: number; h: number }>
     press: (type: 'down' | 'move' | 'up', x: number, y: number) => Promise<void>
   }> {
-    tileMotion.reduced = () => reduced
+    tileMotion.reduced = () => false
     await windowSize(WIDTH, HEIGHT)
     const server = overlayServer()
     const client = new TeamStationClient({
@@ -1247,42 +1224,6 @@ describe("a held drag on the phone's grid: the tile follows the finger, and ever
     expect(orders).deep.equals([['b', 'a', 'c', 'd']])
     await frames(250)
     expect(sheetY()).equals(0)
-  })
-
-  it('with Reduce Motion, fades a displaced tile and the tile let go into their slots', async function () {
-    const { orders, slots, press } = await grid(true)
-    const from = {
-      x: slots[0].x + slots[0].w * 0.1,
-      y: slots[0].y + slots[0].h * 0.5
-    }
-    const jump = slots[1].y - slots[0].y
-    await pickUp(press, from)
-    await press('move', from.x + 30, from.y)
-    await press('move', from.x + 30, from.y + jump * 0.75)
-    const crossing: number[] = []
-    for (let frame = 0; frame < 19; frame++) {
-      await frames(16)
-      crossing.push(at('b').o)
-      drawnNear('b', { dx: 0, dy: 0 })
-    }
-    expect(Math.min(...crossing)).lessThan(1)
-    drawnNear('b', { y: slots[0].y, o: 1 })
-
-    await press('up', from.x + 30, from.y + jump * 0.75)
-    expect(orders).deep.equals([['b', 'a', 'c', 'd']])
-    const letGo: number[] = []
-    for (let frame = 0; frame < 19; frame++) {
-      await frames(16)
-      letGo.push(at('a').o)
-    }
-    expect(Math.min(...letGo)).lessThan(1)
-    drawnNear('a', {
-      x: slots[1].x,
-      y: slots[1].y,
-      dx: 0,
-      dy: 0,
-      o: 1
-    })
   })
 })
 

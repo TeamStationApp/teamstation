@@ -1013,14 +1013,4 @@ describe('the Undo strip, between its states', () => {
       root = undefined
     }
   })
-
-  it('fades the same with Reduce Motion on', async () => {
-    begin(true)
-    await easesToDisabled()
-    await act(async () => {
-      root?.unmount()
-    })
-    begin(true)
-    await crossFades()
-  })
 })

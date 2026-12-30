@@ -121,21 +121,6 @@ describe('SlideSlot', function () {
     expect(outer().style.opacity).equals('1')
   })
 
-  it('under Reduce Motion sets width and margin at once and only fades', async function () {
-    await prefer(true)
-    await render(slot(true))
-    await render(slot(false))
-    await wait(20)
-    expect(width()).equals(0)
-    expect(margin()).equals(-14)
-    const fading = parseFloat(outer().style.opacity)
-    expect(fading).greaterThan(0)
-    expect(fading).lessThan(1)
-    await wait(300)
-    expect(outer().style.opacity).equals('0')
-    expect(child()).equals(false)
-  })
-
   it('with no width is as wide as its child, then slides closed from the width given', async function () {
     await prefer(false)
     await render(

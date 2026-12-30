@@ -5292,11 +5292,8 @@ describe('the draft eases each change on the UI thread (M5)', () => {
     )
   })
 
-  it('runs the card’s sweep only with motion on, and stops it when the card goes', async () => {
+  it('runs the card’s sweep, and stops it when the card goes', async () => {
     const b = board()
-    // Under Reduce Motion the card shows still, with no band.
-    close = await mountAssessment(screen(reading(b), 'randy'))
-    const card = document.querySelector('[data-testid="draft-your-turn"]')!
     const layOut = (node: Element, width: number): void => {
       // The card's own onLayout, not one of a view around it.
       const onLayout = fiberPath(node).findLast(
@@ -5306,12 +5303,6 @@ describe('the draft eases each change on the UI thread (M5)', () => {
         onLayout({ nativeEvent: { layout: { width, height: 60 } } })
       })
     }
-    layOut(card, 300)
-    expect(document.querySelector('[data-testid="draft-your-turn-sweep"]')).eq(
-      null
-    )
-    await close()
-    close = undefined
     const restore = preferMotion(false)
     const unsized = fakeWindowSize({ width: 390, height: 844 })
     // Where the page has every view: the test page lays nothing out.

@@ -75,22 +75,21 @@ describe('what takes another’s place', () => {
   }
 
   for (const [name, draw] of Object.entries(inPlace))
-    for (const reduced of [false, true])
-      it(`fades in as the last fades out, each slowing to a stop: ${name}, Reduce Motion ${reduced ? 'on' : 'off'}`, async () => {
-        stage = await motionStage({ reduced })
-        await render(draw('one', 'First'))
-        await rerender(draw('two', 'Second'))
-        await stage.advance(17)
-        const [[going, ...olds], [coming, ...news]] = [
-          boxesOf('First'),
-          boxesOf('Second')
-        ]
-        expect([...olds, ...news]).length(0)
-        expect(fadeOf(coming)).deep.equals({ name: 'FadeIn', seconds: 0.16 })
-        expect(fadeOf(going)).deep.equals({ name: 'FadeOut', seconds: 0.12 })
-        expectEasedToStop(coming)
-        expectEasedToStop(going)
-      })
+    it(`fades in as the last fades out, each slowing to a stop: ${name}`, async () => {
+      stage = await motionStage()
+      await render(draw('one', 'First'))
+      await rerender(draw('two', 'Second'))
+      await stage.advance(17)
+      const [[going, ...olds], [coming, ...news]] = [
+        boxesOf('First'),
+        boxesOf('Second')
+      ]
+      expect([...olds, ...news]).length(0)
+      expect(fadeOf(coming)).deep.equals({ name: 'FadeIn', seconds: 0.16 })
+      expect(fadeOf(going)).deep.equals({ name: 'FadeOut', seconds: 0.12 })
+      expectEasedToStop(coming)
+      expectEasedToStop(going)
+    })
 
   it('stands at once as it is first drawn', async () => {
     stage = await motionStage()

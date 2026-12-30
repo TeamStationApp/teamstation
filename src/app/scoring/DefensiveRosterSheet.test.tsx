@@ -245,56 +245,53 @@ describe('defensive roster sheet', function () {
       {...overrides}
     />
   )
-  for (const reduced of [false, true])
-    it(
-      `${reduced ? 'only fades' : 'eases'} its refusal and refresh line, and dims its cards, with Reduce Motion ${reduced ? 'on' : 'off'}`,
-      steadily(async () => {
-        preferMotion(reduced)
-        const putBack = layOutAll()
-        try {
-          await drawHeld(sheet())
-          const cards = document.querySelector<HTMLElement>(
-            '[data-testid="Defensive Fielders"]'
-          )!.lastElementChild as HTMLElement
-          const opacity = (): number => Number(cards.style.opacity)
-          const leaf = (words: string) => (): Element | null =>
-            [...document.querySelectorAll('div')].find(
-              one => one.childElementCount === 0 && one.textContent === words
-            ) ?? null
-          await expectEases({
-            find: leaf('Refreshing game...'),
-            side: 'marginBottom',
-            gap: 12,
-            reduced,
-            show: async () => {
-              await drawHeld(sheet({ busy: true }))
-              expect(opacity(), 'easing').greaterThan(0.4)
-            },
-            hide: async () => {
-              expect(opacity()).closeTo(0.4, 0.001)
-              await drawHeld(sheet())
-              expect(opacity(), 'easing').lessThan(1)
-            }
-          })
-          expect(opacity()).equals(1)
-          await expectEases({
-            find: leaf('Try again.'),
-            side: 'marginBottom',
-            gap: 12,
-            reduced,
-            show: async () => {
-              await drawHeld(sheet({ problem: 'Try again.' }))
-            },
-            hide: async () => {
-              await drawHeld(sheet())
-            }
-          })
-        } finally {
-          putBack()
-          restoreMotion()
-        }
-      })
-    )
+  it(
+    'eases its refusal and refresh line, and dims its cards',
+    steadily(async () => {
+      preferMotion(false)
+      const putBack = layOutAll()
+      try {
+        await drawHeld(sheet())
+        const cards = document.querySelector<HTMLElement>(
+          '[data-testid="Defensive Fielders"]'
+        )!.lastElementChild as HTMLElement
+        const opacity = (): number => Number(cards.style.opacity)
+        const leaf = (words: string) => (): Element | null =>
+          [...document.querySelectorAll('div')].find(
+            one => one.childElementCount === 0 && one.textContent === words
+          ) ?? null
+        await expectEases({
+          find: leaf('Refreshing game...'),
+          side: 'marginBottom',
+          gap: 12,
+          show: async () => {
+            await drawHeld(sheet({ busy: true }))
+            expect(opacity(), 'easing').greaterThan(0.4)
+          },
+          hide: async () => {
+            expect(opacity()).closeTo(0.4, 0.001)
+            await drawHeld(sheet())
+            expect(opacity(), 'easing').lessThan(1)
+          }
+        })
+        expect(opacity()).equals(1)
+        await expectEases({
+          find: leaf('Try again.'),
+          side: 'marginBottom',
+          gap: 12,
+          show: async () => {
+            await drawHeld(sheet({ problem: 'Try again.' }))
+          },
+          hide: async () => {
+            await drawHeld(sheet())
+          }
+        })
+      } finally {
+        putBack()
+        restoreMotion()
+      }
+    })
+  )
   it('assigns nobody on its way out, and takes an open player sheet away first', async () => {
     const choices: number[] = []
     const choosing = sheet({

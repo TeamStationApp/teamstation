@@ -2,7 +2,7 @@ import { mock } from 'node:test'
 
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
-import React, { act, useCallback, useLayoutEffect, useState } from 'react'
+import React, { act, useLayoutEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import {
@@ -912,97 +912,91 @@ describe('a player’s settings form', function () {
     expect(text()).includes('Nobody is linked yet.')
   })
 
-  for (const reduced of [false, true])
-    it(
-      `eases from the loading line to the form, its messages and its sections${reduced ? ', only fading with Reduce Motion' : ''}`,
-      steadily(async () => {
-        const restore = preferMotion(reduced)
-        const atOnce = takeTime()
-        try {
-          const settle = async (ms: number): Promise<void> => {
-            await act(async () => {
-              await delay(ms)
-            })
-          }
-          let answer: (roster: RosterEntry[]) => void = () => undefined
-          const client = Object.assign(settingsClient([jordan], []), {
-            roster: async () =>
-              await new Promise<RosterEntry[]>(resolve => {
-                answer = resolve
-              }),
-            player: async () => ({
-              userId: userIdOfGumbo(7),
-              name: 'Jordan P',
-              bats: 'right',
-              throws: null,
-              birthMonth: null,
-              ageBand: 'minor'
-            })
-          }) as unknown as TeamStationClient
-          const view = (
-            <PlayerSettingsTab
-              client={client}
-              teamId="t1"
-              userId={userIdOfGumbo(7)}
-            />
-          )
-          await render(view)
-          await act(async () => root?.unmount())
-          await render(view)
-          /** What eases around the words: its height, and whether it goes. */
-          const around = (words: string): HTMLElement | undefined => {
-            let node = [...document.querySelectorAll<HTMLElement>('*')].find(
-              one => one.children.length === 0 && one.textContent === words
-            )
-            while (node?.style.opacity === '')
-              node = node.parentElement ?? undefined
-            return node
-          }
-          expect(text()).includes('Loading')
-          expect(document.querySelector('[aria-label="Save"]')).equals(null)
-          await layOutAll(80)
+  it(
+    'eases from the loading line to the form, its messages and its sections',
+    steadily(async () => {
+      const restore = preferMotion(false)
+      const atOnce = takeTime()
+      try {
+        const settle = async (ms: number): Promise<void> => {
           await act(async () => {
-            answer([jordan])
-            await delay(0)
+            await delay(ms)
           })
-          expect(labelled('Save')).not.equals(null)
-          await layOutAll(80)
-          await settle(60)
-          // What eases around the form: with Reduce Motion nothing is sized.
-          let form: HTMLElement | null = labelled('Jersey number')
-          while (form?.style.height === '') form = form.parentElement
-          if (reduced) expect(form).equals(null)
-          else {
-            expect(Number(form!.style.opacity)).greaterThan(0)
-            expect(parseFloat(form!.style.height))
-              .greaterThan(0)
-              .and.lessThan(80)
-          }
-          await settle(300)
-          if (!reduced) expect(form!.style.height).equals('auto')
-          expect(text().toLowerCase()).includes('birth month')
-
-          await type('Jersey number', 'x')
-          const wrong = document.querySelector('[aria-label="Save"]')!
-          expect(wrong.getAttribute('aria-disabled')).equals('true')
-          await type('Jersey number', '9')
-          await layOutAll(40)
-          await settle(300)
-          await press('Save')
-          expect(text()).includes('Saved.')
-          await layOutAll(40)
-          await settle(300)
-          await type('Jersey number', '10')
-          expect(text(), 'drawn as it goes').includes(reduced ? '' : 'Saved.')
-          await settle(300)
-          expect(around('Saved.')).equals(undefined)
-        } finally {
-          await act(async () => root?.unmount())
-          atOnce()
-          restore()
         }
-      })
-    )
+        let answer: (roster: RosterEntry[]) => void = () => undefined
+        const client = Object.assign(settingsClient([jordan], []), {
+          roster: async () =>
+            await new Promise<RosterEntry[]>(resolve => {
+              answer = resolve
+            }),
+          player: async () => ({
+            userId: userIdOfGumbo(7),
+            name: 'Jordan P',
+            bats: 'right',
+            throws: null,
+            birthMonth: null,
+            ageBand: 'minor'
+          })
+        }) as unknown as TeamStationClient
+        const view = (
+          <PlayerSettingsTab
+            client={client}
+            teamId="t1"
+            userId={userIdOfGumbo(7)}
+          />
+        )
+        await render(view)
+        await act(async () => root?.unmount())
+        await render(view)
+        /** What eases around the words: its height, and whether it goes. */
+        const around = (words: string): HTMLElement | undefined => {
+          let node = [...document.querySelectorAll<HTMLElement>('*')].find(
+            one => one.children.length === 0 && one.textContent === words
+          )
+          while (node?.style.opacity === '')
+            node = node.parentElement ?? undefined
+          return node
+        }
+        expect(text()).includes('Loading')
+        expect(document.querySelector('[aria-label="Save"]')).equals(null)
+        await layOutAll(80)
+        await act(async () => {
+          answer([jordan])
+          await delay(0)
+        })
+        expect(labelled('Save')).not.equals(null)
+        await layOutAll(80)
+        await settle(60)
+        // What eases around the form.
+        let form: HTMLElement | null = labelled('Jersey number')
+        while (form?.style.height === '') form = form.parentElement
+        expect(Number(form!.style.opacity)).greaterThan(0)
+        expect(parseFloat(form!.style.height)).greaterThan(0).and.lessThan(80)
+        await settle(300)
+        expect(form!.style.height).equals('auto')
+        expect(text().toLowerCase()).includes('birth month')
+
+        await type('Jersey number', 'x')
+        const wrong = document.querySelector('[aria-label="Save"]')!
+        expect(wrong.getAttribute('aria-disabled')).equals('true')
+        await type('Jersey number', '9')
+        await layOutAll(40)
+        await settle(300)
+        await press('Save')
+        expect(text()).includes('Saved.')
+        await layOutAll(40)
+        await settle(300)
+        await type('Jersey number', '10')
+        expect(text(), 'drawn as it goes').includes('Saved.')
+        await settle(300)
+        expect(around('Saved.')).equals(undefined)
+      } finally {
+        await act(async () => root?.unmount())
+        atOnce()
+        restore()
+      }
+    })
+  )
 })
 
 /**
@@ -1379,278 +1373,74 @@ describe('a player’s settings form, when its read fails', function () {
     expect(text()).not.includes('Birth month saved.')
   })
 
-  it('S10 tells its page once of each change, in the commit that draws it, with Reduce Motion on', async function () {
-    stage = await motionStage({ reduced: true })
+  it('S11 draws nothing of the first player from the commit that asks for another', async function () {
+    stage = await motionStage()
     const { client, answer } = waitingClient()
-    /** What each commit that followed a call drew, by the calls so far. */
-    const commits = new Map<number, string>()
-    function Page(): React.ReactElement {
-      const [calls, setCalls] = useState(0)
-      const onArranged = useCallback(() => {
-        setCalls(count => count + 1)
-      }, [])
+    const drawn: string[] = []
+    function EachCommit({ id }: { id: number }): React.ReactElement {
       useLayoutEffect(() => {
-        commits.set(calls, text())
-      }, [calls])
-      return (
-        <PlayerSettingsTab
-          client={client}
-          teamId="t1"
-          userId={userIdOfGumbo(7)}
-          onArranged={onArranged}
-        />
-      )
-    }
-    await render(<Page />)
-    let calls = 0
-    const once = async (
-      change: () => Promise<void>,
-      comes: string,
-      goes?: string
-    ): Promise<void> => {
-      await change()
-      calls++
-      expect([...commits.keys()].at(-1), comes).equals(calls)
-      expect(commits.get(calls), comes).includes(comes)
-      await play(200)
-      endFades()
-      expect([...commits.keys()].at(-1), comes).equals(calls)
-      expect(text()).includes(comes)
-      if (goes != null) expect(text()).not.includes(goes)
-    }
-    await once(
-      async () => {
-        await answer('roster', outOfTries())
-      },
-      CANNOT_LOAD,
-      LOADING
-    )
-    await once(
-      async () => {
-        await press('Try again')
-      },
-      LOADING,
-      CANNOT_LOAD
-    )
-    await once(async () => {
-      await answer('roster', [jordan])
-    }, 'JERSEY NUMBER')
-    await once(
-      async () => {
-        await answer('guardians', [pat])
-      },
-      'Pat P',
-      LOADING
-    )
-    await once(async () => {
-      await answer('player', person('2014-03'))
-    }, 'Born March 2014')
-    await type('Jersey number', '14')
-    await press('Save')
-    await once(async () => {
-      await answer('save', new Error('Cannot save now'))
-    }, 'Cannot save now')
-    await once(
-      async () => {
-        await press('Save')
-      },
-      'JERSEY NUMBER',
-      'Cannot save now'
-    )
-    await once(async () => {
-      await answer('save', { ...jordan, jersey: '14' })
-    }, 'Saved.')
-    await once(
-      async () => {
-        await type('Jersey number', '1a')
-      },
-      'Use digits for the jersey number.',
-      'Saved.'
-    )
-    await press('Month May')
-    await press('Save birth month')
-    await once(
-      async () => {
-        await answer('age', { band: 'minor', birthMonth: '2014-05' })
-      },
-      'Birth month saved.',
-      'Born March 2014'
-    )
-    await once(
-      async () => {
-        await press('Month June')
-      },
-      'Born May 2014',
-      'Birth month saved.'
-    )
-    await press('Save birth month')
-    await once(async () => {
-      await answer('age', new Error('Not this one'))
-    }, 'Not this one')
-    await once(
-      async () => {
-        await press('Save birth month')
-      },
-      'Born May 2014',
-      'Not this one'
-    )
-  })
-
-  for (const reduced of [false, true])
-    it(`S11 draws nothing of the first player from the commit that asks for another, with Reduce Motion ${reduced ? 'on' : 'off'}`, async function () {
-      stage = await motionStage({ reduced })
-      const { client, answer } = waitingClient()
-      const drawn: string[] = []
-      function EachCommit({ id }: { id: number }): React.ReactElement {
-        useLayoutEffect(() => {
-          drawn.push(pageSays())
-        })
-        return tab(client, id)
-      }
-      await render(<EachCommit id={7} />)
-      await answer('roster', [
-        {
-          ...jordan,
-          nameDetails: {
-            firstName: 'Mookie',
-            lastName: 'Betts',
-            displayName: 'Mookie Betts'
-          }
-        }
-      ])
-      await answer('player', person('2014-03'))
-      await answer('guardians', [pat])
-      await type('Jersey number', '14')
-      await press('Save')
-      await play(400)
-      const SECRETS = ['Mookie', 'Betts', '2014', 'Pat P', 'pat@example.test']
-      for (const secret of SECRETS) expect(pageSays()).includes(secret)
-
-      drawn.length = 0
-      await act(async () => {
-        root!.render(
-          <ThemeProvider>
-            <EachCommit id={8} />
-          </ThemeProvider>
-        )
+        drawn.push(pageSays())
       })
-      drawn.push(pageSays())
-      await play(16)
-      drawn.push(pageSays())
-      // The first player's save, answered now, reaches nothing on the page.
-      await answer('save', {
+      return tab(client, id)
+    }
+    await render(<EachCommit id={7} />)
+    await answer('roster', [
+      {
         ...jordan,
         nameDetails: {
           firstName: 'Mookie',
           lastName: 'Betts',
           displayName: 'Mookie Betts'
         }
-      })
-      await play(400)
-      drawn.push(pageSays())
-      for (const [index, page] of drawn.entries())
-        for (const secret of SECRETS)
-          expect(page, `commit ${index}`).not.includes(secret)
-      endFades()
-      expect(text()).equals(LOADING)
-    })
-
-  for (const reduced of [false, true])
-    it(`S13 follows each change made in the guardians’ sheet, with Reduce Motion ${reduced ? 'on' : 'off'}`, async function () {
-      stage = await motionStage({ reduced })
-      const sam = {
-        userId: userIdOfGumbo(21),
-        name: 'Sam P',
-        email: null,
-        kind: 'family'
       }
-      let list = [pat, sam] as Array<typeof pat | typeof sam>
-      let joins: typeof pat | typeof sam = pat
-      const client = Object.assign(settingsClient([jordan], []), {
-        guardians: async () => list,
-        removeGuardian: async (
-          _teamId: string,
-          _playerId: string,
-          userId: string
-        ) => {
-          list = list.filter(one => one.userId !== userId)
-        },
-        addGuardian: async () => {
-          list = [...list, joins]
-          return { guardians: list }
-        }
-      }) as unknown as TeamStationClient
-      let arranged = 0
-      const host = await render(
-        <PlayerSettingsTab
-          client={client}
-          teamId="t1"
-          userId={userIdOfGumbo(7)}
-          onArranged={() => {
-            arranged++
-          }}
-        />
+    ])
+    await answer('player', person('2014-03'))
+    await answer('guardians', [pat])
+    await type('Jersey number', '14')
+    await press('Save')
+    await play(400)
+    const SECRETS = ['Mookie', 'Betts', '2014', 'Pat P', 'pat@example.test']
+    for (const secret of SECRETS) expect(pageSays()).includes(secret)
+
+    drawn.length = 0
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <EachCommit id={8} />
+        </ThemeProvider>
       )
-      await play(400)
-      /** The tab alone: the sheet is drawn outside it, with its own rows. */
-      const tabSays = (): string => host.textContent ?? ''
-      const NOBODY = 'Nobody is linked yet.'
-      expect(tabSays()).includes('Pat PGuardian · pat@example.testSam PFamily')
-      await press('Change guardians and family')
-
-      // One of two: with motion on their row fades as it shrinks.
-      const before = arranged
-      await press('Remove Pat P')
-      expect(arranged).equals(before + 1)
-      expect(leaving('Pat P', host)).deep.equals(reduced ? [] : [true])
-      expect(tabSays()).includes('Sam PFamily')
-      await play(400)
-      endFades()
-      expect(tabSays()).not.includes('Pat P')
-      expect(tabSays()).includes('Sam PFamily')
-
-      // The last: the list goes as the empty line comes.
-      await press('Remove Sam P')
-      expect(arranged).equals(before + 2)
-      expect(leaving('Sam P', host)).deep.equals(reduced ? [] : [true])
-      expect(tabSays()).includes(NOBODY)
-      await play(400)
-      endFades()
-      expect(tabSays()).not.includes('Sam P')
-      expect(tabSays()).includes(NOBODY)
-
-      // Somebody taken off before is listed again, alone.
-      await type('E-mail address or name', 'pat@example.test')
-      await press('Add by e-mail')
-      expect(arranged).equals(before + 3)
-      await play(400)
-      endFades()
-      expect(tabSays()).includes('Pat PGuardian · pat@example.test')
-      expect(tabSays()).not.includes('Sam P')
-      expect(tabSays()).not.includes(NOBODY)
-
-      // And one who joins a list on show.
-      joins = sam
-      await type('E-mail address or name', 'sam@example.test')
-      await press('Add by e-mail')
-      const joined = [...host.querySelectorAll<HTMLElement>('div')].find(
-        node => node.textContent === 'Sam P'
-      )
-      expect(growing(joined)).equals(!reduced)
-      await play(400)
-      endFades()
-      expect(tabSays()).includes('Pat PGuardian · pat@example.testSam PFamily')
-      expect(growing(joined)).equals(false)
     })
-
-  it('S14 moves only the guardians listed below the one taken off, with Reduce Motion on', async function () {
-    stage = await motionStage({ reduced: true })
-    const named = (id: number, name: string): typeof pat => ({
-      ...pat,
-      userId: userIdOfGumbo(id),
-      name
+    drawn.push(pageSays())
+    await play(16)
+    drawn.push(pageSays())
+    // The first player's save, answered now, reaches nothing on the page.
+    await answer('save', {
+      ...jordan,
+      nameDetails: {
+        firstName: 'Mookie',
+        lastName: 'Betts',
+        displayName: 'Mookie Betts'
+      }
     })
-    let list = [pat, named(21, 'Sam P'), named(22, 'Robin P')]
+    await play(400)
+    drawn.push(pageSays())
+    for (const [index, page] of drawn.entries())
+      for (const secret of SECRETS)
+        expect(page, `commit ${index}`).not.includes(secret)
+    endFades()
+    expect(text()).equals(LOADING)
+  })
+
+  it('S13 follows each change made in the guardians’ sheet', async function () {
+    stage = await motionStage()
+    const sam = {
+      userId: userIdOfGumbo(21),
+      name: 'Sam P',
+      email: null,
+      kind: 'family'
+    }
+    let list = [pat, sam] as Array<typeof pat | typeof sam>
+    let joins: typeof pat | typeof sam = pat
     const client = Object.assign(settingsClient([jordan], []), {
       guardians: async () => list,
       removeGuardian: async (
@@ -1659,37 +1449,73 @@ describe('a player’s settings form, when its read fails', function () {
         userId: string
       ) => {
         list = list.filter(one => one.userId !== userId)
+      },
+      addGuardian: async () => {
+        list = [...list, joins]
+        return { guardians: list }
       }
     }) as unknown as TeamStationClient
+    let arranged = 0
     const host = await render(
       <PlayerSettingsTab
         client={client}
         teamId="t1"
         userId={userIdOfGumbo(7)}
+        onArranged={() => {
+          arranged++
+        }}
       />
     )
     await play(400)
+    /** The tab alone: the sheet is drawn outside it, with its own rows. */
+    const tabSays = (): string => host.textContent ?? ''
+    const NOBODY = 'Nobody is linked yet.'
+    expect(tabSays()).includes('Pat PGuardian · pat@example.testSam PFamily')
     await press('Change guardians and family')
-    /** The move a guardian's row in the tab, not the sheet, plays. */
-    const moveOf = (name: string): string =>
-      [...host.querySelectorAll<HTMLElement>('div')].find(
-        node => node.childElementCount === 0 && node.textContent === name
-      )!.parentElement!.parentElement!.style.animationName
-    // As when the shorter page scrolls: every view stands elsewhere each time
-    // it is asked where it is.
-    let top = 0
-    const proto = window.HTMLElement.prototype
-    Object.defineProperty(proto, 'getBoundingClientRect', {
-      configurable: true,
-      value: () => new window.DOMRect(0, ++top, 100, 40)
-    })
-    try {
-      await press('Remove Sam P')
-      expect(moveOf('Pat P')).equals('')
-      expect(moveOf('Robin P')).not.equals('')
-    } finally {
-      Reflect.deleteProperty(proto, 'getBoundingClientRect')
-    }
+
+    // One of two: with motion on their row fades as it shrinks.
+    const before = arranged
+    await press('Remove Pat P')
+    expect(arranged).equals(before + 1)
+    expect(leaving('Pat P', host)).deep.equals([true])
+    expect(tabSays()).includes('Sam PFamily')
+    await play(400)
+    endFades()
+    expect(tabSays()).not.includes('Pat P')
+    expect(tabSays()).includes('Sam PFamily')
+
+    // The last: the list goes as the empty line comes.
+    await press('Remove Sam P')
+    expect(arranged).equals(before + 2)
+    expect(leaving('Sam P', host)).deep.equals([true])
+    expect(tabSays()).includes(NOBODY)
+    await play(400)
+    endFades()
+    expect(tabSays()).not.includes('Sam P')
+    expect(tabSays()).includes(NOBODY)
+
+    // Somebody taken off before is listed again, alone.
+    await type('E-mail address or name', 'pat@example.test')
+    await press('Add by e-mail')
+    expect(arranged).equals(before + 3)
+    await play(400)
+    endFades()
+    expect(tabSays()).includes('Pat PGuardian · pat@example.test')
+    expect(tabSays()).not.includes('Sam P')
+    expect(tabSays()).not.includes(NOBODY)
+
+    // And one who joins a list on show.
+    joins = sam
+    await type('E-mail address or name', 'sam@example.test')
+    await press('Add by e-mail')
+    const joined = [...host.querySelectorAll<HTMLElement>('div')].find(
+      node => node.textContent === 'Sam P'
+    )
+    expect(growing(joined)).equals(true)
+    await play(400)
+    endFades()
+    expect(tabSays()).includes('Pat PGuardian · pat@example.testSam PFamily')
+    expect(growing(joined)).equals(false)
   })
 
   it('S15 tells its page of Try again on the form’s own error too, as it reads the roster again', async function () {

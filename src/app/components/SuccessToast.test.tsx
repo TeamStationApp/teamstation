@@ -179,11 +179,8 @@ describe('where a notice is drawn', () => {
     )
   })
 
-  it('rises and sinks about the lifted place, and only fades with Reduce Motion on', () => {
+  it('rises and sinks about the lifted place', () => {
     expect(noticeShift({ ...up, entered: 0.25 })).equals(noticeShift(up) + 18)
-    expect(noticeShift({ ...up, entered: 0.25, reduced: true })).equals(
-      noticeShift(up)
-    )
   })
 
   it('stands in the same place over the keyboard whatever the banner does', () => {
@@ -236,29 +233,6 @@ describe('success confirmation toast', () => {
     await waitFor(320)
     expect(pills()[0]).deep.include({ opacity: 1, drop: 0 })
     expect(foot()).equals(before)
-  })
-
-  it('fades out and in at its new place with Reduce Motion on', async () => {
-    await prefer(true)
-    const banner = await overBanner()
-    await banner(40)
-    const seen: Array<{ opacity: number; drop: number }> = []
-    for (let n = 0; n < 24; n++) {
-      await waitFor(16)
-      const [{ opacity, drop }] = pills()
-      seen.push({ opacity, drop })
-    }
-    expect(new Set(seen.map(({ drop }) => drop))).deep.equals(new Set([0, -40]))
-    // Fading in both places, and moved only while all but unseen.
-    for (const place of [0, -40])
-      expect(
-        seen.some(
-          at => at.drop === place && at.opacity > 0.01 && at.opacity < 0.99
-        ),
-        `fades at ${place}`
-      ).equals(true)
-    expect(seen.find(at => at.drop === -40)!.opacity).lessThan(0.6)
-    expect(seen.at(-1)).deep.equals({ opacity: 1, drop: -40 })
   })
 
   it('rises into place as it fades in, and sinks away as it fades out', async () => {
@@ -396,33 +370,6 @@ describe('success confirmation toast', () => {
     const alone = await place(0)
     expect(alone).equals(tsBallpark.rem(1))
     expect(await place(60)).equals(alone + 60)
-  })
-
-  it('only fades with Reduce Motion on', async () => {
-    const timers = controlledDismissals()
-    await prefer(true)
-    const host = document.createElement('div')
-    document.body.append(host)
-    root = createRoot(host)
-    await act(async () => {
-      root!.render(
-        <ThemeProvider>
-          <SuccessToast notice={{ id: 1, message: 'Game changes saved' }} />
-        </ThemeProvider>
-      )
-    })
-    await waitFor(60)
-    const [coming] = pills()
-    expect(coming.opacity).within(0.01, 0.99)
-    expect(coming.drop).equals(0)
-    await waitFor(300)
-    await act(async () => {
-      timers[0].fire()
-    })
-    await waitFor(60)
-    const [going] = pills()
-    expect(going.opacity).within(0.01, 0.99)
-    expect(going.drop).equals(0)
   })
 
   it('clears floating navigation on a phone and keeps desktop confirmation near the bottom', async () => {

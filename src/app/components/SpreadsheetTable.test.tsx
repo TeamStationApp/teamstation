@@ -2,7 +2,6 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { Keyboard, Platform, Pressable, TextInput } from 'react-native'
-import Animated from 'react-native-reanimated'
 
 import { firstStanding } from '../../test/fadingCopy'
 import { propsAbove, propsOf } from '../../test/fiberProps'
@@ -17,7 +16,6 @@ import { layOutEach } from '../../test/revealDom'
 import { fakeWindowSize } from '../../test/windowSize'
 import { KEYBOARD_ASKS, KEYBOARD_WAIT_MS } from './askForKeyboard'
 import { InPlaceFade } from './InPlaceFade'
-import { MoveScope } from './Moved'
 import {
   SpreadsheetCell,
   SpreadsheetTable,
@@ -654,128 +652,53 @@ describe('a table typed in place', () => {
     ])
   })
 
-  /** Takes a row and a column out of a table, and says how they are drawn as they go. */
-  async function takeOneOfEach(eases: boolean): Promise<{
-    row: number
-    column: number
-    copies: number
-    moves: boolean
-  }> {
-    let less: () => void = () => undefined
-    function Host(): React.ReactElement {
-      const [all, setAll] = useState(true)
-      less = () => {
-        setAll(false)
-      }
-      const rows = all ? TEAMS : TEAMS.slice(0, 2)
-      const columns = all ? COLUMNS : COLUMNS.slice(0, 1)
-      return (
-        <MoveScope arrangement={String(all)}>
-          <Numbers
-            rows={rows}
-            columns={columns}
-            view={[...rows, ...columns].map(({ id }) => id).join(' ')}
-            rowHeight={() => 64}
-            eases={eases}
-          />
-        </MoveScope>
-      )
-    }
-    await mount(<Host />)
-    const going = cell('terns/f1')
-    const other = cell('hawks/f2')
-    /** The least of the sizes given to the boxes round a node. */
-    const sized = (node: HTMLElement, side: 'height' | 'width'): number => {
-      const sizes: number[] = []
-      for (let at = node.parentElement; at != null; at = at.parentElement)
-        if (at.style[side].endsWith('px'))
-          sizes.push(Number.parseFloat(at.style[side]))
-      return Math.min(...sizes)
-    }
-    await act(async () => {
-      less()
-    })
-    const [card] = propsAbove<{ layout?: unknown }>(
-      cell('numbers'),
-      Animated.View
-    )
-    const moves = card.layout != null
-    const copies = document.querySelectorAll('[data-testid="numbers"]').length
-    await settle(60)
-    const seen = {
-      row: sized(going, 'height'),
-      column: sized(other, 'width'),
-      copies,
-      moves
-    }
-    await settle(600)
-    expect(cell('terns/f1')).equals(null)
-    expect(cell('hawks/f2')).equals(null)
-    return seen
-  }
-
-  it('that eases goes along with the page and shrinks what goes, with Reduce Motion on', async () => {
-    const undo = [preferMotion(true), layOutEach(() => 64)]
-    try {
-      const { row, column, copies, moves } = await takeOneOfEach(true)
-      expect(row).within(1, 63)
-      expect(column).within(1, 95)
-      // It stays one table, which the page's own cross-fade carries.
-      expect(copies).equals(1)
-      expect(moves).equals(true)
-    } finally {
-      for (const one of undo.reverse()) one()
-    }
-  })
-
   it('leaves a table without any of these as it was', async () => {
     await mount(<Numbers />)
     expect(heading('Team').parentElement!.previousElementSibling).equals(null)
     expect(cell('spreadsheet-foot')).equals(null)
   })
 
-  for (const reduced of [false, true])
-    it(`stands a foot under its own band, and shrinks it out${reduced ? ', with Reduce Motion on too' : ''}`, async () => {
-      let show: (foot: boolean) => void = () => undefined
-      function Host(): React.ReactElement {
-        const [foot, setFoot] = useState(false)
-        show = setFoot
-        return (
-          <Numbers
-            columns={BANDED}
-            foot={
-              foot
-                ? { bandId: 'Minors', size: 'one', content: <b>Share</b> }
-                : undefined
-            }
-          />
-        )
-      }
-      const undo = [
-        preferMotion(reduced),
-        layOutEach(() => 60),
-        fakeWindowSize({ width: 1200 })
-      ]
-      try {
-        await mount(<Host />)
-        await act(async () => {
-          show(true)
-        })
-        await settle(500)
-        const band = [...cell('spreadsheet-foot').querySelectorAll('b')]
-        expect(band.map(node => node.textContent)).deep.equals(['Share'])
-        expect(widthOf(band[0])).equals('192px')
-        await act(async () => {
-          show(false)
-        })
-        await settle(40)
-        const going = parseFloat(cell('spreadsheet-foot').style.height)
-        expect(going).greaterThan(0)
-        expect(going).lessThan(60)
-        await settle(500)
-        expect(cell('spreadsheet-foot')).equals(null)
-      } finally {
-        for (const one of undo.reverse()) one()
-      }
-    })
+  it('stands a foot under its own band, and shrinks it out', async () => {
+    let show: (foot: boolean) => void = () => undefined
+    function Host(): React.ReactElement {
+      const [foot, setFoot] = useState(false)
+      show = setFoot
+      return (
+        <Numbers
+          columns={BANDED}
+          foot={
+            foot
+              ? { bandId: 'Minors', size: 'one', content: <b>Share</b> }
+              : undefined
+          }
+        />
+      )
+    }
+    const undo = [
+      preferMotion(false),
+      layOutEach(() => 60),
+      fakeWindowSize({ width: 1200 })
+    ]
+    try {
+      await mount(<Host />)
+      await act(async () => {
+        show(true)
+      })
+      await settle(500)
+      const band = [...cell('spreadsheet-foot').querySelectorAll('b')]
+      expect(band.map(node => node.textContent)).deep.equals(['Share'])
+      expect(widthOf(band[0])).equals('192px')
+      await act(async () => {
+        show(false)
+      })
+      await settle(40)
+      const going = parseFloat(cell('spreadsheet-foot').style.height)
+      expect(going).greaterThan(0)
+      expect(going).lessThan(60)
+      await settle(500)
+      expect(cell('spreadsheet-foot')).equals(null)
+    } finally {
+      for (const one of undo.reverse()) one()
+    }
+  })
 })

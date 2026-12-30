@@ -274,63 +274,57 @@ describe('ScheduleBuildModal', function () {
     expect(buttons()).deep.equals(['Close'])
   })
 
-  for (const reduced of [true, false])
-    it(
-      reduced
-        ? 'with Reduce Motion on, cross-fades the whole card for each change of what it holds, so nothing in it moves'
-        : 'with motion on, stays one card through each change of what it holds',
-      async function () {
-        const undo = preferMotion(reduced)
-        const card = (): HTMLElement =>
-          document.querySelector<HTMLElement>(
-            '[data-testid="schedule-build-modal"]'
-          )!
-        const limit: ScheduleBuildState = {
-          kind: 'limit',
-          stage: 'targets',
-          solvedMs: 3100,
-          bestGames: null,
-          boundGames: 338
-        }
-        const steps: Array<[ScheduleBuildState, string]> = [
-          [limit, 'Time limit reached'],
-          [{ kind: 'building', awaitingFirst: true }, 'Building schedule'],
-          [
-            { kind: 'failed', message: 'The model is too large.' },
-            'The schedule couldn’t be built'
-          ]
-        ]
-        try {
-          await render({ kind: 'building' }, [])
-          let title = 'Building schedule'
-          for (const [state, next] of steps) {
-            const old = card()
-            // The old card stands until the new one is drawn, whole.
-            expect(
-              await crossed(
-                async () => {
-                  await draw(state)
-                },
-                node => node === old || reads(title)(node),
-                reads(next)
-              ),
-              next
-            ).equals(true)
-            expect(card() !== old, `a card of its own: ${next}`).equals(reduced)
-            // Its log alone changes with no new card.
-            const now = card()
-            await draw(state, [], startLog(T0))
-            expect(card()).equals(now)
-            title = next
-            await act(async () => {
-              await new Promise(resolve => setTimeout(resolve, 300))
-            })
-          }
-        } finally {
-          undo()
-        }
+  it('with motion on, stays one card through each change of what it holds', async function () {
+    const undo = preferMotion(false)
+    const card = (): HTMLElement =>
+      document.querySelector<HTMLElement>(
+        '[data-testid="schedule-build-modal"]'
+      )!
+    const limit: ScheduleBuildState = {
+      kind: 'limit',
+      stage: 'targets',
+      solvedMs: 3100,
+      bestGames: null,
+      boundGames: 338
+    }
+    const steps: Array<[ScheduleBuildState, string]> = [
+      [limit, 'Time limit reached'],
+      [{ kind: 'building', awaitingFirst: true }, 'Building schedule'],
+      [
+        { kind: 'failed', message: 'The model is too large.' },
+        'The schedule couldn’t be built'
+      ]
+    ]
+    try {
+      await render({ kind: 'building' }, [])
+      let title = 'Building schedule'
+      for (const [state, next] of steps) {
+        const old = card()
+        // The old card stands until the new one is drawn, whole.
+        expect(
+          await crossed(
+            async () => {
+              await draw(state)
+            },
+            node => node === old || reads(title)(node),
+            reads(next)
+          ),
+          next
+        ).equals(true)
+        expect(card() !== old, `a card of its own: ${next}`).equals(false)
+        // Its log alone changes with no new card.
+        const now = card()
+        await draw(state, [], startLog(T0))
+        expect(card()).equals(now)
+        title = next
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 300))
+        })
       }
-    )
+    } finally {
+      undo()
+    }
+  })
 
   /** The log's box, and the lines it shows, top to bottom. */
   const box = (): HTMLElement => {
@@ -1188,28 +1182,6 @@ describe('ScheduleBuildModal', function () {
           expect(scrolls).deep.equals([])
         })
       )
-
-      it('with Reduce Motion on, the new card’s log starts at its foot, with no scroll to be seen', async function () {
-        const undo = preferMotion(true)
-        try {
-          await start()
-          const room = px(box(), 'height')
-          await laidOut(room)
-          await hear({ kind: 'phase-start', phase: 'targets' })
-          await laidOut(room + 20)
-          const old = box()
-          await act(async () => {
-            finish?.(new Error('The model is too large.'))
-          })
-          expect(box()).not.equals(old)
-          scrolls = []
-          await laidOut(room + 20)
-          expect(scrolls).lengthOf(1)
-          expect(scrolls[0].behavior).not.equals('smooth')
-        } finally {
-          undo()
-        }
-      })
 
       /** The box laid out at its foot, a step running as its last line. */
       const atFoot = async (

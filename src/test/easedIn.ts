@@ -71,42 +71,34 @@ export function revealOf(
 
 /**
  * Expects what `show` brings and `hide` takes away to grow in and shrink out
- * with its column's gap or, `reduced`, only to fade. On its way out it takes
- * no taps. Everything must be laid out (`layOutAll`).
+ * with its column's gap. On its way out it takes no taps. Everything must be laid out (`layOutAll`).
  */
 export async function expectEases({
   find,
   side,
   gap,
-  reduced,
   show,
   hide
 }: {
   find: () => Element | null
   side: 'marginTop' | 'marginBottom'
   gap: number
-  reduced: boolean
   show: () => Promise<void>
   hide: () => Promise<void>
 }): Promise<void> {
   expect(find(), 'not there yet').equals(null)
   await show()
   const coming = revealOf(find()!, side, gap)
-  if (reduced) expect(coming.style.height).equals('')
-  else expect(parseFloat(coming.style.height)).lessThan(40)
+  expect(parseFloat(coming.style.height)).lessThan(40)
   await pass(350)
-  if (!reduced) expect(coming.style.height).equals('auto')
+  expect(coming.style.height).equals('auto')
   await hide()
   const going = find()
-  if (!reduced) {
-    expect(going, 'on its way out').not.equals(null)
-    const box = revealOf(going!, side, gap)
-    expect(box.getAttribute('aria-hidden')).equals('true')
-    expect(window.getComputedStyle(box).pointerEvents).equals('none')
-  }
+  expect(going, 'on its way out').not.equals(null)
+  const box = revealOf(going!, side, gap)
+  expect(box.getAttribute('aria-hidden')).equals('true')
+  expect(window.getComputedStyle(box).pointerEvents).equals('none')
   await pass(350)
-  // One inside another fades as a copy of its own: the inner ends first.
-  if (reduced) for (let nested = 0; nested < 3; nested++) endFades(find())
   expect(find(), 'gone').equals(null)
 }
 

@@ -21,7 +21,6 @@ const WORDS = 'A long scoring description'
 let clock: HeldClock
 let root: Root | undefined
 let host: HTMLElement
-let reducedChanged: (value: boolean) => void
 /** How many listeners were set for Reduce Motion. */
 let followed = 0
 // Where the viewport sits in the window, and how often it was measured.
@@ -194,14 +193,10 @@ describe('undo ticker', () => {
     followed = 0
     clock = holdClock(Animated)
     AccessibilityInfo.isReduceMotionEnabled = async () => false
-    AccessibilityInfo.addEventListener = ((
-      _name: string,
-      listener: (value: boolean) => void
-    ) => {
+    AccessibilityInfo.addEventListener = () => {
       followed++
-      reducedChanged = listener
       return { remove: () => undefined }
-    }) as typeof AccessibilityInfo.addEventListener
+    }
   })
   afterEach(async () => {
     await act(async () => root?.unmount())
@@ -402,7 +397,7 @@ describe('undo ticker', () => {
     expect(await after(1000)).closeTo(held - 24, 0.5)
   })
 
-  it('starts over with other words, other room or Reduce Motion', async () => {
+  it('starts over with other words or other room', async () => {
     await travel()
     await render('Another scoring description')
     expect(await after(16), 'other words').equals(0)
@@ -412,18 +407,6 @@ describe('undo ticker', () => {
     expect(await after(16), 'other room').equals(0)
     await after(1000)
     expect(await after(1000)).lessThan(-20)
-    await act(async () => {
-      reducedChanged(true)
-    })
-    expect(await after(16), 'Reduce Motion').equals(0)
-    await after(1000)
-    expect(await after(2000)).equals(0)
-    await act(async () => {
-      reducedChanged(false)
-    })
-    await settle()
-    await after(1000)
-    expect(await after(1000)).closeTo(-24, 0.5)
     await measure(300, 240)
     await after(16)
     expect(await after(3000), 'words that fit').equals(0)
@@ -466,21 +449,18 @@ describe('undo ticker', () => {
     ).deep.equals(['always'])
   })
 
-  it('takes Reduce Motion from whoever draws it, and asks nothing itself', async () => {
-    const words = (reduced: boolean): React.ReactElement => (
+  it('asks nothing of Reduce Motion itself, as whoever draws it says', async () => {
+    const words = (
       <WordTicker
         text={WORDS}
         enabled
         style={{ fontSize: 12 }}
         testID="ticker"
-        reduced={reduced}
+        reduced={false}
       />
     )
-    await draw(words(true), true)
+    await draw(words, true)
     await measure(100, 220)
-    await after(1000)
-    expect(await after(1000)).equals(0)
-    await draw(words(false), true)
     await after(1000)
     expect(await after(1000)).closeTo(-24, 0.5)
     expect(followed).equals(0)

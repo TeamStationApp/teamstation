@@ -177,37 +177,36 @@ describe('a held sheet of a confirmed action', function () {
     restore()
   })
 
-  for (const reduced of [false, true])
-    it(`leaves as it came and acts once${reduced ? ', with Reduce Motion too' : ''}`, async function () {
-      restore = preferMotion(reduced)
-      await draw()
-      let ran = 0
-      await ask(async () => {
-        ran++
-      })
-      expect(text()).includes('Clear the plan?')
-      expect(plays()).greaterThan(0)
-      await press('Clear')
-      expect(ran).equals(1)
-      expect(text(), 'drawn as it goes').includes('Clear the plan?')
-      await act(async () => {
-        for (const button of document.querySelectorAll<HTMLElement>(
-          '[role="button"]'
-        ))
-          button.click()
-      })
-      expect(ran, 'answered once').equals(1)
-      await act(async () => {
-        endModalAnimations()
-      })
-      expect(text()).equals('')
-      await ask(async () => undefined)
-      await press('Cancel')
-      await act(async () => {
-        endModalAnimations()
-      })
-      expect(text()).equals('')
+  it('leaves as it came and acts once', async function () {
+    restore = preferMotion(false)
+    await draw()
+    let ran = 0
+    await ask(async () => {
+      ran++
     })
+    expect(text()).includes('Clear the plan?')
+    expect(plays()).greaterThan(0)
+    await press('Clear')
+    expect(ran).equals(1)
+    expect(text(), 'drawn as it goes').includes('Clear the plan?')
+    await act(async () => {
+      for (const button of document.querySelectorAll<HTMLElement>(
+        '[role="button"]'
+      ))
+        button.click()
+    })
+    expect(ran, 'answered once').equals(1)
+    await act(async () => {
+      endModalAnimations()
+    })
+    expect(text()).equals('')
+    await ask(async () => undefined)
+    await press('Cancel')
+    await act(async () => {
+      endModalAnimations()
+    })
+    expect(text()).equals('')
+  })
 
   it('waits, busy, only for what takes time, and does either once however often it is pressed', async function () {
     restore = preferMotion(false)

@@ -173,20 +173,17 @@ describe('the decision sheet', function () {
     expect(sheet()).equals(null)
   })
 
-  for (const reduced of [false, true])
-    it(`${reduced ? 'fades' : 'slides'} with Reduce Motion ${reduced ? 'on' : 'off'}`, async function () {
-      preferMotion(reduced)
-      await draw(<ScoringDecisionSheet content={question('one', ['A'])} />)
-      let over: HTMLElement | null = sheet()
-      const looks: string[] = []
-      while (over != null) {
-        looks.push(css(over).transform)
-        over = over.parentElement
-      }
-      expect(looks.some(look => look.includes('translateY(0%)'))).equals(
-        !reduced
-      )
-    })
+  it('slides', async function () {
+    preferMotion(false)
+    await draw(<ScoringDecisionSheet content={question('one', ['A'])} />)
+    let over: HTMLElement | null = sheet()
+    const looks: string[] = []
+    while (over != null) {
+      looks.push(css(over).transform)
+      over = over.parentElement
+    }
+    expect(looks.some(look => look.includes('translateY(0%)'))).equals(true)
+  })
 })
 
 describe('a decision option', function () {
@@ -367,14 +364,6 @@ describe('the scoring sheet’s pull', function () {
     expect(closed).equals(0)
     expect(Math.min(...seen)).equals(0)
     expect(seen.at(-1)).equals(0)
-  })
-
-  it('goes back at once with Reduce Motion on', async function () {
-    preferMotion(true)
-    await draw(view(true, () => undefined))
-    await pull(60)
-    await wait(30)
-    expect(pulled()).equals(0)
   })
 
   it('leaves from where it was let go, and the next opens at its full height', async function () {

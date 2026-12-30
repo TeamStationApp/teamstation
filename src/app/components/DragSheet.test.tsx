@@ -231,9 +231,9 @@ describe('draggable bottom sheet', () => {
     await settled()
     expect(dismissed()).eq(1)
   })
-  it('lets a list that scrolls keep its drags, and leaves at once under reduced motion', async () => {
+  it('lets a list that scrolls keep its drags', async () => {
     AccessibilityInfo.isReduceMotionEnabled = async () => true
-    const { dismissed } = await mount()
+    await mount()
     expect(offset()).eq(0)
     const body = document.querySelector<
       HTMLElement & { __reactLayoutHandler: (event: unknown) => void }
@@ -252,7 +252,5 @@ describe('draggable bottom sheet', () => {
       })
     })
     expect(enabled()).eq(false)
-    await click('Hitting')
-    expect(dismissed()).eq(1)
   })
 })

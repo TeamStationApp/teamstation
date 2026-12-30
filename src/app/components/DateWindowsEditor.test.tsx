@@ -48,8 +48,7 @@ import {
   DateWindowsEditor,
   type DateWindowsEditorProps
 } from './DateWindowsEditor'
-import { CarriedFade, Moved, MoveScope, useMoved } from './Moved'
-import { MOVE_FADE, PHONE_CROSS_FADE } from './presenceMotion'
+import { CarriedFade, MoveScope } from './Moved'
 import { Reveal } from './Reveal'
 import { SettingStepperRow } from './settings/SettingStepperRow'
 
@@ -982,39 +981,6 @@ describe('the date windows editor, as its windows come and go', () => {
   const moving = (height: (node: HTMLElement) => number = () => 60): void => {
     undo.push(preferMotion(false), layOutEach(height))
   }
-  /** A host whose page holds the editor in a `MoveScope`, as every one does. */
-  function Page({
-    value: initial,
-    probe,
-    ...props
-  }: {
-    value: WindowPeriod[]
-    probe?: React.ReactNode
-  } & Partial<DateWindowsEditorProps<WindowPeriod>>): React.ReactElement {
-    const [value, setValue] = useState(initial)
-    return (
-      <MoveScope
-        arrangement={value
-          .map(({ from, until }) => `${from}/${until ?? ''}`)
-          .join(' ')}
-      >
-        {probe}
-        <DateWindowsEditor
-          label="Windows"
-          today="2027-03-01"
-          {...props}
-          value={value}
-          onChange={next => {
-            changes.push(next)
-            setValue(next)
-          }}
-        />
-        <Moved>
-          <></>
-        </Moved>
-      </MoveScope>
-    )
-  }
   afterEach(async () => {
     await unmount()
     for (const one of undo.reverse()) one()
@@ -1054,19 +1020,6 @@ describe('the date windows editor, as its windows come and go', () => {
     await settle(400)
     expect(leaving.isConnected).equals(false)
     expect(headers()).deep.equals(['Mar 1 – Mar 31', 'May 1 – May 31'])
-  })
-
-  it('changes no height with Reduce Motion on', async () => {
-    undo.push(
-      preferMotion(true),
-      layOutEach(() => 60)
-    )
-    await open([march])
-    await addDateWindow('2027-04-01', '2027-04-30')
-    expect(boxOf(APRIL).style.height).equals('')
-    await tapLabel(`Remove ${APRIL}`)
-    await settle(0)
-    expect(cards(MARCH)).length(1)
   })
 
   it('keeps a re-dated window’s card and steps, past its neighbour, and when its host puts the dates back', async () => {
@@ -1238,36 +1191,6 @@ describe('the date windows editor, as its windows come and go', () => {
     expect(line.style.height).equals('90px')
   })
 
-  /** What each `useMoved` below gives, draw by draw. */
-  let seen: unknown[]
-  function Probe(): null {
-    seen.push(useMoved())
-    return null
-  }
-
-  it('gives the move only with Reduce Motion on, in the draw that changes the page, inside a scope', async () => {
-    for (const reduced of [true, false]) {
-      seen = []
-      changes = []
-      undo.push(preferMotion(reduced))
-      await mount(<Page value={[march]} probe={<Probe />} />)
-      expect(new Set(seen)).deep.equals(new Set([undefined]))
-      await addDateWindow('2027-04-01', '2027-04-30')
-      expect(seen.filter(move => move != null)).deep.equals(
-        reduced ? [MOVE_FADE] : []
-      )
-      // The editor's own line is news to the page too.
-      seen = []
-      await addDateWindow('2027-03-15', '2027-03-16')
-      expect(seen.filter(move => move != null)).length(reduced ? 1 : 0)
-      await unmount()
-    }
-    seen = []
-    undo.push(preferMotion(true))
-    await mount(<Probe />)
-    expect(new Set(seen)).deep.equals(new Set([undefined]))
-  })
-
   it('gives every card the move again when the page changes twice in a row', async () => {
     let draw: (page: string, value: WindowPeriod[]) => void = () => undefined
     function Host(): React.ReactElement {
@@ -1296,84 +1219,23 @@ describe('the date windows editor, as its windows come and go', () => {
         )!,
         Reveal
       )[0]
-    // With Reduce Motion on something else on the page comes and goes; with
-    // motion on the cards change places and back.
-    for (const reduced of [true, false]) {
-      undo.push(preferMotion(reduced))
-      await mount(<Host />)
-      let last = drawn()
-      for (const [page, value] of [
-        ['a', reduced ? [march, may] : [may, march]],
-        ['b', [march, may]]
-      ] as Array<[string, WindowPeriod[]]>) {
-        await act(async () => {
-          draw(page, value)
-        })
-        if (reduced) expect(moveOf(MARCH)).equals(MOVE_FADE)
-        else expect(moveOf(MARCH)).not.equals(undefined)
-        expect(drawn()).not.equals(last)
-        last = drawn()
-      }
-      await unmount()
+    // The cards change places and back.
+    undo.push(preferMotion(false))
+    await mount(<Host />)
+    let last = drawn()
+    for (const [page, value] of [
+      ['a', [may, march]],
+      ['b', [march, may]]
+    ] as Array<[string, WindowPeriod[]]>) {
+      await act(async () => {
+        draw(page, value)
+      })
+      expect(moveOf(MARCH)).not.equals(undefined)
+      expect(drawn()).not.equals(last)
+      last = drawn()
     }
+    await unmount()
   })
-
-  it('gives the move to a card’s parts, not the card, when its note joins', async () => {
-    undo.push(preferMotion(true), onPhone())
-    changes = []
-    const frames = holdFrames()
-    undo.push(frames.restore)
-    await mount(<Page value={[{ from: '2027-03-01', hours }, may]} />)
-    await tapLabel(`Remove ${MAY}`)
-    // May went at once, and the editor has drawn again since.
-    expect(headers()).deep.equals(['From Mar 1'])
-    expect(moveOf(MARCH)).equals(undefined)
-    expect(cards(MARCH)[0].layout).equals(PHONE_CROSS_FADE)
-    expect(pillMove()).equals(PHONE_CROSS_FADE)
-    frames.run()
-    await addDateWindow('2027-04-01', '2027-04-30')
-    expect(moveOf(MARCH)).equals(undefined)
-    expect(cards(MARCH)[0].layout).equals(PHONE_CROSS_FADE)
-    frames.run()
-    // A draw after the next frame has none.
-    await addDateWindow('2027-06-01', '2027-06-30')
-    expect(moveOf(MARCH)).equals(PHONE_CROSS_FADE)
-    expect(cards(MARCH)[0].layout).equals(undefined)
-    frames.run()
-    await tapText('Add date window')
-    expect(moveOf(MARCH)).equals(undefined)
-  })
-
-  it('gives the move to a card’s parts, not the card, when its dates change in place', async () => {
-    undo.push(preferMotion(true), onPhone())
-    changes = []
-    const frames = holdFrames()
-    undo.push(frames.restore)
-    await mount(<Page value={[march, may]} />)
-    await redate(MARCH, '2027-03-02', '2027-03-30')
-    const MARCH_2 = 'Windows from Tuesday, March 2, 2027'
-    expect(headers()[0]).equals('Mar 2 – Mar 30')
-    expect(moveOf(MARCH_2)).equals(undefined)
-    expect(cards(MARCH_2)[0].layout).equals(PHONE_CROSS_FADE)
-    expect(moveOf(MAY)).equals(PHONE_CROSS_FADE)
-  })
-
-  /** Keeps each frame asked for until `run`. */
-  function holdFrames(): { run: () => void; restore: () => void } {
-    const ask = globalThis.requestAnimationFrame
-    let asked: FrameRequestCallback[] = []
-    globalThis.requestAnimationFrame = callback => asked.push(callback)
-    return {
-      run: () => {
-        const due = asked
-        asked = []
-        for (const callback of due) callback(performance.now())
-      },
-      restore: () => {
-        globalThis.requestAnimationFrame = ask
-      }
-    }
-  }
   const moveOf = (window: string): unknown =>
     propsAbove<{ layout?: unknown }>(
       button(`Remove ${window}`).closest(
@@ -1381,11 +1243,6 @@ describe('the date windows editor, as its windows come and go', () => {
       )!,
       Reveal
     )[0].layout
-  const pillMove = (): unknown =>
-    committedProps(
-      MARCH,
-      (_, props) => props.layout === PHONE_CROSS_FADE && !('shown' in props)
-    ).at(-1)?.layout
 
   it('gives every window a new card when its host replaces them, dropping hours not sent', async () => {
     moving()

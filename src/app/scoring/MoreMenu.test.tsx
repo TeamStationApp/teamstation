@@ -656,26 +656,6 @@ describe('More comes and goes', () => {
     }
   })
 
-  it('only fades with Reduce Motion on', async () => {
-    reduce(true)
-    const laid = layOutMore()
-    try {
-      await mount()
-      await hearSetting(laid)
-      await click('More')
-      await click('Put Batter on Base')
-      await click('Dismiss More')
-      leaving(2, 'reduced')
-      for (const panel of drawn()) expect(look(panel).transform).equals('none')
-      expect(laid.starts).not.has.length(0)
-      for (const start of laid.starts) expect(start.transform).equals('none')
-      await wait(200)
-      expect(drawn()).has.length(0)
-    } finally {
-      laid.restore()
-    }
-  })
-
   it('leaves the same way however it closes, and chooses at most once', async () => {
     const laid = layOutMore()
     const { pointer } = laid

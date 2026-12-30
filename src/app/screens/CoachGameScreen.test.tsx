@@ -3277,7 +3277,6 @@ describe('a game swapped under the coach screen', function () {
           find: () => node('Read the game again'),
           side: 'marginTop',
           gap: 8,
-          reduced: false,
           show: async () => {
             await notice(changes)
             await waitFor(

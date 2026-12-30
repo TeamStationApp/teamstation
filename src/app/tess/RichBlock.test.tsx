@@ -254,11 +254,11 @@ describe('the expanded view, as it opens and closes', function () {
       )[at]
     )
   }
-  const start = async (reduced = false): Promise<MotionStage> => {
+  const start = async (): Promise<MotionStage> => {
     places.clear()
     places.set('Comets', FIRST)
     places.set('Demo Hawks', SECOND)
-    stage = await motionStage({ reduced, layout })
+    stage = await motionStage({ layout })
     size = await windowSize(PANE.width, PANE.height)
     return stage
   }
@@ -387,25 +387,6 @@ describe('the expanded view, as it opens and closes', function () {
     expect(
       byTestId('Tess overlay')!.querySelector('iframe')!.getAttribute('srcdoc')
     ).includes('Comets')
-  })
-
-  it('only fades where it stands with Reduce Motion on', async function () {
-    const { advance } = await start(true)
-    await render(page())
-    const fading = (): void => {
-      const [{ box, opacity }] = layers()
-      expect(box).deep.equals(PANE)
-      expect(opacity).greaterThan(0).and.lessThan(1)
-    }
-    await open()
-    await advance(48)
-    fading()
-    await advance(300)
-    await click(byLabel('Close'))
-    await advance(48)
-    fading()
-    await advance(300)
-    expect(byTestId('Tess overlay')).equals(null)
   })
 
   it('goes on full screen when the pane goes, and fades out from there', async function () {

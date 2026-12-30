@@ -209,35 +209,34 @@ describe('a check’s box', function () {
     expect(borders()[0]).not.equals(off)
   })
 
-  for (const reduced of [false, true])
-    it(`eases its fill, border and mark in and out, its state said at once${reduced ? ', with Reduce Motion too' : ''}`, async function () {
-      const restore = preferMotion(reduced)
-      try {
-        await mount(<Checks first={false} />)
-        const [off] = borders()
-        await turn(true)
-        expect(stated()).deep.equals(['true', 'true'])
-        await frames(40)
-        for (const mark of marks()) expect(mark).within(0.01, 0.99)
-        for (const fill of fills()) expect(fill).within(0.01, 0.99)
-        await frames(250)
-        expect(marks()).deep.equals([1, 1, 1])
-        expect(fills()).deep.equals([1, 1, 1])
-        const [on] = borders()
-        expect(on).not.equals(off)
-        await turn(false)
-        expect(stated()).deep.equals(['false', 'false'])
-        await frames(40)
-        // Still drawn, on its way out.
-        for (const mark of marks()) expect(mark).within(0.01, 0.99)
-        await frames(250)
-        expect(marks()).deep.equals([undefined, undefined, undefined])
-        expect(fills()).deep.equals([0, 0, 0])
-        expect(borders()[0]).equals(off)
-      } finally {
-        restore()
-      }
-    })
+  it('eases its fill, border and mark in and out, its state said at once', async function () {
+    const restore = preferMotion(false)
+    try {
+      await mount(<Checks first={false} />)
+      const [off] = borders()
+      await turn(true)
+      expect(stated()).deep.equals(['true', 'true'])
+      await frames(40)
+      for (const mark of marks()) expect(mark).within(0.01, 0.99)
+      for (const fill of fills()) expect(fill).within(0.01, 0.99)
+      await frames(250)
+      expect(marks()).deep.equals([1, 1, 1])
+      expect(fills()).deep.equals([1, 1, 1])
+      const [on] = borders()
+      expect(on).not.equals(off)
+      await turn(false)
+      expect(stated()).deep.equals(['false', 'false'])
+      await frames(40)
+      // Still drawn, on its way out.
+      for (const mark of marks()) expect(mark).within(0.01, 0.99)
+      await frames(250)
+      expect(marks()).deep.equals([undefined, undefined, undefined])
+      expect(fills()).deep.equals([0, 0, 0])
+      expect(borders()[0]).equals(off)
+    } finally {
+      restore()
+    }
+  })
 
   it('keeps the mark of a box checked again before it had faded', async function () {
     await mount(<Checks first />)

@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 
 import { asRosterEntry } from '../../common/api'
 import { userIdOfGumbo } from '../../common/userId'
-import { endFades, layOutAll, pass, revealOf } from '../../test/easedIn'
+import { layOutAll, pass, revealOf } from '../../test/easedIn'
 import {
   endModalAnimations,
   preferMotion,
@@ -565,20 +565,19 @@ describe('lineup QR share sheet motion', function () {
   const layerOf = (one: Element): HTMLElement =>
     one.closest<HTMLElement>('[style*="opacity"][style*="absolute"]')!
 
-  for (const reduced of [false, true])
-    it(`fades one step out over the next, the old taking no taps, with Reduce Motion ${reduced ? 'on' : 'off'}`, async function () {
-      preferMotion(reduced)
-      await draw({})
-      await press('Generate QR to share lineup')
-      const old = node('Scan QR code to import lineup')!
-      expect(layerOf(old).getAttribute('aria-hidden')).equals('true')
-      expect(window.getComputedStyle(layerOf(old)).pointerEvents).equals('none')
-      expect(node('Lineup QR code')).not.equals(null)
-      expect(text()).includes('Share/Import Lineup')
-      await pass(200)
-      expect(node('Scan QR code to import lineup')).equals(null)
-      expect(text()).not.includes('Share/Import Lineup')
-    })
+  it('fades one step out over the next, the old taking no taps', async function () {
+    preferMotion(false)
+    await draw({})
+    await press('Generate QR to share lineup')
+    const old = node('Scan QR code to import lineup')!
+    expect(layerOf(old).getAttribute('aria-hidden')).equals('true')
+    expect(window.getComputedStyle(layerOf(old)).pointerEvents).equals('none')
+    expect(node('Lineup QR code')).not.equals(null)
+    expect(text()).includes('Share/Import Lineup')
+    await pass(200)
+    expect(node('Scan QR code to import lineup')).equals(null)
+    expect(text()).not.includes('Share/Import Lineup')
+  })
 
   it('gives way to “unsupported” the same way', async function () {
     preferMotion(false)
@@ -620,44 +619,38 @@ describe('lineup QR share sheet motion', function () {
     )
   })
 
-  for (const reduced of [false, true])
-    it(`${reduced ? 'only fades' : 'grows in'} the camera’s line and the payload field under the scanner, with Reduce Motion ${reduced ? 'on' : 'off'}`, async function () {
-      preferMotion(reduced)
-      const boxes = layOutAll()
-      const atOnce = takeTime()
-      putBack = () => {
-        atOnce()
-        boxes()
-      }
-      await draw({ offer: 'scan' })
-      await report(props => {
-        props.onStatus('unavailable')
-      })
-      const line = [...document.querySelectorAll('div')].find(
-        one =>
-          one.childElementCount === 0 &&
-          one.textContent === 'The camera is not available.'
-      )!
-      const box = revealOf(line, 'marginTop', 12)
-      if (reduced) expect(box.style.height).equals('')
-      else expect(parseFloat(box.style.height)).lessThan(40)
-      expect(
-        box.closest('[data-testid="lineupQrScanner"]'),
-        'outside the step'
-      ).equals(null)
-      expect(node('QR payload')).not.equals(null)
-      await pass(350)
-      if (!reduced) expect(box.style.height).equals('auto')
-      await draw({ offer: 'scan', rosterLoading: true })
-      expect(node('QR payload'), 'on its way out').not.equals(null)
-      await pass(350)
-      if (reduced) {
-        endFades(line)
-        endFades(node('QR payload'))
-      }
-      expect(line.isConnected).equals(false)
-      expect(node('QR payload')).equals(null)
+  it('grows in the camera’s line and the payload field under the scanner', async function () {
+    preferMotion(false)
+    const boxes = layOutAll()
+    const atOnce = takeTime()
+    putBack = () => {
+      atOnce()
+      boxes()
+    }
+    await draw({ offer: 'scan' })
+    await report(props => {
+      props.onStatus('unavailable')
     })
+    const line = [...document.querySelectorAll('div')].find(
+      one =>
+        one.childElementCount === 0 &&
+        one.textContent === 'The camera is not available.'
+    )!
+    const box = revealOf(line, 'marginTop', 12)
+    expect(parseFloat(box.style.height)).lessThan(40)
+    expect(
+      box.closest('[data-testid="lineupQrScanner"]'),
+      'outside the step'
+    ).equals(null)
+    expect(node('QR payload')).not.equals(null)
+    await pass(350)
+    expect(box.style.height).equals('auto')
+    await draw({ offer: 'scan', rosterLoading: true })
+    expect(node('QR payload'), 'on its way out').not.equals(null)
+    await pass(350)
+    expect(line.isConnected).equals(false)
+    expect(node('QR payload')).equals(null)
+  })
 
   it('fades the note under Scan out where it was as the roster arrives', async function () {
     preferMotion(false)

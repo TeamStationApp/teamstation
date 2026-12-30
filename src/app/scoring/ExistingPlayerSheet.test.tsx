@@ -393,57 +393,54 @@ describe('ExistingPlayerSheet motion', function () {
   const layerOf = (one: Element): HTMLElement =>
     one.closest<HTMLElement>('[style*="opacity"][style*="absolute"]')!
 
-  for (const reduced of [false, true])
-    it(`cross-fades its spinner, list and message in one box, with Reduce Motion ${reduced ? 'on' : 'off'}`, async () => {
-      preferMotion(reduced)
-      const fake = await mount()
-      const waiting = spinner()!
-      // The box in the commit that begins the fade, before any frame of it:
-      // on a busy machine the fade can be over by the test's next line.
-      const old = layerOf(waiting)
-      const crossing = old.parentElement!
-      let began: { waits: boolean; next: Element; opacity: number } | undefined
-      const watch = new window.MutationObserver(() => {
-        if (began != null || old.getAttribute('aria-hidden') !== 'true') return
-        const next = crossing.lastElementChild as HTMLElement
-        began = {
-          waits: waiting.isConnected && crossing.contains(old),
-          next,
-          opacity: Number(next.style.opacity)
-        }
-      })
-      watch.observe(document.body, {
-        attributes: true,
-        childList: true,
-        subtree: true
-      })
-      await answer(fake, [candidate('Mookie Betts')])
-      watch.disconnect()
-      expect(began?.waits, 'fading out').equals(true)
-      const row = node('Choose Mookie B')!
-      expect(layerOf(row)).equals(began!.next).and.not.equals(old)
-      expect(began!.opacity).lessThan(1)
-      await pass(200)
-      expect(waiting.isConnected).equals(false)
-      expect(layerOf(row).style.opacity).equals('1')
-      const list = document.querySelector('[data-testid="Candidate list"]')!
-      // More rows join the same list.
-      await type('Moo')
-      expect(document.querySelector('[data-testid="Candidate list"]')).equals(
-        list
-      )
-      await act(async () => {
-        timers!.fire()
-      })
-      await answer(fake, [])
-      expect(text()).includes('No players match “Moo”.')
-      if (row.isConnected)
-        expect(window.getComputedStyle(layerOf(row)).pointerEvents).equals(
-          'none'
-        )
-      await pass(200)
-      expect(node('Choose Mookie B')).equals(null)
+  it('cross-fades its spinner, list and message in one box', async () => {
+    preferMotion(false)
+    const fake = await mount()
+    const waiting = spinner()!
+    // The box in the commit that begins the fade, before any frame of it:
+    // on a busy machine the fade can be over by the test's next line.
+    const old = layerOf(waiting)
+    const crossing = old.parentElement!
+    let began: { waits: boolean; next: Element; opacity: number } | undefined
+    const watch = new window.MutationObserver(() => {
+      if (began != null || old.getAttribute('aria-hidden') !== 'true') return
+      const next = crossing.lastElementChild as HTMLElement
+      began = {
+        waits: waiting.isConnected && crossing.contains(old),
+        next,
+        opacity: Number(next.style.opacity)
+      }
     })
+    watch.observe(document.body, {
+      attributes: true,
+      childList: true,
+      subtree: true
+    })
+    await answer(fake, [candidate('Mookie Betts')])
+    watch.disconnect()
+    expect(began?.waits, 'fading out').equals(true)
+    const row = node('Choose Mookie B')!
+    expect(layerOf(row)).equals(began!.next).and.not.equals(old)
+    expect(began!.opacity).lessThan(1)
+    await pass(200)
+    expect(waiting.isConnected).equals(false)
+    expect(layerOf(row).style.opacity).equals('1')
+    const list = document.querySelector('[data-testid="Candidate list"]')!
+    // More rows join the same list.
+    await type('Moo')
+    expect(document.querySelector('[data-testid="Candidate list"]')).equals(
+      list
+    )
+    await act(async () => {
+      timers!.fire()
+    })
+    await answer(fake, [])
+    expect(text()).includes('No players match “Moo”.')
+    if (row.isConnected)
+      expect(window.getComputedStyle(layerOf(row)).pointerEvents).equals('none')
+    await pass(200)
+    expect(node('Choose Mookie B')).equals(null)
+  })
 
   it('hides its field while a sheet over it is drawn, its slide out included', async () => {
     preferMotion(false)

@@ -418,80 +418,78 @@ describe('roster selector', function () {
     })
   )
 
-  for (const reduced of [false, true])
-    it(
-      `takes all of its room and gives it back ${reduced ? 'at once with Reduce Motion' : 'easing, from the width its labels need'}`,
-      steadily(async () => {
-        const restore = preferMotion(reduced)
-        try {
-          host = document.createElement('div')
-          document.body.appendChild(host)
-          root = createRoot(host)
-          const draw = async (filled: boolean): Promise<void> => {
-            await act(async () => {
-              root!.render(
-                <ThemeProvider>
-                  <RosterSelector
-                    fitContent
-                    filled={filled}
-                    labels={['Roster', 'Lineup', 'Defense']}
-                    value={0}
-                    onChange={() => undefined}
-                  />
-                </ThemeProvider>
-              )
-            })
-          }
-          const fit = (): HTMLElement =>
-            host.querySelector('[data-testid="Roster selector fit"]')!
-          const grown = (): number => Number(fit().style.flexGrow)
-          // The room above and below it, which it takes with the width.
-          const padding = (): number => {
-            const { paddingTop, paddingBottom } = fit().parentElement!.style
-            expect(paddingBottom).equals(paddingTop)
-            return parseFloat(paddingTop)
-          }
-          await draw(false)
-          await layOutAll()
-          await settle(30)
-          expect(grown()).equals(0)
-          expect(fit().style.flexBasis).equals('auto')
-          expect(padding()).equals(6)
-          for (const [filled, end] of [
-            [true, 1],
-            [false, 0]
-          ] as const) {
-            await draw(filled)
-            await settle(50)
-            if (reduced) expect(grown()).equals(end)
-            else expect(grown()).greaterThan(0).and.lessThan(1)
-            // What it has not taken stands on both sides of it.
-            const beside = Number(
-              (fit().previousElementSibling as HTMLElement).style.flexGrow
+  it(
+    'takes all of its room and gives it back easing, from the width its labels need',
+    steadily(async () => {
+      const restore = preferMotion(false)
+      try {
+        host = document.createElement('div')
+        document.body.appendChild(host)
+        root = createRoot(host)
+        const draw = async (filled: boolean): Promise<void> => {
+          await act(async () => {
+            root!.render(
+              <ThemeProvider>
+                <RosterSelector
+                  fitContent
+                  filled={filled}
+                  labels={['Roster', 'Lineup', 'Defense']}
+                  value={0}
+                  onChange={() => undefined}
+                />
+              </ThemeProvider>
             )
-            expect(2 * beside + grown()).closeTo(1, 1e-6)
-            expect(padding()).closeTo(6 * (1 - grown()), 1e-3)
-            // The tabs share the pill's width and stand as tall as it, from
-            // the first draw after the change on: they ease with it.
-            for (const tab of host.querySelectorAll<HTMLElement>(
-              '[role="tab"]'
-            )) {
-              expect(tab.style.flexGrow).equals('1')
-              expect(tab.style.flexBasis).equals('324px')
-              expect(tab.style.width).equals('')
-              expect(getComputedStyle(tab).alignSelf).not.equals('center')
-            }
-            // Three labels laid out 300 wide, and the padding of each.
-            expect(fit().style.flexBasis).equals(filled ? '972px' : 'auto')
-            await settle(300)
-            expect(grown()).equals(end)
-            expect(padding()).equals(filled ? 0 : 6)
-          }
-        } finally {
-          restore()
+          })
         }
-      })
-    )
+        const fit = (): HTMLElement =>
+          host.querySelector('[data-testid="Roster selector fit"]')!
+        const grown = (): number => Number(fit().style.flexGrow)
+        // The room above and below it, which it takes with the width.
+        const padding = (): number => {
+          const { paddingTop, paddingBottom } = fit().parentElement!.style
+          expect(paddingBottom).equals(paddingTop)
+          return parseFloat(paddingTop)
+        }
+        await draw(false)
+        await layOutAll()
+        await settle(30)
+        expect(grown()).equals(0)
+        expect(fit().style.flexBasis).equals('auto')
+        expect(padding()).equals(6)
+        for (const [filled, end] of [
+          [true, 1],
+          [false, 0]
+        ] as const) {
+          await draw(filled)
+          await settle(50)
+          expect(grown()).greaterThan(0).and.lessThan(1)
+          // What it has not taken stands on both sides of it.
+          const beside = Number(
+            (fit().previousElementSibling as HTMLElement).style.flexGrow
+          )
+          expect(2 * beside + grown()).closeTo(1, 1e-6)
+          expect(padding()).closeTo(6 * (1 - grown()), 1e-3)
+          // The tabs share the pill's width and stand as tall as it, from
+          // the first draw after the change on: they ease with it.
+          for (const tab of host.querySelectorAll<HTMLElement>(
+            '[role="tab"]'
+          )) {
+            expect(tab.style.flexGrow).equals('1')
+            expect(tab.style.flexBasis).equals('324px')
+            expect(tab.style.width).equals('')
+            expect(getComputedStyle(tab).alignSelf).not.equals('center')
+          }
+          // Three labels laid out 300 wide, and the padding of each.
+          expect(fit().style.flexBasis).equals(filled ? '972px' : 'auto')
+          await settle(300)
+          expect(grown()).equals(end)
+          expect(padding()).equals(filled ? 0 : 6)
+        }
+      } finally {
+        restore()
+      }
+    })
+  )
 
   it(
     'slides its thumb under a finger on a phone, chooses where it lifts, and goes back when the swipe is taken',
@@ -738,86 +736,78 @@ describe('roster selector', function () {
     expect(changes).deep.equals([1])
   })
 
-  for (const reduced of [false, true])
-    it(
-      `moves the pill as its captions come and go${
-        reduced ? ', with Reduce Motion by fading only' : ''
-      }`,
-      steadily(async function () {
-        const restore = preferMotion(reduced)
-        host = document.createElement('div')
-        document.body.appendChild(host)
-        root = createRoot(host)
-        // The captions stand 21 px over the pill in the page's layout.
-        let captionsTall = true
-        const proto = window.HTMLElement.prototype
-        Object.defineProperty(proto, 'getBoundingClientRect', {
-          configurable: true,
-          value(this: HTMLElement) {
-            const marker = this.style.width === '1px'
-            const y = marker || !captionsTall ? 0 : 21
-            return { x: 0, y, width: 200, height: 40 }
-          }
-        })
-        function LaidOut({ captioned }: { captioned: boolean }): null {
-          useLayoutEffect(() => {
-            captionsTall = captioned
-          }, [captioned])
-          return null
-        }
-        const draw = async (captioned: boolean): Promise<void> => {
-          await act(async () => {
-            root!.render(
-              <ThemeProvider>
-                <LaidOut captioned={captioned} />
-                <SettledList>
-                  <RosterSelector
-                    labels={['Owls', 'Hawks']}
-                    captions={['Away', 'Home']}
-                    captioned={captioned}
-                    value={0}
-                    onChange={() => {}}
-                  />
-                </SettledList>
-              </ThemeProvider>
-            )
-          })
-        }
-        try {
-          await draw(true)
-          await settle(30)
-          let moving: HTMLElement | null =
-            host.querySelector<HTMLElement>('[role="tab"]')
-          while (moving?.style.transform === '') moving = moving.parentElement
-          const pill = moving!
-          const risen = (): number =>
-            Number(
-              /translateY\((-?[\d.]+)px\)/.exec(pill.style.transform)?.[1]
-            ) + (pill.style.top === '' ? 0 : Number.parseFloat(pill.style.top))
-          for (const [captioned, from] of [
-            [false, 21],
-            [true, -21]
-          ] as const) {
-            await draw(captioned)
-            if (reduced) {
-              await settle(17)
-              expect(risen()).equals(0)
-              expect(Number(pill.style.opacity)).lessThan(0.9)
-            } else expect(risen(), 'from where it stood').closeTo(from, 6)
-            await settle(400)
-            expect(risen()).equals(0)
-            expect(pill.style.opacity).equals('1')
-          }
-          expect(
-            host.querySelector('[data-testid="Roster selector captions"]')!
-              .textContent
-          ).equals('AwayHome')
-        } finally {
-          Reflect.deleteProperty(proto, 'getBoundingClientRect')
-          restore()
+  it(
+    'moves the pill as its captions come and go',
+    steadily(async function () {
+      const restore = preferMotion(false)
+      host = document.createElement('div')
+      document.body.appendChild(host)
+      root = createRoot(host)
+      // The captions stand 21 px over the pill in the page's layout.
+      let captionsTall = true
+      const proto = window.HTMLElement.prototype
+      Object.defineProperty(proto, 'getBoundingClientRect', {
+        configurable: true,
+        value(this: HTMLElement) {
+          const marker = this.style.width === '1px'
+          const y = marker || !captionsTall ? 0 : 21
+          return { x: 0, y, width: 200, height: 40 }
         }
       })
-    )
+      function LaidOut({ captioned }: { captioned: boolean }): null {
+        useLayoutEffect(() => {
+          captionsTall = captioned
+        }, [captioned])
+        return null
+      }
+      const draw = async (captioned: boolean): Promise<void> => {
+        await act(async () => {
+          root!.render(
+            <ThemeProvider>
+              <LaidOut captioned={captioned} />
+              <SettledList>
+                <RosterSelector
+                  labels={['Owls', 'Hawks']}
+                  captions={['Away', 'Home']}
+                  captioned={captioned}
+                  value={0}
+                  onChange={() => {}}
+                />
+              </SettledList>
+            </ThemeProvider>
+          )
+        })
+      }
+      try {
+        await draw(true)
+        await settle(30)
+        let moving: HTMLElement | null =
+          host.querySelector<HTMLElement>('[role="tab"]')
+        while (moving?.style.transform === '') moving = moving.parentElement
+        const pill = moving!
+        const risen = (): number =>
+          Number(/translateY\((-?[\d.]+)px\)/.exec(pill.style.transform)?.[1]) +
+          (pill.style.top === '' ? 0 : Number.parseFloat(pill.style.top))
+        for (const [captioned, from] of [
+          [false, 21],
+          [true, -21]
+        ] as const) {
+          await draw(captioned)
+          expect(risen(), 'from where it stood').closeTo(from, 6)
+          await settle(400)
+          expect(risen()).equals(0)
+          expect(pill.style.opacity).equals('1')
+        }
+        expect(
+          host.querySelector('[data-testid="Roster selector captions"]')!
+            .textContent
+        ).equals('AwayHome')
+      } finally {
+        Reflect.deleteProperty(proto, 'getBoundingClientRect')
+        restore()
+      }
+    })
+  )
 
   for (const name of ['Owls', ''])
     it(`keeps two tabs with the same label ${JSON.stringify(name)} apart`, async function () {

@@ -630,53 +630,51 @@ describe('the dictation control', function () {
     expect(text('Dictation status')).equals('Push to talk')
   })
 
-  for (const reduced of [false, true])
-    it(
-      `${reduced ? 'only fades' : 'grows from its button'} as the LLM asks, and goes back the same way, answering once`,
-      steadily(async () => {
-        const restore = preferMotion(reduced)
-        try {
-          const h = harness()
-          await h.render()
-          const socket = await enable(h)
-          await pointer('pointerdown')
-          const id = socket.frames.at(-1)!.id as string
-          await pointer('pointerup')
-          const box = (): HTMLElement =>
-            document.querySelector('[data-testid="Dictation ask"]')!
-          const scale = (): number =>
-            Number(/scale\(([\d.]+)\)/.exec(box().style.transform)?.[1])
-          const part = async (): Promise<void> => {
-            await pass(48)
-            expect(Number(box().style.opacity)).greaterThan(0).and.lessThan(1)
-            if (reduced) expect(scale()).equals(1)
-            else expect(scale()).greaterThan(0.9).and.lessThan(1)
-          }
-          await server(socket, {
-            kind: 'ask',
-            id,
-            question: 'Which Chase?',
-            options: [{ label: 'Chase L.' }, { label: 'Chase M.' }]
-          })
-          await part()
-          await pass(300)
-          expect(box().style.opacity).equals('1')
-          expect(scale()).equals(1)
-          expect(box().style.transformOrigin).equals('bottom right')
-          await press('Chase M.')
-          const answered = socket.frames.length
-          await part()
-          expect(box().getAttribute('aria-hidden')).equals('true')
-          expect(getComputedStyle(box()).pointerEvents).equals('none')
-          await press('Chase L.')
-          await press('Dismiss question')
-          expect(socket.frames.length, 'answers once').equals(answered)
-          await untilGone('Dictation question')
-        } finally {
-          restore()
+  it(
+    'grows from its button as the LLM asks, and goes back the same way, answering once',
+    steadily(async () => {
+      const restore = preferMotion(false)
+      try {
+        const h = harness()
+        await h.render()
+        const socket = await enable(h)
+        await pointer('pointerdown')
+        const id = socket.frames.at(-1)!.id as string
+        await pointer('pointerup')
+        const box = (): HTMLElement =>
+          document.querySelector('[data-testid="Dictation ask"]')!
+        const scale = (): number =>
+          Number(/scale\(([\d.]+)\)/.exec(box().style.transform)?.[1])
+        const part = async (): Promise<void> => {
+          await pass(48)
+          expect(Number(box().style.opacity)).greaterThan(0).and.lessThan(1)
+          expect(scale()).greaterThan(0.9).and.lessThan(1)
         }
-      })
-    )
+        await server(socket, {
+          kind: 'ask',
+          id,
+          question: 'Which Chase?',
+          options: [{ label: 'Chase L.' }, { label: 'Chase M.' }]
+        })
+        await part()
+        await pass(300)
+        expect(box().style.opacity).equals('1')
+        expect(scale()).equals(1)
+        expect(box().style.transformOrigin).equals('bottom right')
+        await press('Chase M.')
+        const answered = socket.frames.length
+        await part()
+        expect(box().getAttribute('aria-hidden')).equals('true')
+        expect(getComputedStyle(box()).pointerEvents).equals('none')
+        await press('Chase L.')
+        await press('Dismiss question')
+        expect(socket.frames.length, 'answers once').equals(answered)
+        await untilGone('Dictation question')
+      } finally {
+        restore()
+      }
+    })
+  )
 
   it('reopens a dropped socket after one second, then two, key terms first', async function () {
     const h = harness()

@@ -875,26 +875,6 @@ describe('the card, as it changes', function () {
     ])
   })
 
-  it('cross-fades each row to its new layout with Reduce Motion on, both ways', async function () {
-    stage = await motionStage({ reduced: true })
-    await render(card([one]))
-    await rerender(card([done]))
-    await stage.advance(16)
-    expect(allByTestId('Tess change').map(fadeOf)).members(['in', 'out'])
-    expect(column()!.style.width).equals(
-      getComputedStyle(column()!.firstElementChild!).width
-    )
-    await rerender(card([one]))
-    // The row with the column fades out over the one without.
-    const [, , last] = allByTestId('Tess change')
-    expect(fadeOf(last)).equals('out')
-    expect(allByTestId('Tess change')[0].textContent).not.includes('Done')
-    await click(toggle())
-    await stage.advance(16)
-    expect(byTestId('Tess change requests')!.style.height).equals('')
-    expect(fadeOf(byTestId('Tess change request')!)).equals('in')
-  })
-
   it('opens over the pane from Expand, and shrinks back to it', async function () {
     const EXPAND: Box = { x: 700, y: 600, width: 90, height: 48 }
     stage = await motionStage({
@@ -1054,16 +1034,6 @@ describe('the card of a change to a chat, as its words arrive', function () {
     expect(new Set([before[1], during[1], after[1]]).size).equals(1)
   })
 
-  it('cross-fades the row as a title arrives with Reduce Motion on', async function () {
-    stage = await motionStage({ reduced: true })
-    const { engine, learn } = untitled()
-    await render(card(fakeTessChats(engine).chats.cards(), [remove()]))
-    await settle()
-    await learn()
-    await stage.advance(16)
-    expect(allByTestId('Tess change').map(fadeOf)).members(['in', 'out'])
-  })
-
   for (const phone of [false, true])
     it(`eases the row to a late message's height${phone ? ' on a phone' : ''}, and moves no column`, async function () {
       stage = await motionStage({
@@ -1105,102 +1075,97 @@ describe('the card of a change to a chat, as its words arrive', function () {
     expect(before.has(view!), `${words}: a view that stood`).equals(false)
   }
 
-  for (const reduced of [false, true])
-    it(`fades in words that a second try brings${reduced ? ' with Reduce Motion on' : ''}`, async function () {
-      stage = await motionStage({
-        reduced,
-        layout: node => ({
-          height: node.textContent?.includes('Bring water') === true ? 100 : 20
-        })
+  it('fades in words that a second try brings', async function () {
+    stage = await motionStage({
+      layout: node => ({
+        height: node.textContent?.includes('Bring water') === true ? 100 : 20
       })
-      const engine = new FakeChatEngine().add(chatItem(CHAT, TITLE), [
-        chatMessage('msg_1', LONG)
-      ])
-      // The second try is held until the card has been seen without the words:
-      // on a busy machine it would otherwise come before that is looked at.
-      let tries = 0
-      let connect!: () => void
-      const connected = new Promise<void>(resolve => {
-        connect = resolve
-      })
-      let retry!: () => void
-      const retried = new Promise<void>(resolve => {
-        retry = resolve
-      })
-      engine.instead.open = async () => {
-        tries += 1
-        if (tries === 1) throw new Error('No connection')
-        retry()
-        await connected
-      }
-      const { chats } = fakeTessChats(engine, { cardRetryMs: 40 })
-      await render(card(chats.cards(), [remove()]))
-      await settle()
-      await stage.advance(300)
-      expect(byTestId('Tess chat unshown')).not.equals(null)
-      expect(leaf(LONG)).equals(undefined)
-      const before = standing()
-      await act(async () => {
-        await retried
-        connect()
-      })
-      await settle()
-      await stage.advance(16)
-      expect(tries).equals(2)
-      fadesInAnew(LONG, before)
-      if (reduced) return
-      await stage.advance(48)
-      const cell = allByTestId('Tess chat cell')[1]
-      expect(drawnAt(cell.firstElementChild as HTMLElement).height)
-        .greaterThan(20)
-        .and.lessThan(100)
     })
+    const engine = new FakeChatEngine().add(chatItem(CHAT, TITLE), [
+      chatMessage('msg_1', LONG)
+    ])
+    // The second try is held until the card has been seen without the words:
+    // on a busy machine it would otherwise come before that is looked at.
+    let tries = 0
+    let connect!: () => void
+    const connected = new Promise<void>(resolve => {
+      connect = resolve
+    })
+    let retry!: () => void
+    const retried = new Promise<void>(resolve => {
+      retry = resolve
+    })
+    engine.instead.open = async () => {
+      tries += 1
+      if (tries === 1) throw new Error('No connection')
+      retry()
+      await connected
+    }
+    const { chats } = fakeTessChats(engine, { cardRetryMs: 40 })
+    await render(card(chats.cards(), [remove()]))
+    await settle()
+    await stage.advance(300)
+    expect(byTestId('Tess chat unshown')).not.equals(null)
+    expect(leaf(LONG)).equals(undefined)
+    const before = standing()
+    await act(async () => {
+      await retried
+      connect()
+    })
+    await settle()
+    await stage.advance(16)
+    expect(tries).equals(2)
+    fadesInAnew(LONG, before)
+    await stage.advance(48)
+    const cell = allByTestId('Tess chat cell')[1]
+    expect(drawnAt(cell.firstElementChild as HTMLElement).height)
+      .greaterThan(20)
+      .and.lessThan(100)
+  })
 
-  for (const reduced of [false, true])
-    it(`fades in a title that comes once chat opens on a second try${reduced ? ' with Reduce Motion on' : ''}`, async function () {
-      stage = await motionStage({ reduced })
-      const engine = new FakeChatEngine().add(chatItem(CHAT, TITLE), [
-        chatMessage('msg_1', LONG)
-      ])
-      engine.status = 'idle'
-      engine.listed = false
-      // Held for the same reason as above.
-      let tries = 0
-      let connect!: () => void
-      const connected = new Promise<void>(resolve => {
-        connect = resolve
-      })
-      let retry!: () => void
-      const retried = new Promise<void>(resolve => {
-        retry = resolve
-      })
-      engine.instead.start = async () => {
-        tries += 1
-        if (tries === 1) throw new Error('No connection')
-        retry()
-        await connected
-      }
-      const { chats } = fakeTessChats(engine, { cardRetryMs: 40 })
-      await render(card(chats.cards(), [remove()]))
-      await settle()
-      await stage.advance(300)
-      expect(leaf(TITLE)).equals(undefined)
-      const before = shares()
-      const stood = standing()
-      await act(async () => {
-        await retried
-        connect()
-      })
-      await settle()
-      await stage.advance(16)
-      fadesInAnew(TITLE, stood)
-      fadesInAnew(LONG, stood)
-      if (reduced) return
-      await stage.advance(48)
-      const during = shares()
-      await stage.advance(300)
-      expect(during[0]).greaterThan(before[0]).and.lessThan(shares()[0])
+  it('fades in a title that comes once chat opens on a second try', async function () {
+    stage = await motionStage()
+    const engine = new FakeChatEngine().add(chatItem(CHAT, TITLE), [
+      chatMessage('msg_1', LONG)
+    ])
+    engine.status = 'idle'
+    engine.listed = false
+    // Held for the same reason as above.
+    let tries = 0
+    let connect!: () => void
+    const connected = new Promise<void>(resolve => {
+      connect = resolve
     })
+    let retry!: () => void
+    const retried = new Promise<void>(resolve => {
+      retry = resolve
+    })
+    engine.instead.start = async () => {
+      tries += 1
+      if (tries === 1) throw new Error('No connection')
+      retry()
+      await connected
+    }
+    const { chats } = fakeTessChats(engine, { cardRetryMs: 40 })
+    await render(card(chats.cards(), [remove()]))
+    await settle()
+    await stage.advance(300)
+    expect(leaf(TITLE)).equals(undefined)
+    const before = shares()
+    const stood = standing()
+    await act(async () => {
+      await retried
+      connect()
+    })
+    await settle()
+    await stage.advance(16)
+    fadesInAnew(TITLE, stood)
+    fadesInAnew(LONG, stood)
+    await stage.advance(48)
+    const during = shares()
+    await stage.advance(300)
+    expect(during[0]).greaterThan(before[0]).and.lessThan(shares()[0])
+  })
 
   it('moves no column for a message that cannot be shown, whose sentence grows in and goes with the change', async function () {
     stage = await motionStage()

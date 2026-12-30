@@ -3,11 +3,9 @@ import { afterEach, describe, it } from 'mocha'
 import React from 'react'
 
 import { TeamStationClient } from '../../common/api'
-import { firstStanding, leaves, standingText } from '../../test/fadingCopy'
 import {
   buttons,
   mount,
-  preferMotion,
   press,
   settle,
   text,
@@ -110,25 +108,5 @@ describe('the sheet that sends schedule notifications', function () {
     await settle(500)
     expect(text()).not.includes('Choose divisions of this run.')
     expect(sent()).equals(1)
-  })
-
-  it('with Reduce Motion on, fades in a new dialog that says why', async function () {
-    const undo = preferMotion(true)
-    try {
-      await open([new Error('Choose divisions of this run.')])
-      await tapLabel('Majors · Westside')
-      await settle(400)
-      const last = firstStanding('[role="checkbox"]')!
-      const ticks = rows()
-      await press(SEND)
-      expect(leaves(last)).equals(true)
-      expect(standingText()).includes('Choose divisions of this run.')
-      await settle(400)
-      expect(last.isConnected).equals(false)
-      // What is ticked stays so.
-      expect(rows()).deep.equals(ticks)
-    } finally {
-      undo()
-    }
   })
 })

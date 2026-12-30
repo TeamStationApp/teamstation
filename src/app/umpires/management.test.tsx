@@ -1383,30 +1383,6 @@ describe('management.test.tsx', () => {
         await faded()
       }
     })
-
-    it('with Reduce Motion, brings the grips in inside the list’s own fade, none of it showing as they take their room', async () => {
-      await threeDivisions('reduced')
-      const list = document.querySelector(
-        '[data-testid="division-priority-list"]'
-      )!
-      const opacity = (): number => Number(list.parentElement!.style.opacity)
-      const grips = (): number =>
-        document.querySelectorAll('[data-roster-grip]').length
-      expect(opacity()).equals(1)
-      const seen: Array<[number, number]> = []
-      const watch = new window.MutationObserver(() => {
-        seen.push([grips(), opacity()])
-      })
-      watch.observe(list, { childList: true, subtree: true })
-      await press('Sort divisions')
-      expect(grips()).equals(0)
-      await faded()
-      watch.disconnect()
-      const came = seen.find(([count]) => count > 0)
-      expect(came?.[1]).lessThan(0.05)
-      expect(grips()).equals(3)
-      expect(opacity()).equals(1)
-    })
     it(
       'slides the grips in when motion is not reduced, and out on Cancel',
       steadily(async () => {

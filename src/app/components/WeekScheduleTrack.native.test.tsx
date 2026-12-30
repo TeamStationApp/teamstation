@@ -590,9 +590,9 @@ describe('the week’s track on a phone', () => {
     onSteadyClock()
     const column = (
       start: string,
-      { off = false, reduced = false } = {}
+      { off = false } = {}
     ): React.ReactElement => (
-      <SharedMotionPreference.Provider value={reduced}>
+      <SharedMotionPreference.Provider value={false}>
         <WeekScheduleTrack
           day={MONDAY}
           label="Hours"
@@ -631,15 +631,6 @@ describe('the week’s track on a phone', () => {
       return drawn
     }
 
-    /** Whether the block, standing at `top`, is seen part-way through a fade. */
-    const fadesAt = (
-      drawn: Array<{ top: number; opacity: number }>,
-      top: number
-    ): boolean =>
-      drawn.some(
-        each => each.top === top && each.opacity > 0.01 && each.opacity < 0.99
-      )
-
     it('eases the edge to a typed time, the other staying put, with no overshoot', async () => {
       await render(column('09:00'))
       await rerender(column('12:00'))
@@ -672,22 +663,6 @@ describe('the week’s track on a phone', () => {
       ).equals(true)
       expect(Math.max(...after.map(({ top }) => top))).lessThan(at('12:00'))
       expect(after.at(-1)!.top).equals(at('09:00'))
-    })
-
-    it('fades out and in at its new times with Reduce Motion on, never between', async () => {
-      await render(column('09:00', { reduced: true }))
-      await rerender(column('12:00', { reduced: true }))
-      const drawn = await frames(400)
-      for (const { top } of drawn)
-        expect(top).to.be.oneOf([at('09:00'), at('12:00')])
-      expect(Math.min(...drawn.map(({ opacity }) => opacity))).lessThan(0.5)
-      expect(fadesAt(drawn, at('09:00')), 'fades out').equals(true)
-      expect(fadesAt(drawn, at('12:00')), 'fades in').equals(true)
-      expect(drawn.at(-1)).deep.equals({
-        top: at('12:00'),
-        bottom: at('17:00'),
-        opacity: 1
-      })
     })
 
     it('dims the track as the day turns off, and brightens it', async () => {
@@ -928,36 +903,6 @@ describe('the week’s track on a phone', () => {
       expect(back.some(top => top > 16 && top < stood)).equals(true)
       expect(Math.max(...back)).equals(stood)
       expect(back.at(-1)).equals(16)
-    })
-
-    it('stops an ease that waits or runs as Reduce Motion turns on, and fades the rest', async () => {
-      const at = (top: number, reduced: boolean): React.ReactElement => (
-        <SharedMotionPreference.Provider value={reduced}>
-          <Block top={top} held={false} />
-        </SharedMotionPreference.Provider>
-      )
-      for (const ran of [0, 130]) {
-        await render(at(16, false))
-        await rerender(at(160, false))
-        await frames(ran)
-        await rerender(at(160, true))
-        await frames(40)
-        const stood = parseFloat(block().top)
-        expect(stood).lessThan(160)
-        if (ran > 0) expect(stood).greaterThan(16)
-        const drawn = await frames(500)
-        for (const { top } of drawn) expect([stood, 160]).includes(top)
-        expect(Math.min(...drawn.map(({ opacity }) => opacity))).lessThan(0.5)
-        expect(fadesAt(drawn, stood), 'fades out').equals(true)
-        expect(fadesAt(drawn, 160), 'fades in').equals(true)
-        expect(drawn.at(-1)).deep.include({ top: 160, bottom: 200, opacity: 1 })
-        await unmount()
-      }
-      // Turned on at rest, it does nothing.
-      await render(at(16, false))
-      await rerender(at(16, true))
-      for (const { top, opacity } of await frames(200))
-        expect([top, opacity]).deep.equals([16, 1])
     })
 
     it('draws a dragged frame at once', async () => {

@@ -269,7 +269,6 @@ export interface Phone {
   landLatest: () => Promise<void>
   /** Legend holds the scrolls it is asked for until the answer is called. */
   holdScrolls: () => () => void
-  reduce: (reduced: boolean) => Promise<void>
   timers: () => number
   unmount: () => Promise<void>
   restore: () => void
@@ -315,7 +314,6 @@ export async function openPhone(
   options: {
     os?: 'android' | 'ios'
     state?: Partial<PhoneState>
-    reduced?: boolean
     /** A binary without the app's native module, or one that places nothing. */
     module?: 'missing' | 'refuses'
     /** The list opens in its place with no scroll event: an iPhone's may. */
@@ -327,7 +325,6 @@ export async function openPhone(
   const os = options.os ?? 'android'
   let state: PhoneState = { ...CLOSED, ...options.state }
   let now = 1_000_000
-  let reduced = options.reduced ?? false
   const saved = new Map<string, NodeJS.Module | undefined>()
   const load = (name: string, exports?: object): void => {
     const path = require.resolve(name)
@@ -681,7 +678,6 @@ export async function openPhone(
   }
 
   const handlers = new Set<Record<string, (event: object) => void>>()
-  const motion = new Set<(value: boolean) => void>()
   const enabled: boolean[] = []
   const controller = {
     setEnabled: (on: boolean) => {
@@ -875,11 +871,8 @@ export async function openPhone(
       }
     },
     AccessibilityInfo: {
-      isReduceMotionEnabled: async () => reduced,
-      addEventListener: (_: string, listener: (value: boolean) => void) => {
-        motion.add(listener)
-        return { remove: () => motion.delete(listener) }
-      }
+      isReduceMotionEnabled: async () => false,
+      addEventListener: () => ({ remove: () => undefined })
     }
   })
   const builder: Record<string, () => unknown> = {
@@ -1336,12 +1329,6 @@ export async function openPhone(
         await Promise.resolve()
       })
       await settle()
-    },
-    reduce: async next => {
-      reduced = next
-      await act(async () => {
-        for (const tell of motion) tell(next)
-      })
     },
     timers: () => timers.size,
     unmount: async () => {

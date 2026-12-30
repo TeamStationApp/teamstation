@@ -35,7 +35,6 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
-import { movedViews } from '../../test/movedViews'
 import { layOutEach } from '../../test/revealDom'
 import {
   chooseCalendarDate,
@@ -1126,45 +1125,6 @@ describe('a schedule preview', () => {
       }
     })
 
-    it('fades it to its new place with Reduce Motion on, from where it stood, and moves nothing that stands', async () => {
-      const top = (): string => {
-        const leaving = [
-          ...document.querySelectorAll<HTMLElement>('[role="tab"]')
-        ].find(says('Option 2'))!
-        expect(copyOf(leaving).leaving).equals(true)
-        return copyOf(leaving).view.style.top
-      }
-      const undo = preferMotion(true)
-      try {
-        for (const taller of [true, false]) {
-          await show(replacing())
-          await settle(300)
-          Object.defineProperty(
-            HTMLElement.prototype,
-            'getBoundingClientRect',
-            {
-              configurable: true,
-              value: () => {
-                const under = taller && says('published Oct')(document.body)
-                return new window.DOMRect(0, under ? 119 : 100, 300, 40)
-              }
-            }
-          )
-          await tapText('Publish this option')
-          await settle(20)
-          const moved = movedViews()
-          expect(moved.length).equals(taller ? 1 : 0)
-          if (taller) expect(moved[0]).includes('FairnessAll divisions')
-          expect(top()).equals(taller ? '-19px' : '0px')
-          Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect')
-          await unmount()
-        }
-      } finally {
-        Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect')
-        undo()
-      }
-    })
-
     it('grows in the line that says a newer preview took its place', async () => {
       const undo = [preferMotion(false), layOutEach(() => 19)]
       const { client } = fakeClient(previewOf())
@@ -1625,57 +1585,53 @@ describe('a schedule preview', () => {
       )
     })
 
-    it('fades what is under the options as one with Reduce Motion on, and moves it with motion', async () => {
+    it('moves what is under the options', async () => {
       const button = (): HTMLElement =>
         standing('[role="button"]').find(
           node => node.textContent === 'Publish this option'
         )!
       const options = (): HTMLElement =>
         standing('[aria-label="Options"] [role="tab"]')[1]
-      for (const reduced of [true, false]) {
-        const undo = preferMotion(reduced)
-        try {
-          await show(fakeClient(together()).client)
-          const before = button()
-          const tab = options()
-          await tapText('Option 2')
-          expect(leaves(before)).equals(reduced)
-          expect(button() === before).equals(!reduced)
-          // The pressed tab stays, so it keeps the focus.
-          expect(options()).equals(tab)
-        } finally {
-          undo()
-          await unmount()
-        }
+      const undo = preferMotion(false)
+      try {
+        await show(fakeClient(together()).client)
+        const before = button()
+        const tab = options()
+        await tapText('Option 2')
+        expect(leaves(before)).equals(false)
+        expect(button() === before).equals(true)
+        // The pressed tab stays, so it keeps the focus.
+        expect(options()).equals(tab)
+      } finally {
+        undo()
+        await unmount()
       }
     })
 
-    it('fades the row of teams as one for another division with Reduce Motion on, and moves its pills with motion', async () => {
+    it('moves the pills of the row of teams for another division', async () => {
       const row = (label: string): HTMLElement =>
         standing(`[aria-label="${label}"]`)[0]
       const pills = (label: string): HTMLElement[] =>
         standing(`[aria-label="${label}"] [role="tab"]`)
-      for (const reduced of [true, false]) {
-        const undo = preferMotion(reduced)
-        try {
-          await show(fakeClient(together()).client)
-          const teams = row('Teams')
-          const every = pills('Teams').length
-          const division = pills('Divisions')[1]
-          await tapText(division.textContent!)
-          expect(pills('Teams').length).lessThan(every)
-          expect(leaves(teams)).equals(reduced)
-          expect(row('Teams') === teams).equals(!reduced)
-          // The pressed pill stays, so it keeps the focus.
-          expect(pills('Divisions')[1]).equals(division)
-          // Another team brings no other teams: its own row stands.
-          const own = row('Teams')
-          await tapText(pills('Teams')[1].textContent!)
-          expect(row('Teams')).equals(own)
-        } finally {
-          undo()
-          await unmount()
-        }
+      const undo = preferMotion(false)
+      try {
+        await show(fakeClient(together()).client)
+        const teams = row('Teams')
+        const every = pills('Teams').length
+        const division = pills('Divisions')[1]
+        await tapText(division.textContent!)
+        expect(pills('Teams').length).lessThan(every)
+        expect(leaves(teams)).equals(false)
+        expect(row('Teams') === teams).equals(true)
+        // The pressed pill stays, so it keeps the focus.
+        expect(pills('Divisions')[1]).equals(division)
+        // Another team brings no other teams: its own row stands.
+        const own = row('Teams')
+        await tapText(pills('Teams')[1].textContent!)
+        expect(row('Teams')).equals(own)
+      } finally {
+        undo()
+        await unmount()
       }
     })
 

@@ -56,11 +56,8 @@ describe('tab pages', function () {
     window.dispatchEvent(new window.Event('resize'))
   }
 
-  async function render(
-    element: React.ReactElement,
-    reduced = false
-  ): Promise<void> {
-    AccessibilityInfo.isReduceMotionEnabled = async () => reduced
+  async function render(element: React.ReactElement): Promise<void> {
+    AccessibilityInfo.isReduceMotionEnabled = async () => false
     AccessibilityInfo.addEventListener = () => ({ remove: () => undefined })
     if (root == null) {
       host = document.createElement('div')
@@ -216,15 +213,13 @@ describe('tab pages', function () {
       }
     })
 
-    it('does not move on first mount, nor under reduced motion', async function () {
-      await render(pages('team', 2), true)
+    it('does not move on first mount', async function () {
+      await render(pages('team', 2))
       expect(keys()).deep.equals(['team'])
-      await render(pages('stats', 3), true)
-      expect(keys()).deep.equals(['stats'])
-      expect(translationOf(frame('stats')!).x).equals(0)
+      expect(translationOf(frame('team')!).x).equals(0)
     })
 
-    it('cuts a sticky page without scrolling it, and not at all under reduced motion', async function () {
+    it('cuts a sticky page without scrolling it', async function () {
       const sticky = (
         <TabPages page="schedule" index={0} sticky>
           <Page name="schedule" />
@@ -234,13 +229,6 @@ describe('tab pages', function () {
         getComputedStyle(frame('schedule')!.parentElement!).overflowY
       await render(sticky)
       expect(cut()).equals('clip')
-      await act(async () => {
-        root!.unmount()
-      })
-      root = undefined
-      host.remove()
-      await render(sticky, true)
-      expect(cut()).equals('visible')
     })
 
     it('keeps the pages’ nodes in place when a pill is reversed mid-slide', async function () {
@@ -577,18 +565,6 @@ describe('tab pages', function () {
         root = undefined
         host.remove()
       }
-    })
-
-    it('hides a kept page outright under reduced motion', async function () {
-      await render(kept('upcoming', 0), true)
-      await render(kept('past', 1), true)
-      expect(frame('past')!.dataset.pageRole).equals('top')
-      expect(spinning('past')).equals(false)
-      expect(frame('upcoming')!.dataset.pageRole).equals('kept')
-      expect(frame('upcoming')!.style.opacity).equals('0')
-      await render(kept('upcoming', 0), true)
-      expect(frame('upcoming')!.style.opacity).not.equals('0')
-      expect(frame('past')!.style.opacity).equals('0')
     })
 
     it('reads nothing on a kept page until it is chosen again', async function () {

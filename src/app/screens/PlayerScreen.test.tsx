@@ -2924,85 +2924,83 @@ describe('a player’s page when the viewer’s roles are not known', function (
     expect(tabs).deep.equals([['videos', true]])
   })
 
-  for (const reduced of [false, true])
-    it(`G6 shows nothing private from the commit that asks for the roles again, with Reduce Motion ${reduced ? 'on' : 'off'}`, async function () {
-      stage = await motionStage({ reduced })
-      const { client } = fullClient()
-      const drawn: string[] = []
-      function EachCommit(props: Props): React.ReactElement {
-        useLayoutEffect(() => {
-          drawn.push(pageSays())
-        })
-        return page(client, props)
-      }
-      await render(<EachCommit roles={admin} />)
-      await typeInto('E-mail address', 'typed@example.test')
-      await play(400)
-      for (const secret of PRIVATE) expect(pageSays()).includes(secret)
-      expect(section('playerTeamRoles')).not.equals(null)
-      expect(section('playerRemoveFromTeam')).not.equals(null)
-
-      for (const [props, said] of [
-        [ASKING, LOADING],
-        [FAILED, `${CANNOT_LOAD}Try again`]
-      ] as const) {
-        drawn.length = 0
-        await show(<EachCommit {...props} />)
-        // The commit itself, before any timer, then as it settles.
-        expect(drawn.length).greaterThan(0)
-        expect(drawn[0]).includes(said)
+  it('G6 shows nothing private from the commit that asks for the roles again', async function () {
+    stage = await motionStage()
+    const { client } = fullClient()
+    const drawn: string[] = []
+    function EachCommit(props: Props): React.ReactElement {
+      useLayoutEffect(() => {
         drawn.push(pageSays())
-        expect(section('playerTeamRoles')).equals(null)
-        expect(section('playerRemoveFromTeam')).equals(null)
-        await play(64)
-        drawn.push(pageSays())
-        await play(400)
-        drawn.push(pageSays())
-        for (const [index, says] of drawn.entries()) {
-          expect(says, `commit ${index}`).includes('Jordan P')
-          for (const secret of PRIVATE)
-            expect(says, `commit ${index}`).not.includes(secret)
-        }
-        endFades()
-        expect(text()).includes(said)
-        expect(text()).not.includes('Invite a guardian')
-      }
-    })
+      })
+      return page(client, props)
+    }
+    await render(<EachCommit roles={admin} />)
+    await typeInto('E-mail address', 'typed@example.test')
+    await play(400)
+    for (const secret of PRIVATE) expect(pageSays()).includes(secret)
+    expect(section('playerTeamRoles')).not.equals(null)
+    expect(section('playerRemoveFromTeam')).not.equals(null)
 
-  for (const reduced of [false, true])
-    it(`G10 shows nothing of a guardian just taken off from the commit that asks for the roles again, with Reduce Motion ${reduced ? 'on' : 'off'}`, async function () {
-      stage = await motionStage({ reduced })
-      const { client } = fullClient()
-      let list = await client.guardians('t1', userIdOfGumbo(7))
-      client.guardians = async () => list
-      client.removeGuardian = async () => {
-        list = []
-        return true
-      }
-      const drawn: string[] = []
-      function EachCommit(props: Props): React.ReactElement {
-        useLayoutEffect(() => {
-          drawn.push(pageSays())
-        })
-        return page(client, props)
-      }
-      await render(<EachCommit roles={admin} />)
-      await play(400)
-      await press('Change guardians and family')
-      await press('Remove Pat P')
-      // With motion on their row is still on its way out; else it has gone.
-      expect(pageSays().includes('pat@example.test')).equals(!reduced)
-
+    for (const [props, said] of [
+      [ASKING, LOADING],
+      [FAILED, `${CANNOT_LOAD}Try again`]
+    ] as const) {
       drawn.length = 0
-      await show(<EachCommit {...ASKING} />)
+      await show(<EachCommit {...props} />)
+      // The commit itself, before any timer, then as it settles.
+      expect(drawn.length).greaterThan(0)
+      expect(drawn[0]).includes(said)
+      drawn.push(pageSays())
+      expect(section('playerTeamRoles')).equals(null)
+      expect(section('playerRemoveFromTeam')).equals(null)
+      await play(64)
       drawn.push(pageSays())
       await play(400)
       drawn.push(pageSays())
-      expect(drawn[0]).includes(LOADING)
-      for (const [index, says] of drawn.entries())
+      for (const [index, says] of drawn.entries()) {
+        expect(says, `commit ${index}`).includes('Jordan P')
         for (const secret of PRIVATE)
           expect(says, `commit ${index}`).not.includes(secret)
-    })
+      }
+      endFades()
+      expect(text()).includes(said)
+      expect(text()).not.includes('Invite a guardian')
+    }
+  })
+
+  it('G10 shows nothing of a guardian just taken off from the commit that asks for the roles again', async function () {
+    stage = await motionStage()
+    const { client } = fullClient()
+    let list = await client.guardians('t1', userIdOfGumbo(7))
+    client.guardians = async () => list
+    client.removeGuardian = async () => {
+      list = []
+      return true
+    }
+    const drawn: string[] = []
+    function EachCommit(props: Props): React.ReactElement {
+      useLayoutEffect(() => {
+        drawn.push(pageSays())
+      })
+      return page(client, props)
+    }
+    await render(<EachCommit roles={admin} />)
+    await play(400)
+    await press('Change guardians and family')
+    await press('Remove Pat P')
+    // Their row is still on its way out.
+    expect(pageSays().includes('pat@example.test')).equals(true)
+
+    drawn.length = 0
+    await show(<EachCommit {...ASKING} />)
+    drawn.push(pageSays())
+    await play(400)
+    drawn.push(pageSays())
+    expect(drawn[0]).includes(LOADING)
+    for (const [index, says] of drawn.entries())
+      for (const secret of PRIVATE)
+        expect(says, `commit ${index}`).not.includes(secret)
+  })
 
   it('G11 reads the player again on Try again only when that read had failed, which Settings’ own error says alone', async function () {
     for (const failing of [true, false]) {

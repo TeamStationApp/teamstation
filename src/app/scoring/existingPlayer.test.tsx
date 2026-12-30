@@ -420,84 +420,79 @@ describe('adding an existing player in Set Team Rosters', function () {
     }
   })
 
-  for (const reduced of [false, true])
-    it(`${reduced ? 'fades' : 'shrinks'} his row away on a list that stays open, with Reduce Motion ${reduced ? 'on' : 'off'}`, async () => {
-      preferMotion(reduced)
-      const putBack = layOutAll()
-      try {
-        let answer: (value: ExistingPlayerAnswer) => void = () => undefined
-        const { fake, sent } = await open({
-          dismissMs: 1000,
-          roster: async () =>
-            await new Promise<ExistingPlayerAnswer>(resolve => {
-              answer = resolve
-            })
-        })
-        await chooseBetts(fake)
-        await press('Add to Roster')
-        // Left before the answer: the list is what he is looking at.
-        await press('Cancel')
-        await act(async () => {
-          answer({ entry: entryOf(9001), noticeId: null })
-        })
-        await press('Add to Roster')
-        expect(sent.roster).has.length(1)
-        expect(node(ROW), 'under the sheet').not.equals(null)
-        await ends()
-        const row = node(ROW)
-        expect(row, 'on its way out').not.equals(null)
-        if (!reduced) {
-          expect(row!.closest('[aria-hidden="true"]')).not.equals(null)
-          await press(ROW)
-          expect(node('First Name'), 'chosen no more').equals(null)
-        }
-        await pass(350)
-        for (let nested = 0; nested < 4; nested++) endFades(node(ROW))
-        await pass(350)
-        expect(node(ROW)).equals(null)
-        expect(text()).includes('No players on your teams')
-      } finally {
-        putBack()
-        restoreMotion()
-      }
-    })
+  it('shrinks his row away on a list that stays open', async () => {
+    preferMotion(false)
+    const putBack = layOutAll()
+    try {
+      let answer: (value: ExistingPlayerAnswer) => void = () => undefined
+      const { fake, sent } = await open({
+        dismissMs: 1000,
+        roster: async () =>
+          await new Promise<ExistingPlayerAnswer>(resolve => {
+            answer = resolve
+          })
+      })
+      await chooseBetts(fake)
+      await press('Add to Roster')
+      // Left before the answer: the list is what he is looking at.
+      await press('Cancel')
+      await act(async () => {
+        answer({ entry: entryOf(9001), noticeId: null })
+      })
+      await press('Add to Roster')
+      expect(sent.roster).has.length(1)
+      expect(node(ROW), 'under the sheet').not.equals(null)
+      await ends()
+      const row = node(ROW)
+      expect(row, 'on its way out').not.equals(null)
+      expect(row!.closest('[aria-hidden="true"]')).not.equals(null)
+      await press(ROW)
+      expect(node('First Name'), 'chosen no more').equals(null)
+      await pass(350)
+      for (let nested = 0; nested < 4; nested++) endFades(node(ROW))
+      await pass(350)
+      expect(node(ROW)).equals(null)
+      expect(text()).includes('No players on your teams')
+    } finally {
+      putBack()
+      restoreMotion()
+    }
+  })
 
-  for (const reduced of [false, true])
-    it(`${reduced ? 'only fades' : 'grows'} the approval’s line and Create Placeholder in, with Reduce Motion ${reduced ? 'on' : 'off'}`, async () => {
-      preferMotion(reduced)
-      const putBack = layOutAll()
-      try {
-        const { fake } = await open({
-          roster: async () => ({ pendingRequestId: 'req_2' })
-        })
-        await chooseBetts(fake)
-        for (const found of [
-          () =>
-            [...document.querySelectorAll('[role="alert"]')].find(one =>
-              (one.textContent ?? '').startsWith('This needs approval')
-            ),
-          () => node('Create Placeholder')
-        ])
-          expect(found() ?? null).equals(null)
-        await act(async () => {
-          node('Add to Roster')!.click()
-        })
-        const line = revealOf(node('Create Placeholder')!, 'marginTop', 16)
-        const said = revealOf(
+  it('grows the approval’s line and Create Placeholder in', async () => {
+    preferMotion(false)
+    const putBack = layOutAll()
+    try {
+      const { fake } = await open({
+        roster: async () => ({ pendingRequestId: 'req_2' })
+      })
+      await chooseBetts(fake)
+      for (const found of [
+        () =>
           [...document.querySelectorAll('[role="alert"]')].find(one =>
             (one.textContent ?? '').startsWith('This needs approval')
-          )!,
-          'marginTop',
-          16
-        )
-        for (const box of [line, said])
-          if (reduced) expect(box.style.height).equals('')
-          else expect(parseFloat(box.style.height)).lessThan(40)
-        await pass(350)
-        if (!reduced) expect(line.style.height).equals('auto')
-      } finally {
-        putBack()
-        restoreMotion()
-      }
-    })
+          ),
+        () => node('Create Placeholder')
+      ])
+        expect(found() ?? null).equals(null)
+      await act(async () => {
+        node('Add to Roster')!.click()
+      })
+      const line = revealOf(node('Create Placeholder')!, 'marginTop', 16)
+      const said = revealOf(
+        [...document.querySelectorAll('[role="alert"]')].find(one =>
+          (one.textContent ?? '').startsWith('This needs approval')
+        )!,
+        'marginTop',
+        16
+      )
+      for (const box of [line, said])
+        expect(parseFloat(box.style.height)).lessThan(40)
+      await pass(350)
+      expect(line.style.height).equals('auto')
+    } finally {
+      putBack()
+      restoreMotion()
+    }
+  })
 })

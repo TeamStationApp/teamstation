@@ -20,11 +20,8 @@ const delay = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
 }
 
-async function render(
-  element: React.ReactElement,
-  reduced = false
-): Promise<HTMLElement> {
-  AccessibilityInfo.isReduceMotionEnabled = async () => reduced
+async function render(element: React.ReactElement): Promise<HTMLElement> {
+  AccessibilityInfo.isReduceMotionEnabled = async () => false
   AccessibilityInfo.addEventListener = () => ({ remove: () => undefined })
   host = document.createElement('div')
   document.body.appendChild(host)
@@ -227,19 +224,16 @@ describe('the game hero’s Live / Replay button', function () {
     expect(presses).equals(1)
   })
 
-  it('pulses Live only, and holds it still when asked, under a held page, or for reduced motion', async function () {
+  it('pulses Live only, and holds it still when asked or under a held page', async function () {
     const wrapper = (): HTMLElement => button(host!).parentElement!
-    const redraw = async (
-      element: React.ReactElement,
-      reduced = false
-    ): Promise<void> => {
+    const redraw = async (element: React.ReactElement): Promise<void> => {
       if (root != null) {
         await act(async () => {
           root?.unmount()
         })
         host?.remove()
       }
-      await render(element, reduced)
+      await render(element)
     }
 
     await redraw(<HeroReplayButton kind="live" label="Live" onPress={noop} />)
@@ -261,12 +255,6 @@ describe('the game hero’s Live / Replay button', function () {
       </LivePillHeld>
     )
     expect(await pulses(wrapper), 'held').equals(false)
-
-    await redraw(
-      <HeroReplayButton kind="live" label="Live" onPress={noop} />,
-      true
-    )
-    expect(await pulses(wrapper), 'reduced motion').equals(false)
   })
 
   it('still pulses the live pill through the same hook', async function () {

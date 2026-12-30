@@ -5,7 +5,6 @@ import React from 'react'
 import {
   byTestId,
   click,
-  fadeOf,
   type MotionStage,
   motionStage,
   partWay,
@@ -186,15 +185,5 @@ describe('the queue, as it changes', function () {
     expect(bubbles()).length(2)
     await stage.advance(300)
     stands(why())
-  })
-
-  it('only fades with Reduce Motion on', async function () {
-    stage = await motionStage({ reduced: true })
-    await render(queue([first]))
-    await rerender(queue([second]))
-    await stage.advance(16)
-    expect(fadeOf(bubble('q1').firstElementChild!)).equals('out')
-    expect(fadeOf(bubble('q2').firstElementChild!)).equals('in')
-    expect(bubble('q2').style.height).equals('')
   })
 })

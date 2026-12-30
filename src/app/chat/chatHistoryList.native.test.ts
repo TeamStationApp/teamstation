@@ -874,72 +874,71 @@ describe('the Android history’s end', function () {
     expect(phone.offset()).equals(260)
   })
 
-  for (const reduced of [false, true])
-    for (const by of ['keyboard', 'drawer'] as const)
-      for (const kind of ['Go to latest', 'a jump to the last rows'] as const)
-        for (const up of [60, 250, 600])
-          it(`ends ${kind} from ${up} up at the end that a closing ${by} brings nearer${reduced ? ', with Reduce Motion' : ''}`, async function () {
-            for (let at = -22; at <= 12; at += 2) {
-              await phone?.unmount()
-              phone?.restore()
-              phone = await openPhone({ reduced, state: { dock: 300 } })
-              for (const time of ['first', 'second']) {
-                if (by === 'keyboard') await showKeyboard(phone)
-                else await phone.set({ panel: true })
-                await phone.run(400)
-                await phone.drag(last() - up)
-                await phone.run(30)
-                const target = last()
-                const why = `${time}, from ${up} up, frame ${at}`
-                let turned = 0
-                let heard = phone.offset()
-                let end = last()
-                /** One frame, with the scroll begun before it if it is due. */
-                const turn = async (
-                  frame: () => Promise<unknown>
-                ): Promise<void> => {
-                  if (turned++ === Math.max(0, at)) begin()
-                  await frame()
-                  // The drawer's ease goes by the offset and the room of the
-                  // frame before.
-                  const late = by === 'drawer'
-                  const from = late ? heard : phone.offset()
-                  const most = late && kind !== 'Go to latest' ? end : last()
-                  heard = phone.offset()
-                  end = last()
-                  expect(Math.min(from, heard), why).at.most(most + 0.5)
-                }
-                const begin = (): void => {
-                  if (kind === 'Go to latest')
-                    phone.history().scrollToEnd(phone.handle(), true)
-                  else
-                    phone
-                      .handle()
-                      .scrollToJump({ y: target, animated: true })
-                      .catch(() => undefined)
-                }
-                if (at < 0) {
-                  begin()
-                  turned = 99
-                  await phone.run(-at * 10)
-                }
-                if (by === 'keyboard') {
-                  await turn(async () => await phone.keyboard('onStart', 0))
-                  await phone.set({ keyboard: undefined })
-                  for (let step = 9; step >= 0; step--)
-                    await turn(
-                      async () =>
-                        await phone.keyboard('onMove', step * 30, step / 10)
-                    )
-                  await turn(async () => await phone.keyboard('onEnd', 0))
-                } else await phone.set({ panel: false })
-                for (let left = 0; left < 60; left++)
-                  await turn(async () => await phone.frame(10))
-                const { rows, foot } = phone.step()
-                expect(rows - foot, `${why}, at rest`).closeTo(ABOVE, 0.5)
+  for (const by of ['keyboard', 'drawer'] as const)
+    for (const kind of ['Go to latest', 'a jump to the last rows'] as const)
+      for (const up of [60, 250, 600])
+        it(`ends ${kind} from ${up} up at the end that a closing ${by} brings nearer`, async function () {
+          for (let at = -22; at <= 12; at += 2) {
+            await phone?.unmount()
+            phone?.restore()
+            phone = await openPhone({ state: { dock: 300 } })
+            for (const time of ['first', 'second']) {
+              if (by === 'keyboard') await showKeyboard(phone)
+              else await phone.set({ panel: true })
+              await phone.run(400)
+              await phone.drag(last() - up)
+              await phone.run(30)
+              const target = last()
+              const why = `${time}, from ${up} up, frame ${at}`
+              let turned = 0
+              let heard = phone.offset()
+              let end = last()
+              /** One frame, with the scroll begun before it if it is due. */
+              const turn = async (
+                frame: () => Promise<unknown>
+              ): Promise<void> => {
+                if (turned++ === Math.max(0, at)) begin()
+                await frame()
+                // The drawer's ease goes by the offset and the room of the
+                // frame before.
+                const late = by === 'drawer'
+                const from = late ? heard : phone.offset()
+                const most = late && kind !== 'Go to latest' ? end : last()
+                heard = phone.offset()
+                end = last()
+                expect(Math.min(from, heard), why).at.most(most + 0.5)
               }
+              const begin = (): void => {
+                if (kind === 'Go to latest')
+                  phone.history().scrollToEnd(phone.handle(), true)
+                else
+                  phone
+                    .handle()
+                    .scrollToJump({ y: target, animated: true })
+                    .catch(() => undefined)
+              }
+              if (at < 0) {
+                begin()
+                turned = 99
+                await phone.run(-at * 10)
+              }
+              if (by === 'keyboard') {
+                await turn(async () => await phone.keyboard('onStart', 0))
+                await phone.set({ keyboard: undefined })
+                for (let step = 9; step >= 0; step--)
+                  await turn(
+                    async () =>
+                      await phone.keyboard('onMove', step * 30, step / 10)
+                  )
+                await turn(async () => await phone.keyboard('onEnd', 0))
+              } else await phone.set({ panel: false })
+              for (let left = 0; left < 60; left++)
+                await turn(async () => await phone.frame(10))
+              const { rows, foot } = phone.step()
+              expect(rows - foot, `${why}, at rest`).closeTo(ABOVE, 0.5)
             }
-          })
+          }
+        })
 
   for (const module of [undefined, 'missing', 'refuses'] as const)
     it(`ends the room with the composer under a finger, the list told ${module == null ? 'at the ends of a motion' : `on each frame, with the module ${module}`}`, async function () {

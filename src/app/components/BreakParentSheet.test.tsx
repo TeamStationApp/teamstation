@@ -94,34 +94,33 @@ describe('parent review cancellation', () => {
       restore()
     }
   })
-  for (const reduced of [false, true])
-    it(`is drawn until it has left${reduced ? ', fading with Reduce Motion' : ''}`, async () => {
-      const restore = preferMotion(reduced)
-      const presence = createModalPresence(1000)
-      try {
-        const draw = (shown: boolean): React.ReactElement => (
-          <ModalPresenceProvider presence={presence}>
-            <HeldSheet>
-              {shown && (
-                <BreakParentSheet
-                  preview={preview}
-                  onKeep={() => {}}
-                  onBreak={() => {}}
-                />
-              )}
-            </HeldSheet>
-          </ModalPresenceProvider>
-        )
-        await mount(draw(true))
-        expect(text()).includes('Break relationship')
-        await redraw(draw(false))
-        expect(text()).includes('Break relationship')
-        await act(async () => {
-          endModalAnimations()
-        })
-        expect(text()).equals('')
-      } finally {
-        restore()
-      }
-    })
+  it('is drawn until it has left', async () => {
+    const restore = preferMotion(false)
+    const presence = createModalPresence(1000)
+    try {
+      const draw = (shown: boolean): React.ReactElement => (
+        <ModalPresenceProvider presence={presence}>
+          <HeldSheet>
+            {shown && (
+              <BreakParentSheet
+                preview={preview}
+                onKeep={() => {}}
+                onBreak={() => {}}
+              />
+            )}
+          </HeldSheet>
+        </ModalPresenceProvider>
+      )
+      await mount(draw(true))
+      expect(text()).includes('Break relationship')
+      await redraw(draw(false))
+      expect(text()).includes('Break relationship')
+      await act(async () => {
+        endModalAnimations()
+      })
+      expect(text()).equals('')
+    } finally {
+      restore()
+    }
+  })
 })

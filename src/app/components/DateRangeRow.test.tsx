@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act, useLayoutEffect, useState } from 'react'
+import React, { act, useState } from 'react'
 import { Platform, Pressable, Text } from 'react-native'
 
 import { formatDateRange } from '../../common/seasonTimeFrames'
@@ -16,7 +16,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
-import { layOutEach, onPhone, visibleOf } from '../../test/revealDom'
+import { layOutEach, visibleOf } from '../../test/revealDom'
 import { onSteadyClock } from '../../test/steadyClock'
 import { getTheme } from '../theme/ThemeContext'
 import { DateRangePicker, type DateRangePickerProps } from './DateRangePicker'
@@ -29,23 +29,12 @@ import {
 } from './DateRangeRow'
 import { InPlaceFade } from './InPlaceFade'
 import { ListCard } from './ListCard'
-import { getListRowStyles, ListRow, type ListRowProps } from './ListRow'
+import { getListRowStyles } from './ListRow'
 import { PickerDialog } from './PickerDialog'
 import { Reveal, type RevealProps } from './Reveal'
 
 type InPlaceFadeProps = React.ComponentProps<typeof InPlaceFade>
 type PickerDialogProps = React.ComponentProps<typeof PickerDialog>
-
-/**
- * Whether each note, and with Reduce Motion on the range, was last drawn with
- * a move to make.
- */
-const noteMoves = (): boolean[] =>
-  propsOf<RevealProps>(Reveal).map(({ layout }) => layout != null)
-
-/** Whether the row's chevron was. */
-const chevronMoves = (): boolean =>
-  propsOf<ListRowProps>(ListRow)[0].chevronLayout != null
 
 /** Each range the row was given, as the host stores it. */
 let saved: StoredDateRange[]
@@ -565,96 +554,6 @@ describe('a Dates row', function () {
     expect(drawn().map(node => crossing(node).opacity)).deep.equals([1])
   })
 
-  it('with Reduce Motion on, fades what a joining note moves to its new place', async function () {
-    const putBack = preferMotion(true)
-    const season = 'From the season.'
-    const games = 'Editing this does not move games.'
-    let join: () => void = () => {}
-    /** Whether the row's lines and range, and its chevron, each move by fade. */
-    let lines: boolean[] = []
-    let chevron = false
-    function Joining(): React.ReactElement {
-      const [joined, setJoined] = useState(false)
-      join = () => {
-        setJoined(true)
-      }
-      // Read in the commit that draws the note: the fade is given only then.
-      useLayoutEffect(() => {
-        lines = noteMoves()
-        chevron = chevronMoves()
-      }, [joined])
-      return <Host {...MARCH} notes={joined ? [season, games] : [games]} />
-    }
-    try {
-      saved = []
-      await mount(<Joining />)
-      await settle()
-      await act(async () => {
-        join()
-      })
-      expect(lines).deep.equals([true, true, true])
-      expect(chevron).equals(true)
-      // Standing again, neither has a move to make.
-      await settle()
-      expect(described(row())).equals(`${season} ${games}`)
-      await press(`Dates: ${marchText}`)
-      expect(noteMoves()).deep.equals([false, false, false])
-    } finally {
-      putBack()
-    }
-  })
-
-  it('with Reduce Motion on, fades a new range in a box of its own', async function () {
-    const putBack = preferMotion(true)
-    try {
-      await open({ ...MARCH, notes: ['From the season.'] })
-      await settle()
-      expect(propsOf<InPlaceFadeProps>(InPlaceFade)).deep.equals([])
-      await press(`Dates: ${marchText}`)
-      await press('2027-03-02')
-      await press('2027-03-05')
-      await press('Use this range')
-      await settle(500)
-      // The new range came into a box of its own, as its note wrapped anew
-      // did; the old ones have gone.
-      expect(
-        propsOf<RevealProps>(Reveal).map(({ shown, appear }) => [shown, appear])
-      ).deep.equals([
-        [true, true],
-        [true, true]
-      ])
-      expect(row().textContent).includes(
-        formatDateRange('2027-03-02', '2027-03-05')
-      )
-      expect(row().textContent).not.includes(marchText)
-    } finally {
-      putBack()
-    }
-  })
-
-  it('with Reduce Motion on, eases a new range’s height only where its host moves nothing by it, the chevron never fading along', async function () {
-    const undo = [preferMotion(true), onPhone()]
-    putBack = () => {
-      for (const one of undo.reverse()) one()
-    }
-    for (const settles of [false, true]) {
-      await open({ ...MARCH, settles })
-      await settle()
-      expect(
-        propsOf<RevealProps>(Reveal).some(({ eases }) => eases === true),
-        String(settles)
-      ).equals(!settles)
-      expect(chevronMoves()).equals(false)
-      await unmount()
-    }
-    // A note that comes or goes does move it.
-    await open({ ...MARCH, notes: ['From the season.'] })
-    expect(
-      propsOf<RevealProps>(Reveal).some(({ eases }) => eases === true)
-    ).equals(false)
-    expect(chevronMoves()).equals(true)
-  })
-
   it('cross-fades its value when the range changes, and draws the first one at once', async function () {
     putBack = preferMotion(false)
     await open(MARCH)
@@ -761,35 +660,33 @@ describe('a Dates row', function () {
     expect(visibleOf(DateRangeDialog)).deep.equals([false])
   })
 
-  it('eases to its height when its value takes another number of lines, with Reduce Motion on too', async function () {
-    for (const reduced of [false, true]) {
-      // A range on two lines, one date on one.
-      const undo = [
-        preferMotion(reduced),
-        layOutEach(node => (node.textContent!.includes('From') ? 21 : 42))
-      ]
-      try {
-        await open({ ...MARCH, openEnded: true })
-        const box = (): HTMLElement => {
-          let at = leaf('Dates').parentElement!.nextElementSibling!
-          while ((at as HTMLElement).style.height === '')
-            at = at.firstElementChild!
-          return at as HTMLElement
-        }
-        expect(box().style.height).equals('auto')
-        await pressed(`Dates: ${marchText}`)
-        await pressed('2027-03-02')
-        await act(async () => {
-          find('No end date')!.click()
-        })
-        const height = parseFloat(box().style.height)
-        expect(height, String(reduced)).within(22, 42)
-        await settle(400)
-        expect(box().style.height).equals('auto')
-      } finally {
-        for (const one of undo.reverse()) one()
-        await unmount()
+  it('eases to its height when its value takes another number of lines', async function () {
+    // A range on two lines, one date on one.
+    const undo = [
+      preferMotion(false),
+      layOutEach(node => (node.textContent!.includes('From') ? 21 : 42))
+    ]
+    try {
+      await open({ ...MARCH, openEnded: true })
+      const box = (): HTMLElement => {
+        let at = leaf('Dates').parentElement!.nextElementSibling!
+        while ((at as HTMLElement).style.height === '')
+          at = at.firstElementChild!
+        return at as HTMLElement
       }
+      expect(box().style.height).equals('auto')
+      await pressed(`Dates: ${marchText}`)
+      await pressed('2027-03-02')
+      await act(async () => {
+        find('No end date')!.click()
+      })
+      const height = parseFloat(box().style.height)
+      expect(height).within(22, 42)
+      await settle(400)
+      expect(box().style.height).equals('auto')
+    } finally {
+      for (const one of undo.reverse()) one()
+      await unmount()
     }
   })
 

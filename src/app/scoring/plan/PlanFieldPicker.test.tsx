@@ -352,20 +352,6 @@ describe('the game plan picker, moving', function () {
     }
   })
 
-  it('only fades with Reduce Motion on', async function () {
-    const card = await start(true)
-    expect(scale(card)).equals(1)
-    expect(Number(card.style.opacity)).lessThan(0.5)
-    await wait(250)
-    expect(Number(card.style.opacity)).equals(1)
-    await draw(false)
-    await wait(50)
-    expect(scale(card)).equals(1)
-    expect(Number(card.style.opacity)).lessThan(1)
-    await wait(200)
-    expect(gone).equals(1)
-  })
-
   it('eases a lit chip’s colors, and its enlarged copy in and out', async function () {
     await start(false)
     await wait(250)

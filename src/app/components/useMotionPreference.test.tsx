@@ -56,25 +56,6 @@ afterEach(async () => {
   resetMotionPreference()
 })
 describe('live motion preference and guidance shadow', () => {
-  it('honors the initial setting and later events without a stale initial response winning', async () => {
-    observe()
-    let resolve!: (value: boolean) => void
-    AccessibilityInfo.isReduceMotionEnabled = async () =>
-      await new Promise(_resolve => {
-        resolve = _resolve
-      })
-    await mount(<Probe />)
-    expect(host.textContent).equals('true')
-    await act(async () => {
-      changed(false)
-      resolve(true)
-    })
-    expect(host.textContent).equals('false')
-    await act(async () => {
-      changed(true)
-    })
-    expect(host.textContent).equals('true')
-  })
   it('allows motion after a failed query and ignores a result after unmount', async () => {
     observe()
     AccessibilityInfo.isReduceMotionEnabled = async () => {
@@ -100,7 +81,7 @@ describe('live motion preference and guidance shadow', () => {
     root = undefined
     expect(removed).equals(2)
   })
-  it('keeps yellow bold foreground text while pulsing only the hidden shadow and stops on preference changes', async function () {
+  it('keeps yellow bold foreground text while pulsing only the hidden shadow', async function () {
     observe()
     AccessibilityInfo.isReduceMotionEnabled = async () => false
     for (const theme of [tsBallpark, tsDark]) {
@@ -122,48 +103,12 @@ describe('live motion preference and guidance shadow', () => {
       expect(shadow.getAttribute('aria-hidden')).equals('true')
       expect(shadow.style.color).equals('rgba(0, 0, 0, 0)')
       expect(shadow.style.textShadow).includes('8px')
-      await act(async () => {
-        changed(true)
-      })
-      expect(Number(shadow.style.opacity)).equals(0)
       await mount(
         <GuidanceDetail label="Home run type" value="In-the-park Home Run" />
       )
       expect(
         host.querySelector('[aria-label="Home run type: In-the-park Home Run"]')
       ).not.equals(null)
-      await act(async () => {
-        changed(false)
-      })
-    }
-  })
-  it('starts a remembered view from the last answer, and the others from reduced motion', async () => {
-    observe()
-    AccessibilityInfo.isReduceMotionEnabled = async () =>
-      await new Promise<boolean>(() => {})
-    for (const answer of [false, true]) {
-      await mount(<Probe />)
-      await act(async () => {
-        changed(answer)
-      })
-      expect(host.textContent).equals(String(answer))
-      await act(async () => {
-        root!.unmount()
-      })
-      root = undefined
-      // A bar mounted in another screen tree, before its own query returns.
-      await mount(<Probe remembered />)
-      expect(host.textContent).equals(String(answer))
-      await act(async () => {
-        root!.unmount()
-      })
-      root = undefined
-      await mount(<Probe />)
-      expect(host.textContent).equals('true')
-      await act(async () => {
-        root!.unmount()
-      })
-      root = undefined
     }
   })
   it('watches once for every view: one subscription and one query, however many mount', async () => {

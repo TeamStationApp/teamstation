@@ -128,36 +128,35 @@ describe('the tab strips of a schedule preview', () => {
     undo = () => undefined
   })
 
-  for (const reduced of [true, false])
-    it(`stand in no fade that is not told of their glass, with Reduce Motion ${reduced ? 'on' : 'off'}`, async () => {
-      undo = preferMotion(reduced)
-      await show([option(), option(['Demo Hawks plays on Saturdays'])])
-      const check = (when: string, strips: string[]): void => {
-        for (const label of strips) {
-          const strip = firstStanding(`[aria-label="${label}"]`)
-          expect(strip, `${when}: ${label}`).not.equals(null)
-          const fades = fadesAround(strip!)
-          expect(fades.length, `${when}: ${label}`).greaterThan(0)
-          expect(
-            fades.every(({ glass }) => glass === true),
-            `${when}: ${label}`
-          ).equals(true)
-        }
+  it('stand in no fade that is not told of their glass', async () => {
+    undo = preferMotion(false)
+    await show([option(), option(['Demo Hawks plays on Saturdays'])])
+    const check = (when: string, strips: string[]): void => {
+      for (const label of strips) {
+        const strip = firstStanding(`[aria-label="${label}"]`)
+        expect(strip, `${when}: ${label}`).not.equals(null)
+        const fades = fadesAround(strip!)
+        expect(fades.length, `${when}: ${label}`).greaterThan(0)
+        expect(
+          fades.every(({ glass }) => glass === true),
+          `${when}: ${label}`
+        ).equals(true)
       }
-      check('opened', STRIPS)
-      await tapText('Majors')
-      await settle(400)
-      check('another division', STRIPS)
-      await tapText('Option 2')
-      await settle(400)
-      check('another option', STRIPS)
-      await tapText('Fairness')
-      await settle(500)
-      check('Fairness', ['Preview sections', 'Fairness divisions', 'Options'])
-      await tapText('Schedule')
-      await settle(500)
-      check('Schedule again', STRIPS)
-    })
+    }
+    check('opened', STRIPS)
+    await tapText('Majors')
+    await settle(400)
+    check('another division', STRIPS)
+    await tapText('Option 2')
+    await settle(400)
+    check('another option', STRIPS)
+    await tapText('Fairness')
+    await settle(500)
+    check('Fairness', ['Preview sections', 'Fairness divisions', 'Options'])
+    await tapText('Schedule')
+    await settle(500)
+    check('Schedule again', STRIPS)
+  })
 
   it('leave the page that has none its fade', async () => {
     await show([option()])

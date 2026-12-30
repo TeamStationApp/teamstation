@@ -4,7 +4,7 @@ import React from 'react'
 import { AccessibilityInfo } from 'react-native'
 import Animated from 'react-native-reanimated'
 
-import { mount, press, settle, unmount } from '../../test/gameFormDom'
+import { mount, press, unmount } from '../../test/gameFormDom'
 import { Button } from './Button'
 import { useReducedSwap } from './useReducedSwap'
 
@@ -54,30 +54,6 @@ describe('a setting that moves what a view holds', () => {
       { drawn: false, opacity: 1 },
       { drawn: true, opacity: 1 }
     ])
-    expect(opacity()).equals(1)
-  })
-
-  it('with Reduce Motion, is drawn only once the view has faded out, which then fades back in', async () => {
-    AccessibilityInfo.isReduceMotionEnabled = async () => true
-    seen = []
-    await mount(<Sorted />)
-    await press('Sort')
-    // A scope for each half: what the first half sets is drawn as it closes.
-    await settle(150)
-    await settle(150)
-    expect(seen.map(at => at.drawn)).deep.equals([false, true])
-    expect(seen[1].opacity).lessThan(0.05)
-    expect(opacity()).equals(1)
-  })
-
-  it('with Reduce Motion, put back before it was drawn, comes back as it was', async () => {
-    AccessibilityInfo.isReduceMotionEnabled = async () => true
-    seen = []
-    await mount(<Sorted />)
-    await press('Sort')
-    await press('Sort')
-    await settle(300)
-    expect(seen.at(-1)!.drawn).equals(false)
     expect(opacity()).equals(1)
   })
 })

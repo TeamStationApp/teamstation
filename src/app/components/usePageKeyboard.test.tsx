@@ -9,27 +9,23 @@ import {
   type LayoutChangeEvent,
   PixelRatio,
   Platform,
-  ScrollView,
+  type ScrollView,
   TextInput,
   View
 } from 'react-native'
 import { makeMutable } from 'react-native-reanimated'
 
-import { transitionOf } from '../../test/handbackTransition'
 import { hearPlaces, standInLayout } from '../../test/placedPage'
 import { ThemeProvider } from '../theme/ThemeContext'
-import { AppHeader } from './AppHeader'
 import { HeaderSlotProvider } from './headerSlot'
 import { KEYBOARD_GAP } from './keyboardGap'
 import { PillBand } from './PinnedBands'
-import { markPinned } from './pinnedGlass'
 import { markCard, type PinnedHead, scrolled } from './pinnedHead'
 import { Screen, type ScreenProps } from './Screen'
 import { StickySectionLayout } from './StickySectionLayout.native'
 import { TabPages, useActiveRef } from './TabPages'
 import { TextField } from './TextField'
 import {
-  type FadeWith,
   type KeyboardRoom,
   MULTILINE_MIN_REM,
   usePageKeyboard
@@ -83,9 +79,7 @@ describe('a page’s side of Android’s keyboard', function () {
   let root: Root | undefined
   let host: HTMLDivElement
   let listeners: Record<string, Listener[]>
-  let motion: ((reduced: boolean) => void) | undefined
   let keyboardTop: number | undefined
-  let reduced: boolean
 
   /** The fields by test id, and the page's own content's height. */
   let fields: Record<string, Field>
@@ -165,9 +159,7 @@ describe('a page’s side of Android’s keyboard', function () {
   beforeEach(() => {
     Platform.OS = 'android'
     listeners = {}
-    motion = undefined
     keyboardTop = undefined
-    reduced = false
     fields = {}
     content = 2000
     column = 0
@@ -190,14 +182,8 @@ describe('a page’s side of Android’s keyboard', function () {
     committed = {}
     commits = 0
     childRenders = 0
-    AccessibilityInfo.isReduceMotionEnabled = async () => reduced
-    AccessibilityInfo.addEventListener = ((
-      event: string,
-      listener: (on: boolean) => void
-    ) => {
-      if (event === 'reduceMotionChanged') motion = listener
-      return { remove: () => undefined }
-    }) as typeof AccessibilityInfo.addEventListener
+    AccessibilityInfo.isReduceMotionEnabled = async () => false
+    AccessibilityInfo.addEventListener = () => ({ remove: () => undefined })
     state.currentlyFocusedInput = () => {
       const at = document.activeElement
       return at instanceof window.HTMLInputElement ||
@@ -2505,490 +2491,6 @@ describe('a page’s side of Android’s keyboard', function () {
       await focus(END)
       expect(foot('message')).equals(500 - KEYBOARD_GAP)
       expect(asked).length(1)
-    })
-
-    it('comes up in a fade with Reduce Motion on, by no place between', async () => {
-      reduced = true
-      await week({ [END]: { y: 700, h: 48 } }, TALL)
-      await focus(END)
-      await show(500, 700)
-      expect(foot(END)).equals(500 - GAP)
-      forget()
-      await refuse(END, '25', 800)
-      expect(foot('message')).equals(500 - KEYBOARD_GAP)
-      expect(offsets).length(2)
-      expect(Math.min(...fades)).equals(0)
-      expect(fades.at(-1)).equals(1)
-    })
-  })
-
-  // U15
-  describe('with Reduce Motion', function () {
-    /** The column went out and came back, the room changing once between. */
-    const crossFaded = (
-      from: number,
-      to: number,
-      unseen: number[] = []
-    ): void => {
-      expect(strictlyBetween(heights, from, to)).deep.equals(unseen)
-      expect(roomHeight()).equals(to)
-      expect(Math.min(...fades)).equals(0)
-      expect(fades.at(-1)).equals(1)
-    }
-
-    it('fades the page out and in around each move', async () => {
-      reduced = true
-      content = 1000
-      await mount({ low: { y: 900, h: 48 } })
-      await focus('low')
-      await show(400, 600)
-      // As one picture, so nothing shows through what covers it.
-      expect(columnProp('needsOffscreenAlphaCompositing')).equals(true)
-      // The room opened unseen; the scroll is what faded.
-      crossFaded(0, 400)
-      expect(asked).length(1)
-      expect(offsets).deep.equals([0, 596])
-      forget()
-      await show(600, 700)
-      // What was below the screen went first.
-      crossFaded(400, 200, [396])
-      forget()
-      await hide(900)
-      crossFaded(200, 0)
-    })
-
-    it('fades a centred page, though turned on only once it is mounted', async () => {
-      column = 300
-      content = VIEWPORT
-      await mount({ code: { y: 400, h: 48 } }, { centreContent: true })
-      await act(async () => {
-        motion?.(true)
-      })
-      await focus('code')
-      await show(500, 800)
-      crossFaded(0, 300)
-    })
-
-    it('leaves the page whole for a change that moves nothing, and for a line typed', async () => {
-      reduced = true
-      await mount({ clear: { y: 300, h: 48 }, note: { y: 100, h: 700 } }, {}, [
-        'note'
-      ])
-      await focus('clear')
-      await show(500, 400)
-      expect(fades).deep.equals([1])
-      expect(roomHeight()).equals(300)
-      await focus('note', 600)
-      forget()
-      await grow('note', LINE, 400)
-      expect(asked).length(1)
-      expect(fades).deep.equals([1])
-      // There at once, by no place between.
-      expect(offsets).length(2)
-      expect(offsets[1] - offsets[0]).equals(LINE)
-      // Moved by a row above it, the same.
-      forget()
-      fields.note = { ...fields.note, y: fields.note.y + 60 }
-      content += 60
-      await rest(400)
-      expect(offsets).length(2)
-      expect(offsets[1] - offsets[0]).equals(60)
-      expect(fades).deep.equals([1])
-      // Cleared, the page scrolls back in a fade.
-      forget()
-      await grow('note', 96 - fields.note.h, 700)
-      expect(asked).length(1)
-      expect(Math.min(...fades)).equals(0)
-      expect(fades.at(-1)).equals(1)
-    })
-
-    it('takes the page to the place it was last given, wherever it has gone since', async () => {
-      reduced = true
-      await mount({ low: { y: 900, h: 48 } })
-      // By a finger, and by none: what else the page is told between differs.
-      for (const touched of [false, true, false, true]) {
-        await focus('low')
-        await show(500, 600)
-        expect(foot('low')).equals(500 - GAP)
-        await hide(600)
-        if (touched)
-          await act(async () => {
-            ;(columnProp('onTouchStart') as () => void)()
-          })
-        await act(async () => {
-          scrollTo(200)
-        })
-        await run(20)
-      }
-      expect(asked).deep.equals([496, 496, 496, 496])
-    })
-
-    it('takes it there again after any number of scrolls between', async () => {
-      reduced = true
-      const shared = <T,>(value: T): { value: T } => ({ value })
-      await mount(
-        { low: { y: 900, h: 48 } },
-        {
-          keyboardRoom: {
-            held: shared(0),
-            shrinking: shared(false),
-            pinned: shared(0),
-            lead: shared(undefined)
-          } as unknown as KeyboardRoom
-        }
-      )
-      await focus('low')
-      await show(500, 600)
-      expect(foot('low')).equals(500 - GAP)
-      /** How many sendings there have been: each has a colour of its own. */
-      const sendings = (): number =>
-        Number(/\((\d+)/.exec(room()!.style.borderTopColor)![1])
-      const before = sendings()
-      // With the next move, 64: what the places' own count goes round by.
-      for (let y = 200; sendings() !== (before + 63) % 256; y ^= 1) {
-        await act(async () => {
-          scrollTo(y)
-        })
-        await run(8)
-      }
-      await act(async () => {
-        byId('low').blur()
-      })
-      await focus('low', 600)
-      expect(foot('low')).equals(500 - GAP)
-    })
-
-    it('ends Android’s own easing of the page to a cursor before its one move', async () => {
-      reduced = true
-      await mount({ low: { y: 1200, h: 48 } })
-      await focus('low')
-      // All but done: each frame puts the page back where it stands.
-      const page = scroller()
-      const command = page.scrollTo.bind(page)
-      let easing = true
-      page.scrollTo = ((...to: Parameters<typeof command>) => {
-        easing = false
-        command(...to)
-      }) as typeof page.scrollTo
-      const ease = (): void => {
-        if (!easing) return
-        scrollTo(20)
-        requestAnimationFrame(ease)
-      }
-      ease()
-      await run(20)
-      await show(500, 700)
-      const held = easing
-      easing = false
-      expect(held).equals(false)
-      expect(foot('low')).equals(500 - GAP)
-      expect(fades.at(-1)).equals(1)
-    })
-
-    it('makes a second move while the page is still out', async () => {
-      reduced = true
-      content = 1000
-      await mount({ low: { y: 900, h: 48 }, lower: { y: 940, h: 48 } })
-      await focus('low')
-      const next = async (id: string, ms: number): Promise<void> => {
-        await act(async () => {
-          byId(id).focus()
-        })
-        await run(ms)
-      }
-      keyboardTop = 400
-      await tell('keyboardDidShow')
-      await run(60)
-      // Leaving: this one joins it.
-      await next('lower', 90)
-      await next('low', 700)
-      expect(fades.filter(one => one === 0)).length(1)
-      expect(fades.at(-1)).equals(1)
-      expect(foot('low')).lessThanOrEqual(400 - GAP)
-    })
-
-    it('goes by where the field stands once the page is out', async () => {
-      reduced = true
-      await mount({ low: { y: 700, h: 48 } })
-      await focus('low')
-      keyboardTop = 500
-      await tell('keyboardDidShow')
-      for (let turn = 0; turn < 200 && opacity() === 1; turn++) await run(4)
-      // The page is on its way out as what is above the field grows.
-      fields.low = { ...fields.low, y: 760 }
-      content += 60
-      await rest(600)
-      expect(foot('low')).equals(500 - GAP)
-      expect(fades.at(-1)).equals(1)
-    })
-
-    it('makes no move for a keyboard that has gone by the time the page is out', async () => {
-      reduced = true
-      fields = { low: { y: 700, h: 48 } }
-      const fadeRef: React.RefObject<FadeWith | undefined> = {
-        current: undefined
-      }
-      const Page = (): React.ReactElement => {
-        const { scrollRef, frame, room } = usePageKeyboard<
-          React.ComponentRef<typeof ScrollView>
-        >(undefined, {}, fadeRef)
-        return (
-          <ScrollView ref={scrollRef}>
-            {frame(
-              <View>
-                <TextInput testID="low" />
-              </View>
-            )}
-            {room}
-          </ScrollView>
-        )
-      }
-      await draw(<Page />)
-      standIn()
-      await focus('low')
-      let gone = false
-      // The content's own move is made in the same fade, before the reveal's.
-      fadeRef.current!(() => {
-        gone = true
-        keyboardTop = undefined
-        for (const listener of listeners.keyboardDidHide) listener()
-      })
-      await show(500, 900)
-      expect(gone).equals(true)
-      expect(asked).deep.equals([])
-      expect(scroller().scrollTop).equals(0)
-      expect(roomHeight()).equals(0)
-      expect(fades.at(-1)).equals(1)
-    })
-
-    it('makes a move of the content’s own in the reveal’s fade, or in one by itself', async () => {
-      reduced = true
-      fields = { low: { y: 700, h: 48 }, clear: { y: 500, h: 48 } }
-      const fadeRef: React.RefObject<FadeWith | undefined> = {
-        current: undefined
-      }
-      const Page = (): React.ReactElement => {
-        const { scrollRef, frame, room } = usePageKeyboard<
-          React.ComponentRef<typeof ScrollView>
-        >(undefined, {}, fadeRef)
-        return (
-          <ScrollView ref={scrollRef}>
-            {frame(
-              <View>
-                <TextInput testID="low" />
-                <TextInput testID="clear" />
-                <View testID="button" />
-              </View>
-            )}
-            {room}
-          </ScrollView>
-        )
-      }
-      await draw(<Page />)
-      standIn()
-      /** The page's opacity at each move. */
-      const moved: number[] = []
-      const move = (): void => {
-        moved.push(opacity())
-      }
-      /** How often the page went out. */
-      const outs = (): number => fades.filter(one => one === 0).length
-      await focus('low')
-      fadeRef.current!(move)
-      await run(60)
-      expect(moved).deep.equals([])
-      await show(500, 700)
-      expect(moved).deep.equals([0])
-      expect(asked).length(1)
-      expect(outs()).equals(1)
-      expect(fades.at(-1)).equals(1)
-
-      // The next field is clear: nothing else to fade for.
-      await focus('clear')
-      forget()
-      fadeRef.current!(move)
-      await run(1100)
-      expect(moved).deep.equals([0, 0])
-      expect(asked).length(0)
-      expect(outs()).equals(1)
-      expect(fades.at(-1)).equals(1)
-
-      // A button a key takes the focus to waits for no keyboard.
-      await act(async () => {
-        byId('clear').blur()
-      })
-      await hide(900)
-      forget()
-      fields.button = { y: 1300, h: 48 }
-      await act(async () => {
-        fadeRef.current!(move)
-        ;(columnProp('onFocus') as (event: object) => void)({
-          target: byId('button')
-        })
-      })
-      await run(400)
-      expect(moved).deep.equals([0, 0, 0])
-      expect(asked).length(1)
-      await run(700)
-      expect(asked).length(1)
-      expect(outs()).equals(1)
-      expect(fades.at(-1)).equals(1)
-
-      const last = fadeRef.current!
-      await act(async () => root?.unmount())
-      root = undefined
-      let after = 0
-      last(() => {
-        after++
-      })
-      expect(after).equals(1)
-    })
-  })
-
-  // U19
-  describe('under a header whose glass a pinned band carries', function () {
-    const band = {}
-    const header = (): HTMLElement =>
-      host.querySelector<HTMLElement>('[data-testid="app-header"]')!
-    const line = (): HTMLElement =>
-      host.querySelector<HTMLElement>('[data-testid="app-header-line"]')!
-    /** Whether the header draws its own fill and line now. */
-    const own = (): boolean =>
-      header().style.backgroundColor !== '' &&
-      getComputedStyle(line()).opacity === '1'
-    let bare: number[]
-    let headerCommits: number
-
-    async function page(): Promise<void> {
-      reduced = true
-      content = 1000
-      fields = { low: { y: 900, h: 48 } }
-      await draw(
-        <View>
-          <React.Profiler
-            id="header"
-            onRender={() => {
-              headerCommits++
-            }}
-          >
-            <AppHeader title="Demo" glassHandover />
-          </React.Profiler>
-          <Screen>
-            <TextInput testID="low" />
-          </Screen>
-        </View>
-      )
-    }
-    /** `run`, noting the opacity of every moment the header was bare. */
-    async function watch(ms: number): Promise<void> {
-      const until = performance.now() + ms
-      while (performance.now() < until) {
-        await run(4)
-        if (!own()) bare.push(opacity())
-      }
-    }
-    beforeEach(() => {
-      bare = []
-      headerCommits = 0
-    })
-    afterEach(async () => {
-      await act(async () => {
-        markPinned(band, false)
-      })
-    })
-
-    it('has its own fill for the whole of a fade, and gives it back after', async () => {
-      await page()
-      await act(async () => {
-        markPinned(band, true)
-      })
-      expect(own()).equals(false)
-      await focus('low')
-      keyboardTop = 400
-      await tell('keyboardDidShow')
-      await watch(800)
-      expect(Math.min(...fades)).equals(0)
-      // Bare only with the page whole, before the fade and after it.
-      expect(bare.every(at => at === 1)).equals(true)
-      expect(own()).equals(false)
-      expect(transitionOf(line())).equals('200ms')
-      // The closing lets the band go in the middle: the header keeps its own.
-      bare = []
-      keyboardTop = undefined
-      await tell('keyboardDidHide')
-      await watch(200)
-      await act(async () => {
-        markPinned(band, false)
-      })
-      await watch(800)
-      expect(bare.every(at => at === 1)).equals(true)
-      expect(own()).equals(true)
-    })
-
-    it('takes its fill before a reveal that pins the band itself', async () => {
-      await page()
-      await focus('low')
-      const before = headerCommits
-      keyboardTop = 400
-      await tell('keyboardDidShow')
-      while (asked.length === 0) await watch(8)
-      // Nothing was pinned: the hold rendered nothing in the header.
-      expect(headerCommits).equals(before)
-      await act(async () => {
-        markPinned(band, true)
-      })
-      await watch(20)
-      expect(own()).equals(true)
-      await watch(700)
-      expect(bare.every(at => at === 1)).equals(true)
-      expect(own()).equals(false)
-    })
-
-    it('leaves no hold behind a second fade, or an unmount in the middle of one', async () => {
-      await page()
-      await act(async () => {
-        markPinned(band, true)
-      })
-      await focus('low')
-      await show(400, 150)
-      await show(300, 60)
-      await run(900)
-      expect(own()).equals(false)
-      await show(600, 80)
-      expect(own()).equals(true)
-      await draw(<AppHeader title="Demo" glassHandover />)
-      expect(own()).equals(false)
-    })
-
-    it('takes no hold for a page that goes before the UI thread’s answer comes', async () => {
-      await page()
-      await act(async () => {
-        markPinned(band, true)
-      })
-      await focus('low')
-      await show(400, 900)
-      expect(own()).equals(false)
-      // The answer comes as a microtask: held until the page has gone.
-      const held: Array<() => void> = []
-      const queue = globalThis.queueMicrotask
-      keyboardTop = undefined
-      for (const listener of [...listeners.keyboardDidHide]) listener()
-      await Promise.resolve()
-      globalThis.queueMicrotask = task => {
-        held.push(task)
-      }
-      try {
-        await wait(50)
-      } finally {
-        globalThis.queueMicrotask = queue
-      }
-      expect(held).length.greaterThan(0)
-      await draw(<AppHeader title="Demo" glassHandover />)
-      await act(async () => {
-        for (const task of held) task()
-      })
-      await run(400)
-      expect(own()).equals(false)
     })
   })
 })

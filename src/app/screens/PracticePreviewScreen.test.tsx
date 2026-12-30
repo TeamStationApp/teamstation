@@ -234,68 +234,33 @@ describe('practice preview screen', () => {
     expect(discarded).deep.equals(['preview'])
     expect(closed).equals(1)
   })
-  it('fades the list to its new place as one with Reduce Motion on, for a publish and a refused one, and moves it with motion', async () => {
+  it('moves the list to its new place for a publish and a refused one', async () => {
     const list = (): HTMLElement =>
       standing('[dir="auto"]').find(node => node.textContent === 'SHORTFALLS')!
-    for (const reduced of [true, false]) {
-      const undo = preferMotion(reduced)
-      const clock = installFrameClock()
-      let refuse = true
-      try {
-        await show({
-          publishPracticePreview: async () => {
-            if (refuse) throw new Error('The practice schedule has changed.')
-            return { ...open, status: 'published' }
-          }
-        })
-        for (const said of ['The practice schedule has changed.', undefined]) {
-          const before = list()
-          await press('Publish practices')
-          expect(firstStanding('[role="alert"]')?.textContent).equals(said)
-          expect(list() === before).equals(!reduced)
-          if (reduced) {
-            expect(copyOf(before).leaving).equals(true)
-            expect(copyOf(list()).opacity).lessThan(0.5)
-          }
-          await runFrames(clock, 600)
-          expect(before.isConnected).equals(!reduced)
-          expect(copyOf(list()).opacity).equals(1)
-          refuse = false
-        }
-      } finally {
-        clock.restore()
-        undo()
-        await unmount()
-      }
-    }
-  })
-  it('fades the list out where it stood with Reduce Motion on, though the line over it takes another line', async () => {
-    const undo = preferMotion(true)
+    const undo = preferMotion(false)
+    const clock = installFrameClock()
+    let refuse = true
     try {
       await show({
-        publishPracticePreview: async () => ({ ...open, status: 'published' })
+        publishPracticePreview: async () => {
+          if (refuse) throw new Error('The practice schedule has changed.')
+          return { ...open, status: 'published' }
+        }
       })
-      const list = standing('[dir="auto"]').find(
-        node => node.textContent === 'SHORTFALLS'
-      )!
-      Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
-        configurable: true,
-        value: () =>
-          new window.DOMRect(
-            0,
-            document.body.textContent!.includes('practices published')
-              ? 119
-              : 100,
-            300,
-            40
-          )
-      })
-      await press('Publish practices')
-      expect(copyOf(list).leaving).equals(true)
-      expect(copyOf(list).view.style.top).equals('-19px')
+      for (const said of ['The practice schedule has changed.', undefined]) {
+        const before = list()
+        await press('Publish practices')
+        expect(firstStanding('[role="alert"]')?.textContent).equals(said)
+        expect(list() === before).equals(true)
+        await runFrames(clock, 600)
+        expect(before.isConnected).equals(true)
+        expect(copyOf(list()).opacity).equals(1)
+        refuse = false
+      }
     } finally {
-      Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect')
+      clock.restore()
       undo()
+      await unmount()
     }
   })
   it(

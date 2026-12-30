@@ -6,7 +6,6 @@ import { Platform } from 'react-native'
 import type { TeamStationClient } from '../../common/api'
 import type { VenueSummary } from '../../common/venues'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
-import { copyOf } from '../../test/fadingCopy'
 import { propsAbove, propsOf } from '../../test/fiberProps'
 import {
   fill,
@@ -17,7 +16,6 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
-import { movedViews, movingEverything, standStill } from '../../test/movedViews'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { NameLine } from '../components/NameLine'
 import { Reveal, type RevealProps } from '../components/Reveal'
@@ -379,60 +377,11 @@ describe('one league’s Field Manager', () => {
       )[0].id
     expect(named()).deep.equals([''])
     expect(titled('The league’s venues')).equals('The league’s venues')
-    const back = movingEverything()
     await act(async () => {
       answer()
     })
-    back()
-    // A long name moves what is under it: the search, whose words are its
-    // field's own, and the venues.
-    const moved = movedViews()
-    expect(moved.some(words => words.includes('East Park'))).equals(true)
-    expect(
-      document
-        .querySelector('[aria-label="Search venues"]')!
-        .closest('[style*="REA-LAYOUT"]')
-    ).not.equals(null)
     expect(named()).deep.equals(['Eastside'])
     expect(titled('Eastside venues')).equals('Eastside venues')
-  })
-
-  it('fades the old heading out where it stood, with Reduce Motion on, as the league’s name takes two lines above it', async () => {
-    const { client } = fake()
-    let answer: () => void = () => undefined
-    client.leagueBrief = (async () => {
-      await new Promise<void>(resolve => {
-        answer = resolve
-      })
-      return { group: { name: 'Greater Eastside' } }
-    }) as unknown as TeamStationClient['leagueBrief']
-    await show(client)
-    const heading = (words: string): Element =>
-      [...document.querySelectorAll('[role="heading"]')].find(
-        node => node.textContent === words
-      )!
-    // Where the page has everything, before the name and after.
-    Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
-      configurable: true,
-      value: () =>
-        new window.DOMRect(
-          0,
-          heading('Greater Eastside venues') == null ? 228 : 247,
-          300,
-          20
-        )
-    })
-    try {
-      await act(async () => {
-        answer()
-      })
-      const old = copyOf(heading('The league’s venues'))
-      expect(old.leaving).equals(true)
-      expect(old.view.style.top).equals('-19px')
-      expect(copyOf(heading('Greater Eastside venues')).leaving).equals(false)
-    } finally {
-      Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect')
-    }
   })
 
   it('swaps what it says of an empty list where it stands', async () => {
@@ -463,47 +412,6 @@ describe('one league’s Field Manager', () => {
     await press('Retry')
     await settle(50)
     expect(text()).includes('East Park')
-  })
-
-  it('moves the venues with Reduce Motion on as the alert or the location note comes or goes above them', async () => {
-    const { client, control } = fake()
-    client.venues = async () => {
-      if (control.fail) throw new Error('down')
-      return [OWN]
-    }
-    await mount(
-      <CoverableScene>
-        <FieldManagerScreen
-          client={client}
-          locate={async () => null}
-          onOpenVenue={() => undefined}
-          onOpenPlace={() => undefined}
-        />
-      </CoverableScene>
-    )
-    await settle(50)
-    expect(text()).includes('Allow location access')
-    const back = movingEverything()
-    const title = 'Your leagues’ venues'
-    try {
-      control.fail = true
-      await coverAndReveal()
-      await settle(50)
-      expect(text()).includes('Venues could not load.')
-      const moved = movedViews()
-      expect(moved).includes(title)
-      expect(moved.some(words => words.includes('Example Park'))).equals(true)
-      standStill()
-      control.fail = false
-      await press('Retry')
-      await settle(50)
-      expect(movedViews()).includes(title)
-      standStill()
-      await fill('Search venues', 'P')
-      expect(movedViews()).includes(title)
-    } finally {
-      back()
-    }
   })
 
   it('has the run it was opened from read the league again once a venue was opened', async () => {

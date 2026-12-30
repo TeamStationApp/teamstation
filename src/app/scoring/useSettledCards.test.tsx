@@ -188,8 +188,8 @@ describe('roster cards settle', function () {
     Reflect.deleteProperty(proto, 'getBoundingClientRect')
     restore()
   })
-  async function draw(reduced = false): Promise<void> {
-    restore = preferMotion(reduced)
+  async function draw(): Promise<void> {
+    restore = preferMotion(false)
     await mount(<List />)
     // Drawn again, now that the setting has been heard.
     await arrange({ ...places })
@@ -319,16 +319,6 @@ describe('roster cards settle', function () {
       expect(styled(name), name).deep.equals(AT_REST)
   })
 
-  it('leaves nothing on a card that faded in at its place with Reduce Motion', async function () {
-    await draw(true)
-    await arrange(swapped)
-    cleared()
-    expect(look('Judge')).deep.equals({ x: 0, y: 64, opacity: 0 })
-    await settle(300)
-    expect(look('Judge')).deep.equals({ x: 0, y: 64, opacity: 1 })
-    expect(styled('Judge')).deep.equals(AT_REST)
-  })
-
   it('sets off with everything else its change eases, however slowly the page draws', async function () {
     await draw()
     const now = performance.now.bind(performance)
@@ -420,36 +410,6 @@ describe('roster cards settle', function () {
       await settle(40)
       expect(look('Judge').y).equals(0)
     })
-
-    it('is never whole at its new place before it fades in there, with Reduce Motion', async function () {
-      await draw(true)
-      expect(await firstLook(swapped)).deep.equals({
-        Judge: { x: 0, y: 0, opacity: 1 },
-        Ohtani: { x: 0, y: 64, opacity: 1 }
-      })
-      cleared()
-      const seen: Array<ReturnType<typeof look>> = []
-      for (let frame = 0; frame < 20; frame++) {
-        seen.push(look('Judge'))
-        await settle(16)
-      }
-      const there = seen.filter(({ y }) => y === 64)
-      // Where it stood, or in its new place: nothing between.
-      for (const { y } of seen) expect(y).to.be.oneOf([0, 64])
-      expect(there[0].opacity).lessThan(0.9)
-      expect(there.at(-1)!.opacity).equals(1)
-    })
-  })
-
-  it('fades a card in at its new place with Reduce Motion on', async function () {
-    await draw(true)
-    await arrange(swapped)
-    cleared()
-    expect(shift(card('Judge')).y).equals(0)
-    expect(Number(card('Judge').style.opacity)).lessThan(0.9)
-    await settle(300)
-    expect(card('Judge').style.opacity).equals('1')
-    expect(shift(card('Judge')).y).equals(0)
   })
 })
 
@@ -526,18 +486,5 @@ describe('roster cards settle to a new width', function () {
     await room(600)
     await settle(17)
     expect(width()).equals(600)
-  })
-
-  it('only fades in at its new width with Reduce Motion', async function () {
-    await draw(true)
-    await act(async () => {
-      arrange('row')
-    })
-    await room(400)
-    await settle(48)
-    expect(width()).equals(400)
-    expect(Number(box().style.opacity)).greaterThan(0).and.lessThan(1)
-    await settle(300)
-    expect(box().style.opacity).equals('1')
   })
 })

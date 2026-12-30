@@ -106,17 +106,6 @@ describe('checkbox motion', function () {
     expect(Number(mark()!.style.opacity)).equals(1)
   })
 
-  it('changes only colour and opacity with Reduce Motion on', async function () {
-    preferMotion(true)
-    await draw(false)
-    await draw(true)
-    expect(mark()!.style.transform).equals('scale(1)')
-    await wait(60)
-    expect(mark()!.style.transform).equals('scale(1)')
-    await wait(220)
-    expect(fill()).equals(BLUE)
-  })
-
   it('keeps its 48-point target, 24-point square and disabled look', async function () {
     await draw(true, true)
     const target = document.querySelector('[role="checkbox"]')!

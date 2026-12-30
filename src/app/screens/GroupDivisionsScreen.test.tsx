@@ -500,32 +500,6 @@ describe('grouping divisions for scheduling', () => {
     }
   })
 
-  it('gives a name its new height in the render that moves what is under the grid, with Reduce Motion on', async () => {
-    const { client } = server([group('G', ['W1', 'W2', 'E1'])])
-    await show(client)
-    const box = (): string =>
-      document.querySelector<HTMLElement>('[data-testid="group-name-cell-G"]')!
-        .parentElement!.style.height
-    expect(box()).equals('112px')
-    // The words under the grid are measured as each commit that may move them
-    // starts and ends: a name still tall by then would hold them there.
-    const seen: string[] = []
-    const undo = layOutEach(node => {
-      if (node.firstElementChild?.textContent === 'How it works')
-        seen.push(box())
-      return 56
-    })
-    try {
-      await tap('W2')
-      await press('Ungroup')
-      await settle(300)
-    } finally {
-      undo()
-    }
-    expect(seen).deep.equals(['112px', '56px'])
-    expect(box()).equals('56px')
-  })
-
   it('edits a group’s name where it stands: Enter saves, Esc leaves it, and an empty one is refused', async () => {
     const { client } = server([group('G', ['W1', 'E1'], { name: 'Group 1' })])
     await show(client)

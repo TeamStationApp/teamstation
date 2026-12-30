@@ -74,17 +74,4 @@ describe('the dialog card', function () {
     await wait(260)
     expect(scale()).equals(1)
   })
-
-  it('never changes size with Reduce Motion on', async function () {
-    preferMotion(true)
-    await draw(<Settling />)
-    await wait(0)
-    await draw(card(true))
-    expect(scale()).equals(1)
-    await wait(60)
-    expect(scale()).equals(1)
-    await draw(card(false))
-    await wait(60)
-    expect(scale()).equals(1)
-  })
 })

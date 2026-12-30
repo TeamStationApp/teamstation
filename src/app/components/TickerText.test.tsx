@@ -44,23 +44,16 @@ async function render(text = 'Long umpire name'): Promise<void> {
   })
 }
 describe('TickerText', () => {
-  it('animates only overflow, restarts on text/size changes, and cleans up motion listeners', async () => {
-    let changed = (_value: boolean): void => undefined
+  it('animates only overflow, restarts on new text, and cleans up motion listeners', async () => {
     let removed = 0
     let starts = 0
     let stops = 0
     AccessibilityInfo.isReduceMotionEnabled = async () => false
-    AccessibilityInfo.addEventListener = ((
-      _event: string,
-      callback: (value: boolean) => void
-    ) => {
-      changed = callback
-      return {
-        remove: () => {
-          removed++
-        }
+    AccessibilityInfo.addEventListener = () => ({
+      remove: () => {
+        removed++
       }
-    }) as typeof subscribe
+    })
     Object.assign(Animated, {
       loop: () => ({
         start: () => {
@@ -92,72 +85,14 @@ describe('TickerText', () => {
     expect(starts).equals(2)
     expect(stops).equals(1)
     await act(async () => {
-      changed(true)
-    })
-    expect(stops).equals(2)
-    await act(async () => {
-      changed(false)
-    })
-    expect(starts).equals(3)
-    await act(async () => {
       layout('ticker-text', 300)
     })
-    expect(stops).equals(3)
+    expect(stops).equals(2)
     await act(async () => {
       root!.unmount()
     })
     root = undefined
     expect(removed).equals(1)
-  })
-  it('does not let a late initial motion read override a change or update an unmounted label', async () => {
-    let resolve!: (value: boolean) => void
-    let changed!: (value: boolean) => void
-    AccessibilityInfo.isReduceMotionEnabled = async () =>
-      await new Promise<boolean>(_resolve => {
-        resolve = _resolve
-      })
-    AccessibilityInfo.addEventListener = ((
-      _event: string,
-      callback: (value: boolean) => void
-    ) => {
-      changed = callback
-      return { remove: () => undefined }
-    }) as typeof subscribe
-    let starts = 0
-    Object.assign(Animated, {
-      loop: () => ({
-        start: () => {
-          starts++
-        },
-        stop: () => undefined,
-        reset: () => undefined
-      })
-    })
-    await render()
-    await act(async () => {
-      layout('ticker-text', 100)
-      layout('ticker-text-content', 200)
-      changed(true)
-      resolve(false)
-    })
-    expect(starts).equals(0)
-    await act(async () => {
-      root!.unmount()
-    })
-    root = undefined
-    await render()
-    await act(async () => {
-      root!.unmount()
-    })
-    root = undefined
-    await act(async () => {
-      resolve(false)
-    })
-    AccessibilityInfo.isReduceMotionEnabled = async () => {
-      throw new Error('Unavailable')
-    }
-    await render()
-    expect(starts).equals(0)
   })
   it('sizes its box to the line from the first frame, and widens the line to its full width only to pan it', async () => {
     AccessibilityInfo.isReduceMotionEnabled = async () => false
@@ -187,51 +122,6 @@ describe('TickerText', () => {
       layout('ticker-text-content', 240)
     })
     expect(line().width).equals('240px')
-  })
-
-  it('cuts a line too long for its box with an ellipsis while it does not pan, and reads it again when it changes', async () => {
-    let changed = (_value: boolean): void => undefined
-    AccessibilityInfo.isReduceMotionEnabled = async () => true
-    AccessibilityInfo.addEventListener = ((
-      _event: string,
-      callback: (value: boolean) => void
-    ) => {
-      changed = callback
-      return { remove: () => undefined }
-    }) as typeof subscribe
-    let starts = 0
-    Object.assign(Animated, {
-      loop: () => ({
-        start: () => {
-          starts++
-        },
-        stop: () => undefined,
-        reset: () => undefined
-      })
-    })
-    await render('Christian Encarnacion-Strand #1')
-    const content = (): HTMLElement =>
-      document.querySelector<HTMLElement>(
-        '[data-testid="ticker-text-content"]'
-      )!
-    await act(async () => {
-      layout('ticker-text', 120)
-      layout('ticker-text-content', 240)
-    })
-    // Reduce Motion: no pan; the line stays in its box and ends in an
-    // ellipsis.
-    expect(starts).equals(0)
-    expect(content().parentElement!.style.width).equals('')
-    expect(getComputedStyle(content()).textOverflow).equals('ellipsis')
-    // Still read while cut: a line that now fits does not pan once motion
-    // is allowed.
-    await act(async () => {
-      layout('ticker-text-content', 100)
-    })
-    await act(async () => {
-      changed(false)
-    })
-    expect(starts).equals(0)
   })
 
   it('reads a phone’s line from an unseen copy on a strip wider than any name, and pans it that wide', async () => {

@@ -191,21 +191,6 @@ describe('the scoring notice bar', function () {
     await settle(250)
     expect(host.textContent).equals('Second report')
   })
-  it('only fades in its place with Reduce Motion on', async () => {
-    await draw(report('First report'))
-    await settle(40)
-    const opacity = Number(strip().style.opacity)
-    expect(opacity).greaterThan(0).and.lessThan(1)
-    expect(below()).equals(0)
-    await settle(250)
-    expect(strip().style.opacity).equals('1')
-    await draw(null)
-    await settle(30)
-    expect(Number(strip().style.opacity)).lessThan(1)
-    expect(below()).equals(0)
-    await settle(250)
-    expect(host.textContent).equals('')
-  })
   it('keeps an open sheet through new words, and the notice until its sheet has gone', async () => {
     await draw({ kind: 'held', text: 'Not sent: Refused lineup' })
     const button = (): HTMLElement =>

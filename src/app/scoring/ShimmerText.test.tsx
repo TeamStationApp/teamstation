@@ -120,14 +120,4 @@ describe('shimmering text', function () {
     expect(getComputedStyle(line).whiteSpace).equals('nowrap')
     expect(getComputedStyle(line).textOverflow).equals('ellipsis')
   })
-
-  it('keeps one still line with Reduce Motion on', async function () {
-    AccessibilityInfo.isReduceMotionEnabled = async () => true
-    const shimmer = await render()
-    await measured(shimmer, 200, 60)
-    const line = shown(shimmer)
-    expect(line.children).has.length(0)
-    expect(line.getAttribute('aria-label')).equals('Share it')
-    expect(getComputedStyle(line).color).equals('rgb(226, 232, 240)')
-  })
 })

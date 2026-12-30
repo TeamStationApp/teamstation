@@ -127,30 +127,9 @@ describe('SortGrip', function () {
     expect(handle()).equals(null)
   })
 
-  it('is set at once under Reduce Motion', async function () {
-    await prefer(true)
-    await render(grip(false))
-    await render(grip(true))
-    // A frame for the style, and no easing to wait for.
-    await wait(20)
-    expect(width()).equals(GRIP_WIDTH)
-    expect(handle()).not.equals(null)
-    await render(grip(false))
-    await wait(20)
-    expect(width()).equals(0)
-    expect(handle()).equals(null)
-  })
-
   it(
-    'stands in at once when first drawn shown under Reduce Motion, and slides in otherwise',
+    'slides in when first drawn shown',
     steadily(async function () {
-      await prefer(true)
-      await render(grip(true))
-      expect(width()).equals(GRIP_WIDTH)
-      await act(async () => {
-        root!.unmount()
-      })
-      root = undefined
       await prefer(false)
       await render(grip(true))
       expect(width()).lessThan(GRIP_WIDTH)

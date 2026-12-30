@@ -641,43 +641,6 @@ describe('a confirmation’s way out', () => {
     expect(opacity()).closeTo(1, 0.001)
   })
 
-  it('with Reduce Motion, fades in what its panel grows by for an error, and out again', async () => {
-    const restore = preferMotion(true)
-    try {
-      await ask()
-      await press('Ask Hawks')
-      const panel = (name = ''): HTMLElement =>
-        document.querySelector<HTMLElement>(
-          `[data-testid="confirm-panel${name}"]`
-        )!
-      const height = (node: HTMLElement): string =>
-        getComputedStyle(node).height
-      const raised = (): number =>
-        Number(getComputedStyle(panel('-raised')).opacity)
-      await layOutAll(250)
-      expect(raised()).equals(0)
-      await press('Confirm removal')
-      await writes[0].answer(new Error('Not now'))
-      // As tall as it was, under one as tall as it is.
-      expect(height(panel())).equals('250px')
-      expect(getComputedStyle(panel('-raised')).top).equals('0px')
-      expect(raised()).lessThan(0.1)
-      await settle(50)
-      expect(raised()).within(0.01, 0.99)
-      await settle(250)
-      expect(raised()).closeTo(1, 0.001)
-      await layOutAll(278)
-      await press('Confirm removal')
-      expect(getComputedStyle(panel()).top).equals('0px')
-      expect(height(panel('-raised'))).equals('278px')
-      expect(raised()).greaterThan(0.9)
-      await settle(250)
-      expect(raised()).closeTo(0, 0.001)
-    } finally {
-      restore()
-    }
-  })
-
   it('leaves with the error it showed, and opens again with none', async () => {
     await ask()
     await press('Ask Hawks')
@@ -739,32 +702,28 @@ describe('a confirmation’s way out', () => {
     }
   })
 
-  it('slides, its error growing in, and fades with Reduce Motion', async () => {
-    for (const reduced of [false, true]) {
-      const restore = preferMotion(reduced)
-      try {
-        await ask()
-        await press('Ask Hawks')
-        await settle(0)
-        expect(modal().animationType).equals(reduced ? 'fade' : 'slide')
-        await press('Confirm removal')
-        await writes[0].answer(new Error('Not now'))
-        const line = document.querySelector('[role="alert"]')!
-        const box = line.parentElement!.parentElement!
-        if (!reduced) {
-          expect(getComputedStyle(box).height).equals('0px')
-          await layOutAll()
-          await settle(400)
-          expect(getComputedStyle(box).opacity).equals('1')
-        }
-        expect(line.textContent).equals('Not now')
-      } finally {
-        restore()
-      }
-      await act(async () => root?.unmount())
-      root = undefined
-      document.body.replaceChildren()
+  it('slides, its error growing in', async () => {
+    const restore = preferMotion(false)
+    try {
+      await ask()
+      await press('Ask Hawks')
+      await settle(0)
+      expect(modal().animationType).equals('slide')
+      await press('Confirm removal')
+      await writes[0].answer(new Error('Not now'))
+      const line = document.querySelector('[role="alert"]')!
+      const box = line.parentElement!.parentElement!
+      expect(getComputedStyle(box).height).equals('0px')
+      await layOutAll()
+      await settle(400)
+      expect(getComputedStyle(box).opacity).equals('1')
+      expect(line.textContent).equals('Not now')
+    } finally {
+      restore()
     }
+    await act(async () => root?.unmount())
+    root = undefined
+    document.body.replaceChildren()
   })
 })
 

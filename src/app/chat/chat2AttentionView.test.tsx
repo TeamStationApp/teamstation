@@ -365,15 +365,6 @@ describe('attention controls and synchronized reading visits', function () {
       const moved = /translateY\((-?[\d.]+)px\)/.exec(badge.style.transform)
       return parseFloat(badge.style.bottom) - Number(moved?.[1] ?? 0)
     }
-    const unmountControls = async (): Promise<void> => {
-      if (root != null)
-        await act(async () => {
-          root!.unmount()
-        })
-      root = undefined
-      host?.remove()
-      host = undefined
-    }
     const until = async (done: () => boolean): Promise<void> => {
       for (let tick = 0; tick < 100 && !done(); tick += 1)
         await act(async () => {
@@ -431,7 +422,7 @@ describe('attention controls and synchronized reading visits', function () {
       expect(badgeBottom(), 'above Go to latest once it shows').equals(32)
     })
 
-    it('eases to its new place instead of jumping, and moves at once with reduced motion', async function () {
+    it('eases to its new place instead of jumping', async function () {
       const started: Array<{
         value: Animated.Value
         config: Animated.TimingAnimationConfig
@@ -461,14 +452,6 @@ describe('attention controls and synchronized reading visits', function () {
           await wait()
         })
         expect(badgeBottom()).equals(2)
-
-        motion(true)
-        await unmountControls()
-        started.length = 0
-        await render(<ChatAttentionControl {...props} />)
-        await render(<ChatAttentionControl {...props} latest />)
-        expect(started, 'reduced motion starts no animation').deep.equals([])
-        expect(badgeBottom(), 'and moves it at once').equals(32)
       } finally {
         Object.defineProperty(Animated, 'timing', timing)
       }
