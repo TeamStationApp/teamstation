@@ -31,6 +31,7 @@ import { clockLabel } from '../../common/clockText'
 import {
   eventClock,
   eventLocalRange,
+  eventWeekday,
   foreignZoneName,
   viewerTimezone
 } from '../../common/eventTime'
@@ -41,6 +42,7 @@ import {
   type PublishedState,
   type SchedulePreview
 } from '../../common/schedulePreviews'
+import { timeRange } from '../../common/timeRange'
 import {
   type FieldSize,
   fieldSizeLabel,
@@ -127,21 +129,24 @@ function plural(count: number, one: string, many = `${one}s`): string {
 }
 
 /**
- * When a game's field is in another zone than the viewer's, its start
- * there and that zone: "5:30 PM EDT at the field", with the weekday when
- * the field's day is another. Empty in the viewer's own zone.
+ * When a game's field is in another zone than the viewer's, its time there,
+ * as `clock` writes it, and that zone: "5:30 PM EDT at the field", with the
+ * weekday first when the field's day is another. Empty in the viewer's own
+ * zone.
  */
 function atTheField(
   startAt: string,
   fieldZone: string | undefined,
-  viewer: string
+  viewer: string,
+  clock: (timezone: string) => string
 ): string {
   const zone =
     fieldZone == null ? '' : foreignZoneName(startAt, fieldZone, viewer)
   if (zone === '' || fieldZone == null) return ''
   const sameDay =
     gameCalendarDay(startAt, fieldZone) === gameCalendarDay(startAt, viewer)
-  return `${eventClock(startAt, fieldZone, !sameDay)} ${zone} at the field`
+  const day = sameDay ? '' : `${eventWeekday(startAt, fieldZone)} `
+  return `${day}${clock(fieldZone)} ${zone} at the field`
 }
 
 /**
@@ -156,23 +161,26 @@ export function gameTimeLabel(
   viewer: string = viewerTimezone()
 ): string {
   const range = eventLocalRange(game.startAt, game.endAt, viewer)
-  const there = atTheField(game.startAt, fieldZone, viewer)
+  const there = atTheField(game.startAt, fieldZone, viewer, timezone =>
+    eventClock(game.startAt, timezone)
+  )
   return there === '' ? range : `${range} · ${there}`
 }
 
 /**
- * A game box's time, under its day's header: the start in the viewer's
- * zone, and the field's own start and zone when it is in another, as
- * `gameTimeLabel` names them: "2:30 PM · 5:30 PM EDT at the field".
+ * A game box's time, under its day's header: the start and end in the
+ * viewer's zone, and the field's own and its zone when it is in another:
+ * "2:30 - 4 PM · 5:30 - 7 PM EDT at the field".
  */
 export function boxTimeLabel(
-  game: { startAt: string },
+  game: { startAt: string; endAt: string | null },
   fieldZone: string | undefined,
   viewer: string = viewerTimezone()
 ): string {
-  const start = eventClock(game.startAt, viewer)
-  const there = atTheField(game.startAt, fieldZone, viewer)
-  return there === '' ? start : `${start} · ${there}`
+  const clock = (timezone: string): string =>
+    timeRange(game.startAt, game.endAt, timezone)
+  const there = atTheField(game.startAt, fieldZone, viewer, clock)
+  return there === '' ? clock(viewer) : `${clock(viewer)} · ${there}`
 }
 
 /** A team's fairness line, said plainly. */
