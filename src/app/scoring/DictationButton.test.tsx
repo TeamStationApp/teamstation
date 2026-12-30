@@ -20,7 +20,7 @@ import { preferMotion } from '../../test/gameFormDom'
 import { endModalAnimations } from '../../test/heldSheets'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
-import { steadily } from '../../test/steadyClock'
+import { onSteadyClock, steadily } from '../../test/steadyClock'
 import {
   createModalPresence,
   ModalPresenceProvider
@@ -201,6 +201,9 @@ function pcm(bytes: number): ArrayBuffer {
 const text = (label: string): string | null => find(label)?.textContent ?? null
 
 describe('the dictation control', function () {
+  // A retry, a tap and a release's tail are each timed: on the machine's clock
+  // a stall between two waits would let the next one run before its look.
+  onSteadyClock({ holdTimeouts: true })
   it('stops the microphone and disables hidden keyboard input during a player visit', async function () {
     const h = harness()
     await h.render()
@@ -1054,11 +1057,15 @@ describe('the dictation control', function () {
     await pointer('pointerup')
     // Released: the button says so, and the audio already in flight still goes.
     expect(text('Dictation status')).not.equal('Listening…')
+    // Most of the way through the tail, which is still running.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 40))
+    })
     expect(socket.frames.at(-1)).deep.equals(start)
     h.microphone.pcm!(pcm(6))
     await pointer('pointerup')
     await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 90))
+      await new Promise(resolve => setTimeout(resolve, 50))
     })
     expect(socket.frames.filter(f => f.kind === 'release')).deep.equals([
       { kind: 'release', id: start.id }
@@ -1420,6 +1427,7 @@ describe('the dictation control', function () {
 })
 
 describe('a question the screen asks', function () {
+  onSteadyClock({ holdTimeouts: true })
   // Before the page is cleared: the question's modal lives on the body.
   afterEach(unmount)
 
@@ -1656,6 +1664,7 @@ describe('a question the screen asks', function () {
 })
 
 describe('the dictation control on another screen', function () {
+  onSteadyClock({ holdTimeouts: true })
   // "Put Judge fourth", as said.
   const placed: SaidRosterCommand = {
     type: 'placeInLineup',
