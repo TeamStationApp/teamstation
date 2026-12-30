@@ -408,7 +408,7 @@ describe('the motion audit of a web page', () => {
   })
 
   describe('of a hold (3)', () => {
-    const menu = (over: Tracks): MotionSamples =>
+    const menu = (over: Tracks, action = 'Copy text'): MotionSamples =>
       trace(
         {
           ...page,
@@ -420,13 +420,13 @@ describe('the motion audit of a web page', () => {
         {
           panel: { label: 'Message from Harper Hawkins' },
           named: { label: 'Loading…' },
-          copy: { label: 'Copy text' },
+          copy: { label: action },
           behind: { label: 'Cancel' },
           words: { label: 'An ordinary note' }
         }
       )
-    const judged = (over: Tracks, text = false): string[] => {
-      const samples = menu(over)
+    const judged = (over: Tracks, text = false, action?: string): string[] => {
+      const samples = menu(over, action)
       samples.tracks.named.swapOf = 'panel'
       samples.tracks.named.text = text
       return judge(samples, 3, { menu: true, about: /^chat-message/ })
@@ -444,18 +444,31 @@ describe('the motion audit of a web page', () => {
     })
 
     it('lets a menu’s words go at once off a panel that then fades, never with it', () => {
-      const emptied = (panel: (i: number) => number | undefined): string[] =>
-        judged({
-          named: i => {
-            const shown = i < 5 ? undefined : panel(i)
-            return shown == null ? undefined : [20, 300, 200, 300, shown, 1]
+      const emptied = (
+        panel: (i: number) => number | undefined,
+        action?: string
+      ): string[] =>
+        judged(
+          {
+            named: i => {
+              const shown = i < 5 ? undefined : panel(i)
+              return shown == null ? undefined : [20, 300, 200, 300, shown, 1]
+            },
+            copy: i => (i < 10 ? [30, 320, 100, 40, 1, 1] : undefined),
+            behind: i => (panel(i) == null ? undefined : [0, 0, 390, 844, 1, 1])
           },
-          copy: i => (i < 10 ? [30, 320, 100, 40, 1, 1] : undefined),
-          behind: i => (panel(i) == null ? undefined : [0, 0, 390, 844, 1, 1])
-        })
+          false,
+          action
+        )
       const fades = (i: number): number | undefined =>
         i < 10 ? 1 : i < 18 ? 1 - (i - 9) / 8 : undefined
-      expect(emptied(fades)).to.deep.equal([])
+      for (const action of [
+        'Copy text',
+        'Save to Photos',
+        'Copy photo',
+        'Download'
+      ])
+        expect(emptied(fades, action), action).to.deep.equal([])
       expect(emptied(i => (i < 10 ? 1 : undefined))).to.include(
         'pop-out Copy text'
       )

@@ -429,7 +429,7 @@ export class ChatEngine {
    * Whether the engine's user still has the key store: it was not stopped,
    * and nobody else has enrolled on the store or signed out of it since.
    */
-  private get live(): boolean {
+  get live(): boolean {
     return !this.stopped && holdsStore(this.options.store, this.options.userId)
   }
 
@@ -1373,6 +1373,18 @@ export class ChatEngine {
     const holders = this.active.get(conversationId) ?? new Set()
     holders.add(holder)
     this.active.set(conversationId, holders)
+  }
+
+  /**
+   * Keeps hints reading a chat that is open, for work on it that outlives its
+   * screen. Answers how to end that.
+   */
+  keep(conversationId: string): () => void {
+    const holder = {}
+    this.hold(conversationId, holder)
+    return () => {
+      this.close(conversationId, holder)
+    }
   }
 
   /** The screen left the chat: hints no longer read it. */

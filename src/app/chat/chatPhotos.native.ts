@@ -1,18 +1,22 @@
 import ReactNativeBlobUtil from 'react-native-blob-util'
 
 import { sweepOpened } from './chatFiles.native'
-import { mediaFileName } from './chatPhotoModel'
-import type { MediaShare } from './chatPhotos'
+import { mediaFileName, type PhotoAction } from './chatPhotoModel'
+import type { HandedOver, MediaShare, PhotoWork } from './chatPhotos'
 import { addCopy, copiesToDrop, dropCopy } from './chatShareCopies'
 import NativeChatPhotos from './NativeChatPhotos'
 
 /**
- * A chat's photo or video handed to the phone's share sheet. The sheet, and
- * the app chosen in it, read a copy of the file: the one on show is let go
- * whenever the viewer no longer needs it.
+ * A chat's photo or video handed to the phone's share sheet, and its photos
+ * added to the phone's library. The sheet, and the app chosen in it, read a
+ * copy of the file: the one on show is let go whenever the viewer no longer
+ * needs it.
  */
 
 export const canShareMedia: boolean = true
+
+const pathOf = (uri: string): string =>
+  decodeURIComponent(uri.replace(/^file:\/\//, ''))
 
 let made = 0
 
@@ -38,7 +42,7 @@ export async function shareMedia(media: MediaShare): Promise<boolean> {
   addCopy(folder, attachment.size)
   try {
     await fs.mkdir(folder)
-    await fs.cp(decodeURIComponent(media.uri.replace(/^file:\/\//, '')), path)
+    await fs.cp(pathOf(media.uri), path)
     if (!media.may()) {
       await remove(folder)
       return false
@@ -60,4 +64,37 @@ export async function shareClosed(): Promise<void> {
 
 export function allowCopy(allowed: boolean): void {
   NativeChatPhotos?.allowCopy(allowed)
+}
+
+const SAVES: readonly PhotoAction[] = ['savePhotos']
+
+/** What the message menu does with photos here. */
+export const photoActions = (): readonly PhotoAction[] => SAVES
+
+/**
+ * Adds photos to the phone's library, the files that were sent, by their own
+ * names. An iPhone asks the person the first time, before anything is opened.
+ */
+export async function savePhotos(work: PhotoWork): Promise<HandedOver> {
+  const module = NativeChatPhotos
+  if (module == null) throw new Error('This build cannot save')
+  if (!(await module.requestSave())) return 'refused'
+  const uris = await work.open()
+  if (!work.may()) return 'stopped'
+  await module.savePhotos(
+    work.photos.map((photo, at) => ({
+      path: pathOf(uris[at]),
+      name: mediaFileName(photo),
+      contentType: photo.contentType
+    }))
+  )
+  return 'done'
+}
+
+export async function downloadPhotos(_work: PhotoWork): Promise<HandedOver> {
+  throw new Error('A phone saves to its library')
+}
+
+export async function copyPhoto(_work: PhotoWork): Promise<HandedOver> {
+  throw new Error('A phone copies from the share sheet')
 }
