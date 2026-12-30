@@ -19,7 +19,7 @@ import type { UmpireLevel } from '../../common/umpires'
 import type { UmpireGameRow } from '../../common/umpireSchedule'
 import { START_FRAMES, useDrawnStart } from '../components/drawnStart'
 import { InPlaceFade } from '../components/InPlaceFade'
-import { Reveal } from '../components/Reveal'
+import { plog, Reveal } from '../components/Reveal'
 import { revealAboveKeyboard } from '../components/revealAboveKeyboard'
 import { focusWhenShown, useOpening } from '../components/SpreadsheetTable'
 import { useStableCallback } from '../hooks/useStableCallback'
@@ -250,11 +250,15 @@ const NoteCellView = React.memo(function NoteCellView({
 }): React.ReactElement {
   const s = useUmpireStyles()
   const open = opening != null
+  const first = useRef(text).current
+  const num = Number(/ (\d+)$/.exec(first)?.[1] ?? 0) / 7
+  const way = num % 4
+  const probe = num > 9 ? `n${num}w${way}` : undefined
   const cell = useRef({
     /** The text drawn while it is shut. */
     drawn: text,
     /** Whether it stands at a height in pixels on a phone, to ease from. */
-    sized: open,
+    sized: open || way === 2,
     /** Whether a new text waits to be drawn. */
     waits: false,
     /** Its height as last laid out shut. */
@@ -279,7 +283,9 @@ const NoteCellView = React.memo(function NoteCellView({
   const start = useDrawnStart()
   useEffect(() => {
     if (!waits) return
-    start.begin(START_FRAMES, () => {
+    plog(probe, 'flip')
+    start.begin(way === 0 ? START_FRAMES : way === 1 ? 12 : 30, () => {
+      plog(probe, 'text')
       cell.waits = false
       redraw(count => count + 1)
     })
@@ -287,7 +293,7 @@ const NoteCellView = React.memo(function NoteCellView({
   }, [cell, start, waits])
   const field = useOpening(open)
   return (
-    <Reveal swaps resizes={sized}>
+    <Reveal swaps resizes={sized} probe={probe}>
       <InPlaceFade id={open ? field : `value:${drawn}`}>
         {open ? (
           <NoteInput

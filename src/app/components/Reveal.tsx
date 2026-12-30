@@ -107,6 +107,17 @@ const HIDE = {
  * and so does React Native's own layout on the phones. None for a view not
  * laid out: its layout comes later.
  */
+// PROBE
+export function plog(probe: string | undefined, ...v: unknown[]): void {
+  if (probe == null) return
+  const g = globalThis as any
+  g.__nl ??= []
+  g.__nl.push(
+    [probe, Math.round(performance.now()), ...v]
+      .map(x => (typeof x === 'number' ? Math.round(x * 10) / 10 : String(x)))
+      .join(' ')
+  )
+}
 function heightNow(
   view: React.ComponentRef<typeof View> | null
 ): number | undefined {
@@ -326,6 +337,7 @@ function hideUntilFade(view: React.ComponentRef<typeof View> | null): void {
 export type ToLose = () => number
 
 export interface RevealProps {
+  probe?: string
   /**
    * Whether its children are on show; on by default. Turned off, they go,
    * drawn as they last were, and it then draws nothing until it is on again,
@@ -478,6 +490,7 @@ export function Reveal(props: RevealProps): React.ReactElement | null {
 
 /** A `Reveal` from when it is first shown. */
 function MovingReveal({
+  probe,
   shown = true,
   appear = false,
   still = false,
@@ -682,6 +695,17 @@ function MovingReveal({
       if (from == null && waiting.current) return
       const begin = (): void => {
         const end = target.current ?? to
+        plog(probe, 'ez', end, height.value, from)
+        if (probe != null) {
+          let left = 16
+          const look = (): void => {
+            const box = (inner.current as unknown as HTMLElement | null)
+              ?.parentElement
+            plog(probe, 's', height.value, box?.getBoundingClientRect().height)
+            if (--left > 0) requestAnimationFrame(look)
+          }
+          requestAnimationFrame(look)
+        }
         const gently = steady && from != null
         // To a shorter card, only once the old one has faded.
         const wait =
@@ -761,6 +785,7 @@ function MovingReveal({
   const follow = useCallback(
     (next: number) => {
       const was = natural.current
+      if (!autoAtRest) plog(probe, 'fl', next, height.value, target.current, standing.current)
       natural.current = next
       if (
         !showing.current ||
@@ -884,6 +909,8 @@ function MovingReveal({
     }
     owed.current = false
     const now = heightNow(inner.current)
+    if (!autoAtRest)
+      plog(probe, 'fx', now, height.value, target.current, natural.current, moving)
     // Measured: as tall as its children again, unless it eases from there.
     if (heldBox.current != null) heldBox.current.style.height = 'auto'
     heldBox.current = null

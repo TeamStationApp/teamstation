@@ -573,6 +573,42 @@ async function noteCrossing(ctx: HarnessContext): Promise<void> {
     await drag(Math.max(-300, Math.min(300, by)))
   }
 
+  if (ios) {
+    await m.startRecording({ path: 'warm' })
+    await pause(2000)
+    await m.stopRecording({ path: 'warm' })
+  }
+  const dump = async (what: string): Promise<void> => {
+    await m.tapOn({ id: 'probe-log-button' })
+    await pause(1000)
+    const nodes = await nodesOf(m)
+    const got = new Map<string, string>()
+    for (const one of nodes)
+      if (one.id?.startsWith('probe-log-') === true && one.text != null && one.id !== 'probe-log-button')
+        got.set(one.id, one.text)
+    say(`${what}: ${[...got].sort((a, b) => Number(a[0].slice(10)) - Number(b[0].slice(10))).map(one => one[1]).join('')}`)
+  }
+  const MID = 'Meet at the north gate, wear the navy shirt and bring both bags, then call us'
+  await recordScreen(m, ctx.runDir, 'probe', async () => {
+    for (const [n, umpire] of ['Uma', 'Lou', 'Ada'].entries()) {
+      for (const at of n === 0 ? [10, 11, 12, 13] : n === 1 ? [14, 15, 16, 17] : [10, 11, 12, 13])
+        await sql(
+          'update game_umpire_notes set value = $3 where game_id = $1 and note_type_id = $2',
+          [games[at], type, n === 2 ? 'short' : MID]
+        )
+      await pause(500)
+      const text = `^${umpire} .*:1$`
+      await m.tapOn({ text })
+      await m.tapOn({ text: '^Remove assignment$', timeout: 10000 })
+      await m.assertNotVisible({ text, timeout: 20000 })
+      await pause(1500)
+      await dump(`refresh ${n}`)
+      await m.tapOn({ id: 'probe-log-button' })
+      await pause(500)
+    }
+  })
+  if (Date.now() > 0) throw new Error('probe done')
+
   /** Opens a note, and answers where it is once its keyboard is up. */
   const open = async (box: Box, game: string): Promise<Node[]> => {
     await tapBox(m, box)

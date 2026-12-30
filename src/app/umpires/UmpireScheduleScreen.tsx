@@ -976,6 +976,7 @@ export function UmpireScheduleScreen({
     ]
   )
   return (
+    <View style={{ flex: 1 }}>
     <StickySectionLayout
       wide
       pagedList
@@ -1639,5 +1640,34 @@ export function UmpireScheduleScreen({
         </UmpireDialog>
       )}
     </StickySectionLayout>
+    <ProbeLog />
+    </View>
+  )
+}
+
+
+function ProbeLog(): React.ReactElement {
+  const [lines, setLines] = useState<string[]>([])
+  const all = lines.join(';')
+  const parts = all.match(/.{1,500}/g) ?? []
+  return (
+    <>
+      <Pressable
+        testID="probe-log-button"
+        accessibilityLabel="probe log"
+        style={{ position: 'absolute', top: 62, left: 200, width: 60, height: 40 }}
+        onPress={() => {
+          setLines([...((globalThis as any).__nl ?? [])])
+          ;(globalThis as any).__nl = []
+        }}
+      />
+      <View style={{ position: 'absolute', top: 110, left: 0, width: 393 }}>
+        {parts.map((part, n) => (
+          <Text key={n} testID={`probe-log-${n}`} style={{ fontSize: 3 }}>
+            {part}
+          </Text>
+        ))}
+      </View>
+    </>
   )
 }
