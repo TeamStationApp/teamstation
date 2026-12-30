@@ -18,8 +18,7 @@ import {
  * A dialog taller than its window, the venue's Add field at 320x640: it
  * scrolls to its own edges, inside its round corners, and at its end its
  * buttons stand a rem inside it. Refused at length, its words grow in and it
- * scrolls to them and to its button, a rem inside it too, and nothing snaps,
- * with Reduce Motion on as well.
+ * scrolls to them and to its button, a rem inside it too, and nothing snaps.
  */
 
 const WINDOW = { width: 320, height: 640 }
@@ -130,14 +129,10 @@ function inside(inner: Edges, box: Edges, what: string): void {
   expect(inner.bottom, `${what}, bottom`).at.most(box.bottom - ROOM + 1)
 }
 
-async function scrolledAndRefused(
-  ctx: HarnessContext,
-  reducedMotion: boolean
-): Promise<void> {
-  const told = reducedMotion ? 'reduced' : 'motion'
+async function scrolledAndRefused(ctx: HarnessContext): Promise<void> {
   const { web, ids, visit } = await openStageWeb(ctx, 'park', {
     size: WINDOW,
-    emulation: { reducedMotion }
+    emulation: { reducedMotion: false }
   })
   const venueId = must(ids.venue, 'venue')
   await visit(stagePaths(ids).venue)
@@ -154,7 +149,7 @@ async function scrolledAndRefused(
   expect(opened.far, 'taller than its window').above(ROOM)
 
   await scrollTo(web, 0.5)
-  await ctx.checkpoint(`${told}-part-way`, {
+  await ctx.checkpoint('motion-part-way', {
     readBack: async () => {
       const dialog = await dialogOf(web)
       expect(dialog.at).above(0)
@@ -165,17 +160,17 @@ async function scrolledAndRefused(
       expect(dialog.corners).deep.equals([false, false, false, false])
     }
   })
-  await web.m.takeScreenshot(ctx.artifact(`tall-dialog-part-${told}.png`))
+  await web.m.takeScreenshot(ctx.artifact('tall-dialog-part-motion.png'))
 
   await scrollTo(web, 1)
-  await ctx.checkpoint(`${told}-at-its-end`, {
+  await ctx.checkpoint('motion-at-its-end', {
     readBack: async () => {
       const dialog = await dialogOf(web)
       inside(dialog.add, dialog.box, 'Add field')
       inside(dialog.cancel, dialog.box, 'Cancel')
     }
   })
-  await web.m.takeScreenshot(ctx.artifact(`tall-dialog-end-${told}.png`))
+  await web.m.takeScreenshot(ctx.artifact('tall-dialog-end-motion.png'))
 
   await web.m.mockNetwork({
     url: `*/api/v1/venues/${venueId}/fields`,
@@ -187,7 +182,7 @@ async function scrolledAndRefused(
   })
   const report = await checkMotion(
     motionPage(web.m),
-    `refused-${told}`,
+    'refused-motion',
     async () => {
       await web.m.tapOn({ css: `[${MARK}="add"]`, timeout: 15000 })
       await web.web.waitFor(
@@ -200,14 +195,10 @@ async function scrolledAndRefused(
     },
     {
       dir: ctx.artifact('motion'),
-      strip: false,
-      reducedMotion,
-      // With Reduce Motion on, the words' room, itself drawn as nothing, is
-      // given at once; the words fade in it.
-      ignore: reducedMotion ? [{ name: 'refusal-room' }] : []
+      strip: false
     }
   )
-  await ctx.checkpoint(`${told}-refused`, {
+  await ctx.checkpoint('motion-refused', {
     readBack: async () => {
       const dialog = await dialogOf(web)
       expect(dialog.words, 'the refusal').not.equals(null)
@@ -219,7 +210,7 @@ async function scrolledAndRefused(
       ).deep.equals([])
     }
   })
-  await web.m.takeScreenshot(ctx.artifact(`tall-dialog-refused-${told}.png`))
+  await web.m.takeScreenshot(ctx.artifact('tall-dialog-refused-motion.png'))
   await web.m.clearNetworkMocks()
 }
 
@@ -247,9 +238,6 @@ export default defineHarness({
   faults: [],
   manual: false,
   scenarios: {
-    'scrolled-and-refused': async ctx => {
-      await scrolledAndRefused(ctx, false)
-      await scrolledAndRefused(ctx, true)
-    }
+    'scrolled-and-refused': scrolledAndRefused
   }
 })

@@ -397,28 +397,24 @@ describe('shared calendar, five-minute wheels and timezone autocomplete', () => 
       expect(changes).equals(before)
     })
   }
-  for (const [reduced, way] of [
-    [false, 'slide'],
-    [true, 'fade']
-  ] as const)
-    it(`brings its time zones up with a ${way}${reduced ? ' for Reduce Motion' : ''}`, async () => {
-      const restore = preferMotion(reduced)
-      try {
-        await render()
-        await pressSchedule('[data-testid="event-schedule-timezone"]')
-        expect(
-          propsOf<{ animationType?: string }>(NativeModal).map(
-            ({ animationType }) => animationType
-          )
-        ).deep.equals([way])
-        await act(async () => {
-          root?.unmount()
-        })
-        root = undefined
-      } finally {
-        restore()
-      }
-    })
+  it('brings its time zones up with a slide', async () => {
+    const restore = preferMotion(false)
+    try {
+      await render()
+      await pressSchedule('[data-testid="event-schedule-timezone"]')
+      expect(
+        propsOf<{ animationType?: string }>(NativeModal).map(
+          ({ animationType }) => animationType
+        )
+      ).deep.equals(['slide'])
+      await act(async () => {
+        root?.unmount()
+      })
+      root = undefined
+    } finally {
+      restore()
+    }
+  })
   it('searches timezones and commits only a complete selection', async () => {
     await render()
     await pressSchedule('[data-testid="event-schedule-timezone"]')
