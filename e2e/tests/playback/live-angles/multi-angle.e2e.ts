@@ -319,7 +319,10 @@ async function liveTiles(ctx: HarnessContext): Promise<void> {
     const states: string[] = []
     /** Angle 2's newest footage, as its player sees it, through the stop. */
     const ends: number[] = []
-    for (let tick = 0; tick < STALL.seconds; tick++) {
+    // Let go, the camera sends all it owes at once, so the last read comes
+    // before that, however long each takes.
+    const letGo = second.t0 + (STALL.at + STALL.seconds) * 1000
+    while (Date.now() < letGo - 2000) {
       const [first, second2] = (await read(web, 1000)).slice(0, 2)
       if (second2.state != null) states.push(second2.state)
       if (second2.seekableEnd != null) ends.push(second2.seekableEnd)
@@ -330,7 +333,7 @@ async function liveTiles(ctx: HarnessContext): Promise<void> {
     }
     pw.say('E7 angle 2 states', states)
     pw.say('E7 angle 2 newest footage', { first: ends[0], last: ends.at(-1) })
-    expect(states.length).greaterThan(20)
+    expect(states.length, 'reads while it was stopped').greaterThan(10)
     // The camera really stopped: its playlist grew by no more than the
     // segments already on their way.
     expect(ends.at(-1)! - ends[0], 'angle 2 stopped publishing').lessThan(10)

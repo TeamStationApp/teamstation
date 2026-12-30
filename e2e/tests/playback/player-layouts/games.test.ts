@@ -3,6 +3,7 @@ import { describe, it } from 'mocha'
 import { runInNewContext } from 'vm'
 
 import { HttpError } from '../../../../src/common/errors'
+import type { Page } from '../../../core/web'
 import { type EventWeb, tokenOf } from '../../../rigs/eventWeb'
 import {
   connected,
@@ -11,7 +12,8 @@ import {
   playerWeb,
   type PlayerWorld,
   signedIn,
-  tapIn
+  tapIn,
+  videoReadings
 } from './games'
 
 describe('player-layouts games', function () {
@@ -239,7 +241,35 @@ describe('player-layouts games', function () {
         new HttpError('offline', 'Cannot reach TeamStation.'),
         Date.now() - 300_001
       )
-    ).includes('a never began publishing')
+    ).includes(
+      'a was not seen publishing, and the stack was not reached when last asked: Cannot reach TeamStation.'
+    )
+    expect(
+      await thrown(
+        new HttpError('notFound', 'No such video.'),
+        Date.now() - 300_001
+      )
+    ).match(/a was not seen publishing$/)
+  })
+
+  it('reads no videos in a page where nothing counts their seeks', async function () {
+    const page = (counting: boolean): Page =>
+      ({
+        evaluate: async (script: string): Promise<unknown> =>
+          runInNewContext(script, {
+            window: counting ? { __seeks: new Map() } : {},
+            document: { querySelectorAll: () => [] },
+            performance
+          })
+      }) as unknown as Page
+    expect(await videoReadings(page(true), '() => null', {})).to.have.length(0)
+    let thrown = 'nothing thrown'
+    try {
+      await videoReadings(page(false), '() => null', {})
+    } catch (error) {
+      thrown = String(error)
+    }
+    expect(thrown).includes('nothing counts seeks in this page')
   })
 
   it('takes a page the server knew for signed in', async function () {
