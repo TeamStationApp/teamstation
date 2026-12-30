@@ -4,12 +4,19 @@ import android.app.Activity
 import android.app.Application
 import android.app.PendingIntent
 import android.content.ClipboardManager
+import android.content.ContentProvider
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.database.Cursor
 import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
 import android.service.chooser.ChooserAction
 import androidx.core.content.FileProvider
 import com.facebook.react.bridge.BridgeReactContext
+import com.facebook.react.bridge.JavaOnlyArray
+import com.facebook.react.bridge.JavaOnlyMap
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.PromiseImpl
 import java.io.File
@@ -40,6 +47,63 @@ class CacheProvider {
     @Implementation
     fun getUriForFile(context: Context, authority: String, file: File): Uri =
         Uri.parse("content://$authority/cache/" + file.relativeTo(context.cacheDir).path)
+  }
+}
+
+/** The phone's own photos: the rows in their order, each with its file. */
+class PhotoStore : ContentProvider() {
+  class Row(val values: ContentValues, val file: File, var gone: Boolean = false)
+
+  val rows = mutableListOf<Row>()
+  /** Refuses the insert, or the file, of the row of this number. */
+  var noRow = -1
+  var noFile = -1
+  var noChange = false
+  /** The rows that were seen by other apps before the last was written. */
+  var seenEarly = 0
+
+  val stored: List<Row>
+    get() = rows.filter { !it.gone }
+
+  override fun onCreate() = true
+
+  override fun insert(uri: Uri, values: ContentValues?): Uri? {
+    if (rows.size == noRow) return null
+    rows += Row(ContentValues(values), File.createTempFile("row", null))
+    return uri.buildUpon().appendPath("${rows.size - 1}").build()
+  }
+
+  private fun rowOf(uri: Uri) = rows[uri.lastPathSegment!!.toInt()]
+
+  override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? {
+    if (uri.lastPathSegment == "$noFile") return null
+    seenEarly += stored.count { it.values.getAsInteger(PENDING) == 0 }
+    return ParcelFileDescriptor.open(rowOf(uri).file, ParcelFileDescriptor.parseMode(mode))
+  }
+
+  override fun update(uri: Uri, values: ContentValues?, where: String?, args: Array<String>?): Int {
+    if (noChange) return 0
+    rowOf(uri).values.putAll(values)
+    return 1
+  }
+
+  override fun delete(uri: Uri, where: String?, args: Array<String>?): Int {
+    rowOf(uri).gone = true
+    return 1
+  }
+
+  override fun query(
+      uri: Uri,
+      columns: Array<String>?,
+      where: String?,
+      args: Array<String>?,
+      order: String?
+  ): Cursor? = null
+
+  override fun getType(uri: Uri): String? = null
+
+  companion object {
+    const val PENDING = MediaStore.MediaColumns.IS_PENDING
   }
 }
 
@@ -277,6 +341,70 @@ class ChatPhotosTest {
         listOf("no"),
         told { module.share("/gone.jpg", "image/jpeg", 0.0, 0.0, 1.0, 1.0, it) })
     assertEquals(listOf("yes"), told { module.shareClosed(it) })
+  }
+
+  private val photos: PhotoStore by lazy {
+    Robolectric.buildContentProvider(PhotoStore::class.java).create(MediaStore.AUTHORITY).get()
+  }
+
+  private val three =
+      listOf(
+          Triple("one.jpg", "image/jpeg", ByteArray(300_000) { (it % 251).toByte() }),
+          Triple("two.png", "Image/PNG; q=1", byteArrayOf(2, 0, 2)),
+          Triple("three.gif", "image/gif", byteArrayOf(3)))
+
+  /** What the module says of adding them. */
+  private fun adds(module: ChatPhotosModule): List<String> {
+    val files =
+        three.map { (name, type, bytes) ->
+          val file = File(app.cacheDir, "chat-open/a $name")
+          file.parentFile!!.mkdirs()
+          file.writeBytes(bytes)
+          JavaOnlyMap.of("path", file.path, "name", name, "contentType", type)
+        }
+    val said = told { module.savePhotos(JavaOnlyArray.from(files), it) }
+    val until = System.currentTimeMillis() + 10_000
+    while (said.isEmpty() && System.currentTimeMillis() < until) Thread.sleep(5)
+    return said
+  }
+
+  @Test
+  fun addsEveryPhotoAsItWasSentAndAsksNobody() {
+    photos
+    val module = module()
+    assertEquals(listOf("yes"), told { module.requestSave(it) })
+    assertEquals(listOf("yes"), adds(module))
+    assertEquals(3, photos.stored.size)
+    for ((at, photo) in three.withIndex()) {
+      val (name, type, bytes) = photo
+      val row = photos.stored[at]
+      assertEquals(name, row.values.getAsString(MediaStore.MediaColumns.DISPLAY_NAME))
+      assertEquals(
+          type.substringBefore(';').lowercase(),
+          row.values.getAsString(MediaStore.MediaColumns.MIME_TYPE))
+      assertEquals(
+          "Pictures/TeamStation", row.values.getAsString(MediaStore.MediaColumns.RELATIVE_PATH))
+      assertEquals(0, row.values.getAsInteger(PhotoStore.PENDING))
+      assertArrayEquals(bytes, row.file.readBytes())
+    }
+    assertEquals("none is seen before all are written", 0, photos.seenEarly)
+    module.invalidate()
+  }
+
+  @Test
+  fun leavesNoneBehindWhenOneFails() {
+    val module = module()
+    for (fails in
+        listOf<(PhotoStore) -> Unit>(
+            { it.noRow = 2 }, { it.noFile = 2 }, { it.noChange = true })) {
+      photos.rows.clear()
+      photos.noRow = -1
+      photos.noFile = -1
+      fails(photos)
+      assertEquals(listOf("no"), adds(module))
+      assertTrue(photos.rows.size >= 2)
+      assertEquals(0, photos.stored.size)
+    }
   }
 
   @Test

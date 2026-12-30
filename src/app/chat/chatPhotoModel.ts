@@ -1,4 +1,16 @@
 import type { AttachmentRef } from '../../common/chatContent'
+import type { MessageView } from './engine/apply'
+
+/** What the message menu does with a message's photos. */
+export type PhotoAction = 'savePhotos' | 'copyPhoto' | 'downloadPhotos'
+
+/** A message's photos, in its order: no video and no other file. */
+export const photosOf = (
+  message: Pick<MessageView, 'attachments'>
+): AttachmentRef[] =>
+  message.attachments.filter(({ contentType }) =>
+    contentType.startsWith('image/')
+  )
 
 /** The extensions a type goes by, the usual one first. */
 const EXTENSIONS: Record<string, readonly string[]> = {

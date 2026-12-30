@@ -1,5 +1,6 @@
 import type { AttachmentRef, ChatContent } from '../../common/chatContent'
 import { lstrings } from '../locales/strings'
+import { type PhotoAction, photosOf } from './chatPhotoModel'
 import type { MessageView } from './engine/apply'
 import type {
   ConversationListItem,
@@ -188,6 +189,7 @@ export type MessageAction =
   | 'edit'
   | 'react'
   | 'copy'
+  | PhotoAction
   | 'pin'
   | 'unpin'
   | 'delete'
@@ -200,10 +202,12 @@ export type MessageAction =
  * The requested message controls: readable reply/reaction/copy and personal
  * pin, plus author or moderator deletion where allowed. Locked placeholders
  * retain personal Unpin and Block; reporting requires readable evidence.
+ * `photoActions` is what this platform does with photos, whoever may post.
  */
 export function actionsFor(
   message: MessageView,
-  view: Pick<ConversationView, 'composer' | 'conversation' | 'pins'>
+  view: Pick<ConversationView, 'composer' | 'conversation' | 'pins'>,
+  photoActions: readonly PhotoAction[] = []
 ): MessageAction[] {
   const pinned = view.pins?.some(pin => pin.messageId === message.id) === true
   if (message.status !== 'ok') {
@@ -231,6 +235,11 @@ export function actionsFor(
   // Readers of Announcements react too; a locked device cannot send at all.
   if (!closed && view.composer !== 'locked') actions.push('react')
   if (message.body !== '') actions.push('copy')
+  const photos = photoActions.length === 0 ? 0 : photosOf(message).length
+  if (photos > 0)
+    actions.push(
+      ...photoActions.filter(action => action !== 'copyPhoto' || photos === 1)
+    )
   actions.push(pinned ? 'unpin' : 'pin')
   if (message.mine && posting) actions.push('delete')
   if (!message.mine && posting && view.conversation.canModerate) {

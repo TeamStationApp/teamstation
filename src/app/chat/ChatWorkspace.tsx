@@ -33,6 +33,8 @@ export interface ChatWorkspaceProps {
   onMembers: (conversationId: string) => void
   onNewMessage: () => void
   onTitle: (conversationId: string, title: string) => void
+  /** The app's own toast. */
+  onNotice?: (message: string, tone?: 'error') => void
 }
 
 /**
@@ -229,6 +231,7 @@ function WorkspaceContent(
             <ConversationScreen
               apiBaseUrl={props.apiBaseUrl}
               onOpenLink={props.onOpenLink}
+              onNotice={props.onNotice}
               key={selected}
               engine={props.engine}
               conversationId={selected}
