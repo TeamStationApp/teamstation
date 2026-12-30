@@ -44,7 +44,7 @@ async function webSignIn(
 
 /** The signed-in person's age, read by the page with its session. */
 async function age(w: WebAge): Promise<AgeView> {
-  return (await w.web.page.evaluate(
+  return (await w.web.web.evaluate(
     async (url: string) =>
       await (await fetch(url, { credentials: 'include' })).json(),
     `${w.origin}/api/v1/me/account/age`
@@ -64,14 +64,14 @@ async function typeField(w: WebAge, id: string, text: string): Promise<void> {
 
 /** Whether the modal's Save can be pressed. */
 async function saveOn(w: WebAge): Promise<boolean> {
-  return await w.web.page.evaluate(() => {
+  return await w.web.web.evaluate(() => {
     const button = document.querySelector('[data-testid="chat-age-save"]')
     return button != null && button.getAttribute('aria-disabled') !== 'true'
   })
 }
 
 async function address(w: WebAge): Promise<string> {
-  return await w.web.page.evaluate(() => location.pathname + location.search)
+  return await w.web.web.evaluate(() => location.pathname + location.search)
 }
 
 async function chatTab(w: WebAge): Promise<void> {
@@ -116,7 +116,7 @@ async function birthYearAndMonth(ctx: HarnessContext): Promise<void> {
   step('Enter Birth Year and Month')
   await w.m.tapOn(enter)
   await w.m.assertVisible({ id: 'chat-age-year', timeout: 10000 })
-  const order = await w.web.page.evaluate(() =>
+  const order = await w.web.web.evaluate(() =>
     Array.from(
       document.querySelectorAll('[data-testid="chat-age-sheet"] input')
     ).map(
