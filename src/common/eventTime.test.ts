@@ -9,6 +9,7 @@ import {
   eventLocalFields,
   eventLocalRange,
   eventWallTime,
+  eventWeekday,
   nearestFiveMinutes,
   viewerTimezone,
   zoneName
@@ -66,7 +67,7 @@ describe('viewer-local event times', () => {
       const start = `2027-04-${String(day).padStart(2, '0')}T06:30:00Z`
       return [
         eventClock(start, 'America/Denver'),
-        eventClock(start, 'America/Denver', true),
+        eventWeekday(start, 'America/Denver'),
         zoneName(start, 'America/Denver'),
         eventWallTime(start, 'America/Denver'),
         ...eventHeroLines(start, null, 15, 'America/Denver'),
@@ -77,7 +78,7 @@ describe('viewer-local event times', () => {
     expect(written.pop()).matches(/^Saturday, April 10.* 11:30 PM$/)
     expect(written).deep.equals([
       '12:30 AM',
-      'Sun 12:30 AM',
+      'Sun',
       'MDT',
       '00:30',
       'Sunday, April 11',

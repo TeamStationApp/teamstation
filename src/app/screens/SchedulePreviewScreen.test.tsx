@@ -430,18 +430,35 @@ describe('a schedule preview', () => {
   })
 
   it('reads a box’s time in the viewer’s zone, with the field’s when it differs', () => {
-    const noon = { startAt: '2027-07-01T16:00:00.000Z' }
+    const morning = {
+      startAt: '2027-07-01T16:00:00.000Z',
+      endAt: '2027-07-01T18:00:00.000Z'
+    }
     // A Los Angeles viewer of a New York field.
-    expect(boxTimeLabel(noon, 'America/New_York')).equals(
-      '9:00 AM · 12:00 PM EDT at the field'
+    expect(boxTimeLabel(morning, 'America/New_York')).equals(
+      '9 - 11 AM · 12 - 2 PM EDT at the field'
     )
     // The viewer's own zone, or no field, adds nothing.
-    expect(boxTimeLabel(noon, 'America/Los_Angeles')).equals('9:00 AM')
-    expect(boxTimeLabel(noon, undefined)).equals('9:00 AM')
+    expect(boxTimeLabel(morning, 'America/Los_Angeles')).equals('9 - 11 AM')
+    expect(boxTimeLabel(morning, undefined)).equals('9 - 11 AM')
+    // Read by a New York viewer, the same game names no zone.
+    expect(
+      boxTimeLabel(morning, 'America/New_York', 'America/New_York')
+    ).equals('12 - 2 PM')
     // The field's start on another day names its weekday.
     expect(
-      boxTimeLabel({ startAt: '2027-07-02T03:30:00.000Z' }, 'Asia/Tokyo')
-    ).equals('8:30 PM · Fri 12:30 PM GMT+9 at the field')
+      boxTimeLabel(
+        {
+          startAt: '2027-07-02T03:30:00.000Z',
+          endAt: '2027-07-02T05:00:00.000Z'
+        },
+        'Asia/Tokyo'
+      )
+    ).equals('8:30 - 10 PM · Fri 12:30 - 2 PM GMT+9 at the field')
+    // With no end, each start alone.
+    expect(
+      boxTimeLabel({ ...morning, endAt: null }, 'America/New_York')
+    ).equals('9 AM · 12 PM EDT at the field')
   })
 
   it('loads after a failure, and shows the options, their reasons and what couldn’t be met', async () => {
@@ -626,7 +643,9 @@ describe('a schedule preview', () => {
     const first = rows[0].querySelector<HTMLElement>(
       '[data-testid="preview-game"]'
     )!
-    expect(first.textContent).includes('5:00 AM · 8:00 AM EDT at the field')
+    expect(first.textContent).includes(
+      '5 - 6:30 AM · 8 - 9:30 AM EDT at the field'
+    )
     expect(first.textContent).includes('XMPL PRK/Field 1 · 50/70')
     // The away team over the home team, names as they are, no Home or Away.
     expect(first.textContent).includes('Demo Owls @Demo Hawks')
@@ -644,8 +663,10 @@ describe('a schedule preview', () => {
       exhibition.parentElement!.nextElementSibling!.getAttribute('aria-label')
     ).matches(/^Reject /)
     expect(weeks[1].textContent).includes('Demo Foxes')
-    // A Tuesday 4:00 PM game in Los Angeles sits under Tuesday.
-    expect(weeks[2].textContent).includes('4:00 PM · 7:00 PM EDT at the field')
+    // A Tuesday 4 PM game in Los Angeles sits under Tuesday.
+    expect(weeks[2].textContent).includes(
+      '4 - 5:30 PM · 7 - 8:30 PM EDT at the field'
+    )
   })
 
   it('filters by division, team and field, the rows following the division', async () => {
