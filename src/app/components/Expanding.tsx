@@ -327,10 +327,14 @@ export function Expanding({
   /**
    * Eases from the height it shows to `height`. A content that changes on
    * every frame, as a row in it grows or collapses, moves the height on with it.
-   * `late` is how much of its time went before it could start, 0 to 1: a
-   * `gentle` one joins there, and ends with what the change moved at once.
+   * For another key it starts late, once the pin has gone and the content has
+   * laid out: a `gentle` one joins the clock that has run since, and ends with
+   * what the change moved at once. Past half-way it takes a time of its own.
    */
-  const ease = (height: number, late = 0): void => {
+  const ease = (height: number): void => {
+    const waited =
+      resize === 'gentle' && easedOn.current !== keyed.current ? gone.value : 0
+    const late = waited > 0.5 ? 0 : waited
     easedOn.current = keyed.current
     easing.current = true
     setResizing(true)
@@ -384,8 +388,7 @@ export function Expanding({
     const height = pending.current
     pending.current = undefined
     if (height === undefined) rest()
-    // The pin took a frame or more to hand over.
-    else ease(height, resize === 'gentle' ? Math.min(gone.value, 0.5) : 0)
+    else ease(height)
     // Only a pin that comes or goes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pin])
