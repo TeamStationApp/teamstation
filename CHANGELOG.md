@@ -21,6 +21,7 @@
 - fixed: A save made after a few quiet seconds no longer fails now and then because its connection to the server had just closed
 - changed: Tests: the pictures of the app's button icons are compared on the shared Mason browsers too, each with a reference picture of its own
 - changed: Tests: the people in the display name pictures have a team or a role under their names, a league's has staff, and an event's hours are drawn in one time zone
+- fixed: Tests: the test that accepts sixteen notifications in a row moves its own clock, so a busy test machine no longer runs it out of time
 - fixed: Tests: the test that merging two accounts reads no more as the database grows waits until the database has tidied its tables before it counts, and names what held that up if it never does, instead of failing now and then
 - fixed: Tests: the check of two players with the same short name reads them on their division's People tab, since a league's lists its admins and staff only
 - fixed: Tests: the tests of a live recording through a reconnect wait for each stand-in recorder to be gone before they remove its folder, instead of failing on a busy test machine
