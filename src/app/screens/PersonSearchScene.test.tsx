@@ -49,7 +49,8 @@ describe('a scene that finds somebody', function () {
   })
   afterEach(async () => {
     await unmount()
-    for (const each of restore) each()
+    // Last first: `preferMotion` puts back what it was put in over.
+    for (const each of restore.reverse()) each()
   })
   const scene = (
     visible: boolean,

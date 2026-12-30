@@ -389,6 +389,7 @@
 - fixed: Tests: the date windows browser test waits for the calendar it reads, instead of failing on a slow page
 - fixed: Tests: the browser test of the Auto-Scheduler's double-bookings switch gives its league the season the steps need
 - fixed: Tests: Field Manager's search test expects the parks of the same name that the test's other leagues own
+- fixed: Tests: the test of finding a player puts the motion setting back as it was, instead of leaving it changed for the tests after it
 - fixed: A game between two divisions counts once in a team's standings, in its own division, even when the team is also listed in the other
 - fixed: In League search, a card that changes height fades to its new size and the cards under it move smoothly, and "Add" stays inside its card
 - fixed: On phones, turning a schedule preview back to Schedule slides at once, and the page no longer jumps as Publish goes
