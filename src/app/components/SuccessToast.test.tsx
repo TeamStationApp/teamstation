@@ -183,6 +183,11 @@ describe('where a notice is drawn', () => {
     expect(noticeShift({ ...up, entered: 0.25 })).equals(noticeShift(up) + 18)
   })
 
+  it('leaves the keyboard to what carries it, and still moves with its place', () => {
+    expect(noticeShift({ ...up, carried: true })).equals(0)
+    expect(noticeShift({ ...up, carried: true, rest: -130 })).equals(-130)
+  })
+
   it('stands in the same place over the keyboard whatever the banner does', () => {
     expect(noticeShift({ ...resting, rest: -40 })).equals(-40)
     expect(noticeShift({ ...up, rest: -40 })).equals(noticeShift(up))
